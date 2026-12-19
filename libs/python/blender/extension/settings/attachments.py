@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import ClassVar, Final, Generic, Never, TYPE_CHECKING, TypeVar
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, fst, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
@@ -83,14 +83,14 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     def preset(self, host: Host) -> Outcome[Snapshot]:
         """Captures the held group as a preset, omitting preset-skipped members."""
         group = self.struct(host)
-        return Snapshot.capture(group).bind(lambda current: current.projected(group, current, skipped_paths(group)).map(lambda pair: pair[0]))
+        return Snapshot.capture(group).bind(lambda current: current.projected(group, current, skipped_paths(group)).map(fst))
 
-    def excluded(self, host: Host) -> Outcome[frozenset[RnaPath]]:
-        """Returns paths an incoming preset leaves untouched, including locks and RNA preset exclusions."""
-        return self._excluded(self.struct(host))
+    def excluded(self, host: Host, *, incoming: tuple[Snapshot, ...] = ()) -> Outcome[frozenset[RnaPath]]:
+        """Returns paths left untouched by presets, including RNA exclusions in incoming collection rows and live locks."""
+        return self._excluded(self.struct(host), incoming)
 
-    def _excluded(self, group: bpy.types.PropertyGroup, /) -> Outcome[frozenset[RnaPath]]:
-        return self._locks(group, annotated(self.form)).map(lambda held: skipped_paths(group).union((key,) for key in held))
+    def _excluded(self, group: bpy.types.PropertyGroup, incoming: tuple[Snapshot, ...], /) -> Outcome[frozenset[RnaPath]]:
+        return self._locks(group, annotated(self.form)).map(lambda held: skipped_paths(group, incoming).union((key,) for key in held))
 
     def applied(self, host: Host, preset: Snapshot) -> Outcome[bool]:
         """Applies the changed, unlocked preset values and returns whether it wrote."""
@@ -99,7 +99,7 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         def apply(current: Snapshot, excluded: frozenset[RnaPath]) -> Outcome[bool]:
             return preset.projected(group, current, excluded).bind(lambda pair: pair[0].apply(group).outcome.map(lambda _: True) if pair[1] != current else Ok(False))
 
-        return joined(apply, Snapshot.capture(group), self._excluded(group).map(lambda excluded: excluded | skipped_paths(group, preset)))
+        return joined(apply, Snapshot.capture(group), self._excluded(group, (preset,)))
 
     # --- [HISTORY]
 
@@ -114,23 +114,20 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         """Runs edit, adding the group's prior snapshot when the edit reports a change."""
         group = self.struct(host)
 
-        def recorded_entry(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[V]]:
-            def kept(change: Option[V]) -> Outcome[Option[V]]:
-                return self.history_store.write(group, history.add(Dated(moment=moment, value=record), retention)).map(lambda _: change) if change.is_some() else Ok(change)
+        def kept(record: Snapshot, history: History[Snapshot], change: Option[V]) -> Outcome[Option[V]]:
+            return self.history_store.write(group, history.add(Dated(moment=moment, value=record), retention)).map(lambda _: change) if change.is_some() else Ok(change)
 
-            return write().bind(kept)
-
-        return joined(recorded_entry, Snapshot.capture(group), self._history(group))
+        return joined(lambda record, history: write().bind(partial(kept, record, history)), Snapshot.capture(group), self._history(group))
 
     def stepped(self, host: Host, offset: int, moment: datetime.datetime, retention: Retention) -> Outcome[Option[None]]:
         """Undoes for positive offset, redoes for negative, preserving both branches on refusal."""
         group = self.struct(host)
 
-        def navigated(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[None]]:
-            def moved(target: Snapshot, arrived: History[Snapshot], kept: History[Snapshot]) -> Outcome[Option[None]]:
-                answer = target.apply(group).outcome
-                return paired(answer, self.history_store.write(group, answer.map(lambda _: arrived).default_value(kept))).map(lambda _: Some(None))
+        def moved(target: Snapshot, arrived: History[Snapshot], kept: History[Snapshot]) -> Outcome[Option[None]]:
+            answer = target.apply(group).outcome
+            return paired(answer, self.history_store.write(group, arrived if answer.is_ok() else kept)).map(lambda _: Some(None))
 
+        def navigated(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[None]]:
             return history.step(offset, Dated(moment=moment, value=record), retention).map(lambda found: moved(*found)).default_value(Ok(NOTHING))
 
         return joined(navigated, Snapshot.capture(group), self._history(group))
@@ -138,9 +135,15 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     def forgotten(self, host: Host, offset: int) -> Outcome[Option[Snapshot]]:
         """Removes the snapshot at signed one-based offset, leaving the live group unchanged."""
         group = self.struct(host)
-        return self._history(group).bind(
-            lambda history: history.at(offset).map(lambda entry: self.history_store.write(group, history.remove(entry.value)).map(lambda _: Some(entry.value))).default_value(Ok(NOTHING))
-        )
+
+        def forget(history: History[Snapshot]) -> Outcome[Option[Snapshot]]:
+            match history.at(offset):
+                case Some(entry):
+                    return self.history_store.write(group, history.remove(entry.value)).map(lambda _: Some(entry.value))
+                case _:
+                    return Ok(NOTHING)
+
+        return self._history(group).bind(forget)
 
     # --- [HOSTS]
 
@@ -227,11 +230,11 @@ class Attachment(Generic[G_co]):  # ruff: ignore[non-pep695-generic-class]
                     return Error(Fault.of(Reason.ABSENT, member.prop, member="fixed type"))
                 case target:
                     form: object = bpy.types.PropertyGroup.bl_rna_get_subclass_py(target.identifier)
-                    match form:
-                        case type() if issubclass(form, self.form):
-                            return Ok(Attached(name=name, owner=self.owner, form=form))
-                        case _:
-                            return Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
+                    return (
+                        Ok(Attached(name=name, owner=self.owner, form=form))
+                        if isinstance(form, type) and issubclass(form, self.form)
+                        else Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
+                    )
 
         return Descriptor.resolve(self.owner, (name,), bpy.types.PointerProperty).bind(attached)
 
@@ -256,8 +259,7 @@ class Attachment(Generic[G_co]):  # ruff: ignore[non-pep695-generic-class]
             change = self.changed.map(lambda build: stack.enter_context(build(identity)))
             groups, derived_form = declaring(identity, self.form, callbacks, change, scope=f"{self.owner.__name__}_{self.key}")
             overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
-            pointing = partial(bpy.props.PointerProperty, type=derived_form, override=overridable)
-            pointer = option.of_optional(inspect.getdoc(self.form)).map(lambda doc: pointing(description=doc)).default_with(pointing)
+            pointer = bpy.props.PointerProperty(type=derived_form, override=overridable, description=inspect.getdoc(self.form) or "")
             name = identity.identifier(self.key)
             yield (
                 *groups,
@@ -271,17 +273,8 @@ def node_trees() -> tuple[bpy.types.NodeTree, ...]:
     return tuple(dict.fromkeys((*bpy.data.node_groups, *(tree for block in blocks for tree in embedded_tree(block).to_list()))))
 
 
-def skipped_paths(struct: Struct, incoming: Snapshot | None = None) -> frozenset[RnaPath]:
+def skipped_paths(struct: Struct, incoming: tuple[Snapshot, ...] = ()) -> frozenset[RnaPath]:
     """Returns preset exclusions in live groups and collection rows declared by a preset."""
-    if incoming is not None:
-        prefixes: frozenset[RnaPath] = frozenset(
-            full[:index]
-            for owner, captured in incoming.tree.rows
-            for full in (owner, *((*owner, *member) for member, _ in captured.rows))
-            for index in range(1, len(full) + 1)
-            if isinstance(full[index - 1], str)
-        )
-        return frozenset(path for path in prefixes for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
 
     def paths(owner: Struct, path: RnaPath) -> Generator[RnaPath]:
         for descriptor in Descriptor.saved(owner):
@@ -297,7 +290,16 @@ def skipped_paths(struct: Struct, incoming: Snapshot | None = None) -> frozenset
                 case _:
                     pass
 
-    return frozenset(paths(struct, ()))
+    live = frozenset(paths(struct, ()))
+    prefixes = {
+        full[:index]
+        for snapshot in incoming
+        for owner, captured in snapshot.tree.rows
+        for full in (owner, *((*owner, *member) for member, _ in captured.rows))
+        for index, step in enumerate(full, 1)
+        if isinstance(step, str)
+    }
+    return live.union(path for path in prefixes - live for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

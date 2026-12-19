@@ -73,7 +73,12 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def aspect(self) -> float:
         """Displayed pixel width over height under the written pixel aspect."""
-        return aspect(self.pixels.shape[-2], self.pixels.shape[-3], self.header)
+        window = self.header.roi_full
+        return aspect(window.width, window.height, self.header) if self._positioned else aspect(self.pixels.shape[-2], self.pixels.shape[-3], self.header)
+
+    @property
+    def _positioned(self) -> bool:
+        return self.pixels.shape[:2] == (self.header.height, self.header.width) and self.header.full_width > 0 and self.header.full_height > 0
 
     @property
     def alpha_channel(self) -> int | None:
@@ -104,24 +109,32 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             lambda image: pixels(image).map(lambda values: msgspec.structs.replace(self, pixels=values, header=image.spec()))
         )
 
-    def written(self, path: pathlib.Path, storage: Storage, fields: Mapping[str, str], config: PyOpenColorIO.Config, *, color_config: OpenImageIO.ColorConfig | None = None) -> Outcome[pathlib.Path]:
+    def written(
+        self, path: pathlib.Path, storage: Storage, fields: Mapping[str, str], config: PyOpenColorIO.Config, *, color_config: OpenImageIO.ColorConfig | None = None, straight: bool = False
+    ) -> Outcome[pathlib.Path]:
         """Writes pixels at the storage depth, integer depths coded through its coding, with header, text fields, compression, and colorspace tags to the writer `path` suffix names.
+
+        Windowed formats retain source placement. Flat formats fill the display window. Straight color and data fields retain their association.
 
         Returns:
             Path, `OUTSIDE` for an unsupported format, depth, or codec, `UNREADABLE` for profile IO, `FAILED` for coding, or `UNWRITABLE` for output.
         """
         (height, width, channels), coded = self.pixels.shape, storage.depth in {Depth.UINT8, Depth.UINT16}
-        identifier = named_space(config, self.colorspace).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
+        space = named_space(config, self.colorspace)
+        raw = space.filter(PyOpenColorIO.ColorSpace.isData).is_some()
+        identifier = space.map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
         bt709_transfer = 1
 
         def subimages(icc: Option[bytes], output: OpenImageIO.ImageOutput) -> tuple[Subimage, ...]:
-            tagged = bool(output.supports("cicp"))
+            tagged = not raw and bool(output.supports("cicp"))
+            preserve = self._positioned and output.supports("displaywindow") and (output.supports("negativeorigin") or min(self.header.x, self.header.y, self.header.full_x, self.header.full_y) >= 0)
+            display = self.header.roi_full
             dropped = {"oiio", "iccprofile", "cicp", "colorinteropid", "chromaticities", "compression", "compressionquality"} | ({row.name for row in Format.readable()} - {output.format_name()})
             attributes = (
                 *((held.name, held.type, held.value) for held in self.header.extra_attribs if held.name.partition(":")[0].lower() not in dropped),
                 *((name, OpenImageIO.TypeString, text) for name, text in fields.items()),
                 *storage.attributes,
-                ("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, int(coded)),
+                ("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, int(coded or straight or raw)),
                 ("tiff:half", OpenImageIO.TypeInt, 1),
                 *(("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(data)}]"), numpy.frombuffer(data, numpy.uint8)) for data in icc.to_list() if channels >= 3),
                 *(
@@ -130,15 +143,30 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 ),
                 *(("colorInteropID", OpenImageIO.TypeString, name) for name in identifier.filter(lambda _: not tagged).to_list()),
             )
-            spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.TypeDesc(storage.depth.basetype))
+            size = (display.width, display.height) if self._positioned and not preserve else (width, height)
+            spec = OpenImageIO.ImageSpec(*size, channels, OpenImageIO.TypeDesc(storage.depth.basetype))
+            if preserve:
+                spec.x, spec.y, spec.z = self.header.x, self.header.y, self.header.z
+                spec.roi_full = display
             if self.header.nchannels == channels:
                 spec.channelnames, spec.alpha_channel, spec.z_channel = self.header.channelnames, self.header.alpha_channel, self.header.z_channel
-            return (Subimage(spec=spec, attributes=attributes, pixels=lambda: storage.stored(self.pixels, alpha_channel=self.alpha_channel)),)
+            values = Ok(self.pixels) if preserve else self.display_pixels()
+            return (Subimage(spec=spec, attributes=attributes, pixels=lambda: values.bind(lambda held: storage.stored(held, alpha_channel=self.alpha_channel, straight=straight or raw))),)
 
         def encode(output: OpenImageIO.ImageOutput, icc: Option[bytes]) -> Outcome[pathlib.Path]:
             return committed(path, lambda stage: encode_subimages(path, stage, output, subimages(icc, output)))
 
-        return joined(encode, Format.output(path).bind(lambda pair: pair[0].stored(storage).map(lambda _: pair[1])), profile(config, self.colorspace))
+        return joined(encode, Format.output(path).bind(lambda pair: pair[0].stored(storage).map(lambda _: pair[1])), Ok(NOTHING) if raw else profile(config, self.colorspace))
+
+    def display_pixels(self) -> Outcome[NDArray[numpy.float32]]:
+        """Places the data window on the display canvas, filling uncovered pixels with zero."""
+        if not self._positioned or self.header.roi == self.header.roi_full:
+            return Ok(self.pixels)
+        image = OpenImageIO.ImageBuf(self.pixels)
+        image.set_origin(self.header.x, self.header.y, self.header.z)
+        canvas = self.header.roi_full
+        canvas.chend = self.pixels.shape[-1]
+        return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=canvas)).bind(pixels)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -207,7 +235,13 @@ def read_file(
             )
         )
 
-    return opened(path, decoded, options=options)
+    def raw_options() -> OpenImageIO.ImageSpec:
+        spec = OpenImageIO.ImageSpec(options.default_with(OpenImageIO.ImageSpec))
+        spec.attribute("oiio:UnassociatedAlpha", 1)
+        return spec
+
+    raw = colorspace.bind(lambda requested: named_space(config, requested)).filter(PyOpenColorIO.ColorSpace.isData).is_some()
+    return opened(path, decoded, options=Some(raw_options()) if raw else options)
 
 
 def projected(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...], /) -> OpenImageIO.ImageSpec:

@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from functools import cache, partial
-from itertools import batched, chain, pairwise, starmap
+from itertools import batched, pairwise, starmap
 from types import MappingProxyType
 from typing import final, Literal, override, Self, TYPE_CHECKING, TypeIs
 
@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 type TargetValue = float | tuple[float, ...]
 type Target[S] = Member | TargetHandler[S]
 type RnaTarget = tuple[str, Member[type[Struct]] | ResolvedMember]
+type TargetUpdate[S] = Callable[[Option[S]], Outcome[None]]
+type TargetBinding[S] = tuple[RnaTarget | None, Callable[[bpy.types.Gizmo], TargetUpdate[S]] | None]
 type OperatorSlots = tuple[bpy.types.OperatorProperties, ...]
 
 
@@ -60,10 +62,10 @@ _STOCK_TARGETS = MappingProxyType({
 
 @final
 class TargetHandler[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
-    """Gizmo target installed once in `setup()` reading the latest draw state cell and writing through live context."""
+    """Computed target read and written through the state captured for its gesture."""
 
     get: Callable[[S], TargetValue]
-    set: Callable[[bpy.types.Context, TargetValue], Outcome[None]]
+    set: Callable[[S, TargetValue], Outcome[None]]
     range: Option[Callable[[S], tuple[float, float]]] = NOTHING
     fallback: Option[TargetValue] = NOTHING
 
@@ -72,22 +74,20 @@ class TargetHandler[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=
         cls,
         *,
         read: Callable[[S], tuple[float, ...]],
-        write: Callable[[bpy.types.Context, tuple[float, ...]], Outcome[None]],
+        write: Callable[[S, tuple[float, ...]], Outcome[None]],
         fallback: Option[tuple[float, ...]] = NOTHING,
         limits: Option[Callable[[S], tuple[float, float]]] = NOTHING,
     ) -> Self:
         """Binds a Blender array target to a tuple setter."""
         return cls(
-            get=read, fallback=fallback, range=limits, set=lambda context, value: write(context, value) if isinstance(value, tuple) else Error(Fault.of(Reason.OUTSIDE, value, member="array target"))
+            get=read, fallback=fallback, range=limits, set=lambda state, value: write(state, value) if isinstance(value, tuple) else Error(Fault.of(Reason.OUTSIDE, value, member="array target"))
         )
 
     @classmethod
-    def scalar(
-        cls, *, read: Callable[[S], float], write: Callable[[bpy.types.Context, float], Outcome[None]], fallback: Option[float] = NOTHING, limits: Option[Callable[[S], tuple[float, float]]] = NOTHING
-    ) -> Self:
+    def scalar(cls, *, read: Callable[[S], float], write: Callable[[S, float], Outcome[None]], fallback: Option[float] = NOTHING, limits: Option[Callable[[S], tuple[float, float]]] = NOTHING) -> Self:
         """Binds a Blender scalar target to a float setter."""
         return cls(
-            get=read, fallback=fallback, range=limits, set=lambda context, value: Error(Fault.of(Reason.OUTSIDE, value, member="scalar target")) if isinstance(value, tuple) else write(context, value)
+            get=read, fallback=fallback, range=limits, set=lambda state, value: Error(Fault.of(Reason.OUTSIDE, value, member="scalar target")) if isinstance(value, tuple) else write(state, value)
         )
 
 
@@ -203,7 +203,7 @@ class Gizmo[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
 
 
 class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
-    """Gizmo group of parts in one editor region, installing target handlers once in `setup()`."""
+    """Gizmo group of parts in one editor region, holding each active target through its gesture."""
 
     # --- [STATE]
 
@@ -249,13 +249,17 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
 # --- [HANDLES]
 
 
-def point_handle[S](bind: TargetHandler[S], *, size: float, space: Option[Callable[[S], Outcome[Option[mathutils.Matrix]]]] = NOTHING, world: bool = False, snap: bool = False) -> Gizmo[S]:
-    """Presents a native move grip for a three-component point in editor or world coordinates."""
+def point_handle[S](
+    bind: TargetHandler[S], *, size: float, origin: Callable[[S], tuple[float, float]] | None = None, style: Literal["RING_2D", "CROSS_2D"] = "RING_2D", snap: bool = False
+) -> Gizmo[S]:
+    """Moves an absolute world point in a 3D view or a region-pixel offset from a 2D editor origin."""
+    world = origin is None
+    identity = Ok(Some(mathutils.Matrix.Identity(4).freeze()))
     return Gizmo(
         kind="GIZMO_GT_move_3d",
-        place=space.default_value(lambda _: Ok(Some(mathutils.Matrix.Identity(4)))),
+        place=(lambda _: identity) if origin is None else lambda state: Ok(Some(mathutils.Matrix.Translation((*origin(state), 0.0)))),
         bind=bind,
-        properties={"scale_basis": size, "draw_style": "RING_2D", "draw_options": {"ALIGN_VIEW"} if world else set(), "use_snap": world and snap, "use_draw_modal": True},
+        properties={"scale_basis": size, "draw_style": style, "draw_options": {"ALIGN_VIEW"} if world else set(), "use_snap": world and snap, "use_draw_modal": True},
     )
 
 
@@ -313,6 +317,7 @@ class _Placed[S]:
     gizmo: bpy.types.Gizmo
     model: Gizmo[S]
     targets: tuple[RnaTarget, ...]
+    computed: tuple[TargetUpdate[S], ...]
     operators: OperatorSlots
     icon: Option[IconValue]
     attached: bool = True
@@ -321,14 +326,21 @@ class _Placed[S]:
         if self.targets and not self.gizmo.is_modal:
             self.attached = identity.telemetry.settled(_attach(self.gizmo, self.targets, context)).default_value(value=False)
 
-    def draw(self, identity: Identity, theme: Theme, ui: bpy.types.ThemeUserInterface, state: Option[S]) -> None:
+    def position(self, identity: Identity, state: Option[S]) -> None:
         gizmo = self.gizmo
+        if gizmo.is_modal and (self.targets or self.computed):
+            return
         matrix = state.bind(lambda snapshot: identity.telemetry.settled(self.model.place(snapshot)).default_value(NOTHING)) if self.attached else NOTHING
-        gizmo.hide = matrix.is_none()
-
+        held = state if matrix.is_some() else NOTHING
+        bound = not self.computed or identity.telemetry.settled(accumulated(sync(held) for sync in self.computed)).is_some()
+        gizmo.hide = matrix.is_none() or not bound
         if isinstance(matrix, Some):
-            basis = matrix.value
-            gizmo.matrix_basis = basis
+            gizmo.matrix_basis = matrix.value
+
+    def draw(self, identity: Identity, theme: Theme, ui: bpy.types.ThemeUserInterface, state: Option[S]) -> None:
+        self.position(identity, state)
+        gizmo = self.gizmo
+        if not gizmo.hide:
             color, highlight = map(display_color, self.model.role(ui))
             gizmo.color, gizmo.alpha = color[:3], color[3]
             gizmo.color_highlight, gizmo.alpha_highlight = highlight[:3], highlight[3]
@@ -338,6 +350,7 @@ class _Placed[S]:
 
     def invoking(self, identity: Identity, context: bpy.types.Context, state: Option[S]) -> None:
         self.attach(identity, context)
+        self.position(identity, state)
         seq.iter(identity.telemetry.faulted)(state.map2(lambda snapshot, prepare: prepare(context, self.gizmo, snapshot, self.operators), self.model.prepare).to_list())
 
 
@@ -347,14 +360,13 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, keymap: Option[Locatio
     def read(context: bpy.types.Context) -> Option[S]:
         return reports.settled(group.read(context)).default_value(NOTHING)
 
-    def classed(parts: tuple[Callable[[bpy.types.GizmoGroup, Callable[[], Option[S]]], Option[_Placed[S]]], ...]) -> tuple[type[bpy.types.GizmoGroup]]:
+    def classed(parts: tuple[Callable[[bpy.types.GizmoGroup], Option[_Placed[S]]], ...]) -> tuple[type[bpy.types.GizmoGroup]]:
         class NativeGroup(bpy.types.GizmoGroup):
             bl_idname = name
             bl_label = label(group.key)
             bl_space_type = group.space
             bl_region_type = group.region
 
-            _state: Option[S]
             _parts: dict[int, _Placed[S]]
 
             @override
@@ -364,12 +376,7 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, keymap: Option[Locatio
 
             @override
             def setup(self, context: bpy.types.Context) -> None:
-                self._state = read(context)
-
-                def latest() -> Option[S]:
-                    return self._state
-
-                self._parts = {placed.gizmo.as_pointer(): placed for part in parts for placed in part(self, latest).to_list()}
+                self._parts = {placed.gizmo.as_pointer(): placed for part in parts for placed in part(self).to_list()}
 
             @override
             def refresh(self, context: bpy.types.Context) -> None:
@@ -379,14 +386,13 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, keymap: Option[Locatio
             def draw_prepare(self, context: bpy.types.Context) -> None:
                 metrics = Metrics.read(context)
                 theme = Theme(space=group.space, region=group.region, preferences=metrics.preferences)
-                self._state = read(context)
-                seq.iter(lambda part: part.draw(identity, theme, metrics.ui, self._state))(self._parts.values())
+                state = read(context)
+                seq.iter(lambda part: part.draw(identity, theme, metrics.theme.user_interface, state))(self._parts.values())
 
             @override
             def invoke_prepare(self, context: bpy.types.Context, gizmo: bpy.types.Gizmo) -> None:
-                self._state = read(context)
                 if (part := self._parts.get(gizmo.as_pointer())) is not None:
-                    part.invoking(identity, context, self._state)
+                    part.invoking(identity, context, read(context))
 
         def keymapped(location: Location) -> type[NativeGroup]:
             class Keymapped(NativeGroup):
@@ -406,7 +412,7 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, keymap: Option[Locatio
 # --- [TARGETS]
 
 
-def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.types.GizmoGroup, Callable[[], Option[S]]], Option[_Placed[S]]]]:
+def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.types.GizmoGroup], Option[_Placed[S]]]]:
     match model.kind:
         case Shape(key=key, targets=definitions, drag=drag):
             kind = identity.name(bpy.types.Gizmo, key)
@@ -430,21 +436,19 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
     else:
         named = binding.items()
 
-    def prepared(key: str, target: Target[S]) -> Outcome[Callable[[bpy.types.Gizmo, Callable[[], Option[S]]], Outcome[tuple[RnaTarget, ...]]]]:
+    def prepared(key: str, target: Target[S]) -> Outcome[TargetBinding[S]]:
         match target:
             case Member():
-                return target.located(identity).bind(lambda native: native.bound()).map(lambda bound: lambda _gizmo, _read: Ok(((key, bound),)))
+                return target.located(identity).bind(lambda native: native.bound()).map(lambda bound: ((key, bound), None))
             case TargetHandler():
                 return (
                     target.fallback
                     .or_else(option.of_optional(defaults.get(key)))
                     .to_result_with(partial(Fault.of, Reason.ABSENT, model.kind, member=key))
-                    .map(lambda fallback: partial(_install, target, key, identity, fallback))
+                    .map(lambda fallback: (None, partial(_computed, target, key, identity, fallback)))
                 )
 
-    def added(
-        targets: tuple[Callable[[bpy.types.Gizmo, Callable[[], Option[S]]], Outcome[tuple[RnaTarget, ...]]], ...], icon: Option[IconValue], owner: bpy.types.GizmoGroup, read: Callable[[], Option[S]]
-    ) -> Option[_Placed[S]]:
+    def added(targets: tuple[TargetBinding[S], ...], icon: Option[IconValue], owner: bpy.types.GizmoGroup) -> Option[_Placed[S]]:
         reports = identity.telemetry
         created = reports.settled(_native(owner, kind, partial(owner.gizmos.new, kind)))
         if not isinstance(created, Some):
@@ -453,10 +457,16 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
         properties = {"use_undo": bool(targets) or dragging, **model.properties}
         ready = reports.settled(
             combined(
-                lambda operators, _, members: _Placed(gizmo=gizmo, model=model, targets=tuple(chain.from_iterable(members)), operators=operators, icon=icon),
+                lambda operators, _: _Placed(
+                    gizmo=gizmo,
+                    model=model,
+                    targets=tuple(member for member, _ in targets if member is not None),
+                    computed=tuple(bind(gizmo) for _, bind in targets if bind is not None),
+                    operators=operators,
+                    icon=icon,
+                ),
                 _operators(gizmo, placements),
                 accumulated(_property(gizmo, name, value) for name, value in properties.items()),
-                accumulated(install(gizmo, read) for install in targets),
             )
         )
         if ready.is_none():
@@ -466,17 +476,34 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
     return combined(lambda targets, icon: partial(added, targets, icon), accumulated(starmap(prepared, named)), Icons.value(identity, model.icon))
 
 
-def _install[S](handler: TargetHandler[S], key: str, identity: Identity, fallback: TargetValue, gizmo: bpy.types.Gizmo, read: Callable[[], Option[S]]) -> Outcome[tuple[RnaTarget, ...]]:
-    def get() -> TargetValue:
-        return read().map(handler.get).default_value(fallback)
+def _computed[S](handler: TargetHandler[S], key: str, identity: Identity, fallback: TargetValue, gizmo: bpy.types.Gizmo) -> TargetUpdate[S]:
+    snapshot: Option[S] = NOTHING
+    value = fallback
+    synchronized = False
 
-    def set_value(value: TargetValue) -> None:
-        identity.telemetry.faulted(handler.set(bpy.context, value))
+    def get() -> TargetValue:
+        return value
+
+    def set_value(changed: TargetValue) -> None:
+        nonlocal value, synchronized
+        value, synchronized = changed, False
+        identity.telemetry.faulted(snapshot.map(lambda held: handler.set(held, changed)).default_value(Ok(None)))
 
     def extent() -> tuple[float, float]:
-        return read().map2(lambda state, limits: limits(state), handler.range).default_value((0.0, 0.0))
+        return snapshot.map2(lambda state, limits: limits(state), handler.range).default_value((0.0, 0.0))
 
-    return _native(gizmo, key, lambda: gizmo.target_set_handler(key, get=get, set=set_value, range=extent if handler.range.is_some() else None)).map(lambda _: ())
+    def sync(held: Option[S]) -> Outcome[None]:
+        nonlocal snapshot, value, synchronized
+        snapshot = held
+        next_value = snapshot.map(handler.get).default_value(fallback)
+        if synchronized and value == next_value:
+            return Ok(None)
+        value = next_value
+        attached = _native(gizmo, key, lambda: gizmo.target_set_handler(key, get=get, set=set_value, range=extent if handler.range.is_some() else None))
+        synchronized = isinstance(attached, Ok)
+        return attached
+
+    return sync
 
 
 def _declarations[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placement, ...]) -> Iterable[object]:

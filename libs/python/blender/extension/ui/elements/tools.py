@@ -47,7 +47,7 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     bindings: Bindings = ()
     description: Option[str | Callable[[bpy.types.Context, ToolDef, bpy.types.KeyMap | None], str]] = NOTHING
     cursor: "Option[rna_enums.WindowCursorItems]" = NOTHING
-    widget: Option[GizmoGroup | type[bpy.types.GizmoGroup]] = NOTHING
+    widget: Option[str | GizmoGroup | type[bpy.types.GizmoGroup]] = NOTHING
     widget_properties: tuple[tuple[str, object], ...] = ()
     pointer: Option[Overlay[S]] = NOTHING
     options: frozenset[Literal["KEYMAP_FALLBACK", "USE_BRUSHES"]] = frozenset()
@@ -102,7 +102,16 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
                 pending = command.cursor_pending
             case _:
                 pending = NOTHING
-        widget = tool.widget.map(lambda held: identity.name(bpy.types.GizmoGroup, held.key) if isinstance(held, GizmoGroup) else rna_definition(held).identifier)
+
+        def widget_name(widget: str | GizmoGroup | type[bpy.types.GizmoGroup]) -> str:
+            match widget:
+                case str(identifier):
+                    return identifier
+                case GizmoGroup(key=key):
+                    return identity.name(bpy.types.GizmoGroup, key)
+                case _:
+                    return rna_definition(widget).identifier
+
         match tool.icon:
             case Path() as packaged:
                 folder = Icons.folder(identity)
@@ -128,7 +137,7 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
                 "bl_description": tool.description.to_optional(),
                 "bl_icon": located,
                 "bl_cursor": tool.cursor.or_else(pending).to_optional(),
-                "bl_widget": widget.to_optional(),
+                "bl_widget": tool.widget.map(widget_name).to_optional(),
                 "bl_widget_properties": list(tool.widget_properties),
                 "bl_options": set(tool.options),
                 "bl_brush_type": tool.brush_type.to_optional(),

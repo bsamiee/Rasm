@@ -27,6 +27,7 @@ from ...data.ids.ownership import Mark, Ownership, released, retained, Saved
 from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
+from ...data.rna import animation
 from ...data.rna.animation import Animation, Keys
 from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.enums import choices
@@ -231,7 +232,7 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types.
             values = (*rows, *((tree, path, sampled(position)) for tree, path, sampled in following))
             return (
                 written(sun, ("rotation_mode",), "XYZ")
-                .bind(lambda _: accumulated(Animation(path=path, source=Keys(points=tuple(zip(frames, samples.tolist(), strict=True)))).apply(owner) for owner, path, samples in values))
+                .bind(lambda _: animation.keyed((owner, Animation(path=path, source=Keys(points=tuple(zip(frames, samples.tolist(), strict=True))))) for owner, path, samples in values))
                 .bind(lambda _: written(scene, ("frame_end",), frames[-1]) if timing.step else Ok(NOTHING))
                 .map(lambda _: sun)
             )
@@ -332,7 +333,7 @@ def world_tree(scene: bpy.types.Scene) -> Option[bpy.types.NodeTree]:
 
 def cleared(tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node], /) -> Outcome[None]:
     """Clears the solar animation channels of the selected world nodes."""
-    return accumulated(Animation(path=path, source=Keys(points=())).clear(tree) for node in nodes for path, _ in channels(node, 0.0)).map(lambda _: None)
+    return animation.clear_keys(tree, (path for node in nodes for path, _ in channels(node, 0.0)))
 
 
 def channels(node: bpy.types.Node, heading: float) -> tuple[tuple[RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:

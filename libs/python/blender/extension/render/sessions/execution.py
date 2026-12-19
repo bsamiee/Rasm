@@ -23,6 +23,7 @@ from ...commands.invocations import Popup
 from ...commands.native import called, Setting
 from ...commands.operators import BoundBody, Call, Done, Operator
 from ...commands.placements import PopupKind, PopupTarget
+from ...data.ids.evaluation import SceneSample
 from ...data.ids.ownership import retained
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, Declaration, Startup
@@ -46,7 +47,6 @@ from ...ui.layout.sections import Section
 from ...ui.layout.stores import Store
 from ..layers.passes import layer_of, solo_uses, used
 from ..layers.routing import PassRouting, RoutingRow
-from ..outputs.frames import SceneSample
 from ..outputs.framing import Framed, FrameSize
 from ..outputs.paths import OutputPath, today
 from ..outputs.receipts import animation_files, still_files
@@ -178,9 +178,9 @@ def native(identity: Identity, scene: bpy.types.Scene, call: RenderCall) -> Outc
     receipts = Some(animation_files) if call.animation and scene.render.save_output else Some(still_files) if not call.animation and call.write_still else NOTHING
 
     def rendered_layer(layer: Option[bpy.types.ViewLayer]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        with render_scope(scene, layer), ExitStack() as scope, RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review):
+        with render_scope(scene, layer), ExitStack() as scope, RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review) as request:
             seq.iter(lambda owner: SceneSample.preserve(scope, owner))(Some(scene).filter(lambda _: call.animation).to_list())
-            return called(bpy.ops.render.render, call.native_parameters())
+            return combined(lambda status, _: status, called(bpy.ops.render.render, call.native_parameters()), request.outcome)
 
     return call.selected_layer(scene).bind(rendered_layer)
 

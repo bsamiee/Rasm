@@ -330,8 +330,10 @@ def _link_writes(links: tuple[Link, ...], keyed: OwnedNodes, /) -> Outcome[tuple
         )
 
     def compare(rows: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...]) -> tuple[Write, ...]:
-        wanted = tuple(row for row in rows if row[0].enabled and row[1].enabled)
-        matched = matched_items((((link.from_socket, link.to_socket), link) for link in existing), ((source, target) for source, target, _ in wanted))
+        candidates = matched_items((((link.from_socket, link.to_socket), link) for link in existing), ((source, target) for source, target, _ in rows))
+        active = tuple((row, link) for row, link in zip(rows, candidates, strict=True) if link is not None or (row[0].enabled and row[1].enabled))
+        wanted = tuple(row for row, _ in active)
+        matched = tuple(link for _, link in active)
         kept = frozenset(matched)
         obsolete = tuple(link for link in existing if link not in kept)
         positions = {link: index for index, link in enumerate(existing)}

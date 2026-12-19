@@ -25,6 +25,9 @@ dev     = [
     # --- [DEBUGGING]
 
     "debugpy",                                                # `import debugpy` in the Blender debugging skill template, which root ty checks
+    "pyobjc-core; sys_platform == 'darwin'",                  # Objective-C autorelease pool in the Blender capture template
+    "pyobjc-framework-Cocoa; sys_platform == 'darwin'",       # Foundation file URLs in the Blender capture template
+    "pyobjc-framework-Metal; sys_platform == 'darwin'",       # Native GPU trace capture in the Blender capture template
 
     # --- [STUBS]
 
@@ -403,7 +406,7 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "products/developer/refurb/*", "tests/benchmarks/python/libraries/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/products/developer/refurb/*", "tests/support/python/*"]
-exclude = ["**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                                                   # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
+exclude = ["**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                                                # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
 
 [tool.uv.sources]
 imaging-stubs   = { workspace = true }
@@ -441,7 +444,7 @@ enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unus
 
 # --- [MODULES]
 
-overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
+overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
 untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [tool.pydantic-mypy]
@@ -523,7 +526,7 @@ preview     = true
 src         = ["products/cli/*", "libs/python/*/*", "tests/support/python/*", "products/developer/refurb/*", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
 
 [tool.ruff.per-file-target-version]
-"tests/libs/python/stubs/imaging-stubs/*.py"                                     = "py313"
+"tests/libs/python/stubs/imaging-stubs/*.py"                            = "py313"
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 [tool.ruff.lint]
@@ -834,9 +837,9 @@ require-lazy = [
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false, strict-equality-semantics = true, strict-generic-narrowing = true }                    # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
-project-manager = { project = "uv", script = "uv" }                                                                                                                                                       # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore" }                                                                                                                                            # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
+analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false, strict-equality-semantics = true, strict-generic-narrowing = true }                             # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
+project-manager = { project = "uv", script = "uv" }                                                                                                                                                                # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
+rules           = { all = "error", unsound-return = "ignore" }                                                                                                                                                     # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
 src             = { exclude = ["libs/python/blender/", "products/apps/blender/", "tests/**/blender*/", "tests/libs/python/stubs/imaging-stubs/", "tests/support/python/testing/ocio.py"], exclude-scripts = true } # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root; PEP 723 scripts check through their own inline environments
 terminal        = { error-on-warning = true }
 

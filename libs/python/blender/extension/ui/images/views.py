@@ -161,7 +161,7 @@ def revealed(context: bpy.types.Context) -> Outcome[Located]:
 
 
 def overlaid[S](
-    read: Callable[[Metrics], Outcome[Option[S]]], drawn: Callable[[S, Canvas], None], shown: Condition, refreshes: tuple[Refresh, ...], *, draw_type: DrawType = "POST_PIXEL"
+    read: Callable[[Metrics], Outcome[Option[S]]], drawn: Callable[[S, Canvas], object], shown: Condition, refreshes: tuple[Refresh, ...], *, draw_type: DrawType = "POST_PIXEL"
 ) -> Overlay[S]:
     """Places a drawing over the image editor while `shown` holds."""
     return Overlay(area=image_editor(shown), read=read, drawn=drawn, refreshes=refreshes, draw_type=draw_type)

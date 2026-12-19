@@ -24,10 +24,10 @@ from ...data.ids.ownership import Mark, Ownership, retained, Saved
 from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration, Registrable
-from ...data.rna.animation import Animation, Driven, Keys
+from ...data.rna.animation import Animation, keyed, Keys
 from ...data.rna.descriptors import Value, written
 from ...data.rna.enums import titled
-from ...data.rna.paths import rna, Struct
+from ...data.rna.paths import Struct
 from ...data.rna.snapshots import Snapshot
 from ...nodes import groups, reconcile
 from ...nodes.addressing import InterfaceKeys
@@ -168,7 +168,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     main: Key | None = None
     usual: tuple[float, float] | None = None
     derives: tuple[DerivedInputs, ...] = ()
-    animates: Option[Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[tuple[Animation, ...]]]] = NOTHING
+    animates: Option[Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[tuple[Animation[Keys], ...]]]] = NOTHING
     check: Option[Callable[[Identity, bpy.types.Scene, Option[bpy.types.SceneCompositorEffect]], Outcome[None]]] = NOTHING
     source: Callable[[bpy.types.Scene], CompositorRecord] | FromFile | None = None
     holds: Holds = Holds()
@@ -563,24 +563,16 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return codec.read(group).bind(write)
 
     def derive(self, identity: Identity, scene: bpy.types.Scene, entry: CompositorOwner, source: Option[bpy.types.Scene] = NOTHING) -> Outcome[bool]:
-        """Writes the camera frame and derived values, then changed keyframes of keyed channels, refusing cycle-forming drivers, answering whether any changed."""
-
-        def keyed_channel(channel: Animation) -> Outcome[bool]:
-            match channel.source:
-                case Driven():
-                    return Error(Fault.of(Reason.OUTSIDE, rna(channel.path), Driven.__name__, member=Keys))
-                case Keys():
-                    return channel.apply(scene)
-
+        """Writes derived inputs and applies authored keyframe edits."""
         target = source.default_value(scene)
         native = accumulated(part.of(identity, target, entry) for part in self.framed).bind(lambda parts: entered(identity, entry, {key: value for part in parts for key, value in part.items()}))
-        match entry:
-            case bpy.types.SceneCompositorEffect():
-                return native.bind(
-                    lambda changed: self.animates.map(
-                        lambda keys: keys(identity, scene, entry).bind(lambda found: accumulated(map(keyed_channel, found)).map(lambda writes: any(writes) or changed))
-                    ).default_value(Ok(changed))
-                )
+        match entry, self.animates:
+            case bpy.types.SceneCompositorEffect(), Some(keys):
+
+                def animate(*, changed: bool) -> Outcome[bool]:
+                    return keys(identity, scene, entry).bind(lambda found: keyed((scene, channel) for channel in found)).map(lambda wrote: changed or wrote)
+
+                return native.bind(lambda changed: animate(changed=changed))
             case _:
                 return native
 

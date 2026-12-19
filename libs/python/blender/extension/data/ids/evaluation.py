@@ -1,7 +1,7 @@
 """Evaluated dependency graphs, durable updates, copied instances, and scoped geometry."""
 
-from collections.abc import Generator, Iterable
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager, ExitStack
 from functools import partial
 from typing import Self, TYPE_CHECKING
 
@@ -13,7 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ...errors import HostReason
 from ..lifecycle.events import Change
@@ -23,6 +23,28 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+class SceneSample(msgspec.Struct, frozen=True):
+    """Scene position before time remapping."""
+
+    frame: int
+    subframe: float = 0.0
+
+    @classmethod
+    def of(cls, scene: bpy.types.Scene, /) -> Self:
+        """Reads Blender's exact scene position."""
+        return cls(scene.frame_current, scene.frame_subframe)
+
+    def apply(self, scene: bpy.types.Scene, /) -> None:
+        """Evaluates the scene and camera at this position."""
+        scene.frame_set(self.frame, subframe=self.subframe)
+
+    @classmethod
+    def preserve(cls, scope: ExitStack, scene: bpy.types.Scene, /) -> None:
+        """Restores scene evaluation before restoring its active camera."""
+        scope.callback(setattr, scene, "camera", scene.camera)
+        scope.callback(cls.of(scene).apply, scene)
 
 
 class Update(msgspec.Struct, frozen=True, kw_only=True):
@@ -145,6 +167,25 @@ def evaluated_depsgraph(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.De
     """Returns the layer's ensured, updated dependency graph, refused fault while evaluation runs."""
     with bpy.context.temp_override(scene=view_layer.id_data, view_layer=view_layer):
         return catch(bpy.context.evaluated_depsgraph_get, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, view_layer))
+
+
+def playback[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneSample], read: Callable[[bpy.types.Depsgraph], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
+    """Reads detached values from each unique viewport sample and restores the scene position."""
+    scene = view_layer.id_data
+    if not isinstance(scene, bpy.types.Scene):
+        return Error(Fault.of(Reason.ABSENT, view_layer, member=bpy.types.Scene))
+    requested = tuple(moments)
+    original = SceneSample.of(scene)
+
+    def sampled(moment: SceneSample, /) -> Outcome[T]:
+        if moment != SceneSample.of(scene):
+            moment.apply(scene)
+        return evaluated_depsgraph(view_layer).bind(read)
+
+    with ExitStack() as restore:
+        if any(moment != original for moment in requested):
+            SceneSample.preserve(restore, scene)
+        return accumulated(sampled(moment).map(lambda value: (moment, value)) for moment in dict.fromkeys(requested)).map(lambda values: tuple(map(dict(values).__getitem__, requested)))
 
 
 def _bulk[T: numpy.float32 | numpy.int32 | numpy.bool_, V](data: "bpy.types.bpy_prop_collection[V]", member: str, dtype: type[T], /, shape: tuple[int, ...] = ()) -> NDArray[T]:
@@ -319,6 +360,7 @@ __all__ = [
     "Instancing",
     "MeshGeometry",
     "PointGeometry",
+    "SceneSample",
     "Update",
     "attribute_values",
     "evaluated_depsgraph",
@@ -326,4 +368,5 @@ __all__ = [
     "hit",
     "instances",
     "meshed",
+    "playback",
 ]

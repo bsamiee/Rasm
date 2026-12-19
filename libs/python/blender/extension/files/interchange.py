@@ -24,7 +24,7 @@ from ..commands.native import called, Operation, Setting
 from ..commands.operators import Operator
 from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity, Key
-from ..data.lifecycle.registration import Acquisitions, entered
+from ..data.lifecycle.registration import Acquisitions, entered, registered_class
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import rna_definition, Struct, subclass
 from ..data.rna.properties import length_scale
@@ -223,8 +223,13 @@ def exported(operator: Operation, collection: bpy.types.Collection, path: Path, 
 def usd_exported(
     collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, shading: UsdShading = UsdShading.MATERIALX, **params: Setting
 ) -> Outcome[Path]:
-    """Exports USD through Blender, including native OpenPBR in the MaterialX context for supported graphs."""
-    return exported(bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, **{**shading.settings, **params})
+    """Exports native USD and fills a missing universal surface alongside exported OpenPBR."""
+    settings = {**shading.settings, **params}
+    run = partial(exported, bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, **settings)
+    if not (settings["export_materials"] and settings["generate_preview_surface"] and settings["generate_materialx_network"]):
+        return run()
+    with ExitStack() as scope:
+        return attempt(path, lambda: import_module(".materialx", __package__).export_hook(renamed_uv=bool(settings["rename_uvmaps"]))).bind(partial(registered_class, scope)).bind(lambda _: run())
 
 
 def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, materialx: bool = True, **params: Setting) -> Outcome[Path]:

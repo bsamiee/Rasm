@@ -27,6 +27,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.stores import ContentHash
 from rasm.rendering.outputs import Output
 
+from ...data.ids.evaluation import SceneSample
 from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, Declaration, Resource, SceneHandler
@@ -34,7 +35,7 @@ from ...data.rna.paths import root_in
 from ...errors import HostReason
 from ..color.spaces import flow, viewed
 from .formats import EXR, OutputFormat, storage_depth
-from .frames import CanonicalCapture, Consume, FrameCapture, header_metadata, SceneSample, stable_metadata_key
+from .frames import CanonicalCapture, Consume, FrameCapture, header_metadata, stable_metadata_key
 from .framing import FrameSize, Framing
 from .receipts import Written
 
@@ -47,6 +48,19 @@ class _Request:
     review: bool
     posted: bool = False
     routed: tuple[Written, ...] = ()
+    faults: list[Fault] = field(default_factory=list)
+
+    def delivered(self, result: Outcome[None], /) -> Outcome[None]:
+        self.faults.extend(result.swap().default_value(()))
+        return Ok(None)
+
+    @property
+    def outcome(self) -> Outcome[None]:
+        match self.faults:
+            case [first, *rest]:
+                return Error((first, *rest))
+            case _:
+                return Ok(None)
 
 
 class ResultRead(msgspec.Struct, frozen=True, kw_only=True):
@@ -75,7 +89,11 @@ class Finish(msgspec.Struct, frozen=True, kw_only=True):
 
     def accepts(self, file: Written) -> bool:
         """Matches the file's output kind, channel depth, and optional format restriction."""
-        return file.output in self.outputs and file.depth in self.depths and (self.formats is None or file.format.file_format in self.formats)
+        return self.applies(file.output, file.depth, file.format.file_format)
+
+    def applies(self, output: Output, depth: Depth, file_format: str | msgspec.UnsetType, /) -> bool:
+        """Matches one produced encoding before or after its path is known."""
+        return output in self.outputs and depth in self.depths and (self.formats is None or file_format in self.formats)
 
 
 class Finishing(msgspec.Struct, frozen=True, kw_only=True):
@@ -126,12 +144,13 @@ class _Origins:
         return self
 
     @contextmanager
-    def requested(self, scene: bpy.types.Scene, layer: Option[str], files: Option[Callable[[bpy.types.Scene], Outcome[tuple[Written, ...]]]], *, animation: bool, review: bool) -> Generator[None]:
+    def requested(self, scene: bpy.types.Scene, layer: Option[str], files: Option[Callable[[bpy.types.Scene], Outcome[tuple[Written, ...]]]], *, animation: bool, review: bool) -> Generator[_Request]:
         """Owns one synchronous render request through every native callback."""
         key, prior = scene.session_uid, self.requests.get(scene.session_uid)
-        self.requests[key] = _Request(layer=layer, files=files, animation=animation, review=review)
+        request = _Request(layer=layer, files=files, animation=animation, review=review)
+        self.requests[key] = request
         try:
-            yield
+            yield request
         finally:
             match prior:
                 case None:
@@ -143,6 +162,23 @@ class _Origins:
 
     def finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], identity: Identity) -> Outcome[None]:
         return reduce(lambda done, row: done.bind(lambda _: row.windowed(scene, files, identity)), self.finishers, Ok(None))
+
+    def finishes_animation(self, scene: bpy.types.Scene, identity: Identity, /) -> Outcome[bool]:
+        """Reports whether native or routed animation delivery needs a registered finisher."""
+        render = scene.render
+        settings = render.image_settings
+        native = (
+            render.save_output
+            and not render.is_movie_format
+            and any(finish.applies(Output.PREVIEW, depth, settings.file_format) for depth in storage_depth(settings).to_list() for row in self.finishers for finish in row.rows)
+        )
+        return (
+            Ok(True)
+            if native
+            else accumulated(
+                row.files(scene, scene.frame_start, identity, Some(True)).map(lambda files: any(finish.accepts(file) for file in files for finish in row.rows)) for row in self.finishers
+            ).map(any)
+        )
 
 
 INTERMEDIATES: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
@@ -156,7 +192,9 @@ def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor
         case bpy.types.SpaceImageEditor(is_render_viewer=True):
             return NOTHING
         case _:
-            return option.of_optional(scene.render_image).map(lambda image: image.render_slots).bind(lambda slots: option.of_optional(slots.active).map(lambda active: (slots.active_index, active.name)))
+            return (
+                option.of_optional(scene.render_image).map(lambda image: image.render_slots).bind(lambda slots: option.of_optional(slots.active).map(lambda active: (slots.active_index, active.name)))
+            )
 
 
 def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.Config, consumers: tuple[Outcome[Consume], ...]) -> FrameCapture:
@@ -316,7 +354,7 @@ def _origins(identity: Identity) -> Generator[_Origins]:
     def posted(scene: bpy.types.Scene) -> Outcome[None]:
         match request(scene):
             case _Request(animation=True, files=files) as job:
-                return paired(routed(scene, job), completed(scene, job) if files.is_none() else Ok(None)).map(lambda _: None)
+                return job.delivered(paired(routed(scene, job), completed(scene, job) if files.is_none() else Ok(None)).map(lambda _: None))
             case _Request() as job:
                 job.posted = True
             case None:
@@ -326,10 +364,10 @@ def _origins(identity: Identity) -> Generator[_Origins]:
     def ended(scene: bpy.types.Scene, *, written: bool = False) -> Outcome[None]:
         match request(scene):
             case _Request(animation=True, files=Some()) as job if written:
-                return completed(scene, job, written=True)
+                return job.delivered(completed(scene, job, written=True))
             case _Request(animation=False, posted=True) as job:
                 job.posted = False
-                return paired(routed(scene, job), completed(scene, job, written=written)).map(lambda _: None)
+                return job.delivered(paired(routed(scene, job), completed(scene, job, written=written)).map(lambda _: None))
             case _:
                 return Ok(None)
 

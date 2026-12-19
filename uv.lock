@@ -6206,6 +6206,20 @@ wheels = [
 ]
 
 [[package]]
+name = "pyobjc-framework-metal"
+version = "13.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyobjc-core" },
+    { name = "pyobjc-framework-cocoa" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/27/71/cc9f0941006fcb8eb7747cc98d0741b782c6b9f873a97add26adbd409f0c/pyobjc_framework_metal-13.1.tar.gz", hash = "sha256:cbd641d32eb43f731ff6b8a4575d3d4430410093d32322266802814732f3187b", size = 244499, upload-time = "2026-11-24T20:26:00.981Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/64/64/0668155feeb801cd0031a46487783482d5b60ec85aafd34d3060ba770128/pyobjc_framework_metal-13.1-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:68bff80570f4ea32fba230485ff18589442872e478c0bcc3fe3bc630d704a56b", size = 78256, upload-time = "2026-11-24T20:20:09.844Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/78/0a9afc9f0f991b1a00bb193724b31ccb93b1bcdea5825bd340f45e07c03e/pyobjc_framework_metal-13.1-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:e10cc78b0c1bb198d862d5b71776301ecfc1ad93d69432c9af12b8c2989d5ebe", size = 78823, upload-time = "2026-11-24T20:20:10.728Z" },
+]
+
+[[package]]
 name = "pyogrio"
 version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
@@ -7252,6 +7266,9 @@ dev = [
     { name = "openexr" },
     { name = "pillow" },
     { name = "pydantic" },
+    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "refurb" },
     { name = "refurb-taraz" },
     { name = "scipy-stubs" },

@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack, nullcontext
-from functools import cache
+from functools import cache, partial
 from itertools import chain, count, groupby, starmap, takewhile
 from types import MappingProxyType
 from typing import Final
@@ -101,7 +101,7 @@ def stock_group(tree_kind: type[bpy.types.NodeTree], batch: tuple[StockInput, ..
                 def read(stock: StockInput) -> Outcome[tuple[StockInput, StockSpec]]:
                     def described(link: bpy.types.NodeLink | None) -> Outcome[tuple[StockInput, StockSpec]]:
                         source = option.of_optional(link).bind(lambda held: option.of_optional(held.from_socket))
-                        match source.map(lambda socket: interface.items_tree.get(socket.identifier)).to_optional():
+                        match source.bind(lambda socket: catch(interface.items_tree.__getitem__, exception=KeyError)(socket.identifier).to_option()).to_optional():
                             case bpy.types.NodeTreeInterfaceSocket() as socket:
                                 return subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(lambda kind: (stock, read_spec(socket, kind)))
                             case _:

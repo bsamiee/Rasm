@@ -1,6 +1,7 @@
 """Interactive slice comparison strip over Image Editor and 3D View with hover-only expansion, pagination, pinned reference, and Modal.tick animation."""
 
 from collections.abc import Callable, Hashable, Mapping
+from enum import Enum
 from functools import cached_property, partial
 from hashlib import blake2b
 from itertools import accumulate, batched, pairwise
@@ -24,7 +25,7 @@ from ...commands.operators import Answer, Body, Call, Done, Empty, Operator, Unc
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions
 from ...errors import HostReason
-from ..drawing.canvas import Align, Canvas, Control, FontStyle, Rect, RoundedRect
+from ..drawing.canvas import Align, Canvas, Control, FontStyle, HitMap, Rect, RoundedRect
 from ..drawing.handlers import Overlay, Refresh, refreshing
 from ..resources.previews import uploaded
 from ..resources.theme import CLEAR, display_color, Metrics
@@ -72,19 +73,12 @@ class Emphasis(msgspec.Struct, frozen=True, kw_only=True):
                 return tuple(before + (after - before) * eased for before, after in zip(self.start, self.target, strict=True))
 
 
-class Presentation[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Last drawn slice layout and hit-testable pill rectangles."""
+class StripControl(Enum):
+    """Actions identified by the painted comparison strip's control pills."""
 
-    clips: tuple[Rect, ...]
-    visible: tuple[SlicePicture[K], ...]
-    exit_pill: Rect
-    pages: tuple[Rect, ...] = ()
-
-    def hit(self, x: float, y: float, /) -> int | None:
-        """Returns the drawn candidate at a point outside the controls."""
-        if any(rect.contains(x, y) for rect in (self.exit_pill, *self.pages)):
-            return None
-        return next((index for index, clip in enumerate(self.clips) if clip.contains(x, y)), None)
+    PREVIOUS = -1
+    CLOSE = 0
+    NEXT = 1
 
 
 # --- [INTERACTION] ----------------------------------------------------------------------
@@ -112,7 +106,7 @@ class Session[K: Hashable]:
         self.pointed: int | None = None
         self.pointer: tuple[float, float] | None = None
         self.chosen: SlicePicture[K] | None = None
-        self.presentation: Presentation[K] | None = None
+        self.presentation: HitMap[SlicePicture[K] | StripControl | None] | None = None
 
     def current(self, context: bpy.types.Context) -> bool:
         """Whether `context` still shows the originating scene and editor space/image."""
@@ -229,19 +223,21 @@ class Session[K: Hashable]:
                 x, y = event.mouse_x - region.x, event.mouse_y - region.y
                 self.pointer = x, y
                 match self.presentation, event.type, event.value:
-                    case Presentation() as drawn, "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE", _:
-                        self.pointed = drawn.hit(x, y)
+                    case HitMap() as drawn, "MOUSEMOVE" | "INBETWEEN_MOUSEMOVE", _:
+                        target = drawn.hit(x, y)
+                        self.pointed = next((index for index, picture in enumerate(visible) if picture is target), None)
                         self.emphasized(context, self.pointed, now)
                         self.redraw()
                         return "PASS_THROUGH"
-                    case Presentation() as drawn, "LEFTMOUSE", "PRESS":
-                        if drawn.exit_pill.contains(x, y):
-                            return "CANCELLED"
-                        if (page := next((offset for offset, rect in zip((-1, 1), drawn.pages, strict=False) if rect.contains(x, y)), None)) is not None:
-                            self.set_page(self.page + page)
-                            return "RUNNING_MODAL"
-                        hit = drawn.hit(x, y)
-                        return self.pick(drawn.visible[hit] if hit is not None else None)
+                    case HitMap() as drawn, "LEFTMOUSE", "PRESS":
+                        match drawn.hit(x, y):
+                            case StripControl.CLOSE:
+                                return "CANCELLED"
+                            case StripControl() as page:
+                                self.set_page(self.page + page.value)
+                                return "RUNNING_MODAL"
+                            case choice:
+                                return self.pick(choice)
                     case _:
                         return "PASS_THROUGH"
             case _:
@@ -250,7 +246,7 @@ class Session[K: Hashable]:
     def pick(self, picture: SlicePicture[K] | None) -> "rna_enums.OperatorReturnItems":
         """Commits `picture` if its key and content token still match both the drawn presentation and loaded candidates."""
         match picture, self.presentation:
-            case SlicePicture(), Presentation(visible=shown, clips=clips) if any(candidate is picture and clip.width > 0.0 and clip.height > 0.0 for candidate, clip in zip(shown, clips, strict=True)):
+            case SlicePicture(), HitMap(clip=extent, targets=targets) if any(candidate is picture and min((held := extent.intersection(clip)).width, held.height) > 0.0 for clip, candidate in targets):
                 self.chosen = picture
                 return "FINISHED"
             case _:
@@ -279,7 +275,7 @@ class Session[K: Hashable]:
         weights = self.motion.sample(monotonic()) or (1.0,) * len(visible)
         clips = partition(bounds, weights)
         metrics, theme = canvas.metrics, canvas.theme
-        ui = metrics.ui
+        ui = metrics.theme.user_interface
         style = FontStyle(size=metrics.styles.widget, align=Align.CENTER)
         unit = float(metrics.unit)
         margin = metrics.margin
@@ -288,6 +284,7 @@ class Session[K: Hashable]:
         caption_fill, ink = display_color(tooltip.inner), display_color(tooltip.text)
 
         frames: list[RoundedRect | Control] = []
+        targets: list[tuple[Rect, SlicePicture[K] | StripControl | None]] = list(zip(clips, visible, strict=True))
 
         def plated(row: tuple[gpu.types.GPUTexture, Rect]) -> None:
             texture, clip = row
@@ -296,8 +293,7 @@ class Session[K: Hashable]:
         def captioned(row: tuple[int, tuple[SlicePicture[K], Rect]]) -> None:
             index, (picture, clip) = row
             width = max(0.0, clip.width - 2.0 * margin)
-            caption = canvas.elided(picture.label, style, width)
-            canvas.clipped(clip, partial(canvas.label, caption, (clip.center[0], clip.y + margin), ink, style))
+            canvas.clipped(clip, partial(canvas.label, picture.label, (clip.center[0], clip.y + margin), ink, style, width=width))
             if index in {self.focus, self.pointed}:
                 frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent if self.focus == index else display_color(ui.gizmo_primary), radius=0.0, edge_width=2.0 if self.focus == index else 1.0))
             badge_text = bpy.app.translations.pgettext_iface("Pinned") if picture.pinned else str(index + 1)
@@ -307,8 +303,10 @@ class Session[K: Hashable]:
                 badge = Rect(x=clip.x + margin, y=clip.top - margin - badge_h, width=badge_w, height=badge_h)
                 frames.append(Control(rect=badge, text=badge_text, role=tooltip, selected=self.focus == index, hovered=self.pointed == index))
 
-        def control(rect: Rect, label: str) -> None:
-            frames.append(Control(rect=rect, text=label, role=tool, hovered=self.pointer is not None and rect.contains(*self.pointer)))
+        def control(rect: Rect, label: str, target: StripControl | None) -> None:
+            hovered = target is not None and self.pointer is not None and canvas.extent.contains(*self.pointer) and rect.contains(*self.pointer)
+            frames.append(Control(rect=rect, text=label, role=tooltip if target is None else tool, hovered=hovered))
+            targets.append((rect, target))
 
         if clips:
             first, last = clips[0], clips[-1]
@@ -321,8 +319,7 @@ class Session[K: Hashable]:
             canvas.label(bpy.app.translations.pgettext_iface("Preparing comparison"), canvas.extent.center, theme.text_hi, style)
 
         closed = Rect(x=canvas.extent.right - margin - unit, y=canvas.extent.top - margin - unit, width=unit, height=unit)
-        control(closed, "\N{MULTIPLICATION SIGN}")
-        pages: tuple[Rect, ...] = ()
+        control(closed, "\N{MULTIPLICATION SIGN}", StripControl.CLOSE)
 
         total_pages = len(self.pages)
         if total_pages > 1:
@@ -333,13 +330,12 @@ class Session[K: Hashable]:
             widths = tuple(max(minimum, canvas.measured(text, style)[0] + padding) for text, minimum, padding in slots)
             offsets = accumulate(width + gap for width in widths)
             next_rect, counter_rect, prev_rect = (closed.located(closed.x - offset, closed.y, width, unit) for offset, width in zip(offsets, widths, strict=True))
-            pages = prev_rect, next_rect
-            control(prev_rect, prev_text)
-            frames.append(Control(rect=counter_rect, text=counter_text, role=tooltip))
-            control(next_rect, next_text)
+            control(prev_rect, prev_text, StripControl.PREVIOUS)
+            control(counter_rect, counter_text, None)
+            control(next_rect, next_text, StripControl.NEXT)
 
-        canvas.frames(frames)
-        self.presentation = Presentation(clips=clips, visible=visible, exit_pill=closed, pages=pages)
+        canvas.clipped(canvas.extent, partial(canvas.frames, frames))
+        self.presentation = HitMap(clip=canvas.extent, targets=tuple(targets))
 
 
 class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=True):

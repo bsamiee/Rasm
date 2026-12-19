@@ -1,14 +1,12 @@
 """GPU drawing primitives, instanced rounded frames, explicit color transfer, and framebuffer reads."""
 
-from bisect import bisect_right
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, ExitStack
+from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from enum import auto, Enum
 from functools import cache, cached_property, partial, reduce
 import math
 from types import MappingProxyType
 from typing import Final, get_args, Literal, Self
-from unicodedata import combining
 
 import blf
 import bpy
@@ -19,6 +17,7 @@ from gpu_extras.batch import batch_for_shader
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from uniseg.graphemecluster import grapheme_cluster_boundaries
 
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -62,10 +61,11 @@ BLENDS: Final[Mapping[str, Blend]] = MappingProxyType({mode: mode for mode in ge
 DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
 UNCLIPPED: Final = partial(gpu.state.clip_distances_set, 0)
 
-DECODED: Final = """
-vec3 targeted(vec3 srgb) {
-    vec3 c = max(srgb, vec3(0.0));
-    return srgbTarget ? mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)) : srgb;
+PIXEL_UNITS: Final = """
+vec2 pixel_units(vec2 local) {
+    vec2 dx = dFdx(local);
+    vec2 dy = dFdy(local);
+    return max(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), vec2(1e-8));
 }
 """
 
@@ -95,7 +95,11 @@ class Rect(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def center(self) -> tuple[float, float]:
         """Center in the rectangle's coordinate space."""
-        return self.x + self.width / 2.0, self.y + self.height / 2.0
+        return self.at(0.5, 0.5)
+
+    def at(self, x: float, y: float, /) -> tuple[float, float]:
+        """Maps unit-square fractions into this rectangle's coordinate space."""
+        return self.x + x * self.width, self.y + y * self.height
 
     def contains(self, x: float, y: float, /) -> bool:
         """Tests membership with shared edges owned by the region above or to the right."""
@@ -122,7 +126,7 @@ class Rect(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class RoundedRect(msgspec.Struct, frozen=True, kw_only=True):
-    """One rounded rectangle instance for batched instanced rendering."""
+    """One rounded rectangle with its corner radius and outline in device pixels."""
 
     rect: Rect
     fill: Color
@@ -130,6 +134,17 @@ class RoundedRect(msgspec.Struct, frozen=True, kw_only=True):
     radius: float
     edge_width: float = 1.0
     top: Color | None = None
+
+
+class HitMap[T](msgspec.Struct, frozen=True, kw_only=True):
+    """Semantic region clip and target bounds in back-to-front paint order."""
+
+    clip: Rect
+    targets: tuple[tuple[Rect, T], ...]
+
+    def hit(self, x: float, y: float, /) -> T | None:
+        """Returns the frontmost target whose bounds contain the region point."""
+        return next((target for bounds, target in reversed(self.targets) if bounds.contains(x, y)), None) if self.clip.contains(x, y) else None
 
 
 class Control(msgspec.Struct, frozen=True, kw_only=True):
@@ -152,7 +167,7 @@ class Shadow(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, metrics: Metrics) -> Option[Self]:
         """Reads the active interface theme's text shadow and scales its offset like Blender."""
-        ui = metrics.ui
+        ui = metrics.theme.user_interface
         match SHADOW_LEVELS[ui.text_shadow_type]:
             case 0:
                 return NOTHING
@@ -301,17 +316,18 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         low, high = view.view_to_region(rect.x, rect.y, clip=False), view.view_to_region(rect.right, rect.top, clip=False)
         return Rect(x=min(low[0], high[0]), y=min(low[1], high[1]), width=abs(high[0] - low[0]), height=abs(high[1] - low[1]))
 
-    def clipped(self, rect: Rect, draw: Callable[[], None], /, *, view: Option[bpy.types.View2D] = NOTHING) -> None:
-        """Draws inside the intersection of a pixel or View2D rectangle with the active scissor."""
+    def clipped[T](self, rect: Rect, draw: Callable[[], T], /, *, view: Option[bpy.types.View2D] = NOTHING) -> T | None:
+        """Returns the drawing result when the region rectangle overlaps the active scissor."""
         x, y, width, height = prior = gpu.state.scissor_get()
         current = Rect(x=x, y=y, width=width, height=height)
         clipped = view.map(lambda held: self.projected(rect, view=held)).default_value(rect).intersection(self.extent).translated(*self._framebuffer_origin).intersection(current).pixels
         if min(clipped[2:]) > 0:
             try:
                 gpu.state.scissor_set(*clipped)
-                draw()
+                return draw()
             finally:
                 gpu.state.scissor_set(*prior)
+        return None
 
     # --- [SHADERS]
 
@@ -377,29 +393,20 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         with typeset(self.metrics, style):
             return blf.dimensions(style.font, text)
 
-    def label(self, text: str, at: tuple[float, float], color: Color, style: FontStyle) -> None:
-        """Draws text as given in a font style under the blend mode it found."""
+    def label(self, text: str, at: tuple[float, float], color: Color, style: FontStyle, *, width: float | None = None, vertical: Align = Align.START) -> None:
+        """Draws text with the requested anchor, fitting it at grapheme boundaries when given a width."""
         font, x, y = style.font, *at
         with Canvas.blended("ALPHA"), typeset(self.metrics, style):
-            reach = 0.0 if style.align is Align.START else blf.dimensions(font, text)[0] * style.align.value
+            measured = (0.0, 0.0) if width is None and style.align is Align.START and vertical is Align.START else blf.dimensions(font, text)
+            if width is not None and measured[0] > width:
+                candidates = (f"{text[:end]}…" for end in reversed(tuple(grapheme_cluster_boundaries(text))) if end < len(text))
+                text, measured = next(((candidate, dimensions) for candidate in candidates if (dimensions := blf.dimensions(font, candidate))[0] <= width), ("", (0.0, 0.0)))
+            reach, rise = measured[0] * style.align.value, measured[1] * vertical.value
+            cosine, sine = math.cos(style.rotation), math.sin(style.rotation)
             blf.color(font, *color)
-            blf.position(font, x - reach * math.cos(style.rotation), y - reach * math.sin(style.rotation), 0.0)
+            blf.position(font, x - reach * cosine + rise * sine, y - reach * sine - rise * cosine, 0.0)
             UNCLIPPED()
             blf.draw(font, text)
-
-    def elided(self, text: str, style: FontStyle, width: float) -> str:
-        """Fits a caption on one line at the current interface scale."""
-        measure = partial(blf.dimensions, style.font)
-        with typeset(self.metrics, style):
-            match measure(text)[0] <= width, measure("…")[0] <= width:
-                case True, _:
-                    return text
-                case _, False:
-                    return ""
-                case _:
-                    ends = (0, *(index for index in range(1, len(text)) if combining(text[index]) == 0))
-                    index = bisect_right(ends, width, key=lambda end: measure(f"{text[:end]}…")[0]) - 1
-                    return f"{text[: ends[max(0, index)]]}…"
 
     @staticmethod
     def gradient(rect: Rect, bottom: Color, top: Color) -> None:
@@ -436,7 +443,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     *item.fill,
                     *(item.fill if item.top is None else item.top),
                     *item.edge,
-                    max(0.0, min(item.radius, 0.5 * min(item.rect.width, item.rect.height))),
+                    max(0.0, item.radius),
                     self.metrics.line(item.edge_width) if item.edge_width > 0.0 else 0.0,
                     0.0,
                     0.0,
@@ -455,8 +462,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         if captions:
             style = FontStyle(size=self.metrics.styles.widget, align=Align.CENTER)
             for rect, text, ink in captions:
-                x, y = rect.center
-                self.label(text, (x, y - self.measured(text, style)[1] * 0.5), ink, style)
+                self.label(text, rect.center, ink, style, vertical=Align.CENTER)
 
     def frame(self, rect: Rect, fill: Color, edge: Color, radius: float, *, edge_width: float = 1.0) -> None:
         """Draws a rounded frame via the reusable instanced storage buffer with zero per-rect GPU buffer allocations."""
@@ -493,7 +499,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Draws the live transparency checker or a supplied pattern at its device-pixel cell size."""
         style = Metrics.read().checker() if checker is None else checker
         if min(rect.width, rect.height, style.cell) > 0:
-            pattern(rect, style.secondary, style.primary, grid=(rect.width / style.cell, rect.height / style.cell))
+            pattern(rect, style.secondary, style.primary, cell=style.cell)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -526,21 +532,25 @@ def matrices() -> Generator[None]:
         yield
 
 
-def draw_batch(batch: gpu.types.GPUBatch, program: Program) -> None:
-    """Applies a program's native bindings and draws its batch."""
-    shader, setup = program
-    setup()
-    batch.draw(shader)
+def draw_batch(
+    batch: gpu.types.GPUBatch, program: Program | gpu.types.GPUShader, /, *, rect: Rect | None = None, blend: Blend | None = None, **uniforms: float | Sequence[float] | gpu.types.GPUTexture
+) -> None:
+    """Binds a native program and its typed uniforms under optional rectangle and blend scopes."""
+    shader, setup = (program, UNCLIPPED) if isinstance(program, gpu.types.GPUShader) else program
 
-
-def configured(program: Program, *uniforms: Callable[[], None]) -> Program:
-    """Adds native uniform bindings replayed before a program's setup at every draw."""
-    shader, previous = program
-
-    def setup() -> None:
-        seq.iter(lambda uniform: uniform())((*uniforms, previous))
-
-    return shader, setup
+    with Canvas.mapped(rect) if rect is not None else nullcontext(), Canvas.blended(blend) if blend is not None else nullcontext():
+        for name, value in uniforms.items():
+            match value:
+                case gpu.types.GPUTexture():
+                    shader.uniform_sampler(name, value)
+                case bool():
+                    shader.uniform_bool(name, value)
+                case int():
+                    shader.uniform_int(name, value)
+                case _:
+                    shader.uniform_float(name, value)
+        setup()
+        batch.draw(shader)
 
 
 @contextmanager
@@ -606,19 +616,31 @@ def captured(rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDA
 # --- [PROGRAMS]
 
 
-def quad_info(interface: gpu.types.GPUStageInterfaceInfo, vertex: str, fragment: str) -> gpu.types.GPUShaderCreateInfo:
+def quad_info(interface: gpu.types.GPUStageInterfaceInfo, vertex: str, fragment: str, *, display: bool = True) -> gpu.types.GPUShaderCreateInfo:
+    """Describes a unit-quad program with optional display RGB conversion."""
     info = gpu.types.GPUShaderCreateInfo()
     info.vertex_in(0, "VEC2", "pos")
     info.vertex_out(interface)
     info.push_constant("MAT4", "ModelViewProjectionMatrix")
-    info.push_constant("BOOL", "srgbTarget")
+    if display:
+        info.push_constant("BOOL", "srgbTarget")
+        fragment = (
+            """
+vec3 targeted(vec3 srgb) {
+    vec3 c = max(srgb, vec3(0.0));
+    return srgbTarget ? mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)) : srgb;
+}
+"""
+            + fragment
+        )
     info.fragment_out(0, "VEC4", "fragColor")
     info.vertex_source(vertex)
-    info.fragment_source(DECODED + fragment)
+    info.fragment_source(fragment)
     return info
 
 
 def quad_batch(info: gpu.types.GPUShaderCreateInfo) -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+    """Compiles and batches the unit quad for a shader description."""
     shader = gpu.shader.create_from_info(info)
     return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
 
@@ -630,12 +652,13 @@ def rounded_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     fragment = """
 void main() {
     RoundedBox box = boxes[boxIndex];
-    vec2 half_size = 0.5 * box.rect.zw;
-    vec2 q = abs(local - half_size) - half_size + box.widths.x;
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - box.widths.x;
-    float pixel = max(fwidth(d), 1e-6);
-    float inside = clamp(0.5 - d / pixel, 0.0, 1.0);
-    float rim = box.widths.y > 0.0 ? clamp(0.5 + (d + box.widths.y) / pixel, 0.0, 1.0) * box.edge.a : 0.0;
+    vec2 units = pixel_units(local);
+    vec2 half_size = 0.5 * box.rect.zw / units;
+    float radius = min(box.widths.x, min(half_size.x, half_size.y));
+    vec2 q = abs(local / units - half_size) - half_size + radius;
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float inside = clamp(0.5 - d, 0.0, 1.0);
+    float rim = box.widths.y > 0.0 ? clamp(0.5 + d + box.widths.y, 0.0, 1.0) * box.edge.a : 0.0;
     vec4 fill = mix(box.fill, box.top, clamp(local.y / max(box.rect.w, 1e-6), 0.0, 1.0));
     float body = fill.a * (1.0 - rim);
     fragColor = vec4(targeted(box.edge.rgb) * rim + targeted(fill.rgb) * body, rim + body) * inside;
@@ -644,7 +667,7 @@ void main() {
     interface = gpu.types.GPUStageInterfaceInfo("surface_rounded_rect")
     interface.smooth("VEC2", "local")
     interface.flat("INT", "boxIndex")
-    info = quad_info(interface, vertex, fragment)
+    info = quad_info(interface, vertex, PIXEL_UNITS + fragment)
     info.typedef_source("struct RoundedBox { vec4 rect; vec4 fill; vec4 top; vec4 edge; vec4 widths; };")
     info.storage_buf(0, "RoundedBox", "boxes[]", qualifiers={"READ"})
     return quad_batch(info)
@@ -686,27 +709,26 @@ def pattern_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
 void main() {
     vec4 first = vec4(targeted(firstColor.rgb), firstColor.a);
     vec4 second = vec4(targeted(secondColor.rgb), secondColor.a);
-    vec2 tile = floor(unitPos * gridSize);
-    fragColor = gridSize.x > 0.0
-        ? mix(first, second, mod(tile.x + tile.y, 2.0))
-        : mix(vec4(first.rgb * first.a, first.a), vec4(second.rgb * second.a, second.a), unitPos.y);
+    vec2 pixel = unitPos / pixel_units(unitPos);
+    if (cellSize > 0) {
+        vec2 tile = floor(pixel / float(cellSize));
+        fragColor = mix(first, second, mod(tile.x + tile.y, 2.0));
+    }
+    else {
+        fragColor = mix(vec4(first.rgb * first.a, first.a), vec4(second.rgb * second.a, second.a), unitPos.y);
+    }
 }
 """
-    info = quad_info(interface, vertex, fragment)
-    info.push_constant("VEC2", "gridSize")
+    info = quad_info(interface, vertex, PIXEL_UNITS + fragment)
+    info.push_constant("INT", "cellSize")
     info.push_constant("VEC4", "firstColor")
     info.push_constant("VEC4", "secondColor")
     return quad_batch(info)
 
 
-def pattern(rect: Rect, first: Color, second: Color, *, grid: tuple[float, float] = (0.0, 0.0)) -> None:
+def pattern(rect: Rect, first: Color, second: Color, *, cell: int = 0) -> None:
     shader, quad = pattern_program()
-    with Canvas.mapped(rect):
-        UNCLIPPED()
-        shader.uniform_float("firstColor", first)
-        shader.uniform_float("secondColor", second)
-        shader.uniform_float("gridSize", grid)
-        quad.draw(shader)
+    draw_batch(quad, shader, rect=rect, firstColor=first, secondColor=second, cellSize=cell)
 
 
 def programs(*clears: Callable[[], None]) -> Resource[None]:
@@ -733,10 +755,8 @@ PROGRAMS: Final = programs(rounded_program.cache_clear, textured_quad.cache_clea
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
-    "DECODED",
     "PROGRAMS",
     "QUAD",
-    "UNCLIPPED",
     "Align",
     "Blend",
     "Canvas",
@@ -744,14 +764,16 @@ __all__ = [
     "Control",
     "DrawType",
     "FontStyle",
+    "HitMap",
     "Program",
     "Rect",
     "RoundedRect",
     "Shadow",
     "captured",
-    "configured",
     "draw_batch",
     "image_transfer",
     "matrices",
     "programs",
+    "quad_batch",
+    "quad_info",
 ]

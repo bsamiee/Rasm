@@ -32,7 +32,7 @@ from ...data.rna.conditions import Condition, Setting
 from ...data.rna.paths import root_in
 from ...settings.attachments import Attachment
 from ...ui.drawing.canvas import Align, Canvas, FontStyle, Rect
-from ...ui.drawing.charts import Chart, GRID, Label, Layer, ruled, stop_histogram_chart, TRACE, vectorscope_chart
+from ...ui.drawing.charts import Chart, GRID, Label, Layer, PresentedChart, ruled, stop_histogram_chart, TRACE, vectorscope_chart
 from ...ui.drawing.handlers import Signal
 from ...ui.elements.menus import Append
 from ...ui.images.views import image_type, overlaid, RESULT
@@ -265,16 +265,13 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
     def chart(self, identity: Identity, metrics: Metrics) -> Outcome[Option[Chart]]:
         """Reads the already-computed `Chart` from `TONE_LATEST` for drawing without pixel reads, NumPy, or OCIO inside `POST_PIXEL`."""
+        return self._charted(identity, metrics).map(lambda shown: shown.map(snd))
+
+    def _charted(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[ToneRequest, Chart]]]:
         columns = self.units * metrics.unit
 
-        def shown(held: ResponseChart) -> Option[Chart]:
-            return (
-                root_in(bpy.types.Scene, bpy.context)
-                .filter(lambda _: held.shown)
-                .bind(lambda scene: TONE_LATEST[identity].shown(scene.session_uid))
-                .filter(lambda pair: pair[0].columns == columns)
-                .map(snd)
-            )
+        def shown(held: ResponseChart) -> Option[tuple[ToneRequest, Chart]]:
+            return root_in(bpy.types.Scene, bpy.context).filter(lambda _: held.shown).bind(lambda scene: TONE_LATEST[identity].shown(scene.session_uid)).filter(lambda pair: pair[0].columns == columns)
 
         return root_in(bpy.types.Screen, bpy.context).map(lambda screen: CHARTED.read(identity, screen).map(shown)).default_value(Ok(NOTHING))
 
@@ -332,26 +329,31 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def probe(chart: Chart, canvas: Canvas) -> None:
-        """Highlights the closest response sample and displays its encoded output."""
-        _, curve = chart.layers
-        plot = chart.bounds(canvas)
+    def probe(request: ToneRequest, presented: PresentedChart, canvas: Canvas) -> None:
+        """Highlights the closest presented sample and displays its source and encoded levels."""
+        _, curve = presented.chart.layers
+        plot = presented.bounds
         unit = canvas.metrics.unit
 
-        def drawn() -> None:
-            match chart.nearest(canvas, curve, reach=0.5 * unit):
-                case Some((x, y)):
-                    at = plot.x + x * plot.width, plot.y + y * plot.height
-                    size, ink = canvas.metrics.line(4.0), canvas.theme.text_hi
-                    canvas.frame(Rect(x=at[0] - 0.5 * size, y=at[1] - 0.5 * size, width=size, height=size), ink, ink, 0.5 * size)
-                    align = Align.START if x < 0.5 else Align.END
-                    style = FontStyle(size=canvas.metrics.styles.widget, align=align)
-                    baseline = min(at[1] + 0.4 * unit, plot.top - unit)
-                    canvas.label(f"{y:.2%}", (at[0] + (0.5 - align.value) * unit, baseline), ink, style)
-                case _:
-                    pass
+        match canvas.pointer.bind(lambda at: presented.nearest(curve, at, reach=0.5 * unit)):
+            case Some(sample):
+                x, y = sample.fraction
+                px, py = sample.pixel
+                size, ink = canvas.metrics.line(4.0), canvas.theme.text_hi
+                style = FontStyle(size=canvas.metrics.styles.widget, align=Align.START if x < 0.5 else Align.END)
+                low, high = request.window
+                source = GRAY * math.exp2(low + (high - low) * x)
 
-        canvas.clipped(plot, drawn)
+                def drawn() -> None:
+                    canvas.frame(Rect(x=px - 0.5 * size, y=py - 0.5 * size, width=size, height=size), ink, ink, 0.5 * size)
+                    baseline = min(py + 0.4 * unit, plot.top - unit)
+                    anchor = px + (0.5 - style.align.value) * unit
+                    available = plot.right - anchor if style.align is Align.START else anchor - plot.x
+                    canvas.label(f"{source:.2%} → {y:.2%}", (anchor, baseline), ink, style, width=available)
+
+                canvas.clipped(presented.clip, drawn)
+            case _:
+                pass
 
     @classmethod
     def header_row(cls) -> Append:
@@ -366,9 +368,29 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds request cache, screen switch, event-driven preview feed, and cached `POST_PIXEL` chart overlay."""
         signal = Signal()
-        read = partial(self.chart, identity)
-        overlay = overlaid(read, Chart.drawn, VIEWER_IMAGE, (signal, (CHARTED, "shown")))
-        probe = msgspec.structs.replace(overlay, drawn=self.probe, refreshes=(), cursor=Some("IMAGE_EDITOR"))
+        frames: dict[tuple[int, int], tuple[ToneRequest, PresentedChart]] = {}
+
+        def read(metrics: Metrics) -> Outcome[Option[Option[tuple[ToneRequest, Chart]]]]:
+            return self._charted(identity, metrics).map(Some)
+
+        def painted(shown: Option[tuple[ToneRequest, Chart]], canvas: Canvas) -> None:
+            key = canvas.region.as_pointer(), canvas.space.as_pointer()
+            match shown:
+                case Some((request, chart)):
+                    if (presented := chart.drawn(canvas)) is not None:
+                        frames[key] = request, presented
+                case _:
+                    frames.pop(key, None)
+
+        def hover(shown: Option[tuple[ToneRequest, Chart]], canvas: Canvas) -> None:
+            match shown, frames.get((canvas.region.as_pointer(), canvas.space.as_pointer())):
+                case Some((current, _)), (request, presented) if request.sampling.scene == current.sampling.scene and presented.extent == canvas.extent:
+                    self.probe(request, presented, canvas)
+                case _:
+                    pass
+
+        overlay = overlaid(read, painted, VIEWER_IMAGE, (signal, (CHARTED, "shown")))
+        probe = msgspec.structs.replace(overlay, drawn=hover, refreshes=(), cursor=Some("IMAGE_EDITOR"))
         with Latest.invalidating(identity, TONE_LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
             yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.area)), overlay, probe))
 

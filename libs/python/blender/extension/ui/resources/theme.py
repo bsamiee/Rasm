@@ -115,11 +115,6 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
         return self.preferences.themes[0]
 
     @property
-    def ui(self) -> bpy.types.ThemeUserInterface:
-        """Active interface colors and widget roles."""
-        return self.theme.user_interface
-
-    @property
     def styles(self) -> bpy.types.ThemeStyle:
         """Active UI font roles for use with the default BLF face."""
         return self.preferences.ui_styles[0]
@@ -130,7 +125,7 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
 
     def checker(self) -> Checker:
         """Reads transparency checker."""
-        ui = self.ui
+        ui = self.theme.user_interface
         return Checker(primary=display_color(ui.transparent_checker_primary), secondary=display_color(ui.transparent_checker_secondary), cell=ui.transparent_checker_size * self.pixel_size)
 
 

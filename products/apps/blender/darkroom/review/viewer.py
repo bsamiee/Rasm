@@ -11,7 +11,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
-from gpu_extras.batch import batch_for_shader
 import msgspec
 
 from rasm.blender.commands.modal import Modal, Travel
@@ -24,7 +23,7 @@ from rasm.blender.data.rna.paths import RnaPath, rooted
 from rasm.blender.data.rna.snapshots import assigned, Snapshot
 from rasm.blender.render.color.spaces import NO_LOOK
 from rasm.blender.render.outputs.results import active_render_slot
-from rasm.blender.ui.drawing.canvas import Align, Canvas, ColorTransfer, configured, draw_batch, FontStyle, QUAD, Rect, UNCLIPPED
+from rasm.blender.ui.drawing.canvas import Align, Canvas, ColorTransfer, draw_batch, FontStyle, quad_batch, quad_info, Rect
 from rasm.blender.ui.resources.theme import Color
 from rasm.blender.ui.screens.areas import AreaRef, Located, reached, render_viewer_image
 from rasm.records.faults import Fault, joined, Outcome, Reason
@@ -93,18 +92,9 @@ class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         rect = Rect(x=wx - 0.5 * diameter, y=wy - 0.5 * diameter, width=diameter, height=diameter)
         shader, quad = loupe_program()
         ring: Color = (1.0, 1.0, 1.0, 0.85)
-        with Canvas.mapped(rect), Canvas.blended("ALPHA_PREMULT"):
-            draw_batch(
-                quad,
-                configured(
-                    (shader, UNCLIPPED),
-                    partial(shader.uniform_sampler, "image", self.texture),
-                    partial(shader.uniform_float, "uvBox", (*uv, *uv_span)),
-                    partial(shader.uniform_float, "size", (diameter, border)),
-                    partial(shader.uniform_bool, "encode", self.transfer is ColorTransfer.LINEAR_TO_SRGB),
-                    partial(shader.uniform_float, "borderColor", ring),
-                ),
-            )
+        draw_batch(
+            quad, shader, rect=rect, blend="ALPHA_PREMULT", image=self.texture, uvBox=(*uv, *uv_span), size=(diameter, border), encode=self.transfer is ColorTransfer.LINEAR_TO_SRGB, borderColor=ring
+        )
         label_size = float(canvas.metrics.scaled(9.0))
         canvas.label(self.zoom.caption, (wx, rect.y - label_size - float(canvas.metrics.scaled(3.0))), ring, FontStyle(size=label_size, align=Align.CENTER))
 
@@ -161,20 +151,13 @@ void main() {
 """
     interface = gpu.types.GPUStageInterfaceInfo("pixel_loupe")
     interface.smooth("VEC2", "local")
-    info = gpu.types.GPUShaderCreateInfo()
+    info = quad_info(interface, vertex, fragment, display=False)
     info.sampler(0, "FLOAT_2D", "image")
-    info.vertex_in(0, "VEC2", "pos")
-    info.vertex_out(interface)
-    info.push_constant("MAT4", "ModelViewProjectionMatrix")
     info.push_constant("VEC4", "uvBox")
     info.push_constant("VEC2", "size")
     info.push_constant("BOOL", "encode")
     info.push_constant("VEC4", "borderColor")
-    info.fragment_out(0, "VEC4", "fragColor")
-    info.vertex_source(vertex)
-    info.fragment_source(fragment)
-    shader = gpu.shader.create_from_info(info)
-    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+    return quad_batch(info)
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------

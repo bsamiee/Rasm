@@ -1,7 +1,7 @@
 """Plot geometry, lazy GPU marks, and View2D-compatible chart placement."""
 
 from collections.abc import Callable, Iterable
-from functools import cached_property, partial
+from functools import cache, cached_property, partial
 from itertools import chain
 import math
 from typing import Final, Literal, Self
@@ -36,9 +36,9 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Immutable plot-fraction geometry uploaded on its first draw."""
 
     primitive: Mark
-    positions: NDArray[numpy.float32]
-    colors: NDArray[numpy.float32]
-    indices: Option[NDArray[numpy.uint32]]
+    _positions: bytes
+    _colors: bytes
+    _elements: Option[tuple[bytes, tuple[int, ...]]]
     blend: Blend
     width: float
 
@@ -47,23 +47,34 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         cls, primitive: Mark, positions: NDArray[numpy.float32], color: Color | NDArray[numpy.float32], *, indices: Option[NDArray[numpy.uint32]] = NOTHING, blend: Blend = "ALPHA", width: float = 1.0
     ) -> Self:
         """Retains chart geometry and vertex colors without requiring an active GPU context."""
-        points = numpy.array(positions, dtype=numpy.float32, order="C")
-        colors = numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (len(points), 4)).copy()
-        elements = indices.map(lambda held: numpy.array(held, dtype=numpy.uint32, order="C"))
-        return cls(primitive=primitive, positions=points, colors=colors, indices=elements, blend=blend, width=width)
+        points = numpy.asarray(positions, dtype=numpy.float32).reshape(-1, 2)
+        colors = numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (len(points), 4))
+        elements = indices.map(lambda held: (numpy.asarray(held, dtype=numpy.uint32).tobytes(), held.shape))
+        return cls(primitive=primitive, _positions=points.tobytes(), _colors=colors.tobytes(), _elements=elements, blend=blend, width=width)
 
     @property
-    def samples(self) -> NDArray[numpy.float32]:
-        """Positions in index order for hit testing and non-indexable primitives."""
-        return self.indices.map(lambda elements: self.positions[elements.ravel()]).default_value(self.positions)
+    def positions(self) -> NDArray[numpy.float32]:
+        """Read-only vertex positions in source order."""
+        return numpy.frombuffer(self._positions, dtype=numpy.float32).reshape(-1, 2)
+
+    @property
+    def colors(self) -> NDArray[numpy.float32]:
+        """Read-only vertex colors in source order."""
+        return numpy.frombuffer(self._colors, dtype=numpy.float32).reshape(-1, 4)
+
+    @property
+    def indices(self) -> Option[NDArray[numpy.uint32]]:
+        """Read-only indices with their original topology."""
+        return self._elements.map(lambda held: numpy.frombuffer(held[0], dtype=numpy.uint32).reshape(held[1]))
 
     @cached_property
     def _paint(self) -> Callable[[Canvas], None] | None:
-        if not self.positions.size or self.indices.map(lambda held: held.size == 0).default_value(value=False):
-            return None
         primitive, points, colors, indices = self.primitive, self.positions, self.colors, self.indices
-        if primitive in {"POINTS", "LINE_STRIP"}:
-            points, colors = self.samples, indices.map(lambda held: colors[held.ravel()]).default_value(colors)
+        if not points.size or indices.map(lambda held: held.size == 0).default_value(value=False):
+            return None
+        if primitive in {"POINTS", "LINE_STRIP"} and isinstance(indices, Some):
+            order = indices.value.ravel()
+            points, colors = points[order], colors[order]
             indices = NOTHING
         match primitive:
             case "POINTS":
@@ -117,43 +128,73 @@ class Chart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         width, height = self.width * scale, self.height * scale
         return Rect(x=extent.x + margin + (extent.width - 2.0 * margin - width) * self.corner.value, y=extent.y + margin, width=width, height=height)
 
-    def nearest(self, canvas: Canvas, layer: Layer, /, *, reach: float, plot: Rect | None = None) -> Option[tuple[float, float]]:
-        """Returns the closest visible sample in plot fractions within a device-pixel reach of the cursor."""
-        bounds = self.bounds(canvas) if plot is None else plot
-        clip = bounds.intersection(canvas.extent)
-
-        def nearest(xy: tuple[int, int]) -> Option[tuple[float, float]]:
-            points = layer.samples
-            pixels = points * (bounds.width, bounds.height) + (bounds.x, bounds.y)
-            visible = numpy.flatnonzero((pixels >= (clip.x, clip.y)).all(axis=1) & (pixels <= (clip.right, clip.top)).all(axis=1))
-            distances = numpy.sum(numpy.square(pixels[visible] - xy), axis=1)
-            if distances.size and distances[index := int(distances.argmin())] <= reach * reach:
-                x, y = points[visible[index]]
-                return Some((float(x), float(y)))
-            return NOTHING
-
-        return canvas.pointer.filter(lambda xy: clip.contains(*xy)).bind(nearest)
-
-    def drawn(self, canvas: Canvas, *, plot: Rect | None = None) -> None:
+    def drawn(self, canvas: Canvas, *, plot: Rect | None = None) -> "PresentedChart | None":
         """Draws a chart in the supplied pixel rectangle or the fitted editor corner."""
         bounds = self.bounds(canvas) if plot is None else plot
         metrics, theme = canvas.metrics, canvas.theme
-        ui, font = metrics.ui, metrics.styles.widget
+        ui, font = metrics.theme.user_interface, metrics.styles.widget
         style = FontStyle(size=font)
         size = metrics.font(font)
         pitch = size + metrics.spaced(Spacing.BUTTON_Y)
         ink = theme.text
 
-        def plotted() -> None:
+        def plotted() -> PresentedChart:
             canvas.frame(bounds, theme.back, display_color(ui.panel_outline), ui.panel_roundness * metrics.unit * 0.5)
             with Canvas.mapped(bounds):
                 seq.iter(lambda layer: layer.drawn(canvas))(self.layers)
-            labels = ((label.text, (bounds.x + label.x * bounds.width + size / 2 * (1 - 2 * label.align.value), bounds.y + label.y * bounds.height + size / 2), label.align) for label in self.labels)
+            labels = ((label.text, (x + size * (0.5 - label.align.value), y + size * 0.5), label.align) for label in self.labels for x, y in (bounds.at(label.x, label.y),))
             caption_x = bounds.x + size / 2 + (bounds.width - size) * self.corner.value
             captions = ((line, (caption_x, bounds.top - index * pitch), self.corner) for index, line in enumerate(self.caption, 1))
             seq.iter(lambda row: canvas.label(row[0], row[1], ink, msgspec.structs.replace(style, align=row[2])))(chain(labels, captions))
+            return PresentedChart(chart=self, bounds=bounds, extent=canvas.extent)
 
-        canvas.clipped(bounds, plotted)
+        return canvas.clipped(bounds, plotted)
+
+
+class Sample(msgspec.Struct, frozen=True, kw_only=True):
+    """A displayed sample's source vertex, plot fractions, and region pixel position."""
+
+    index: int
+    fraction: tuple[float, float]
+    pixel: tuple[float, float]
+
+
+class PresentedChart(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+    """A chart's last painted placement and lazily projected samples in one region."""
+
+    chart: Chart
+    bounds: Rect
+    extent: Rect
+
+    @cached_property
+    def clip(self) -> Rect:
+        """Visible plot coverage independent of Blender's current redraw scissor."""
+        return self.bounds.intersection(self.extent)
+
+    @cached_property
+    def _visible(self) -> Callable[[Layer], tuple[NDArray[numpy.uint32], NDArray[numpy.float64]]]:
+        @cache
+        def projected(layer: Layer) -> tuple[NDArray[numpy.uint32], NDArray[numpy.float64]]:
+            bounds, clip, source = self.bounds, self.clip, layer.positions
+            indices = layer.indices.map(lambda elements: elements.ravel()).default_with(lambda: numpy.arange(len(source), dtype=numpy.uint32))
+            pixels = numpy.asarray(source[indices] * (bounds.width, bounds.height) + (bounds.x, bounds.y), dtype=numpy.float64)
+            visible = ((pixels >= (clip.x, clip.y)) & (pixels <= (clip.right, clip.top))).all(axis=1)
+            return indices[visible], pixels[visible]
+
+        return projected
+
+    def nearest(self, layer: Layer, pointer: tuple[float, float], /, *, reach: float) -> Option[Sample]:
+        """Finds the closest drawn vertex within a device-pixel reach, breaking ties in draw order."""
+        if not self.clip.contains(*pointer):
+            return NOTHING
+        indices, pixels = self._visible(layer)
+        distances = numpy.sum(numpy.square(pixels - pointer), axis=1)
+        if distances.size and distances[nearest := int(distances.argmin())] <= reach * reach:
+            index = int(indices[nearest])
+            x, y = layer.positions[index]
+            px, py = pixels[nearest]
+            return Some(Sample(index=index, fraction=(float(x), float(y)), pixel=(float(px), float(py))))
+        return NOTHING
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -263,4 +304,4 @@ def vectorscope_chart(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GRID", "TRACE", "Chart", "Label", "Layer", "ruled", "stop_histogram_chart", "vectorscope_chart"]
+__all__ = ["GRID", "TRACE", "Chart", "Label", "Layer", "PresentedChart", "Sample", "ruled", "stop_histogram_chart", "vectorscope_chart"]

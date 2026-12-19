@@ -44,7 +44,7 @@ from ..nodes.images import Generated, Loaded
 from ..nodes.interface import Interface, Socket
 from ..nodes.reconcile import NodeGroup, reconciled
 from ..nodes.stock import StockInput
-from ..nodes.terms import Expr, group_input, math, Term, vector, xyz
+from ..nodes.terms import Expr, group_input, math, Scalar, Term, vector, xyz
 from ..nodes.trees import emptied, tree_of
 from ..settings.storage import Stored
 from .objects import ObjectState, targets
@@ -55,6 +55,7 @@ type ColorExpr = Annotated[Expr, bpy.types.NodeSocketColor]
 type VectorExpr = Annotated[Expr, bpy.types.NodeSocketVector]
 type ShadingSetup = Textured | Clay | Emissive | Utility
 type Bsdf = type[bpy.types.ShaderNodeBsdfPrincipled | bpy.types.ShaderNodeBsdfOpenPBR]
+type ImageSource = Path | bpy.types.Image | Content
 
 
 class MapKind(IntEnum):
@@ -125,8 +126,25 @@ IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["exten
 FIELDS: Final = Ownership(kind=bpy.types.Image, key="material_fields", saved=Saved.USED)
 DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False))
 FILM_THICKNESS: Final = "Thin Film Thickness"
+FILM_WEIGHT: Final = "Thin Film Weight"
 
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+class ThinFilm(msgspec.Struct, frozen=True):
+    """Optical film thickness in micrometers, indices of refraction, and coverage."""
+
+    thickness_um: Scalar
+    ior: Scalar | None = None
+    substrate_ior: Scalar | None = None
+    weight: Scalar | None = None
+
+    def inputs(self, kind: Bsdf, /) -> dict[str, Term]:
+        """Maps optical quantities into shader units and carries film coverage."""
+        openpbr = kind is bpy.types.ShaderNodeBsdfOpenPBR
+        thickness = self.thickness_um if openpbr else math("MULTIPLY", self.thickness_um, 1000.0)
+        terms = ((FILM_THICKNESS, thickness), ("Thin Film IOR", self.ior), ("Specular IOR" if openpbr else "IOR", self.substrate_ior), (FILM_WEIGHT, self.weight))
+        return {name: term for name, term in terms if term is not None}
 
 
 class DisplacementMap(msgspec.Struct, frozen=True, kw_only=True):
@@ -198,31 +216,37 @@ class Materials(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def film_thickness(film_nm: Term | None, kind: Bsdf, /) -> dict[str, Term]:
-    return {} if film_nm is None else {FILM_THICKNESS: math("MULTIPLY", film_nm, 1e-3) if kind is bpy.types.ShaderNodeBsdfOpenPBR else film_nm}
-
-
-def native_bsdf(inputs: Mapping[str, Term], kind: Bsdf, /, *, coverage: Term | None, physical_film: bool) -> Expr:
+def _closure(inputs: Mapping[str, Term], kind: Bsdf, film: ThinFilm | None, /, *, coverage: Term | None) -> Expr:
     openpbr = kind is bpy.types.ShaderNodeBsdfOpenPBR
     alpha = "Geometry Opacity" if openpbr else "Alpha"
     opacity = inputs.get(alpha)
     cutout = {} if coverage is None else {alpha: coverage if opacity is None else math("MULTIPLY", opacity, coverage)}
-    weight = "Thin Film Weight"
-    film = {weight: math("GREATER_THAN", inputs[FILM_THICKNESS], 0.0)} if openpbr and physical_film and weight not in inputs else {}
-    return Expr(kind=kind, inputs=tuple({**inputs, **cutout, **film}.items()), socket="BSDF", socket_type=bpy.types.NodeSocketShader)
+    supplied = {name: term for name, term in inputs.items() if openpbr or name != FILM_WEIGHT} | cutout
+
+    def shader(terms: Mapping[str, Term], /) -> Expr:
+        return Expr(kind=kind, inputs=tuple(terms.items()), socket="BSDF", socket_type=bpy.types.NodeSocketShader)
+
+    match film, inputs.get(FILM_WEIGHT):
+        case ThinFilm(), None if openpbr:
+            return shader(supplied | {FILM_WEIGHT: math("GREATER_THAN", supplied[FILM_THICKNESS], 0.0)})
+        case ThinFilm(), weight if not openpbr and weight is not None and weight != 1.0:
+            bare = shader({**supplied, FILM_THICKNESS: 0.0})
+            return bare if weight == 0.0 else Expr.of(bpy.types.ShaderNodeMixShader, weight, bare, shader(supplied), socket_type=bpy.types.NodeSocketShader)
+        case _:
+            return shader(supplied)
 
 
-def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled, coverage: Term | None = None, film_nm: Term | None = None) -> Expr:
+def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled, coverage: Term | None = None, film: ThinFilm | None = None) -> Expr:
     """Builds an editable shader from native input identifiers and their terms.
 
     Missing inputs retain Blender defaults. Coverage can gate native opacity.
-    Explicit film_nm supplies physical thickness in nanometers for either shader.
-    Positive physical thickness activates OpenPBR film when weight is omitted.
+    Optical film covers the same substrate in both shaders. Explicit native inputs
+    override its socket values. Coverage gates opacity separately from film weight.
 
     Returns:
         Native BSDF output expression.
     """
-    return native_bsdf({**inputs, **film_thickness(film_nm, kind)}, kind, coverage=coverage, physical_film=film_nm is not None)
+    return _closure({**(film.inputs(kind) if film is not None else {}), **inputs}, kind, film, coverage=coverage)
 
 
 def bsdf_group(
@@ -234,32 +258,40 @@ def bsdf_group(
     inputs: Mapping[str, Term] = MappingProxyType({}),
     compose: Mapping[str, Callable[[Term, Expr], Term]] = MappingProxyType({}),
     coverage: Term | None = None,
-    film_nm: Term | None = None,
+    film: ThinFilm | None = None,
 ) -> Outcome[NodeGroup]:
     """Exposes selected native inputs with their Blender socket type, bounds and defaults.
 
     Editable input keys are native BSDF socket identifiers. A None default
-    inherits the stock value. Each shared input takes a composition of its
-    generated term in the native socket's units and its editable socket term.
+    inherits the stock value. Editable inputs override generated values.
+    A composition combines their terms in the native socket's units.
+    Principled film coverage uses OpenPBR's Thin Film Weight socket control.
 
     Returns:
         Editable shader group or a fault naming its refused input.
     """
-    generated = {**inputs, **film_thickness(film_nm, kind)}
-    shared = generated.keys() & editable.keys()
-    if unmatched := shared ^ compose.keys():
-        return Error(Fault.of(Reason.OUTSIDE, key, tuple(sorted(unmatched)), member="a composition for each shared BSDF input"))
-
+    generated = {**(film.inputs(kind) if film is not None else {}), **inputs}
     output = Socket(key="surface", kind=bpy.types.NodeSocketShader)
     interface = Interface(
-        inputs=tuple(Socket(key="_".join(map(str.lower, words(name))), kind=StockInput(node=kind, input=name), name=name, default_value=default) for name, default in editable.items()),
+        inputs=tuple(
+            Socket(
+                key="_".join(map(str.lower, words(name))),
+                kind=StockInput(node=bpy.types.ShaderNodeBsdfOpenPBR if name == FILM_WEIGHT and film is not None else kind, input=name),
+                name=name,
+                default_value=default,
+            )
+            for name, default in editable.items()
+        ),
         outputs=(output,),
     )
 
     def authored(native: Interface) -> Outcome[NodeGroup]:
-        controls = {name: group_input(socket.key, socket.refined) for name, socket in zip(editable, native.inputs, strict=True)}
-        combined = {name: combine(generated[name], controls[name]) for name, combine in compose.items()}
-        shader = native_bsdf(generated | controls | combined, kind, coverage=coverage, physical_film=film_nm is not None)
+        controls = {
+            name: combine(generated[name], control) if name in generated and (combine := compose.get(name)) is not None else control
+            for name, socket in zip(editable, native.inputs, strict=True)
+            for control in (group_input(socket.key, socket.refined),)
+        }
+        shader = _closure(generated | controls, kind, film, coverage=coverage)
         return built(key, native, {output.key: shader}, bpy.types.ShaderNodeTree)
 
     return interface.resolved().bind(authored)
@@ -294,7 +326,7 @@ def uv_frame(name: str, /) -> tuple[Expr, Expr]:
     )
 
 
-def image_texture(source: Path | bpy.types.Image | Content, coordinates: Term | None = None, /, *, tag: Tag | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> Expr:
+def image_texture(source: ImageSource, coordinates: Term | None = None, /, *, tag: Tag | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> Expr:
     """Samples image color with an independently addressable alpha output.
 
     Paths use the given color and alpha roles. Existing images and content
@@ -314,7 +346,7 @@ def image_texture(source: Path | bpy.types.Image | Content, coordinates: Term | 
     )
 
 
-def image_fields(source: Path | bpy.types.Image | Content, /, *, coordinates: Term | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> tuple[Expr, Expr, Expr, Expr]:
+def image_fields(source: ImageSource, /, *, coordinates: Term | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> tuple[Expr, Expr, Expr, Expr]:
     """Samples independent RGBA components, loading file paths and tile templates as raw data."""
     image = image_texture(source, coordinates, tag=DATA_TAG, members=members)
     split = Expr.of(bpy.types.ShaderNodeSeparateColor, image, members={"mode": "RGB"})
@@ -548,10 +580,12 @@ __all__ = [
     "DataPass",
     "DisplacementMap",
     "Emissive",
+    "ImageSource",
     "MapKind",
     "Materials",
     "TextureProjection",
     "Textured",
+    "ThinFilm",
     "Utility",
     "bsdf",
     "bsdf_group",

@@ -20,6 +20,7 @@ dependencies = [
     "structlog",                          # Stdlib level names of the log preference
     "typing-extensions",                  # Runtime `TypeForm` schemas where `typing` lacks `TypeForm`
     "typing-inspection",                  # Annotation metadata and generic type-alias inspection
+    "uniseg>=0.10.1",
 
     # --- [TELEMETRY]
 

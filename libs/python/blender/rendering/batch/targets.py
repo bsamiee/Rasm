@@ -1,7 +1,6 @@
 """B-Renderon queues and job files."""
 
 from collections.abc import Iterable
-from functools import partial
 from pathlib import Path, PurePath
 from typing import Final
 
@@ -12,8 +11,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Case
 from rasm.records.stores import committed, RecordFile
 
-from .host import HostCommands, Program, RunCommand, RunFile
-from .processes import reaped
+from .host import HostCommands, Program, RunFile
 from .queue import Job, RENDER_QUEUE_DECODER, RenderQueue
 from .supervision import LocalMachine
 
@@ -71,7 +69,7 @@ class Renderon(Case, frozen=True, kw_only=True):
                 case None:
                     return Ok(file)
                 case program:
-                    return host.launch(host.argv(RunCommand.SUPERVISE, Program(key=stem, argv=(program, "-sq", file))), detached=True).map(partial(reaped, file))
+                    return host.supervised(Program(key=stem, argv=(program, "-sq", file)), file)
 
         return (
             accumulated(
@@ -79,6 +77,7 @@ class Renderon(Case, frozen=True, kw_only=True):
                 for cause, member in (
                     (tuple(part for part, job in enumerate(queue.jobs) if job.prerequisites), "jobs without prerequisites"),
                     (tuple((part, job.frames) for part, job in enumerate(queue.jobs) if job.frames.start < 0), "nonnegative absolute frames"),
+                    (tuple(job.title for job in queue.jobs if job.requires_extension), f"{JobFile.__name__} target for extension rendering"),
                 )
                 if cause
             )

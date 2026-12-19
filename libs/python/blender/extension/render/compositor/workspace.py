@@ -2,9 +2,9 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cached_property, partial
-from itertools import chain, groupby
+from itertools import chain, groupby, islice
 from types import MappingProxyType, MemberDescriptorType
-from typing import Annotated
+from typing import Annotated, Final
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 import bpy
@@ -25,28 +25,30 @@ from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration
 from ...data.rna.descriptors import Descriptor, Value
 from ...data.rna.enums import choices, EnumItem
-from ...data.rna.paths import rna_definition, root_in, rooted, Struct
+from ...data.rna.paths import rna_definition, rooted, Struct
 from ...data.rna.properties import Callbacks, rebound
-from ...nodes.addressing import owned
+from ...nodes.addressing import interface_sockets, InterfaceKeys, owned
 from ...nodes.content import Content
 from ...nodes.interface import InterfacePanel, item_key
 from ...nodes.items import MenuItem
 from ...settings.attachments import Attachment
 from ...ui.elements.panels import Beside, Panel
+from ...ui.layout.lists import ItemList
 from ...ui.layout.members import Member
-from ...ui.layout.rows import even, FUNCTIONS, gridded, Keywords, Layout, operator_button, Property, realized, RowContent, RowDraw
+from ...ui.layout.rows import even, gridded, Keywords, Layout, operator_button, Property, realized, RowContent, RowDraw
 from ...ui.layout.sections import field_rows, Section
-from ...ui.layout.text import Label
 from .catalog import OfferedEffects
 from .effects import CompositorEffect, CompositorRecord
-from .entries import composites, Named
-from .inputs import entry_input
+from .entries import composites, Enabled, Named, Toward
+from .inputs import interface_input
 from .viewers import Viewers
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 type FilePath = Annotated[str, msgspec.Meta(min_length=1)]
+
+ACTIVE_ENTRY: Final = Member(root=bpy.types.Scene, path=("compositor_effects", "active"))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -201,45 +203,23 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [DRAWING]
 
-    def parts(self, identity: Identity) -> Outcome[RowDraw]:
-        """Realizes each offered effect's body once: grading wheels, record field buttons, registered scene settings, and own rows."""
+    def parts(self, identity: Identity, *, include_inputs: bool) -> Outcome[RowDraw]:
+        """Realizes each offered effect's controls, including direct socket inputs when the stock list is absent."""
 
         def settings[G: bpy.types.PropertyGroup](attachment: Attachment[G]) -> Outcome[RowDraw]:
             return attachment.bound(identity).bind(lambda attached: realized(field_rows(attached.form, attachment.key), identity).map(lambda draw: partial(scened_draw, attached.struct, draw)))
 
         def body(row: CompositorEffect) -> Outcome[tuple[Key, RowDraw]]:
             scened = accumulated(settings(held) for held in row.registers if isinstance(held, Attachment) and held.owner is bpy.types.Scene)
-            wheels = Layout(
-                rows=tuple(
-                    Layout(
-                        rows=(
-                            Label(text=panel.title, function=FUNCTIONS["label"]),
-                            Layout(
-                                rows=(
-                                    Layout(
-                                        container=Some(partial(gridded, "")),
-                                        rows=(
-                                            Property(
-                                                target=color, control=lambda layout, owner, member: layout.template_color_picker(owner, member, value_slider=True, lock_luminosity=True, cubic=True)
-                                            ),
-                                        ),
-                                    ),
-                                    Property(target=color),
-                                    Property(target=slider, keywords={"slider": True}),
-                                )
-                            ),
-                        ),
-                        container=Some(lambda layout: layout.column()),
-                    )
-                    for _, panel, _, _ in row.interface.walked()
-                    if isinstance(panel, InterfacePanel) and not panel.panels and len(panel.inputs) == 2
-                    for hue, luma in (panel.inputs,)
-                    if hue.stock.is_none() and luma.stock.is_none() and hue.base is bpy.types.NodeSocketColor and luma.base is bpy.types.NodeSocketFloat
-                    for color, slider in ((Member[type[Struct]](root=bpy.types.bpy_struct, path=("value",), reach=Some(partial(reached_input, identity, socket.key))) for socket in (hue, luma)),)
-                ),
-                container=Some(even),
+            wheels = tuple(
+                panel
+                for _, panel, _, _ in row.interface.walked()
+                if isinstance(panel, InterfacePanel) and not panel.panels and len(panel.inputs) == 2
+                for hue, luma in (panel.inputs,)
+                if hue.stock.is_none() and luma.stock.is_none() and hue.base is bpy.types.NodeSocketColor and luma.base is bpy.types.NodeSocketFloat
             )
-            return scened.bind(lambda drawn: realized((wheels, partial(self.fielded, identity, row), *drawn, *row.rows), identity).map(lambda draw: (row.kind, draw)))
+            controls = partial(effect_inputs, identity, wheels, include_inputs=include_inputs)
+            return scened.bind(lambda drawn: realized((controls, partial(self.fielded, identity, row), *drawn, *row.rows), identity).map(lambda draw: (row.kind, draw)))
 
         return accumulated(map(body, self.rows.rows)).map(lambda found: partial(self.shown, identity, dict(found)))
 
@@ -347,19 +327,39 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
-    @cached_property
-    def section(self) -> Section:
+    def section(self, *, include_inputs: bool = False) -> Section:
         """Section over the active entry, open by default and dimmed while the scene renders without compositing."""
         header = Layout(builder=Some(lambda identity: Ok((partial(self.commanded, identity),))), container=Some(lambda layout: layout.row(align=True)))
-        body = Layout(builder=Some(lambda identity: self.parts(identity).map(lambda draw: (draw,))))
-        return Section(
-            key="active_effect",
-            holder=Some(Member(root=bpy.types.Scene, path=("compositor_effects", "active"))),
-            condition=Some(composites),
-            rows=(*self.leading, body, self.viewers, *self.trailing),
-            header=(*self.header, header),
-            opened=True,
+        body = Layout(builder=Some(lambda identity: self.parts(identity, include_inputs=include_inputs).map(lambda draw: (draw,))))
+        return Section(key="active_effect", holder=Some(ACTIVE_ENTRY), condition=Some(composites), rows=(*self.leading, body, self.viewers, *self.trailing), header=(*self.header, header), opened=True)
+
+    @cached_property
+    def stack(self) -> Layout:
+        """Native scene effect list and inspector for editors outside Compositor Properties."""
+        listed = ItemList(
+            key="scene_effects",
+            collection=Member(root=ACTIVE_ENTRY.root, path=ACTIVE_ENTRY.path[:-1]),
+            active=Some(ACTIVE_ENTRY),
+            cells=tuple(Property(target=Member(root=bpy.types.SceneCompositorEffect, path=flag.descriptor.member), keywords={"text": ""}) for flag in Enabled),
+            side=(Layout(builder=Some(lambda identity: Ok((partial(self.stack_actions, identity),)))),),
+            keywords={"sort_lock": True},
         )
+        return Layout(rows=(listed, self.section(include_inputs=True)), prerequisites=(self,))
+
+    def stack_actions(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+        """Draws catalog edits of the active owned effect."""
+        match context.scene:
+            case bpy.types.Scene() as scene if isinstance(entry := scene.compositor_effects.active, bpy.types.SceneCompositorEffect) and self.rows.row(identity, entry).is_some():
+                actions = (
+                    (self.rows.removing, "REMOVE", {}),
+                    *((self.rows.moving, icon, {"toward": step.name}) for step, icon in ((Toward.UP, "TRIA_UP"), (Toward.DOWN, "TRIA_DOWN"))),
+                    (self.rows.moving, "SORT_ASC", {}),
+                )
+                seq.iter(identity.telemetry.faulted)(
+                    operator_button(layout, identity, Placement(command, {"name": entry.name, **values}), {"text": "", "icon": icon}) for command, icon, values in actions
+                )
+            case _:
+                pass
 
     # --- [REGISTRATION]
 
@@ -372,7 +372,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the field commands and the panel beside the stock effect list."""
         at = Beside(SCENE_PT_compositor_effects)
         preview = Section(key="compositor_preview", rows=(Layout(builder=Some(lambda _: Ok((preview_controls,)))),), holder=Some(Member(root=bpy.types.Scene, path=("render",))))
-        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section, at=at), Panel(section=preview, at=at)
+        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section(), at=at), Panel(section=preview, at=at)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -389,6 +389,44 @@ def preview_controls(layout: bpy.types.UILayout, holder: Struct, _context: bpy.t
             scale = row.row()
             scale.active = holder.compositor_proxy_use_preview_scale
             scale.prop(holder, "compositor_proxy_preview_scale", text="")
+        case _:
+            pass
+
+
+def effect_inputs(identity: Identity, wheels: tuple[InterfacePanel, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /, *, include_inputs: bool) -> None:
+    """Draws the effect's native grading wheels and, where needed, the remaining exposed socket values."""
+    match holder:
+        case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry if wheels or include_inputs:
+            keys = InterfaceKeys.of(group, identity)
+            columns = even(layout) if wheels else layout
+            wheel_sockets = frozenset(socket.key for panel in wheels for socket in panel.inputs)
+            for wheel, color, luma in (
+                (panel, color, luma)
+                for panel in wheels
+                for hue, light in (panel.inputs,)
+                for color in keys.bound(entry, hue.key).to_option().to_list()
+                for luma in keys.bound(entry, light.key).to_option().to_list()
+            ):
+                column = columns.column()
+                column.label(text=wheel.title)
+                gridded("", column).template_color_picker(color, "value", value_slider=True, lock_luminosity=True, cubic=True)
+                column.prop(color, "value")
+                column.prop(luma, "value", slider=True)
+            if include_inputs:
+                wheel_identifiers = frozenset(keys.stored[key] for key in wheel_sockets if key in keys.stored)
+                values = (
+                    (socket, owner)
+                    for socket in islice(interface_sockets(group), 1, None)
+                    if not socket.hide_in_modifier and socket.identifier not in wheel_identifiers
+                    for owner in interface_input(entry, socket.identifier).to_option().to_list()
+                    if "value" in rna_definition(owner).properties
+                )
+                for socket, owner in values:
+                    match socket, context.blend_data:
+                        case bpy.types.NodeTreeInterfaceSocketObject(), bpy.types.BlendData() as data:
+                            layout.prop_search(owner, "value", data, "objects", text=socket.name)
+                        case _:
+                            layout.prop(owner, "value", text=socket.name, expand=socket.menu_expanded)
         case _:
             pass
 
@@ -477,11 +515,6 @@ def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /)
 
     editable = tuple(map(rna_definition, (bpy.types.CurveMapping, bpy.types.ColorRamp)))
     seq.iter(drawn)(node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and prop.fixed_type in editable for prop in node.bl_rna.properties))
-
-
-def reached_input(identity: Identity, key: Key, context: bpy.types.Context) -> Option[Struct]:
-    """Input of the scene's active entry at an item key."""
-    return root_in(bpy.types.Scene, context).bind(lambda scene: option.of_optional(scene.compositor_effects.active)).bind(lambda entry: entry_input(identity, entry, key).to_option())
 
 
 def scened_draw(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:

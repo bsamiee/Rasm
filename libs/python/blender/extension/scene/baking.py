@@ -149,7 +149,7 @@ def _emitted(tree: bpy.types.ShaderNodeTree, route: bpy.types.ShaderNodeTree | M
             output = created(tree, bpy.types.ShaderNodeGroup).bind(lambda node: group_set(node, route).bind(lambda _: socket_at(node.outputs, 0)))
         case _:
             socket = route.get(source) if source is not None else None
-            signal = option.of_optional(socket).filter(lambda live: live.is_output and source is not None and live.id_data == source.node_tree)
+            signal = option.of_optional(socket).filter(lambda live: live.is_output).filter(lambda live: source is not None and live.id_data == source.node_tree)
             output = (
                 signal
                 .to_result_with(lambda: Fault.of(Reason.UNMET, source, member="an output socket of the source material"))

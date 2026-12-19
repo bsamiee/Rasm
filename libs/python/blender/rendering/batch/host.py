@@ -15,7 +15,7 @@ import shlex
 from shutil import rmtree
 import subprocess
 import threading
-from typing import Final
+from typing import Final, Self
 
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
@@ -31,7 +31,7 @@ from rasm.records.stores import RecordFile, removed
 from rasm.telemetry.entries import relayed
 
 from .control import leased, locked
-from .processes import output_lines, spawned, terminate_child
+from .processes import output_lines, reaped, spawned, terminate_child
 from .queue import Ending, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, saved_key
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -95,6 +95,14 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         """Starts an invocation with this host's directory and environment overrides."""
         return spawned(argv, detached=detached, owned=owned, directory=self.directory, environment=self.environment)
 
+    def supervised(self, command: msgspec.Struct, receipt: str, /) -> Outcome[str]:
+        """Starts and reaps a detached supervisor, returning its receipt location."""
+        return self.launch(self.argv(RunCommand.SUPERVISE, command), detached=True).map(partial(reaped, receipt))
+
+    def beside(self, file: str, /) -> Self:
+        """Binds run files to the directory holding a submitted inventory."""
+        return msgspec.structs.replace(self, folder=str(Path(file).absolute().parent))
+
     def path(self, key: str, file: RunFile) -> Path:
         """Returns path of the run file of a plan or queue key."""
         return Path(self.folder, f"{key}{file}")
@@ -155,7 +163,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
                         self
                         .inventory(key)
                         .found()
-                        .bind(lambda found: found.map(lambda queue: self._retired(key, queue)).default_value(Ok(None)))
+                        .bind(lambda found: found.filter(lambda queue: queue.stem == key).map(lambda queue: self._retired(key, queue)).default_value(Ok(None)))
                         .bind(lambda _: accumulated(map(removed, paths)).map(lambda _: None))
                     )
                 ),

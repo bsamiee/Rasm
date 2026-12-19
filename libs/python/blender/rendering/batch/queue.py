@@ -122,6 +122,12 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     raw_frames: tuple[int, ...] = ()
     raw_source: int | None = None
     snapshot_root: str | None = None
+    extension_render: bool = False
+
+    @property
+    def requires_extension(self) -> bool:
+        """Whether the job requires extension rendering or temporal frame exchange."""
+        return self.extension_render or bool(self.raw_frames) or self.raw_source is not None
 
     @property
     def raw_path(self) -> Path:
@@ -167,7 +173,7 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
             {
                 name: value
                 for name, value in msgspec.structs.asdict(job).items()
-                if (name != "whole_output" or job.whole_output) and (name not in {"raw_frames", "raw_source", "snapshot_root"} or value not in {(), None})
+                if (name not in {"whole_output", "extension_render"} or value) and (name not in {"raw_frames", "raw_source", "snapshot_root"} or value not in {(), None})
             }
             for job in self.jobs
         ]

@@ -112,13 +112,13 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         base = base_socket(kind)
         properties = kind.bl_rna.properties
         limited = self.min_value is not None or self.max_value is not None
-        match properties.get("default_value") if kind is not base or limited else None:
-            case bpy.types.FloatProperty() | bpy.types.IntProperty() as prop:
+        match catch(properties.__getitem__, exception=KeyError)("default_value").to_option() if kind is not base or limited else NOTHING:
+            case Some(bpy.types.FloatProperty() | bpy.types.IntProperty() as prop):
                 bounded = limited or abs(prop.hard_max) < SINGLE_MAX
                 subtype = None if kind is base or prop.subtype == "NONE" else prop.subtype
                 dimensions = prop.array_length if kind is not base and prop.is_array else None
                 low, high = (prop.hard_min, prop.hard_max) if bounded else (None, None)
-            case bpy.types.StringProperty(subtype=value):
+            case Some(bpy.types.StringProperty(subtype=value)):
                 subtype, dimensions, low, high = None if value == "NONE" else value, None, None, None
             case _:
                 subtype, dimensions, low, high = None, None, None, None
@@ -143,8 +143,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
 
         value: Value = MenuItem.of(default).name if isinstance(default, Enum) else default
         match msgspec.inspect.type_info(annotation):
-            case msgspec.inspect.Metadata(type=info, extra_json_schema={"description": str(stated)}):
-                described = stated
+            case msgspec.inspect.Metadata(type=info, extra_json_schema={"description": str(description)}):
+                described = description
             case msgspec.inspect.Metadata(type=info) | info:
                 described = ""
         metadata = inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager").metadata

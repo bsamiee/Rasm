@@ -153,16 +153,16 @@ class Icons(msgspec.Struct, frozen=True, kw_only=True):
         metrics = Metrics.read(context)
         match emboss, widget, context.area, context.region:
             case "PULLDOWN_MENU", _, _, _:
-                colors = metrics.ui.wcol_menu_item
+                colors = metrics.theme.user_interface.wcol_menu_item
             case "PIE_MENU", _, _, _:
-                colors = metrics.ui.wcol_pie_menu
+                colors = metrics.theme.user_interface.wcol_pie_menu
             case "NORMAL", Some(role), _, _:
-                colors = role(metrics.ui)
+                colors = role(metrics.theme.user_interface)
             case _, _, bpy.types.Area(type=space), bpy.types.Region(type=kind):
                 theme = Theme(space=space, region=kind, preferences=metrics.preferences)
                 return theme.text_hi if selected else theme.text
             case _:
-                colors = metrics.ui.wcol_regular
+                colors = metrics.theme.user_interface.wcol_regular
         return display_color(colors.text_sel if selected else colors.text)
 
 

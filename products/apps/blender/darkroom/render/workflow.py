@@ -106,7 +106,7 @@ _render_sets: Final = RenderSet(
     ),
 )
 _slots: Final = RenderSlots(render=effect_chain.render.rendered)
-_batch: Final = QueueRun(sets=_render_sets, render=_slots.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
+_batch: Final = QueueRun(sets=_render_sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
 _production_panels: Final = (
     Panel(section=_render_sets.section, at=Beside(RENDER_PT_color_management)),
     Panel(section=_batch.section, at=Beside(RENDER_PT_color_management), children=(Preflight().section, temporal_denoise.section)),

@@ -2,10 +2,10 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import ClassVar, Never
+from typing import ClassVar, get_origin
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
@@ -40,46 +40,46 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
     def read(self, host: Holder) -> Outcome[Option[T]]:
         """Decodes the stored value, returning Nothing until a record is written."""
 
-        def unpacked(references: IDPropertyGroup, data: bytes) -> Outcome[T]:
-            decoder = self.decoder
+        def unpacked(held: IDPropertyGroup) -> Outcome[T]:
+            return joined(partial(self._decoded, host), typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key)))
 
-            def extended(code: int, data: memoryview) -> object:
-                match code:
-                    case self.reference_code:
-                        return references.get(bytes(data).decode())
-                    case _:
-                        hook = decoder.ext_hook
-                        return msgspec.msgpack.Ext(code, data) if hook is None else hook(code, data)
+        match self._on(host, lambda owner, name: owner.get(name)):
+            case Ok(None):
+                return Ok(NOTHING)
+            case Ok(value):
+                return typed(IDPropertyGroup, self.name, value).bind(unpacked).map(Some)
+            case Error() as refused:
+                return refused
 
-            def decoded(kind: type, value: object) -> object:
-                match decoder.dec_hook:
-                    case _ if isinstance(value, kind):
-                        return value
-                    case None:
-                        return refused_type(kind)
-                    case hook:
-                        return hook(kind, value)
+    def _decoded(self, host: Holder, references: IDPropertyGroup, data: bytes, /) -> Outcome[T]:
+        decoder = self.decoder
+        extension = decoder.ext_hook if decoder.ext_hook is not None else msgspec.msgpack.Ext
+        hook = decoder.dec_hook
 
-            unpack = msgspec.msgpack.Decoder(decoder.type, strict=decoder.strict, dec_hook=decoded, ext_hook=extended) if bool(references) else decoder
-            return catch(unpack.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, host, member=self.name))
+        def extended(code: int, payload: memoryview) -> object:
+            return references.get(bytes(payload).decode()) if code == self.reference_code else extension(code, payload)
 
-        def found(held: IDPropertyGroup) -> Outcome[T]:
-            return joined(unpacked, typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key)))
+        def decoded(kind: type, value: object) -> object:
+            return value if hook is None or isinstance(value, get_origin(kind) or kind) else hook(kind, value)
 
-        return self._on(host, lambda owner, name: owner.get(name)).bind(
-            lambda held: option.of_optional(held).map(lambda value: typed(IDPropertyGroup, self.name, value).bind(found).map(Some)).default_value(Ok(NOTHING))
+        unpack = (
+            msgspec.msgpack.Decoder(decoder.type, strict=decoder.strict, dec_hook=decoded if hook is not None else None, ext_hook=extended)
+            if next(iter(references.keys()), None) is not None
+            else decoder
         )
+        return catch(unpack.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, host, member=self.name))
 
     def write(self, host: Holder, record: T) -> Outcome[None]:
         """Encodes a record and replaces the ID property in one native write."""
         references: dict[bpy.types.ID, str] = {}
+        hook = self.enc_hook.to_optional()
 
         def encoded(value: object) -> object:
-            match value:
-                case bpy.types.ID():
-                    return msgspec.msgpack.Ext(self.reference_code, references.setdefault(value, str(len(references))).encode())
-                case _:
-                    return self.enc_hook.map(lambda hook: hook(value)).default_with(lambda: refused_type(type(value)))
+            if isinstance(value, bpy.types.ID):
+                return msgspec.msgpack.Ext(self.reference_code, references.setdefault(value, str(len(references))).encode())
+            if hook is None:
+                raise TypeError(type(value))
+            return hook(value)
 
         def stored(data: bytes) -> Outcome[None]:
             group = {self.data_key: data, self.references_key: {index: block for block, index in references.items()}}
@@ -96,11 +96,6 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
             return Ok(operation(host, self.name))
         except (TypeError, ReferenceError) as error:
             return Error(Fault.of(HostReason.REFUSED, host, error, member=self.name))
-
-
-def refused_type(kind: type) -> Never:
-    """Raises the type error msgspec reports as a validation error at decode and an unsupported type at encode."""
-    raise TypeError(kind)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

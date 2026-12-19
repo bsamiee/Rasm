@@ -25,6 +25,7 @@ from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Empty, Invoke, Operator, Unchanged
 from ...commands.placements import Placement
 from ...data.ids.images import Tag
+from ...data.ids.references import Handle
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, Declaration
 from ...data.rna.descriptors import written
@@ -35,7 +36,7 @@ from ...nodes.images import Generated
 from ...settings.attachments import Attached
 from ...ui.drawing.handlers import HandlerRefresh
 from ...ui.elements.gizmos import Gizmo, GizmoGroup
-from ...ui.images.regions import FrameRegion
+from ...ui.images.regions import FrameRegion, QuadEdit
 from ...ui.images.views import displayed_aspect, framed, HANDLE
 from ...ui.layout.members import Member
 from ...ui.layout.rows import grouped, Layout, OperatorButton, Property, RowContent
@@ -286,13 +287,22 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the shown chart's corners in its alignment frame, Nothing while a corner falls behind its view."""
         return self.charting.charted(identity, context).map(lambda found: found.bind(lambda pair: pair[1].placement.viewed))
 
-    def requad(self, identity: Identity, context: bpy.types.Context, quad: Quad) -> Outcome[None]:
-        """Writes the shown chart's corners an edit of its alignment frame gives."""
+    def quad_edit(self, identity: Identity, context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
+        """Captures a chart's image, placement, and samples for an alignment gesture."""
 
-        def realigned(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage]) -> Outcome[None]:
-            return self.charting.placed.write(chart.struct(image), record.positioned(record.placement.realigned(quad)))
+        def captured(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], _shown: bpy.types.Image) -> Option[QuadEdit]:
+            def editing(initial: Quad) -> QuadEdit:
+                owner = Handle.of(image)
 
-        return self.located(identity, context).bind(lambda found: realigned(*found))
+                def write(quad: Quad) -> Outcome[None]:
+                    changed = record if quad == initial else record.positioned(record.placement.realigned(quad))
+                    return owner.resolve().bind(lambda live: self.charting.placed.write(chart.struct(live), changed))
+
+                return QuadEdit(quad=initial, write=write)
+
+            return record.placement.viewed.map(editing)
+
+        return self.charting.charted(identity, context).map(lambda found: found.bind(lambda held: captured(*held)))
 
     def edge(self, identity: Identity, corners: tuple[int, int], context: bpy.types.Context) -> Outcome[Option[Matrix]]:
         """Places a flip button at the middle of the shown chart's edge between two corners."""
@@ -358,8 +368,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *self.framing_commands,
             FrameRegion(
                 key="chart_corners",
-                read=partial(self.quad, identity),
-                write=partial(self.requad, identity),
+                read=partial(self.quad_edit, identity),
                 transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}),
                 corners=True,
                 shown=imaged,

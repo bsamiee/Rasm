@@ -48,7 +48,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
 
     area: AreaQuery
     read: Callable[[Metrics], Outcome[Option[S]]]
-    drawn: Callable[[S, Canvas], None]
+    drawn: Callable[[S, Canvas], object]
     draw_type: DrawType = "POST_PIXEL"
     refreshes: tuple[Refresh, ...] = ()
     respect_overlays: bool = True

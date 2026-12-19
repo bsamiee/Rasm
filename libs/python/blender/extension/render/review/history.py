@@ -21,6 +21,7 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Rea
 from rasm.records.fields import Dated, History, Retention
 from rasm.records.stores import committed, content_hash, ContentHash, files_copied, RecordFile, removed
 
+from ...data.ids.evaluation import SceneSample
 from ...data.ids.ownership import Ownership, released, Saved
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
@@ -31,7 +32,7 @@ from ...ui.resources.previews import PreviewKey, PREVIEWS
 from ...ui.screens.areas import editor_image
 from ..color.buffers import normalized
 from ..color.spaces import viewed
-from ..outputs.frames import combined, CompletedRender, RenderSource, SceneSample, stable_metadata_key
+from ..outputs.frames import combined, CompletedRender, RenderSource, stable_metadata_key
 from ..outputs.results import ResultRead
 from ..previews.queue import Job, PreviewFeed, PreviewQueue, Rank
 from ..sessions.execution import RENDER_HISTORY

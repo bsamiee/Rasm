@@ -2,8 +2,10 @@
 
 from collections import defaultdict
 from collections.abc import Callable
+from functools import partial
+from itertools import chain, starmap
 
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok, Some
 from expression.collections import seq
 import msgspec
 
@@ -13,7 +15,7 @@ from rasm.records.trees import merge, transfer, Tree
 from ..data.lifecycle.identity import Identity, Key
 from ..data.rna.descriptors import Descriptor
 from ..data.rna.paths import Native, RnaPath
-from ..data.rna.restoration import BeforeAfter, native, NativeTree, NativeValue, persisted
+from ..data.rna.restoration import BeforeAfter, native, NativeTree, NativeValue, persisted, StoredTree
 from ..data.rna.snapshots import Applied, Snapshot
 from .storage import Host, Stored
 
@@ -33,35 +35,32 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
 
     def recorded(self, holder: Host, writes: tuple[tuple[Native, Snapshot], ...], held: Callable[[BeforeAfter], T]) -> Outcome[tuple[Applied, ...]]:
         """Stores the written members' live values, applies each snapshot, then stores both ends."""
-        selections: defaultdict[Native, list[Descriptor]] = defaultdict(list)
-        seq.iter(lambda row: selections[row[0]].extend(row[1].selection(row[0])))(writes)
+        if not writes:
+            return Ok(())
 
-        def decode_prior(kept: Option[T]) -> Outcome[Option[tuple[NativeTree, NativeTree]]]:
-            return kept.map(lambda entry: self.before_after_of(entry).decoded(holder, self.stored.name).map(Some)).default_value(Ok(NOTHING))
+        grouped: defaultdict[Native, list[Descriptor]] = defaultdict(list)
+        seq.iter(lambda row: grouped[row[0]].extend(row[1].selection(row[0])))(writes)
+        selections = tuple((owner, Some(tuple(members))) for owner, members in grouped.items())
 
         def captured() -> Outcome[NativeTree]:
-            return accumulated(native(owner, Some(tuple(selection))) for owner, selection in selections.items()).map(Tree[NativeValue, RnaPath, RnaPath].joined)
+            return accumulated(starmap(native, selections)).map(Tree[NativeValue, RnaPath, RnaPath].joined)
 
-        def written_ends(current: NativeTree, prior_ends: Option[tuple[NativeTree, NativeTree]]) -> Outcome[tuple[Applied, ...]]:
-            before = prior_ends.map(lambda ends: current.merged(ends[0])).default_value(current)
+        def receipt(before: StoredTree, after: StoredTree | None = None) -> Outcome[None]:
+            return self.stored.write(holder, held(BeforeAfter(before=before, after=after)))
 
-            def stored(span: BeforeAfter) -> Outcome[None]:
-                return self.stored.write(holder, held(span))
+        def applied(before: StoredTree, current: NativeTree, prior: NativeTree | None, _: None) -> Outcome[tuple[Applied, ...]]:
+            outcomes = tuple(snapshot.apply(owner) for owner, snapshot in writes)
+            latest = captured().map(partial(extended, current, prior))
+            complete = latest.bind(persisted).bind(partial(receipt, before))
+            return paired(accumulated(outcome.outcome for outcome in outcomes), complete).map(lambda _: outcomes)
 
-            def changed(provisional: BeforeAfter) -> Outcome[tuple[Applied, ...]]:
-                def apply(_: None) -> Outcome[tuple[Applied, ...]]:
-                    applied = tuple(snapshot.apply(owner) for owner, snapshot in writes)
-                    after = captured().map(
-                        lambda latest: prior_ends.map(lambda ends: ends[1].merged(merge(merge(current, transfer(current, ends[1])), transfer(current, latest)))).default_value(latest)
-                    )
-                    complete = after.bind(persisted).bind(lambda values: stored(msgspec.structs.replace(provisional, after=values)))
-                    return paired(accumulated(outcome.outcome for outcome in applied), complete).map(lambda _: applied)
+        def staged(current: NativeTree, previous: tuple[NativeTree, NativeTree] | None) -> Outcome[tuple[Applied, ...]]:
+            before, after = (current, None) if previous is None else (current.merged(previous[0]), previous[1])
+            return persisted(before).bind(lambda stored: receipt(stored).bind(partial(applied, stored, current, after)))
 
-                return stored(provisional).bind(apply)
-
-            return persisted(before).map(lambda tree: BeforeAfter(before=tree)).bind(changed)
-
-        return Ok(()) if not writes else joined(written_ends, captured(), self.stored.read(holder).bind(decode_prior))
+        current = captured()
+        prior = self.stored.read(holder).bind(lambda kept: kept.map(self.before_after_of).map(lambda ends: ends.decoded(holder, self.stored.name)).default_value(Ok(None)))
+        return joined(staged, current, prior)
 
     def reverted(self, holder: Host) -> Outcome[bool]:
         """Restores members still at their after values, every before value of a record never completed, then removes the record."""
@@ -70,6 +69,11 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
             return self.before_after_of(kept).restored().bind(lambda _: self.stored.removed(holder))
 
         return self.stored.read(holder).bind(lambda found: found.map(restored).default_value(Ok(False)))
+
+
+def extended(current: NativeTree, prior: NativeTree | None, latest: NativeTree, /) -> NativeTree:
+    """Adds just this operation's edits to the values earlier writes left behind."""
+    return latest if prior is None else prior.merged(merge(current, chain(transfer(current, prior), transfer(current, latest))))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

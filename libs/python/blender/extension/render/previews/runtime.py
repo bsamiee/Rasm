@@ -27,6 +27,7 @@ from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, p
 from rasm.records.fields import Case, label, NonNegative
 from rasm.records.stores import ContentHash
 
+from ...data.ids.evaluation import SceneSample
 from ...data.ids.images import filled, loaded, Tag
 from ...data.ids.ownership import Mark, Ownership, Saved, tracked
 from ...data.ids.references import Handle, IdName
@@ -47,7 +48,6 @@ from ...scene.objects import bound_corners, owned_object
 from ...scene.worlds import shaders
 from ..compositor.entries import added_entry, Enabled
 from ..compositor.inputs import inputs_of, restored
-from ..outputs.frames import SceneSample
 from ..outputs.framing import RESOLUTION
 from ..outputs.results import intermediate, INTERMEDIATES, RENDER_ORIGINS
 from ..sessions.execution import ENGINE_SAMPLES, native, reads_render, Render, RenderCall

@@ -570,7 +570,7 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
                     for key, held in owners.items()
                     if name in held.values
                     for struct in struct_at(target_owner, key, bpy.types.bpy_struct).to_list()
-                    if rna_definition(struct).properties.get(prop.identifier) == prop
+                    if try_downcast(bpy.types.Property, rna_definition(struct).properties.get(prop.identifier)) == prop
                 )
                 completed.update((key, name) for _, key, _, _ in leads)
                 report = Applied.join(starmap(member, leads))

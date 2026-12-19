@@ -22,10 +22,10 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.stores import content_hash
 from rasm.rendering.batch.queue import Job
 
+from ...data.ids.evaluation import SceneSample
 from ...data.lifecycle.identity import Identity
 from ...scene.cameras import render_views
 from ..layers.passes import used
-from ..outputs.frames import SceneSample
 from ..outputs.framing import Framing
 from .capture import capture_passes
 from .engine import Engine, Tile

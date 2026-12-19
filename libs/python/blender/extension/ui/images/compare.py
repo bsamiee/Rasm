@@ -10,7 +10,6 @@ from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
-from mathutils import Matrix
 import msgspec
 
 from rasm.records.faults import combined, Outcome
@@ -23,7 +22,7 @@ from ...data.rna.descriptors import Value, written
 from ...data.rna.enums import enum_choices
 from ...data.rna.paths import RnaPath, root_in, rooted
 from ...settings.attachments import Attached, Attachment
-from ..drawing.canvas import Align, Canvas, configured, DECODED, draw_batch, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED
+from ..drawing.canvas import Align, Canvas, draw_batch, FontStyle, programs, QUAD, quad_batch, quad_info, Rect, Shadow
 from ..drawing.handlers import Refresh
 from ..elements.gizmos import GizmoGroup, point_handle, TargetHandler
 from ..layout.members import Member
@@ -90,6 +89,10 @@ class _Wipe(msgspec.Struct, frozen=True):
         x, y = self.visible.center
         return (self.position - self.frame.x, y - self.frame.y, 0.0) if self.axis == 0 else (x - self.frame.x, self.position - self.frame.y, 0.0)
 
+    def origin(self) -> tuple[float, float]:
+        """Frame origin in region pixels."""
+        return self.frame.x, self.frame.y
+
     def moved(self, values: tuple[float, ...], /) -> Outcome[None]:
         """Writes the split from a native grip offset."""
         start, end = self.limits
@@ -154,13 +157,7 @@ def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canva
                 shader, quad = channeled_program()
                 shown = ("RED", "GREEN", "BLUE", "ALPHA").index(channel)
                 hdr = hdr_active(bpy.context.window, space.render_scene or bpy.context.scene)
-                with Canvas.mapped(plate):
-                    draw_batch(
-                        quad,
-                        configured(
-                            (shader, UNCLIPPED), partial(shader.uniform_sampler, "image", texture), partial(shader.uniform_int, "shown", shown), partial(shader.uniform_bool, "preserveHdr", hdr)
-                        ),
-                    )
+                draw_batch(quad, shader, rect=plate, image=texture, shown=shown, preserveHdr=hdr)
             case _:
                 pass
 
@@ -169,8 +166,7 @@ def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canva
 
         def stroked(entry: tuple[Color, tuple[float, float]]) -> None:
             shade, (dx, dy) = entry
-            with Canvas.mapped(rule.translated(dx, dy)):
-                draw_batch(diagonal_batch(), configured(lines, partial(lines[0].uniform_float, "color", shade)))
+            draw_batch(diagonal_batch(), lines, rect=rule.translated(dx, dy), color=shade)
 
         seq.iter(stroked)(strokes)
 
@@ -268,15 +264,6 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return NOTHING
 
-    @staticmethod
-    def handle(state: _Wipe) -> Outcome[Option[Matrix]]:
-        """Places the split handle at the frame origin."""
-        return Ok(Some(Matrix.Translation((state.frame.x, state.frame.y, 0.0))))
-
-    def moved(self, attached: Attached[Compare], context: bpy.types.Context, values: tuple[float, ...]) -> Outcome[None]:
-        """Writes the split the handle's offset along the wipe axis gives."""
-        return self.wiped(attached, context).map(lambda wipe: wipe.moved(values)).default_value(Ok(None))
-
     # --- [SECTIONS]
 
     @property
@@ -306,8 +293,8 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     case _:
                         return Ok(NOTHING)
 
-            bind = TargetHandler[_Wipe].vector(read=_Wipe.offset, write=partial(self.moved, attached))
-            handle = point_handle(bind, size=HANDLE, space=Some(self.handle))
+            bind = TargetHandler[_Wipe].vector(read=_Wipe.offset, write=_Wipe.moved)
+            handle = point_handle(bind, size=HANDLE, origin=_Wipe.origin)
             return (
                 self.showing,
                 self.mirroring,
@@ -329,28 +316,21 @@ def channeled_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Builds the HDR/wide-gamut-aware single-channel grayscale shader and unit quad."""
     interface = gpu.types.GPUStageInterfaceInfo("surface_compare_channels")
     interface.smooth("VEC2", "uv")
-    info = gpu.types.GPUShaderCreateInfo()
-    info.vertex_in(0, "VEC2", "pos")
-    info.vertex_out(interface)
-    info.sampler(0, "FLOAT_2D", "image")
-    info.push_constant("MAT4", "ModelViewProjectionMatrix")
-    info.push_constant("INT", "shown")
-    info.push_constant("BOOL", "srgbTarget")
-    info.push_constant("BOOL", "preserveHdr")
-    info.fragment_out(0, "VEC4", "fragColor")
-    info.vertex_source("void main() { uv = pos; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }")
-    info.fragment_source(
-        DECODED
-        + """
+    info = quad_info(
+        interface,
+        "void main() { uv = pos; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }",
+        """
 void main() {
     float val = texture(image, uv)[shown];
     vec3 gray = preserveHdr ? vec3(val) : targeted(vec3(val));
     fragColor = vec4(gray, 1.0);
 }
-"""
+""",
     )
-    shader = gpu.shader.create_from_info(info)
-    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+    info.sampler(0, "FLOAT_2D", "image")
+    info.push_constant("INT", "shown")
+    info.push_constant("BOOL", "preserveHdr")
+    return quad_batch(info)
 
 
 @cache

@@ -26,8 +26,8 @@ from rasm.records.stores import ContentHash, RecordFile
 from ..errors import RenderReason
 from .control import ControlAddress, leased, listening, QueueControl, Request
 from .host import HostCommands, RunCommand, RunFile
-from .processes import reaped, signal_group
-from .queue import Ending, observed, Progress, RENDER_QUEUE_DECODER, RenderQueue, saved_key
+from .processes import signal_group
+from .queue import Ending, observed, Progress, RENDER_QUEUE_DECODER, RenderQueue
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -74,8 +74,7 @@ class LocalMachine(Case, frozen=True, kw_only=True):
 
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes queue file, then starts detached supervisor over the file, returning log path."""
-        stem = queue.stem
-        return Run(queue=str(host.path(stem, RunFile.QUEUE)), target=self).started(queue, host).map(partial(reaped, str(host.path(stem, RunFile.LOG))))
+        return Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=self).started(queue, host)
 
 
 class Run(Case, frozen=True, kw_only=True):
@@ -87,31 +86,30 @@ class Run(Case, frozen=True, kw_only=True):
 
     @property
     def stem(self) -> str:
-        """Persisted queue stem shared by its progress record and log."""
+        """Name of the supplied inventory file without its extension."""
         return Path(self.queue).stem
 
-    def started(self, queue: RenderQueue, host: HostCommands) -> Outcome[subprocess.Popen[bytes]]:
-        """Writes the queue file and starts the background supervisor."""
-        host = self.located(host)
-        stem = self.key_for(queue, host).hex()
-        records = RecordFile(path=Path(self.queue).absolute(), decoder=RENDER_QUEUE_DECODER)
-        command = msgspec.structs.replace(self, queue=str(records.path))
-        return leased(host.lease(stem), lambda: leased(host.lease(stem, worker=True), lambda: records.written(queue))).bind(
-            lambda _: host.launch(host.argv(RunCommand.SUPERVISE, command), detached=True)
+    @property
+    def inventory(self) -> RecordFile[RenderQueue]:
+        """Reads the supplied queue inventory."""
+        return RecordFile(path=Path(self.queue), decoder=RENDER_QUEUE_DECODER)
+
+    def started(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
+        """Publishes the keyed inventory and starts its detached supervisor, returning its log path."""
+        host = host.beside(self.queue)
+        stem = queue.stem
+        return leased(host.lease(stem), lambda: leased(host.lease(stem, worker=True), lambda: host.recorded(stem, queue))).bind(
+            lambda path: host.supervised(msgspec.structs.replace(self, queue=str(path)), str(host.path(stem, RunFile.LOG)))
         )
 
-    def key_for(self, queue: RenderQueue, host: HostCommands) -> ContentHash:
-        """Retains a generated queue's saved key and hashes queues opened from job files."""
-        stem = self.stem
-        return saved_key(stem).default_with(lambda: queue.key) if Path(self.queue).absolute() == self.located(host).path(stem, RunFile.QUEUE).absolute() else queue.key
-
-    def located(self, host: HostCommands, /) -> HostCommands:
-        """A keyed job file keeps its run records at its own location, including a shared farm directory."""
-        return msgspec.structs.replace(host, folder=str(Path(self.queue).absolute().parent)) if saved_key(self.stem).is_some() else host
+    @staticmethod
+    def key_for(queue: RenderQueue, _host: HostCommands) -> ContentHash:
+        """Derives identity from the submitted queue contents."""
+        return queue.key
 
     def progress(self, queue: RenderQueue, host: HostCommands, /) -> RecordFile[Progress]:
         """Returns the durable frame receipt where this run's supervisor writes it."""
-        return self.located(host).progress(self.key_for(queue, host).hex())
+        return host.beside(self.queue).progress(queue.stem)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -129,8 +127,8 @@ def supervise(
     power_off: PowerOff | None = None,
 ) -> Outcome[Progress]:
     """Owns the queue, its worker processes, and any delayed shutdown."""
-    host = run.located(host)
-    key = run.key_for(queue, host)
+    host = host.beside(run.queue)
+    key = queue.key
     stem = key.hex()
     records = host.progress(stem)
     control = QueueControl()
@@ -161,7 +159,8 @@ def supervise(
         return Error(Fault.of(Reason.UNMET, records.path, tuple(sorted(missing)), member="worker frame marks")) if missing else Ok(None)
 
     def batch(part: int, frames: tuple[tuple[int, int], ...], address: ControlAddress | None) -> Outcome[None]:
-        argv = host.argv(RunCommand.RENDER, msgspec.structs.replace(run, control=address), Some(queue.jobs[part].file))
+        worker = msgspec.structs.replace(run, queue=str(host.inventory(stem).path), control=address)
+        argv = host.argv(RunCommand.RENDER, worker, Some(queue.jobs[part].file))
         return (
             records
             .revised(lambda held: msgspec.structs.replace(held, pending=frames))
@@ -218,9 +217,8 @@ def supervise(
 
 def worked[T](run: Run, queue: RenderQueue, host: HostCommands, operation: Callable[[Progress], Outcome[T]]) -> Outcome[T]:
     """Supplies the worker the receipt owned by its live supervisor attempt."""
-    host = run.located(host)
-    key = run.key_for(queue, host)
-    stem = key.hex()
+    host = host.beside(run.queue)
+    stem = queue.stem
     records = host.progress(stem)
     unelected = Fault.of(Reason.UNMET, records.path, member="current supervisor attempt")
 

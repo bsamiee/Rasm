@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import Some
+from expression import Error, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -114,25 +114,34 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
                     return ("value", term)
 
         @cache
-        def keyed(expr: Expr) -> Key:
-            match expr.key:
-                case Some(key):
-                    return key
-                case _:
-                    pass
-            parts = (
+        def declaration(expr: Expr) -> tuple[object, ...]:
+            return (
                 expr.kind.__name__,
                 tuple(sorted(expr.paths.items(), key=lambda row: msgspec.msgpack.encode(row[0]))),
                 tuple((address, term_form(term)) for address, term in expr.inputs),
                 expr.content.map(lambda content: content.digest_form).to_optional(),
                 expr.paired.map(keyed).to_optional(),
-                *(() if expr.region is None else (ordinal[expr.region],)),
             )
-            return f"n{content_hash(Expr, msgspec.msgpack.encode(parts, order='deterministic', enc_hook=encode_term)).hex()}"
+
+        @cache
+        def keyed(expr: Expr) -> Key:
+            match expr.key:
+                case Some(key):
+                    return key
+                case _:
+                    parts = (*declaration(expr), *(() if expr.region is None else (ordinal[expr.region],)))
+                    return f"n{content_hash(Expr, msgspec.msgpack.encode(parts, order='deterministic', enc_hook=encode_term)).hex()}"
 
         keys = {expr: keyed(expr) for expr in order}
         first = {keys[expr]: expr for expr in reversed(order)}
         emitted = tuple(expr for expr in order if expr.key.is_some() or first[keys[expr]] is expr)
+        collisions = tuple(
+            dict.fromkeys(
+                keys[expr] for expr in emitted if expr.key.is_some() and (prior := first[keys[expr]]) is not expr and (prior.region != expr.region or declaration(prior) != declaration(expr))
+            )
+        )
+        if collisions:
+            return Error(Fault.of(Reason.OUTSIDE, tree, collisions, member="distinct expression declarations"))
         resolve_kind = cache(partial(native, tree))
 
         def claimed(expr: Expr) -> Outcome[tuple[Key, Node]]:

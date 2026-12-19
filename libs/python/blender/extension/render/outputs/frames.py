@@ -1,7 +1,6 @@
 """Saved multilayer render pixels, source selection, and capture metadata."""
 
 from collections.abc import Callable, Mapping
-from contextlib import ExitStack
 from functools import partial
 from itertools import groupby
 from pathlib import Path
@@ -22,6 +21,7 @@ from rasm.imaging.geometry.lenses import Optics
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import ContentHash
 
+from ...data.ids.evaluation import SceneSample
 from ...data.ids.references import Handle
 from ...errors import HostReason
 from .receipts import Written
@@ -33,28 +33,6 @@ COMBINED: Final = "Combined"
 
 
 COMPOSITE: Final = "Composite"
-
-
-class SceneSample(msgspec.Struct, frozen=True):
-    """Scene position before time remapping."""
-
-    frame: int
-    subframe: float = 0.0
-
-    @classmethod
-    def of(cls, scene: bpy.types.Scene, /) -> Self:
-        """Reads Blender's exact scene position."""
-        return cls(scene.frame_current, scene.frame_subframe)
-
-    def apply(self, scene: bpy.types.Scene, /) -> None:
-        """Evaluates the scene and its camera at this position."""
-        scene.frame_set(self.frame, subframe=self.subframe)
-
-    @classmethod
-    def preserve(cls, scope: ExitStack, scene: bpy.types.Scene, /) -> None:
-        """Restores scene evaluation before restoring its active camera."""
-        scope.callback(setattr, scene, "camera", scene.camera)
-        scope.callback(cls.of(scene).apply, scene)
 
 
 def stable_metadata_key(name: str) -> bool:

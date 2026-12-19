@@ -23,6 +23,7 @@ from rasm.imaging.geometry.frames import Raster, Region
 from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, Reason
 from rasm.records.stores import content_hash, ContentHash
 
+from ...data.ids.evaluation import SceneSample
 from ...data.ids.references import Handle, retained
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity
@@ -43,7 +44,7 @@ from ..compositor.layers import LayerStack
 from ..compositor.motion import rate
 from ..compositor.recipes import Valued
 from ..compositor.stacks import LayerStackService, stacked_by
-from ..outputs.frames import CompletedRender, Consume, SceneSample
+from ..outputs.frames import CompletedRender, Consume
 from ..outputs.framing import FrameSize
 from ..outputs.results import INTERMEDIATES, ResultRead
 from .capture import Readback

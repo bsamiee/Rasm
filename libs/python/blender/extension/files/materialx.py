@@ -1,22 +1,26 @@
 """Editable Blender surfaces from the OpenPBR render context of USD materials."""
 
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import cache
 from importlib import import_module
+from itertools import count
 from math import pi
+from pathlib import Path
 from typing import Final, Protocol, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from msgspec.structs import replace
 import PyOpenColorIO
 
+from rasm.imaging.color.processors import space_processor
 from rasm.records.faults import Fault, Outcome, Reason
 
 from ..data.ids.images import Tag
-from ..data.ids.ownership import retained
+from ..data.ids.ownership import kept_block, retained
 from ..data.lifecycle.identity import Identity
 from ..data.rna.paths import rna_definition
 from ..errors import attempt
@@ -35,6 +39,10 @@ if TYPE_CHECKING:
 
 class _MaterialImportContext(Protocol):
     def import_texture(self, asset_path: str, /) -> tuple[str, bool]: ...
+
+
+class _SceneExportContext(Protocol):
+    def get_stage(self, /) -> object: ...
 
 
 class _GraphError(ValueError):
@@ -213,36 +221,75 @@ def _textures(node: Expr, load: Callable[[str], tuple[str, bool]], /) -> Expr:
     return resolved(node)
 
 
-def _graph(material_prim: object, path: object, sockets: Mapping[str, tuple[str, str]], /) -> Term:
+def _graph(material: object, path: object, sockets: Mapping[str, tuple[str, str]], config: PyOpenColorIO.Config, /, *, copy_textures: bool) -> Term:
+    ar = import_module("pxr.Ar")
+    usd = import_module("pxr.Usd")
     shade = import_module("pxr.UsdShade")
     sdf = import_module("pxr.Sdf")
     gf = import_module("pxr.Gf")
     registry = import_module("pxr.Sdr").Registry()
-    stage = shade.Material(material_prim).GetPrim().GetStage()
+    stage = shade.Material(material).GetPrim().GetStage()
     types = sdf.ValueTypeNames
     colors = {types.Color3f, types.Color4f}
     widths = {types.Float2: 2, types.Float3: 3, types.Float4: 4, types.Color3f: 3, types.Color4f: 4}
     numeric = widths.keys() | {types.Float, types.Int, types.Bool}
 
-    def literal(value: object, /) -> Term:
+    @cache
+    def processor(space: str, /) -> PyOpenColorIO.CPUProcessor:
+        match space_processor(config, space, PyOpenColorIO.ROLE_SCENE_LINEAR):
+            case Ok(cpu):
+                return cpu
+            case Error(faults):
+                raise _GraphError(faults)
+
+    def literal(value: object, space: str = "", /) -> Term:
         match value:
             case None | bool() | int() | float() | str():
                 return value
             case gf.Vec2f():
                 return (float(value[0]), float(value[1]), 0.0)
+            case gf.Vec3f() | gf.Vec4f() if space and space != PyOpenColorIO.ROLE_DATA:
+                components = list(map(float, value))
+                return (*processor(space).applyRGB(components[:3]), *components[3:])
             case gf.Vec3f() | gf.Vec4f():
                 return tuple(map(float, value))
             case _:
                 raise _GraphError(value)
 
+    def space_of(property_path: object, /, *, source: str = "") -> str:
+        attr = stage.GetAttributeAtPath(property_path)
+        explicit = source or usd.ColorSpaceAPI.ComputeColorSpaceName(attr, None)
+        layer = next((spec.layer for spec in attr.GetPropertyStack() if spec.HasDefaultValue()), stage.GetRootLayer())
+        declared = explicit or layer.customLayerData.get("colorSpace", "")
+        match declared:
+            case "raw" | "RAW" | "data":
+                return PyOpenColorIO.ROLE_DATA
+            case "auto" | "NONE":
+                return ""
+            case str():
+                return str(declared)
+            case _:
+                return ""
+
+    def unvalued(property_path: object, /, *, seen: frozenset[object] = frozenset()) -> bool:
+        attr = stage.GetAttributeAtPath(property_path)
+        port = shade.Input(attr)
+        sources, invalid = port.GetConnectedSources()
+        match sources:
+            case []:
+                return not (invalid or attr.HasAuthoredValueOpinion())
+            case [source] if not invalid and attr.GetPath() not in seen and source.sourceType == shade.AttributeType.Input and source.source.IsContainer():
+                inherited = source.source.GetInput(source.sourceName)
+                return bool(inherited and inherited.GetTypeName() == port.GetTypeName() and unvalued(inherited.GetAttr().GetPath(), seen=seen | {property_path}))
+            case _:
+                return False
+
     @cache
     def term(property_path: object, /) -> Term:
         attr = stage.GetAttributeAtPath(property_path)
         output = shade.Output(attr)
-        if not output and attr.GetColorSpace():
-            raise _GraphError(property_path)
         if not output:
-            return literal(attr.Get())
+            return literal(attr.Get(), space_of(property_path) if attr.GetTypeName() in colors else "")
 
         shader = shade.Shader(attr.GetPrim())
         schema = registry.GetShaderNodeByIdentifierAndType(shader.GetIdAttr().Get(), _CONTEXT)
@@ -258,15 +305,16 @@ def _graph(material_prim: object, path: object, sockets: Mapping[str, tuple[str,
         authored = {port.GetBaseName(): port for port in shader.GetInputs()}
         kind = attr.GetTypeName()
         size = widths.get(kind, 1)
-        if authored.keys() - inputs.keys():
-            raise _GraphError(property_path, authored.keys() - inputs.keys())
+        extra = authored.keys() - inputs.keys() - ({"sourceColorSpace"} if operation == "image" else set())
+        if extra:
+            raise _GraphError(property_path, extra)
 
         def produced[T](name: str, resolve: Callable[[object], T], /) -> Option[T]:
             port = authored.get(name)
             match tuple(port.GetValueProducingAttributes()) if port else ():
                 case (value,) if value.GetTypeName() == inputs[name].GetTypeAsSdfType().GetSdfType() and not value.GetNumTimeSamples():
                     return Some(resolve(value.GetPath()))
-                case () if not port or not (port.GetAttr().HasAuthoredValueOpinion() or port.GetAttr().GetConnections()):
+                case () if not port or unvalued(port.GetAttr().GetPath()):
                     return NOTHING
                 case _:
                     raise _GraphError(property_path, name)
@@ -277,21 +325,38 @@ def _graph(material_prim: object, path: object, sockets: Mapping[str, tuple[str,
         match operation:
             case "image":
                 defaults = ("file", "texcoord", "uaddressmode", "vaddressmode", "filtertype")
-                if kind not in widths.keys() | {types.Float} or any(read(name) != literal(inputs[name].GetDefaultValue()) for name in authored.keys() - set(defaults)):
+                if kind not in widths.keys() | {types.Float} or any(read(name) != literal(inputs[name].GetDefaultValue()) for name in authored.keys() & (inputs.keys() - set(defaults))):
                     raise _GraphError(property_path)
                 coordinates = read("texcoord")
-                file = produced("file", stage.GetAttributeAtPath).default_value(None)
-                if file is None or not file:
+                files = authored["file"].GetValueProducingAttributes()
+                if len(files) != 1:
                     raise _GraphError(property_path)
-                asset = file.Get()
+                (file,) = files
+                asset: object = file.Get()
                 u, v, sample = map(read, defaults[2:])
-                if not isinstance(asset, sdf.AssetPath) or not asset.path or not isinstance(u, str) or u != v or not isinstance(sample, str):
+                if (
+                    file.GetNumTimeSamples()
+                    or file.GetTypeName() != types.Asset
+                    or not isinstance(asset, sdf.AssetPath)
+                    or not asset.path
+                    or not isinstance(u, str)
+                    or u != v
+                    or not isinstance(sample, str)
+                ):
                     raise _GraphError(property_path, asset)
                 layer = next((spec.layer for spec in file.GetPropertyStack() if spec.HasDefaultValue()), None)
                 resolved = asset.resolvedPath or (shade.UdimUtils.ResolveUdimPath(asset.path, layer) if shade.UdimUtils.IsUdimIdentifier(asset.path) else "")
-                if not resolved:
+                if not resolved or (not copy_textures and ar.IsPackageRelativePath(resolved)):
                     raise _GraphError(property_path, asset)
-                space = file.GetColorSpace() if kind in colors else PyOpenColorIO.ROLE_DATA
+                source = shader.GetInput("sourceColorSpace")
+                match tuple(source.GetValueProducingAttributes()) if source else ():
+                    case (value,) if isinstance(declared := value.Get(), str) and not value.GetNumTimeSamples():
+                        encoding = declared
+                    case () if not source or unvalued(source.GetAttr().GetPath()):
+                        encoding = ""
+                    case _:
+                        raise _GraphError(property_path, "sourceColorSpace")
+                space = space_of(file.GetPath(), source=encoding) if kind in colors else PyOpenColorIO.ROLE_DATA
                 coords = uv_frame("")[0] if coordinates is None else coordinates
                 tag = Tag(space=option.of_optional(space or None), alpha=option.of_optional(None if kind in colors else "CHANNEL_PACKED"))
                 image = image_texture(Loaded(path=resolved, tag=tag), coords, members={"extension": _ADDRESS[u], "interpolation": _FILTER[sample]})
@@ -309,53 +374,237 @@ def _graph(material_prim: object, path: object, sockets: Mapping[str, tuple[str,
     return term(path)
 
 
-def import_hook(identity: Identity, /, *, copy_textures: bool) -> type[bpy.types.USDHook]:
-    """Builds a scoped USD hook for editable OpenPBR materials."""
+def _planner(*, copy_textures: bool) -> Callable[[object], Outcome[Expr]]:
     bpy.utils.expose_bundled_modules()
     shade = import_module("pxr.UsdShade")
     registry = import_module("pxr.Sdr").Registry()
+    config = PyOpenColorIO.GetCurrentConfig()
     shader_kind = bpy.types.ShaderNodeBsdfOpenPBR
     with bpy.data.temp_data() as data:
         node = data.node_groups.new(shader_kind.__name__, rna_definition(bpy.types.ShaderNodeTree).identifier).nodes.new(rna_definition(shader_kind).identifier)
         sockets = {socket.identifier.lower().replace(" ", "_"): (socket.identifier, socket.type) for socket in node.inputs}
 
     @cache
-    def planned(prim: object, /) -> Expr | None:
-        output = shade.Material(prim).GetSurfaceOutput(_CONTEXT)
+    def planned(prim: object, /) -> Outcome[Expr]:
+        material = shade.Material(prim)
+        output = material.GetSurfaceOutput(_CONTEXT)
         sources = output.GetValueProducingAttributes(shaderOutputsOnly=True) if output else ()
         match tuple(sources):
             case (attr,) if (schema := registry.GetShaderNodeByIdentifierAndType(shade.Shader(attr.GetPrim()).GetIdAttr().Get(), _CONTEXT)) and schema.GetFunction() == _SURFACE:
                 try:
-                    result = _graph(prim, attr.GetPath(), sockets)
-                    return result if isinstance(result, Expr) else None
+                    result = _graph(material, attr.GetPath(), sockets, config, copy_textures=copy_textures)
+                    if isinstance(result, Expr):
+                        return Ok(result)
                 except (_GraphError, RecursionError, KeyError) as cause:
-                    identity.telemetry.logged(Fault.of(Reason.OUTSIDE, attr.GetPath(), cause, member="editable OpenPBR graph"))
-        return None
+                    return Error(Fault.of(Reason.OUTSIDE, attr.GetPath(), cause, member="editable OpenPBR graph"))
+        return Error(Fault.of(Reason.ABSENT, material.GetPath(), member="MaterialX OpenPBR terminal"))
+
+    return planned
+
+
+def _installed(material: bpy.types.Material, node: Expr, identity: Identity, /, *, localize: Callable[[str], tuple[str, bool]] | None = None) -> Outcome[bpy.types.Material]:
+    def install(tree: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.Material]:
+        before = frozenset(tree.nodes)
+        if any(isinstance(held, bpy.types.ShaderNodeOutputMaterial) and held.inputs is not None and any(socket.is_linked for socket in held.inputs) for held in before):
+            return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
+        with ExitStack() as changes:
+            changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(held for held in tree.nodes if held not in before)))
+            planned = Ok(node) if localize is None else attempt(material, _textures, node, localize)
+            return retained(
+                planned.bind(lambda localized: surface(material, localized, identity, scope=Some(changes))).bind(
+                    lambda built: arrange_tree(tree, identity).map(lambda _: built) if not before else Ok(built)
+                ),
+                changes,
+            )
+
+    return tree_of(material).bind(install)
+
+
+def imported(path: Path, identity: Identity, /, *, material_path: str | None = None) -> Outcome[bpy.types.Material]:
+    """Installs a selected standalone MaterialX material, using its original file and registered search paths."""
+
+    def selected() -> tuple[tuple[str, str, Outcome[Expr]], ...]:
+        planner = _planner(copy_textures=False)
+        usd, shade = map(import_module, ("pxr.Usd", "pxr.UsdShade"))
+        stage = usd.Stage.Open(str(path))
+        return tuple(
+            (address, str(prim.GetName()), planner(prim)) for prim in stage.Traverse() if shade.Material(prim) and ((address := str(prim.GetPath())) == material_path or material_path is None)
+        )
+
+    def install(rows: tuple[tuple[str, str, Outcome[Expr]], ...], /) -> Outcome[bpy.types.Material]:
+        def created(name: str, node: Expr, /) -> Outcome[bpy.types.Material]:
+            return kept_block(attempt(path, bpy.data.materials.new, name), lambda held: tree_of(held).map(lambda tree: tree.nodes.clear()).bind(lambda _: _installed(held, node, identity)))
+
+        match rows:
+            case ((_, name, graph),):
+                return graph.bind(lambda node: created(name, node))
+            case _:
+                return Error(Fault.of(Reason.OUTSIDE, path, tuple(address for address, _, _ in rows), member=material_path or "one MaterialX material"))
+
+    return attempt(path, selected).bind(install)
+
+
+def import_hook(identity: Identity, /, *, copy_textures: bool) -> type[bpy.types.USDHook]:
+    """Builds a USD hook for editable OpenPBR materials."""
+    planned = _planner(copy_textures=copy_textures)
 
     def poll(_context: _MaterialImportContext, source: object, /) -> bool:
-        return planned(shade.Material(source).GetPrim()) is not None
+        return planned(source).is_ok()
 
-    def imported(context: _MaterialImportContext, material: bpy.types.Material, source: object, /) -> bool:
-        node = planned(shade.Material(source).GetPrim())
-        if node is None:
-            return False
-
-        def install(tree: bpy.types.ShaderNodeTree, /) -> Outcome[bool]:
-            before = frozenset(tree.nodes)
-            with ExitStack() as changes:
-                changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(held for held in tree.nodes if held not in before)))
-                return retained(
-                    attempt(source, lambda: _textures(node, context.import_texture) if copy_textures else node)
-                    .bind(lambda localized: surface(material, localized, identity, scope=Some(changes)))
-                    .bind(lambda _: arrange_tree(tree, identity))
-                    .map(lambda _: True),
-                    changes,
-                )
-
-        return identity.telemetry.settled(tree_of(material).bind(install)).is_some()
+    def install(context: _MaterialImportContext, material: bpy.types.Material, source: object, /) -> bool:
+        result = planned(source).bind(lambda node: _installed(material, node, identity, localize=context.import_texture if copy_textures else None))
+        return identity.telemetry.settled(result).is_some()
 
     name = identity.name(bpy.types.USDHook, "open_pbr")
-    return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": "OpenPBR Surface", "material_import_poll": staticmethod(poll), "on_material_import": staticmethod(imported)})
+    return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": "OpenPBR Surface", "material_import_poll": staticmethod(poll), "on_material_import": staticmethod(install)})
 
 
-__all__ = ["import_hook"]
+def export_hook(*, renamed_uv: bool) -> type[bpy.types.USDHook]:
+    """Adds a universal preview to an exported OpenPBR material if the stage lacks one."""
+    bpy.utils.expose_bundled_modules()
+    sdf, usd, geom, shade, sdr = map(import_module, ("pxr.Sdf", "pxr.Usd", "pxr.UsdGeom", "pxr.UsdShade", "pxr.Sdr"))
+    registry = sdr.Registry()
+    types = sdf.ValueTypeNames
+    bindings = {
+        "base_color": "diffuseColor",
+        "base_metalness": "metallic",
+        "specular_roughness": "roughness",
+        "specular_ior": "ior",
+        "geometry_opacity": "opacity",
+        "coat_weight": "clearcoat",
+        "coat_roughness": "clearcoatRoughness",
+    }
+
+    def preview(context: _SceneExportContext, /) -> bool:
+        prims = tuple(usd.PrimRange.Stage(context.get_stage()))
+        if not prims:
+            return False
+        stage = prims[0].GetStage()
+        charts: defaultdict[object, list[set[str]]] = defaultdict(list)
+        for prim in prims:
+            if prim.IsA(geom.Mesh):
+                names = {str(var.GetPrimvarName()) for var in geom.PrimvarsAPI(prim).FindPrimvarsWithInheritance() if var.GetTypeName() == types.TexCoord2fArray}
+                subsets = shade.MaterialBindingAPI(prim).GetMaterialBindSubsets()
+                materials = (shade.MaterialBindingAPI(bound).ComputeBoundMaterial()[0] for bound in (prim, *(subset.GetPrim() for subset in subsets)))
+                for material in materials:
+                    if material:
+                        charts[material.GetPath()].append(names)
+
+        def author(material_path: object, /) -> bool:
+            material = shade.Material.Get(stage, material_path)
+            universal = material.GetSurfaceOutput()
+            if universal and universal.HasConnectedSource():
+                return False
+            source, _, _ = material.ComputeSurfaceSource(_CONTEXT)
+            definition = registry.GetShaderNodeByIdentifierAndType(source.GetIdAttr().Get(), _CONTEXT) if source else None
+            if not definition or definition.GetFunction() != _SURFACE:
+                return False
+            uv_sets = charts.get(material_path, [])
+            common = set.intersection(*uv_sets) if uv_sets else set()
+            primary = "st" if renamed_uv and "st" in common else next(iter(common), "") if len(common) == 1 and all(names == common for names in uv_sets) else ""
+
+            def terminal(shader_path: object, name: str, /) -> tuple[object, ...]:
+                socket = shade.Shader.Get(stage, shader_path).GetInput(name)
+                values = socket.GetValueProducingAttributes() if socket else ()
+                return tuple(value.GetPath() for value in values) if len(values) == 1 else ()
+
+            def sampler(path: object, /, *, color: bool) -> tuple[str, str, str, str, str, str] | None:
+                attr = stage.GetAttributeAtPath(path)
+                image = shade.Shader(attr.GetPrim())
+                ident = image.GetIdAttr().Get()
+                match ident:
+                    case "ND_convert_color4_color3" if color:
+                        channel = "rgb"
+                    case "ND_extract_color4" | "ND_extract_color3" if not color:
+                        index = image.GetInput("index").Get()
+                        channel = "rgba"[index] if isinstance(index, int) and 0 <= index < 4 else ""
+                    case _:
+                        channel = "rgb" if color else "r"
+                if ident in {"ND_convert_color4_color3", "ND_extract_color4", "ND_extract_color3"}:
+                    upstream = next(map(stage.GetAttributeAtPath, terminal(image.GetPath(), "in")), None)
+                    if not upstream or not shade.Output(upstream):
+                        return None
+                    image = shade.Shader(upstream.GetPrim())
+                    ident = image.GetIdAttr().Get()
+                match ident, channel:
+                    case ("ND_image_color4", "rgb" | "r" | "g" | "b" | "a") | ("ND_image_color3", "rgb" | "r" | "g" | "b") | ("ND_image_float", "r"):
+                        pass
+                    case _:
+                        return None
+                if color != (channel == "rgb"):
+                    return None
+                coordinates = next(map(stage.GetAttributeAtPath, terminal(image.GetPath(), "texcoord")), None)
+                chart = primary
+                if coordinates:
+                    uv = shade.Shader(coordinates.GetPrim())
+                    match uv.GetIdAttr().Get() if uv else None:
+                        case "ND_geompropvalue_vector2":
+                            chart = uv.GetInput("geomprop").Get()
+                        case "ND_texcoord_vector2" if not uv.GetInput("index") or uv.GetInput("index").Get() in {None, 0}:
+                            pass
+                        case _:
+                            return None
+                file = next(map(stage.GetAttributeAtPath, terminal(image.GetPath(), "file")), None)
+                asset = file.Get() if file else None
+                if not chart or chart not in common or not asset or not asset.path:
+                    return None
+                space = usd.ColorSpaceAPI.ComputeColorSpaceName(file, None)
+                wrap = {"periodic": "repeat", "clamp": "clamp", "mirror": "mirror"}
+                wrapping = tuple(image.GetInput(f"{axis}addressmode") for axis in "uv")
+                colors = dict.fromkeys(("", "auto"), "auto") | dict.fromkeys(("srgb_texture", "sRGB"), "sRGB") | dict.fromkeys(("raw", "data", "lin_rec709", "lin_rec709_scene"), "raw")
+                encoding = colors.get(space) if ident != "ND_image_float" else "raw"
+                if encoding is None or any(port and port.Get() not in wrap for port in wrapping):
+                    return None
+                u, v = (wrap[port.Get()] if port else "repeat" for port in wrapping)
+                return str(asset.path), str(chart), channel, encoding, u, v
+
+            def define(stem: str, identifier: str, /) -> object:
+                base = material.GetPath()
+                path: object = next(child for index in count() for child in (base.AppendChild(f"{stem}_{index}" if index else stem),) if not stage.GetPrimAtPath(child))
+                shader = shade.Shader.Define(stage, path)
+                shader.CreateIdAttr(identifier)
+                return path
+
+            @cache
+            def uv_reader(chart: str, /) -> object:
+                path = define("PreviewUV", "UsdPrimvarReader_float2")
+                uv = shade.Shader.Get(stage, path)
+                uv.CreateInput("varname", types.String).Set(chart)
+                uv.CreateOutput("result", types.Float2)
+                return path
+
+            @cache
+            def texture_reader(path: str, chart: str, space: str, wrap_s: str, wrap_t: str, /) -> object:
+                address = define("PreviewTexture", "UsdUVTexture")
+                texture = shade.Shader.Get(stage, address)
+                for field, data in (("sourceColorSpace", space), ("wrapS", wrap_s), ("wrapT", wrap_t)):
+                    texture.CreateInput(field, types.Token).Set(data)
+                texture.CreateInput("file", types.Asset).Set(sdf.AssetPath(path))
+                uv = shade.Shader.Get(stage, uv_reader(chart))
+                texture.CreateInput("st", types.Float2).ConnectToSource(uv.GetOutput("result"))
+                return address
+
+            shader = shade.Shader.Get(stage, define("PreviewSurface", "UsdPreviewSurface"))
+            for original, name in bindings.items():
+                value = next(map(stage.GetAttributeAtPath, terminal(source.GetPath(), original)), None)
+                color = original == "base_color"
+                kind = types.Color3f if color else types.Float
+                if value and shade.Output(value):
+                    if sample := sampler(value.GetPath(), color=color):
+                        asset, chart, channel, space, wrap_s, wrap_t = sample
+                        texture = shade.Shader.Get(stage, texture_reader(asset, chart, space, wrap_s, wrap_t))
+                        shader.CreateInput(name, kind).ConnectToSource(texture.CreateOutput(channel, types.Float3 if color else types.Float))
+                elif (constant := value.Get() if value else definition.GetShaderInput(original).GetDefaultValue()) is not None:
+                    target = shader.CreateInput(name, kind)
+                    target.Set(constant)
+                    if color and value and (space := usd.ColorSpaceAPI.ComputeColorSpaceName(value, None)):
+                        target.GetAttr().SetColorSpace(space)
+            return bool(material.CreateSurfaceOutput().ConnectToSource(shader.CreateOutput(shade.Tokens.surface, types.Token)))
+
+        return any(tuple(author(prim.GetPath()) for prim in prims if prim.IsA(shade.Material)))
+
+    name = "OpenPBRPreviewFallback"
+    return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": "OpenPBR Preview", "on_export": staticmethod(preview)})
+
+
+__all__ = ["export_hook", "import_hook", "imported"]

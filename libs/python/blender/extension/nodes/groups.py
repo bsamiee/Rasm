@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from functools import cached_property, partial
 import inspect
+from types import MappingProxyType
 from typing import Annotated, get_type_hints, Protocol, TYPE_CHECKING
 
 import bpy
@@ -19,7 +20,7 @@ from ..errors import HostReason
 from .addressing import InterfaceKeys
 from .expressions import lowered
 from .graph import End, Graph, GraphTree, INPUTS, Node, OUTPUTS, RESULT
-from .interface import Interface, item_key, Socket
+from .interface import Interface, InterfacePanel, item_key, Socket
 from .reconcile import NodeGroup
 from .stock import StockInput, StockSpec
 from .terms import Expr, group_input, menu, Scalar, Term, widest
@@ -98,7 +99,7 @@ def built(
 def placed(group: NodeGroup, inputs: Mapping[Key, Term], output: Key) -> Expr:
     """Places a group node pointed at the group over operands by input item key, read at one output item."""
     socket = {socket.key: socket for socket in group.interface.socket_items("OUTPUT")}[output]
-    return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=Some(group), socket=output, socket_type=socket.refined)
+    return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=Some(group), socket=output, socket_type=socket.refined, structure_type=socket.structure_type or "AUTO")
 
 
 def executed(
@@ -118,8 +119,9 @@ def executed(
     )
 
 
-def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING) -> Callable[[Body[P]], Group[P]]:
-    """Declares a body as an owned group of `kind`, built once at declaration and called like the body to place its group node."""
+def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING, panels: Mapping[Key, tuple[Key, ...]] = MappingProxyType({})) -> Callable[[Body[P]], Group[P]]:
+    """Declares an owned group from a callable, with optional panels grouping its named inputs."""
+    grouped_inputs = frozenset(socket for keys in panels.values() for socket in keys)
 
     def declared(body: Body[P]) -> Group[P]:
         name = body.__name__.lstrip("_")
@@ -132,12 +134,12 @@ def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING) -> Callab
             return option.of_optional(next((held for held in metadata.get(param, ()) if isinstance(held, type) and issubclass(held, bpy.types.NodeSocket)), None))
 
         def parameter(held: inspect.Parameter) -> Socket:
-            bounds = tuple(meta for meta in metadata.get(held.name, ()) if isinstance(meta, msgspec.Meta))
-            socket = Socket.of(held.name, Annotated[float, *bounds] if bounds else float, None if held.default is inspect.Parameter.empty else held.default).value
-            return annotated(held.name).map(lambda shape: msgspec.structs.replace(socket, kind=shape)).default_value(socket)
+            settings = metadata.get(held.name, ())
+            value = None if held.default is inspect.Parameter.empty else held.default
+            return Socket.of(held.name, Annotated[float, *settings] if settings else float, value).value
 
         def assembled(inputs: tuple[Socket, ...]) -> Outcome[NodeGroup]:
-            bound = inspect.BoundArguments(signature, {entry.key: group_input(entry.key, entry.refined) for entry in inputs})
+            bound = inspect.BoundArguments(signature, {entry.key: group_input(entry.key, entry.refined, structure_type=entry.structure_type or "AUTO") for entry in inputs})
             match body(*bound.args, **bound.kwargs):
                 case Expr() | End() | int() | float() as value:
                     outputs: Mapping[Key, Term] = {RESULT: value}
@@ -145,7 +147,15 @@ def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING) -> Callab
                 case values:
                     outputs = values
                     result = NOTHING
-            interface = Interface(inputs=inputs, outputs=tuple(Socket(key=item, kind=result.default_with(partial(widest, term))) for item, term in outputs.items()))
+            sockets = {socket.key: socket for socket in inputs}
+            interface = Interface(
+                inputs=tuple(socket for socket in inputs if socket.key not in grouped_inputs),
+                outputs=tuple(
+                    Socket(key=item, kind=result.default_with(partial(widest, term)), structure_type=term.structure_type if isinstance(term, Expr) and term.structure_type != "AUTO" else None)
+                    for item, term in outputs.items()
+                ),
+                panels=tuple(InterfacePanel(key=panel, inputs=tuple(sockets[member] for member in members)) for panel, members in panels.items()),
+            )
             return built(owned_key, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name))))
 
         match assembled(tuple(map(parameter, signature.parameters.values()))):

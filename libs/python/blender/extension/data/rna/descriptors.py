@@ -6,6 +6,7 @@ from functools import partial
 import inspect
 from itertools import pairwise
 import math
+from operator import length_hint
 import os
 from pathlib import Path
 from types import MappingProxyType
@@ -301,7 +302,7 @@ class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # r
         return self._shape(owner, self.array(owner))
 
     def _shape(self, owner: Struct, array: bpy.types.bpy_prop_array) -> tuple[int, ...]:
-        return (len(array), *self.dimensions(rna_definition(owner).properties[self.prop.identifier])[1:])
+        return (length_hint(array), *self.dimensions(rna_definition(owner).properties[self.prop.identifier])[1:])
 
     def read(self, owner: Native) -> Value:
         """Returns scalar, flat array, element, enum identifiers, `IdName`, struct identifier, or None."""

@@ -42,12 +42,12 @@ from rasm.blender.render.previews.queue import Latest, PreviewFeed, PreviewQueue
 from rasm.blender.render.previews.runtime import PreviewScene, Sampling
 from rasm.blender.scene.cameras import CameraProjection, matrix_rows
 from rasm.blender.settings.attachments import Attachment
-from rasm.blender.ui.drawing.canvas import Canvas, configured, Control, draw_batch, FontStyle, programs, Rect
+from rasm.blender.ui.drawing.canvas import Canvas, Control, draw_batch, FontStyle, programs, Rect
 from rasm.blender.ui.drawing.handlers import Overlay, Signal
 from rasm.blender.ui.drawing.offscreen import DEFAULT_FALLBACK_SIDE, LUMINANCE_REDUCERS, LuminanceHistogram, Offscreen, OFFSCREENS
 from rasm.blender.ui.elements.panels import Child, Panel
 from rasm.blender.ui.elements.tools import Tool, Tools
-from rasm.blender.ui.images.regions import FrameRegion, Picked, picking
+from rasm.blender.ui.images.regions import FrameRegion, Picked, picking, QuadEdit
 from rasm.blender.ui.layout.rows import Layout, OperatorButton
 from rasm.blender.ui.layout.sections import Section
 from rasm.blender.ui.layout.stores import Store
@@ -556,13 +556,11 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     def hud_drawn(state: tuple[Option[float], Option[Region]], canvas: Canvas) -> None:
         """Draws only the cached center/region reticle and cached EV readout in `POST_PIXEL` with zero readback."""
         extent, metrics = canvas.extent, canvas.metrics
-        ui = metrics.ui
+        ui = metrics.theme.user_interface
         sampled, region = state
-        center_x, center_y = region.map(lambda box: (extent.x + 0.5 * (box.left + box.right) * extent.width, extent.y + 0.5 * (box.bottom + box.top) * extent.height)).default_value(extent.center)
+        center_x, center_y = region.map(lambda box: extent.at(0.5 * (box.left + box.right), 0.5 * (box.bottom + box.top))).default_value(extent.center)
         arm = float(metrics.scaled(10.0))
-        lines = canvas.lines(1.25)
-        with Canvas.mapped(Rect(x=center_x, y=center_y, width=arm, height=arm)):
-            draw_batch(reticle_batch(), configured(lines, partial(lines[0].uniform_float, "color", display_color(ui.gizmo_primary))))
+        draw_batch(reticle_batch(), canvas.lines(1.25), rect=Rect(x=center_x, y=center_y, width=arm, height=arm), color=display_color(ui.gizmo_primary))
         match sampled:
             case Some(reading):
                 text = f"EV {reading:+.2f}"
@@ -579,11 +577,15 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds event-driven debounced GPU viewport metering (0% idle), cached `POST_PIXEL` HUD, lattice sampling, and meter region handles."""
 
-        def read_region(context: bpy.types.Context) -> Outcome[Option[Quad]]:
-            return root_in(bpy.types.Scene, context).map(lambda scene: self.attachment.read(identity, scene).map(lambda metering: metering.bounds.map(Quad.of_region))).default_value(Ok(NOTHING))
+        def read_region(context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
+            def captured(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
+                def write(quad: Quad) -> Outcome[None]:
+                    return handle.resolve().bind(lambda owner: self.attachment.read(identity, owner)).bind(lambda live: write_meter_region(live, Region.bounding(quad.samples)))
 
-        def write_region(context: bpy.types.Context, quad: Quad) -> Outcome[None]:
-            return rooted(bpy.types.Scene, context).bind(lambda scene: write_meter_region(identity, scene, Region.bounding(numpy.asarray(quad.corners, dtype=numpy.float64))))
+                handle = Handle.of(scene)
+                return metering.bounds.map(lambda box: QuadEdit(quad=Quad.of_region(box), write=write))
+
+            return root_in(bpy.types.Scene, context).map(lambda scene: self.attachment.read(identity, scene).map(partial(captured, scene))).default_value(Ok(NOTHING))
 
         def cleared() -> Outcome[None]:
             READINGS[identity].clear()
@@ -650,7 +652,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                     *Subscription.on(bpy.types.ColorManagedDisplaySettings, "display_device", body=on_settings_change),
                     *Subscription.on(bpy.types.View3DShading, "type", "use_compositor", body=on_settings_change),
                     Overlay(area=VIEWPORTS, read=partial(self.hud_read, identity, schedule_viewport), drawn=self.hud_drawn, refreshes=(SIGNAL[identity],)),
-                    FrameRegion(key="meter_region", read=read_region, write=write_region, bounds=Some(Region())),
+                    FrameRegion(key="meter_region", read=read_region, bounds=Some(Region())),
                 )
             )
 
@@ -677,12 +679,17 @@ def meter_exposure(call: Call[Empty]) -> Outcome[Answer]:
 
 def pick_meter_region(call: Call[Picked], box: Region) -> Outcome[Answer]:
     """Meter the next frame over the picked square."""
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: write_meter_region(call.identity, scene, box)).map(lambda _: Done(notes=(("INFO", "Metering picked region"),)))
+    return (
+        rooted(bpy.types.Scene, call.context)
+        .bind(lambda scene: AutoExposure.attachment.read(call.identity, scene))
+        .bind(lambda metering: write_meter_region(metering, box))
+        .map(lambda _: Done(notes=(("INFO", "Metering picked region"),)))
+    )
 
 
-def write_meter_region(identity: Identity, scene: bpy.types.Scene, box: Region) -> Outcome[None]:
-    """Writes a normalized box into the scene meter with the region enabled."""
-    return AutoExposure.attachment.read(identity, scene).bind(lambda metering: assigned(metering, {("use_region",): True, ("region",): (box.left, box.bottom, box.right, box.top)}))
+def write_meter_region(metering: Metering, box: Region) -> Outcome[None]:
+    """Writes a normalized box with region metering enabled."""
+    return assigned(metering, {("use_region",): True, ("region",): (box.left, box.bottom, box.right, box.top)})
 
 
 def viewport_readout(identity: Identity, context: bpy.types.Context) -> tuple[str, ...]:

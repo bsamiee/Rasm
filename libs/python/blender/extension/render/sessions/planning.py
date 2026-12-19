@@ -55,6 +55,7 @@ from ..outputs.framing import Framed
 from ..outputs.paths import OutputPath, Pathed, ScenePaths
 from .execution import Render
 from .members import Members
+from .staging import StagedRender
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -134,6 +135,7 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
     plan: str
     target: Target
     source: str | None = None
+    output_directory: str | None = None
 
     @property
     def capture(self) -> Option[Path]:
@@ -167,10 +169,10 @@ class Sent(msgspec.Struct, frozen=True, kw_only=True):
     issued: tuple[str, ...]
 
     def local(self, host: HostCommands) -> Option[Run]:
-        """Local supervisor arguments derived from the recorded log path."""
-        match self.target, self.issued:
-            case LocalMachine() as target, (log,):
-                return Some(Run(queue=str(host.path(Path(log).stem, RunFile.QUEUE)), target=target))
+        """Local supervisor arguments derived from the sent queue."""
+        match self.target:
+            case LocalMachine() as target:
+                return Some(Run(queue=str(host.inventory(self.queue.stem).path), target=target))
             case _:
                 return NOTHING
 
@@ -423,7 +425,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
     framed: Framed
     routing: PassRouting
     queued: Attached[Queued]
-    render: Render
+    render: Render | StagedRender
     planning: Option[Callable[[Identity, Plan], Outcome[Plan]]]
     preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]]
     preference: Preference[QueuePreferences]
@@ -478,16 +480,16 @@ class Dispatcher(msgspec.Struct, frozen=True):
         host = self.state.host
 
         def progress(sent: Sent) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
-            match sent.local(host), sent.target, sent.issued:
-                case Some(run), _, _:
-                    owned = True
-                case _, JobFile(), (file,):
-                    run, owned = Run(queue=file, target=LocalMachine()), False
+            match sent.target, sent.issued:
+                case LocalMachine(), _:
+                    target, owned = host, True
+                case JobFile(), (file,):
+                    target, owned = host.beside(file), False
                 case _:
                     return Ok((NOTHING, False))
-            target = run.located(host)
-            key = run.key_for(sent.queue, target)
-            return observed(run.progress(sent.queue, target).path).map(lambda receipt: (receipt.filter(lambda pair: pair[0].queue == key), owned and target.active(key.hex())))
+            key = sent.queue.key
+            stem = key.hex()
+            return observed(target.progress(stem).path).map(lambda receipt: (receipt.filter(lambda pair: pair[0].queue == key), owned and target.active(stem)))
 
         def read(plan: str) -> Outcome[Observed]:
             return joined(

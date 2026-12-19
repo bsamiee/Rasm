@@ -56,17 +56,7 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         """Returns stock records then files by case-folded stem, cached by preset directory mtime/ctime stats."""
         user = self.folder(identity)
         folders = tuple(sorted(map(Path, bpy.utils.preset_paths(self._subdirectory(identity))), key=lambda folder: folder == user))
-        return self._list_for(tuple(stamp for folder in folders for stamp in revision(folder).to_list()))
-
-    @cached_property
-    def _list_for(self) -> Callable[[tuple[Revision, ...]], Mapping[str, T | Path]]:
-        @lru_cache(maxsize=128)
-        def listed(signature: tuple[Revision, ...]) -> Mapping[str, T | Path]:
-            files = {path.stem: path for folder, *_ in signature for path in sorted(folder.glob("*.json"))}
-            added = sorted(files.keys() - self.stock.keys(), key=lambda stem: (stem.casefold(), stem))
-            return MappingProxyType({**{stem: files.get(stem, value) for stem, value in self.stock.items()}, **{stem: files[stem] for stem in added}})
-
-        return listed
+        return MappingProxyType(dict(self.stock) | discovered(tuple(stamp for folder in folders for stamp in revision(folder).to_list())))
 
     @staticmethod
     def titled(stem: str, source: msgspec.Struct | Path) -> str:
@@ -104,22 +94,14 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         """Decodes and validates a file using a cache keyed by file identity and timestamps, passing stock records through directly."""
         match source:
             case Path():
-                return (
-                    revision(source)
-                    .map(self._read_for)
-                    .default_with(RecordFile(path=source, decoder=self.decoder).read)
-                    .bind(lambda held: self.validated.map(lambda validate: validate(held)).default_with(lambda: Ok(held)))
-                )
+                check = self.validated.default_value(Ok)
+                return revision(source).map(self._read_for).default_with(RecordFile(path=source, decoder=self.decoder).read).bind(check)
             case _:
                 return Ok(source)
 
     @cached_property
     def _read_for(self) -> Callable[[Revision], Outcome[T]]:
-        @lru_cache(maxsize=256)
-        def decoded(signature: Revision) -> Outcome[T]:
-            return RecordFile(path=signature[0], decoder=self.decoder).read()
-
-        return decoded
+        return lru_cache(maxsize=256)(lambda signature: RecordFile(path=signature[0], decoder=self.decoder).read())
 
     def written(self, target: Path, value: T) -> Outcome[Path]:
         """Writes JSON at target through one atomic commit."""
@@ -156,6 +138,13 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
 def revision(path: Path, /) -> Option[Revision]:
     """File or directory identity and nanosecond metadata for read-through caches."""
     return catch(path.stat, exception=OSError)().to_option().map(lambda stat: (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+
+
+@lru_cache(maxsize=128)
+def discovered(revisions: tuple[Revision, ...], /) -> dict[str, Path]:
+    """Finds preset files in host path precedence, sorted by their case-folded stems."""
+    files = {path.stem: path for folder, *_ in revisions for path in sorted(folder.glob("*.json"))}
+    return dict(sorted(files.items(), key=lambda pair: (pair[0].casefold(), pair[0])))
 
 
 def named_stem(name: str) -> Outcome[str]:

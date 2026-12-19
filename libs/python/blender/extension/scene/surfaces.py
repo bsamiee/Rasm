@@ -1,11 +1,10 @@
 """Editable surface fields and their native shader bindings."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import partial
 from math import pi, tau
-from pathlib import Path
 from types import MappingProxyType
-from typing import Self
+from typing import Literal, Self
 
 import bpy
 from expression import Some
@@ -15,9 +14,8 @@ from rasm.imaging.color.processors import REC709_SCENE
 
 from ..data.ids.images import Tag
 from ..data.rna.descriptors import Value
-from ..nodes.content import Content
 from ..nodes.terms import Expr, math, Scalar, Term, vector, xyz
-from .materials import Bsdf, bsdf, bump, displacement, image_fields, image_texture, tangent_normal, uv_frame
+from .materials import Bsdf, bsdf, bump, displacement, image_fields, image_texture, ImageSource, tangent_normal, ThinFilm, uv_frame
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -66,15 +64,6 @@ class Orientation(msgspec.Struct, frozen=True):
         return {name: value for name, value in zip(names, (roughness, amount, tangent), strict=True) if value is not None}
 
 
-class ThinFilm(msgspec.Struct, frozen=True):
-    """Film thickness in micrometers and independent index, substrate index, and coverage."""
-
-    thickness_um: Scalar
-    ior: Scalar
-    substrate_ior: Scalar
-    weight: Scalar
-
-
 class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     """Independent editable terms for an unlit surface in a named UV chart."""
 
@@ -88,17 +77,19 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     orientation: Orientation | None = None
     fuzz: Scalar | None = None
     film: ThinFilm | None = None
+    controls: Mapping[str, Scalar] = msgspec.field(default_factory=dict)
 
     @classmethod
     def sampled(
         cls,
-        base: Path | bpy.types.Image | Content,
-        properties: Path | bpy.types.Image | Content,
+        base: ImageSource,
+        properties: ImageSource,
         /,
         *,
         uv_map: str,
-        direction: Path | bpy.types.Image | Content | None = None,
-        film: Path | bpy.types.Image | Content | None = None,
+        direction: ImageSource | None = None,
+        film: ImageSource | None = None,
+        controls: Iterable[tuple[ImageSource, Mapping[str, Literal[0, 1, 2, 3]]]] = (),
         base_tag: Tag | None = None,
         members: Mapping[str, Value] = MappingProxyType({}),
     ) -> Self:
@@ -107,9 +98,9 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         Properties carry height, perceptual roughness, metalness and chart coverage.
         Direction carries double-angle cosine and sine in increasing U and V,
         signed GGX stretch and fuzz. Film carries thickness in micrometers, its
-        index, substrate index and coverage. Base paths default to linear Rec.709
-        with independent alpha. The base tag can specify the source primaries.
-        Node members apply to every image sampler in the atlas.
+        index, substrate index and coverage. Control textures bind caller-named
+        fields to zero-based RGBA channels independently of the optical film.
+        Base paths default to linear Rec.709 with independent alpha.
 
         Returns:
             Material expressions sampled in one named Blender UV chart.
@@ -135,13 +126,14 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             orientation=orientation,
             fuzz=fuzz,
             film=ThinFilm(*sampled(film)) if film is not None else None,
+            controls={name: values[index] for source, channels in controls for values in (sampled(source, members={**members, "label": " / ".join(channels)}),) for name, index in channels.items()},
         )
 
     def inputs(self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term | None = None) -> dict[str, Term]:
         """Projects fields to native BSDF inputs for composition with artist controls.
 
-        The optical fields describe the coated surface. Chart coverage and
-        signed height remain available for explicit use.
+        Signed height, chart coverage, optical film, and named controls retain
+        their semantic fields for explicit use.
 
         Returns:
             Generated terms by native input identifier in its socket's units.
@@ -154,7 +146,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         )
         fields = zip(names, (self.base_color, self.opacity, self.roughness, self.metalness, self.fuzz, normal), strict=True)
         orientation = self.orientation.inputs(self.uv_map, roughness=self.roughness, normal=normal, kind=kind) if self.orientation is not None else {}
-        return {name: value for name, value in fields if value is not None} | orientation | film_inputs(self.film, kind)
+        return {name: value for name, value in fields if value is not None} | orientation
 
     def shader(self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term | None = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term | None = None) -> Expr:
         """Builds the editable BSDF with an optional cutout factor.
@@ -167,29 +159,10 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Native shader output with the supplied inputs and optional cutout.
         """
-        supplied = {**self.inputs(kind=kind, normal=normal), **inputs}
-        shader = bsdf(supplied, kind=kind, coverage=coverage)
-        match self.film, kind:
-            case ThinFilm(weight=weight), bpy.types.ShaderNodeBsdfPrincipled if weight != 1.0:
-                substrate = {name: term for name, term in supplied.items() if name != "IOR" or name in inputs}
-                bare = bsdf(substrate | {"Thin Film Thickness": 0.0}, kind=kind, coverage=coverage)
-                return bare if weight == 0.0 else Expr.of(bpy.types.ShaderNodeMixShader, weight, bare, shader, socket_type=bpy.types.NodeSocketShader)
-            case _:
-                return shader
+        return bsdf({**self.inputs(kind=kind, normal=normal), **inputs}, kind=kind, coverage=coverage, film=self.film)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def film_inputs(film: ThinFilm | None, kind: Bsdf, /) -> dict[str, Term]:
-    """Binds physical film terms in the selected shader's native units."""
-    match film, kind:
-        case ThinFilm(thickness_um=thickness, ior=ior, substrate_ior=substrate, weight=weight), bpy.types.ShaderNodeBsdfOpenPBR:
-            return {"Thin Film Thickness": thickness, "Thin Film IOR": ior, "Specular IOR": substrate, "Thin Film Weight": weight}
-        case ThinFilm(thickness_um=thickness, ior=ior, substrate_ior=substrate), _:
-            return {"Thin Film Thickness": math("MULTIPLY", thickness, 1000.0), "Thin Film IOR": ior, "IOR": substrate}
-        case _:
-            return {}
 
 
 def relief(
@@ -219,4 +192,4 @@ def relief(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Orientation", "SurfaceFields", "ThinFilm", "relief"]
+__all__ = ["Orientation", "SurfaceFields", "relief"]

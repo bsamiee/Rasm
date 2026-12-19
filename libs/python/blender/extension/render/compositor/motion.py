@@ -97,21 +97,22 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
             lambda values: {**Shutter.of(scene).values, **{self.key(side, key): val for side in range(2) for key, val in values.items()}}
         )
 
-    def keyed(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation, ...]]:
+    def keyed(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keys], ...]]:
         """Keys every pose component at its socket channel sampled at both fractional shutter endpoints of every rendered frame."""
         frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
         lengths = animation.sampled(scene.render, ("motion_blur_shutter",), frames)
         opening = Shutter.of(scene).opening
 
-        def baked(sampled_lengths: tuple[float, ...], keys: InterfaceKeys) -> Outcome[tuple[Animation, ...]]:
+        def baked(sampled_lengths: tuple[float, ...], keys: InterfaceKeys) -> Outcome[tuple[Animation[Keys], ...]]:
             moments = tuple(tuple(frame + (opening + side) * length for frame, length in zip(frames, sampled_lengths)) for side in range(2))
             sources = {socket.key: keys.bound(entry, socket.key) for socket in self.sockets}
 
-            def sampled(source: Struct, target: RnaPath, side: int) -> Outcome[tuple[Animation, ...]]:
+            def sampled(source: Struct, target: RnaPath, side: int) -> Outcome[tuple[Animation[Keys], ...]]:
                 sizes = Descriptor.dimensions(source.bl_rna.properties["value"])
                 members: tuple[RnaPath, ...] = tuple(("value", index) for index in range(sizes[0])) if sizes else (("value",),)
                 return accumulated(
-                    animation.sampled(source, member, moments[side]).map(lambda values: Animation(path=(*target, *member), source=Keys(points=tuple(zip(frames, values))))) for member in members
+                    animation.sampled(source, member, moments[side]).map(lambda values: Animation(path=(*target, *member), source=Keys(points=tuple(zip(frames, values, strict=True)))))
+                    for member in members
                 )
 
             return accumulated(
