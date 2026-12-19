@@ -136,7 +136,7 @@ Held processes keep running, idle or busy, and the owner decides from their row.
 ## [03]-[REAP]
 
 Each row takes the first stop its owner offers, and the next form follows a refusal alone:
-1. Tool stop -> the owning tool's command (`dotnet build-server shutdown` under the same `DOTNET_ROOT`, `colima stop`, `launchctl bootout`)
+1. Tool stop -> the owning tool's command (`dotnet build-server shutdown` under the same `DOTNET_ROOT`, `launchctl bootout`)
 2. Quit -> the app's own quit, named documents saved
 3. TERM -> `kill -TERM <pid>`, then one `ps -o pid=,stat= -p <pid>` read confirming the exit
 4. KILL -> `kill -KILL <pid>` for a process that traps or ignores TERM (watchdog shells, preview servers)

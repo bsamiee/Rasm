@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Apple toolchain
-description: Selects the newest Xcode, records its SDK build for Nx, and installs the Metal toolchain when Xcode lacks it
+description: Selects the newest Xcode and installs the Metal toolchain when Xcode lacks it
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
@@ -25,11 +25,7 @@ runs:
                   version="$(plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")"
                   printf '%s\t%s\n' "${version}" "${app}/Contents/Developer"
               done | sort -V | tail -n 1 | cut -f 2)"
-              export DEVELOPER_DIR="${developer_dir:?No Xcode installation found}"
-              xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"
-              sdk="$(xcrun --sdk macosx --show-sdk-build-version)"
-              printf 'DEVELOPER_DIR=%s\nXCODE_SDK_BUILD=%s-%s\n' \
-                  "${developer_dir}" "${xcode:?Missing Xcode build version}" "${sdk:?Missing macOS SDK build version}" >> "${GITHUB_ENV}"
+              printf 'DEVELOPER_DIR=%s\n' "${developer_dir:?No Xcode installation found}" >> "${GITHUB_ENV}"
         - name: Install Metal toolchain
           if: ${{ inputs.metal == 'true' }}
           shell: bash

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { dirname, join, posix, resolve } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { readModulePackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
@@ -25,14 +25,6 @@ const decodeLockfile = Schema.decodeUnknownOption(
     Schema.Struct({ importers: Schema.Record(Schema.String, Schema.Struct({ dependencies: Versioned, devDependencies: Versioned, optionalDependencies: Versioned })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), snapshots: Schema.optionalKey(Snapshots), packages: Schema.optionalKey(Snapshots) }),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const engineTarget = ({ verb, command, description, example = [], dependsOn }: { readonly verb: string; readonly command: readonly string[]; readonly description: string; readonly example?: readonly string[]; readonly dependsOn?: readonly string[] }): Plugin['TargetRow'] => ({
-    verb,
-    technology: 'docker',
-    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(dependsOn !== undefined && { dependsOn: [...dependsOn] }), metadata: { description, help: Plugin.help(`${command.join(' ')} --help`, ...example) } },
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
@@ -45,31 +37,6 @@ const plugin = Plugin({
         const clients = new Set(context.options.clients);
         const testTarget = context.targetName('test');
         const dockerfilesByRoot = Array.groupBy(context.configFiles.filter((file) => CONTAINERFILE.test(posix.basename(file))).toSorted(), (file) => NxWorkspace.normalizeRoot(posix.dirname(file)));
-        const engineProjects = context.env('COLIMA_HOME').pipe(
-            Option.map((held) => context.relativize(resolve(context.workspaceRoot, held))),
-            Option.filter((root) => NxWorkspace.isContained(root) && root !== '.'),
-            Option.match({
-                onNone: Record.empty<string, Plugin['ProjectDefinition']>,
-                onSome: (root) => ({
-                    [root]: {
-                        name: 'docker',
-                        metadata: { technologies: ['docker'] },
-                        targets: [
-                            engineTarget({ verb: 'serve', command: ['colima', 'start'], example: ['--verbose'], description: 'Starts the workspace Colima VM from its template, or leaves the running VM in place' }),
-                            engineTarget({ verb: 'upgrade', command: ['colima', 'update'], dependsOn: [context.targetName('serve')], description: 'Updates the container runtime in the workspace Colima VM' }),
-                        ],
-                        clean: {
-                            commands: [{ command: ['docker', 'system', 'prune', '--all', '--force'], when: ['colima', 'status'] }],
-                            configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'], ...Option.toArray(context.env('COLIMA_CACHE_HOME')).map(() => ['colima', 'prune', '--force'] as const)] } },
-                            metadata: {
-                                description: 'Prunes unused images, build cache, stopped containers, and networks of a running workspace VM, leaving a stopped VM untouched, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
-                                help: Plugin.help('colima delete --help'),
-                            },
-                        } satisfies Plugin['CleanContribution'],
-                    },
-                }),
-            }),
-        );
         const hasImages = (manifest: Option.Option<PackageManifest>) => Option.exists(manifest, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
         const upgradeRow = ({ manifest, dockerfiles }: { readonly manifest?: string; readonly dockerfiles: readonly string[] }): Plugin['TargetRow'] =>
             context.upgrade({
@@ -78,12 +45,7 @@ const plugin = Plugin({
                 description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
                 help: 'regctl tag ls --help',
             });
-        const engine = { projects: engineProjects, listings: [LOCKFILE], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME'] };
-        const emitRoots = (
-            roots: readonly string[],
-            { consumers, tested }: { readonly consumers: ReadonlySet<string>; readonly tested: ReadonlySet<string> },
-            { file, projects, listings = [], ...trackers }: { readonly file: string } & Pick<Plugin['NodeResult'], 'projects' | 'listings' | 'installed' | 'environment'>,
-        ): Plugin['NodeResult'] => {
+        const emitRoots = (roots: readonly string[], { consumers, tested }: { readonly consumers: ReadonlySet<string>; readonly tested: ReadonlySet<string> }, { file, listings = [], ...trackers }: { readonly file: string } & Pick<Plugin['NodeResult'], 'listings' | 'installed'>): Plugin['NodeResult'] => {
             const analyzed = roots.map((root) => {
                 const manifest = posix.join(root, 'package.json');
                 const needsEngine = consumers.has(root);
@@ -99,7 +61,7 @@ const plugin = Plugin({
             const imageRoots = analyzed.filter(Struct.get('images')).map(Struct.get('root'));
             return {
                 ...trackers,
-                projects: { ...projects, ...Record.fromEntries(analyzed.filter(({ targets }) => targets.length > 0).map(({ root, targets }) => [root, { targets }] as const)) },
+                projects: Record.fromEntries(analyzed.filter(({ targets }) => targets.length > 0).map(({ root, targets }) => [root, { targets }] as const)),
                 sources: Array.dedupe([file, ...analyzed.map(Struct.get('manifest')), ...consumerRoots.map((root) => posix.join(root, 'project.json'))].map(escapeGlob)),
                 listings: [...listings, ...consumerRoots.map((root) => posix.join(escapeGlob(root), '{project.json,vitest.config.*,playwright.config.*}')), ...imageRoots.map((root) => posix.join(escapeGlob(root), '{Dockerfile,Containerfile}'))],
             };
@@ -140,7 +102,7 @@ const plugin = Plugin({
                 }),
                 Match.when('nx.json', (at) =>
                     hasPnpmLock
-                        ? { ...engine, sources: [at] }
+                        ? { listings: [LOCKFILE], sources: [at] }
                         : Effect.map(context.glob(['**/package.json'], ['**/node_modules/**']), ([manifests = []]) => {
                               const roots = manifests.map((manifest) => NxWorkspace.normalizeRoot(posix.dirname(manifest))).filter(context.isProject);
                               const installed = new Map<string, ReturnType<typeof readModulePackageJson>>();
@@ -160,11 +122,7 @@ const plugin = Plugin({
                                       return { root, tested, matched: tested || reaches(NxWorkspace.Dependencies.names(manifest, ['dependencies', 'optionalDependencies'])) };
                                   }),
                               );
-                              return emitRoots(
-                                  roots,
-                                  { consumers: new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), tested: new Set(probed.filter(Struct.get('tested')).map(Struct.get('root'))) },
-                                  { ...engine, file: at, listings: [...engine.listings, '**/package.json'], installed: [...installed.keys()] },
-                              );
+                              return emitRoots(roots, { consumers: new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), tested: new Set(probed.filter(Struct.get('tested')).map(Struct.get('root'))) }, { file: at, listings: [LOCKFILE, '**/package.json'], installed: [...installed.keys()] });
                           }),
                 ),
                 Match.when(

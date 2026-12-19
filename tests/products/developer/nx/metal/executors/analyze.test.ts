@@ -22,12 +22,9 @@ const it = Workspace.it.extend('analyzing', ({ workspace }) => async (files: Rea
 
 describe('analyze executor', () => {
     it.for([
-        { case: 'valid shaders', files: {}, inputs: undefined, overrides: {} },
-        { case: 'a broken shader that NX_METAL_INPUTS leaves out', files: { 'shaders/broken.metal': BROKEN }, inputs: Formatter.formatJson(['shaders/kernel.metal']), overrides: {} },
-        { case: 'a broken shader where NX_METAL_INPUTS names no file', files: { 'shaders/broken.metal': BROKEN }, inputs: '[]', overrides: {} },
-        { case: 'a broken shader in a dry run', files: { 'shaders/broken.metal': BROKEN }, inputs: undefined, overrides: { dryRun: true } },
-    ])('passes $case and writes no diagnostic', async ({ files, inputs, overrides }, { analyzing }) => {
-        vi.stubEnv('NX_METAL_INPUTS', inputs);
+        { case: 'valid shaders', files: {}, overrides: {} },
+        { case: 'a broken shader in a dry run', files: { 'shaders/broken.metal': BROKEN }, overrides: { dryRun: true } },
+    ])('passes $case and writes no diagnostic', async ({ files, overrides }, { analyzing }) => {
         const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
 
         await expect(analyzing(files, overrides)).resolves.toStrictEqual({ success: true });
@@ -38,7 +35,6 @@ describe('analyze executor', () => {
         { case: 'a shader that does not compile', files: { 'shaders/broken.metal': BROKEN }, diagnostic: /shaders\/broken\.metal:1:\d+: error: use of undeclared identifier 'undeclared'/v },
         { case: 'a recursion the compiler keeps', files: { 'shaders/recursive.metal': RECURSIVE }, diagnostic: /shaders\/recursive\.metal:1:1: error: recursion survives compilation/v },
     ])('refuses $case and writes its diagnostic to stderr', async ({ files, diagnostic }, { analyzing }) => {
-        vi.stubEnv('NX_METAL_INPUTS', undefined);
         const written = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
 
         await expect(analyzing(files)).rejects.toSatisfy(matchError(/Metal static analysis or AIR recursion check failed/v));

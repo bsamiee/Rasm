@@ -59,7 +59,6 @@
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
-        "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }],
         "platform": [{ "runtime": "uname -sm" }, { "env": "PROCESSOR_ARCHITECTURE" }],
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
@@ -67,7 +66,6 @@
         "@rasm/nx-blender:pack": {
             "options": { "hostDistributions": ["attrs", "autopep8", "cattrs", "certifi", "charset-normalizer", "cython", "docutils", "idna", "numpy", "opencolorio", "openimageio", "packaging", "pip", "pycodestyle", "pyproject-metadata", "requests", "setuptools", "tomli-w", "typing-extensions", "urllib3", "zstandard"] }
         },
-        "@rasm/nx-typescript:pack": { "cache": false, "inputs": ["...", "{workspaceRoot}/.config/pnpmfile.mjs", "{workspaceRoot}/LICENSE", { "json": "{workspaceRoot}/package.json", "fields": ["license", "repository"] }] },
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
         "test": [{ "filter": { "plugin": "@rasm/nx-python", "projects": ["rasm-blender-host"] }, "cache": false, "parallelism": false }],
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]

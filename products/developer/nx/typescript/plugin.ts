@@ -3,12 +3,12 @@ import { join, posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { detectPackageManager, escapeGlob, getPackageManagerCommand, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getCatalogManager, getLockFileName, hashObject, isRelativePath, type PackageJson } from '@nx/devkit/internal';
+import { findProjectForPath, getLockFileName, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Tsconfig } from '#/tsconfig';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -137,7 +137,6 @@ const plugin = Plugin({
         const isForeignRoot = (root: string): boolean => !platformsOf(root).some((system) => system === platform);
         const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && owners.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
         const namedInputs = context.nxJsonConfiguration.namedInputs ?? {};
-        const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : `^{projectRoot}/${MANIFEST}`;
 
         yield* Array.match(missedTsconfigs, {
             onEmpty: () => Effect.void,
@@ -250,9 +249,6 @@ const plugin = Plugin({
         const overrideGlobs = Array.dedupe(governing.flatMap(({ overrides }) => overrides.flatMap(({ files = [] }) => files)));
         const overrideMatches = new Map(Array.isReadonlyArrayNonEmpty(overrideGlobs) ? Iterator.zip([overrideGlobs, yield* glob(overrideGlobs)]).map(([pattern, matched]) => [pattern, new Set(Array.filterMap(matched, (at) => Result.fromNullishOr(findProjectForPath(at, owners), Function.constVoid)))] as const) : []);
 
-        const catalogManager = getCatalogManager(workspaceRoot);
-        const catalogFiles = catalogManager?.getCatalogDefinitionFilePaths() ?? [];
-        const catalogDefinitions = catalogManager?.getCatalogDefinitions(workspaceRoot) ?? null;
         const compilerDeps = [context.options.compiler, ...Array.fromNullishOr(context.options.supported?.package)];
         const descendants = Map.groupBy(
             owners.keys().flatMap((child) => NxWorkspace.ancestors(child).map((parent) => ({ child, parent }))),
@@ -351,7 +347,6 @@ const plugin = Plugin({
             { verb: 'fix', ...(spec.splitFix && { tool: 'oxlint' }), technology: 'oxlint', target: { executor: '@nx/oxlint:lint', options: { fix: true, ...data.options }, dependsOn: spec.fixDependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
         ];
 
-        const packInputs = ['default', upstreamManifest, ...('version' in namedInputs ? ['^version'] : []), { dependentTasksOutputFiles: '**/*', transitive: true }];
         const packFolder = (root: string) => (context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root));
         const publintRow = (root: string, manifest: Partial<PackageJson>): Plugin['TargetRow'] => ({
             verb: 'check',
@@ -617,35 +612,6 @@ const plugin = Plugin({
                           Effect.asSome,
                       )
                     : Option.none();
-                const catalogDigest =
-                    manifest !== undefined && publishable && catalogManager !== null && catalogDefinitions !== null
-                        ? decodeDependencies(manifest).pipe(
-                              Option.map((deps) =>
-                                  Struct.keys(NxWorkspace.Dependencies.fields)
-                                      .flatMap((section) =>
-                                          Record.toEntries(deps[section]).flatMap(([pkg, range]) =>
-                                              catalogManager.isCatalogReference(range)
-                                                  ? [
-                                                        [
-                                                            section,
-                                                            pkg,
-                                                            range,
-                                                            Option.fromNullishOr(catalogManager.parseCatalogReference(range)).pipe(
-                                                                Option.flatMap((parsed) => Option.fromUndefinedOr(parsed.isDefaultCatalog ? catalogDefinitions.catalog?.[pkg] : UndefinedOr.map(parsed.catalogName, (catalogName) => catalogDefinitions.catalogs?.[catalogName]?.[pkg]))),
-                                                                Option.getOrNull,
-                                                            ),
-                                                        ] as const,
-                                                    ]
-                                                  : [],
-                                          ),
-                                      )
-                                      .toSorted(([aSec, aPkg], [bSec, bPkg]) => Order.String(aSec, bSec) || Order.String(aPkg, bPkg)),
-                              ),
-                              Option.filter((entries) => entries.length > 0),
-                              Option.map((entries) => hashObject(entries)),
-                              Option.getOrUndefined,
-                          )
-                        : undefined;
                 const targets: readonly Plugin['TargetRow'][] = [
                     ...(publishable
                         ? [
@@ -655,10 +621,8 @@ const plugin = Plugin({
                                   technology: 'npm',
                                   target: {
                                       executor: executor('pack'),
-                                      options: { outputPath: packFolder(root), ...(catalogDigest !== undefined && { catalogDigest }) },
+                                      options: { outputPath: packFolder(root) },
                                       dependsOn: ['...', targetName('codegen')],
-                                      cache: true,
-                                      inputs: packInputs,
                                       outputs: [NxWorkspace.fileset(packFolder(root), '*.tgz')],
                                       metadata: { description: 'Packs the package tarball', help: Plugin.help(`${manager} pack --help`, '--json') },
                                   } satisfies TargetConfiguration,
@@ -699,7 +663,6 @@ const plugin = Plugin({
                         escapeGlob(file),
                         ...(manifest === undefined ? [] : [escapeGlob(posix.join(root, TSCONFIG)), ...closureSources(root)]),
                         escapeGlob(cloudflare),
-                        ...(catalogDigest === undefined ? [] : catalogFiles.map(escapeGlob)),
                         ...stylelint.sources,
                         ...Option.toArray(worker).flatMap(({ sources }) => sources.map(escapeGlob)),
                         ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob)),

@@ -10,7 +10,7 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPTIONS = { allowedTags: ['release', 'docker', 'npm:public', 'npm:private'] };
+const OPTIONS = { allowedTags: ['release', 'npm:public', 'npm:private'] };
 const UNAPPROVED = 'use an allowed tag or project metadata instead';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,7 +75,7 @@ describe('workspace', () => {
                     'libs/lib/executors/run/schema.json': { type: 'object' },
                 },
                 externalNodes: installed({ nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/conformance': '24.2.0', '@nx/key': '5.0.0', 'nx-cloud': '19.1.0', effect: '4.2.0' }),
-                projects: { lib: { tags: ['release', 'npm:public'], metadata: { technologies: ['typescript'] } }, cli: { tags: ['npm:private'], release: { version: {} } }, app: { tags: ['docker'], metadata: { platforms: ['darwin'], host: 'rhino' }, release: {} } },
+                projects: { lib: { tags: ['release', 'npm:public'], metadata: { technologies: ['typescript'] } }, cli: { tags: ['npm:private'], release: { version: {} } }, app: { metadata: { platforms: ['darwin'], host: 'rhino' }, release: {} } },
             }),
         ).resolves.toStrictEqual([]);
     });

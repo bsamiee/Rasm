@@ -5,31 +5,15 @@ import "pkl:platform"
 
 // --- [SETTINGS] ------------------------------------------------------------------------
 
-local function configuredTests(
-  tests: Mapping<String, StepTest>,
-  configs: Mapping<String, String>,
-): Mapping<String, StepTest> = new Mapping<String, StepTest> {
-  for (name, test in tests) {
-    [name] = (test) { write { for (path, text in configs) { [path] = text } } }
-  }
-}
-
-local function fixTests(tests: Mapping<String, StepTest>): Mapping<String, StepTest> = new Mapping<
-  String,
-  StepTest,
-> {
-  for (name, test in tests) {
-    when (test.run == "fix") { [name] = test }
-  }
-}
-
 // cache_inputs replaces the selected files. Only glob selectors can describe every source here.
 local function inputs(pattern: (String | List<String> | Regex)?): List<String> =
-  List("flake.nix", "flake.lock") + (if (pattern is String) List(pattern) else (pattern as List<String>))
+  List("flake.nix", "flake.lock")
+    + (if (pattern is String) List(pattern) else (pattern as List<String>))
 
 local scriptFiles = List("**/*.py", "**/*.py.lock")
 local pythonInputs =
-  inputs(scriptFiles) + List("**/*.pyi", "**/pyproject.toml", "**/py.typed", "**/uv.lock", "**/.gitignore")
+  inputs(scriptFiles)
+    + List("**/*.pyi", "**/pyproject.toml", "**/py.typed", "**/uv.lock", "**/.gitignore")
 
 local selectScripts =
   #"""
@@ -135,46 +119,22 @@ local configured: Mapping<String, Step> = new {
   ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
     cache = true
     types = List("executable")
-    tests =
-      let (inherited = super.tests)
-        new Mapping<String, StepTest> {
-          for (name in List("detects executable without shebang", "passes executable with shebang")) {
-            [name] = (inherited[name]) { files = List("{{tmp}}/script.sh") }
-          }
-        }
   }
   ["check-merge-conflict"] = (Builtins.check_merge_conflict) { cache = true }
   ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
   ["check-symlinks"] = (Builtins.check_symlinks) {
     types = List("symlink")
-    tests =
-      let (inherited = super.tests)
-        new Mapping<String, StepTest> {
-          for (name in List("detects broken symlink", "passes valid symlink")) {
-            [name] = inherited[name]
-          }
-        }
   }
   ["destroyed-symlinks"] = (Builtins.destroyed_symlinks) {
     check = new CommandSpec {
       command = new Command { argv = List("hk", "util", "destroyed-symlinks", "{{files}}") }
       effect = "read"
     }
-    tests =
-      let (inherited = super.tests)
-        new Mapping<String, StepTest> {
-          for (name, test in inherited) {
-            [name] = (test) {
-              tmpdir = true
-              before = test.before.replaceFirst("commit -qm", "commit --no-verify -qm")
-              when (name == "detects destroyed symlink") { files = List("link") }
-            }
-          }
-        }
   }
   ["dprint"] = (Builtins.dprint) {
     glob = "**/*.{css,html}"
-    cache_inputs = inputs(glob) + List(".config/dprint.json", "pnpm-workspace.yaml", "pnpm-lock.yaml")
+    cache_inputs =
+      inputs(glob) + List(".config/dprint.json", "pnpm-workspace.yaml", "pnpm-lock.yaml")
     cache = true
     depends = "stylelint"
   }
@@ -214,11 +174,6 @@ local configured: Mapping<String, Step> = new {
     cache_inputs = inputs(glob) + List("**/.editorconfig", "**/.gitignore")
     cache = true
     check_diff = null
-    tests = new Mapping<String, StepTest> {
-      for (name, test in Builtins.oxfmt.tests) {
-        when (test.run != "diff") { [name] = test }
-      }
-    }
     depends = List("ryl", "ast-grep", "oxlint")
   }
   ["pkl-format"] = (Builtins.pkl_format) {
@@ -246,21 +201,7 @@ local configured: Mapping<String, Step> = new {
     fix { command = new Command { argv = ryl + List("--fix", "{{files}}") } }
     diagnostic_format = "stylish"
   }
-  ["shellcheck"] = (Builtins.shellcheck) {
-    tests {
-      local function braced(source: String): String = source.replaceAll("\"$x\"", "\"${x}\"")
-      for (
-        name in List("diff autofixable file", "diff file with unfixable findings", "fix good file")
-      ) {
-        [name] =
-          let (test = Builtins.shellcheck.tests[name])
-            (test) {
-              write { ["test.sh"] = braced(test.write["test.sh"]) }
-              expect { files { ["test.sh"] = braced(test.expect.files["test.sh"]) } }
-            }
-      }
-    }
-  }
+  ["shellcheck"] = Builtins.shellcheck
   ["shfmt"] = (Builtins.shfmt) {
     depends = List("shellcheck", "ast-grep")
   }
@@ -300,15 +241,6 @@ local configured: Mapping<String, Step> = new {
     cache = true
     cache_inputs = inputs(glob)
     local formatter = List("google-java-format", "--aosp")
-    local aosp =
-      """
-      public class Test {
-          public static void main(String[] args) {
-              System.out.println("Hello");
-          }
-      }
-
-      """
     check {
       command = new Command {
         argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}")
@@ -316,17 +248,6 @@ local configured: Mapping<String, Step> = new {
     }
     check_list_files { command = new Command { argv = formatter + List("--dry-run", "{{files}}") } }
     fix { command = new Command { argv = formatter + List("--replace", "{{files}}") } }
-    tests {
-      ["check good file"] {
-        write { ["Test.java"] = aosp }
-        expect { files { ["Test.java"] = aosp } }
-      }
-      ["fix bad file"] { expect { files { ["Test.java"] = aosp } } }
-      ["fix good file"] {
-        write { ["Test.java"] = aosp }
-        expect { files { ["Test.java"] = aosp } }
-      }
-    }
   }
   ["javac"] = new Step {
     glob = "**/*.java"
@@ -600,10 +521,6 @@ local configured: Mapping<String, Step> = new {
         argv = List("stylelint", "--config", stylelintConfig, "--fix", "{{files}}")
       }
     }
-    tests =
-      configuredTests(fixTests(super.tests), new Mapping<String, String> {
-        [stylelintConfig] = Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
-      })
   }
   ["oxlint"] = (Builtins.ox_lint) {
     check = null
@@ -612,32 +529,6 @@ local configured: Mapping<String, Step> = new {
         argv = List("oxlint", "--config", oxlintConfig, "--fix", "{{files}}")
       }
     }
-    tests =
-      configuredTests(fixTests((super.tests) {
-        local file = "foo.ts"
-        local good = #"export const state = (value: unknown) => value ? "open" : "closed";"#
-        ["fix bad file"] {
-          write { [file] = good.replaceFirst("=> value", "=> Boolean(value)") }
-          expect { files { [file] = good } }
-        }
-        ["fix good file"] {
-          write { [file] = good }
-          expect { files { [file] = good } }
-        }
-        ["fix leaves suggestions unchanged"] {
-          local suggestion = "export const atMost = (x: number, y: number) => x === y || x < y;"
-          run = "fix"
-          tmpdir = true
-          write { [file] = suggestion }
-          expect {
-            code = 1
-            stdout = "oxc(double-comparisons)"
-            files { [file] = suggestion }
-          }
-        }
-      }), new Mapping<String, String> {
-        [oxlintConfig] = "export default { options: { denyWarnings: true } };\n"
-      })
   }
 }
 
@@ -648,8 +539,10 @@ hooks {
     fix = false
     steps = new {
       for (name, step in configured) {
-        [name] = (step) {
-          depends = if (name == "pmd") step.depends else List()
+        when (step.check != null || step.check_diff != null || step.check_list_files != null) {
+          [name] = (step) {
+            depends = if (name == "pmd") step.depends else List()
+          }
         }
       }
     }

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-docker",
     "version": "0.1.0",
-    "description": "Nx plugin that grants Docker client tests the containers channel, manages a workspace Colima VM, and upgrades image pins in manifests and Dockerfiles",
+    "description": "Nx plugin that grants Docker client tests the containers channel and upgrades image pins in manifests and Dockerfiles",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -20,8 +20,7 @@
         "@e2b/dockerfile-utils": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "effect": "catalog:",
-        "jsonc-parser": "catalog:"
+        "effect": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",

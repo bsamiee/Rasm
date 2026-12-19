@@ -1,12 +1,12 @@
 # [MACHINES]
 
-Measure VPS hosts, CI runners, and Colima VMs. The `SKILL.md` owner and holder order binds every clean below.
+Measure VPS hosts and CI runners. The `SKILL.md` owner and holder order binds every clean below.
 
 [STEPS]:
 1. Measure: [02] reads go out as parallel calls in one message, each walk alone in the background
 2. Hold: [03] reads run first, and a held item keeps its place with the holder's job, run, or pid
 3. Clean: mode `clean` alone, each item by [04], one background call per clean
-4. Delta: `df -B1 --output=avail <mount>` before and after each clean, `/` on a host, `/var/lib/docker` through `colima ssh -p <profile> --` on Colima
+4. Delta: `df -B1 --output=avail <mount>` before and after each clean, `/` on a host
 5. Report: subject `storage <mode> <hosts>`, one `baseline` per host, and the rows below that apply
 
 ```text
@@ -36,29 +36,19 @@ ssh <host> 'du -sh /nix/store /var/lib/systemd/coredump /var/log; coredumpctl li
 hostinger vps vm metrics <id> --period 6months --jq '.points[] | "\(.timestamp | todate) \(.disk.used_max)"'
 ```
 
-Colima VMs take these reads. `COLIMA_HOME` names the folder of each set of VMs (`~/.colima` when unset), and `<engine>` below stands for `-H unix://<COLIMA_HOME>/<profile>/docker.sock`. That socket reaches a running VM under any `DOCKER_HOST`, while a `colima` or `colima-<profile>` context exists only under the template's `autoActivate`:
-
-```bash
-COLIMA_HOME=<folder> colima list --json
-docker -H "unix://${COLIMA_HOME:-${HOME}/.colima}/<profile>/docker.sock" system df -v
-```
-
 Readings decide what each number means:
-- `docker <engine> info --format '{{.DockerRootDir}}'` names the engine's data directory. With the containerd snapshotter, account for its separate image store
+- `docker info --format '{{.DockerRootDir}}'` names the engine's data directory. With the containerd snapshotter, account for its separate image store
 - Rows of `lsof +L1` name each process holding a deleted file's blocks, which `df` counts and no walk finds, freed when that process exits
 - `du -t` lists files and folders past the threshold in one walk, and a rerun on a listed folder with a lower threshold answers below the cut
 - Machine sizes come from `ssh <host> du`, as `rclone size` on its sftp remote runs far slower and counts symlinks as files
 - Hostinger metrics at `--period 6months` hold one point per day with average and peak disk bytes, which on `nodiscard` mounts lag until a trim
-- Colima data disks sit at `<home>/_lima/_disks/<instance>/datadisk`, a sparse file whose `allocated` bytes the `SKILL.md` [01] walk reports
-- Colima data disks mounted with online discard return blocks a prune frees to the Mac's `/System/Volumes/Data` baseline at once, with no `fstrim`
-- Discard proof: `colima ssh -p <profile> -- sh -c 'grep -x discard /proc/fs/ext4/$(basename $(findmnt -nvo SOURCE -T /var/lib/docker))/options'`
 
 ## [03]-[HOLDERS]
 
 Running work holds a host, and its cleans wait while any of these reads prints a row:
 - `Runner.Worker` line of [02] -> engine and checkout cleans wait, as a job reads its checkout and engine for its whole run
 - `gh run list -w <deploy workflow> -s in_progress` -> every host clean waits, as its image builds use each engine
-- `docker <engine> ps -q` on the selected VM -> its cleans wait while containers run. A suite between pull and launch also holds its images, even with an empty container list
+- `docker ps -q` on the engine host -> its cleans wait while containers run. A suite between pull and launch also holds its images, even with an empty container list
 
 ## [04]-[CASES]
 
@@ -88,9 +78,5 @@ Each item takes its owner's call, and a call with no dry run lists what it remov
 - Actions caches an exact-key restore misses after a lock change -> `gh cache delete <key>` for each dead key holding the limit
 - GitHub tags, releases, packages, deployments, runs, and artifacts nothing reads -> deletion, releases before their tags
 - Backups copying a cache -> a `ruling` row keeping caches out of backups, as each copy multiplies the cache
-- Colima VM a project environment names -> the project's clean, else the cases above with `docker <engine>`
-- Default Colima VM -> the dangling image, build cache, and anonymous volume cases above on profile `default`, as no project owns it
-- Unused volumes and agent-pulled images on a Mac Colima VM -> `docker volume prune --all --force` and `docker image rm <ref>` once `ps -q` is empty
-- Colima folder at `~/.colima` or `~/.config/colima` beside the configured `COLIMA_HOME` -> deletion, as a run without that variable made it
 
 VPS hosts take the dangling and named-image cases above in place of `docker image prune -a` and `docker system prune -a`, as stack images return only through a deploy's pull, and fixture images through Docker Hub pulls under its rate limit.

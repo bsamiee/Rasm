@@ -123,20 +123,19 @@ Parallels Desktop splits VM and virtual network commands across `prlctl` and `pr
 
 On the managed Mac, `/var/run/docker.sock` is one persistent root SSH forward to the Docker Engine of the NixOS agent host Forge names in `dockerHost`. Testcontainers reaches published ports at that host's MagicDNS name in `TESTCONTAINERS_HOST_OVERRIDE`. The local Traefik stack publishes on the engine host's loopback, which the Mac has no route to.
 
-Use `docker --context <host> ps` or `docker -H ssh://<host> ps` from a peer. A bind mount resolves on the engine host, and the Mac shares no folder with it. See [fleet access](tailscale.md#04-fleet_access) for remote shells.
+Use `docker -H ssh://<host> ps` from a peer. A bind mount resolves on the engine host, and the Mac shares no folder with it. See [fleet access](tailscale.md#04-fleet_access) for remote shells.
 
 Other macOS container runtimes have different routing and port forwarding models.
 
 | [INDEX] | [RUNTIME]             | [DATAPATH]                       | [ROUTING]                           | [IPV6_AND_DNS]                      |
 | :-----: | :-------------------- | :------------------------------- | :---------------------------------- | :---------------------------------- |
 |  [01]   | OrbStack              | Custom VZ (`virtio-net`/`vsock`) | Direct container IP, `*.orb.local`  | Native IPv6, ICMP, VPN/split DNS    |
-|  [02]   | Lima (`vz` + `vzNAT`) | `VZNATNetworkDeviceAttachment`   | Direct VM IP (59–130 Gbps)          | Host NAT/ULA, `user-v2` VM-to-VM    |
-|  [03]   | Colima (`vz`)         | Lima (`--network-address`)       | VM IP (`--network-preferred-route`) | `--dns`, `--dns-host`, `ssh`/`grpc` |
-|  [04]   | Docker Desktop        | `VZFileHandle` + `gvproxy`       | Localhost proxy (`192.168.5.15`)    | Rootless VPN-safe, IPv6/CPU limits  |
+|  [02]   | Lima (`vz` + `vzNAT`) | `VZNATNetworkDeviceAttachment`   | Direct VM IP (59–130 Gbps)         | Host NAT/ULA, `user-v2` VM-to-VM   |
+|  [03]   | Docker Desktop        | `VZFileHandle` + `gvproxy`       | Localhost proxy (`192.168.5.15`)   | Rootless VPN-safe, IPv6/CPU limits |
 
 Container runtime tuning rules on macOS:
 - Direct routing -> Lima `vzNAT` reaches `59–130 Gbps` host-to-guest against `4–7 Gbps` over SSH, gRPC, or `vsock` localhost port forwarders
-- Runtime selection -> use OrbStack direct IPs/`*.orb.local`, `limactl start --network vzNAT`, or `colima start --network-address` for bulk loads
+- Runtime selection -> use OrbStack direct IPs/`*.orb.local` or `limactl start --network vzNAT` for bulk loads
 - Userspace `gvproxy` -> run `user-v2` (`gvproxy`) when strict VPN routes conflict with `bridge100` or rootless hosts omit `socket_vmnet`
 - IPv6 and DNS traps -> userspace proxies drop IPv6 or cache DNS across VPN toggles; test guest `curl -6`, host `curl-impersonate -6`, and `q`
 

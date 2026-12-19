@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import docker from '@rasm/nx-docker';
-import { clean } from '@rasm/nx/executors/clean/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Option, Record, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,8 +10,6 @@ const decodeChannels = Schema.decodeUnknownOption(Schema.Struct({ channels: Sche
 
 const test = Workspace.it
     .extend('rooted', { auto: true }, ({ workspace }) => {
-        vi.stubEnv('COLIMA_HOME', join(workspace.root, '.cache/colima'));
-        vi.stubEnv('COLIMA_CACHE_HOME', undefined);
         workspace.write({ 'nx.json': '{}', '.gitignore': '.cache/\n.bin/\n', 'package.json': Formatter.formatJson({ name: 'repository', private: true, workspaces: ['*'] }) });
     })
     .extend(
@@ -37,19 +32,17 @@ describe('a package depending on an engine client', () => {
         { client: 'a client itself', dependencies: { devDependencies: { testcontainers: '12.2.2' } }, opens: true },
         { client: 'a client reached through an optional dependency of an installed package', dependencies: { devDependencies: { adapter: '1.0.0' } }, opens: true },
         { client: 'no client', dependencies: { devDependencies: { vitest: '5.0.0' } }, opens: false },
-    ])('opens the containers channel to tests alone for $client, with or without a workspace Colima', async ({ dependencies: stated, opens }, { workspace, containers, dependencies }) => {
-        const colima = await workspace
+    ])('opens the containers channel to tests alone for $client', async ({ dependencies: stated, opens }, { workspace, containers, dependencies }) => {
+        const graph = await workspace
             .write({
                 'node_modules/adapter/package.json': '{ "name": "adapter", "optionalDependencies": { "@testcontainers/postgresql": "12.2.2" } }',
                 'node_modules/@testcontainers/postgresql/package.json': '{ "name": "@testcontainers/postgresql", "dependencies": { "testcontainers": "12.2.2" } }',
                 ...member('suite', stated),
             })
             .graph(docker);
-        vi.stubEnv('COLIMA_HOME', undefined);
-        const system = await workspace.graph(docker);
 
-        expect([colima, system].flatMap((graph) => ['test', 'install'].map((target) => containers(graph, 'suite', target)))).toStrictEqual([opens, false, opens, false]);
-        expect([colima, system].flatMap((graph) => ['test', 'install'].map((target) => dependencies(graph, 'suite', target)))).toStrictEqual([[], [], [], []]);
+        expect(['test', 'install'].map((target) => containers(graph, 'suite', target))).toStrictEqual([opens, false]);
+        expect(['test', 'install'].map((target) => dependencies(graph, 'suite', target))).toStrictEqual([[], []]);
     });
 
     test('opens the containers channel to the tests a root config discovers, declared by no manifest or own config, when its devDependencies reach a client', async ({ workspace, containers }) => {
@@ -126,24 +119,5 @@ snapshots:
 
         expect(Record.fromIterableWith(['direct', 'linked', 'tested', 'dependent'], (name) => [name, containers(graph, name, 'test')])).toStrictEqual({ direct: true, linked: true, tested: true, dependent: false });
         expect(graph.nodes['library']?.data.targets).toStrictEqual({});
-    });
-});
-
-describe('clean of a workspace Colima', () => {
-    test.for([
-        { machine: 'running', status: 0, configuration: undefined, ran: ['colima status', 'docker system prune --all --force'] },
-        { machine: 'stopped', status: 1, configuration: undefined, ran: ['colima status'] },
-        { machine: 'running', status: 0, configuration: 'cache', ran: ['colima delete --data --force', 'colima prune --force'] },
-    ])('runs $ran on a $machine machine under configuration $configuration, starting none', async ({ status, configuration, ran }, { workspace, dependencies }) => {
-        vi.spyOn(console, 'log').mockReturnValue(undefined);
-        vi.stubEnv('COLIMA_CACHE_HOME', join(workspace.root, '.cache/downloads'));
-        const recorded = join(workspace.root, '.cache/commands');
-        const graph = await workspace.write({ '.cache/commands': '' }).graph(docker);
-        workspace.commands({ colima: `echo "colima $*" >> '${recorded}'\n[ "$1" != status ] || exit ${status}`, docker: `echo "docker $*" >> '${recorded}'` });
-
-        await workspace.execute(clean, { graph, project: 'docker', target: 'clean', configuration });
-
-        expect(readFileSync(recorded, 'utf-8').split('\n').slice(0, -1)).toStrictEqual(ran);
-        expect(dependencies(graph, 'docker', 'clean')).toStrictEqual([]);
     });
 });

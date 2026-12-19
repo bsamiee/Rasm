@@ -7,14 +7,13 @@
         "groups": {
             "type": "array",
             "minItems": 1,
-            "description": "Shader translation unit groups analyzed with their include paths and header globs",
+            "description": "Shader translation unit groups analyzed with their include paths",
             "items": [
                 {
                     "type": "object",
                     "properties": {
                         "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                        "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
-                        "headers": { "type": "array", "description": "Workspace-relative header globs scanned for incremental dependency tracking", "default": [], "items": { "type": "string" } }
+                        "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } }
                     },
                     "required": ["units"],
                     "additionalProperties": true
@@ -24,15 +23,12 @@
                 "type": "object",
                 "properties": {
                     "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                    "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
-                    "headers": { "type": "array", "description": "Workspace-relative header globs scanned for incremental dependency tracking", "default": [], "items": { "type": "string" } }
+                    "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } }
                 },
                 "required": ["units"],
                 "additionalProperties": true
             }
         },
-        "triggers": { "type": "array", "description": "Additional workspace-relative manifest files whose changes force full analysis", "default": [], "items": { "type": "string" } },
-        "slots": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Concurrency divisor splitting available CPU cores across parallel shader tasks" },
         "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

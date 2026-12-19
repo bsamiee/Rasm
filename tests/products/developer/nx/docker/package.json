@@ -1,12 +1,11 @@
 {
     "name": "@rasm/test-nx-docker",
     "private": true,
-    "description": "@rasm/nx-docker tests for the engine project, its targets and task inputs, and image pin upgrades",
+    "description": "@rasm/nx-docker tests for targets, task inputs, and image pin upgrades",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
-        "@rasm/nx": "workspace:*",
         "@rasm/nx-docker": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",

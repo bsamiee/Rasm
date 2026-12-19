@@ -14,7 +14,7 @@ Read the matching reference first and follow its steps in place of [STEPS]. Read
 
 [REFERENCES]:
 - [01]-[CLOUD](references/cloud.md): Cloud drives and rclone remotes with their versions, trash, and duplicates
-- [02]-[MACHINES](references/machines.md): VPS hosts and their rclone SFTP remotes, runners, cache stores, Docker engines, and Colima VMs
+- [02]-[MACHINES](references/machines.md): VPS hosts and their rclone SFTP remotes, runners, cache stores, and Docker engines
 - [03]-[TRANSFER](references/transfer.md): Copies and moves between Mac disks, VPS machines, guests, and cloud drives
 
 [SCRIPTS]:
@@ -100,7 +100,7 @@ Mode `clean` frees what [01] and [02] found, each item in this order:
 Dry runs count once the tool is known to honor them, as a clean executor ignoring an unknown option or `--dry-run` emptied a workspace root. Retention is zero: older generations, profiles, backups, and `.previous` copies go.
 
 Cases:
-- Project outputs and caches -> the project clean from its root, once peer sessions end and `machines.md` [03] shows the project's VM idle
+- Project outputs and caches -> the project clean from its root, once peer sessions end
 - `uv` -> `uv cache prune` in each shell for the cache `uv cache dir` names, `uv cache clean --cache-dir <dir>` for one no shell names
 - Nix store under a deploy tool -> that tool's clean, its dry run first (`<deploy tool> clean --dry`), as the tool owns retention
 - Nix generations -> `nh clean all --keep 1 --optimise` and `nix profile wipe-history` per profile, as `switch` retires the system one alone

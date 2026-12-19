@@ -4,7 +4,6 @@
     "type": "object",
     "properties": {
         "outputPath": { "type": "string", "minLength": 1, "description": "Workspace-relative folder that receives the packed tarball, cleared of earlier tarballs first" },
-        "catalogDigest": { "type": "string", "description": "Content hash of the workspace catalog entries this package manifest references" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "additionalProperties": true,

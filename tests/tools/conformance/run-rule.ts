@@ -1,4 +1,4 @@
-import { type ConformanceRule, ReadOnlyConformanceTree, WritableConformanceTree } from '@nx/conformance';
+import { type ConformanceRule, ReadOnlyConformanceTree } from '@nx/conformance';
 import { DependencyType, type ProjectGraph, type ProjectGraphProjectNode } from '@nx/devkit';
 import { fileDataDepTarget } from '@nx/devkit/internal';
 import type { Workspace } from '@rasm/testing-nx/workspace';
@@ -30,10 +30,7 @@ const runRule = async <Options>(
     ]);
     const tree = new ReadOnlyConformanceTree(workspace.root, false);
     const { details } = await rule.implementation({ tree, projectGraph: { nodes, dependencies, externalNodes }, fileMapCache: { version: '', nxVersion: '', pathMappings: {}, nxJsonPlugins: [], fileMap }, ruleOptions });
-    const writable = new WritableConformanceTree(workspace.root, false);
-    await rule.fixGenerator?.(writable, { violations: details.violations, ruleOptions });
-    workspace.write(Record.fromEntries(writable.listChanges().map(({ path, content }) => [path, content] as const)));
-    return details.violations.map((violation) => Struct.omit(violation, ['fixGeneratorData']));
+    return details.violations;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

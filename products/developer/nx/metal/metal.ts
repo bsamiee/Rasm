@@ -1,14 +1,11 @@
 import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { dirname, extname, join, matchesGlob, relative, resolve, sep } from 'node:path';
-import process from 'node:process';
-import { debuglog, parseArgs } from 'node:util';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { debuglog } from 'node:util';
 import type { SwiftPackage } from '@rasm/nx-swift/swift-package';
-import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
-import { Runtime } from '@rasm/nx/runtime';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, Graph, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Effect, Graph, Number, Option, Record, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,10 +29,6 @@ const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"/gmv;
 const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:\r\n|[\n\r\u{2028}\u{2029}]))(?=^(?:In file included from |[^\n\r\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mv;
 const debug = debuglog('metal');
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeSlots = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
@@ -43,10 +36,6 @@ const under = (at: string, root: string) => at === root || at.startsWith(`${root
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Metal = {
-    file: import.meta.filename,
-    host: 'metal',
-    scope: { env: 'NX_METAL_INPUTS' },
-    files: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.fromJsonString),
     version: { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },
     variables: ENVIRONMENT,
     environment: COMPILER_OPTIONS.map((env) => ({ env })),
@@ -109,48 +98,9 @@ const Metal = {
             .toSorted();
         return [...libraries, ...(units.length === 0 ? [] : [{ units, includes, headers: Array.dedupe([...headers, ...units.map((u) => join(dirname(u), '**/*'))]) }])];
     },
-    analyze: Effect.fnUntraced(function* ({ cwd, config, groups, triggers = [], changes, slots }: { readonly cwd: string; readonly config: string; readonly groups: readonly ShaderGroup[]; readonly triggers?: readonly string[]; readonly changes: ReadonlySet<string> | null; readonly slots: number }) {
-        const optionFiles = [config, ...triggers, relative(cwd, import.meta.filename)];
-        const changed = changes ?? new Set<string>();
-        const all = changes === null || optionFiles.some((file) => changed.has(file));
-        const chosen = groups.flatMap((group) => {
-            const headers = all ? [] : [...changed].filter((file) => extname(file) !== '.md' && group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
-            const direct = all ? group.units : group.units.filter((file) => changed.has(file));
-            const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
-            return direct.length + indirect.length > 0 ? [{ group, headers, direct, indirect }] : [];
-        });
-        const concurrency = Number.clamp(Math.floor(availableParallelism() / slots), { minimum: 1, maximum: availableParallelism() });
-        const selected = yield* Effect.forEach(
-            chosen,
-            Effect.fnUntraced(function* ({ group, headers, direct, indirect }) {
-                const compiler = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
-                const affected =
-                    indirect.length === 0 || headers.some((at) => !existsSync(resolve(cwd, at)))
-                        ? indirect
-                        : yield* run([...compiler, '-MM', '-MP', '-MT', 'shader', ...indirect], { cwd }).pipe(
-                              Effect.map(({ stdout }) => {
-                                  const rules = stdout.split(/^shader: /mv).slice(1);
-                                  return rules.length === indirect.length
-                                      ? indirect.filter((_path, index) =>
-                                            (rules[index] ?? '')
-                                                .split('\n\n')
-                                                .slice(1)
-                                                .some((rule) => {
-                                                    const header = rule
-                                                        .trimEnd()
-                                                        .slice(0, -1)
-                                                        .replaceAll(/\\(?<escaped>[\t #])|\$\$/gv, (_, escaped: string | undefined) => escaped ?? '$');
-                                                    return changed.has(relative(cwd, resolve(cwd, header)));
-                                                }),
-                                        )
-                                      : indirect;
-                              }),
-                              Effect.catchTag('ExitError', () => Effect.succeed(indirect)),
-                          );
-                return { compiler, files: [...direct, ...affected] };
-            }),
-            { concurrency },
-        );
+    analyze: Effect.fnUntraced(function* ({ cwd, config, groups }: { readonly cwd: string; readonly config: string; readonly groups: readonly Pick<ShaderGroup, 'units' | 'includes'>[] }) {
+        const concurrency = availableParallelism();
+        const selected = groups.filter(({ units }) => units.length > 0).map(({ units, includes }) => ({ compiler: ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...includes.map((at) => `-I${at}`), '-x', 'metal'] as const, files: units }));
         debug(
             'selected %j',
             selected.flatMap(({ files }) => files),
@@ -203,36 +153,6 @@ const Metal = {
         return { diagnostics: [...uniqueDiagnostics.values()].join(''), passed: reports.every(({ passed }) => passed) };
     }),
 } as const;
-
-if (import.meta.main) {
-    Effect.gen(function* () {
-        const {
-            values: { config, trigger = [], include = [], header = [], slots: rawSlots },
-            positionals,
-        } = parseArgs({ allowPositionals: true, options: { config: { type: 'string' }, trigger: { type: 'string', multiple: true }, include: { type: 'string', multiple: true }, header: { type: 'string', multiple: true }, slots: { type: 'string' } } });
-        const configPath = yield* Effect.fromNullishOr(config).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: '--config path' }, 'metal')));
-        const changes = yield* Config.schema(Metal.files, Metal.scope.env).pipe(
-            Config.withDefault(null),
-            Config.map((files) => (files === null ? null : new Set(files))),
-        );
-        const slots = Option.fromUndefinedOr(rawSlots).pipe(
-            Option.flatMap(decodeSlots),
-            Option.getOrElse(() => 1),
-        );
-        const { diagnostics, passed } = yield* Metal.analyze({ cwd: process.cwd(), config: configPath, groups: [{ units: positionals.filter(existsSync), includes: include, headers: header }], triggers: trigger, changes, slots });
-        process.stderr.write(diagnostics);
-        process.exitCode = passed ? 0 : 1;
-    }).pipe(
-        Runtime.provide,
-        Effect.catchCause((cause) =>
-            Effect.sync(() => {
-                process.stderr.write(`${Cause.pretty(cause)}\n`);
-                process.exitCode = 1;
-            }),
-        ),
-        Effect.runFork,
-    );
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -42,7 +42,7 @@ const plugin = Plugin({
                       const byRoot: Record.ReadonlyRecord<string, readonly (typeof groups)[number][]> = Array.groupBy(groups, (group) => group.root ?? ownerRoot);
                       const projects = Record.map(byRoot, (rootGroups, projectRoot) => {
                           const groupName = rootGroups.find((g) => g.name !== undefined)?.name;
-                          const analysisGroups = rootGroups.flatMap(({ units, includes, headers }) => (Array.isReadonlyArrayNonEmpty(units) ? [{ units: [...units], includes: [...includes], headers: [...headers] }] : []));
+                          const analysisGroups = rootGroups.flatMap(({ units, includes }) => (Array.isReadonlyArrayNonEmpty(units) ? [{ units: [...units], includes: [...includes] }] : []));
                           const triggers = rootGroups.some(({ root }) => root !== undefined)
                               ? Array.fromNullishOr(
                                     NxWorkspace.ancestorsOrSelf(projectRoot)
@@ -52,7 +52,6 @@ const plugin = Plugin({
                               : [];
                           const inputs = Array.dedupe([
                               Metal.version,
-                              Metal.scope,
                               ...Metal.environment,
                               NxWorkspace.fileset(configFile),
                               ...triggers.filter(NxWorkspace.isWorkspacePath).map((e) => NxWorkspace.fileset(e)),
@@ -75,7 +74,7 @@ const plugin = Plugin({
                                                 cache: rootGroups.every((g) => Metal.cacheable(workspaceRoot, { config: configFile, group: g, environment })),
                                                 parallelism: false,
                                                 inputs,
-                                                options: { config: configFile, groups: analysisGroups, ...(triggers.length > 0 && { triggers }) },
+                                                options: { config: configFile, groups: analysisGroups },
                                                 metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
                                             },
                                         },

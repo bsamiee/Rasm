@@ -125,11 +125,10 @@ Host configuration generates client settings and host keys for OpenSSH, includin
 | :-----: | :-------------- | :--------------------------------------------------------- | :----------------------------------------------------- |
 |  [01]   | Mac or server   | `ssh <name>`                                               | Login user over MagicDNS                               |
 |  [02]   | Windows         | `ssh -T windows 'Get-Location \| ConvertTo-Json -Depth 3'` | PowerShell over the guest's own tailnet address        |
-|  [03]   | Container       | `docker --context <name> exec -i <container> <command>`    | Engine on the named agent host                         |
+|  [03]   | Container       | `docker -H ssh://<name> exec -i <container> <command>`     | Engine on the named agent host                         |
 |  [04]   | Files           | `rclone ls <name>:`                                        | SFTP from a Mac or server to a peer, including Windows |
 |  [05]   | Server recovery | `ssh <name>-direct`                                        | Public OpenSSH as root                                 |
 
-- `docker context ls` lists one context per NixOS agent host
 - Windows commands need a running VM, a remote PowerShell expression quoted on the calling shell, and JSON for structured results
 - Remote PowerShell keeps the native command's exit code
 - Scripts from Bash run as `ssh -T windows "pwsh -NoProfile -EncodedCommand $(iconv -f UTF-8 -t UTF-16LE <script.ps1 | base64 -w0)"`

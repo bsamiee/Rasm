@@ -74,7 +74,7 @@ const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>
             Stream.interruptWhen(cancellation),
         ),
     );
-const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.raceFirst(cancellation), Effect.runPromise), { layer: services, provide, batch, normalizeError });
+const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.raceFirst(cancellation), Effect.runPromise), { layer: services, provide, batch });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

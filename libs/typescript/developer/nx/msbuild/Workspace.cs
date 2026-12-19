@@ -72,7 +72,7 @@ internal sealed record Location(Seq<string> Build, Seq<string> NuGet) {
 
 internal sealed record Solution(ImmutableArray<string> Members, ImmutableArray<string> Inputs, ImmutableArray<string> Upgrade, ImmutableArray<string> Configurations);
 
-internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableDictionary<string, Solution> Solutions, ImmutableArray<Failure> Failures, ImmutableArray<string> Evaluated, ImmutableArray<string> Probed, ImmutableArray<string> Variables);
+internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableDictionary<string, Solution> Solutions, ImmutableArray<Failure> Failures, ImmutableArray<string> Probed, ImmutableArray<string> Variables);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -153,13 +153,13 @@ internal static partial class Workspace {
         Func<string, Seq<string>> enumerate = memoUnsafe((string at) => Directory.Exists(at) ? toSeq(Directory.EnumerateFiles(at)).Strict() : Seq<string>());
         Func<string, Fin<SolutionFile>> parse = memoUnsafe((string file) => Try.lift(() => SolutionFile.Parse(Path.GetFullPath(Path.Combine(root, file)))).Run());
         Func<string, Fin<Location>> locate = memoUnsafe((string folder) => Try.lift(() => Walk(root, folder, enumerate, Settings.LoadDefaultSettings(folder, configFileName: null, new XPlatMachineWideSetting(), loading))).Run());
-        Seq<(string File, Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned, Seq<string> References)> Result)> read =
+        Seq<(string File, Fin<(Node Node, Seq<string> Owned, Seq<string> References)> Result)> read =
             toSeq(LanguageExt.List.unfold(
                 (Seen: projects.ToFrozenSet(StringComparer.OrdinalIgnoreCase), Frontier: projects),
                 step => {
                     if (step.Frontier.IsEmpty)
                         return None;
-                    Seq<(string File, Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned, Seq<string> References)> Result)> batch =
+                    Seq<(string File, Fin<(Node Node, Seq<string> Owned, Seq<string> References)> Result)> batch =
                         EvaluateWave(root, step.Frontier, locate, probing, context, collection, definition);
                     Seq<string> next = toSeq(batch
                         .Bind(static held => held.Result.Match(Succ: static evaluated => evaluated.References, Fail: static _ => Seq<string>()))
@@ -188,12 +188,11 @@ internal static partial class Workspace {
             listedSolutions.Choose(static held => held.Result.ToOption().Map(solution => (held.File, Solution: solution))).AsEnumerable().ToImmutableDictionary(static held => held.File, static held => held.Solution, StringComparer.Ordinal),
             [.. read.Choose(static held => held.Result.Match(Succ: static _ => None, Fail: error => Some(new Failure(held.File, error.Message))))
                 + listedSolutions.Choose(static held => held.Result.Match(Succ: static _ => None, Fail: error => Some(new Failure(held.File, error.Message))))],
-            [.. read.Bind(static held => held.Result.Match(Succ: static evaluated => evaluated.Evaluated, Fail: static _ => Seq<string>())).Distinct().Order(StringComparer.Ordinal)],
             [.. probing.Probed.Filter(probe => !owned.Exists(at => probe.Equals(Path.TrimEndingDirectorySeparator(at), StringComparison.OrdinalIgnoreCase) || Under(probe, at))).Order(StringComparer.Ordinal)],
             [.. reads.Read.Order(StringComparer.OrdinalIgnoreCase)]);
     }
 
-    private static Seq<(string File, Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned, Seq<string> References)> Result)> EvaluateWave(
+    private static Seq<(string File, Fin<(Node Node, Seq<string> Owned, Seq<string> References)> Result)> EvaluateWave(
         string root,
         Seq<string> frontier,
         Func<string, Fin<Location>> locate,
@@ -288,7 +287,7 @@ internal static partial class Workspace {
         return toSeq(ProjectInstance.FromProjectRootElement(wrapper, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition }).ImportPaths).Strict();
     }
 
-    private static Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned, Seq<string> References)> Evaluate(
+    private static Fin<(Node Node, Seq<string> Owned, Seq<string> References)> Evaluate(
         string root,
         string file,
         FrozenDictionary<string, Fin<Location>> located,
@@ -476,7 +475,6 @@ internal static partial class Workspace {
                 Relative(root, outer.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $([MSBuild]::ValueOrDefault('$(ArtifactsPath)', '$(BaseOutputPath)'))))")),
                 Flag(outer, "IncludeProjectNameInArtifactsPaths") ? outer.GetPropertyValue("ArtifactsProjectName") : "",
                 Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(probing.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null),
-            Seq(file.Replace('\\', '/')) + inside + held.Loaded,
             bases + hosted + instances.Bind(static instance => Seq("ArtifactsPath", "PublishDir", "PackageOutputPath").Map(instance.GetPropertyValue)).Filter(static at => at.Length > 0).Map(at => Path.GetFullPath(Path.Combine(folder, at))),
             referencedFiles));
     }

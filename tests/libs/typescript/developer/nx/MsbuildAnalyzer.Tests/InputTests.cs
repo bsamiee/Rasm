@@ -62,13 +62,6 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     [Fact]
     public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs() => Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
 
-    [Fact]
-    public void EvaluationTracksImportedProjectFilesWithoutTrackingCompilerInputs()
-        => Assert.Equal(
-            ["shared/Directory.Build.props", "shared/apps/Lib/Lib.csproj", "shared/apps/Lib/build/Local.props", "shared/build/Common.props"],
-            analyzed.Report.Evaluated.Where(static file => file.StartsWith("shared/", StringComparison.Ordinal)),
-            StringComparer.Ordinal);
-
     // --- [ANCESTOR_FILES]
 
     [Fact]
@@ -93,11 +86,10 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     // --- [CENTRAL_PACKAGES]
 
     [Fact]
-    public void TheCentralPackageFileIsNoInputAndStaysEvaluated() {
+    public void TheCentralPackageFileIsNoInput() {
         Node node = analyzed.Node("central/apps/Lib/Lib.csproj");
 
         Assert.Equal(["central/Directory.Build.props"], node.Inputs);
         Assert.Equal(["central/Directory.Build.props"], node.TestInputs);
-        Assert.Contains("central/Directory.Packages.props", analyzed.Report.Evaluated, StringComparer.Ordinal);
     }
 }

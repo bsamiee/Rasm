@@ -230,7 +230,6 @@ Remaining file kinds hold one checker each:
 - Leave result caching off when file contents cannot capture the inputs, including file modes, Git index entries and online lookups
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
-- Builtin tests run in an empty folder, so a step naming a repository config writes that config into each case
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
 
 VS Code uses the workspace TypeScript SDK and Oxlint, Roslyn with `.editorconfig`, clangd with CMake compile databases, and metal-analyzer with `.config/metal.cfg`. Use Problems to inspect diagnostics from open files and the Nx project targets for workspace coverage.

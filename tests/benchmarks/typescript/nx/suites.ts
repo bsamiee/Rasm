@@ -29,7 +29,7 @@ const CACHED = /instead of running the command for (?<count>\d+) out of \k<count
 const EDIT_SCRIPT = 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n${process.argv[3].replace("{nonce}", `${Date.now()}-${process.pid}`)}\n`)';
 const RM_SCRIPT = 'fs.rmSync(process.argv[1], { recursive: true, force: true })';
 const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'];
-const BATCHED = { '@rasm/nx-typescript:check': { target: 'check', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
+const BATCHED = { '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
 const SOURCES = {
     typescript: { ext: 'ts', comment: '// bench-edit:{nonce}' },
     rust: { ext: 'rs', comment: '// bench-edit:{nonce}' },
@@ -40,11 +40,11 @@ const SOURCES = {
 } as const;
 const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
 const HK_LANES = [
-    { lane: 'lint', flags: ['-p', 'ci', '-p', 'lint'], patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/nx/tsconfig.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
-    { lane: 'typescript', flags: ['-S', 'oxfmt', '-S', 'oxlint'], patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
-    { lane: 'rust', flags: ['-p', 'ci', '-p', 'rust'], patterns: ['libs/rust/**/*.rs'], limit: 2 },
-    { lane: 'python', flags: ['-p', 'ci', '-p', 'python'], patterns: ['libs/python/**/*.py'], limit: 2 },
-    ...(platform === 'darwin' ? [{ lane: 'swift', flags: ['-p', 'ci', '-p', 'swift'], patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
+    { lane: 'lint', flags: [], patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/nx/tsconfig.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
+    { lane: 'typescript', flags: ['-S', 'oxfmt'], patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
+    { lane: 'rust', flags: [], patterns: ['libs/rust/**/*.rs'], limit: 2 },
+    { lane: 'python', flags: [], patterns: ['libs/python/**/*.py'], limit: 2 },
+    ...(platform === 'darwin' ? [{ lane: 'swift', flags: [], patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
 ] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -274,10 +274,7 @@ const suites = {
                     );
                     yield* evaluate;
                     const results = yield* Effect.all(Array.makeBy(context.mode === 'smoke' ? 1 : 5, () => evaluate));
-                    return {
-                        name: `conformance:${rule.ruleModule.name}`,
-                        metrics: { wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const } },
-                    };
+                    return { name: `conformance:${rule.ruleModule.name}`, metrics: { wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const } } };
                 }),
             )),
         ];
@@ -336,7 +333,7 @@ const suites = {
         const session = yield* openNxSession('false', context);
         const candidates = Record.toEntries(BATCHED).flatMap(([executor, { target, limit }]) => {
             const projects = Record.values(graph.nodes)
-                .filter(({ data }) => data.root !== '.' && data.targets?.[target]?.executor === executor && data.tags?.includes('docker') !== true && data.metadata?.['host'] === undefined)
+                .filter(({ data }) => data.root !== '.' && data.targets?.[target]?.executor === executor && data.metadata?.['host'] === undefined)
                 .map(Struct.get('name'))
                 .toSorted(Order.String)
                 .slice(0, context.mode === 'smoke' ? 3 : limit);
@@ -350,9 +347,7 @@ const suites = {
                 yield* session.run(args);
                 const { benchmark, reports } = yield* session.measure({ name, args: [...args, '--skip-nx-cache', '--exclude-task-dependencies'], runs: 5, profileTasks: true });
                 const batches = reports.filter(({ role }) => role === 'main').map(({ entries }) => entries.filter((entry) => entry.name === 'TaskOrchestrator-run-batch').length);
-                return yield* Array.isReadonlyArrayNonEmpty(batches) && !batches.includes(0)
-                    ? Effect.succeed(benchmark)
-                    : Effect.fail(NxError.of({ _tag: 'Missing', expected: `batch of ${projects.length} ${target} tasks` }, name));
+                return yield* Array.isReadonlyArrayNonEmpty(batches) && !batches.includes(0) ? Effect.succeed(benchmark) : Effect.fail(NxError.of({ _tag: 'Missing', expected: `batch of ${projects.length} ${target} tasks` }, name));
             }),
         );
     }, Effect.scoped),
@@ -386,10 +381,7 @@ const suites = {
                     const failures = processed.flatMap(({ error }) => Array.fromNullishOr(error));
                     return {
                         name,
-                        metrics: {
-                            ...Record.fromEntries(processed.flatMap(({ metrics }) => Record.toEntries(metrics))),
-                            ...Record.fromIterableWith(ran, ({ name: step, duration_ms }) => [`step_${step}_ns`, { samples: [duration_ms * 1e6] as const, unit: 'ns', budget: 'latency' as const }]),
-                        },
+                        metrics: { ...Record.fromEntries(processed.flatMap(({ metrics }) => Record.toEntries(metrics))), ...Record.fromIterableWith(ran, ({ name: step, duration_ms }) => [`step_${step}_ns`, { samples: [duration_ms * 1e6] as const, unit: 'ns', budget: 'latency' as const }]) },
                         ...(failures.length > 0 && { error: failures.join('; ') }),
                     } satisfies (typeof Suite.Encoded)['benchmarks'][number];
                 });

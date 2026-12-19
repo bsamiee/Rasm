@@ -25,7 +25,6 @@
         "./session/model": "./session/model.ts",
         "./session/store": "./session/store.ts",
         "./session/ui": "./session/ui.ts",
-        "./tsconfig.base.json": "./tsconfig.base.json",
         "./package.json": "./package.json"
     },
     "dependencies": {

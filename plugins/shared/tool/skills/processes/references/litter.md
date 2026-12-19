@@ -54,8 +54,7 @@ Sockets pile up when a server never unlinks its path or dies by KILL, in `/priva
 |  [05]   | `vscd-session-*.sock`, `vscode-git-*.sock` | Editor extension hosts killed before exit | Editor quit in place of a kill         |
 |  [06]   | `lsp-*.sock`, `metal-analyzer-<pid>`       | Language servers ended without cleanup    | Server exit path unlinking it          |
 |  [07]   | `ibtoold-<pid>` pipes                      | Interface Builder compiles                | Let the owning compile finish          |
-|  [08]   | `lima-psl-*`                               | Lima port forwarder                       | Colima `portForwarder: grpc`           |
-|  [09]   | UUID sockets, `<UUID>_{IN,OUT}` pipes      | Unattributed                              | `eslogger uipc_bind` names the binder  |
+|  [08]   | UUID sockets, `<UUID>_{IN,OUT}` pipes      | Unattributed                              | `eslogger uipc_bind` names the binder  |
 
 Identify the binder before attributing a UUID or hex name. Keep live endpoints for fsmonitor, jobservers, shell history, password managers, SSH agents, harnesses and VMs.
 
@@ -149,18 +148,14 @@ Jobs behave in these ways:
 ## [07]-[VMS]
 
 Distinguish a listening relay from a running guest before attributing memory or work to a VM.
-- Inventory -> `colima list --json`, `limactl list --json`, `tart list`, `prlctl list -a`, `container system status`
+- Inventory -> `limactl list --json`, `tart list`, `prlctl list -a`, `container system status`
 - On the Mac, `/var/run/docker.sock` forwards to the agent host's engine and starts no VM
-- Containers of a running Colima VM -> `docker -H "unix://${COLIMA_HOME:-${HOME}/.colima}/<profile>/docker.sock" ps -q`
-- Engine VM with no container and no client -> its tool's stop (`colima stop`, `limactl stop <name>`, `tart stop <name>`)
-- VM nothing names -> `colima delete --data --force`, removing its disk with it
+- Engine VM with no container and no client -> its tool's stop (`limactl stop <name>`, `tart stop <name>`)
 - Desktop VMs the owner works in -> owner apps, a `held` row with their footprint
 - Virtualization guests at PID 1 (`com.apple.Virtualization.VirtualMachine`) -> `sudo -n launchctl procinfo <pid>` names their starter
 - Testcontainers uses `TESTCONTAINERS_HOST_OVERRIDE` for the host where clients reach mapped ports. On the Mac, Forge supplies the agent host's MagicDNS name
 - `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` names the socket path on the daemon host that helpers mount. Ryuk uses the daemon to remove resources labelled for the session
 - Continuous VM tasks of a task runner -> shared within one runner process, a second run stopping them
-
-Colima has no idle stop of its own. A Colima VM started for a test runs until stopped.
 
 ## [08]-[ENVIRONMENT]
 

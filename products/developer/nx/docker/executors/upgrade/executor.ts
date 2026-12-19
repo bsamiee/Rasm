@@ -5,7 +5,6 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, flow, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
-import { applyEdits, type Edit, modify } from 'jsonc-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,16 +28,32 @@ const upgradeImages = executor(
         const sources = [
             ...Array.fromNullishOr(manifest).map((file) => ({
                 file,
-                pins: (text: string) => Effect.map(NxWorkspace.decode(Images, file)(text), ({ nx }) => Record.collect(nx.metadata.docker.images, (name, value) => ({ value, at: name, edit: (to: string): readonly Edit[] => modify(text, ['nx', 'metadata', 'docker', 'images', name], to, {}) }))),
+                read: (text: string) =>
+                    Effect.map(NxWorkspace.decode(Images, file)(text), ({ nx }) => {
+                        const entries = Record.collect(nx.metadata.docker.images, (at, value) => ({ at, value }));
+                        return {
+                            values: entries.map(Struct.get('value')),
+                            apply: (moves: ReadonlyMap<string, string>) => {
+                                const moving = entries.flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to })));
+                                return {
+                                    moving,
+                                    next: NxWorkspace.editJson(
+                                        text,
+                                        moving.map(({ at, to }) => [['nx', 'metadata', 'docker', 'images', at], to] as const),
+                                    ),
+                                };
+                            },
+                        };
+                    }),
             })),
             ...dockerfiles.map((file) => ({
                 file,
-                pins: (text: string) =>
+                read: (text: string) =>
                     Effect.try({ try: () => parseDockerfileAst(text), catch: NxError.from({ _tag: 'Undecodable', files: [file] }, file) }).pipe(
                         Effect.map(({ instructions, escapeToken }) => {
                             const literal = new ShellLex(escapeToken, { skipUnsetEnv: false });
                             const starts = Array.scan(text.split(/(?<=\n)/v), 0, (offset, line) => offset + line.length);
-                            return instructions
+                            const entries = instructions
                                 .filter(({ name }) => name === 'FROM')
                                 .flatMap(({ args, startLine, endLine }) =>
                                     Array.head(args).pipe(
@@ -46,18 +61,25 @@ const upgradeImages = executor(
                                         Option.flatMap((image) =>
                                             Option.map(
                                                 Option.liftPredicate(text.indexOf(image, starts[startLine - 1]), (offset) => offset >= 0 && offset < (starts[endLine] ?? text.length)),
-                                                (offset) => ({ value: image, at: `${startLine}`, edit: (to: string): readonly Edit[] => [{ offset, length: image.length, content: to }] }),
+                                                (offset) => ({ value: image, at: `${startLine}`, offset }),
                                             ),
                                         ),
                                         Option.toArray,
                                     ),
                                 );
+                            return {
+                                values: entries.map(Struct.get('value')),
+                                apply: (moves: ReadonlyMap<string, string>) => {
+                                    const moving = entries.flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to })));
+                                    return { moving, next: Array.reduce(moving.toSorted(Order.flip(Order.mapInput(Order.Number, Struct.get('offset')))), text, (edited, { offset, value, to }) => `${edited.slice(0, offset)}${to}${edited.slice(offset + value.length)}`) };
+                                },
+                            };
                         }),
                     ),
             })),
         ];
-        const originals = yield* Effect.forEach(sources, ({ file, pins }) => fs.readFileString(join(root, file)).pipe(Effect.flatMap(pins)), { concurrency: 'unbounded' });
-        const images = Array.dedupe(originals.flatMap((rows) => rows.map(Struct.get('value')))).flatMap((from) => Array.fromNullishOr(REFERENCE.exec(from)?.groups).map(({ repository = '', tag = '', digest }) => ({ from, repository, tag, digested: digest !== undefined })));
+        const originals = yield* Effect.forEach(sources, ({ file, read }) => fs.readFileString(join(root, file)).pipe(Effect.flatMap(read)), { concurrency: 'unbounded' });
+        const images = Array.dedupe(originals.flatMap(Struct.get('values'))).flatMap((from) => Array.fromNullishOr(REFERENCE.exec(from)?.groups).map(({ repository = '', tag = '', digest }) => ({ from, repository, tag, digested: digest !== undefined })));
         const [moved, failures] = yield* Effect.partition(
             images,
             ({ from, repository, tag, digested }) => {
@@ -69,13 +91,11 @@ const upgradeImages = executor(
         const moves = new Map(moved.filter(([from, to]) => from !== to));
         yield* Effect.forEach(
             moves.size > 0 ? sources : [],
-            Effect.fnUntraced(function* ({ file, pins }) {
-                const at = join(root, file);
-                const text = yield* fs.readFileString(at);
-                const stated = yield* pins(text);
-                const moving = stated.flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to, edits: pin.edit(to) })));
-                yield* !dryRun && Array.isReadonlyArrayNonEmpty(moving) ? fs.writeFileString(at, applyEdits(text, moving.flatMap(Struct.get('edits')))) : Effect.void;
-                yield* Effect.forEach(moving, ({ at: site, value, to }) => Console.log(`${file}:${site} ${value} -> ${to}`), { discard: true });
+            Effect.fnUntraced(function* ({ file, read }) {
+                const path = join(root, file);
+                const { moving, next } = (yield* fs.readFileString(path).pipe(Effect.flatMap(read))).apply(moves);
+                yield* !dryRun && Array.isReadonlyArrayNonEmpty(moving) ? fs.writeFileString(path, next) : Effect.void;
+                yield* Effect.forEach(moving, ({ at, value, to }) => Console.log(`${file}:${at} ${value} -> ${to}`), { discard: true });
             }),
             { discard: true },
         );
