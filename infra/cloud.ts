@@ -4,6 +4,7 @@ import github from '@pulumi/github';
 import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
 import { interpolate, secret } from '@pulumi/pulumi';
 import { Xcconfig } from '@rasm/nx/xcconfig';
+import { run } from '@rasm/process/child/run';
 import { createR2BucketRules } from '@rasm/web-hosting/deploy/r2-bucket-rules.node';
 import { createR2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
 import { Cause, Config, Duration, Effect, Option, Record, Schema, Struct } from 'effect';
@@ -18,7 +19,7 @@ import { configureZone } from '#/zone';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const deployCredentials = Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'NIX_CACHE_SIGNING_KEY'], Schema.NonEmptyString)).pipe(Config.schema);
+const deployCredentials = Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'GITHUB_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN'], Schema.NonEmptyString)).pipe(Config.schema);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,7 +33,8 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
         cloudflare: { accountId },
         secretReferences,
     } = inventory;
-    const { DOPPLER_IAC_TOKEN, GITHUB_TOKEN, NIX_CACHE_SIGNING_KEY } = yield* deployCredentials;
+    const { DOPPLER_IAC_TOKEN, GITHUB_TOKEN, OP_SERVICE_ACCOUNT_TOKEN } = yield* deployCredentials;
+    const nixCacheSigningKey = yield* run(['op', 'read', '--no-newline', secretReferences.NIX_CACHE_SIGNING_KEY.ref], { env: { OP_SERVICE_ACCOUNT_TOKEN }, extendEnv: true }).pipe(Effect.map(Struct.get('stdout')));
     const doppler = yield* connectDoppler({ token: DOPPLER_IAC_TOKEN, owner });
     const feedHostname = yield* Xcconfig.setting(workspaceRoot, '.config/xcode/app.xcconfig', 'SPARKLE_FEED_URL').pipe(
         Effect.flatMap((feed) =>
@@ -48,7 +50,7 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
 
     // --- [REPOSITORIES]
 
-    const repositories = yield* createRepositories({ inventory, currentName: name, description, doppler, buildCaches, nixCacheSigningKey: NIX_CACHE_SIGNING_KEY });
+    const repositories = yield* createRepositories({ inventory, currentName: name, description, doppler, buildCaches, nixCacheSigningKey });
     const currentRepository = yield* requireValue(Record.get(repositories, name), `Repository row of ${name}`);
     const releaseEnvironment = yield* requireValue(Record.get(currentRepository.environments, 'release'), `Release environment of ${name}`);
     const deployEnvironment = yield* requireValue(Record.get(currentRepository.environments, 'deploy'), `Deploy environment of ${name}`);
@@ -71,12 +73,12 @@ const createCloudResources = Effect.fnUntraced(function* ({ description, owner, 
     const organization = getZeroTrustOrganizationOutput({ accountId });
     const vault = getVaultOutput({ name: inventory.onePasswordVault }).uuid;
     const createLoginItem = ({ accessKeyId, secretAccessKey, endpoint }: Pick<ReturnType<typeof createR2Credentials>, 'accessKeyId' | 'secretAccessKey' | 'endpoint'>) => ({ category: 'login', username: accessKeyId, password: secretAccessKey, url: endpoint.origin });
-    const items: Readonly<Record<keyof Inventory['secretReferences'], Omit<ItemArgs, 'vault' | 'title'>>> = {
+    const items = {
         NIX_CACHE_R2_ACCESS_KEY: createLoginItem(buildCaches.nixCache),
         NX_CACHE_S3_ACCESS_KEY: createLoginItem(buildCaches.nxCache),
         CLOUDFLARE_DNS_TOKEN: { category: 'password', password: dnsToken.value },
         TAILSCALE_WEBHOOK_SECRET: { category: 'password', password: webhook.secret },
-    };
+    } satisfies Partial<Record<keyof Inventory['secretReferences'], Omit<ItemArgs, 'vault' | 'title'>>>;
     return {
         repository: currentRepository.fullName,
         nixCache: buildCaches.nixCacheDomain.domain,

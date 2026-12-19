@@ -7,7 +7,7 @@ import type { Inventory } from '#/inventory';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, repository, webhookUrl }: Pick<Inventory, 'serverTags' | 'tangPort'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
+const configureTailnet = Effect.fnUntraced(function* ({ serverTags, repository, webhookUrl }: Pick<Inventory, 'serverTags'> & Readonly<Record<'repository' | 'webhookUrl', string>>) {
     const reachers = ['autogroup:member', ...serverTags];
     const [{ devices = [] }, { users = [] }] = yield* Effect.all(
         [Effect.tryPromise({ try: () => getDevices(), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') }), Effect.tryPromise({ try: () => getUsers({ role: 'owner' }), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet owners are unreadable') })],
@@ -26,7 +26,7 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, re
                         { src: reachers, dst: ['*'], ip: ['*'] },
                         { src: reachers, dst: serverTags, app: { 'tailscale.com/cap/relay': [] } },
                     ],
-                    tests: [...logins.map((src) => ({ src, accept: serverTags.flatMap((tag) => [`${tag}:22`, `${tag}:443`]) })), ...serverTags.map((tag) => ({ src: tag, accept: [`${tag}:22`, `${tag}:443`, `${tag}:${tangPort}`, ...logins.map((login) => `${login}:22`)] }))],
+                    tests: [...logins.map((src) => ({ src, accept: serverTags.flatMap((tag) => [`${tag}:22`, `${tag}:443`]) })), ...serverTags.map((tag) => ({ src: tag, accept: [`${tag}:22`, `${tag}:443`, ...logins.map((login) => `${login}:22`)] }))],
                 },
                 undefined,
                 '\t',
@@ -41,7 +41,7 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, re
             aclsExternallyManagedOn: true,
             aclsExternalLink: `https://github.com/${repository}/blob/HEAD/${relative(workspaceRoot, import.meta.filename)}`,
         }),
-        dns: new DnsConfiguration('tailnet', { nameservers: [{ address: '1.1.1.1' }, { address: '2606:4700:4700::1111' }] }, { retainOnDelete: true, aliases: [{ type: 'tailscale:index/dnsPreferences:DnsPreferences' }] }),
+        dns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true, aliases: [{ type: 'tailscale:index/dnsPreferences:DnsPreferences' }] }),
         deviceKeys: fleet.map(({ name, nodeId }) => new DeviceKey(name, { deviceId: nodeId, keyExpiryDisabled: true })),
         webhook: new Webhook('tailnet', { endpointUrl: webhookUrl, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }),
     };

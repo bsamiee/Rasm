@@ -50,7 +50,7 @@ const createRepositories = Effect.fnUntraced(function* ({
             return new github.RepositoryEnvironmentDeploymentPolicy(`${key}-${environment}-${'tagPattern' in policy ? 'tag' : policy.branchPattern}`, { repository: repository.name, environment: created, ...policy }).environment;
         });
         const variables: Record.ReadonlyRecord<string, Input<string>> = {
-            CI_RUNNERS: jsonStringify(inventory.ciRunners),
+            ...(key !== inventory.flakeRepository && { CI_RUNNERS: jsonStringify(inventory.ciRunners) }),
             ...Record.mapEntries(
                 Record.filter(inventory.selfHostedRunners, (runner) => runner.repository === key),
                 ({ tempDir }, runner) => [`${runner.toUpperCase()}_RUNNER_TEMP`, tempDir],

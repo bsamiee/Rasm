@@ -11,14 +11,13 @@ const caches = { nixCache: { abortMultipartUpload: Duration.days(2) }, nxCache: 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createBuildCaches = ({ domain, cloudflare: { accountId, buckets: bucketNames }, zoneId }: Pick<Inventory, 'domain' | 'cloudflare'> & { readonly zoneId: Input<string> }) => {
+const createBuildCaches = ({ nixCacheUrl: { hostname: nixCacheHost }, cloudflare: { accountId, buckets: bucketNames }, zoneId }: Pick<Inventory, 'nixCacheUrl' | 'cloudflare'> & { readonly zoneId: Input<string> }) => {
     const buckets = Record.map(caches, (rules, cache) => {
         const name = bucketNames[cache];
         const bucket = new R2Bucket(name, { accountId, name }, { protect: true });
         createR2BucketRules(`${name}-lifecycle`, bucket, rules);
         return { bucket, ...createR2Credentials(`${name}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${name} R2` }) };
     });
-    const nixCacheHost = `nix-cache.${domain}`;
     const nixCacheDomain = new R2CustomDomain(nixCacheHost, { accountId, bucketName: buckets.nixCache.bucket.name, domain: nixCacheHost, enabled: true, minTls: '1.2', zoneId });
     const nixCacheRules = new Ruleset('nix-cache-rules', {
         zoneId,

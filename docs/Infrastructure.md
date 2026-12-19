@@ -9,6 +9,7 @@ Cloud resources, local containers, and NixOS hosts. Hosts and stacks run no back
 - `nx dry-run @rasm/infra` previews the stack with Doppler config `deploy` and Google credentials from `gcloud auth login --update-adc`
 - For apps with `hosting.config.ts`, `nx deploy <project>` targets production when `origin/main` contains `HEAD` and a preview stack otherwise
 - Doppler config `deploy` supplies provider settings, and `DOPPLER_IAC_TOKEN` authenticates Doppler provider calls
+- `op read` resolves the Nix cache signing key from Forge's 1Password reference with Doppler's `OP_SERVICE_ACCOUNT_TOKEN`, so CI signs with the key the hosts hold
 - Each stack operation writes `$ARTIFACTS_DIR/pulumi/<stack>.json`: project, operation, result, Pulumi summary event, public outputs, and link
 - `App.Binding.Webhook` states the receiver path. The cloud stack registers the Tailscale webhook at that path in the app's production stack
 - Stack writes workflow values to Doppler configs `ci` and `release`, which sync to repository Actions secrets and environment `release` secrets

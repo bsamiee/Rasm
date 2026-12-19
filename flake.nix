@@ -426,7 +426,10 @@
                   "pulumi"
                   "wasm"
                 ];
-                packages = [ pkgs.doppler ];
+                packages = [
+                  pkgs._1password-cli
+                  pkgs.doppler
+                ];
               };
 
               derang = {
