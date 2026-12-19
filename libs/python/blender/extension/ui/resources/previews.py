@@ -10,7 +10,6 @@ from typing import Final, Self
 import bpy
 import bpy.utils.previews
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 from expression.extra.result import catch
 import gpu
 import msgspec
@@ -147,9 +146,10 @@ class Textures[M]:
 
     def shown(self, key: Hashable) -> Option[Texture[M]]:
         """Reads texture and metadata by key, marking them most recent."""
-        entry = option.of_optional(self.held.get(key))
-        seq.iter(lambda _: self.held.move_to_end(key))(entry.to_list())
-        return entry
+        if (entry := self.held.get(key)) is None:
+            return NOTHING
+        self.held.move_to_end(key)
+        return Some(entry)
 
     def stored(self, key: Hashable, plane: NDArray[numpy.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[Texture[M]]:
         """Uploads associated display colors into a fresh `RGBA16F` texture preserving >1.0 HDR values, evicting oldest unpinned textures past limit.
@@ -170,7 +170,8 @@ class Textures[M]:
             entry = self.held[key] = texture, metadata
             self.held.move_to_end(key)
             victims = tuple(islice((held for held in self.held if held not in kept), max(0, len(self.held) - limit)))
-            seq.iter(self.held.__delitem__)(victims)
+            for victim in victims:
+                del self.held[victim]
             return entry
 
         return uploaded(plane).map(published)

@@ -1,4 +1,4 @@
-"""Whole-frame scatter of scene light: bloom lighting lens dirt with an Image Editor radius ring, veiling glare and starburst diffraction through native FFT kernels, highlight ghosts, and film halation."""
+"""Bloom, lens dirt, veiling glare, diffraction stars, reflection ghosts, and film halation."""
 
 from functools import partial
 from math import cos, hypot, sin, tau
@@ -26,6 +26,7 @@ from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.stock import StockInput
 from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
+from rasm.blender.render.color.spaces import working_space
 from rasm.blender.render.compositor import filters
 from rasm.blender.render.compositor.coordinates import dimensions, shorter, uv_mapped
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Prepared, Stage
@@ -42,7 +43,6 @@ from rasm.records.stores import content_hash
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 KERNELS: Final = Ownership(kind=bpy.types.Image, key="pupil_kernel", saved=Saved.USED)
-STAR_KERNELS: Final = Ownership(kind=bpy.types.Image, key="star_pupil_kernel", saved=Saved.USED)
 DIRT_FIELDS: Final = Ownership(kind=bpy.types.Image, key="lens_dirt", saved=Saved.USED)
 THRESHOLD, SMOOTHNESS = HIGHLIGHTS.inputs
 SCATTER: Final = Socket(key="scatter", kind=bpy.types.NodeSocketFloatFactor, description="Share of scene light spread into bloom", default_value=0.7 * 0.15**1.5)
@@ -118,11 +118,9 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Applies the photopic veil, then 31-band spectral diffraction through native FFT convolution over the evaluated data and camera rasters."""
+        """Spread scene light into a photopic veil and optional aperture diffraction."""
         veil = switched(shell.input(VEIL), shell.color, filters.glare(shell.color, "Fog Glow", inputs={"Size": spread(shell, shell.input(VEIL, VEIL_SIZE))}))
-        return Ok(
-            shell.rasters.map(lambda rasters: switched(shell.input(APERTURE), veil, convolved(veil, pupil_kernel(KERNELS, "Spectral Pupil", self.pupil, shell.config, rasters)))).default_value(veil)
-        )
+        return Ok(shell.rasters.map(lambda rasters: switched(shell.input(APERTURE), veil, convolved(veil, pupil_kernel(self.pupil, shell.config, rasters)))).default_value(veil))
 
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
@@ -131,17 +129,17 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
 
 
 class StarGlare(CompositorRecord, frozen=True, kw_only=True):
-    """Highlight-gated 31-band spectral diffraction starbursts convolved by `CompositorNodeGlare`."""
+    """Diffraction stars around bright highlights."""
 
     pupil: Annotated[Pupil, msgspec.Meta(description="Iris spectral diffraction")] = Pupil()
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Extracts bright highlights and convolves them with the 31-band iris diffraction kernel via `CompositorNodeGlare` (`Type` = `Kernel`)."""
+        """Spread the selected highlights through the spectral diffraction kernel."""
 
         def built(rasters: tuple[Raster, Raster]) -> Expr:
-            kernel = pupil_kernel(STAR_KERNELS, "Star Diffraction Kernel", self.pupil, shell.config, rasters)
-            kernel_image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(STAR_KERNELS.key)
+            kernel = pupil_kernel(self.pupil, shell.config, rasters)
+            kernel_image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(KERNELS.key)
             strength = shell.input(STAR_STRENGTH) * math("POWER", 2.0, shell.input(STAR_RECOVERY))
             stars = filters.glare(shell.color, "Kernel", inputs={**shell.stock(STAR_HIGHLIGHTS), "Strength": strength, "Kernel Data Type": "Color", "Color Kernel": kernel_image}).keyed("star_glare")
             return mixed(1.0, shell.color, stars, blend="ADD")
@@ -185,11 +183,12 @@ def spread(shell: GraphInputs, size: Scalar) -> Expr:
     return shell.space.pixels(size) / shorter(dimensions(shell.color))
 
 
-def pupil_kernel(ownership: Ownership[bpy.types.Image], name: str, pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Raster, Raster]) -> Generated:
-    """Packs the 31-band CIE-weighted spectral diffraction kernel of `pupil` over `(data, camera)` rasters."""
+def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Raster, Raster]) -> Generated:
+    """Shares aperture diffraction weights between effects in the file's working RGB space."""
     data, camera = rasters
-    content = content_hash(Pupil, pupil, config.getCacheID(), data, camera, providers=(numpy, scipy, PyOpenColorIO))
-    return Generated(ownership=ownership, content=content, name=name, plane=partial(pupil.kernel, config, data, camera=camera), tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)))
+    working = working_space()
+    content = content_hash(Pupil, pupil, config.getCacheID(), working, rasters, providers=(numpy, scipy, PyOpenColorIO))
+    return Generated(ownership=KERNELS, content=content, name="Spectral Pupil", plane=partial(pupil.kernel, config, data, camera=camera, working=working), tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)))
 
 
 # --- [GIZMO]
@@ -271,7 +270,7 @@ star_glare: Final = CompositorEffect(
     synonyms=("starburst", "diffraction", "sunstar", "star glare", "glare"),
     main=path_key(STAR_STRENGTH),
     usual=(0.0, 2.0),
-    registers=(STAR_KERNELS,),
+    registers=(KERNELS,),
 )
 ghosts: Final = CompositorEffect(
     Ghosts,

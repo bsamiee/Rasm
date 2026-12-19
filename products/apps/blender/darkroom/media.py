@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import Error, Some
+from expression import Error, Ok, Some
 
 from rasm.blender.commands.invocations import Open
 from rasm.blender.commands.operators import Answer, Call, Empty, Operator, tallied
@@ -28,27 +28,23 @@ IMPORT_EXTENSIONS: Final = (*LUT_EXTENSIONS, *PLATE_EXTENSIONS)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def import_one(call: Call[Empty], path: Path, /) -> Outcome[None]:
-    """Places a LUT in the compositor or opens a plate in the active editor."""
-    match path.suffix.lower():
-        case suffix if suffix in LUT_EXTENSIONS:
-            entry = Entry(lookup.record(source=str(path)))
-            return rooted(bpy.types.Scene, call.context).bind(lambda scene: effect_chain.rows.placed(call.identity, scene, lookup, entry)).map(lambda _: None)
-        case suffix if suffix in PLATE_EXTENSIONS:
-            plate = loaded(str(path), Tag())
-            match call.context.space_data:
-                case bpy.types.SpaceImageEditor() as space:
-                    return plate.bind(lambda image: written(space, ("image",), image)).map(lambda _: None)
-                case _:
-                    return plate.map(lambda _: None)
-        case suffix:
-            return Error(Fault.of(Reason.OUTSIDE, path, suffix, member="LUT or image format"))
-
-
 @Operator.of(Empty, invoke=Some(Open[Empty](extensions=lambda _: IMPORT_EXTENSIONS)), icon=Some("IMPORT"))
 def import_darkroom_file(call: Call[Empty]) -> Outcome[Answer]:
     """Import an OCIO LUT into the compositor or open an EXR or PNG plate."""
-    return tallied(tuple(import_one(call, path) for path in call.paths))
+    space = call.context.space_data
+
+    def show(image: bpy.types.Image) -> Outcome[None]:
+        return written(space, ("image",), image).map(lambda _: None) if isinstance(space, bpy.types.SpaceImageEditor) else Ok(None)
+
+    def lut(path: Path) -> Outcome[None]:
+        entry = Entry(lookup.record(source=str(path)))
+        return rooted(bpy.types.Scene, call.context).bind(lambda scene: effect_chain.rows.placed(call.identity, scene, lookup, entry)).map(lambda _: None)
+
+    def unsupported(path: Path) -> Outcome[None]:
+        return Error(Fault.of(Reason.OUTSIDE, path, path.suffix.lower(), member="LUT or image format"))
+
+    routes = dict.fromkeys(PLATE_EXTENSIONS, lambda path: loaded(str(path), Tag(), use=show)) | dict.fromkeys(LUT_EXTENSIONS, lut)
+    return tallied(tuple(routes.get(path.suffix.lower(), unsupported)(path) for path in call.paths))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

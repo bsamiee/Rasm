@@ -151,11 +151,7 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
 
 @final
 class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
-    """Scene compositor declaration of a behavior record, group interface, blend, scale, discovery metadata, source, scene requirements, and editor rows.
-
-    Interface sockets hold native entry inputs, and the stored record owns the graph, operation space, pass request, and CPU preparation.
-    Scene-derived inputs and animation, holds, checks, and registered rows compose independently of that record.
-    """
+    """Declares an editable compositor effect and builds the stored record's graph."""
 
     # --- [STATE]
 
@@ -341,34 +337,15 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         config: PyOpenColorIO.Config,
         *,
         entry: Option[bpy.types.SceneCompositorEffect] = NOTHING,
+        source: Option[bpy.types.Scene] = NOTHING,
         preview: Option[PreviewFrame] = NOTHING,
         staged: Option[IdName] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
         view_layer: Option[str] = NOTHING,
         scope: Option[ExitStack] = NOTHING,
     ) -> Outcome[NodeGroup]:
-        """Builds entry group from graph builder and blend, the image a CPU stage prepared entering the graph in place of the entry input when staged."""
-        return self.met(identity, scene, record.record, entry, scope=scope, view_layer=view_layer).bind(
-            lambda request: self.built(identity, scene, record, config, preview, request, staged, rasters=rasters)
-        )
-
-    def checked(self, identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
-        """Runs the scene check of the entry."""
-        return self.check.map(lambda check: check(identity, scene, entry)).default_value(Ok(None))
-
-    def met(
-        self,
-        identity: Identity,
-        scene: bpy.types.Scene,
-        record: CompositorRecord,
-        entry: Option[bpy.types.SceneCompositorEffect],
-        source: Option[bpy.types.Scene] = NOTHING,
-        *,
-        scope: Option[ExitStack] = NOTHING,
-        view_layer: Option[str] = NOTHING,
-    ) -> Outcome[tuple[str, Option[PassRequest]]]:
-        """Runs the scene check, then names the scene's first rendered view layer the group reads and makes its pass request."""
-        request = option.of_optional(record.requested)
+        """Enables the record's passes and builds its group, with a prepared image as input when staged."""
+        request = option.of_optional(record.record.requested)
         layer = view_layer.or_else_with(
             lambda: (
                 option
@@ -378,28 +355,29 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             )
         ).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="view layer"))
 
-        def requested(name: str) -> Outcome[tuple[str, Option[PassRequest]]]:
-            def enabled(found: PassRequest) -> Outcome[tuple[str, Option[PassRequest]]]:
-                return required(scene, bpy.context, (found,), scope=scope).map(lambda _: (name, Some(found)))
+        def build(_: None, name: str) -> Outcome[NodeGroup]:
+            enabled = request.map(lambda read: read(name).bind(lambda found: required(scene, bpy.context, (found,), scope=scope).map(lambda _: Some(found))))
+            return enabled.default_value(Ok(NOTHING)).bind(lambda flags: self._built(identity, scene, record, config, preview, name, flags, staged, rasters=rasters))
 
-            return request.map(lambda read: read(name).bind(enabled)).default_value(Ok((name, NOTHING)))
+        return joined(build, self.checked(identity, source.default_value(scene), entry), layer)
 
-        return joined(lambda _, name: requested(name), self.checked(identity, source.default_value(scene), entry), layer)
+    def checked(self, identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+        """Checks the entry's scene requirements."""
+        return self.check.map(lambda check: check(identity, scene, entry)).default_value(Ok(None))
 
-    def built(
+    def _built(
         self,
         identity: Identity,
         scene: bpy.types.Scene,
         record: Entry[CompositorRecord],
         config: PyOpenColorIO.Config,
         preview: Option[PreviewFrame],
-        met: tuple[str, Option[PassRequest]],
+        layer: str,
+        request: Option[PassRequest],
         staged: Option[IdName] = NOTHING,
         *,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
     ) -> Outcome[NodeGroup]:
-        """Builds the owned group of a record and blend over the met view layer and pass request."""
-        layer, request = met
         original = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
         entering = staged.map(
             lambda image: uv_mapped(
@@ -415,7 +393,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         )
         stocks = STOCK_INPUTS.get(identity).default_value(None)
         render = Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene), "layer": layer}, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed("render")
-        kept = (render,) if request.filter(lambda held: bool(held.flags)).is_some() else ()
+        kept = (render,) if request.filter(lambda held: bool(held.for_engine(scene.render.engine))).is_some() else ()
         source = color_ops.straight(entering) if straight else entering
 
         def matrix(key: Key, inbound: str, outbound: str, term: Expr) -> Outcome[Expr]:
@@ -542,10 +520,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
             return live.map(adopted).default_with(lambda: reconcile.made(group, identity, of=origin, scope=scope).bind(lambda made: arrange_tree(made, identity).map(lambda _: (made, True))))
 
-        definition = joined(
-            lambda met, config: self.built(identity, scene, record, config, preview, met, rasters=rasters),
-            self.met(identity, scene, record.record, entry, source, scope=scope),
-            called(PyOpenColorIO.GetCurrentConfig, scene),
+        definition = called(PyOpenColorIO.GetCurrentConfig, scene).bind(
+            lambda config: self.grouped(identity, scene, record, config, entry=entry, source=source, preview=preview, rasters=rasters, scope=scope)
         )
         return definition.bind(installed).bind(lambda built: self.remembered(identity, built[0], record, rollback).map(lambda saved: (built[0], any((built[1], saved)))))
 
@@ -566,15 +542,11 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Writes derived inputs and applies authored keyframe edits."""
         target = source.default_value(scene)
         native = accumulated(part.of(identity, target, entry) for part in self.framed).bind(lambda parts: entered(identity, entry, {key: value for part in parts for key, value in part.items()}))
-        match entry, self.animates:
-            case bpy.types.SceneCompositorEffect(), Some(keys):
-
-                def animate(*, changed: bool) -> Outcome[bool]:
-                    return keys(identity, scene, entry).bind(lambda found: keyed((scene, channel) for channel in found)).map(lambda wrote: changed or wrote)
-
-                return native.bind(lambda changed: animate(changed=changed))
-            case _:
-                return native
+        if isinstance(entry, bpy.types.SceneCompositorEffect):
+            return self.animates.map(
+                lambda keys: native.bind(lambda changed: keys(identity, scene, entry).bind(lambda found: keyed((scene, channel) for channel in found)).map(lambda wrote: any((changed, wrote))))
+            ).default_value(native)
+        return native
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

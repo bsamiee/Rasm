@@ -85,7 +85,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
             group = {self.data_key: data, self.references_key: {index: block for block, index in references.items()}}
             return self._on(host, lambda owner, name: owner.__setitem__(name, group))
 
-        return catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded, order="deterministic").map_error(partial(Fault.of, HostReason.REFUSED, host, member=self.name)).bind(stored)
+        return catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded).map_error(partial(Fault.of, HostReason.REFUSED, host, member=self.name)).bind(stored)
 
     def removed(self, host: Holder) -> Outcome[bool]:
         """Removes the record, returning whether it existed."""

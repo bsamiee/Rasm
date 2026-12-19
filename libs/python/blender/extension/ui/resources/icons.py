@@ -56,15 +56,15 @@ class _IconSet:
         if not self.master(master):
             return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
         try:
-            coverage = numpy.rot90(self.alpha(self.folder / master), k=int(turned is not None))
-            return Ok(partial(self.tinted, (source, turned), coverage))
+            coverage = self.alpha(self.folder / master)
+            return Ok(partial(self.tinted, repr((source, turned)), numpy.rot90(coverage) if turned is not None else coverage))
         except (OSError, RuntimeError, ValueError) as error:
             return Error(Fault.of(HostReason.REFUSED, self.folder / source, error))
 
-    def tinted(self, source: tuple[Path, Path | None], coverage: NDArray[numpy.float32], color: Color, /) -> int:
+    def tinted(self, source: str, coverage: NDArray[numpy.float32], color: Color, /) -> int:
         """Reuses immutable premultiplied preview pixels across every draw of a color variant."""
         channels = tuple(round(min(1.0, max(0.0, value)) * 255.0) for value in color)
-        name = repr((source, channels))
+        name = f"{source}:{bytes(channels).hex()}"
         preview: bpy.types.ImagePreview | None = self.collection.get(name)
         if preview is None:
             tinted = numpy.rint(coverage[..., None] * (channels[3] / 255.0) * numpy.asarray((*channels[:3], 255), dtype=numpy.float32)).astype(numpy.uint8)

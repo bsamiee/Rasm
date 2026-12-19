@@ -102,8 +102,10 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         entry: bpy.types.SceneCompositorEffect,
         consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]],
         region: Option[Region] = NOTHING,
+        *,
+        native: bool = False,
     ) -> Outcome[None]:
-        """Captures the entry input and its encoding through an isolated native prefix render, then queues delivery."""
+        """Captures the entry input and delivers working-space pixels or the original encoded samples."""
 
         def queued(encoding: Option[PyOpenColorIO.Processor], file: ImageFile) -> None:
             held, deferred = self.pending[identity]
@@ -115,7 +117,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
             return (
                 entering_space(config, entry, source.identifier)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace"))
-                .bind(lambda space: captured_scene_source(config, space).map(lambda encoding: (space, encoding)))
+                .bind(lambda space: (Ok(NOTHING) if native else captured_scene_source(config, space)).map(lambda encoding: (space, encoding)))
                 .bind(lambda found: connected_viewer(identity, entry, keyed_nodes, source).bind(lambda _: captured_input(identity, scene, entry, original, found[0])).map(partial(queued, found[1])))
             )
 
@@ -150,14 +152,18 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
         return option.of_optional(held.get(handle)).filter(lambda current: current is pending).map(consumed).default_value(Ok(NOTHING))
 
-    def measuring(self, measure: Measure, /, *, icon: Option["rna_enums.IconItems"] = NOTHING, condition: Option[Condition] = NOTHING) -> Operator[Named]:
+    def measuring(self, measure: Measure, /, *, icon: Option["rna_enums.IconItems"] = NOTHING, condition: Option[Condition] = NOTHING, native: bool = False) -> Operator[Named]:
         """Builds the command measuring the named entry's entering frame, available while no render runs and the condition holds."""
         running = Job(kind="RENDER")
         return Operator(
-            form=Named, run=update_wrapper(partial(self.measured, measure), measure), options=frozenset(), icon=icon, condition=Some(condition.map(lambda held: running & held).default_value(running))
+            form=Named,
+            run=update_wrapper(partial(self.measured, measure, native=native), measure),
+            options=frozenset(),
+            icon=icon,
+            condition=Some(condition.map(lambda held: running & held).default_value(running)),
         )
 
-    def measured(self, measure: Measure, call: Call[Named]) -> Outcome[Answer]:
+    def measured(self, measure: Measure, call: Call[Named], *, native: bool = False) -> Outcome[Answer]:
         """Views the named entry's input, the completed frame read by the measure."""
         title = bpy.path.display_name(measure.__name__)
 
@@ -171,7 +177,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
                     option
                     .of_optional(scene.compositor_effects.get(call.properties.name))
                     .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=call.properties.name))
-                    .bind(lambda entry: self.entering(call.identity, scene, entry, consumed))
+                    .bind(lambda entry: self.entering(call.identity, scene, entry, consumed, native=native))
                 )
             )
             .map(lambda _: Done())
@@ -183,7 +189,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
 
 class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """View and clear commands over the owned Viewer of offered and pinned entries, targeting both compositor Node Editors and Blender 5.4 Render Viewers."""
+    """Show or clear a pinned result in the compositor or Render Viewer."""
 
     rows: OfferedEffects
     entering: ClassVar[End] = End(node=INPUTS, socket=COLOR_INPUT.key)
@@ -201,7 +207,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
     def view_output(self, call: Call[ViewTarget]) -> Outcome[Answer]:
-        """Show effect group output in place of stack result, connecting the owned Viewer and updating open compositor Node Editors and 5.4 Render Viewers."""
+        """Shows the selected effect output in place of the stack result."""
         node_query = AreaQuery(space=bpy.types.SpaceNodeEditor, ui_type=Some(rna_definition(bpy.types.CompositorNodeTree).identifier))
         chosen = call.properties
 
@@ -279,7 +285,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = None) -> Option[bpy.types.Image]:
-    """Resolves the active compositor viewer image via Blender 5.4 `SpaceImageEditor.{is_render_viewer,render_display_compositor}` and `Scene.viewer_image`."""
+    """Resolve the active viewer image from the editor and scene."""
     from_space = option.of_optional(context).bind(lambda ctx: option.of_optional(try_downcast(bpy.types.SpaceImageEditor, ctx.space_data))).bind(lambda space: render_viewer_image(scene, space))
     return from_space.or_else_with(lambda: option.of_optional(scene.viewer_image))
 

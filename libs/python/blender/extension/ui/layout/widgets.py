@@ -20,7 +20,7 @@ from .rows import ConditionalRow, realized, RowContent, RowDraw
 
 
 class FilePath(ConditionalRow, frozen=True, kw_only=True):
-    """Blender 5.4 `UILayout.template_filepath` bound to a file-path string member."""
+    """File picker bound to an RNA string."""
 
     target: Member
     open_operator: Option[Command | Operation | str] = NOTHING
@@ -46,7 +46,7 @@ class FilePath(ConditionalRow, frozen=True, kw_only=True):
 
 
 class LightLinking(ConditionalRow, frozen=True, kw_only=True):
-    """Blender 5.4 `UILayout.template_light_linking_collection(context_layout, data, property)` over a shared `context_layout`."""
+    """Light-linking collection and controls that share its button context."""
 
     target: Member
     controls: tuple[RowContent, ...] = ()

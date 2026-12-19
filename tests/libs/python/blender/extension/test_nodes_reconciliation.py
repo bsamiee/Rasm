@@ -1,5 +1,7 @@
 """Node-graph reconciliation: modifier input stability across reorder, bystander preservation, nested panels, multi-input sort order, >63-byte `InterfaceKeys`, `MenuItems`, hash-guarded `Edited` (`Ramp`/`CurvePoints`), and `Generated` image reuse."""
 
+from pathlib import Path
+
 import bpy
 from expression import Ok, Some
 import numpy
@@ -20,12 +22,15 @@ from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.reconcile import made, NodeGroup
 from rasm.blender.nodes.trees import tree_of
+from rasm.blender.scene import shading
 from rasm.blender.scene.baking import baked, Field
 from rasm.blender.scene.deposition import deposition
 from rasm.blender.scene.materials import surface, uv_frame
 from rasm.blender.scene.surfaces import relief, SurfaceFields
+from rasm.blender.scene.textures import Textured
 from rasm.blender.scene.weathering import porous
 from rasm.blender_host.bench.scenes import digest_node_tree, emission_plane
+from rasm.blender_host.pixels import write_exr
 from rasm.records.stores import content_hash
 from rasm.testing.outcomes import settled
 
@@ -290,6 +295,21 @@ def test_unlit_fields_keep_per_material_images_and_native_openpbr(identity: Iden
         assert shader.inputs is not None
         assert shader.inputs["Specular IOR"].default_value == pytest.approx(1.58)
         assert any(isinstance(link.from_node, bpy.types.ShaderNodeBump) and link.to_node == shader for link in tree.links)
+
+
+def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity: Identity, tmp_path: Path) -> None:
+    """Selecting both tiles of a roughness map must bind one data image and round-trip the setup."""
+    paths = tuple(tmp_path / f"Stone_Roughness.{tile}.exr" for tile in (1001, 1002))
+    for path, roughness in zip(paths, (0.25, 0.65), strict=True):
+        write_exr(path, numpy.full((4, 4, 3), roughness, dtype=numpy.float32))
+    setup, _ = settled(Textured.from_paths(paths))
+    tree = settled(tree_of(settled(shading.material(setup, identity))))
+    assert settled(shading.stored(identity).read(tree)) == Some(setup)
+    (image,) = (node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage))
+    assert image is not None
+    assert image.colorspace_settings.is_data
+    assert {tile.number for tile in image.tiles} == {1001, 1002}
+    assert any(isinstance(link.to_node, bpy.types.ShaderNodeBsdfOpenPBR) and link.to_socket is not None and link.to_socket.name == "Specular Roughness" for link in tree.links)
 
 
 def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, scene: bpy.types.Scene) -> None:

@@ -41,9 +41,7 @@ if TYPE_CHECKING:
 
 type TargetValue = float | tuple[float, ...]
 type Target[S] = Member | TargetHandler[S]
-type RnaTarget = tuple[str, Member[type[Struct]] | ResolvedMember]
 type TargetUpdate[S] = Callable[[Option[S]], Outcome[None]]
-type TargetBinding[S] = tuple[RnaTarget | None, Callable[[bpy.types.Gizmo], TargetUpdate[S]] | None]
 type OperatorSlots = tuple[bpy.types.OperatorProperties, ...]
 
 
@@ -312,6 +310,15 @@ def transform_handles[S](frame: Callable[[S], Outcome[Option[mathutils.Matrix]]]
 # --- [CLASSES]
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class RnaTarget:
+    """Bind a gizmo control to a native RNA member."""
+
+    key: str
+    member: Member[type[Struct]] | ResolvedMember
+
+
 @dataclass(slots=True, kw_only=True)
 class _Placed[S]:
     gizmo: bpy.types.Gizmo
@@ -436,19 +443,19 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
     else:
         named = binding.items()
 
-    def prepared(key: str, target: Target[S]) -> Outcome[TargetBinding[S]]:
+    def prepared(key: str, target: Target[S]) -> Outcome[RnaTarget | Callable[[bpy.types.Gizmo], TargetUpdate[S]]]:
         match target:
             case Member():
-                return target.located(identity).bind(lambda native: native.bound()).map(lambda bound: ((key, bound), None))
+                return target.located(identity).bind(Member.bound).map(partial(RnaTarget, key))
             case TargetHandler():
                 return (
                     target.fallback
                     .or_else(option.of_optional(defaults.get(key)))
                     .to_result_with(partial(Fault.of, Reason.ABSENT, model.kind, member=key))
-                    .map(lambda fallback: (None, partial(_computed, target, key, identity, fallback)))
+                    .map(lambda fallback: partial(_computed, target, key, identity, fallback))
                 )
 
-    def added(targets: tuple[TargetBinding[S], ...], icon: Option[IconValue], owner: bpy.types.GizmoGroup) -> Option[_Placed[S]]:
+    def added(targets: tuple[RnaTarget | Callable[[bpy.types.Gizmo], TargetUpdate[S]], ...], icon: Option[IconValue], owner: bpy.types.GizmoGroup) -> Option[_Placed[S]]:
         reports = identity.telemetry
         created = reports.settled(_native(owner, kind, partial(owner.gizmos.new, kind)))
         if not isinstance(created, Some):
@@ -460,8 +467,8 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
                 lambda operators, _: _Placed(
                     gizmo=gizmo,
                     model=model,
-                    targets=tuple(member for member, _ in targets if member is not None),
-                    computed=tuple(bind(gizmo) for _, bind in targets if bind is not None),
+                    targets=tuple(member for member in targets if isinstance(member, RnaTarget)),
+                    computed=tuple(bind(gizmo) for bind in targets if not isinstance(bind, RnaTarget)),
                     operators=operators,
                     icon=icon,
                 ),
@@ -531,7 +538,7 @@ def _attach(gizmo: bpy.types.Gizmo, targets: tuple[RnaTarget, ...], context: bpy
     def attach(key: str, setting: Descriptor, at: At) -> Outcome[bool]:
         return _native(gizmo, rna(setting.path), lambda: gizmo.target_set_prop(key, *at, index=setting.index.default_value(-1))).map(lambda _: True)
 
-    return accumulated(resolved_at(member, context, context).bind(lambda held: held.starmap(partial(attach, key)).default_with(lambda: Ok(False))) for key, member in targets).map(all)
+    return accumulated(resolved_at(target.member, context, context).bind(lambda held: held.starmap(partial(attach, target.key)).default_with(lambda: Ok(False))) for target in targets).map(all)
 
 
 def _operators(gizmo: bpy.types.Gizmo, placements: tuple[tuple[str, Pairs], ...]) -> Outcome[OperatorSlots]:

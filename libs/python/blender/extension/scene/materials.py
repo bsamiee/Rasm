@@ -16,6 +16,7 @@ from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity, Key
 from ..data.rna.descriptors import Descriptor, Value
 from ..nodes.expressions import lowered
+from ..nodes.graph import OUTPUTS
 from ..nodes.groups import built, grouped
 from ..nodes.interface import Interface, Socket
 from ..nodes.reconcile import NodeGroup, reconciled
@@ -198,7 +199,12 @@ def surface(
     scope: Option[ExitStack] = NOTHING,
 ) -> Outcome[bpy.types.Material]:
     """Installs an editable surface and optional displacement in an owned material tree."""
-    output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", shader), *((("Displacement", displacement),) if displacement is not None else ())), members={"is_active_output": True})
+    output = Expr(
+        kind=bpy.types.ShaderNodeOutputMaterial,
+        inputs=(("Surface", shader), *((("Displacement", displacement),) if displacement is not None else ())),
+        members={"is_active_output": True},
+        key=Some(OUTPUTS),
+    )
     mode = method if method is not None else ("BOTH" if displacement is not None else DISPLACEMENT_METHOD.prop.default)
     with ExitStack() as rollback:
         return retained(

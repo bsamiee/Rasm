@@ -1,4 +1,4 @@
-"""Darkroom chart calibration: a color chart placed over an image or node preview with its flip icons, fitted against its reference, and written into the earliest Primaries entry's channel mixer."""
+"""Fit an image color chart to its reference and apply the channel mixer."""
 
 from pathlib import Path
 from types import MappingProxyType

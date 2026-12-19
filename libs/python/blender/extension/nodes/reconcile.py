@@ -26,6 +26,7 @@ from .graph import Graph, Link, Node
 from .interface import DesiredItem, Interface, InterfacePanel
 from .interface_changes import declared, positioned, restated, withdrawn
 from .items import matched_items
+from .layout import arrange_tree
 from .sockets import new_group, SocketIndex
 from .stock import STOCK_INPUTS
 from .trees import created, group_set, group_tree, linked_sockets, ordered, removed
@@ -199,6 +200,7 @@ def _reconcile(desired: Graph | NodeGroup, tree: bpy.types.NodeTree, identity: I
 def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, identity: Identity, groups: Callable[[], GroupIndex], scope: ExitStack, /) -> Iterator[Outcome[tuple[Write, ...]]]:
     contents = graph.contents
     keyed = OwnedNodes.of(tree, identity, contents)
+    initial = not keyed.nodes and not tree.is_runtime_data
     items = keyed.interface
     walked = tuple(interface.walked())
     kept = items.kept(interface)
@@ -306,6 +308,13 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
         return (partial(restated, identity, key, values, toggle, tree),) if differing(item, values) or toggle.is_some() else ()
 
     yield Ok(tuple(write for key, entry, _, _ in walked for write in interface_writes(key, entry)))
+
+    def layout() -> Outcome[None]:
+        nodes = (keyed.nodes[key] for key, node in graph.nodes.items() if all(path[0] not in {"location", "location_absolute"} for path in node.paths))
+        return arrange_tree(tree, identity, nodes=nodes).map(lambda _: None)
+
+    if initial and keyed.nodes:
+        yield Ok((layout,))
 
     def unused(groups: Iterable[bpy.types.NodeTree], /) -> tuple[bpy.types.NodeTree, ...]:
         return tuple(group for group in dict.fromkeys(groups) if group.users == 0 and group.library is None and Mark.read(identity, group).bind(lambda mark: mark.slot).is_some())

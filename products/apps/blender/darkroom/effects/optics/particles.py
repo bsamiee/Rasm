@@ -1,4 +1,4 @@
-"""Soft points in depth layers covering the frame or emitting light, integrated over pixels, the iris, and the scene shutter with ordered occlusion and content-hashed scatter plane caching."""
+"""Depth-layered particles with coverage, emitted light, iris blur, and shutter streaks."""
 
 from collections.abc import Callable
 from functools import partial
@@ -21,12 +21,14 @@ from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.nodes.interface import decoded, fielded, Interface, InterfacePanel, item_key
 from rasm.blender.nodes.sampling import POSITION, sampled, W
 from rasm.blender.nodes.textures import Noise
+from rasm.blender.render.color.spaces import working_space
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
 from rasm.blender.render.compositor.inputs import path_key, toggled
 from rasm.blender.render.compositor.motion import Clock, origin, rate, Shutter
 from rasm.blender.render.compositor.optics import IRIS
 from rasm.blender.render.compositor.procedural import based, bases, Basis, drawn, Perlin, Voronoi
+from rasm.imaging.color.processors import WorkingSpace
 from rasm.imaging.files.buffers import located, pixels
 from rasm.imaging.geometry.frames import Region
 from rasm.imaging.geometry.lenses import Aperture, fringed
@@ -42,7 +44,7 @@ from .._cache import PLANES, sampled_plane
 
 
 class Particles(CompositorRecord, frozen=True, kw_only=True):
-    """Soft points in depth layers covering frame or emitting light: rain, snow, sparks, dust, and stars, every field an entry input the CPU render decodes, the wind basis and coverage ramp holding their node settings."""
+    """Rain, snow, sparks, dust, and stars laid out in depth order."""
 
     # --- [SETTINGS]
 
@@ -149,6 +151,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         shutter: tuple[float, float],
         precision: Precision,
         linear_rgb: PyOpenColorIO.Config | Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+        working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
     ) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
         """Integrates particle supports along their shutter paths into the associated plane, nearer particles occluding farther ones.
 
@@ -161,6 +164,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             shutter: Shutter opening and closing in frames from the held frame.
             precision: Sobol resolution and independent error replicates.
             linear_rgb: OCIO config for native spectrum evaluation or a callable evaluating scene-linear RGB at particle tones.
+            working: Input RGB space for native spectral conversion.
 
         Returns:
             Estimated plane with replicate error, or image, color, and node evaluation faults. The image aliases the unchanged input when the population cannot contribute.
@@ -172,14 +176,14 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         def composited(values: NDArray[numpy.float32]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
             source = values.astype(numpy.float64)
             if not self.shown:
-                return Ok(Estimate.of(numpy.broadcast_to(source, (precision.replicates, *source.shape)), precision).holding(plane))
+                return Ok(Estimate(value=plane, standard_error=numpy.zeros_like(source), precision=precision, replicates=numpy.broadcast_to(source, (precision.replicates, *source.shape))))
 
             def rendered(scatter: NDArray[numpy.float64]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
                 observations = source[None] * (1.0 - scatter[..., 3:4])
                 estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
                 return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
 
-            return self._scattered(identity, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb).bind(rendered)
+            return self._scattered(identity, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb, working).bind(rendered)
 
         return pixels(plane).bind(composited)
 
@@ -191,14 +195,15 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         timing: tuple[float, float, tuple[float, float], float],
         precision: Precision,
         linear_rgb: PyOpenColorIO.Config | Callable[[Spectrum, NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+        working: WorkingSpace | str,
     ) -> Outcome[NDArray[numpy.float64]]:
-        config: str | None
+        config: PyOpenColorIO.Config | None
         match linear_rgb:
             case PyOpenColorIO.Config():
-                config, evaluate = linear_rgb.getCacheID(), partial(spectrum, identity, config=linear_rgb)
+                config, evaluate = linear_rgb, partial(spectrum, identity, config=linear_rgb, working=working)
             case _:
                 config, evaluate = None, linear_rgb
-        address = partial(content_hash, Particles, self, bounds, shape, timing, precision, config, providers=(numpy, scipy, PyOpenColorIO))
+        address = partial(content_hash, Particles, self, bounds, shape, timing, precision, providers=(numpy, scipy, PyOpenColorIO))
 
         def evaluated(reach: float) -> Outcome[NDArray[numpy.float64]]:
             held, rate, shutter, _ = timing
@@ -212,11 +217,14 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             def baked(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
                 coating, light, thermal = parts
                 integrate = partial(self._integrated, identity, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, coating, light, thermal)
-                return sampled_plane(identity, address(arrays=parts), integrate) if config is None else integrate()
+                return sampled_plane(identity, partial(address, arrays=parts), integrate) if config is None else integrate()
 
             return colors.bind(baked)
 
-        return sampled_plane(identity, address(), lambda: self.reach.bind(evaluated)) if config is not None else self.reach.bind(evaluated)
+        def build() -> Outcome[NDArray[numpy.float64]]:
+            return self.reach.bind(evaluated)
+
+        return sampled_plane(identity, lambda: address(config.getCacheID(), working), build) if config is not None else build()
 
     def _integrated(
         self,
@@ -355,6 +363,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                 shutter=(timing.opening * timing.length, (timing.opening + 1.0) * timing.length),
                 precision=stage.precision,
                 linear_rgb=stage.config,
+                working=working_space(),
             )
 
         return joined(rendered, decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND)).map(Some)

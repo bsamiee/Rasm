@@ -38,7 +38,7 @@ def glare(
     inputs: Mapping[str, Term] = MappingProxyType({}),
     output: Literal["Image", "Glare", "Highlights"] = "Glare",
 ) -> Expr:
-    """Builds Blender 5.4 `CompositorNodeGlare` driven strictly through Menu and value input sockets (`Type`, `Quality`, `Highlights Threshold`, `Kernel Data Type`, etc.)."""
+    """Builds glare from the selected optical effect, highlights, and kernel inputs."""
     merged: dict[str, Term] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
     return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
 

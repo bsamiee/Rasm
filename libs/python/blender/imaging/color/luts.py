@@ -228,10 +228,10 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
         """Encodes every source under OCIO 2.5 before publishing each path atomically in mapping order."""
         context = PyOpenColorIO.Config() if config is None else config
 
-        def baked(source: PyOpenColorIO.GroupTransform, lattice: Lattice) -> str:
+        def baked(source: PyOpenColorIO.Processor, lattice: Lattice) -> str:
             baking = PyOpenColorIO.Config()
             entry = PyOpenColorIO.ColorSpace(name="source")
-            target = PyOpenColorIO.ColorSpace(name="target", fromReference=context.getProcessor(source).createGroupTransform())
+            target = PyOpenColorIO.ColorSpace(name="target", fromReference=source.createGroupTransform())
             shapers = lattice.shaper.shaper.map(lambda transform: PyOpenColorIO.ColorSpace(name="shaper", fromReference=transform))
             seq.iter(baking.addColorSpace)((entry, target, *shapers.to_list()))
             return PyOpenColorIO.Baker(
@@ -247,7 +247,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
         def encoded(path: pathlib.Path, source: PyOpenColorIO.GroupTransform) -> Outcome[tuple[pathlib.Path, str]]:
             return (
                 self.lattice
-                .map(lambda lattice: called(baked, path, source, lattice))
+                .map(lambda lattice: processor(context, source).bind(lambda built: called(baked, path, built, lattice)))
                 .default_with(lambda: called(source.write, path, formatName=self.format.name, config=context))
                 .map(lambda text: (path, text))
             )

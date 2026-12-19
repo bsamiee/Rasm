@@ -154,6 +154,7 @@ def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tu
 class TextureImport(bpy.types.PropertyGroup):
     """Texture placement and relief controls in the file browser."""
 
+    openpbr: Annotated[bool, bpy.props.BoolProperty(name="OpenPBR", description="Use OpenPBR shading and native map values in place of Principled BSDF", default=True)]
     projection: Annotated[
         str, bpy.props.EnumProperty(name="Projection", items=choices((mode.name, label(mode.name.lower()), mode.value) for mode in TextureProjection), default=TextureProjection.FLAT.name)
     ]
@@ -167,6 +168,7 @@ class TextureImport(bpy.types.PropertyGroup):
 
 
 def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _identity: Identity, /) -> None:
+    layout.prop(setup, "openpbr")
     layout.prop(setup, "projection")
     match TextureProjection[setup.projection], context.active_object:
         case TextureProjection.BOX, _:
@@ -226,6 +228,7 @@ def texture_setup(call: Call[TextureImport]) -> Outcome[Answer]:
         form = call.properties
         setup = msgspec.structs.replace(
             setup,
+            openpbr=form.openpbr,
             projection=TextureProjection[form.projection],
             projection_blend=form.projection_blend,
             uv_map=form.uv_map,

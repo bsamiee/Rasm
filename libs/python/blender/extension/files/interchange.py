@@ -16,9 +16,9 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.fields import label
-from rasm.records.stores import files_copied
+from rasm.records.stores import committed, files_copied
 
 from ..commands.native import called, dotted, Operation, operator_type, Setting
 from ..commands.operators import Operator
@@ -85,6 +85,14 @@ class UsdShading(Enum):
             "generate_materialx_network": self is UsdShading.MATERIALX,
             "rename_uvmaps": False,
         }
+
+
+class UsdImport(msgspec.Struct, frozen=True, kw_only=True):
+    """Imported scene and the render-context result for each attempted material."""
+
+    path: Path
+    editable: tuple[str, ...] = ()
+    fallbacks: Mapping[str, Faults] = MappingProxyType({})
 
 
 class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
@@ -215,35 +223,57 @@ def importer_configured(
             return configure(collection)
 
 
-def _with_preview[T](subject: object, run: Callable[[], Outcome[T]], /, *, retain_materialx: bool, renamed_uv: bool) -> Outcome[T]:
+def _usd_writer[T](path: Path, read: Callable[[str], object], run: Callable[[Path, Mapping[str, bool]], Outcome[T]], /, *, engine: str) -> Outcome[Path]:
+    preview, retain = bool(read("generate_preview_surface")), bool(read("generate_materialx_network"))
+    if not (read("export_materials") and (preview or retain)):
+        return run(path, {}).map(lambda _: path)
+    destination = Path(bpy.path.abspath(str(path))).absolute()
+    overwrite = bool(read("overwrite_textures"))
     projections: list[Outcome[None]] = []
-    with ExitStack() as scope:
-        return (
-            attempt(subject, lambda: import_module(".preview", __package__).export_hook(renamed_uv=renamed_uv, retain_materialx=retain_materialx, report=projections.append))
-            .bind(partial(registered_class, scope))
-            .bind(lambda _: paired(run(), accumulated(projections)).map(lambda results: results[0]))
+
+    def hook() -> type[bpy.types.USDHook]:
+        module = import_module(".preview", __package__)
+        registration: type[bpy.types.USDHook] = module.export_hook(
+            engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, destination=destination, report=projections.append
         )
+        return registration
+
+    def publish(layer: Path) -> None:
+        for asset in layer.parent.rglob("*"):
+            output = destination.parent / asset.relative_to(layer.parent)
+            if asset != layer and asset.is_file() and (overwrite or not output.exists()):
+                output.parent.mkdir(parents=True, exist_ok=True)
+                asset.replace(output)
+
+    def staged(layer: Path) -> Outcome[None]:
+        with ExitStack() as scope:
+            return (
+                attempt(path, hook)
+                .bind(partial(registered_class, scope))
+                .bind(lambda _: run(layer, {} if retain else {"generate_materialx_network": True}))
+                .bind(lambda _: accumulated(projections))
+                .map(lambda _: publish(layer))
+            )
+
+    return committed(destination, staged).map(lambda _: path)
 
 
 def exported(operator: Operation, collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, **params: Setting) -> Outcome[Path]:
-    """Exports a collection using the native operator and completes the requested OpenPBR preview."""
+    """Exports a collection and publishes the USD layer after its material and texture dependencies."""
     override = Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))
-    values: dict[str, Setting] = {"filepath": str(path), "collection": "" if collection == scene.collection else collection.name, **params}
-    run = partial(called, operator, values, override=override)
-    if dotted(operator) != dotted(bpy.ops.wm.usd_export):
-        return run().map(lambda _: path)
+    values: dict[str, Setting] = {"collection": "" if collection == scene.collection else collection.name, **params}
 
-    def projected(definition: bpy.types.Struct, /) -> Outcome[Path]:
-        def enabled(name: str, /) -> bool:
+    def run(target: Path, changes: Mapping[str, bool], /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+        return called(operator, {**values, **changes, "filepath": str(target)}, override=override)
+
+    def write(definition: bpy.types.Struct, /) -> Outcome[Path]:
+        def read(name: str, /) -> Setting:
             prop = definition.properties[name]
-            return bool(values.get(name, prop.default)) if isinstance(prop, bpy.types.BoolProperty) else False
+            return values.get(name, prop.default) if isinstance(prop, bpy.types.BoolProperty) else False
 
-        if enabled("export_materials") and enabled("generate_preview_surface"):
-            export = partial(called, operator, {**values, "generate_materialx_network": True}, override=override)
-            return _with_preview(path, export, retain_materialx=enabled("generate_materialx_network"), renamed_uv=enabled("rename_uvmaps")).map(lambda _: path)
-        return run().map(lambda _: path)
+        return _usd_writer(path, read, run, engine=scene.render.engine)
 
-    return operator_type(operator).bind(projected)
+    return operator_type(operator).bind(write) if dotted(operator) == dotted(bpy.ops.wm.usd_export) else run(path, {}).map(lambda _: path)
 
 
 def usd_exported(
@@ -253,16 +283,28 @@ def usd_exported(
     return exported(bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, **{**shading.settings, **params})
 
 
-def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, materialx: bool = True, **params: Setting) -> Outcome[Path]:
-    """Imports USD and rebuilds supported OpenPBR networks as editable Blender nodes."""
-    with ExitStack() as scope:
-        copy_textures = params.get("import_textures_mode") != "IMPORT_NONE"
-        hook = (
-            attempt(path, lambda: import_module(".materialx", __package__).import_hook(identity, copy_textures=copy_textures)).bind(lambda kind: entered(identity, scope, (kind,)))
-            if materialx and params.get("import_materials", True)
-            else Ok(None)
+def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, materialx: bool = True, **params: Setting) -> Outcome[UsdImport]:
+    """Import a stage and report which materials reached editable OpenPBR or native fallback."""
+    operator = bpy.ops.wm.usd_import
+    materials: dict[str, Faults | None] = {}
+
+    def run() -> Outcome[UsdImport]:
+        return called(operator, {"filepath": str(path), **params}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))).map(
+            lambda _: UsdImport(
+                path=path,
+                editable=tuple(sorted(prim for prim, fault in materials.items() if fault is None)),
+                fallbacks=MappingProxyType({prim: fault for prim, fault in sorted(materials.items()) if fault is not None}),
+            )
         )
-        return hook.bind(lambda _: called(bpy.ops.wm.usd_import, {"filepath": str(path), **params}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer)))).map(lambda _: path)
+
+    if not materialx or not params.get("import_materials", True):
+        return run()
+    with ExitStack() as scope:
+        return (
+            attempt(path, lambda: import_module(".materialx", __package__).import_hook(identity, copy_textures=params.get("import_textures_mode") != "IMPORT_NONE", report=materials.__setitem__))
+            .bind(lambda kind: entered(identity, scope, (kind,)))
+            .bind(lambda _: run())
+        )
 
 
 def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, exporter: Option[str] = NOTHING) -> Outcome[None]:
@@ -270,31 +312,22 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
     override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
     operator = bpy.ops.collection.exporter_export
 
-    def settings(index: int, /) -> Struct | None:
-        props = collection.exporters[index].export_properties
-        if props is not None and operator_id(props) == dotted(bpy.ops.wm.usd_export) and all(getattr(props, name) for name in ("export_materials", "generate_preview_surface")):
-            return props
-        return None
-
     def export(index: int, /) -> Outcome[None]:
         run = partial(called, operator, {"index": index}, override=override)
-        props = settings(index)
-        if props is None:
+        item = collection.exporters[index]
+        props = item.export_properties
+        if props is None or operator_id(props) != dotted(bpy.ops.wm.usd_export):
             return run().map(lambda _: None)
-        retain, renamed = (bool(getattr(props, name)) for name in ("generate_materialx_network", "rename_uvmaps"))
-        with ExitStack() as temporary:
-            changed = Ok(None) if retain else edited(temporary, props, {"generate_materialx_network": True})
-            return changed.bind(lambda _: _with_preview(collection, run, retain_materialx=retain, renamed_uv=renamed)).map(lambda _: None)
 
-    def export_all() -> Outcome[None]:
-        indices = range(len(collection.exporters))
-        if all(settings(index) is None for index in indices):
-            return called(bpy.ops.collection.export_all, {}, override=override).map(lambda _: None)
-        return reduce(lambda result, index: result.bind(lambda _: export(index)), indices, Ok(None))
+        def write(target: Path, changes: Mapping[str, bool], /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+            with ExitStack() as temporary:
+                return edited(temporary, item, {"filepath": str(target)}).bind(lambda _: edited(temporary, props, changes)).bind(lambda _: run())
+
+        return _usd_writer(Path(item.filepath), partial(getattr, props), write, engine=scene.render.engine).map(lambda _: None)
 
     return exporter.map(
         lambda name: Ok(collection.exporters.find(name)).filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name)).bind(export)
-    ).default_with(export_all)
+    ).default_with(lambda: reduce(lambda result, index: result.bind(lambda _: export(index)), range(len(collection.exporters)), Ok(None)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -302,6 +335,7 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
 __all__ = [
     "CollectionFile",
     "Interchange",
+    "UsdImport",
     "UsdShading",
     "dropped_in",
     "exported",

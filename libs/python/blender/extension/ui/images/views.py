@@ -40,7 +40,7 @@ HANDLE: Final = 0.2
 
 
 class RenderView(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 Render Viewer revealed with its Sidebar turned to `at` and optional 5.4 render stage, compositor mode, and slot."""
+    """Render Viewer placement with optional render stage, compositor mode, and slot."""
 
     at: Beside | Sidebar
     stage: "Option[rna_enums.SpaceImageRenderStageItems]" = NOTHING
@@ -53,7 +53,7 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
         return Operator(options=frozenset(), form=Empty, run=self.show_render_view)
 
     def show_render_view(self, call: Call[Empty]) -> Outcome[Answer]:
-        """Shows the 5.4 Render Viewer with its Sidebar open at the placement's tab and optional stage/compositor/slot settings."""
+        """Opens the render view and its sidebar tab, applying the declared display settings."""
         category = self.at.members().get("bl_category")
         tabbed = EditorState.of(bpy.types.Region, {("active_panel_category",): category}, Some("UI")).map(lambda state: (state,)) if isinstance(category, str) else Ok(())
         settings = (("render_stage", self.stage), ("render_display_compositor", self.compositor), ("render_slot", self.slot))

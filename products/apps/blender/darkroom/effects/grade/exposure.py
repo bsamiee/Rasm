@@ -1,4 +1,4 @@
-"""Scene-linear exposure: gain in stops with the opacity-weighted gain of later exposure entries other effects read, lamp flicker along a noise, black and white levels measured from the entering frame, and bilateral local exposure about middle gray."""
+"""Scene-linear exposure, lamp flicker, metered levels, and local contrast about middle gray."""
 
 from collections.abc import Callable, Iterable
 from typing import Final, override
@@ -13,6 +13,7 @@ from rasm.blender.data.ids.evaluation import playback, SceneSample
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.animation import Animation, Keys, numeric, sampled
 from rasm.blender.data.rna.paths import id_path, RnaPath, Struct
+from rasm.blender.nodes.addressing import InterfaceKeys
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Term, where, xyz
 from rasm.blender.nodes.textures import Noise
@@ -113,13 +114,16 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
 def _products(
     identity: Identity, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[Struct, RnaPath], Outcome[tuple[float, ...]]], /
 ) -> Outcome[NDArray[numpy.float64]]:
+    keys = (STOPS.key, path_key(BLEND, OPACITY))
 
     def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[float, ...], ...]]:
-        return accumulated((*(entry_input(identity, entry, *sockets).bind(lambda found: read(found, ("value",))) for sockets in ((STOPS,), (BLEND, OPACITY))), read(entry, (enabled.value,))))
+        return InterfaceKeys.of_owner(entry, identity).bind(
+            lambda interface: accumulated((*(interface.bound(entry, key).bind(lambda owner: read(owner, ("value",))) for key in keys), read(entry, (enabled.value,))))
+        )
 
     def product(found: tuple[tuple[tuple[float, ...], ...], ...]) -> NDArray[numpy.float64]:
         values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(len(found), 3, count).transpose(1, 0, 2)
-        return numpy.prod(1.0 + weights * flags * (numpy.exp2(values) - 1.0), axis=0, out=numpy.empty(count, dtype=numpy.float64))
+        return numpy.asarray(numpy.prod(1.0 + weights * flags * numpy.expm1(values * numpy.log(2.0)), axis=0), dtype=numpy.float64)
 
     return accumulated(map(samples, entries)).map(product)
 
@@ -128,11 +132,11 @@ def later(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneComp
     """Keys the entry's later gain input to the product of the Exposure entries after it over the scene frame range."""
     frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
     ordered = tuple(scene.compositor_effects)
-    following = ordered[ordered.index(entry) + 1 :]
+    following = frozenset(held.name for held in ordered[ordered.index(entry) + 1 :])
     return combined(
         lambda path, source: (Animation(path=(*path, "value"), source=Keys(points=tuple(zip(frames, map(float, source), strict=True)))),),
         entry_input(identity, entry, LATER).bind(lambda held: id_path(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
-        _products(identity, (held for held in exposure.entries(identity, scene) if held in following), len(frames), Enabled.RENDER, lambda owner, path: sampled(owner, path, frames)),
+        _products(identity, (held for held in exposure.entries(identity, scene) if held.name in following), len(frames), Enabled.RENDER, lambda owner, path: sampled(owner, path, frames)),
     )
 
 
@@ -165,7 +169,7 @@ def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabl
 
 def auto_levels(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Measure levels from the stage input."""
-    return Samples.of(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(
+    return Samples.of(PyOpenColorIO.GetCurrentConfig(), file.rgba(), working=file.colorspace).bind(
         lambda samples: (
             samples
             .extent()

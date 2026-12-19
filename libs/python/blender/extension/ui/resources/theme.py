@@ -234,38 +234,31 @@ def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItem
 
 
 def display_color(values: Shade) -> Color:
-    """Returns RGB or RGBA as a pure 4-float display RGBA tuple, alpha 1 when absent."""
-    match values:
-        case mathutils.Color(r=red, g=green, b=blue):
-            return (red, green, blue, 1.0)
-        case Iterable():
-            source: Iterable[object] = values
-            channels = tuple(float(channel) for channel in source if isinstance(channel, SupportsFloat))
-        case _:
-            raise TypeError(values)
-    match channels:
-        case (red, green, blue):
-            return (red, green, blue, 1.0)
-        case (red, green, blue, alpha, *_):
-            return (red, green, blue, alpha)
+    """Returns display-encoded RGBA with opaque alpha for RGB input."""
+    if isinstance(values, mathutils.Color):
+        return values.r, values.g, values.b, 1.0
+    if not isinstance(values, Iterable):
+        raise TypeError(values)
+    channels: Iterable[object] = values
+    match tuple(float(channel) for channel in channels if isinstance(channel, SupportsFloat)):
+        case (red, green, blue, *alpha):
+            return red, green, blue, alpha[0] if alpha else 1.0
         case _:
             raise ValueError(values)
 
 
 def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = False, hovered: bool = False) -> tuple[Color, Color, Color]:
     """Returns a native widget role's unshaded fill, outline, and text."""
-    match selected, hovered:
-        case True, _:
-            return display_color(widget.inner_sel), display_color(widget.outline_sel), display_color(widget.text_sel)
-        case False, False:
-            return display_color(widget.inner), display_color(widget.outline), display_color(widget.text)
-        case False, True:
-            fill, outline, text = map(display_color, (widget.inner, widget.outline, widget.text))
-            weights = (0.2126, 0.7152, 0.0722)
-            dark = math.sumprod(text[:3], weights) > math.sumprod(fill[:3], weights)
-            red, green, blue, alpha = ((rest + active) * 0.5 for rest, active in zip(outline, display_color(widget.outline_sel), strict=True))
-            fill_factor, text_factor = (1.2, 1.25) if dark else (1.1, 0.8)
-            return _hovered(fill, fill_factor), (red, green, blue, alpha), _hovered(text, text_factor)
+    if selected:
+        return display_color(widget.inner_sel), display_color(widget.outline_sel), display_color(widget.text_sel)
+    fill, outline, text = map(display_color, (widget.inner, widget.outline, widget.text))
+    if not hovered:
+        return fill, outline, text
+    weights = (0.2126, 0.7152, 0.0722)
+    dark = math.sumprod(text[:3], weights) > math.sumprod(fill[:3], weights)
+    red, green, blue, alpha = ((rest + active) * 0.5 for rest, active in zip(outline, display_color(widget.outline_sel), strict=True))
+    fill_factor, text_factor = (1.2, 1.25) if dark else (1.1, 0.8)
+    return _hovered(fill, fill_factor), (red, green, blue, alpha), _hovered(text, text_factor)
 
 
 def shaded_color(color: Color, offset: int, /) -> Color:

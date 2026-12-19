@@ -1,4 +1,4 @@
-"""Tone maps from scene-linear to display-linear: per-channel curves and Hable's response with a scene white read from the frame, Blender 5.4 bundled Khronos PBR Neutral, Photoreceptor, offline Tony McMapface, and runtime-baked Film stocks."""
+"""Scene-linear tone maps with adjustable rendering primaries and metered scene white."""
 
 from collections.abc import Callable, Mapping
 from functools import cache, partial
@@ -136,47 +136,22 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
 
 
 class Hable(CompositorRecord, frozen=True, kw_only=True):
-    """White-normalized Uncharted 2 response with independent authored coefficients, a metered white refused at zero contrast."""
+    """Hable's Uncharted 2 response with independent coefficients and a scene white in stops."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Applies independent Hable coefficients normalized at the live white, the response held in log magnitude and sign past middle tones."""
-        a, b, c, d, e, f = map(shell.input, (A, B, C, D, E, F))
-        stops = shell.input(WHITE_STOPS)
-        white = 2.0**stops
-        slope_raw, intercept_raw = hable_coefficients(a, b, c, e, f)
-        normalizer = math("MULTIPLY_ADD", white, slope_raw, intercept_raw)
-        slope, intercept = slope_raw / normalizer, intercept_raw / normalizer
-
-        def binary(operand: Expr) -> Expr:
-            return math("LOGARITHM", operand, 2.0)
-
-        slope_log, slope_sign, intercept_log, intercept_sign = binary(abs(slope)), math("SIGN", slope), binary(abs(intercept)), math("SIGN", intercept)
-        denominator = math("MULTIPLY_ADD", white, math("MULTIPLY_ADD", a, white, b), d * f)
+        """Evaluates one bounded rational response for each channel and the selected white."""
+        shoulder, strength, angle, toe, numerator, denominator = map(shell.input, (A, B, C, D, E, F))
+        slope, intercept = hable_coefficients(shoulder, strength, angle, numerator, denominator)
 
         def response(level: Expr) -> Expr:
-            delta, logarithm = level - white, binary(level)
-            sloped = logarithm + slope_log
-            crossed = intercept_log > sloped
-            larger, smaller = math("MAXIMUM", intercept_log, sloped), math("MINIMUM", intercept_log, sloped)
-            summed = math("MULTIPLY_ADD", slope_sign * intercept_sign, 2.0 ** (smaller - larger), 1.0)
-            factor = math("MULTIPLY_ADD", delta, slope, 1.0)
-            factor_abs = abs(factor)
-            centered = level > white * 0.5
-            uncentered = where(abs(intercept_sign), xyz(larger + binary(summed), where(crossed, intercept_sign, slope_sign), summed), xyz(sloped, slope_sign, 1.0))
-            terms = where(centered, xyz(binary(factor_abs), math("SIGN", factor), factor_abs), uncentered)
-            factor_log, factor_sign, magnitude = (terms[axis] for axis in AXES)
-            scale = math("MAXIMUM", level, d)
-            scaled = math("MULTIPLY_ADD", level / scale, math("MULTIPLY_ADD", a, level, b), d / scale * f)
-            low_log = logarithm - stops + factor_log + (binary(denominator) - (binary(scale) + binary(scaled)))
-            low = where((level > 0.0) * (magnitude > 0.0), 2.0**low_log * factor_sign, 0.0)
-            inverse = 1.0 / level
-            weight = where(centered, math("MULTIPLY_ADD", delta / level, slope, inverse), math("MULTIPLY_ADD", intercept, inverse, slope))
-            high = weight * denominator / (white * math("MULTIPLY_ADD", d * f, inverse * inverse, math("MULTIPLY_ADD", b, inverse, a)))
-            return where(level > 1.0, high, low)
+            scale = math("MAXIMUM", level, 1.0)
+            x, inverse = level / scale, 1.0 / scale
+            return x * math("MULTIPLY_ADD", slope, x, intercept * inverse) / (x * math("MULTIPLY_ADD", shoulder, x, strength * inverse) + toe * denominator * inverse * inverse)
 
+        white = response(2.0 ** shell.input(WHITE_STOPS))
         lifted = nonnegative(shell.color)
-        return Ok(xyz(*(response(lifted[axis]) for axis in AXES)))
+        return Ok(xyz(*(response(lifted[axis]) / white for axis in AXES)))
 
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
@@ -192,11 +167,10 @@ class _Rec709Tone(CompositorRecord, frozen=True, kw_only=True):
 
 
 class Neutral(_Rec709Tone, frozen=True, kw_only=True):
-    """Blender 5.4 bundled Khronos PBR Neutral LUT applied in Linear Rec.709 before converting back for any display gamut."""
+    """Khronos PBR Neutral applied in linear Rec.709."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Applies Blender 5.4's bundled `luts/pbrNeutral.cube` over its OCIO allocation in Linear Rec.709."""
         return neutral_table(item_key(Neutral), shell.color, shell.config)
 
 
@@ -219,12 +193,10 @@ class Tony(_Rec709Tone, frozen=True, kw_only=True):
 
 
 class FilmTone(_Rec709Tone, frozen=True, kw_only=True):
-    """Negative and print film formation baked at runtime into tetrahedral compositor LUTs over Film, Film Nostalgia, and Film Silver stocks."""
+    """Negative and print film response by selected stock."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Switches across the cached runtime-baked film stock LUTs in Linear Rec.709 without an OCIO config install."""
-
         def stock_case(item: MenuItem, stock: Film) -> Outcome[tuple[MenuItem, Expr]]:
             family, _, edition = item.name.lower().partition(" ")
             key = item_key(family, edition or family)
@@ -309,9 +281,10 @@ def sigmoid(
     floor = math("POWER", display_black / display_white, inverse)
     root = (relation * floor / (1.0 - floor)) ** (1.0 / slope)
     fog = root * GRAY / (1.0 - root)
-    relative = (fog + math("MAXIMUM", level, 0.0)) / (fog + GRAY)
-    rising = relative**slope
-    ratio = where(relative > 1.0, 1.0 / math("MULTIPLY_ADD", relation, relative ** (slope * -1.0), 1.0), rising / (relation + rising))
+    lifted, middle = fog + math("MAXIMUM", level, 0.0), fog + GRAY
+    scale = math("MAXIMUM", lifted, middle)
+    rising = (lifted / scale) ** slope
+    ratio = rising / math("MULTIPLY_ADD", relation, (middle / scale) ** slope, rising)
     return ratio**skewed * display_white
 
 

@@ -150,9 +150,19 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
             case "Red" | "Green" | "Blue" | "Alpha":
                 return Expr(kind=bpy.types.ShaderNodeSeparateColor, inputs=((0, self),), members={"mode": "RGB"}, socket=component)
 
-    def at(self, socket: str | int, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, /, *, structure_type: StructureType = "AUTO") -> "Expr":
-        """Reads another output of the same node."""
-        return msgspec.structs.replace(self, socket=socket, socket_type=socket_type, structure_type=structure_type)
+    def at(self, socket: str | int, socket_type: type[bpy.types.NodeSocket] | None = None, /, *, structure_type: StructureType | None = None) -> "Expr":
+        """Reads another output of this node, inferring its type and structure from a group interface."""
+        match self.content:
+            case Some(NodeGroup(interface=interface)):
+                declared = next((port for index, port in enumerate(interface.socket_items("OUTPUT")) if socket in {port.key, index}), None)
+            case _:
+                declared = None
+        return msgspec.structs.replace(
+            self,
+            socket=socket,
+            socket_type=socket_type or (declared.refined if declared is not None else bpy.types.NodeSocketFloat),
+            structure_type=structure_type or (declared.structure_type if declared is not None else None) or "AUTO",
+        )
 
     def outputs(self, sockets: Iterable[tuple[str, type[bpy.types.NodeSocket]]], /) -> Mapping[str, "Expr"]:
         """Selects named outputs of one native node with their socket types."""

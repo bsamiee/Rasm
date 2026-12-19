@@ -25,15 +25,49 @@ def source(port: object, /) -> object | None:
     if not port:
         return None
     attr = shade.Input.GetAttr(port)
-    values = shade.Input.GetValueProducingAttributes(port)
-    match tuple(values):
-        case (value,) if value.GetTypeName() == attr.GetTypeName() and (shade.Output(value) or (not value.GetNumTimeSamples() and value.Get() is not None)):
-            resolved: object = value
-            return resolved
+    values: tuple[object, ...] = tuple(shade.Input.GetValueProducingAttributes(port))
+    match values:
+        case (value,) if usd.Attribute.GetTypeName(value) == attr.GetTypeName():
+            if not shade.Output(value) and usd.Attribute.GetNumTimeSamples(value):
+                raise GraphError(usd.Attribute.GetPath(value), "time-varying shader input")
+            return value
         case () if not attr.GetConnections() and not attr.HasAuthoredValueOpinion():
             return None
         case _:
-            raise GraphError(attr.GetPath())
+            raise GraphError(attr.GetPath(), "missing, multiple, or incompatible shader producers")
+
+
+def operation(registry: object, attr: object, /) -> tuple[object, object, str]:
+    """Read a MaterialX shader and its registered output from a composed USD property."""
+    shader = shade.Shader(usd.Attribute.GetPrim(attr))
+    identifier = shader.GetIdAttr().Get() if shader else None
+    definition = sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT) if identifier else None
+    if not definition:
+        raise GraphError(usd.Attribute.GetPath(attr), "unregistered MaterialX operation", identifier)
+    output = shade.Output(attr).GetBaseName()
+    if output == shade.Tokens.surface and definition.GetFunction() == SURFACE:
+        (output,) = definition.GetShaderOutputNames()
+    port = definition.GetShaderOutput(output)
+    if not port or port.GetTypeAsSdfType().GetSdfType() != usd.Attribute.GetTypeName(attr):
+        raise GraphError(usd.Attribute.GetPath(attr), "incompatible MaterialX output", identifier, output)
+    return shader, definition, output
+
+
+def input_value(shader: object, definition: object, name: str, /) -> tuple[object, object | None]:
+    """Read a static value or graph output, keeping the authored value's provenance."""
+    port = shade.Shader.GetInput(shader, name)
+    prop = sdr.ShaderNode.GetShaderInput(definition, name)
+    if not prop or (port and port.GetTypeName() != prop.GetTypeAsSdfType().GetSdfType()):
+        raise GraphError(shade.Shader.GetPath(shader), "incompatible MaterialX input", name)
+    attr = source(port)
+    if attr is None:
+        return prop.GetDefaultValue(), None
+    if shade.Output(attr):
+        return None, attr
+    value = usd.Attribute.Get(attr)
+    if value is None:
+        raise GraphError(usd.Attribute.GetPath(attr), "unresolved shader input")
+    return value, attr
 
 
 def component(operation: str, name: str, width: int, /, *, index: object = None) -> int | None:
@@ -57,5 +91,12 @@ def authored_layer(attr: object, /) -> object:
 
 def color_space(attr: object, /, *, explicit: str = "") -> str:
     """Resolves an attribute's color space, including inherited and legacy layer metadata."""
-    space = explicit or usd.ColorSpaceAPI.ComputeColorSpaceName(attr, None) or getattr(authored_layer(attr), "customLayerData", {}).get("colorSpace", "")
-    return {"raw": PyOpenColorIO.ROLE_DATA, "data": PyOpenColorIO.ROLE_DATA, "auto": "", "none": ""}.get(space.lower(), space) if isinstance(space, str) else ""
+    opinion = explicit if explicit.lower() not in {"auto", "none"} else ""
+    space: object = opinion or usd.ColorSpaceAPI.ComputeColorSpaceName(attr, None) or getattr(authored_layer(attr), "customLayerData", {}).get("colorSpace", "")
+    match space:
+        case str() if space.lower() in {"raw", "data"}:
+            return PyOpenColorIO.ROLE_DATA
+        case str() if space.lower() not in {"auto", "none"}:
+            return space
+        case _:
+            return ""

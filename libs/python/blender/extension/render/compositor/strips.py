@@ -123,7 +123,7 @@ class EffectStripPlacement(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Blender 5.4 Sequencer CompositorStrip and SequencerCompositorModifierData placement over standalone offered effects, plus asset saving."""
+    """Places effects on Sequencer strips or modifiers and saves effect assets."""
 
     active: ClassVar[Descriptor[bpy.types.PointerProperty]] = Descriptor.of(bpy.types.Context, ACTIVE_STRIP_PATH, bpy.types.PointerProperty)
     placeable: ClassVar[AllOf] = Present(descriptor=active) & ~Setting(
@@ -166,7 +166,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
     def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[Answer]:
-        """Run chosen effect on active strip as a native 5.4 `SequencerCompositorModifierData` or `CompositorStrip`."""
+        """Applies the selected effect to the active strip as a modifier or a compositor strip."""
         match Strips.active.owner_of(call.context).to_optional():
             case bpy.types.SequenceEditor(active_strip=bpy.types.Strip() as strip, id_data=bpy.types.Scene() as scene) as editor:
                 target: Outcome[tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip]] = Ok((scene, editor, strip))
@@ -252,7 +252,7 @@ def placed_compositor(group: bpy.types.NodeTree, target: bpy.types.Strip | Effec
 
 
 def sequencer_compositor_groups(scene: bpy.types.Scene) -> tuple[tuple[CompositorStripHolder, bpy.types.NodeTree], ...]:
-    """Returns every Blender 5.4 `CompositorStrip` and `SequencerCompositorModifierData` node group attached to `scene.sequence_editor`."""
+    """Lists compositor groups on strips and modifiers, including those inside meta strips."""
     strips = option.of_optional(scene.sequence_editor).map(lambda editor: tuple(editor.strips_all)).default_value(())
     holders: Iterable[CompositorStripHolder] = chain(
         (strip for strip in strips if isinstance(strip, bpy.types.CompositorStrip)),
@@ -262,7 +262,7 @@ def sequencer_compositor_groups(scene: bpy.types.Scene) -> tuple[tuple[Composito
 
 
 def sequencer_node_editor_state() -> Outcome[EditorState]:
-    """Returns the Blender 5.4 `SpaceNodeEditor` state displaying Sequencer compositor node trees (`node_tree_sub_type == 'SEQUENCER'`)."""
+    """Selects the Sequencer compositor in a node editor."""
     return EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SEQUENCER"})
 
 

@@ -18,7 +18,7 @@ from rasm.blender.nodes.sampling import column, POSITION, sampled, W
 from rasm.blender.nodes.textures import Noise, Voronoi
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.inputs import path_key, toggled, value
-from rasm.blender.render.compositor.motion import CLOCK, Clock, rate, SEED
+from rasm.blender.render.compositor.motion import CLOCK, Clock, SEED
 from rasm.imaging.files.buffers import checked, located, pixels
 from rasm.imaging.geometry.arithmetic import smoothstep
 from rasm.imaging.geometry.frames import Raster
@@ -59,17 +59,7 @@ class Scratches(msgspec.Struct, frozen=True, kw_only=True):
     rate: Annotated[NonNegative, msgspec.Meta(description="Presence evolution in cells per clock unit")] = 0.05
 
     def covered(self, raster: Raster, extent: tuple[float, float], clock: float, *, seed: int) -> NDArray[numpy.float64]:
-        """Integrates every scratch stripe over its nearest-cell ownership at the held clock height across each displayed pixel column.
-
-        Args:
-            raster: Displayed pixel grid.
-            extent: Displayed frame width and height.
-            clock: Held film clock.
-            seed: Seed selecting the scratch sites.
-
-        Returns:
-            `(columns, 2)` mean coverage and white coverage, alike down each column.
-        """
+        """Integrate scratch stripes over their nearest-cell regions to return total and white coverage per pixel column."""
         scale = self.count / extent[0]
         height, radius = clock * self.rate, self.width * scale / 2.0
         start, step = raster.bounds.left * scale, raster.step[0] * scale
@@ -114,18 +104,7 @@ class Hairs(msgspec.Struct, frozen=True, kw_only=True):
     rate: Annotated[NonNegative, msgspec.Meta(description="Strand evolution in cells per clock unit")] = 0.1
 
     def sampled(self, identity: Identity, points: NDArray[numpy.float64], extent: tuple[float, float], clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
-        """Returns curled, density-selected, trimmed hair coverage and white coverage at displayed points, cells evolving along the clock.
-
-        Args:
-            identity: Extension owning the scratch trees evaluating the noise.
-            points: Displayed greater-side XY coordinates.
-            extent: Displayed frame width and height in the same units.
-            clock: Held film clock.
-            seed: Seed selecting the strands.
-
-        Returns:
-            Coverage and white coverage columns, or the faults of the noise evaluation.
-        """
+        """Sample total and white hair coverage at points measured in shares of the longer frame side."""
         cells = points / self.length
         planes = {
             name: numpy.column_stack((cells, numpy.full(len(cells), stream(*parts, seed)))) for name, parts in (("curl_x", (Hairs.curl, 0)), ("curl_y", (Hairs.curl, 1)), ("trim", (Hairs.length,)))
@@ -178,33 +157,24 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
     edge: Noise = Noise(noise_type="RIDGED_MULTIFRACTAL", scale=2.5, detail=15.0, roughness=0.9, offset=1.0, gain=74.5, distortion=1.9)
 
     def sampled(self, identity: Identity, points: NDArray[numpy.float64], extent: tuple[float, float], *, seed: int) -> Outcome[NDArray[numpy.float64]]:
-        """Returns rough rounded-aperture coverage at displayed points before pixel integration.
-
-        Args:
-            identity: Extension owning the scratch tree evaluating the edge noise.
-            points: Displayed greater-side XY coordinates.
-            extent: Displayed frame width and height in the same units.
-            seed: Seed selecting the edge.
-
-        Returns:
-            Aperture coverage, zero once the inset leaves no aperture, or the faults of the noise evaluation.
-        """
+        """Sample coverage in shares of the longer frame side. A fully inset aperture admits no light."""
         center = numpy.asarray(extent) / 2.0
         remaining = center - self.inset
         shorter = float(numpy.min(remaining))
+        if shorter <= 0.0:
+            return Ok(numpy.zeros((len(points), 1), dtype=numpy.float64))
         radius = min(self.radius, shorter)
         excess = numpy.abs(points - center) - (remaining - radius)
         distance = numpy.linalg.norm(numpy.maximum(excess, 0.0), axis=1) + numpy.minimum(numpy.max(excess, axis=1), 0.0) - radius
 
-        def covered(found: tuple[NDArray[numpy.float32], ...]) -> NDArray[numpy.float64]:
-            rough = distance + self.roughness * (2.0 * found[0].astype(numpy.float64) - 1.0)
-            coverage: NDArray[numpy.float64] = numpy.clip(0.5 - rough / self.feather, 0.0, 1.0) if self.feather > 0.0 else (rough < 0.0).astype(numpy.float64)
+        def covered(edge: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+            coverage: NDArray[numpy.float64] = numpy.clip(0.5 - edge / self.feather, 0.0, 1.0) if self.feather > 0.0 else (edge < 0.0).astype(numpy.float64)
             return coverage[:, None]
 
-        return (
-            sampled(identity, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(covered)
-            if shorter > 0.0
-            else Ok(numpy.zeros((len(points), 1), dtype=numpy.float64))
+        if self.roughness == 0.0:
+            return Ok(covered(distance))
+        return sampled(identity, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(
+            lambda found: covered(distance + self.roughness * (2.0 * found[0].astype(numpy.float64) - 1.0))
         )
 
 
@@ -213,14 +183,7 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
-        """Marks captured film in original camera units, weaves it through the gate, and estimates the result with its numerical error.
-
-        Args:
-            stage: Captured film, entry values, camera frame, scene, and precision.
-
-        Returns:
-            Damaged film estimate, or the faults of the entry values, mark integrals, and warp.
-        """
+        """Mark captured film in camera units, shift it through the gate, and estimate pixel integration error."""
         values, identity, source, precision = stage.values, stage.identity, stage.image, stage.precision
         raster, camera = stage.rasters
         extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
@@ -235,7 +198,7 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
                 return accumulated(footprints(field, raster, precision)).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
 
             def baked[T: msgspec.Struct](part: Option[T], sampled: Callable[[T], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
-                return part.map(lambda held: sampled_plane(identity, content_hash(type(held), held, raster, extent, seed, *state), lambda: sampled(held)).map(Some)).default_value(Ok(NOTHING))
+                return part.map(lambda held: sampled_plane(identity, lambda: content_hash(type(held), held, raster, seed, *state), lambda: sampled(held)).map(Some)).default_value(Ok(NOTHING))
 
             def composited(*fields: Option[NDArray[numpy.float64]]) -> Outcome[Option[Prepared]]:
                 *marks, aperture = fields
@@ -268,16 +231,16 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
             return joined(
                 composited,
                 baked(speckles, lambda held: held.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
-                baked(scratches, lambda held: Ok(held.covered(raster, extent, clock, seed=seed)), clock),
-                baked(hairs, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, clock, seed=seed)), precision, clock),
-                baked(gate, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, seed=seed)), precision),
+                baked(scratches, lambda held: Ok(held.covered(raster, extent, clock, seed=seed)), extent, clock),
+                baked(hairs, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, clock, seed=seed)), extent, precision, clock),
+                baked(gate, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, seed=seed)), extent, precision),
             )
 
         return joined(
             damaged,
             pixels(source),
             value(values, Seed, SEED),
-            decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.clock(stage.scene.frame_current, rate(stage.scene))),
+            decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.timed(stage.scene)),
             paired(part(SPECKLES, Speckles()), part(SCRATCHES, Scratches()), part(HAIRS, Hairs()), part(WEAVE, Weave()), part(GATE, Gate())),
         )
 

@@ -114,9 +114,16 @@ def _inputs[V](tree: bpy.types.NodeTree, identity: Identity, values: Mapping[Key
 
 
 def modified(
-    group: NodeGroup, owner: bpy.types.Object, identity: Identity, inputs: Mapping[Key, Value | bpy.types.ID] = MappingProxyType({}), /, *, name: str | None = None, scope: Option[ExitStack] = NOTHING
+    group: NodeGroup | bpy.types.GeometryNodeTree,
+    owner: bpy.types.Object,
+    identity: Identity,
+    inputs: Mapping[Key, Value | bpy.types.ID] = MappingProxyType({}),
+    /,
+    *,
+    name: str | None = None,
+    scope: Option[ExitStack] = NOTHING,
 ) -> Outcome[bpy.types.NodesModifier]:
-    """Adds a Geometry Nodes modifier with per-object values addressed by declared input key."""
+    """Attaches a declared or existing Geometry Nodes group with values by input key."""
     with ExitStack() as rollback:
 
         def attached(tree: bpy.types.GeometryNodeTree, values: tuple[tuple[str, Value | bpy.types.ID], ...], /) -> Outcome[bpy.types.NodesModifier]:
@@ -131,10 +138,8 @@ def modified(
             created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, HostReason.REFUSED, owner))
             return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)
 
-        result = (
-            made(group, identity, scope=Some(rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, group.key)).bind(lambda tree: _inputs(tree, identity, inputs).bind(partial(attached, tree)))
-        )
-        return retained(result, rollback, scope)
+        resolved = Ok(group) if isinstance(group, bpy.types.GeometryNodeTree) else made(group, identity, scope=Some(rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, group.key))
+        return retained(resolved.bind(lambda tree: _inputs(tree, identity, inputs).bind(partial(attached, tree))), rollback, scope)
 
 
 def executed(

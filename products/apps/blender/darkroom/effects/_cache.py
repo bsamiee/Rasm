@@ -21,10 +21,12 @@ PLANES: Resource[LRUCache[ContentHash, NDArray[numpy.float64]]] = Resource(made=
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def sampled_plane(identity: Identity, key: ContentHash, build: Callable[[], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
+def sampled_plane(identity: Identity, address: Callable[[], ContentHash], build: Callable[[], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
     """Retains successful read-only CPU samples under the current file's byte budget."""
 
     def cached(cache: LRUCache[ContentHash, NDArray[numpy.float64]]) -> Outcome[NDArray[numpy.float64]]:
+        key = address()
+
         def stored(plane: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             plane.setflags(write=False)
             return catch(cache.setdefault, exception=ValueError)(key, plane).default_value(plane)

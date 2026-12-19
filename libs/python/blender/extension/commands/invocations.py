@@ -1,4 +1,4 @@
-"""Invoke forms over Blender 5.4 window manager popups, confirmations, file and folder browsers, and cursor picks."""
+"""Window manager prompts, file selectors and cursor picks."""
 
 from collections.abc import Callable, Iterable
 from functools import partial

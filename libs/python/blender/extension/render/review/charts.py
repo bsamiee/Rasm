@@ -100,7 +100,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     # --- [READS]
 
     def shown(self, identity: Identity, context: bpy.types.Context) -> Option[tuple[bpy.types.Image, bpy.types.Image]]:
-        """Returns the chart's image owner and actual shown image, resolving Blender 5.4 Render Viewer images cleanly."""
+        """Return the chart owner and the image shown in its viewer."""
 
         def pair(image: bpy.types.Image) -> tuple[bpy.types.Image, bpy.types.Image]:
             owner = self.views.marked(identity, image).bind(lambda mark: mark.of).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))

@@ -1,11 +1,9 @@
-"""View layer passes: Blender 5.4 pass kinds, engine flags, denoising pass names, requests, used layers, presets, and AOV and light group sync."""
+"""Render pass requests, enabled sockets, and view layer AOVs."""
 
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 import enum
 import functools
-from itertools import groupby
-from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
@@ -14,20 +12,18 @@ from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.fields import label
 
 from ...commands.native import called
 from ...commands.operators import Answer, tallied, Unchanged
 from ...data.ids.ownership import retained, tracked
-from ...data.lifecycle.identity import Identity
 from ...data.rna.conditions import Condition, Setting
 from ...data.rna.descriptors import Descriptor, Value, written
-from ...data.rna.paths import id_data, RnaPath, rooted, Struct
+from ...data.rna.paths import id_data, rna, RnaPath, rooted, Struct
 from ...errors import HostReason
 from ...nodes.sockets import new_group, socket_at
 from ...nodes.trees import created, nested
-from ...scene.materials import stored, Utility
 from ...settings.presets import Preset
 from ...ui.layout.presets import Listing
 
@@ -119,20 +115,19 @@ class CryptomatteKind(PassFlag):
 EMISSION, ENVIRONMENT, OCCLUSION, DEPTH = (
     Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
 )
-ENGINE: Final = Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["engine"])
-_DENOISING: Final = MappingProxyType({"CYCLES": ("cycles", "Denoising Albedo"), "BLENDER_EEVEE": ("eevee", "Denoising Diffuse Albedo")})
+ENGINE: Final = Descriptor.of(bpy.types.Scene, ("render", "engine"), bpy.types.EnumProperty)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Writable Blender 5.4 pass flags of `ViewLayer` and its engine pointer structs in RNA order with owning class, excluding deprecated flags."""
+    """Writable pass flags with their defining RNA classes."""
 
     every: tuple[tuple[type[Struct], Descriptor], ...]
 
     @classmethod
     def of(cls) -> Self:
-        """Reads pass flags from the running build and registered engines, excluding deprecated EEVEE bloom pass."""
+        """Reads current view layer and engine RNA, skipping deprecated flags."""
         root = bpy.types.ViewLayer.bl_rna
         structs = (
             ((), bpy.types.ViewLayer, root.properties),
@@ -150,21 +145,19 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 for prop in properties
                 if isinstance(prop, bpy.types.BoolProperty)
                 and not prop.is_readonly
+                and not prop.is_deprecated
                 and prop.identifier.startswith(("use_pass_", "pass_debug_", "pass_render_", "denoising_store_"))
-                and (owner, prop.identifier) != (bpy.types.ViewLayerEEVEE, "use_pass_bloom")
+                and not prop.description.endswith(" (deprecated)")
             )
         )
 
     @functools.cached_property
     def families(self) -> Mapping[Family, Mapping[LightSlot, frozenset[Descriptor]]]:
-        """Direct, indirect, and color flags of each family, the flags named `use_pass_<family>_<slot>` on any owner."""
-
-        def identifier(flag: Descriptor) -> str:
-            return flag.prop.identifier
-
-        named = {name: frozenset(flags) for name, flags in groupby(sorted((flag for _, flag in self.every), key=identifier), key=identifier)}
-
-        return {family: {slot: named.get(f"use_pass_{str(family.name).lower()}_{slot}", frozenset()) for slot in LightSlot} for family in Family}
+        """Direct, indirect, and color flags by family across RNA owners."""
+        return {
+            family: {slot: frozenset(flag for _, flag in self.every if flag.prop.identifier == identifier) for slot in LightSlot for identifier in (f"use_pass_{family.label.lower()}_{slot}",)}
+            for family in Family
+        }
 
     @functools.cached_property
     def lobes(self) -> frozenset[Descriptor]:
@@ -189,6 +182,10 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
     precise: bool = False
     engine_flags: Mapping[str, frozenset[Descriptor]] = msgspec.field(default_factory=dict)
 
+    def for_engine(self, engine: str) -> frozenset[Descriptor]:
+        """Settings this request needs under the scene's render engine."""
+        return self.flags.union(self.engine_flags.get(engine, ()))
+
     @classmethod
     def depth(cls, layer: str, *, precise: bool) -> Self:
         """Returns Depth pass request of a layer."""
@@ -202,29 +199,28 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def matted(cls, layer: str, kinds: CryptomatteKind) -> Self:
         """Returns the request of the kinds' Cryptomatte passes under Cycles or EEVEE, the engines writing them."""
-        return cls(layer=layer, flags=frozenset(kind.flag for kind in kinds), condition=Some(Setting(descriptor=ENGINE, accepted=tuple(_DENOISING))))
+        return cls(layer=layer, flags=frozenset(kind.flag for kind in kinds), condition=Some(Setting(descriptor=ENGINE, accepted=("CYCLES", "BLENDER_EEVEE"))))
 
     @classmethod
     def denoising(cls, layer: str, *, engine: str | None = None, motion: bool = False) -> Outcome[Self]:
-        """Returns the denoising data pass request for Cycles, EEVEE, or both engines in Blender 5.4."""
-
-        def flags(name: str) -> Outcome[frozenset[Descriptor]]:
-            owner, _ = _DENOISING[name]
-            data = Descriptor.resolve(bpy.types.ViewLayer, (owner, "denoising_store_passes"), bpy.types.BoolProperty)
-            if name != "CYCLES" or not motion:
-                return data.map(lambda flag: frozenset((flag,)))
-            vectors = Descriptor.resolve(bpy.types.ViewLayer, (owner, "denoising_store_motion_passes"), bpy.types.BoolProperty)
-            return combined(lambda stored, vector: frozenset({stored, vector}), data, vectors) if engine is not None else data.map(lambda flag: frozenset((flag, *vectors.to_option().to_list())))
-
-        if engine is not None:
-            return (
-                flags(engine).map(lambda found: cls(layer=layer, flags=found, condition=Some(Setting(descriptor=ENGINE, accepted=(engine,)))))
-                if engine in _DENOISING
-                else Error(Fault.of(Reason.OUTSIDE, "denoising render engine", engine, member=", ".join(_DENOISING)))
-            )
-        inventory = {name: flags(name) for name in _DENOISING}
-        available = {name: found for name, value in inventory.items() for found in value.to_option().to_list()}
-        return Ok(cls(layer=layer, engine_flags=available)) if available else accumulated(inventory.values()).map(lambda _: cls(layer=layer))
+        """Requests denoising data and, where supported, temporal guides."""
+        native = {item.identifier.removeprefix("BLENDER_").lower(): item.identifier for item in ENGINE.prop.enum_items}
+        registered = {identifier.lower(): identifier for renderer in bpy.types.RenderEngine.__subclasses__() if isinstance(identifier := getattr(renderer, "bl_idname", None), str)}
+        engines = native | registered
+        flags = tuple(flag for _, flag in PassFlags.of().every if flag.prop.identifier.startswith("denoising_store_"))
+        available = {
+            name: frozenset(flag for flag in flags if flag.owner == data.owner and (motion or flag == data))
+            for data in flags
+            if data.prop.identifier == "denoising_store_passes" and (name := engines.get(rna(data.owner))) is not None
+        }
+        if engine is None:
+            return Ok(cls(layer=layer, engine_flags=available)) if available else Error(Fault.of(Reason.ABSENT, bpy.types.ViewLayer, member="denoising passes"))
+        return (
+            option
+            .of_optional(available.get(engine))
+            .to_result_with(lambda: Fault.of(Reason.OUTSIDE, "denoising render engine", engine, member=", ".join(available)))
+            .map(lambda found: cls(layer=layer, flags=found, condition=Some(Setting(descriptor=ENGINE, accepted=(engine,)))))
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -233,11 +229,10 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def denoising_guides(outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[str | None, str | None]:
-    """Selects native albedo and normal identifiers, preferring a family's own color pass when available."""
-    colors = family.map(lambda held: sorted(flag.prop.name for flag in PassFlags.of().families[held][LightSlot.COLOR])).default_value([])
-    candidates = (*colors, *(albedo for _, albedo in _DENOISING.values()))
-    albedo = next((outputs[name] for name in candidates if name in outputs), None)
-    return albedo, outputs.get("Denoising Normal") if albedo is not None else None
+    """Selects diffuse albedo and normal guides, preferring the family's color when offered."""
+    guides = {parts[-1]: identifier for name, identifier in outputs.items() if (parts := name.split())[:1] == ["Denoising"] and (len(parts) == 2 or parts[1:-1] == ["Diffuse"])}
+    albedo = next((outputs[flag.prop.name] for held in family.to_list() for flag in PassFlags.of().families[held][LightSlot.COLOR] if flag.prop.name in outputs), guides.get("Albedo"))
+    return albedo, guides.get("Normal") if albedo is not None else None
 
 
 def enabled_outputs(node: bpy.types.Node) -> dict[str, str]:
@@ -267,11 +262,12 @@ def render_layers[T](
                 )
 
             def declared(layer: bpy.types.ViewLayer) -> Outcome[T]:
-                match borrowed.get(layer.name):
-                    case bpy.types.CompositorNodeRLayers() as node:
-                        return read(layer, node)
-                    case _:
-                        return temporary().bind(lambda node: written(node, ("layer",), layer.name).bind(lambda _: read(layer, node)))
+                return (
+                    option
+                    .of_optional(borrowed.get(layer.name))
+                    .map(functools.partial(read, layer))
+                    .default_with(lambda: temporary().bind(lambda node: written(node, ("layer",), layer.name).bind(lambda _: read(layer, node))))
+                )
 
             return accumulated(declared(layer).map(lambda found: (layer.name, found)) for layer in requested).map(dict[str, T])
 
@@ -360,16 +356,20 @@ def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple
             return retained(accumulated(_changed(rollback, owner, path, value) for owner, path, value in (*flags, *precision)).map(lambda _: None), rollback, scope)
 
     def resolved(request: PassRequest) -> Outcome[tuple[bpy.types.ViewLayer, frozenset[Descriptor]]]:
-        native = request.engine_flags.get(engine)
-        conditions = (*request.condition.to_list(), *((Setting(descriptor=ENGINE, accepted=tuple(request.engine_flags)),) if request.engine_flags and native is None else ()))
-        return accumulated(held.check(context, Some(scene)) for held in conditions).bind(lambda _: layer_of(scene, request.layer)).map(lambda layer: (layer, request.flags.union(native or ())))
+        engines = (Setting(descriptor=ENGINE, accepted=tuple(request.engine_flags)),) if request.engine_flags and engine not in request.engine_flags else ()
+        return (
+            accumulated(held.check(context, Some(scene)) for held in (*request.condition.to_list(), *engines))
+            .bind(lambda _: layer_of(scene, request.layer))
+            .map(lambda layer: (layer, request.for_engine(engine)))
+        )
 
     return accumulated(map(resolved, requests)).bind(enable)
 
 
-def synced(scene: bpy.types.Scene, identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def synced(scene: bpy.types.Scene, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Adds AOVs and light groups to used layers under a shared rollback."""
 
+    @functools.cache
     def shader_passes(material: bpy.types.Material | None, world: bpy.types.World | None) -> Outcome[dict[str, str]]:
         materials = (material,) if material is not None else tuple(dict.fromkeys(slot.material for item in scene.objects for slot in item.material_slots if slot.material is not None))
         trees = (held.node_tree for held in (*materials, world) if held is not None and held.node_tree is not None)
@@ -384,18 +384,6 @@ def synced(scene: bpy.types.Scene, identity: Identity, *, scope: Option[ExitStac
             )
 
         return accumulated(pass_of(node) for tree in nested(trees) for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputAOV)).map(dict[str, str])
-
-    @functools.cache
-    def wanted(material: bpy.types.Material | None, world: bpy.types.World | None) -> Outcome[Mapping[str, str]]:
-        if material is None or Utility.ownership.marked(identity, material).is_none():
-            return shader_passes(material, world)
-        return (
-            option
-            .of_optional(material.node_tree)
-            .map(stored(identity).read)
-            .default_value(Ok(NOTHING))
-            .map(lambda setup: {str(member.name).lower(): member.kind for held in setup.to_list() if isinstance(held, Utility) for member in held.passes})
-        )
 
     with ExitStack() as rollback:
 
@@ -421,7 +409,7 @@ def synced(scene: bpy.types.Scene, identity: Identity, *, scope: Option[ExitStac
             return result
 
         updates = accumulated(
-            wanted(layer.material_override, layer.world_override or scene.world).bind(
+            shader_passes(layer.material_override, layer.world_override or scene.world).bind(
                 lambda names: paired(accumulated(synced_aov(layer, name, kind) for name, kind in names.items()), synced_groups(layer))
             )
             for layer in used(scene)

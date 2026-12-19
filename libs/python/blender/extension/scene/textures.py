@@ -24,10 +24,10 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Case, Finite, Unit, words
 from rasm.records.stores import content_hash
 
-from ..data.ids.images import Tag
+from ..data.ids.images import disk_path, load_file, Tag
 from ..data.ids.ownership import Ownership, Saved
 from ..data.ids.references import IdName
-from ..data.rna.descriptors import Value
+from ..data.rna.descriptors import Value, written
 from ..errors import HostReason
 from ..nodes.content import Content
 from ..nodes.images import Generated, Loaded
@@ -41,34 +41,34 @@ DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_P
 
 
 class MapKind(IntEnum):
-    """A texture channel with filename aliases and its direct Principled input, if any."""
+    """A texture channel with filename aliases and its direct shader input, if any."""
 
     BASE_COLOR = 1, ("basecolor", "base_color", "albedo", "diffuse", "diff", "colour", "color", "col"), "Base Color"
-    METALLIC = 2, ("metallic", "metalness", "metal"), "Metallic"
-    SPECULAR = 3, ("specular", "spec"), "Specular IOR Level"
+    METALLIC = 2, ("metallic", "metalness", "metal"), "Metallic", "Base Metalness"
+    SPECULAR = 3, ("specular", "spec"), "Specular IOR Level", "Specular Weight"
     GLOSS = 4, ("glossiness", "gloss", "smoothness")
-    ROUGHNESS = 5, ("roughness", "rough"), "Roughness"
+    ROUGHNESS = 5, ("roughness", "rough"), "Roughness", "Specular Roughness"
     NORMAL_DX = 6, ("normal_dx", "normaldx", "nor_dx", "nrm_dx")
     NORMAL = 7, ("normal_gl", "normal", "nor", "nrm", "norm")
     BUMP = 8, ("bump",)
     DISPLACEMENT = 9, ("displacement", "disp", "height")
     TRANSMISSION = 10, ("transmission", "transmissive"), "Transmission Weight"
     EMISSION = 11, ("emission", "emissive", "emit"), "Emission Color"
-    ALPHA = 12, ("alpha", "opacity"), "Alpha"
+    ALPHA = 12, ("alpha", "opacity"), "Alpha", "Geometry Opacity"
 
     aliases: tuple[str, ...]
-    socket: str | None
+    sockets: tuple[str | None, str | None]
 
-    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None) -> Self:
+    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None, openpbr: str | None = None) -> Self:
         """Associate a texture with its file aliases and destination input."""
         member = int.__new__(cls, value)
-        member._value_, member.aliases, member.socket = value, aliases, socket
+        member._value_, member.aliases, member.sockets = value, aliases, (socket, openpbr or socket)
         return member
 
     @property
-    def color_space(self) -> Option[str]:
+    def tag(self) -> Tag:
         """Uses the loaded image's color space for color maps and the OCIO data role otherwise."""
-        return NOTHING if self in {MapKind.BASE_COLOR, MapKind.EMISSION} else Some(PyOpenColorIO.ROLE_DATA)
+        return Tag() if self in {MapKind.BASE_COLOR, MapKind.EMISSION} else DATA_TAG
 
 
 class TextureProjection(StrEnum):
@@ -86,10 +86,11 @@ class DisplacementMap(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Textured(Case, frozen=True, kw_only=True):
-    """Principled surface from texture set."""
+    """An OpenPBR or Principled texture set in native shader units."""
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="textured", saved=Saved.USED, single=False)
     maps: Mapping[MapKind, str] = msgspec.field(default_factory=dict)
+    openpbr: bool = True
     projection: TextureProjection = TextureProjection.FLAT
     projection_blend: Unit = 0.0
     uv_map: str = ""
@@ -99,16 +100,13 @@ class Textured(Case, frozen=True, kw_only=True):
 
     @classmethod
     def from_paths(cls, paths: Iterable[Path], /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
-        """Classifies a texture set with optional additional aliases and returns unclassified or ambiguous paths."""
-        classified = tuple((path, map_kind(path, aliases=aliases)) for path in paths)
-        recognized = tuple((kind, path) for path, result in classified for kind in result.to_list())
-        first = dict(reversed(recognized))
-        conflicts = tuple(fault for kind, path in recognized if path != first[kind] for fault in Fault.of(HostReason.TAKEN, path, member=first[kind]))
-        match conflicts:
-            case head, *rest:
-                return Error((head, *rest))
-            case _:
-                return Ok((cls(maps={kind: str(path) for kind, path in first.items()}), tuple(path for path, kind in classified if kind.is_none())))
+        """Bind single files as selected. Multiple tiles for one role open the entire matching UDIM set."""
+        classified = {path: map_kind(path, aliases=aliases) for path in paths}
+        unmatched = tuple(path for path, role in classified.items() if role.is_none())
+        ordered = sorted((kind, path) for path, role in classified.items() for kind in role.to_list())
+        groups = groupby(ordered, key=lambda pair: pair[0])
+        bindings = (_source(tuple(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groups)
+        return accumulated(bindings).map(lambda pairs: (cls(maps=dict(pairs)), unmatched))
 
     def shader(self) -> tuple[Expr, Expr | None]:
         """Builds the surface and optional displacement in one texture frame."""
@@ -116,14 +114,33 @@ class Textured(Case, frozen=True, kw_only=True):
         maps = {member: placed(member, path) for member, path in self.maps.items()}
         normal = maps.get(MapKind.NORMAL, maps.get(MapKind.NORMAL_DX))
         height, gloss, displaced = (maps.get(member) for member in (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
+        kind = bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled
         defaults = (
-            ("Roughness", 1.0 - gloss if gloss is not None else None),
-            ("Emission Strength", 1.0 if MapKind.EMISSION in maps else None),
-            ("Normal", bump(height, normal=normal) if height is not None else normal),
+            (MapKind.ROUGHNESS.sockets[self.openpbr], 1.0 - gloss if gloss is not None else None),
+            ("Emission Luminance" if self.openpbr else "Emission Strength", 1.0 if MapKind.EMISSION in maps else None),
+            ("Geometry Normal" if self.openpbr else "Normal", bump(height, normal=normal) if height is not None else normal),
         )
-        inputs = {name: value for name, value in defaults if value is not None} | {member.socket: value for member, value in maps.items() if member.socket is not None}
+        mapped = ((member.sockets[self.openpbr], value) for member, value in maps.items())
+        inputs = {name: value for name, value in (*defaults, *mapped) if name is not None and value is not None}
         relief = self.displacement
-        return bsdf(inputs), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
+        return bsdf(inputs, kind=kind), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
+
+
+def _source(paths: tuple[Path, ...], /) -> Outcome[str]:
+    """Ask Blender to resolve competing files for a role to a single tiled image."""
+    first, *others = paths
+    if not others:
+        return Ok(str(first))
+
+    def inventory(image: bpy.types.Image, /) -> Outcome[str]:
+        template = image.filepath
+        _, _, files = OpenImageIO.TextureSystem().inventory_udim(bpy.path.abspath(template))
+        tiled = frozenset(files)
+        unmatched = tuple(path for path in paths if bpy.path.abspath(str(path)) not in tiled)
+        return Error(Fault.of(HostReason.TAKEN, unmatched, member=first)) if unmatched else Ok(template)
+
+    with bpy.data.temp_data() as data:
+        return load_file(data, str(first)).bind(lambda image: written(image, ("source",), "TILED").bind(lambda _: inventory(image)))
 
 
 @cache
@@ -144,8 +161,17 @@ def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = Mapp
 
 
 def image_texture(source: ImageSource, coordinates: Term | None = None, /, *, tag: Tag | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> Expr:
-    """Samples image color and alpha. Paths use the supplied image tag."""
-    image = Loaded(path=source, tag=tag or Tag()) if isinstance(source, Path) else source
+    """Read files and generated planes in the requested space. Live edits and packed images retain their authored interpretation."""
+    image: bpy.types.Image | Content
+    match source:
+        case Path():
+            image = Loaded(path=source, tag=tag or Tag())
+        case Loaded() | Generated() if tag is not None:
+            image = msgspec.structs.replace(source, tag=tag)
+        case bpy.types.Image() if tag is not None and (file := disk_path(source).to_optional()) is not None:
+            image = Loaded(path=file, tag=tag)
+        case _:
+            image = source
     return Expr(
         kind=bpy.types.ShaderNodeTexImage,
         inputs=(("Vector", coordinates),) if coordinates is not None else (),
@@ -235,7 +261,7 @@ def _placed(setup: Textured, /) -> Callable[[MapKind, str], Expr]:
     mirror_u, mirror_v = (-1.0 if scale < 0.0 else 1.0 for scale in setup.repeat)
 
     def sampled(member: MapKind, path: str, coordinates: Expr, /) -> Expr:
-        image = image_texture(Path(path), coordinates, tag=DATA_TAG if member.color_space.is_some() else None)
+        image = image_texture(Path(path), coordinates, tag=member.tag)
         return image.at("Alpha", bpy.types.NodeSocketFloat) if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else image
 
     if setup.projection is TextureProjection.FLAT:

@@ -1,4 +1,4 @@
-"""Darkroom render review: cached off-draw scopes (StopHistogram, Vectorscope, Chromaticity), clipping tints, whole-stop luminance contours, hold-Original modal preview, cursor Loupe shader, Image Editor chrome toggle, and render history compare."""
+"""Render scopes, clipping, luminance contours, magnification, and history."""
 
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -116,15 +116,10 @@ class CapturedFrame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
 
 # --- [STATE] ----------------------------------------------------------------------------
 
-FRAMES: Final = Resource[dict[SlotKey, CapturedFrame]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _frames: {}))
+FRAMES: Final = Resource[dict[tuple[int, str], CapturedFrame]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _frames: {}))
 SIGNAL: Final = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def working_space_name(config: PyOpenColorIO.Config) -> str:
-    """Resolves Blender 5.4 `bpy.data.colorspace.working_space` in `config`, falling back to `ROLE_SCENE_LINEAR`."""
-    return working_space().space_name(config).default_value(PyOpenColorIO.ROLE_SCENE_LINEAR)
 
 
 def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> SlotKey | None:
@@ -132,28 +127,9 @@ def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> Slo
     return displayed_slot(scene, space).map(lambda slot: (Handle.of(slot[0]), slot[2])).to_optional()
 
 
-def captured_slot(scene: bpy.types.Scene, completed: CompletedRender) -> Option[SlotKey]:
-    """Resolves the scene and native slot for a completed render."""
-
-    def slot_name(result: bpy.types.Image) -> Option[str]:
-        match completed.slot_name, completed.slot:
-            case str(name), _:
-                return Some(name)
-            case None, int(index) if 0 <= index < len(result.render_slots):
-                return Some(result.render_slots[index].name)
-            case _:
-                return NOTHING
-
-    return option.of_optional(scene.render_image).bind(lambda result: slot_name(result).map(lambda name: (Handle.of(scene), name)))
-
-
-def active_slot_key(scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[SlotKey]:
+def selected_slot(scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[bpy.types.Scene, int, str]]:
     """Uses the requesting editor's exact slot or the scene's active slot outside an Image Editor."""
-    match space:
-        case bpy.types.SpaceImageEditor():
-            return option.of_optional(shown_slot(scene, space))
-        case _:
-            return active_render_slot(scene).map(lambda slot: (Handle.of(scene), slot[1]))
+    return displayed_slot(scene, space) if isinstance(space, bpy.types.SpaceImageEditor) else active_render_slot(scene).map(lambda slot: (scene, *slot))
 
 
 def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
@@ -164,15 +140,15 @@ def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDAr
     return numpy.asarray(rows | columns, dtype=numpy.float32)
 
 
-def captured_frame(identity: Identity, key: Option[SlotKey], /) -> Option[CapturedFrame]:
-    """Looks up the analyzed frame for a scene's native render slot."""
-    return key.bind(lambda held: option.of_optional(FRAMES[identity].get(held)))
+def captured_frame(identity: Identity, scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[CapturedFrame]:
+    """Looks up the analysis for the live render image and selected slot."""
+    frame = next((FRAMES[identity].get((image.session_uid, name)) for owner, _, name in selected_slot(scene, space).to_list() if (image := owner.render_image) is not None), None)
+    return option.of_optional(frame)
 
 
 def clipping(identity: Identity, context: bpy.types.Context) -> Option[ClippedCounts]:
     """Returns cached clipping counts for the current render slot."""
-    slots = option.of_optional(context.scene).bind(lambda scene: active_slot_key(scene, context.space_data))
-    return captured_frame(identity, slots).bind(lambda frame: frame.clipped.to_option())
+    return option.of_optional(context.scene).bind(lambda scene: captured_frame(identity, scene, context.space_data)).bind(lambda frame: frame.clipped.to_option())
 
 
 def clipping_masks(codes: NDArray[numpy.uint8 | numpy.uint16]) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
@@ -221,50 +197,52 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def captured(identity: Identity, scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Consume]:
-        """Captures view, working-space linear pixels, optional ungraded source, clipping masks, and stop-contour mask off-draw."""
-        working = working_space_name(config)
+        """Prepares scope pixels and masks for the native render slot."""
+        uid = option.of_optional(scene.render_image).map(lambda image: image.session_uid).to_optional()
 
-        def decode(file: ImageFile, encoding: Option[PyOpenColorIO.Processor]) -> Outcome[ImageFile]:
-            return converted_image(config, working, file, source=encoding)
+        def kept(view: DisplayView, working: str, completed: CompletedRender) -> Outcome[Option[str]]:
+            image = scene.render_image
+            if image is None or image.session_uid != uid:
+                return Ok(NOTHING)
+            slots = tuple(slot.name for slot in image.render_slots)
+            name = completed.slot_name or next((slot for index, slot in enumerate(slots) if index == completed.slot), None)
+            if name is None or name not in slots:
+                return Ok(NOTHING)
+            key = image.session_uid, name
 
-        def store(view: DisplayView, completed: CompletedRender, slot_key: SlotKey, file: ImageFile, linear: ImageFile) -> Outcome[Option[str]]:
-            frames = FRAMES[identity]
-            scenes = {Handle.of(item) for item in bpy.data.scenes}
-            names = {slot.name for slot in scene.render_image.render_slots} if scene.render_image is not None else set()
-            owner = slot_key[0]
-            seq.iter(frames.__delitem__)(tuple(key for key in frames if key[0] not in scenes or (key[0] == owner and key[1] not in names)))
+            def decode(file: ImageFile, encoding: Option[PyOpenColorIO.Processor]) -> Outcome[ImageFile]:
+                return converted_image(config, working, file, source=encoding)
 
-            raw = joined(decode, completed.source(), completed.source_encoding).to_option().map(lambda image: image.pixels) if completed.raw.is_some() else NOTHING
-            measured = Samples.of(config, linear.pixels, working=working)
-            frames[slot_key] = CapturedFrame(
-                source=file,
-                working=working,
-                linear=linear.pixels,
-                ungraded=raw,
-                view=view,
-                config=config,
-                clip_masks=completed.codes.map(lambda codes: codes.map(clipping_masks)),
-                clipped=measured.map(lambda sample: ClippedCounts.of(sample.color[sample.finite], 0.0, 1.0)),
-                contour_mask=measured.map(lambda sample: stop_contour_mask(sample, sample.finite)),
-            )
-            PreviewQueue.invalidate(identity, scene=scene)
-            return SIGNAL[identity].fired().map(lambda _: NOTHING)
+            def store(file: ImageFile, linear: ImageFile) -> Outcome[Option[str]]:
+                frames = FRAMES[identity]
+                native = {(live.session_uid, slot.name) for item in bpy.data.scenes if (live := item.render_image) is not None for slot in live.render_slots}
+                seq.iter(frames.__delitem__)(frames.keys() - native)
+                raw = joined(decode, completed.source(), completed.source_encoding).to_option().map(lambda source: source.pixels) if completed.raw.is_some() else NOTHING
+                measured = Samples.of(config, linear.pixels, working=linear.colorspace)
+                frames[key] = CapturedFrame(
+                    source=file,
+                    working=linear.colorspace,
+                    linear=linear.pixels,
+                    ungraded=raw,
+                    view=view,
+                    config=config,
+                    clip_masks=completed.codes.map(lambda codes: codes.map(clipping_masks)),
+                    clipped=measured.map(lambda sample: ClippedCounts.of(sample.color[sample.finite], 0.0, 1.0)),
+                    contour_mask=measured.map(lambda sample: stop_contour_mask(sample, sample.finite)),
+                )
+                PreviewQueue.invalidate(identity, scene=scene)
+                return SIGNAL[identity].fired().map(lambda _: NOTHING)
 
-        def kept(view: DisplayView, completed: CompletedRender) -> Outcome[Option[str]]:
-            match captured_slot(scene, completed):
-                case Some(slot):
-                    return joined(lambda file, encoding: decode(file, encoding).bind(partial(store, view, completed, slot, file)), completed.read(), completed.encoding)
-                case _:
-                    return Ok(NOTHING)
+            return joined(lambda file, encoding: decode(file, encoding).bind(partial(store, file)), completed.read(), completed.encoding)
 
-        return current_view(identity, scene, reader=effect_chain.stacks.view).map(lambda view: partial(kept, view))
+        return combined(lambda view, working: partial(kept, view, working), current_view(identity, scene, reader=effect_chain.stacks.view), working_space().space_name(config))
 
     @staticmethod
     def read[S](identity: Identity, on: Callable[[Charted], bool], drawn: Callable[[Charted, CapturedFrame], Outcome[Option[S]]]) -> Outcome[Option[S]]:
         """Reads the active editor slot through the selected overlay."""
         match bpy.context.screen, bpy.context.scene, bpy.context.space_data:
             case bpy.types.Screen() as screen, bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as space:
-                frame = captured_frame(identity, active_slot_key(scene, space))
+                frame = captured_frame(identity, scene, space)
             case _:
                 return Ok(NOTHING)
 
@@ -276,11 +254,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def scope_sample(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[ScopeSample]]:
         """Supplies precomputed working-space linear buffers from the captured slot to `ScopeOverlay` off-draw."""
-        return Ok(
-            captured_frame(identity, active_slot_key(scene, bpy.context.space_data)).map(
-                lambda frame: (frame.ungraded.default_value(frame.linear), frame.ungraded.map(lambda _: frame.linear), frame.working)
-            )
-        )
+        return Ok(captured_frame(identity, scene, bpy.context.space_data).map(lambda frame: (frame.ungraded.default_value(frame.linear), frame.ungraded.map(lambda _: frame.linear), frame.working)))
 
     @staticmethod
     def switch_enabled(name: str, identity: Identity, screen: bpy.types.Screen) -> Outcome[bool]:
@@ -315,7 +289,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 
             def captured() -> Outcome[Option[LoupeState]]:
                 return (
-                    captured_frame(identity, active_slot_key(scene, space))
+                    captured_frame(identity, scene, space)
                     .map(lambda frame: frame.display_texture.map(lambda texture: Some(LoupeState(texture=texture, zoom=zoom, transfer=ColorTransfer.RAW))))
                     .default_value(Ok(NOTHING))
                 )

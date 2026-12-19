@@ -1,1 +1,1 @@
-"""Blender 5.4 host boundary: data, commands, settings, files, scene, interface, nodes, and render."""
+"""Blender extension APIs for data, commands, scenes, nodes, rendering and the user interface."""

@@ -1,4 +1,4 @@
-"""Region draw callbacks, Blender 5.4 cursor overlays, and region-targeted refresh signals."""
+"""Region draws, cursor overlays, and redraw signals."""
 
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, ExitStack
@@ -127,12 +127,10 @@ class Signal:
 
     def fired(self, *, changed: bool = True, refresh_popup: bool = False) -> Outcome[None]:
         """Tags only matching regions via `Region.tag_redraw()` (and active `region_popup.tag_refresh_ui()` when requested)."""
-        match changed:
-            case False:
-                return Ok(None)
-            case _:
-                invalidate(self.area, self.region, refresh_popup=refresh_popup)
-                return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
+        if not changed:
+            return Ok(None)
+        invalidate(self.area, self.region, refresh_popup=refresh_popup)
+        return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

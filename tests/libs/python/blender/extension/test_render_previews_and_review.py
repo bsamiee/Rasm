@@ -148,7 +148,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     cal = settled(calibration.calibrations.read(active, scene))
     cal.source = src_img
     cal.target = Aim.REFERENCE.name
-    cal.space = linear
+    cal.space = ocio_config.getColorSpace(PyOpenColorIO.ROLE_INTERCHANGE_SCENE).getName()
     cal.normalized = False
     cal.gain = True
 

@@ -1,4 +1,4 @@
-"""Image and Blender 5.4 FFmpeg video format settings, HDR video validation, File Output node items, and written file storage."""
+"""Image and video encoding, file output slots and HDR requirements."""
 
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
@@ -99,7 +99,7 @@ class Stereo3dFormat(Settings, frozen=True, kw_only=True):
 
 
 class OutputFormat(Settings, frozen=True, kw_only=True):
-    """`ImageFormatSettings` members, including Blender 5.4 `media_type`, `use_exr_interleave`, and `color_management`."""
+    """`ImageFormatSettings` members, including `media_type`, `use_exr_interleave`, and `color_management`."""
 
     media_type: str | msgspec.UnsetType = msgspec.UNSET
     file_format: str | msgspec.UnsetType = msgspec.UNSET
@@ -179,7 +179,7 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
 
 
 class VideoFormat(Settings, frozen=True, kw_only=True):
-    """Blender 5.4 `FFmpegSettings` members including hardware encoding and custom CRF."""
+    """`FFmpegSettings` members including hardware encoding and custom CRF."""
 
     format: str | msgspec.UnsetType = msgspec.UNSET
     codec: str | msgspec.UnsetType = msgspec.UNSET
@@ -238,7 +238,7 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
 
 
 def validate_hdr_video(scene: bpy.types.Scene) -> Outcome[None]:
-    """Validates Blender 5.4 HDR video codec (H265/AV1), bit depth (10/12-bit), and hardware encoder availability."""
+    """Validates HDR video codec (H265/AV1), bit depth (10/12-bit), and hardware encoder availability."""
     render = scene.render
     settings = render.image_settings
     ffmpeg = render.ffmpeg

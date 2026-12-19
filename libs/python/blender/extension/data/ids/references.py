@@ -139,7 +139,7 @@ def holder(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -
 
 
 def renamed(block: bpy.types.ID, name: str, /, *, mode: RenameMode = "NEVER") -> Outcome[RenameResult]:
-    """Renames an ID using Blender 5.4 `ID.rename(..., mode=...)`, returning the host collision status."""
+    """Renames an ID using `ID.rename(..., mode=...)`, returning the host collision status."""
     return catch(block.rename, exception=RuntimeError)(name, mode=mode).map_error(partial(Fault.of, HostReason.REFUSED, block))
 
 

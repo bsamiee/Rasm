@@ -71,7 +71,7 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
 
 
 def byte_default(prop: bpy.types.StringProperty, /) -> bytes:
-    """Reads a `BYTE_STRING` default without UTF-8 loss via Blender 5.4 `as_bytes()`."""
+    """Reads a `BYTE_STRING` default without UTF-8 loss via `as_bytes()`."""
     match prop.path_resolve("default", False):  # ruff: ignore[boolean-positional-value-in-call]
         case bpy.types.bpy_prop() as raw:
             return raw.as_bytes()

@@ -1,4 +1,4 @@
-"""Pooled GPUOffScreen viewport capture, 2D offscreen drawing, Blender 5.4 window screenshots, and GPU compute luminance reduction."""
+"""Offscreen drawing, window capture, and luminance histograms."""
 
 from collections import OrderedDict
 from collections.abc import Callable, Generator
@@ -20,7 +20,7 @@ from numpy.typing import NDArray
 from rasm.records.faults import Fault, Outcome, Reason, typed
 
 from ...data.lifecycle.registration import Resource
-from ...errors import HostReason
+from ...errors import attempt, HostReason
 from ...scene.cameras import CameraProjection
 from ..resources.previews import ensure_gpu
 from ..resources.theme import CLEAR
@@ -383,11 +383,8 @@ def render_viewport(
 
 
 def window_screenshot(window: bpy.types.Window, *, region: ScreenRegion | None = None, use_alpha: bool = False) -> Outcome[memoryview]:
-    """Captures a read-only `(H, W, 4)` uint8 `memoryview` from Blender 5.4 `Window.screenshot` (rows bottom-to-top)."""
-    try:
-        return catch(window.screenshot, exception=RuntimeError)(region=region, use_alpha=use_alpha).map_error(partial(Fault.of, HostReason.REFUSED, window)).bind(partial(typed, memoryview, window))
-    except (ValueError, TypeError) as error:
-        return Error(Fault.of(HostReason.REFUSED, window, error))
+    """Captures a read-only `(H, W, 4)` uint8 view with the bottom row first."""
+    return attempt(window, window.screenshot, region=region, use_alpha=use_alpha).bind(partial(typed, memoryview, window))
 
 
 # --- [HELPERS]

@@ -97,8 +97,8 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Acquire nested menus and rows before registering the menu."""
         rows: tuple[RowContent, ...]
-        drawing: Callable[[], Outcome[RowDraw]]
         submenus: tuple[Menu, ...] = ()
+        order: Option[Callable[[bpy.types.Context], Iterable[int]]] = NOTHING
         search = not isinstance(self.body, Pie) and self.body.search
         match self.body:
             case Submenus(entries=entries):
@@ -115,30 +115,22 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
                     else ()
                 )
                 rows = tuple(menu.opener() for menu in submenus) or tuple(row for _, row in entries)
-                drawing = partial(realized, rows, identity)
-            case Dropdown(entries=rows, order=Some(order)):
-                drawing = lambda: accumulated(realized((row,), identity) for row in rows).map(
-                    lambda draws: lambda layout, holder, context: seq.iter(lambda index: draws[index](layout, holder, context))(index for index in order(context) if 0 <= index < len(draws))
-                )
-            case Dropdown(entries=rows):
-                drawing = partial(realized, rows, identity)
+            case Dropdown(entries=rows, order=order):
+                pass
             case Pie():
                 slots = tuple(reversed(tuple(dropwhile(lambda slot: slot.is_none(), reversed(msgspec.structs.astuple(self.body))))))
-                rows = tuple(row for slot in slots for row in slot.to_list())
-                drawing = lambda: realized((_pie_slot(slot) for slot in slots), identity).map(lambda draw: lambda layout, holder, context: draw(layout.menu_pie(), holder, context))
-        return (*submenus, *acquired_rows(rows), (Tier.INTERFACE, Classes(build=lambda: drawing().map(partial(self._classed, identity, search=search)))))
+                rows = (Layout(rows=tuple(map(_pie_slot, slots)), container=Some(lambda layout: layout.menu_pie())),)
+
+        return (*submenus, *acquired_rows(rows), (Tier.INTERFACE, Classes(build=lambda: realized(rows, identity, order=order.to_optional()).map(partial(self._classed, identity, search=search)))))
 
     def _classed(self, identity: Identity, draw: RowDraw, *, search: bool) -> tuple[type, ...]:
         name = idname(identity, self.target)
         search_menu = Placement(bpy.ops.wm.search_single_menu, {"menu_idname": name})
 
         def searched(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-            match layout.operator_context:
-                case "EXEC_REGION_WIN":
-                    identity.telemetry.faulted(operator_button(layout, identity, search_menu, {"text": "Search...", "icon": "VIEWZOOM"}))
-                    layout.separator()
-                case _:
-                    pass
+            if layout.operator_context == "EXEC_REGION_WIN":
+                identity.telemetry.faulted(operator_button(layout, identity, search_menu, {"text": "Search...", "icon": "VIEWZOOM"}))
+                layout.separator()
             with operator_context(layout, "INVOKE_REGION_WIN"):
                 draw(layout, holder, context)
 

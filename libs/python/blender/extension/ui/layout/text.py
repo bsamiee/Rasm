@@ -32,7 +32,7 @@ class Label(Iconed, frozen=True, kw_only=True):
     def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws each text, the stated keywords the drawing function takes kept, its icon tinted in the region's text."""
         function = FUNCTIONS["label"] if self.function == FUNCTIONS["label_multiline"] and layout.direction == "HORIZONTAL" else self.function
-        keywords = {**self.keywords, **icon_keywords(function, self.icon, icon, layout, context, lambda: (NOTHING, False))}
+        keywords = {**self.keywords, **icon_keywords(function, self.icon, icon, layout, context)}
         read = self.text if isinstance(self.text, str) else self.text(context)
         parts: Iterable[str | Keywords] = (read,) if isinstance(read, str) else read
         translated = {"translate": False} if callable(self.text) else {}
@@ -46,7 +46,7 @@ class Label(Iconed, frozen=True, kw_only=True):
 
 
 class TextBox(ConditionalRow, frozen=True, kw_only=True):
-    """Blender 5.4 multi-line `UILayout.textbox` or `UILayout.textbox_with_state`."""
+    """Multiline editor with optional bound cursor and selection state."""
 
     target: Member
     state: Option[Member] = NOTHING
@@ -75,7 +75,7 @@ class TextBox(ConditionalRow, frozen=True, kw_only=True):
 
 
 class Link(Iconed, frozen=True, kw_only=True):
-    """Blender 5.4 `UILayout.link` clickable URL row."""
+    """Clickable link with live or fixed URL and text."""
 
     url: str | Callable[[bpy.types.Context], str]
     text: str | Callable[[bpy.types.Context], str] = ""
@@ -91,7 +91,7 @@ class Link(Iconed, frozen=True, kw_only=True):
         caption = self.text if isinstance(self.text, str) else self.text(context)
         function = FUNCTIONS["link"]
         chosen = {name: value for name, value in self.keywords.items() if name in function.parameters}
-        iconed = icon_keywords(function, self.icon, icon, layout, context, lambda: (NOTHING, False))
+        iconed = icon_keywords(function, self.icon, icon, layout, context)
         getattr(layout, function.identifier)(**{**chosen, "url": href, "text": caption, "translate": self.translate, **iconed})
 
 

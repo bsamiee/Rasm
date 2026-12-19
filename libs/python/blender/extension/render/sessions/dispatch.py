@@ -273,7 +273,7 @@ def blend_digest(path: Path) -> bytes:
 
 
 def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
-    """Audits the file and Blender 5.4 scene preflight invariants, plans jobs, writes their files in a background process, and sends the queue."""
+    """Plan render jobs and prepare their files in a background process before submission."""
     context, identity, moment = call.context, call.identity, datetime.datetime.now(datetime.UTC)
     day = moment.astimezone().date()
     pathed = dispatcher.routing.pathed

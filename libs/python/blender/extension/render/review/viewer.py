@@ -1,4 +1,4 @@
-"""Blender 5.4 Render history browsing, comparisons, and difference overlays in the Image Editor."""
+"""Browse and compare render history in the Image Editor."""
 
 from collections.abc import Callable, Hashable, Mapping
 from contextlib import nullcontext

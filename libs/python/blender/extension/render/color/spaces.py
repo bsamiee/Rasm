@@ -1,4 +1,4 @@
-"""Blender 5.4 file and project colorspaces, view/display settings with white balance and curve mapping, display-following subscriptions, and pure graph color-origin tracing."""
+"""file and project colorspaces, view/display settings with white balance and curve mapping, display-following subscriptions, and pure graph color-origin tracing."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager

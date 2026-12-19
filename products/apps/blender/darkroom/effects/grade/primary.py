@@ -1,4 +1,4 @@
-"""Primary grades in OCIO's linear style and Blender 5.4 Color Balance modes, saturation with vibrance about working luminance, tonal zones with s-contrast, and the fixed Primary Tone Deck."""
+"""Scene-linear primary grades, saturation, and tonal zones with quick controls for light, warmth, and contrast."""
 
 from typing import Final, override
 
@@ -18,8 +18,8 @@ from rasm.blender.render.compositor.color_ops import AXES, color_balance
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
 from rasm.blender.render.compositor.grading import Zone
 from rasm.blender.render.compositor.inputs import entry_input, GraphInputs
+from rasm.blender.render.compositor.masks import luminance
 from rasm.blender.ui.layout.rows import RowDraw
-from rasm.imaging.color.processors import luma
 from rasm.records.faults import Outcome
 
 from .colorimetry import TEMPERATURE, white_balance, WHITE_POINT_INPUTS, WHITE_POINT_TYPE
@@ -29,14 +29,10 @@ from .exposure import exposure, STOPS
 
 LINEAR_MODE: Final = MenuItem(name="Linear", description="OCIO linear primary grade: offset, exposure in stops, and contrast about gray pivot")
 ASC_CDL_TYPE: Final = "Offset/Power/Slope (ASC-CDL)"
-ASC_CDL_MODE: Final = MenuItem(name=ASC_CDL_TYPE, description="Blender 5.4 Color Balance ASC-CDL grade through Offset, Power, and Slope")
-WHITE_POINT_MODE: Final = MenuItem(name=WHITE_POINT_TYPE, description="Blender 5.4 Color Balance Bradford chromatic adaptation between white points")
+ASC_CDL_MODE: Final = MenuItem(name=ASC_CDL_TYPE, description="Blender Color Balance in ASC-CDL mode")
+WHITE_POINT_MODE: Final = MenuItem(name=WHITE_POINT_TYPE, description="Bradford chromatic adaptation between white points")
 BALANCE_TYPE: Final = Socket(
-    key="type",
-    kind=bpy.types.NodeSocketMenu,
-    description="OCIO linear primary grade or Blender 5.4 Color Balance mode",
-    default_value=LINEAR_MODE.name,
-    items=(LINEAR_MODE, ASC_CDL_MODE, WHITE_POINT_MODE),
+    key="type", kind=bpy.types.NodeSocketMenu, description="OCIO linear grade or Blender Color Balance", default_value=LINEAR_MODE.name, items=(LINEAR_MODE, ASC_CDL_MODE, WHITE_POINT_MODE)
 )
 GAIN: Final = InterfacePanel.of(
     "gain",
@@ -74,13 +70,13 @@ ASC_CDL: Final = InterfacePanel.of(
             for prefix in ("Base", "Color")
         )
     ),
-    description="Blender 5.4 Color Balance Offset/Power/Slope (ASC-CDL) inputs",
+    description="ASC-CDL offset, power, and slope",
     closed=True,
 )
 WHITE_POINT: Final = InterfacePanel.of(
     "white_point",
     Interface(inputs=tuple(Socket(key=stock.input.lower().replace(" ", "_"), kind=stock) for stocks in WHITE_POINT_INPUTS for stock in stocks)),
-    description="Blender 5.4 Color Balance White Point temperature and tint inputs",
+    description="Source and target temperature and tint",
     closed=True,
 )
 SCALE: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat, description="Chroma scale about luminance", min_value=0.0, default_value=1.0)
@@ -122,11 +118,10 @@ ZONE_PANELS: Final = tuple(
 
 
 class Primary(CompositorRecord, frozen=True, kw_only=True):
-    """Applies scene-linear OCIO primary grading or Blender 5.4 Color Balance ASC-CDL and White Point modes."""
+    """Applies a linear primary grade, ASC-CDL, or white-point adaptation."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Switches between OCIO linear primary grading and Blender 5.4 Color Balance menu-driven ASC-CDL and White Point modes."""
         tint, stops = map(shell.input, GAIN.inputs)
         offset, added = map(shell.input, OFFSET.inputs)
         slope, pivot = map(shell.input, CONTRAST.inputs)
@@ -147,19 +142,15 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Scales chroma about configured luminance by the saturation, raised for muted pixels and lowered for vivid ones by the vibrance."""
+        """Positive vibrance favors muted pixels and negative vibrance favors vivid pixels."""
         scale, vibrance = shell.input(SCALE), shell.input(VIBRANCE)
         color = shell.color
         red, green, blue = (color[axis] for axis in AXES)
         muted = math("MAXIMUM", math("MINIMUM", math("MINIMUM", red, green), blue), 0.0) / math("MAXIMUM", math("MAXIMUM", red, green), blue)
         saturation = 1.0 - muted
-        factor = scale * math("MULTIPLY_ADD", vibrance, switched(vibrance > 0.0, saturation * saturation * 0.5, muted * muted), 1.0)
-
-        def built(weights: tuple[float, ...]) -> Expr:
-            luminance = vector("DOT_PRODUCT", color, weights)
-            return vector("MULTIPLY_ADD", vector("SUBTRACT", color, luminance), factor, luminance)
-
-        return luma(shell.config).map(lambda values: built(tuple(map(float, values))))
+        weight = switched(vibrance > 0.0, saturation * saturation * 0.5, muted * muted)
+        factor = scale * math("MULTIPLY_ADD", vibrance, weight, 1.0)
+        return luminance(shell.config, color).map(lambda level: vector("MULTIPLY_ADD", vector("SUBTRACT", color, level), factor, level))
 
 
 class Zones(CompositorRecord, frozen=True, kw_only=True):

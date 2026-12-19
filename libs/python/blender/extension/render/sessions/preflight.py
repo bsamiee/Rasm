@@ -76,7 +76,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @staticmethod
     def audit_file(call: Call[Empty]) -> Outcome[Answer]:
-        """Reports missing files, empty material slots, empty group or image nodes, and Blender 5.4 OCIO, HDR video, and compositor canvas findings."""
+        """Report missing assets, empty slots and render settings incompatible with the current host."""
         scene_check = option.of_optional(call.context.scene).map(preflight_scene).default_value(Ok(None))
         return Ok(Done(skipped=paired(file_audit(), scene_check).swap().default_value(())))
 
@@ -157,7 +157,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 def preflight_ocio() -> Outcome[None]:
-    """Checks Blender 5.4 `bpy.data.colorspace` OCIO configuration status."""
+    """Read the active OCIO configuration status."""
     colorspace = bpy.data.colorspace
     status = ((colorspace.is_failed_opencolorio_config, "OpenColorIO configuration failed to load"), (colorspace.is_missing_opencolorio_config, "OpenColorIO colorspace, display, or view missing"))
     config = colorspace.ocio_config_path or colorspace.ocio_config_source
@@ -165,7 +165,7 @@ def preflight_ocio() -> Outcome[None]:
 
 
 def preflight_scene(scene: bpy.types.Scene, *, framing: Framing | None = None, require_lock_interface: bool = False) -> Outcome[None]:
-    """Runs Blender 5.4 render preflight checks: OCIO health, HDR video codec/depth, GPU compositor texture cap, and interface lock."""
+    """Report color, video, compositor and interface constraints on the requested render."""
     has_effects = scene.render.use_compositing and any(entry.enable_for_render for entry in scene.compositor_effects)
     lock_check: Outcome[None] = (
         Error(Fault.of(Reason.UNMET, scene.render, member="use_lock_interface required when mutating SceneCompositorEffect during render"))

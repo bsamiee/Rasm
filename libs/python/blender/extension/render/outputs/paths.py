@@ -1,4 +1,4 @@
-"""Scene output grammar, Blender 5.4 project variables and native template spelling, takes, the output folder, and planned text edits of File Output and frame node strings."""
+"""Expand project variables and plan scene and node output paths."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager

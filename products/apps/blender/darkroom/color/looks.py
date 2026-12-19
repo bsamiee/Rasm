@@ -1,4 +1,4 @@
-"""Darkroom color and formation controls: instant runtime film stocks (`Film`, `Film Nostalgia`, `Film Silver`) without restart, OCIO look gallery over the render proxy, LUT baking, Tone Response chart, and optional OCIO config export."""
+"""Film stock, OCIO look previews, tone response, and LUT export."""
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
@@ -19,7 +19,7 @@ from rasm.blender.data.ids.references import Handle
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.conditions import Job
 from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.data.rna.enums import choices, IconedItem
+from rasm.blender.data.rna.enums import choices, EnumItem, IconedItem
 from rasm.blender.data.rna.paths import id_data, root_in, rooted, Struct
 from rasm.blender.data.rna.properties import Callbacks
 from rasm.blender.nodes.interface import item_key
@@ -54,31 +54,30 @@ LOOK: Final = Descriptor(root=bpy.types.ColorManagedViewSettings, prop=bpy.types
 
 
 class FormationLook(bpy.types.PropertyGroup):
-    """Look the formation's view applies, one of the OCIO looks Blender offers that view, read from the formation and written into it on each pick."""
+    """Look applied by the active display transform."""
 
     look: Annotated[str, bpy.props.EnumProperty(name="Look", description="Look the formation's view applies ahead of its transform", items=())]
 
 
 class FilmStockChoice(bpy.types.PropertyGroup):
-    """Film formation stock attached at runtime via the compositor LUT without restarting Blender."""
+    """Negative and print stock used by the Film effect."""
 
     stock: Annotated[
-        str,
-        bpy.props.EnumProperty(
-            name="Film Stock", description="Runtime negative and print film stock applied without restart", items=tuple((item.name, item.name, item.description) for item in STOCK.items)
-        ),
+        str, bpy.props.EnumProperty(name="Film Stock", description="Negative and print stock applied by the Film effect", items=tuple((item.name, item.name, item.description) for item in STOCK.items))
     ]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _look_names() -> tuple[str, ...]:
-    return tuple(dict.fromkeys((NO_LOOK, *PyOpenColorIO.GetCurrentConfig().getLookNames())))
-
-
 def _look_holder(identity: Identity, scene: bpy.types.Scene) -> bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay:
     return next((node for _, node in displays(identity, scene)), scene)
+
+
+def _look_choices(settings: bpy.types.ColorManagedViewSettings) -> tuple[EnumItem, ...]:
+    names = dict.fromkeys((NO_LOOK, *PyOpenColorIO.GetCurrentConfig().getLookNames()))
+    member = LOOK.prop.identifier
+    return choices((name, label, bpy.types.UILayout.enum_item_description(settings, member, name)) for name in names if (label := bpy.types.UILayout.enum_item_name(settings, member, name)))
 
 
 def _with_look(name: str, view: DisplayView) -> DisplayView:
@@ -88,26 +87,20 @@ def _with_look(name: str, view: DisplayView) -> DisplayView:
 def _offered_looks(identity: Identity, owner: Struct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
     def offered(scene: bpy.types.Scene) -> tuple[IconedItem, ...]:
         holder = _look_holder(identity, scene)
-        settings, member = holder.view_settings, LOOK.prop.identifier
         view = current_view(identity, scene).default_with(lambda _: viewed(holder))
-        return choices(
-            (
-                name,
-                label,
-                bpy.types.UILayout.enum_item_description(settings, member, name),
-                effect_chain.tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(Entry(Formation(display_view=_with_look(name, view))))).default_value(0),
-                index,
-            )
-            for index, name in enumerate(_look_names())
-            if (label := bpy.types.UILayout.enum_item_name(settings, member, name))
+        return tuple(
+            (name, label, description, effect_chain.tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(Entry(Formation(display_view=_with_look(name, view))))).default_value(0), number)
+            for name, label, description, _, number in _look_choices(holder.view_settings)
         )
 
     return id_data(bpy.types.Scene, owner).map(offered).default_value(())
 
 
 def _current_look(identity: Identity, owner: Struct) -> int:
-    chosen = id_data(bpy.types.Scene, owner).map(lambda scene: _look_holder(identity, scene).view_settings.look).default_value(NO_LOOK)
-    return next((index for index, look in enumerate(_look_names()) if look == chosen), 0)
+    def number(settings: bpy.types.ColorManagedViewSettings) -> int:
+        return next((value for name, _, _, _, value in _look_choices(settings) if name == settings.look), 0)
+
+    return id_data(bpy.types.Scene, owner).map(lambda scene: number(_look_holder(identity, scene).view_settings)).default_value(0)
 
 
 @contextmanager
@@ -121,8 +114,9 @@ def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[Form
     with identity.scheduler.deferred(write) as defer:
 
         def pick(owner: Struct, value: int) -> None:
-            match id_data(bpy.types.Scene, owner), dict(enumerate(_look_names())).get(value):
-                case Some(scene), str(look):
+            selected = ((scene, name) for scene in id_data(bpy.types.Scene, owner).to_list() for name, _, _, _, number in _look_choices(_look_holder(identity, scene).view_settings) if value == number)
+            match next(selected, None):
+                case scene, look:
                     defer(Handle.of(scene), look)
                 case _:
                     pass
@@ -130,10 +124,10 @@ def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[Form
         yield {LOOK.prop.identifier: Callbacks[FormationLook](items=partial(_offered_looks, identity), get=partial(_current_look, identity), set=pick)}
 
 
-def _offered_tones(identity: Identity, _owner: Struct, context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
+def _offered_tones(identity: Identity, _owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     scenes = option.of_optional(context).bind(lambda held: root_in(bpy.types.Scene, held)).to_list()
     entries = (held for scene in scenes for held in effect_chain.rows.owned(identity, scene) if held.row.kind in TONE_KINDS)
-    return choices((held.entry.name, held.entry.name, held.row.title, 0, index) for index, held in enumerate(entries))
+    return choices((held.entry.name, held.entry.name, held.row.title) for held in entries)
 
 
 def _selected_tone_entries(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]:
@@ -146,7 +140,7 @@ def _selected_tone_entries(identity: Identity, scene: bpy.types.Scene) -> tuple[
 
 @Operator.of(FilmStockChoice, icon=Some("RENDER_ANIMATION"))
 def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[Answer]:
-    """Apply Film, Film Nostalgia, or Film Silver immediately via the runtime compositor LUT without restarting Blender."""
+    """Apply the selected negative and print stock to the Film effect."""
     chosen = call.properties.stock
     values = {STOCK.key: chosen}
     done = Done(notes=(("INFO", f"Applied {chosen}"),))

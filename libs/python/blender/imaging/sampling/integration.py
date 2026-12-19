@@ -53,7 +53,7 @@ class Estimate[T](msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     @staticmethod
     def streamed(observations: Iterable[NDArray[numpy.float64]], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
-        """Accumulates replicate mean and standard error of the mean in O(1) working memory via Welford's online algorithm."""
+        """Update the mean and standard error across replicates using Welford's algorithm."""
         return _estimate(_moments(observations), precision)
 
     @staticmethod

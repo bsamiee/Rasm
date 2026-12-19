@@ -1,4 +1,4 @@
-"""Host-only Blender image boundary: pixel buffer transfer, Blender 5.4 `imbuf` disk reads, and color-management metadata."""
+"""Transfer pixels between Blender images, memory buffers and disk."""
 
 from collections.abc import Buffer, Callable
 from contextlib import AbstractContextManager, ExitStack
@@ -144,37 +144,24 @@ def _created[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]
     if not sources:
         return Error(Fault.of(Reason.OUTSIDE, path, member="image sequence or tiled source"))
 
-    def configured(image: bpy.types.Image) -> Outcome[T]:
-        members = tag.members()
-        return (_tile_tag(image, members) if "TILED" in sources else assigned(image, members)).bind(lambda _: use(image))
+    source: dict[RnaPath, Value] = {("source",): "TILED"} if "TILED" in sources else {}
 
-    return kept_block(load_file(bpy.data, path), configured, scope)
-
-
-def _tile_tag(image: bpy.types.Image, members: dict[RnaPath, Value], /) -> Outcome[None]:
-    space: RnaPath = ("colorspace_settings", "name")
-    alpha: RnaPath = ("alpha_mode",)
-
-    def tagged(_: None) -> Outcome[None]:
-        if space in members and alpha in members:
-            return assigned(image, members)
-        path = bpy.path.abspath(image.filepath_from_user(), library=image.library)
+    def first_tile() -> Outcome[str]:
         with bpy.data.temp_data() as data:
-            return load_file(data, path).bind(lambda tile: assigned(image, {space: tile.colorspace_settings.name, alpha: tile.alpha_mode} | members))
+            return load_file(data, path).bind(lambda template: assigned(template, source).map(lambda _: template.filepath_from_user()))
 
-    return assigned(image, {("source",): "TILED"}).bind(tagged)
+    def configured(image: bpy.types.Image) -> Outcome[T]:
+        return assigned(image, source | tag.members()).bind(lambda _: use(image))
+
+    file = first_tile() if source else Ok(path)
+    return kept_block(file.bind(partial(load_file, bpy.data)), configured, scope)
 
 
 def file_sources(path: str, /, *, sequence: bool) -> tuple[str, ...]:
-    match sequence, any(token in bpy.path.basename(path) for token in ("<UDIM>", "<UVTILE>")):
-        case True, True:
-            return ()
-        case True, False:
-            return ("SEQUENCE",)
-        case False, True:
-            return ("TILED",)
-        case _:
-            return ("FILE", "MOVIE")
+    tiled = any(token in bpy.path.basename(path) for token in ("<UDIM>", "<UVTILE>"))
+    if tiled:
+        return () if sequence else ("TILED",)
+    return ("SEQUENCE",) if sequence else ("FILE", "MOVIE")
 
 
 def load_file(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:

@@ -26,7 +26,7 @@ type IntegerDepth = Literal[Depth.UINT8, Depth.UINT16]
 
 
 class Coding(Enum):
-    """Integer coding of straight display values: nearest codes, Floyd-Steinberg diffusion of color errors in raster order, or O(1) triangular-PDF blue-noise dithering, each with alpha rounded."""
+    """Quantize straight display colors with rounding, error diffusion or blue noise. Alpha always rounds to the nearest code."""
 
     ROUNDED = auto()
     DIFFUSED = auto()

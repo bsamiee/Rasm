@@ -1,28 +1,34 @@
-"""Diagnostic overlays: whole-stop luminance contours with highlight burn hatch, SDF mask isolation with dimmed hatched exterior, and Reach-scaled signed difference plate."""
+"""Luminance contours, mask isolation, and signed difference plates."""
 
+from contextlib import ExitStack
 from functools import partial
-from pathlib import Path
 from typing import ClassVar, Final, override
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+import numpy
+from numpy.typing import NDArray
+import PyOpenColorIO
+from scipy.ndimage import affine_transform
 
-from rasm.blender.data.ids.images import Tag
+from rasm.blender.data.ids.images import loaded, Tag
 from rasm.blender.nodes.groups import placed
 from rasm.blender.nodes.images import Loaded
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.reconcile import NodeGroup
 from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
-from rasm.blender.render.compositor.color_ops import COLOR_INPUT, with_alpha
+from rasm.blender.render.color.buffers import normalized
+from rasm.blender.render.color.spaces import working_space
+from rasm.blender.render.compositor.color_ops import COLOR_INPUT, extreme, with_alpha
 from rasm.blender.render.compositor.coordinates import PixelGrid, uv_mapped
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.inputs import FRAME_ASPECT, FRAME_SCALE, GraphInputs, path_key, toggled, value
 from rasm.blender.render.compositor.masks import ASPECT_SOCKET, centered_stroke, KEY, KEYING, luminance, relayed, SCALE_SOCKET
 from rasm.imaging.analysis.metering import Reach, Samples
-from rasm.imaging.color.processors import GRAY
-from rasm.imaging.files.buffers import fitted, pixels, rgba
-from rasm.imaging.files.images import read_file
+from rasm.imaging.color.processors import converted, GRAY
+from rasm.imaging.files.buffers import pixels
+from rasm.imaging.files.images import ImageFile
 from rasm.records.faults import accumulated, joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -53,9 +59,11 @@ HATCH: Final = InterfacePanel.of(
 )
 KEY_PANELS: Final = tuple(InterfacePanel.of(item.name.lower(), interface, name=item.name, description=item.description) for item, interface, _ in KEYING)
 
-AUTO_GAIN: Final = Socket(key="auto_gain", kind=bpy.types.NodeSocketBool, description="Scale differences automatically from the 96th-percentile Reach", default_value=True)
+AUTO_GAIN: Final = Socket(key="auto_gain", kind=bpy.types.NodeSocketBool, description="Scale by peak difference live or by the reference percentile during staged renders", default_value=True)
 GAIN: Final = Socket(key="gain", kind=bpy.types.NodeSocketFloat, description="Manual gain scaling (after - before) around 0.5 gray", min_value=0.0, default_value=1.0)
-QUANTILE: Final = Socket(key="quantile", kind=bpy.types.NodeSocketFloatFactor, description="Difference quantile for Reach automatic gain", min_value=0.01, max_value=1.0, default_value=0.96)
+QUANTILE: Final = Socket(
+    key="quantile", kind=bpy.types.NodeSocketFloatFactor, description="Percentile of reference differences mapped to full contrast", min_value=0.01, max_value=1.0, default_value=0.96
+)
 CEILING: Final = Socket(key="ceiling", kind=bpy.types.NodeSocketFloat, description="Maximum automatic gain", min_value=1.0, default_value=64.0)
 MEASURED_GAIN: Final = Socket(key="measured_gain", kind=bpy.types.NodeSocketFloat, description="Automatic gain measured from Reach", hide_in_modifier=True, min_value=0.0, default_value=0.0)
 
@@ -131,52 +139,63 @@ class Isolation(CompositorRecord, frozen=True, kw_only=True):
 
 
 class Difference(CompositorRecord, frozen=True, kw_only=True):
-    """Signed difference plate `0.5 + gain * (after - before)` with automatic gain from the 96th-percentile `Reach`."""
+    """Displays unchanged RGB at half intensity and shows the sign and magnitude of changes."""
 
     prepared_when: ClassVar[Socket | None] = AUTO_GAIN
     reference: str | None = None
 
+    @property
+    @override
+    def has_preparation(self) -> bool:
+        return self.reference is not None
+
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Builds `clip(0.5 + gain * (after - before), 0, 1)` against the reference image or raw Render Layers Image pass."""
-        after, fraction = shell.color, shell.space.fraction
-        before = (
-            uv_mapped(
-                Expr(kind=bpy.types.CompositorNodeImage, content=Some(Loaded(path=Path(self.reference), tag=Tag())), socket="Image", socket_type=bpy.types.NodeSocketColor),
-                xyz(fraction["X"], fraction["Y"], 1.0),
-                extension=("Extend", "Extend"),
-            )
-            if self.reference is not None
-            else shell.layer("Image")
-        )
+        def mapped(path: str) -> Expr:
+            image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(Loaded(path=path)), socket="Image", socket_type=bpy.types.NodeSocketColor)
+            fraction = shell.space.fraction
+            return uv_mapped(image, xyz(fraction["X"], fraction["Y"], 1.0), extension=("Extend", "Extend"))
+
+        after = shell.color
+        before = option.of_optional(self.reference).map(mapped).default_with(lambda: shell.layer("Image"))
         diff = vector("SUBTRACT", after, before)
-        absolute = abs(diff)
-        channel_peak = math("MAXIMUM", math("MAXIMUM", absolute["X"], absolute["Y"]), absolute["Z"])
+        before_alpha, after_alpha = before["Alpha"], after["Alpha"]
+        coverage = (before_alpha > 0.0) * (after_alpha > 0.0)
+        channel_peak = extreme("MAXIMUM", abs(diff)) * coverage
         peak = Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", channel_peak), ("Channel", "Red")), socket="Maximum")
-        live_gain = switched(peak > 0.0, 1.0, math("MINIMUM", shell.input(CEILING), math("DIVIDE", 0.5, peak)))
+        midpoint = 0.5
+        live_gain = switched(peak > 0.0, 1.0, math("MINIMUM", shell.input(CEILING), midpoint / peak))
         measured = shell.input(MEASURED_GAIN)
         active_gain = switched(shell.input(AUTO_GAIN), shell.input(GAIN), switched(measured > 0.0, live_gain, measured))
-        plate = vector("ADD", vector("SCALE", diff, active_gain), (0.5, 0.5, 0.5))
-        clamped = vector("MINIMUM", vector("MAXIMUM", plate, (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0))
-        return Ok(with_alpha(clamped, math("MAXIMUM", before["Alpha"], after["Alpha"])))
+        plate = vector("MULTIPLY_ADD", diff, active_gain, midpoint)
+        clamped = vector("MINIMUM", vector("MAXIMUM", plate, 0.0), 1.0)
+        return Ok(with_alpha(clamped, math("MAXIMUM", before_alpha, after_alpha), masked=True))
 
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
         values = stage.values
 
-        def measured(reference_path: Path, quantile: float, ceiling: float) -> Outcome[Prepared]:
-            return joined(
-                lambda before_file, after_plane: fitted(before_file.rgba(), (after_plane.shape[1], after_plane.shape[0]), exact=True).bind(
-                    lambda before_plane: Reach.of(before_plane, rgba(after_plane), quantile=quantile, ceiling=ceiling).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
-                ),
-                read_file(reference_path, stage.config),
-                pixels(stage.image),
-            )
+        def measured(path: str, quantile: float, ceiling: float) -> Outcome[Prepared]:
+            config, working = stage.config, working_space()
+            data, camera = stage.rasters
+            frame, window = camera.bounds, data.bounds
+
+            def projected(file: ImageFile) -> NDArray[numpy.float32]:
+                source = file.rgba()
+                density = numpy.divide(source.shape[:2], (frame.top - frame.bottom, frame.right - frame.left))
+                stride = density * data.step[::-1]
+                offset = density * (frame.top - window.top, window.left - frame.left) + (stride - 1.0) * 0.5
+                return numpy.asarray(affine_transform(source, numpy.diag((*stride, 1.0)), (*offset, 0.0), (*data.shape, source.shape[-1]), order=1, mode="nearest"), dtype=numpy.float32)
+
+            after = pixels(stage.image).bind(partial(converted, config, working, working=PyOpenColorIO.ROLE_SCENE_LINEAR))
+            with ExitStack() as scope:
+                before = loaded(path, Tag(), scope=Some(scope), use=lambda image: normalized(image, config, working=working).map(projected))
+                return joined(partial(Reach.of, quantile=quantile, ceiling=ceiling), before, after).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
 
         return (
             option
             .of_optional(self.reference)
-            .map(lambda reference: toggled(values, lambda: joined(partial(measured, Path(reference)), value(values, float, QUANTILE), value(values, float, CEILING)), AUTO_GAIN))
+            .map(lambda reference: toggled(values, lambda: joined(partial(measured, reference), value(values, float, QUANTILE), value(values, float, CEILING)), AUTO_GAIN))
             .default_value(Ok(NOTHING))
         )
 

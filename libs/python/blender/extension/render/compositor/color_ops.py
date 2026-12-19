@@ -55,7 +55,7 @@ def space_endpoint(config: PyOpenColorIO.Config, name: str, /) -> Outcome[tuple[
 
 
 def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
-    """Converts straight RGB between colorspaces via Blender 5.4 `CompositorNodeConvertColorSpace`, populating both names and interop IDs when available."""
+    """Converts straight RGB between OCIO spaces using their native names and available interop IDs."""
 
     def build(inbound: tuple[str, str], outbound: tuple[str, str]) -> Expr:
         members: Members = {member: value for side, (name, tag) in (("from", inbound), ("to", outbound)) for member, value in ((f"{side}_color_space", name), (f"{side}_interop_id", tag)) if value}
@@ -65,7 +65,7 @@ def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target:
 
 
 def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Key] = NOTHING) -> Expr:
-    """Builds Blender 5.4 `CompositorNodeConvertToDisplay` with exposure and `ShaderNodeGamma` in forward (`invert=False`) or exact inverse (`invert=True`) order."""
+    """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
     node_members = view_members(view, emulation=emulation, tone=False)
 
     def scaled(source: Term, exposure: float) -> Expr:
@@ -86,7 +86,7 @@ def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = Fals
 
 
 def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Term = 1.0, inputs: Mapping[str, Term] = MappingProxyType({})) -> Expr:
-    """Builds Blender 5.4 `CompositorNodeColorBalance` driven strictly through Menu and value input sockets (`Type`, `Input Temperature`, `Output Temperature`, `Color Lift`, etc.)."""
+    """Applies the selected color balance method with the supplied input controls."""
     merged: dict[str, Term] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 

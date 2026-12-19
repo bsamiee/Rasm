@@ -10,7 +10,24 @@ import pytest
 
 from rasm.imaging.color import processors
 from rasm.imaging.color.colorimetry import WhitePoint
-from rasm.imaging.color.processors import basis, bracketed, captured_scene_source, converted, converted_image, DisplayView, GRAY, hdr, lin_to_log, luma, pq, REC709_SCENE, rendering_basis, WorkingSpace
+from rasm.imaging.color.processors import (
+    basis,
+    bracketed,
+    captured_scene_source,
+    converted,
+    converted_image,
+    curve_transform,
+    DisplayView,
+    GRAY,
+    hdr,
+    lin_to_log,
+    luma,
+    pq,
+    processor,
+    REC709_SCENE,
+    rendering_basis,
+    WorkingSpace,
+)
 from rasm.imaging.errors import ImagingReason
 from rasm.imaging.files.images import ImageFile
 from rasm.records.faults import Reason
@@ -173,3 +190,15 @@ def test_working_space_interop_id_and_display_view_white_balance_and_curve_lut(o
 
     bad_lut = view(curve_lut=numpy.array([0.0], dtype=numpy.float32))
     assert len(refused(bad_lut.processor(ocio_config, working=aces), ImagingReason.SHAPE_MISMATCH)) == 1
+
+
+def test_distinct_curve_interiors_on_one_config(ocio_config: PyOpenColorIO.Config) -> None:
+    """Equal endpoints and extrapolation slopes must not make two grading curves share a processor."""
+    ramp = numpy.linspace(0.0, 1.0, 5, dtype=numpy.float32)
+    graded = ramp.copy()
+    graded[2] = 0.375
+    for table in (ramp, graded, ramp):
+        group = PyOpenColorIO.GroupTransform([settled(curve_transform(table))])
+        pixels = numpy.repeat(ramp[:, None], 3, axis=1)
+        settled(processor(ocio_config, group)).getDefaultCPUProcessor().applyRGB(pixels)
+        numpy.testing.assert_allclose(pixels, numpy.repeat(table[:, None], 3, axis=1))

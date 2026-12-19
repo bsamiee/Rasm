@@ -1,8 +1,9 @@
-"""Darkroom effect catalog: optics, grade, formation, and finish phases, the scene-linear stage border, and immutable `EffectChain`."""
+"""Darkroom effect order, scene-linear boundary, and compositor services."""
 
 from typing import Final
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
+from bl_ui.space_node import NODE_HT_header
 from expression import Some
 import msgspec
 
@@ -64,8 +65,14 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True):
     declarations: tuple[Declaration, ...]
 
 
-def composed(rows: OfferedEffects, closing: CompositorEffect, /) -> EffectChain:
-    """Binds one catalog across native placement, layer stacks, staged rendering, and review tiles."""
+def composed(leading: tuple[Phase, ...], trailing: tuple[Phase, ...], closing: CompositorEffect, /) -> EffectChain:
+    """Registers placement, stacks, staging, and previews against one phase order."""
+    before, after = (frozenset(effect.kind for phase in phases for rank in phase.ranked for effect in rank) for phases in (leading, trailing))
+    rows = OfferedEffects(
+        phases=(*leading, *trailing),
+        pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
+        borders=(StageBorder(leading=before, trailing=after, description="Scene-linear effects stay ahead of image formation"),),
+    )
 
     def bound(identity: Identity) -> Outcome[LayerStackService]:
         return stacks.bound(identity)
@@ -91,62 +98,52 @@ def composed(rows: OfferedEffects, closing: CompositorEffect, /) -> EffectChain:
             nodes,
             editor,
             Panel(section=stacks.section(), at=Beside(SCENE_PT_compositor_effects)),
-            Panel(section=nodes.section(), at=Sidebar(space="NODE_EDITOR", category="Darkroom", icon="IMAGE_DATA"), condition=Some(nodes.condition)),
+            Panel(section=nodes.section(), at=Sidebar(space=NODE_HT_header.bl_space_type, category=CATEGORY, icon="IMAGE_DATA"), condition=Some(nodes.condition)),
         ),
     )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+CATEGORY: Final = "Darkroom"
 tones: Final = (tone_curve, hable, tony, neutral, photoreceptor, film)
-scene_linear: Final = (
-    Phase(
-        key="optics",
-        members=(
-            spatial_denoise,
-            atmosphere,
-            depth_fog,
-            defocus,
-            aperture_psf,
-            noise_field,
-            particles,
-            shapes,
-            light_rays,
-            lens_flare,
-            displacement,
-            transform,
-            projection,
-            distortion,
-            aberration,
-            sharpen,
-            bloom,
-            glare,
-            star_glare,
-            ghosts,
-            vignette,
-            halation,
-        ),
-    ),
-    Phase(key="grade", members=(exposure, flicker, grain, white_balance, primaries, gamut_compression, levels, zones, (cdl,), primary, saturation, curves, hue_curves, lookup, local_exposure)),
-)
-display_referred: Final = (
-    Phase(key="formation", members=(tones, (formation,), (peak_mapping,))),
-    Phase(key="finish", members=(pixelation, palette, pattern, edges, geometry_outline, damage, emulation, (dither,), (contours, isolation, difference))),
-)
 effect_chain: Final = composed(
-    OfferedEffects(
-        phases=(*scene_linear, *display_referred),
-        pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
-        borders=(
-            StageBorder(
-                leading=frozenset(row.kind for phase in scene_linear for rank in phase.ranked for row in rank),
-                trailing=frozenset(row.kind for phase in display_referred for rank in phase.ranked for row in rank),
-                description="Scene-linear effects stay ahead of image formation",
+    (
+        Phase(
+            key="optics",
+            members=(
+                spatial_denoise,
+                atmosphere,
+                depth_fog,
+                defocus,
+                aperture_psf,
+                noise_field,
+                particles,
+                shapes,
+                light_rays,
+                lens_flare,
+                displacement,
+                transform,
+                projection,
+                distortion,
+                aberration,
+                sharpen,
+                bloom,
+                glare,
+                star_glare,
+                ghosts,
+                vignette,
+                halation,
             ),
         ),
+        Phase(key="grade", members=(exposure, flicker, grain, white_balance, primaries, gamut_compression, levels, zones, (cdl,), primary, saturation, curves, hue_curves, lookup, local_exposure)),
+    ),
+    (
+        Phase(key="formation", members=(tones, (formation,), (peak_mapping,))),
+        Phase(key="finish", members=(pixelation, palette, pattern, edges, geometry_outline, damage, emulation, (dither,), (contours, isolation, difference))),
     ),
     formation,
 )
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["effect_chain", "tones"]
+__all__ = ["CATEGORY", "effect_chain", "tones"]

@@ -1,4 +1,4 @@
-"""Darkroom proofs: every stock look rendered beside the pinned model, and the active effect's main property stepped across a parameter test strip, each compared as slices of the latest captured render."""
+"""Compare stock looks and effect settings using slices of a captured render."""
 
 from collections.abc import Callable, Hashable
 from functools import partial
@@ -11,7 +11,6 @@ import msgspec
 
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
 from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.paths import rooted
 from rasm.blender.nodes.interface import Socket
 from rasm.blender.render.compositor.effects import CompositorEffect, EffectScale
@@ -104,12 +103,17 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
 def proof_capture(identity: Identity, context: bpy.types.Context) -> Option[tuple[bpy.types.Scene, ContentHash]]:
     """Returns the source and editable scene of the render slot shown by the Image Editor."""
     active, space = context.scene, context.space_data
-    selected = displayed_slot(active, space) if isinstance(space, bpy.types.SpaceImageEditor) else NOTHING
-    match selected:
-        case Some((scene, index, name)) if scene == active:
-            return effect_chain.tiles.proxy_key(identity, scene, slot=index).map(lambda source: (scene, content_hash(bpy.types.SpaceImageEditor, scene.session_uid, index, name, source)))
-        case _:
-            return NOTHING
+    if not isinstance(space, bpy.types.SpaceImageEditor):
+        return NOTHING
+    return next(
+        (
+            Some((scene, content_hash(bpy.types.SpaceImageEditor, image.session_uid, index, name, source)))
+            for scene, index, name in displayed_slot(active, space).to_list()
+            if scene == active and (image := scene.render_image) is not None
+            for source in effect_chain.tiles.proxy_key(identity, scene, slot=index).to_list()
+        ),
+        NOTHING,
+    )
 
 
 def pictured[K: Hashable](
@@ -178,33 +182,26 @@ def choose_look(identity: Identity, context: bpy.types.Context, key: tuple[str |
 # --- [STRIP]
 
 
-def scalar_value(held: Value, /) -> Option[int | float]:
-    """Reads a numeric input value, excluding booleans."""
-    match held:
-        case bool():
-            return NOTHING
-        case int() | float():
-            return Some(held)
-        case _:
-            return NOTHING
-
-
 def stepped(identity: Identity, scene: bpy.types.Scene) -> Outcome[Stepped]:
     """Reads the active entry, its effect's main socket, and the scalar value it holds there."""
     entry = scene.compositor_effects.active
-    match entry, effect_chain.rows.row(identity, entry) if entry is not None else NOTHING:
-        case bpy.types.SceneCompositorEffect(), Some(effect):
-            match next((socket for socket in effect.interface.socket_items("INPUT") if socket.key == effect.main), None):
-                case Socket() as socket:
-                    return (
-                        entry_value(identity, entry, socket)
-                        .bind(lambda value: scalar_value(value).to_result_with(lambda: Fault.of(Reason.OUTSIDE, entry.name, member=socket.key)))
-                        .map(lambda number: Stepped(entry=entry, effect=effect, socket=socket, current=number))
-                    )
-                case _:
-                    return Error(Fault.of(Reason.ABSENT, effect.title, member="main property"))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry"))
+    if entry is None:
+        return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry"))
+
+    def read(effect: CompositorEffect) -> Outcome[Stepped]:
+        socket = next((item for item in effect.interface.socket_items("INPUT") if item.key == effect.main), None)
+        if socket is None:
+            return Error(Fault.of(Reason.ABSENT, effect.title, member="main property"))
+        value = entry_value(identity, entry, socket)
+        match value:
+            case Ok((int() | float()) as number) if not isinstance(number, bool):
+                return Ok(Stepped(entry=entry, effect=effect, socket=socket, current=number))
+            case Error(faults):
+                return Error(faults)
+            case _:
+                return Error(Fault.of(Reason.OUTSIDE, entry.name, member=socket.key))
+
+    return effect_chain.rows.row(identity, entry).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry")).bind(read)
 
 
 def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[tuple[Parameter, int | float]], ...]]:
@@ -245,17 +242,12 @@ def respread(call: Call[Empty], factor: float, refusal: str) -> Outcome[Answer]:
 
     def scaled(held: Stepped, strip: TestStrip) -> Outcome[Answer]:
         spread = strip.spread * factor
-        match 1.0 / MAX_SPREAD <= spread <= MAX_SPREAD and held.within_domain(spread):
-            case True:
-                strip.spread = spread
-                return Ok(Done(notes=(("INFO", f"{held.socket.title} strip spans {spread:.4g} of its usual range"),)))
-            case False:
-                return Error(Fault.of(Reason.OUTSIDE, held.socket.title, member=refusal))
+        if not (1.0 / MAX_SPREAD <= spread <= MAX_SPREAD and held.within_domain(spread)):
+            return Error(Fault.of(Reason.OUTSIDE, held.socket.title, member=refusal))
+        strip.spread = spread
+        return Ok(Done(notes=(("INFO", f"{held.socket.title} strip spans {spread:.4g} of its usual range"),)))
 
-    def resize(scene: bpy.types.Scene) -> Outcome[Answer]:
-        return joined(scaled, stepped(call.identity, scene), STRIP.read(call.identity, scene))
-
-    return rooted(bpy.types.Scene, call.context).bind(resize)
+    return rooted(bpy.types.Scene, call.context).bind(lambda scene: joined(scaled, stepped(call.identity, scene), STRIP.read(call.identity, scene)))
 
 
 @Operator.of(Empty, icon=Some("ZOOM_IN"), options=frozenset())

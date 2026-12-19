@@ -180,7 +180,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
                     ),
                     scope=Some(rollback),
                 )
-                .bind(lambda _: synced(scene, self.identity, scope=Some(rollback)))
+                .bind(lambda _: synced(scene, scope=Some(rollback)))
                 .bind(lambda _: self._graph(scene, held, path, flags))
                 .bind(lambda group: held.map(lambda tree: reconciled(group, tree, self.identity)).default_with(lambda: made(group, self.identity, of=Some(scene)).map(lambda _: True)))
             )

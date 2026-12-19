@@ -9,6 +9,7 @@ from typing import Annotated, Final, get_args, override
 
 import bpy
 from expression import Ok, Some
+import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
@@ -126,16 +127,7 @@ def coded(_identity: Identity, scene: bpy.types.Scene, _entry: CompositorOwner) 
 
 
 def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome[None]:
-    """Writes a diffused PNG copy of a written float frame as the compositor stack displays it, when a render-enabled dither entry diffuses.
-
-    Args:
-        scene: Scene holding the dither entries.
-        file: Finished single-layer EXR and its display window.
-        identity: Extension owning entries, copy settings, and software stamp.
-
-    Returns:
-        None, or entry, attachment, format, read, formation, and write faults.
-    """
+    """Writes the formed camera frame as an error-diffused PNG beside the float master."""
 
     def write(settings: DiffusedCopy, extension: str) -> Outcome[None]:
         config, path = PyOpenColorIO.GetCurrentConfig(), Path(file.path)
@@ -143,19 +135,28 @@ def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome
         storage = Storage(depth=COPY_DEPTHS[settings.depth], coding=Coding.DIFFUSED)
 
         def displayed(source: ImageFile) -> Outcome[None]:
-            header = source.header
-            offset_x, offset_y = header.full_x - header.x, header.full_y - header.y
-            plane = (
-                file.display
-                .filter(lambda window: (window.height, window.width) != source.pixels.shape[:2])
-                .map(lambda window: source.pixels[max(0, window.ybegin + offset_y) : max(0, window.yend + offset_y), max(0, window.xbegin + offset_x) : max(0, window.xend + offset_x)])
-                .default_value(source.pixels)
-            )
-            return (
-                displayed_frame(identity, scene, numpy.repeat(plane, 3, axis=-1) if plane.shape[-1] == 1 else plane, source.colorspace, config)
-                .bind(lambda shown: ImageFile(pixels=shown.pixels, colorspace=shown.colorspace, header=source.header).written(target, storage, identity.manifest.stamp, config))
-                .map(lambda _: None)
-            )
+            def cropped(window: OpenImageIO.ROI) -> Outcome[ImageFile]:
+                header = OpenImageIO.ImageSpec(source.header)
+                dx, dy = header.full_x, header.full_y
+                header.roi_full = OpenImageIO.ROI(window.xbegin + dx, window.xend + dx, window.ybegin + dy, window.yend + dy, header.full_z, header.full_z + header.full_depth)
+                return msgspec.structs.replace(source, header=header).display_pixels().map(lambda values: msgspec.structs.replace(source, pixels=values))
+
+            def formed(image: ImageFile) -> Outcome[None]:
+                plane = image.pixels
+                match plane.shape[-1]:
+                    case 1:
+                        colors = numpy.repeat(plane, 3, axis=-1)
+                    case 2:
+                        colors = image.rgba()
+                    case _:
+                        colors = plane
+                return (
+                    displayed_frame(identity, scene, colors, image.colorspace, config)
+                    .bind(lambda shown: msgspec.structs.replace(image, pixels=shown.pixels, colorspace=shown.colorspace).written(target, storage, identity.manifest.stamp, config))
+                    .map(lambda _: None)
+                )
+
+            return file.display.filter(lambda window: (window.height, window.width) != source.pixels.shape[:2]).map(cropped).default_value(Ok(source)).bind(formed)
 
         return read_file(path, config).bind(displayed)
 

@@ -2,12 +2,11 @@
 
 from collections.abc import Callable
 from enum import auto, Enum
-from functools import cache, cached_property, partial
+from functools import cache, cached_property
 from typing import Annotated, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
-from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
 import msgspec
@@ -29,7 +28,7 @@ from ..layout.members import Member
 from ..layout.rows import Layout, native_row, Property
 from ..resources.icons import Icon
 from ..resources.previews import Texture
-from ..resources.theme import Color, display_color, hdr_active, Metrics
+from ..resources.theme import display_color, hdr_active, Metrics
 from .views import framed, HANDLE, image_type, overlaid, RENDER_VIEWER
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -140,14 +139,19 @@ def _composition(
 
 def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canvas, /) -> None:
     """Draws the before frame in the editor's display channels with its split rule and captions."""
+    space = canvas.space
+    if not isinstance(space, bpy.types.SpaceImageEditor):
+        return
     held, (texture, names) = state
     metrics = canvas.metrics
     style = metrics.styles.widget
     tint = display_color(metrics.theme.image_editor.metadatatext)
-    strokes = (*((shadow.color, shadow.offset) for shadow in Shadow.of(metrics).to_list()), (tint, (0.0, 0.0)))
+    zoom = space.zoom
+    across, up = float(zoom[0]), float(zoom[1])
+    plate, clip, rule, captions = _composition(held, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
 
-    def pictured(plate: Rect, space: bpy.types.SpaceImageEditor) -> None:
-        match space.display_channels:
+    def pictured() -> None:
+        match channels:
             case "COLOR":
                 Canvas.picture(texture, plate, blend="NONE")
             case "COLOR_ALPHA":
@@ -156,31 +160,22 @@ def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canva
             case "RED" | "GREEN" | "BLUE" | "ALPHA" as channel:
                 shader, quad = channeled_program()
                 shown = ("RED", "GREEN", "BLUE", "ALPHA").index(channel)
-                hdr = hdr_active(bpy.context.window, space.render_scene or bpy.context.scene)
+                hdr = hdr_active(bpy.context.window, render_scene or bpy.context.scene)
                 draw_batch(quad, shader, rect=plate, image=texture, shown=shown, preserveHdr=hdr)
             case _:
                 pass
 
-    def ruled(rule: Rect) -> None:
+    channels, render_scene = space.display_channels, space.render_scene
+    texture.filter_mode(min(across, up) < 1.0)
+    canvas.clipped(clip, pictured)
+    if rule is not None:
         lines = canvas.lines(1.0)
-
-        def stroked(entry: tuple[Color, tuple[float, float]]) -> None:
-            shade, (dx, dy) = entry
-            draw_batch(diagonal_batch(), lines, rect=rule.translated(dx, dy), color=shade)
-
-        seq.iter(stroked)(strokes)
-
-    match canvas.space:
-        case bpy.types.SpaceImageEditor(zoom=zoom) as space:
-            across, up = float(zoom[0]), float(zoom[1])
-            plate, clip, rule, captions = _composition(held, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
-            texture.filter_mode(min(across, up) < 1.0)
-            canvas.clipped(clip, partial(pictured, plate, space))
-            seq.iter(ruled)(() if rule is None else (rule,))
-            for label, x, y, align in captions:
-                canvas.label(label, (x, y), tint, FontStyle(size=style, align=align))
-        case _:
-            return
+        batch = diagonal_batch()
+        for shadow in Shadow.of(metrics).to_list():
+            draw_batch(batch, lines, rect=rule.translated(*shadow.offset), color=shadow.color)
+        draw_batch(batch, lines, rect=rule, color=tint)
+    for label, x, y, align in captions:
+        canvas.label(label, (x, y), tint, FontStyle(size=style, align=align))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -204,7 +199,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @property
     def shown(self) -> Condition:
-        """Condition that the editor shows an image of `kinds` or acts as a Blender 5.4 Render Viewer when render results are accepted."""
+        """Condition matching image kinds and the Render Viewer when render results are accepted."""
         matching = image_type(self.kinds)
         return (RENDER_VIEWER | matching) if "RENDER_RESULT" in self.kinds else matching
 

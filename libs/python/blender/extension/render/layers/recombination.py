@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 import functools
-from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
@@ -10,7 +9,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import Case
+from rasm.records.fields import Case, label
 
 from ...data.lifecycle.identity import Key
 from ...data.rna.descriptors import Descriptor
@@ -32,10 +31,7 @@ type TermFilter = Callable[[Key, Expr, Option[Family], Expr, Mapping[str, str]],
 
 
 TERMS: Final[tuple[tuple[Key, LightPass, str], ...]] = (
-    ("diffuse", Family.DIFFUSE, "Diffuse light gain"),
-    ("glossy", Family.GLOSSY, "Glossy light gain"),
-    ("transmission", Family.TRANSMISSION, "Transmitted light gain"),
-    ("volume", Family.VOLUME, "Volume light gain"),
+    *((member.label.lower(), member, f"{member.label} light gain") for member in Family),
     ("emission", EMISSION, "Gain of emitters seen by camera"),
     ("environment", ENVIRONMENT, "Gain of background seen by camera, dropped under transparent film"),
 )
@@ -119,19 +115,12 @@ class Recombined(Case, frozen=True, kw_only=True):
     def recombined(
         self, outer: Callable[[Key], Expr], render: Expr, scene: bpy.types.Scene, offered: Mapping[str, str], flags: PassFlags, lobe: NodeGroup, filtered: Option[TermFilter] = NOTHING
     ) -> Outcome[Expr]:
-        """Builds beauty with render alpha from the layer's Render Layers node, each term gained and, under a term filter, filtered before it sums.
+        """Rebuilds beauty with the layer's original alpha.
 
-        Args:
-            outer: Group input of an interface key under the source.
-            render: Render Layers node of the source view layer.
-            scene: Scene whose transparent film drops the environment term.
-            offered: Socket identifier per enabled Render Layers output name.
-            flags: Pass flags naming each family's Render Layers outputs.
-            lobe: Shared lobe total group.
-            filtered: Filter of each term by key, pass, family, and the Render Layers source and output identifiers its guides read.
+        Term filters run before gain. Transparent film drops the environment term.
 
         Returns:
-            `Ok` of beauty with render alpha. `Error` of every absent pass and `absent` naming the sum when no term is offered.
+            The reconstructed color or the missing pass that prevents reconstruction.
         """
         sockets = {name: render.at(identifier, bpy.types.NodeSocketColor) for name, identifier in offered.items()}
 
@@ -181,9 +170,6 @@ class Recombined(Case, frozen=True, kw_only=True):
                 return accumulated(socket(f"Combined_{name}") for name in groups).bind(grouped)
 
 
-SOCKET_ALIASES: Final[Mapping[str, str]] = MappingProxyType({"use_pass_volume_direct": "Volume Direct"})
-
-
 def lobe_group() -> Outcome[NodeGroup]:
     """Builds shared lobe total group, `(direct + indirect) * color`."""
     interface = Interface(
@@ -196,15 +182,11 @@ def lobe_group() -> Outcome[NodeGroup]:
 
 def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str, Term], group: NodeGroup, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Option[Expr]:
     """Places the lobe group over offered pass sockets, absent without a selected direct or indirect output."""
-
-    def socket_names(flag: Descriptor) -> tuple[str, ...]:
-        alias = SOCKET_ALIASES.get(flag.prop.identifier)
-        return (flag.prop.name, alias) if alias is not None and alias != flag.prop.name else (flag.prop.name,)
-
     linked: dict[Key, Term] = {
         slot: offered[name]
         for slot, flags in slots.items()
         if slot in lighting or slot is LightSlot.COLOR
-        for name in sorted({candidate for flag in flags for candidate in socket_names(flag) if candidate in offered})[-1:]
+        for names in (sorted({label(flag.prop.identifier.removeprefix("use_pass_")) for flag in flags}) + sorted({flag.prop.name for flag in flags}),)
+        if (name := next((candidate for candidate in names if candidate in offered), None)) is not None
     }
     return Some(placed(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING

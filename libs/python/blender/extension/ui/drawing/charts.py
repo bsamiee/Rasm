@@ -15,7 +15,7 @@ import numpy
 from numpy.typing import NDArray
 
 from ..resources.theme import Color, display_color, Metrics, Spacing
-from .canvas import Align, Blend, Canvas, draw_batch, FontStyle, Rect
+from .canvas import Align, Blend, Canvas, draw_batch, FontStyle, Polyline, Rect
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -48,7 +48,8 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     ) -> Self:
         """Retains chart geometry and vertex colors without requiring an active GPU context."""
         points = numpy.asarray(positions, dtype=numpy.float32).reshape(-1, 2)
-        colors = numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (len(points), 4))
+        colors = numpy.asarray(color, dtype=numpy.float32)
+        colors = colors.reshape(1, 4) if colors.shape in {(4,), (1, 4)} else numpy.broadcast_to(colors, (len(points), 4))
         elements = indices.map(lambda held: (numpy.asarray(held, dtype=numpy.uint32).tobytes(), held.shape))
         return cls(primitive=primitive, _positions=points.tobytes(), _colors=colors.tobytes(), _elements=elements, blend=blend, width=width)
 
@@ -60,7 +61,7 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @property
     def colors(self) -> NDArray[numpy.float32]:
         """Read-only vertex colors in source order."""
-        return numpy.frombuffer(self._colors, dtype=numpy.float32).reshape(-1, 4)
+        return numpy.broadcast_to(numpy.frombuffer(self._colors, dtype=numpy.float32).reshape(-1, 4), (len(self.positions), 4))
 
     @property
     def indices(self) -> Option[NDArray[numpy.uint32]]:
@@ -69,31 +70,34 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def _paint(self) -> Callable[[Canvas], None] | None:
-        primitive, points, colors, indices = self.primitive, self.positions, self.colors, self.indices
-        if not points.size or indices.map(lambda held: held.size == 0).default_value(value=False):
+        primitive, points, indices = self.primitive, self.positions, self.indices.to_optional()
+        if not points.size or (indices is not None and not indices.size):
             return None
-        if primitive in {"POINTS", "LINE_STRIP"} and isinstance(indices, Some):
-            order = indices.value.ravel()
-            points, colors = points[order], colors[order]
-            indices = NOTHING
-        match primitive:
-            case "POINTS":
-                records = numpy.concatenate((points, numpy.zeros_like(points), colors), axis=1)
-                data = gpu.types.GPUStorageBuf(gpu.types.Buffer("FLOAT", records.shape, memoryview(records)))
-                return partial(Canvas.points, data=data, count=len(points), size=self.width)
-            case "TRIS":
-                name = "FLAT_COLOR"
-                program = partial(Canvas.shader, name=name)
-            case _:
-                name = "POLYLINE_FLAT_COLOR"
-                program = partial(Canvas.lines, width=self.width, shader=name)
+        colors = numpy.frombuffer(self._colors, dtype=numpy.float32).reshape(-1, 4)
+        uniform = len(colors) == 1
+        if indices is not None and primitive in {"POINTS", "LINE_STRIP"}:
+            order = indices.ravel()
+            points, indices = points[order], None
+            if not uniform:
+                colors = colors[order]
+        if primitive == "POINTS":
+            records = numpy.concatenate((points, numpy.zeros_like(points), numpy.broadcast_to(colors, (len(points), 4))), axis=1)
+            data = gpu.types.GPUStorageBuf(gpu.types.Buffer("FLOAT", records.shape, memoryview(records)))
+            return partial(Canvas.points, data=data, count=len(points), size=self.width)
+        if primitive == "TRIS":
+            name = "UNIFORM_COLOR" if uniform else "FLAT_COLOR"
+            program = partial(Canvas.shader, name=name)
+        else:
+            polyline: Polyline = "POLYLINE_UNIFORM_COLOR" if uniform else "POLYLINE_FLAT_COLOR"
+            name, program = polyline, partial(Canvas.lines, width=self.width, shader=polyline)
+        color_attribute = {} if uniform else {"color": gpu.types.Buffer("FLOAT", colors.shape, memoryview(colors))}
         batch = batch_for_shader(
-            gpu.shader.from_builtin(name),
-            primitive,
-            {"pos": gpu.types.Buffer("FLOAT", points.shape, memoryview(points)), "color": gpu.types.Buffer("FLOAT", colors.shape, memoryview(colors))},
-            indices=indices.map(memoryview).to_optional(),
+            gpu.shader.from_builtin(name), primitive, {"pos": gpu.types.Buffer("FLOAT", points.shape, memoryview(points)), **color_attribute}, indices=None if indices is None else memoryview(indices)
         )
-        return lambda canvas: draw_batch(batch, program(canvas))
+        if not uniform:
+            return lambda canvas: draw_batch(batch, program(canvas))
+        color = tuple(map(float, colors[0]))
+        return lambda canvas: draw_batch(batch, program(canvas), color=color)
 
     def drawn(self, canvas: Canvas) -> None:
         """Draws cached geometry under its blend."""
@@ -229,7 +233,7 @@ def stop_histogram_chart(
     graded_color: Color = (0.35, 0.78, 1.0, 0.85),
     major_stops: tuple[float, ...] = (-6.0, -3.0, 0.0, 3.0),
 ) -> Chart:
-    """Charts precomputed EV stop-histogram bin counts (zero color/imaging imports) with cached `GPUBatch` layers."""
+    """Plots histogram counts by exposure stop with a shared vertical scale."""
     width = float(metrics.unit * UNITS)
     low, high = stop_range
     span = max(1e-6, high - low)

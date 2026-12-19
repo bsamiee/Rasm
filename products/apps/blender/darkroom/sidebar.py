@@ -3,6 +3,7 @@
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from enum import auto, Enum
 from functools import partial
+from itertools import chain
 from types import MappingProxyType
 from typing import Annotated, Final, override, TYPE_CHECKING
 
@@ -10,7 +11,8 @@ from bl_ui.space_image import IMAGE_HT_header
 from bl_ui.space_node import NODE_HT_header
 from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 
 from rasm.blender.commands.keymaps import Chord, Keymap
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
@@ -20,18 +22,19 @@ from rasm.blender.data.lifecycle.registration import acquired_rows, Declaration
 from rasm.blender.data.rna.conditions import Condition, Setting
 from rasm.blender.data.rna.descriptors import Descriptor, Scalar
 from rasm.blender.data.rna.enums import enum_choices
-from rasm.blender.data.rna.paths import rooted, Struct
+from rasm.blender.data.rna.paths import rna_definition, root_in, rooted, Struct
 from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender.render.compositor.effects import Entry
 from rasm.blender.render.compositor.entries import Enabled
-from rasm.blender.render.outputs.framing import camera_border, FrameSize, selection_border
+from rasm.blender.render.outputs.framing import camera_border, Framed, FrameSize, selection_border
 from rasm.blender.render.outputs.paths import ScenePaths
-from rasm.blender.settings.attachments import Attached, Attachment
+from rasm.blender.scene.shading import Materials, texture_setup
+from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.elements.menus import Append
 from rasm.blender.ui.elements.panels import Panel, PanelCopy, Sidebar
 from rasm.blender.ui.images.slices import SliceView
 from rasm.blender.ui.images.views import RESULT
-from rasm.blender.ui.layout.members import Member
+from rasm.blender.ui.layout.members import bound, LocatedMembers, Member
 from rasm.blender.ui.layout.rows import aligned, Collapsible, Keywords, Layout, native_row, OperatorButton, Property, realized, RowContent, RowDraw
 from rasm.blender.ui.layout.sections import Section
 from rasm.blender.ui.layout.text import Label
@@ -39,7 +42,7 @@ from rasm.blender.ui.resources.icons import Icon
 from rasm.blender.ui.screens.areas import Arrangement, Editor, EditorState, Located
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
-from .catalog import effect_chain
+from .catalog import CATEGORY, effect_chain
 from .color.looks import film_controls
 from .effects.finish.diagnostics import Difference, difference
 from .effects.grade.primary import tone_deck
@@ -79,10 +82,9 @@ class WorkflowSlot(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-CATEGORY: Final = "Darkroom"
-VIEW_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))
-COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=("CompositorNodeTree",))
-BORDER_ENABLED: Final = Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_border"]))
+VIEW_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
+COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
+BORDER_ENABLED: Final = Setting(descriptor=Descriptor.of(bpy.types.Scene, ("render", "use_border"), bpy.types.BoolProperty))
 EFFECT_MENU: Final = effect_chain.rows.menu
 SIDEBAR_TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, Some("UI"))
 
@@ -92,7 +94,7 @@ SIDEBAR_TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",
 class WorkflowStrip(bpy.types.PropertyGroup):
     """Active modality tab of the unified Darkroom strip on one screen."""
 
-    mode: Annotated[str, bpy.props.EnumProperty(name="Strip", description="Switch between Looks, Viewport Styles, Parameter Test Strip, and Views", items=enum_choices(StripMode))]
+    mode: Annotated[str, bpy.props.EnumProperty(name="Strip", items=enum_choices(StripMode))]
 
 
 class ModelAvailable(Condition, frozen=True, kw_only=True):
@@ -100,7 +102,7 @@ class ModelAvailable(Condition, frozen=True, kw_only=True):
 
     @override
     def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
-        return context.area is not None and any(isinstance(space, bpy.types.SpaceView3D) for space in context.area.spaces)
+        return any(isinstance(space, bpy.types.SpaceView3D) for area in root_in(bpy.types.Area, context).to_list() for space in area.spaces)
 
     @property
     @override
@@ -126,8 +128,7 @@ class ProofReady(Condition, frozen=True, kw_only=True, eq=False):
 # --- [STATE] ----------------------------------------------------------------------------
 
 MODEL_AVAILABLE: Final = IMAGE_SPACE & ModelAvailable()
-WORKFLOW_STRIP: Final = Attachment(key="workflow_strip", form=WorkflowStrip, owner=bpy.types.Screen)
-STRIP_MODE: Final = Member(root=WORKFLOW_STRIP, path=("mode",))
+STRIP_MODE: Final = Member(root=Attachment(key="workflow_strip", form=WorkflowStrip, owner=bpy.types.Screen), path=("mode",))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -135,7 +136,7 @@ STRIP_MODE: Final = Member(root=WORKFLOW_STRIP, path=("mode",))
 
 
 def picture_status(identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
-    """Read-only picture readiness line drawn in the Primary Tone Deck without touching pixels or data."""
+    """Shows the next step toward a picture for review."""
     match context.scene:
         case bpy.types.Scene() if bpy.app.is_job_running("RENDER"):
             return ({"text": "Rendering", "icon": "TIME"},)
@@ -152,18 +153,13 @@ def clipped_badge(identity: Identity, context: bpy.types.Context) -> Iterable[st
     return tuple({"text": f"{counts.high_percent:.1f}% clipped", "icon": "ERROR" if counts.high_union_count else "CHECKMARK"} for counts in clipping(identity, context).to_list())
 
 
-def framing_pixels(identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
-    """Read-only output frame resolution readout for the Views strip."""
-    match context.scene, FrameSize().bound(identity):
-        case bpy.types.Scene() as scene, Ok(framed):
-            width, height = framed.read(scene).pixels()
-            return (f"{width} x {height} px",)
-        case _:
-            return ()
+def framing_pixels(framed: Framed, context: bpy.types.Context) -> Iterable[str]:
+    """Shows the output width and height in pixels."""
+    return (f"{width} x {height} px" for scene in root_in(bpy.types.Scene, context).to_list() for width, height in (framed.read(scene).pixels(),))
 
 
 def files_sentence(identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
-    """Pure read-only summary sentence describing output format, depth, layer packing, and naming template."""
+    """Shows the output format, depth, media type, and naming template."""
     match context.scene:
         case bpy.types.Scene() as scene:
             settings = scene.render.image_settings
@@ -200,7 +196,7 @@ def review_render(call: Call[Empty]) -> Outcome[Answer]:
     match call.context.scene:
         case bpy.types.Scene(render_image=bpy.types.Image(type="RENDER_RESULT") as result):
             state = EditorState.of(bpy.types.SpaceImageEditor, {("image",): result, ("show_region_ui",): True})
-            return arrange_editor(call, state.map(lambda held: Editor(ui_type="IMAGE_EDITOR", state=held)), SIDEBAR_TAB)
+            return arrange_editor(call, state.map(lambda held: Editor(ui_type=IMAGE_HT_header.bl_space_type, state=held)), SIDEBAR_TAB)
         case _:
             return Error(Fault.of(Reason.ABSENT, "Render Result", member="render a picture first"))
 
@@ -208,7 +204,7 @@ def review_render(call: Call[Empty]) -> Outcome[Answer]:
 @Operator.of(Empty, condition=Some(MODEL_AVAILABLE), icon=Some("VIEW3D"), options=frozenset())
 def return_to_model(call: Call[Empty]) -> Outcome[Answer]:
     """Restore the 3D editor in this area."""
-    return arrange_editor(call, Ok(Editor(ui_type="VIEW_3D")))
+    return arrange_editor(call, Ok(Editor(ui_type=VIEW3D_HT_header.bl_space_type)))
 
 
 @Operator.of(Empty, icon=Some("OVERLAY"))
@@ -246,11 +242,11 @@ def render_property(*path: str, **keywords: Scalar) -> Property:
     return Property(target=Member(root=bpy.types.Scene, path=("render", *path)), keywords=keywords)
 
 
-def draw_strip(pages: Mapping[str, RowDraw], attached: Attached[WorkflowStrip], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
-    """Draws the active workflow strip page from its screen settings."""
-    screen = context.screen
-    if screen is not None and (draw := pages.get(attached.struct(screen).mode)) is not None:
-        draw(layout, holder, context)
+def draw_strip(pages: Mapping[str, RowDraw], members: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
+    """Draws the selector and page from the same bound screen member."""
+    _, (settings, field) = members[0]
+    aligned(layout).prop(settings, field, expand=True)
+    seq.iter(lambda draw: draw(layout, holder, context))(option.of_optional(pages.get(getattr(settings, field))).to_list())
 
 
 def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) -> Mapping[StripMode, tuple[RowContent, ...]]:
@@ -265,7 +261,13 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
 
     return {
         StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stacks.look, film_controls),
-        StripMode.STYLES: (Layout(rows=(styles, *extensions.get(WorkflowSlot.STYLE_SLICES, ())), visible=Some(VIEW_SPACE)),),
+        StripMode.STYLES: (
+            Layout(
+                rows=(styles, OperatorButton(target=texture_setup, keywords={"text": "Import Texture Set"}), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
+                visible=Some(VIEW_SPACE),
+                prerequisites=(Materials(),),
+            ),
+        ),
         StripMode.TEST_STRIP: (
             comparison(strip_proof, "Parameter Test Strip", "SEQ_STRIP_DUPLICATE"),
             Property(target=Member(root=STRIP, path=("count",)), keywords={"slider": True}),
@@ -273,10 +275,10 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
         ),
         StripMode.VIEWS: (
             Layout(rows=(camera_controls, *extensions.get(WorkflowSlot.CAMERA_PLAN, ())), visible=Some(VIEW_SPACE)),
-            readout(framing_pixels),
+            Layout(builder=Some(lambda identity: FrameSize().bound(identity).map(lambda framed: (Label(text=partial(framing_pixels, framed)),))), prerequisites=FrameSize.prerequisites),
             render_property("resolution_percentage", text="Scale", slider=True),
             Layout(rows=(render_property("resolution_x", text="Width"), render_property("resolution_y", text="Height")), container=Some(aligned)),
-            render_property("use_border", text="Render Region"),
+            render_property(BORDER_ENABLED.descriptor.prop.identifier, text="Render Region"),
             Layout(rows=(render_property("use_crop_to_border", text="Crop to Region"),), visible=Some(BORDER_ENABLED)),
             Layout(rows=(OperatorButton(target=camera_border), OperatorButton(target=selection_border)), container=Some(aligned), visible=Some(VIEW_SPACE)),
             Collapsible(
@@ -290,14 +292,14 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
 
 
 def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] = MappingProxyType({})) -> Panel:
-    """Builds Darkroom's declarative sidebar panel with Primary Tone Deck, Unified Strip, Layers & Effects, and Files Sentence."""
+    """Builds the sidebar with optional rows contributed by other workflows."""
     pages = strip_pages(extensions)
 
     def strip_content(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
-        return combined(
-            lambda attached, draws: (partial(draw_strip, dict(zip((mode.name for mode in pages), draws, strict=True)), attached),),
-            WORKFLOW_STRIP.bound(identity),
-            accumulated(realized(rows, identity) for rows in pages.values()),
+        return (
+            accumulated(realized(rows, identity) for rows in pages.values())
+            .bind(lambda draws: bound(identity, (STRIP_MODE,), partial(draw_strip, dict(zip((mode.name for mode in pages), draws, strict=True)))))
+            .map(lambda draw: (draw,))
         )
 
     return Panel(
@@ -334,23 +336,24 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                         tone_deck,
                         Layout(
                             rows=(
-                                Property(target=Member(root=FrameCharts.switches, path=("histogram",)), keywords={"toggle": True}, icon=Some("RNDCURVE")),
-                                Layout(rows=(readout(clipped_badge),), style={"ui_units_x": 8.0}),
+                                Layout(
+                                    rows=(
+                                        Property(target=Member(root=FrameCharts.switches, path=("histogram",)), keywords={"toggle": True}, icon=Some("RNDCURVE")),
+                                        Layout(rows=(readout(clipped_badge),), style={"ui_units_x": 8.0}),
+                                    ),
+                                    container=Some(aligned),
+                                ),
+                                Collapsible(key=Some("scopes_and_overlays"), title=Some("Scopes & Overlays"), default_closed=True, rows=(scopes,)),
                             ),
-                            container=Some(aligned),
                             visible=Some(RESULT),
                         ),
-                        Layout(rows=(Collapsible(key=Some("scopes_and_overlays"), title=Some("Scopes & Overlays"), default_closed=True, rows=(scopes,)),), visible=Some(RESULT)),
                     ),
                 ),
                 Section(
                     key="unified_strip",
                     title=Some("Strip"),
                     opened=True,
-                    rows=(
-                        Layout(rows=(Property(target=STRIP_MODE, keywords={"expand": True}),), container=Some(aligned)),
-                        Layout(builder=Some(strip_content), prerequisites=acquired_rows(row for rows in pages.values() for row in rows)),
-                    ),
+                    rows=(Layout(builder=Some(strip_content), prerequisites=(*STRIP_MODE.prerequisites, *acquired_rows(chain.from_iterable(pages.values())))),),
                 ),
                 Collapsible(
                     key=Some("layers_and_effects"),
@@ -360,7 +363,7 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                             rows=(
                                 render_property("use_compositing", text="Composite", toggle=True),
                                 EFFECT_MENU.opener(text="Add Effect", icon=Some("ADD")),
-                                OperatorButton(target=toggle_difference_proof, keywords={"text": "Difference"}, icon=Some("OVERLAY")),
+                                OperatorButton(target=toggle_difference_proof, keywords={"text": "Difference"}),
                             ),
                             container=Some(aligned),
                         ),
@@ -386,8 +389,8 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                 ),
             ),
         ),
-        at=Sidebar(space="VIEW_3D", category=CATEGORY),
-        copies=(PanelCopy(at=Sidebar(space="IMAGE_EDITOR", category=CATEGORY)), PanelCopy(at=Sidebar(space="NODE_EDITOR", category=CATEGORY), condition=Some(COMPOSITOR_SPACE))),
+        at=Sidebar(space=VIEW3D_HT_header.bl_space_type, category=CATEGORY),
+        copies=tuple(PanelCopy(at=Sidebar(space=header.bl_space_type, category=CATEGORY), condition=condition) for header, condition, _, _ in _EDITORS[1:]),
         icon="IMAGE_DATA",
         options=frozenset({"HIDE_HEADER"}),
     )
@@ -396,20 +399,16 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def workflow_keymap(keymap: str, *bindings: tuple["EventTypeItems", Placement]) -> Keymap:
-    """Declares a sidebar opener and editor-specific Alt-Shift shortcuts."""
-    return Keymap(keymap=keymap, bindings=tuple((Chord(type=key, alt=1, shift=1), target) for key, target in (("D", Placement(show_darkroom)), *bindings)))
-
-
-OPEN_BUTTON: Final = OperatorButton(target=show_darkroom, keywords={"text": CATEGORY})
+_OPEN_BUTTON: Final = OperatorButton(target=show_darkroom, keywords={"text": CATEGORY})
+_EDITORS: Final[tuple[tuple[type[VIEW3D_HT_header | IMAGE_HT_header | NODE_HT_header], Option[Condition], str, tuple[tuple["EventTypeItems", Placement], ...]], ...]] = (
+    (VIEW3D_HT_header, NOTHING, "3D View", (("K", EFFECT_MENU.popup), ("R", Placement(review_render)))),
+    (IMAGE_HT_header, NOTHING, "Image", (("K", EFFECT_MENU.popup), ("R", Placement(return_to_model)), ("L", Placement(proof.opening)), ("T", Placement(strip_proof.opening)))),
+    (NODE_HT_header, Some[Condition](COMPOSITOR_SPACE), "Node Editor", ()),
+)
 rows: Final[tuple[Declaration, ...]] = (
     workflow_panel(),
-    Append(target=VIEW3D_HT_header, rows=(OPEN_BUTTON,)),
-    Append(target=IMAGE_HT_header, rows=(OPEN_BUTTON,)),
-    Append(target=NODE_HT_header, rows=(OPEN_BUTTON,), condition=Some(COMPOSITOR_SPACE)),
-    workflow_keymap("3D View", ("K", EFFECT_MENU.popup), ("R", Placement(review_render))),
-    workflow_keymap("Image", ("K", EFFECT_MENU.popup), ("R", Placement(return_to_model)), ("L", Placement(proof.opening)), ("T", Placement(strip_proof.opening))),
-    workflow_keymap("Node Editor"),
+    *(Append(target=header, rows=(_OPEN_BUTTON,), condition=condition) for header, condition, _, _ in _EDITORS),
+    *(Keymap(keymap=keymap, bindings=tuple((Chord(type=key, alt=1, shift=1), target) for key, target in (("D", _OPEN_BUTTON.placement), *bindings))) for _, _, keymap, bindings in _EDITORS),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

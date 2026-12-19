@@ -74,15 +74,14 @@ class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     transfer: ColorTransfer
 
     def drawn(self, canvas: Canvas) -> None:
-        """Draws the circular `POST_PIXEL` loupe at the cursor sampling the cached full-resolution texture."""
+        """Magnifies image pixels under the cursor."""
         diameter = min(canvas.metrics.unit * 8.0, 0.75 * min(canvas.extent.width, canvas.extent.height))
         match canvas.pointer:
             case Some((x, y)) if canvas.extent.contains(x, y) and diameter > 4.0:
                 view = canvas.region.view2d.region_to_view(x, y)
                 u, v = float(view[0]), float(view[1])
-                match u, v:
-                    case _ if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
-                        canvas.clipped(canvas.extent, partial(self.draw_sample, canvas, (x, y), (u, v), diameter))
+                if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
+                    canvas.clipped(canvas.extent, partial(self.draw_sample, canvas, (x, y), (u, v), diameter))
 
     def draw_sample(self, canvas: Canvas, center: tuple[float, float], uv: tuple[float, float], diameter: float, /) -> None:
         """Composites the magnifier and its caption at a visible image coordinate."""
@@ -113,7 +112,7 @@ def displayed_slot(scene: bpy.types.Scene | None, space: bpy.types.SpaceImageEdi
 
 @cache
 def loupe_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
-    """Compiles the circular pixel-loupe `POST_PIXEL` shader and unit quad once per extension session."""
+    """Builds the shader and quad for the circular pixel loupe."""
     vertex = "void main() { local = pos; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }"
     fragment = """
 vec3 linear_to_srgb(vec3 c) {
@@ -196,11 +195,7 @@ def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Origin
 
         def neutralized(scene: bpy.types.Scene, prior: Snapshot) -> Outcome[Original]:
             restore = partial(restore_view, ref, Handle.of(scene), prior)
-            match assigned(scene, NEUTRAL_VIEW):
-                case Ok():
-                    return Ok(redraw(restore))
-                case Error(faults):
-                    return Error((*faults, *restore().swap().default_value(())))
+            return assigned(scene, NEUTRAL_VIEW).map(lambda _: redraw(restore)).map_error(lambda faults: (faults[0], *faults[1:], *restore().swap().default_value(())))
 
         def capture(scene: bpy.types.Scene) -> Outcome[Original]:
             return Snapshot.capture(scene, Some(VIEW_DESCRIPTORS), inactive=True).bind(partial(neutralized, scene))
@@ -240,11 +235,10 @@ def toggle_chrome(call: Call[Empty]) -> Outcome[Answer]:
             key = (ref, space.as_pointer())
 
             def completed(_: None) -> Answer:
-                match visible:
-                    case True:
-                        saved[key] = current
-                    case False:
-                        saved.pop(key, None)
+                if visible:
+                    saved[key] = current
+                else:
+                    saved.pop(key, None)
                 at.area.tag_redraw()
                 return Done()
 

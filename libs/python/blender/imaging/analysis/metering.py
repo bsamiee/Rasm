@@ -94,8 +94,7 @@ class Samples(Frozen, frozen=True, kw_only=True, eq=False):
 
     def peak(self) -> Option[float]:
         """Returns covered percentile PQ peak in cd/m² through the SMPTE ST 2084 EOTF, absent without covered samples."""
-        found = (greatest := self.color.max(axis=-1))[self.covered & numpy.isfinite(greatest)]
-        return _sampled(found).map(lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0))))
+        return pq_peak(self.color, self.covered)
 
     def percentile(self, rank: float) -> Option[float]:
         """Returns covered luminance at `rank` percentile."""
@@ -431,6 +430,14 @@ def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option
     return Some(values) if values.size else NOTHING
 
 
+def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> Option[float]:
+    """Returns the covered percentile of the largest straight PQ channel, in cd/m²."""
+    codes = color.max(axis=-1)
+    return _sampled(codes[covered & numpy.isfinite(codes)]).map(
+        lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
+    )
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "ClippedCounts", "Clipping", "Extent", "Histogram", "Meter", "Reach", "Samples", "StopHistogram", "TileTones", "Vectorscope"]
+__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "ClippedCounts", "Clipping", "Extent", "Histogram", "Meter", "Reach", "Samples", "StopHistogram", "TileTones", "Vectorscope", "pq_peak"]

@@ -1,4 +1,4 @@
-"""Light rigs placed about target by delivered irradiance, Blender 5.4 physical light controls, and scene-linear reference synthesis."""
+"""Light rigs placed about target by delivered irradiance, physical light controls, and scene-linear reference synthesis."""
 
 from enum import IntEnum
 from functools import partial
@@ -61,7 +61,7 @@ class Spot(Case, frozen=True, kw_only=True):
 
 
 class Disk(Case, frozen=True, kw_only=True):
-    """Disk area light facing target with native Blender 5.4 beam `spread` in radians."""
+    """Disk area light facing target with native beam `spread` in radians."""
 
     spread: Spread = math.pi
 
@@ -74,7 +74,7 @@ class Sun(Case, frozen=True, kw_only=True):
 
 
 class Light(msgspec.Struct, frozen=True, kw_only=True):
-    """Rig light with irradiance offset, Blender 5.4 exposure/normalize controls, blackbody temperature, and optional IES profile."""
+    """Rig light with irradiance offset, exposure/normalize controls, blackbody temperature, and optional IES profile."""
 
     role: LightRole = LightRole.KEY
     emitter: Emitter = Disk()

@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color import colorimetry
-from rasm.imaging.color.processors import rgb, Stops
+from rasm.imaging.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome
 from rasm.records.fields import Case
 
@@ -134,8 +134,10 @@ def colored(values: Mapping[Key, Value], current: Spectrum, /, *path: Step) -> O
     )
 
 
-def spectrum(identity: Identity, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config) -> Outcome[NDArray[numpy.float64]]:
-    """Evaluates scene-linear RGB of linear tints, host ramps, or unit-luminance blackbodies integrated against the observer at each tone."""
+def spectrum(
+    identity: Identity, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
+) -> Outcome[NDArray[numpy.float64]]:
+    """Samples authored RGB tints and ramps or maps unit-luminance blackbodies to the requested working space."""
     match request:
         case Tint(start=start, end=end):
             return Ok((1.0 - tones[:, None]) * numpy.asarray(start[:3]) + tones[:, None] * numpy.asarray(end[:3]))
@@ -143,7 +145,7 @@ def spectrum(identity: Identity, request: Spectrum, tones: NDArray[numpy.float64
             gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", W),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
             return sampled(identity, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
         case Incandescence(cool=cool, hot=hot):
-            return rgb(config, PyOpenColorIO.ROLE_SCENE_LINEAR, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
+            return rgb(config, working, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -32,10 +32,8 @@ def node_size(node: bpy.types.Node, scale: float) -> tuple[float, float]:
     """Measured node box in UI units, falling back to native width/height estimates before first draw."""
     measured = node.dimensions
     width, height = measured.x, measured.y
-    return (
-        width / scale if width > 0.0 else max(node.width, node.bl_width_default),
-        height / scale if height > 0.0 else max(node.height, node.bl_height_default, 40.0 + 22.0 * max(len(node.inputs), len(node.outputs), 1)),
-    )
+    rows = sum(socket.enabled and not socket.hide for socket in chain(node.inputs, node.outputs)) if height == 0.0 and not node.hide else 0
+    return (width / scale if width > 0.0 else max(node.width, node.bl_width_default), height / scale if height > 0.0 else max(node.height, node.bl_height_default, 40.0 + 22.0 * rows))
 
 
 def arranged_positions[K: Hashable](
@@ -86,7 +84,9 @@ def arranged_positions[K: Hashable](
     }
 
 
-def compute_moves(tree: bpy.types.NodeTree, marked: Mapping[str, bpy.types.Node], /, *, across: float, down: float, band: float) -> Iterable[tuple[bpy.types.Node, tuple[float, float]]]:
+def compute_moves(
+    tree: bpy.types.NodeTree, marked: Mapping[str, bpy.types.Node], /, *, across: float, down: float, band: float, beside: Iterable[bpy.types.Node] = ()
+) -> Iterable[tuple[bpy.types.Node, tuple[float, float]]]:
     scale = root_in(bpy.types.Preferences, bpy.context).map(lambda preferences: preferences.system.ui_scale).default_value(1.0)
     sizes = {name: node_size(node, scale) for name, node in marked.items()}
     slots = {socket: slot for node in marked.values() for slot, socket in enumerate(node.outputs)}
@@ -97,7 +97,13 @@ def compute_moves(tree: bpy.types.NodeTree, marked: Mapping[str, bpy.types.Node]
         for source, outlet, target, _ in (endpoints(link),)
         if source != target and outlet in slots and target.name in marked
     )
-    arranged = arranged_positions(sizes, links, lambda name: marked[name].parent, lambda name: marked[name].location_absolute.to_tuple(), across=across, down=down, band=band)
+    boundary = max((node.location_absolute.x + node_size(node, scale)[0] + across for node in beside), default=None)
+
+    def origin(name: str) -> tuple[float, float]:
+        at = marked[name].location_absolute
+        return (at.x if boundary is None else max(at.x, boundary), at.y)
+
+    arranged = arranged_positions(sizes, links, lambda name: marked[name].parent, origin, across=across, down=down, band=band)
     return ((marked[name], at) for name, at in arranged.items() if not LOCATION.equal(LOCATION.read(marked[name]), at))
 
 
@@ -106,9 +112,12 @@ def node_moves(tree: bpy.types.NodeTree, identity: Identity, *, across: float = 
     return tuple((node.name, at) for node, at in compute_moves(tree, placeable_nodes(tree, identity), across=across, down=down, band=band))
 
 
-def arrange_tree(tree: bpy.types.NodeTree, identity: Identity, *, across: float = 80.0, down: float = 20.0, band: float = 60.0) -> Outcome[bool]:
-    """Applies layered positions to owned nodes and reports whether any changed."""
-    moves = compute_moves(tree, placeable_nodes(tree, identity), across=across, down=down, band=band)
+def arrange_tree(tree: bpy.types.NodeTree, identity: Identity, *, across: float = 80.0, down: float = 20.0, band: float = 60.0, nodes: Iterable[bpy.types.Node] | None = None) -> Outcome[bool]:
+    """Arranges owned nodes, or places the supplied nodes beside the rest of the tree."""
+    moving = placeable_nodes(tree, identity) if nodes is None else {node.name: node for node in nodes if not isinstance(node, bpy.types.NodeFrame)}
+    parents = {node.parent for node in moving.values()}
+    beside = () if nodes is None else (node for node in tree.nodes if node.name not in moving and node not in parents)
+    moves = compute_moves(tree, moving, across=across, down=down, band=band, beside=beside)
     return accumulated(starmap(LOCATION.write, moves)).map(lambda rows: any(row.is_some() for row in rows))
 
 

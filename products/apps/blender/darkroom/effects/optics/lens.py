@@ -1,4 +1,4 @@
-"""Lens optics of the frame: variable-radius bokeh through the iris, native FFT aperture PSF convolution, circular radial distortion with ST map export, lateral spectral aberration with axial iris defocus, and highlight-protected edge falloff."""
+"""Iris blur, radial distortion with ST map export, chromatic aberration, and vignette falloff."""
 
 from collections.abc import Mapping
 from enum import auto, Enum
@@ -141,7 +141,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
 
 
 class AperturePsf(CompositorRecord, frozen=True, kw_only=True):
-    """Spatially invariant aperture point-spread blur through Blender 5.4 native FFT `CompositorNodeConvolve`."""
+    """Uniform point-spread blur shaped by the iris."""
 
     aperture: Annotated[Aperture, msgspec.Meta(description="Bladed iris aperture")] = Aperture()
     radius: Annotated[NonNegative, msgspec.Meta(description="PSF circumradius over greater frame side")] = 0.006
@@ -149,26 +149,23 @@ class AperturePsf(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Convolves the stage input with `Aperture.psf_kernel` via `CompositorNodeConvolve` (`Float Kernel` achromatic, `Color Kernel` chromatic)."""
+        """Convert the camera-relative radius to pixels and convolve the frame with the iris response."""
 
         def built(raster: Raster) -> Expr:
             radius_px = self.radius / float(raster.step[1])
-            match self.aperture.obstruction >= 1.0 or radius_px <= 0.0:
-                case True:
-                    return shell.color
-                case False:
-                    content = content_hash(Aperture, self.aperture, radius_px, self.chromatic_shift, providers=(numpy,))
-                    kernel = Generated(
-                        ownership=PSF_KERNELS,
-                        content=content,
-                        name="Aperture PSF",
-                        plane=lambda: Ok(self.aperture.psf_kernel(radius_px, chromatic_shift=self.chromatic_shift)),
-                        tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)),
-                    )
-                    image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(PSF_KERNELS.key)
-                    chromatic = self.chromatic_shift != 0.0
-                    convolved = convolve_psf(shell.color, image if chromatic else image["Red"], color=chromatic, normalize=False).keyed("aperture_psf")
-                    return mixed(shell.input(PSF_MIX), shell.color, convolved)
+            if self.aperture.obstruction >= 1.0 or radius_px <= 0.0:
+                return shell.color
+            kernel = Generated(
+                ownership=PSF_KERNELS,
+                content=content_hash(Aperture, self.aperture, radius_px, self.chromatic_shift, providers=(numpy,)),
+                name="Aperture PSF",
+                plane=lambda: Ok(self.aperture.psf_kernel(radius_px, chromatic_shift=self.chromatic_shift)),
+                tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)),
+            )
+            image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(PSF_KERNELS.key)
+            chromatic = self.chromatic_shift != 0.0
+            convolved = convolve_psf(shell.color, image if chromatic else image["Red"], color=chromatic, normalize=False).keyed("aperture_psf")
+            return mixed(shell.input(PSF_MIX), shell.color, convolved)
 
         return shell.rasters.map(lambda pair: Ok(pair[0])).default_with(shell.camera).map(built)
 

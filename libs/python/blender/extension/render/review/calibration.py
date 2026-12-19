@@ -66,8 +66,8 @@ class Calibrating(bpy.types.PropertyGroup):
     space: Annotated[
         str,
         bpy.props.EnumProperty(
-            name="Space",
-            description="Reference value colorspace",
+            name="Export Space",
+            description="Reference primaries for exported transforms. Live corrections use scene-linear RGB",
             items=lambda _owner, _context: choices(
                 (space.getName(), space.getName(), space.getDescription())
                 for space in PyOpenColorIO.GetCurrentConfig().getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
@@ -126,12 +126,12 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Warns of a fit conditioned past the ceiling."""
         return (("WARNING", f"Fitted transform poorly conditioned ({fit.condition:.2e}), check chart alignment"),) if fit.condition > self.ceiling else ()
 
-    def calibrated(self, identity: Identity, chosen: Calibrating) -> Outcome[Calibrated]:
-        """Returns the chosen direction's calibration, normalized and without gain as chosen, with the choices and the fit it came from."""
+    def calibrated(self, identity: Identity, chosen: Calibrating, *, reference_space: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Calibrated]:
+        """Fit the chosen chart in scene RGB, with optional destination primaries for file export."""
         config, target = PyOpenColorIO.GetCurrentConfig(), Aim[chosen.target]
         forward = PyOpenColorIO.TransformDirectionFromString(chosen.direction) == PyOpenColorIO.TRANSFORM_DIR_FORWARD
         linear = PyOpenColorIO.ROLE_SCENE_LINEAR
-        target_space = chosen.space if target is Aim.REFERENCE else linear
+        target_space = reference_space if target is Aim.REFERENCE else linear
 
         def held(image: bpy.types.Image | None, role: str) -> Outcome[tuple[bpy.types.Image, PlacedChart]]:
             return option.of_optional(image).to_result_with(lambda: Fault.of(Need.CHOSEN, role)).bind(lambda found: self.charts.charting.record(identity, found).map(lambda record: (found, record)))
@@ -176,7 +176,12 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def fitting[T: bpy.types.PropertyGroup](self, call: Call[T]) -> Outcome[Calibrated]:
         """Returns the calling scene's calibration choices with the calibration they fit and its fit."""
-        return rooted(bpy.types.Scene, call.context).bind(lambda scene: self.calibrations.read(call.identity, scene)).bind(partial(self.calibrated, call.identity))
+
+        def fit(chosen: Calibrating) -> Outcome[Calibrated]:
+            space = chosen.space if isinstance(call.properties, Baking | Writing) else PyOpenColorIO.ROLE_SCENE_LINEAR
+            return self.calibrated(call.identity, chosen, reference_space=space)
+
+        return rooted(bpy.types.Scene, call.context).bind(lambda scene: self.calibrations.read(call.identity, scene)).bind(fit)
 
     # --- [COMMANDS]
 
@@ -187,7 +192,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             calibration = found.calibration
             rows = dict(zip(("red", "green", "blue"), map(tuple, calibration.matrix.tolist()), strict=True))
             return chosen.edit(lambda live: inserted(live.tree, live.active, live.cursor, color_matrix.group, call.identity, inputs={**rows, "gain": math.exp2(calibration.exposure)})).map(
-                lambda _: Done(notes=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix"))),
+                lambda _: Done(notes=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
             )
 
         return self.fitting(call).bind(lambda found: NodeEditing.of(call.context).bind(lambda chosen: spliced(chosen, found)))

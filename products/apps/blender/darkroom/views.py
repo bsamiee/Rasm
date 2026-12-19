@@ -7,6 +7,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Final
 
+from bl_ui.properties_data_camera import DATA_PT_lens
 import bpy
 from expression import Error, Ok, Some
 
@@ -18,7 +19,7 @@ from rasm.blender.data.rna.descriptors import Value, written
 from rasm.blender.data.rna.enums import enum_choices
 from rasm.blender.data.rna.paths import RnaPath, Struct
 from rasm.blender.scene.cameras import viewport_camera
-from rasm.blender.ui.layout.rows import FUNCTIONS, Layout, OperatorButton
+from rasm.blender.ui.layout.rows import Layout
 from rasm.blender.ui.screens.areas import AreaRef, EditorState, Located
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -74,11 +75,9 @@ _STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _identity: nul
 @Operator.of(Styled, icon=Some("SHADING_SOLID"), options=frozenset())
 def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
     """Change the active viewport's style and retain its prior settings for restoration."""
-    match call.context.space_data:
-        case bpy.types.SpaceView3D():
-            choice = Style[call.properties.style]
-        case _:
-            return Error(Fault.of(Reason.UNMET, "Viewport Style", member="3D View"))
+    if not isinstance(call.context.space_data, bpy.types.SpaceView3D):
+        return Error(Fault.of(Reason.UNMET, "Viewport Style", member="3D View"))
+    choice = Style[call.properties.style]
 
     def applied(at: Located, key: AreaRef, settings: EditorState) -> Outcome[Answer]:
         history = _STYLES[call.identity]
@@ -86,11 +85,10 @@ def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
         target = EditorState(values=tuple((original | dict(settings.values)).items()))
 
         def remembered(prior: EditorState) -> Answer:
-            match choice:
-                case Style.PREVIOUS:
-                    history.pop(key, None)
-                case _:
-                    history[key] = EditorState(values=tuple((dict(prior.values) | original).items()))
+            if settings.values:
+                history[key] = EditorState(values=tuple((dict(prior.values) | original).items()))
+            else:
+                history.pop(key, None)
             at.area.tag_redraw()
             return Done() if prior.values else Unchanged(reason="Viewport style already matches")
 
@@ -134,30 +132,21 @@ def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: St
     camera_object = owner.camera
     if camera_object is None or not isinstance(camera := camera_object.data, bpy.types.Camera):
         return
-    if owner is space and camera_object != scene.camera:
+    if camera_object != scene.camera:
         layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use as Scene Camera", icon="RENDER_STILL")
-    layout.prop(camera, "type", text="Projection")
-    match camera.type:
-        case "PERSP":
-            layout.prop(camera, "angle" if camera.lens_unit == "FOV" else "lens")
-            layout.prop(camera, "lens_unit")
-        case "ORTHO":
-            layout.prop(camera, "ortho_scale")
-        case "PANO":
-            layout.prop(camera, "panorama_type")
-        case "CUSTOM":
-            layout.prop(camera, "custom_mode", expand=True)
-            shader = layout.row(align=True)
-            shader.prop(camera, "custom_filepath" if camera.custom_mode == "EXTERNAL" else "custom_shader", text="")
-            shader.context_pointer_set("object", camera_object)
-            shader.operator(dotted(bpy.ops.object.camera_custom_update), text="", icon="FILE_REFRESH")
+    lens = layout.row(align=True)
+    lens.prop(camera, "type", text="Projection")
+    lens.context_pointer_set("camera", camera)
+    lens.context_pointer_set("object", camera_object)
+    lens.popover(panel=DATA_PT_lens.__name__, text="Lens")
 
 
-def _styles(layout: bpy.types.UILayout) -> bpy.types.UILayout:
-    return layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+def _styles(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
+    grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+    grid.operator_enum(identity.name(bpy.types.Operator, set_view_style.key), "style")
 
 
-styles: Final = Layout(rows=(OperatorButton(target=set_view_style, function=FUNCTIONS["operator_enum"], keywords={"property": "style"}),), container=Some(_styles), prerequisites=(_STYLES,))
+styles: Final = Layout(builder=Some(lambda identity: Ok((partial(_styles, identity),))), prerequisites=(_STYLES, set_view_style))
 camera_controls: Final = Layout(builder=Some(lambda identity: Ok((partial(_camera_controls, identity),))), prerequisites=(render_from_viewport_camera,))
 
 

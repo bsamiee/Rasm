@@ -46,6 +46,7 @@ from .temporal import temporal_denoise
 
 _passes: Final = RoutingRow()
 _export: Final = Export(selected=lambda identity, context: RenderHistory.selected(identity, context).map(snd), layering=(effect_chain.stacks.layering, _passes.layering))
+_render_members: Final = bpy.types.RenderSettings.bl_rna.properties
 _render_sets: Final = RenderSet(
     capture=EffectSetups(effects=effect_chain.rows, tile=Some(effect_chain.tiles.icon)),
     categories=(
@@ -75,7 +76,7 @@ _render_sets: Final = RenderSet(
                 ("cycles", "max_subdivisions"),
             ),
         ),
-        Category(key="motion_blur", settings=(("render", "use_motion_blur"), ("render", "motion_blur_shutter"), ("render", "motion_blur_position"), ("render", "motion_blur_shutter_curve"))),
+        Category(key="motion_blur", settings=tuple(("render", prop.identifier) for prop in _render_members if "motion_blur" in prop.identifier)),
         Category(
             key="film",
             settings=(
@@ -93,11 +94,7 @@ _render_sets: Final = RenderSet(
             settings=(
                 *AddPresetPerformance.preset_values,
                 ("cycles", "use_auto_tile"),
-                ("render", "compositor_device"),
-                ("render", "compositor_precision"),
-                ("render", "compositor_denoise_device"),
-                ("render", "compositor_denoise_preview_quality"),
-                ("render", "compositor_denoise_final_quality"),
+                *(("render", prop.identifier) for prop in _render_members if prop.identifier.startswith("compositor_") and not prop.identifier.startswith("compositor_proxy_")),
             ),
         ),
         Category(key="color_management", settings=(("display_settings",), ("view_settings",), ("sequencer_colorspace_settings",))),
@@ -107,13 +104,10 @@ _render_sets: Final = RenderSet(
 )
 _slots: Final = RenderSlots(render=effect_chain.render.rendered)
 _batch: Final = QueueRun(sets=_render_sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
-_production_panels: Final = (
-    Panel(section=_render_sets.section, at=Beside(RENDER_PT_color_management)),
-    Panel(section=_batch.section, at=Beside(RENDER_PT_color_management), children=(Preflight().section, temporal_denoise.section)),
-)
+_queue_sections: Final = (_batch.section, Preflight().section, temporal_denoise.section)
 _exports: Final = tuple(OperatorButton(target=command) for command in (_export.still, _export.linear, *_export.layered))
 render_picture: Final = OperatorButton(target=_slots.rendering, keywords={"text": "Render Picture"}, icon=Some("RENDER_STILL"))
-production: Final = tuple(section for panel in _production_panels for section in (panel.section, *panel.children))
+production: Final = (_render_sets.section, *_queue_sections)
 delivery: Final = Section(
     key="deliver_files",
     title=Some("Deliver"),
@@ -147,7 +141,8 @@ rows: Final = (
     Panel(section=_passes.section(), at=Child(parent=VIEWLAYER_PT_layer_passes), copies=(PanelCopy(at=Child(parent=CYCLES_RENDER_PT_passes)),)),
     Panel(section=LAYERS, at=Child(parent=VIEWLAYER_PT_layer), children=(OVERRIDES, COLLECTIONS)),
     Panel(section=FREESTYLE, at=Child(parent=VIEWLAYER_PT_freestyle)),
-    *_production_panels,
+    Panel(section=production[0], at=Beside(RENDER_PT_color_management)),
+    Panel(section=_queue_sections[0], at=Beside(RENDER_PT_color_management), children=_queue_sections[1:]),
     Panel(section=_slots.section, at=Beside(IMAGE_PT_render_slots)),
 )
 

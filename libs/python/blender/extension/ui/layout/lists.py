@@ -1,4 +1,4 @@
-"""Collection lists drawn through Blender 5.4 `UIList` with native region-owned active index when no active property is bound."""
+"""Native collection lists with region-owned or RNA-bound selection."""
 
 import builtins
 from collections.abc import Callable, Generator
@@ -77,7 +77,7 @@ class Drag:
 
 
 class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
-    """`UIList` over a host collection using native Blender 5.4 region-owned selection (`None`, `""`) when `active` is omitted."""
+    """Draws a host collection with region-owned selection when `active` is omitted."""
 
     # --- [STATE]
 
@@ -116,7 +116,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
     # --- [SELECTION]
 
     def picked(self, identity: Identity) -> Outcome[Callable[[Struct, bpy.types.Context], tuple[Struct, ...]]]:
-        """Reads the active item at the drawing holder using bound `active` or Blender 5.4 `Region.active_item_index_get`."""
+        """Reads the selected item at the drawing holder."""
         name = identity.name(bpy.types.UIList, self.key)
 
         return self._selection(identity).map(lambda parts: partial(picked_item, name, *parts))
@@ -164,7 +164,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
         holder: Struct,
         context: bpy.types.Context,
     ) -> None:
-        """Draws the list using native 5.4 region-owned selection (`None`, `""`) when `selection` is Nothing, or bound RNA `active` otherwise."""
+        """Draws the list and its controls over the live collection."""
 
         def shown(listing: At, active: tuple[Native | None, str]) -> None:
             paths = (
@@ -195,7 +195,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
     # --- [RESOLUTION]
 
     def _resolved(self, identity: Identity) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
-        """Resolves the collection, optional `active` property, and optional index member (Nothing when using native 5.4 region-owned active index)."""
+        """Resolves the collection and any bound selection members."""
 
         def resolved(listing: Member[type[Struct]], pointing: Option[Member[type[Struct]]]) -> Outcome[tuple[ResolvedMember[bpy.types.CollectionProperty], Option[Selection]]]:
             selection = pointing.map(lambda member: member.resolved().map(lambda bound: Some(self._index(identity, listing, member, bound)))).default_value(Ok(NOTHING))
@@ -227,7 +227,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
     # --- [REGISTRATION]
 
     def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
-        """Acquires attachment, drag operator, list class, and row context menu without registering hidden `IntProperty` shims when `active` is omitted."""
+        """Acquires the list class, row menu, drag operator, and selection attachments."""
 
         def drag_item(_call: Call[Empty]) -> Outcome[Answer]:
             """Drags the active item by list rows, Escape restoring its row."""
@@ -338,12 +338,14 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
                 names.prop(ui, "filter_name", text="", icon="VIEWZOOM", placeholder="Search")
                 names.prop(ui, "use_filter_invert", toggle=True, icon_only=True, icon="ARROW_LEFTRIGHT")
 
-                def sorted_by(sorts: bpy.types.UILayout) -> None:
+                if not ui.use_filter_sort_lock:
+                    sorts = line.row(align=True)
                     sorts.prop(ui, "use_filter_sort_alpha", toggle=True, icon_only=True)
                     sorts.prop(ui, "use_filter_sort_reverse", toggle=True, icon_only=True, icon="SORT_DESC" if ui.use_filter_sort_reverse else "SORT_ASC")
 
-                seq.iter(sorted_by)(option.of_optional(None if ui.use_filter_sort_lock else line.row(align=True)).to_list())
-                seq.iter(lambda form: seq.iter(lambda member: layout.prop(ui, member))(annotated(form)))(self.filters.to_list())
+                if isinstance(filters := self.filters, Some):
+                    for member in annotated(filters.value):
+                        layout.prop(ui, member)
 
             filtering = {"filter_items": filter_items} if dragging or self.where.is_some() or order.is_some() else {}
             declared = self.filters.map(lambda form: {"__annotations__": annotated(form), "draw_filter": draw_filter}).default_value({})
@@ -353,7 +355,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
 
     @contextmanager
     def _menu(self, identity: Identity, name: str) -> Generator[Outcome[None]]:
-        """Appends the menu rows to the list row context menu without private `_bpy_types` imports."""
+        """Holds the list's row context menu for the registration scope."""
         match realized(self.menu, identity):
             case Ok(draw):
                 remove = hook_draw(UI_MT_list_item_context_menu, partial(draw_list_menu, name, draw))
@@ -469,12 +471,10 @@ def selected_index(collection: ResolvedMember[bpy.types.CollectionProperty], act
 
 def write_selected(collection: ResolvedMember[bpy.types.CollectionProperty], active: ResolvedMember, owner: Struct, index: int) -> None:
     """Points the active pointer at the item at index, clearing it for a negative index."""
-    seq.iter(lambda write: write())(
-        partial(setattr, holder, key, members[index] if index >= 0 else None)
-        for members in collection.at(owner, bpy.context).starmap(getattr).to_list()
-        if index < len(members)
-        for holder, key in active.at(owner, bpy.context).to_list()
-    )
+    members = collection.at(owner, bpy.context).starmap(getattr)
+    if isinstance(members, Some) and index < len(members.value) and isinstance(address := active.at(owner, bpy.context), Some):
+        holder, key = address.value
+        setattr(holder, key, members.value[index] if index >= 0 else None)
 
 
 def region_index(context: bpy.types.Context, name: str, list_id: str) -> Option[Index]:
@@ -483,7 +483,7 @@ def region_index(context: bpy.types.Context, name: str, list_id: str) -> Option[
 
 
 def read_index(selection: Index) -> int:
-    """Reads the current active item index from either a bound RNA property or a Blender 5.4 region."""
+    """Reads the index from its RNA property or region."""
     match selection:
         case (region, listtype_name, list_id):
             return region.active_item_index_get(listtype_name, list_id)
@@ -492,7 +492,7 @@ def read_index(selection: Index) -> int:
 
 
 def write_index(selection: Index, row: int) -> Outcome[None]:
-    """Updates the active item index on either a bound RNA property or a Blender 5.4 region."""
+    """Writes the index to its RNA property or region."""
     match selection:
         case (region, listtype_name, list_id):
             try:
@@ -544,7 +544,7 @@ def active_key(name: str, /) -> str:
 
 
 def drag_began[O: Struct](where: Option[Predicate[O]], name: str, collection: bpy.types.CollectionProperty, active_prop: Option[str], context: bpy.types.Context, _travel: Travel) -> Outcome[Drag]:
-    """Reads drag state from published owners or Blender 5.4 region-owned active index."""
+    """Captures the selected item and displayed row order for a drag."""
 
     def pointer(member: str) -> Outcome[Struct]:
         found: Option[Struct] = option.of_optional(try_downcast(bpy.types.bpy_struct, getattr(context, member, None)))

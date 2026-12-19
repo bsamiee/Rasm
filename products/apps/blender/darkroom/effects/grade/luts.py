@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from enum import auto, Enum
 from functools import partial
+from itertools import batched
 from pathlib import Path
 from typing import Annotated, Final, Literal, override
 
@@ -32,7 +33,7 @@ from rasm.blender.render.compositor.workspace import FilePath
 from rasm.imaging.color.luts import corrections, cube_split, Lattice, LutFormat, Rational
 from rasm.imaging.color.processors import bracketed, converted, processor
 from rasm.imaging.files.buffers import located, pixels
-from rasm.records.faults import combined, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -46,10 +47,16 @@ class Source(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-SLOPE: Final = Socket(key="slope", kind=bpy.types.NodeSocketVector, description="Channel multipliers before offset", default_value=(1.0, 1.0, 1.0), min_value=0.0)
-OFFSET: Final = Socket(key="offset", kind=bpy.types.NodeSocketVector, description="Channel values added after slope", default_value=(0.0, 0.0, 0.0))
-POWER: Final = Socket(key="power", kind=bpy.types.NodeSocketVector, description="Channel exponents on nonnegative values", default_value=(1.0, 1.0, 1.0), min_value=0.0)
-SATURATION: Final = Socket(key="saturation", kind=bpy.types.NodeSocketFloat, description="Mix from CDL luma to graded color", min_value=0.0, default_value=1.0)
+NEUTRAL_CDL: Final = PyOpenColorIO.CDLTransform()
+SOP: Final = tuple(
+    Socket(key=key, kind=bpy.types.NodeSocketVector, description=description, default_value=values, min_value=minimum)
+    for (key, description, minimum), values in zip(
+        (("slope", "Channel multipliers before offset", 0.0), ("offset", "Channel values added after slope", None), ("power", "Channel exponents on nonnegative values", 0.0)),
+        batched(NEUTRAL_CDL.getSOP(), 3, strict=True),
+        strict=True,
+    )
+)
+SATURATION: Final = Socket(key="saturation", kind=bpy.types.NodeSocketFloat, description="Mix from CDL luma to graded color", min_value=0.0, default_value=NEUTRAL_CDL.getSat())
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -59,8 +66,8 @@ class CDL(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Binds the grade's inputs to the node form of OCIO's CDL."""
-        return Ok(color_ops.cdl(shell.color, shell.input(SLOPE), shell.input(OFFSET), shell.input(POWER), shell.input(SATURATION)))
+        slope, offset, power = map(shell.input, SOP)
+        return Ok(color_ops.cdl(shell.color, slope, offset, power, shell.input(SATURATION)))
 
     @property
     @override
@@ -129,13 +136,12 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
 
 def cdl_transform(values: Mapping[Key, Value]) -> Outcome[PyOpenColorIO.CDLTransform]:
     """Fresh OCIO CDL operation of the entry's slope, offset, power, and saturation."""
-    return combined(
-        lambda slope, offset, power, sat: PyOpenColorIO.CDLTransform(slope=list(slope), offset=list(offset), power=list(power), sat=sat),
-        value(values, tuple[float, float, float], SLOPE),
-        value(values, tuple[float, float, float], OFFSET),
-        value(values, tuple[float, float, float], POWER),
-        value(values, float, SATURATION),
-    )
+
+    def correction(sop: tuple[tuple[float, float, float], ...], saturation: float) -> PyOpenColorIO.CDLTransform:
+        slope, offset, power = sop
+        return PyOpenColorIO.CDLTransform(slope=slope, offset=offset, power=power, sat=saturation)
+
+    return combined(correction, accumulated(value(values, tuple[float, float, float], socket) for socket in SOP), value(values, float, SATURATION))
 
 
 def _file_corrections(identity: Identity, path: str) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
@@ -161,7 +167,7 @@ def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
     entry = rooted(bpy.types.Scene, call.context).bind(lambda scene: cdl.named(call.identity, scene, properties.name))
     return joined(
         lambda correction, entry: entered(
-            call.identity, entry, {SLOPE.key: tuple(correction.getSlope()), OFFSET.key: tuple(correction.getOffset()), POWER.key: tuple(correction.getPower()), SATURATION.key: correction.getSat()}
+            call.identity, entry, {socket.key: rgb for socket, rgb in zip(SOP, batched(correction.getSOP(), 3, strict=True), strict=True)} | {SATURATION.key: correction.getSat()}
         ),
         _file_corrections(call.identity, path).bind(chosen),
         entry,
@@ -215,7 +221,7 @@ def lookup_reload(call: Call[Named]) -> Outcome[Answer]:
 cdl: Final = CompositorEffect(
     CDL,
     mix=Mix.STRAIGHT,
-    interface=Interface(inputs=(SLOPE, OFFSET, POWER, SATURATION)),
+    interface=Interface(inputs=(*SOP, SATURATION)),
     pointwise=True,
     synonyms=("cdl", "asc cdl", "slope offset power", "color decision list", "ccc", "cc", "color timing", "saturation", "sop"),
     main=path_key(SATURATION),
