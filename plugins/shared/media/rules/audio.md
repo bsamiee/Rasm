@@ -1,15 +1,15 @@
 ---
 trigger: model_decision
-description: "Apply for audio loudness measurement, normalization, speech cleanup, mastering, limiting, transcription, subtitles, or narration (ffmpeg, ffmpeg-normalize, whisper-cli, yt-dlp, jiwer, voicebox)."
+description: "Apply for audio loudness measurement, normalization, speech cleanup, mastering, limiting, transcription, subtitles, or narration (ffmpeg, whisper-cli, yt-dlp, jiwer, voicebox)."
 ---
 
 # [AUDIO]
 
 - Measure loudness and true peak: `ffmpeg -nostats -hide_banner -i <in> -af ebur128=peak=true:framelog=quiet -f null -`
-- Level each stem before mixing: `ffmpeg-normalize <stem> -t <lufs> -tp <dbtp> -ar 48000 -c:a pcm_s24le --verify -o <out>`
+- Level each stem before mixing in two passes, measure with `ffmpeg -i <stem> -af loudnorm=I=<lufs>:TP=<dbtp>:print_format=json -f null -`, then apply `-af loudnorm=I=<lufs>:TP=<dbtp>:measured_I=<i>:measured_TP=<tp>:measured_LRA=<lra>:measured_thresh=<thresh>:offset=<offset>,aresample=48000 -c:a pcm_s24le`
 - Clean speech in order, loudness last: `-af highpass=f=<80>,afftdn=nr=<dB>,acompressor=threshold=<n>dB:ratio=<r>`
 - Intermediates stay 48 kHz and lossless: `-af aresample=48000:resampler=soxr -c:a pcm_s24le`
-- Master by linear gain: `ffmpeg-normalize <mix> -t -16 -tp -1 --keep-lra-above-loudness-range-target -ar 48000 -c:a pcm_s24le --verify -o <out>`
+- Master by linear gain with the same two passes at `I=-16:TP=-1:LRA=<measured_LRA>`, a target range under the measured one turns `loudnorm` dynamic
 - Reach the target by gain into a limiter at four times the rate
 - Limiter chain: `volume=<n>dB,aresample=192000,alimiter=limit=<lin>:level=false,aresample=48000`
 - Compress a mono voice before any stereo upmix, upmixed it sits 3 dB lower and compresses less
