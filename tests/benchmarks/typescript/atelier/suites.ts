@@ -19,8 +19,8 @@ const Done = Schema.Literal(true);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const suites = {
-    photoshop: Effect.fnUntraced(function* (context: Parameters<typeof openAtelierSession>[1]) {
-        const { run, timeScript, timeView, measure } = yield* openAtelierSession(UxpManifest.hosts.PS.product, context);
+    photoshop: Effect.fnUntraced(function* () {
+        const { run, timeScript, timeView, measure } = yield* openAtelierSession(UxpManifest.hosts.PS.product);
         const id = yield* Effect.acquireRelease(
             run(
                 `const { app, action, imaging, constants } = require("photoshop");
@@ -40,9 +40,7 @@ const layers = [...app.documents.find((item) => item.id === ${id}).layers];
 const set = (layer, opacity, mode) => ({ _obj: "set", _target: [{ _ref: "layer", _id: layer.id }], to: { _obj: "layer", opacity: { _unit: "percentUnit", _value: opacity }, mode: { _enum: "blendMode", _value: mode } } });
 const changes = layers.map((layer, index) => set(layer, 25 + (index % 70), index % 2 === 0 ? "normal" : "multiply"));`;
         return yield* measure([
-            ...[
-                { name: 'one batchPlay call', work: 'await action.batchPlay(changes, {});' },
-            ].map(({ name, work }) => ({
+            ...[{ name: 'one batchPlay call', work: 'await action.batchPlay(changes, {});' }].map(({ name, work }) => ({
                 name: `change opacity and blend mode of ${LAYERS} layers, ${name}`,
                 timed: timeScript(`${layers}
 const start = Date.now();
@@ -55,8 +53,8 @@ return { hostMs: Date.now() - start, digest: layers.map((layer) => Math.round(la
         ]);
     }, Effect.scoped),
 
-    indesign: Effect.fnUntraced(function* (context: Parameters<typeof openAtelierSession>[1]) {
-        const { run, timeScript, measure } = yield* openAtelierSession(UxpManifest.hosts.ID.product, context);
+    indesign: Effect.fnUntraced(function* () {
+        const { run, timeScript, measure } = yield* openAtelierSession(UxpManifest.hosts.ID.product);
         const id = yield* Effect.acquireRelease(
             run(
                 `const { app } = require("indesign");
@@ -80,13 +78,11 @@ return true;`,
                 ).pipe(Effect.orDie),
         );
         return yield* measure(
-            [
-                ...[
-                    { name: 'everyItem', work: 'doc.textFrames.everyItem().nonprinting = true;' },
-                ].map(({ name, work }) => ({ name: `set nonprinting on ${SPREAD_ITEMS} text frames, ${name}`, work, undo: 'FAST_ENTIRE_SCRIPT', digest: 'doc.textFrames.everyItem().nonprinting.filter(Boolean).length', expected: String(SPREAD_ITEMS) })),
-            ].map(({ name, work, undo, digest, expected }) => ({
-                name,
-                timed: timeScript(`const { app, NothingEnum, ScriptLanguage, UndoModes } = require("indesign");
+            [{ name: 'everyItem', work: 'doc.textFrames.everyItem().nonprinting = true;' }]
+                .map(({ name, work }) => ({ name: `set nonprinting on ${SPREAD_ITEMS} text frames, ${name}`, work, undo: 'FAST_ENTIRE_SCRIPT', digest: 'doc.textFrames.everyItem().nonprinting.filter(Boolean).length', expected: String(SPREAD_ITEMS) }))
+                .map(({ name, work, undo, digest, expected }) => ({
+                    name,
+                    timed: timeScript(`const { app, NothingEnum, ScriptLanguage, UndoModes } = require("indesign");
 const doc = app.documents.itemByID(${id});
 const steps = doc.undoHistory.length;
 try {
@@ -98,13 +94,13 @@ ${work}
 } finally {
   if (doc.undoHistory.length > steps) doc.undo();
 }`),
-                expected,
-            })),
+                    expected,
+                })),
         );
     }, Effect.scoped),
 
-    illustrator: Effect.fnUntraced(function* (context: Parameters<typeof openAtelierSession>[1]) {
-        const { run, timeScript, measure } = yield* openAtelierSession(UxpManifest.hosts.AI.product, context);
+    illustrator: Effect.fnUntraced(function* () {
+        const { run, timeScript, measure } = yield* openAtelierSession(UxpManifest.hosts.AI.product);
         const document = yield* Effect.acquireRelease(
             run(
                 `var doc = app.documents.add(DocumentColorSpace.RGB, ${PATHS.columns * 24}, ${PATHS.rows * 24});
@@ -118,9 +114,7 @@ return doc.name;`,
         );
         const count = PATHS.columns * PATHS.rows;
         return yield* measure(
-            [
-                { name: 'menu command', work: 'app.executeMenuCommand("selectall");' },
-            ].map(({ name, work }) => ({
+            [{ name: 'menu command', work: 'app.executeMenuCommand("selectall");' }].map(({ name, work }) => ({
                 name: `select ${count} paths, ${name}`,
                 timed: timeScript(`var doc = ${document};
 doc.activate();
@@ -134,8 +128,8 @@ return { hostMs: elapsed / 1000, digest: String(doc.selection.length) };`),
         );
     }, Effect.scoped),
 
-    acrobat: Effect.fnUntraced(function* (context: Parameters<typeof openAtelierSession>[1]) {
-        const { run, timeScript, measure } = yield* openAtelierSession('com.adobe.Acrobat.Pro', context);
+    acrobat: Effect.fnUntraced(function* () {
+        const { run, timeScript, measure } = yield* openAtelierSession('com.adobe.Acrobat.Pro');
         const form = `var doc = app.activeDocs.filter(function (item) { return item.info.Title === ${Formatter.formatJson(FORM_TITLE)}; })[0];`;
         yield* Effect.acquireRelease(
             run(

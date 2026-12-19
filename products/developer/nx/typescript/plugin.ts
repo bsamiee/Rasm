@@ -67,7 +67,7 @@ const OxlintNodeSchema: Schema.Codec<OxlintNode> = Schema.suspend(() =>
 );
 const OxlintReply = Schema.Struct({ oxlint: OxlintNodeSchema });
 const StylelintReply = Schema.Struct({ specifiers: Schema.Array(Schema.String) });
-const BenchReply = Schema.Struct({ modes: Schema.NonEmptyArray(Schema.NonEmptyString) });
+const BenchReply = Schema.Struct({ modes: Schema.Array(Schema.NonEmptyString) });
 const OxlintJsonRaw = Schema.Struct({
     jsPlugins: Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
     extends: Schema.Array(Schema.String).pipe(Schema.optionalKey),

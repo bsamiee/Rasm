@@ -41,7 +41,7 @@ const test = Workspace.it.extend('suites', async ({ workspace }) => {
     workspace
         .install(import.meta.resolve('@rasm/nx-blender/package.json'))
         .write({
-            '.gitignore': 'node_modules\n.bin\n.artifacts\nsession\nreceived.txt\n*.zip\n',
+            '.gitignore': 'node_modules\n.bin\n.artifacts\nreceived.txt\n',
             'environment/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../apps/*", "../support/session", "../tests/apps/*"]\n',
             'apps/marker/blender_manifest.toml': manifest('1.2.3'),
             'apps/marker/pyproject.toml': pyproject('marker-tools'),
@@ -54,7 +54,7 @@ const test = Workspace.it.extend('suites', async ({ workspace }) => {
     execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'environment') }));
     await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest('1.2.3') });
     const graph = await workspace.graph(blender, { testSupport: 'support/session', artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
-    workspace.commands({ uv: SESSION });
+    workspace.commands({ uv: SESSION, npm: 'exit 0', npx: 'exit 0' });
     return {
         run: (target: string, configuration?: string, overrides?: object) => workspace.execute(testHost, { graph, project: 'marker-suite', target, configuration }, overrides),
         received: () => {
@@ -89,9 +89,9 @@ describe('session', () => {
     });
 
     test('collects benchmark files under a marker the caller forwards in the viewport', async ({ workspace, suites }) => {
-        workspace.write(measured());
+        workspace.write(measured()).committed();
 
-        await suites.run('bench', 'viewport', { smoke: true, __unparsed__: ['-m', 'blender_ui'] });
+        await suites.run('bench', 'viewport', { __unparsed__: ['-m', 'blender_ui'] });
 
         const { option, pytest } = suites.received();
 
@@ -136,28 +136,26 @@ describe('verdict', () => {
     });
 });
 
-describe('benchmark smoke', () => {
-    test('reports one round of the workspace with its render metrics and no base', async ({ workspace, suites }) => {
-        workspace.write(measured());
+describe('benchmark', () => {
+    test('compares the render metrics of the workspace with those of the merge base', async ({ workspace, suites }) => {
+        workspace.write(measured()).committed();
 
-        await expect(suites.run('bench', 'smoke')).resolves.toStrictEqual({ success: true });
+        await expect(suites.run('bench')).resolves.toStrictEqual({ success: true });
 
-        const report = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })))(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
+        const { base, head } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })))(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
 
-        expect(report).not.toHaveProperty('base');
-        expect(report.head.benchmarks.find(({ name }) => name === 'test_render')?.metrics).toHaveProperty('render_peak_bytes');
-        expect(suites.received().pytest).toContain('--benchmark-min-rounds=1');
+        expect([base, head].map(({ benchmarks }) => benchmarks.find(({ name }) => name === 'test_render')?.metrics['render_peak_bytes']?.samples[0])).toStrictEqual([134_742_016, 134_742_016]);
     });
 
     test('fails a round with less than 98% of its time on performance cores', async ({ workspace, suites }) => {
-        workspace.write(measured({ pCoreRatio: 0.979 }));
+        workspace.write(measured({ pCoreRatio: 0.979 })).committed();
 
-        await expect(suites.run('bench', 'smoke')).rejects.toSatisfy(matchError(/P-core residency below 98%/v));
+        await expect(suites.run('bench')).rejects.toSatisfy(matchError(/P-core residency below 98%/v));
     });
 
     test('takes a round with exactly 98% of its time on performance cores', async ({ workspace, suites }) => {
-        workspace.write(measured({ pCoreRatio: 0.98 }));
+        workspace.write(measured({ pCoreRatio: 0.98 })).committed();
 
-        await expect(suites.run('bench', 'smoke')).resolves.toStrictEqual({ success: true });
+        await expect(suites.run('bench')).resolves.toStrictEqual({ success: true });
     });
 });

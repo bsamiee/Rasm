@@ -7,7 +7,6 @@
         "preset": { "type": "string", "minLength": 1, "description": "Configure preset of the build target, which the merge-base checkout configures before its build" },
         "executables": { "type": "array", "minItems": 1, "description": "Built benchmark executable paths relative to the workspace root", "items": { "type": "string" } },
         "outputDir": { "type": "string", "description": "Directory relative to the workspace root where the report of each executable is written" },
-        "smoke": { "type": "boolean", "description": "Runs every case once as a Google Benchmark dry run and reports it with no comparison" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the comparison measures as its base, defaulting to the nx.json base" },
         "minTime": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds each case runs in one timed process", "default": 0.1 },
         "minWarmupTime": { "type": "number", "minimum": 0, "description": "Seconds each case warms up in one timed process", "default": 0.05 },
@@ -22,5 +21,5 @@
     },
     "required": ["tree", "preset", "executables", "outputDir"],
     "additionalProperties": true,
-    "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process, or runs the workspace once alone"
+    "description": "Runs Release Google Benchmark executables of the workspace and of its merge base in interleaved rounds of a timed and an allocation-counting process"
 }

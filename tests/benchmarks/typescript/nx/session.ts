@@ -59,7 +59,7 @@ const wallMsOf = (entries: readonly { readonly durationMs: number; readonly star
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const openNxSession = Effect.fnUntraced(function* (daemon: 'true' | 'false', { workspace, mode, profiles, nxJson }: { readonly workspace: string; readonly mode: 'compare' | 'smoke' | 'profile'; readonly profiles: string; readonly nxJson?: NxJsonConfiguration }) {
+const openNxSession = Effect.fnUntraced(function* (daemon: 'true' | 'false', { workspace, mode, profiles, nxJson }: { readonly workspace: string; readonly mode: 'compare' | 'profile'; readonly profiles: string; readonly nxJson?: NxJsonConfiguration }) {
     const fs = yield* FileSystem.FileSystem;
     const nxBin = Result.try({ try: () => createRequire(join(workspace, 'package.json')).resolve('nx/bin/nx'), catch: () => FALLBACK_NX }).pipe(Result.getOrElse(() => FALLBACK_NX));
     const stopDaemon = [execPath, nxBin, 'reset', '--onlyDaemon'] as const;
@@ -100,7 +100,7 @@ const openNxSession = Effect.fnUntraced(function* (daemon: 'true' | 'false', { w
             );
             const processed = yield* Hyperfine.measure([execPath, nxBin, ...args], {
                 name,
-                runs: mode === 'smoke' || mode === 'profile' ? 1 : runs,
+                runs: mode === 'profile' ? 1 : runs,
                 output,
                 prepare: Option.getOrUndefined(prepared),
                 cwd: workspace,

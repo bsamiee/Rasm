@@ -11,6 +11,7 @@ import { test } from '#/vitest-workspace';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "benchmarks/*"] }' };
+const RESTORED = { npm: 'exit 0', npx: 'exit 0' };
 const OUTPUT = { outputPath: '.artifacts/vitest/{projectName}' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -28,9 +29,11 @@ test('runs the benchmarks of the selected package alone, named by their file and
             'benchmarks/b/package.json': '{ "name": "b", "private": true, "type": "module", "devDependencies": { "vitest": "*" } }',
             'benchmarks/b/b.browser.bench.ts': "throw new Error('sibling browser benchmark ran');\n",
         })
+        .commands(RESTORED)
         .graph(plugin, OUTPUT);
+    workspace.committed();
 
-    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench', configuration: 'smoke' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' }, { noiseFloorNs: 1e9 })).resolves.toMatchObject({ success: true });
     expect(Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite })))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8')).head.benchmarks.map(({ name }) => name)).toStrictEqual(['nested/a.bench.ts > adds > adds > sum 2']);
 });
 
@@ -42,7 +45,9 @@ test('fails with the error a benchmark throws', async ({ workspace }) => {
             'libs/a/vitest.config.ts': 'export default {};\n',
             'libs/a/broken.bench.ts': `import { it } from 'vitest';\n\nit('throws', ({ bench }) => bench('boom', () => { throw new Error('boom'); }).run({ iterations: 2, time: 0, warmupIterations: 0, warmupTime: 0 }));\n`,
         })
+        .commands(RESTORED)
         .graph(plugin);
+    workspace.committed();
 
-    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench', configuration: 'smoke' })).rejects.toSatisfy(matchError(/boom/v));
+    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).rejects.toSatisfy(matchError(/boom/v));
 });

@@ -12,7 +12,6 @@
         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables supplied to the commands" },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where the report of the run is written" },
         "suite": { "type": "string", "minLength": 1, "description": "Suite name of the report, defaulting to the Nx project name" },
-        "smoke": { "type": "boolean", "description": "Runs every benchmark of the workspace once and reports it with no comparison" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the comparison measures as its base, defaulting to the nx.json base" },
         "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions" },
         "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
@@ -25,5 +24,5 @@
     },
     "required": ["uvArgs", "targets", "outputDir"],
     "additionalProperties": true,
-    "description": "Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically, or runs the workspace once alone"
+    "description": "Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically"
 }

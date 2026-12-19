@@ -1,7 +1,0 @@
-#![feature(default_field_values, type_changing_struct_update)]
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod workloads;
-
-fn main() { rasm_bench::must(rasm_bench::smoke(workloads::cases())) }

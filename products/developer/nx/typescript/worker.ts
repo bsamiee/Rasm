@@ -20,7 +20,7 @@ const OxlintRaw = Schema.Struct({
     options: Schema.Struct({ denyWarnings: Schema.optionalKey(Schema.Boolean), maxWarnings: Schema.optionalKey(Schema.Finite) }).pipe(Schema.optionalKey),
 });
 const StylelintRaw = Schema.Struct({ extends: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown), Schema.Array(Schema.Unknown)]).pipe(Schema.optionalKey), plugins: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) });
-const BenchHarness = Schema.Struct({ modes: Schema.NonEmptyArray(Schema.NonEmptyString) });
+const BenchHarness = Schema.Struct({ modes: Schema.Array(Schema.NonEmptyString) });
 const decodeOxlint = Schema.decodeUnknownEffect(OxlintRaw);
 const decodeStylelint = Schema.decodeUnknownEffect(StylelintRaw);
 const decodeBenchHarness = Schema.decodeUnknownOption(BenchHarness);

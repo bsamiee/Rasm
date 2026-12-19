@@ -81,7 +81,7 @@ const BenchGate = {
         return {
             required: (round: Suite) => policy.required(round),
             compare,
-            smoke: (measured: Suite) => Effect.tap(validate(measured), (head) => report({ head })),
+            publish: (measured: Suite) => Effect.tap(validate(measured), (head) => report({ head })),
             paired: <E, R>({ minimum, ...sides }: Omit<Parameters<typeof BenchGate.paired<E, R>>[0], 'required'> & { readonly minimum?: number | undefined }) =>
                 BenchGate.paired({ ...sides, required: (round) => UndefinedOr.match(minimum, { onUndefined: () => policy.required(round), onDefined: Number.max(policy.required(round)) }) }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
         };

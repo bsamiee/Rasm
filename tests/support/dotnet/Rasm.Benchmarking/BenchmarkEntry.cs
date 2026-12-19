@@ -61,7 +61,6 @@ internal sealed partial class BenchProfile {
                 new NativeMemoryCollector(), new RuntimeCollector(), new RuntimeProfiler(EventPipeProfile.Jit),
                 new CpuCounterCollector(host)));
 
-    public static readonly BenchProfile Smoke = new(nameof(Smoke), SmokeJobs);
     public static readonly BenchProfile Proxy = new(nameof(Proxy), ProxyJobs);
     public static readonly BenchProfile Analysis = new(nameof(Analysis), AnalysisJobs);
     public static readonly BenchProfile Simd = new(nameof(Simd), static (host, artifactsPath) => (host, RuntimeInformation.ProcessArchitecture) switch {
@@ -79,9 +78,6 @@ internal sealed partial class BenchProfile {
         => job.Infrastructure.Toolchain is { } toolchain
             && (SameThreadInProcess.Equals(toolchain) || SameThreadNoEmit.Equals(toolchain));
 
-    private static ManualConfig SmokeJobs(BenchHost _, string artifactsPath)
-        => Base(artifactsPath, InProcess(Job.Dry.WithId(nameof(Smoke))).AsDefault());
-
     private static ManualConfig ProxyJobs(BenchHost host, string artifactsPath)
         => Base(artifactsPath, Hosted(Short.WithId(nameof(Proxy)), host).AsDefault()).AddDiagnoser(MemoryDiagnoser.Default);
 
@@ -98,11 +94,8 @@ internal sealed partial class BenchProfile {
     private static Job Hosted(Job job, BenchHost host)
         => host switch {
             BenchHost.Headless => job,
-            BenchHost.Metal or BenchHost.Rhino => InProcess(job),
+            BenchHost.Metal or BenchHost.Rhino => job.WithToolchain(SameThreadInProcess).WithEngineFactory(job.Infrastructure.EngineFactory ?? Iterations),
         };
-
-    private static Job InProcess(Job job)
-        => job.WithToolchain(SameThreadInProcess).WithEngineFactory(job.Infrastructure.EngineFactory ?? Iterations);
 
     private static ManualConfig Ablated(string artifactsPath, string id, string variable) {
         Job measured = (OperatingSystem.IsMacOS() ? Measured.WithEngineFactory(MeasuredEngine) : Measured).WithWarmupCount(0);

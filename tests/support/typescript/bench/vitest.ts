@@ -1,5 +1,4 @@
 import { globSync } from 'node:fs';
-import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { vitestConfig } from '@rasm/testing/vitest';
 import { defaultExclude, type ViteUserConfig } from 'vitest/config';
@@ -22,7 +21,7 @@ const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(impor
             },
             ...(globSync(BROWSER_BENCHMARKS, { cwd: root, exclude: defaultExclude }).length === 0
                 ? []
-                : [{ root, cacheDir, optimizeDeps: { entries: [BROWSER_PROVIDER] }, test: { name: `${name} browser`, include: [], provide: { benchSmoke: process.env['BENCH_SMOKE'] === '1' }, benchmark: { include: [BROWSER_BENCHMARKS], provider: BROWSER_PROVIDER }, browser: { enabled: true } } }]),
+                : [{ root, cacheDir, optimizeDeps: { entries: [BROWSER_PROVIDER] }, test: { name: `${name} browser`, include: [], benchmark: { include: [BROWSER_BENCHMARKS], provider: BROWSER_PROVIDER }, browser: { enabled: true } } }]),
         ],
     });
 

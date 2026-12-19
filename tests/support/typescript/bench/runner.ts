@@ -24,7 +24,7 @@ const restore = Effect.fnUntraced(function* (root: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const runBenchmarks = <const Name extends string, const Modes extends readonly ['smoke', ...string[]], E, R, E2 = never, R2 = never>({
+const runBenchmarks = <const Name extends string, const Modes extends readonly string[], E, R, E2 = never, R2 = never>({
     project,
     ecosystem,
     modes,
@@ -42,7 +42,7 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly [
         basename(project),
         {
             suite: Flag.Literals('suite', ['all', ...names]).pipe(Flag.withDefault('all'), Flag.withDescription('Suite to measure')),
-            mode: Flag.Literals('mode', ['compare', ...modes]).pipe(Flag.withDefault('compare'), Flag.withDescription('Compare with the merge base, or run each suite once with no verdict')),
+            mode: Flag.Literals('mode', ['compare', ...modes]).pipe(Flag.withDefault('compare'), Flag.withDescription('Compare with the merge base, or run each suite once under a profile with no verdict')),
             base: Flag.String('base').pipe(Flag.withSchema(Schema.NonEmptyString), Flag.optional, Flag.withDescription('Ref whose merge base with HEAD the comparison measures, defaulting to the nx.json base')),
         },
         Effect.fnUntraced(function* ({ suite, mode, base }) {
@@ -66,12 +66,12 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly [
                 Effect.fnUntraced(function* (selected) {
                     const round = (workspace: string) => Effect.flatMap(suites[selected]({ workspace, profiles: join(artifacts, 'profiles'), mode }), (benchmarks) => Schema.decodeEffect(Suite)({ ecosystem, suite: selected, host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8 }, benchmarks }));
                     const gate = yield* BenchGate.open({ ecosystem, suite: selected, artifact: join(artifacts, `${selected}.json`), ...Policy.defaults });
-                    yield* Option.match(staged, { onNone: () => Effect.flatMap(round(root), gate.smoke), onSome: ({ sha, tree }) => gate.paired({ base: () => round(tree), head: () => round(root), baseCommit: sha }) });
+                    yield* Option.match(staged, { onNone: () => Effect.flatMap(round(root), gate.publish), onSome: ({ sha, tree }) => gate.paired({ base: () => round(tree), head: () => round(root), baseCommit: sha }) });
                 }),
                 { discard: true },
             ).pipe(Effect.catch(flow(Array.map(Cause.makeFailReason), Cause.fromReasons, Effect.failCause)));
         }, Effect.scoped),
-    ).pipe(Command.withDescription('Measure benchmark suites against the merge base of a Git ref, or run them once'), Command.run({ version: '0.1.0' }));
+    ).pipe(Command.withDescription('Measure benchmark suites against the merge base of a Git ref, or profile them'), Command.run({ version: '0.1.0' }));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

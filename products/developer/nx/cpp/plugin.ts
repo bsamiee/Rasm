@@ -357,7 +357,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 const row = Plugin.bench(context, {
                     weight: buildWeight(held),
                     options: base.options,
-                    configurations: { ...base.configurations, smoke: { smoke: true } },
+                    configurations: base.configurations,
                     dependsOn: [buildTarget],
                     inputs: taskInputs(held),
                     description: `Runs Release Google Benchmark executables of ${name} and of its merge base in interleaved rounds and compares them`,

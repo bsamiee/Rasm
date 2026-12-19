@@ -292,7 +292,7 @@ nx check <project>
 nx fix <project>
 nx test <project> -c asan
 nx test-host <project>
-nx bench <project> -c smoke
+nx bench <project>
 nx install <project> -- --prefix <folder>
 ```
 

@@ -78,13 +78,13 @@ test('reuses the config across edits to specs, docs, and sibling configs, and lo
             'docs/guide.md': '# Guide\n',
             'tools/pw/base.js': 'module.exports = {};\n',
             'apps/e2e/package.json': '{ "name": "e2e" }',
-            'apps/e2e/smoke.spec.js': 'module.exports = {};\n',
+            'apps/e2e/home.spec.js': 'module.exports = {};\n',
             'apps/e2e/playwright.config.js': `${counted}require('../../tools/pw/base.js');\nmodule.exports = { projects: [{ name: 'suite', testMatch: '**/*.spec.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n`,
         })
         .graph(plugin, options);
     utimesSync(cache, 0, 0);
 
-    await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/e2e/smoke.spec.js': 'module.exports = { changed: true };\n', 'apps/e2e/support.js': 'module.exports = {};\n', 'apps/e2e/notes.md': '# notes\n' }).graph(plugin, options);
+    await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/e2e/home.spec.js': 'module.exports = { changed: true };\n', 'apps/e2e/support.js': 'module.exports = {};\n', 'apps/e2e/notes.md': '# notes\n' }).graph(plugin, options);
     const reused = [loads(), statSync(cache).mtimeMs];
     await workspace.write({ 'apps/other/package.json': '{ "name": "other" }', 'apps/other/playwright.config.js': 'module.exports = {};\n' }).graph(plugin, options);
     const sibling = loads();

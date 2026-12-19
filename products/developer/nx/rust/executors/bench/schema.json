@@ -9,11 +9,11 @@
             "type": "array",
             "minItems": 1,
             "description": "Benchmark targets with the harness profile each one runs",
-            "items": [{ "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions", "smoke"] } }, "required": ["name", "profile"], "additionalProperties": true }],
-            "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions", "smoke"] } }, "required": ["name", "profile"], "additionalProperties": true }
+            "items": [{ "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions"] } }, "required": ["name", "profile"], "additionalProperties": true }],
+            "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions"] } }, "required": ["name", "profile"], "additionalProperties": true }
         },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where each suite report is written" },
-        "profile": { "type": "string", "enum": ["timing", "counters", "instructions", "smoke"], "description": "Harness profile run alone, smoke running each case once with no comparison; absent runs paired timing and the counter profile of the host platform" },
+        "profile": { "type": "string", "enum": ["timing", "counters", "instructions"], "description": "Harness profile run alone; absent runs paired timing and the counter profile of the host platform" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
         "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts" },
         "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },

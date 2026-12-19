@@ -11,7 +11,7 @@ import { decodeBdnFullJson } from '#/executors/bench/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROFILES = ['default', 'smoke', 'proxy', 'analysis', 'simd', 'trace'] as const;
+const PROFILES = ['default', 'proxy', 'analysis', 'simd', 'trace'] as const;
 const FULL_REPORT = '-report-full.json';
 const SAMPLE_MARKER = '-samples-';
 const RUNTIME = ['alloc_bytes', 'alloc_count', 'gc_pause_ns', 'jit_ns', 'jit_methods'];
@@ -55,7 +55,7 @@ const bench = Object.assign(
                         yield* fs.makeDirectory(folder, { recursive: true });
                         const manifest = resolve(at, project);
                         const program = ['dotnet', 'run', '--no-build', '--project', manifest, '--configuration', configuration, '--framework', framework, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
-                        const invocation = platform === 'darwin' && profile !== 'smoke' ? (['caffeinate', '-dims', ...program] as const) : program;
+                        const invocation = platform === 'darwin' ? (['caffeinate', '-dims', ...program] as const) : program;
                         yield* run(invocation, { cwd: dirname(manifest), env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                         const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
                         const grouped = Map.groupBy(paths, (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf(SAMPLE_MARKER)));
@@ -95,7 +95,7 @@ const bench = Object.assign(
             });
             return yield* profile === 'default'
                 ? BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) }).pipe(Effect.flatMap(({ tree, sha }) => gate.paired({ base: (index) => round(tree, `base-${index}`), head: (index) => round(root, `head-${index}`), baseCommit: sha })))
-                : Effect.flatMap(round(root, profile), gate.smoke);
+                : Effect.flatMap(round(root, profile), gate.publish);
         },
     ),
     { runnable },

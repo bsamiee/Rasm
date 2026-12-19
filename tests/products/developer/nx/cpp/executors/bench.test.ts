@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { runBench } from '@rasm/nx-cpp/executors/bench/executor';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Formatter, Predicate, Schema } from 'effect';
+import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/configured-tree';
 
@@ -85,14 +85,6 @@ describe('bench executor', () => {
         workspace.write(files);
 
         await expect(measured.run('release')).rejects.toSatisfy(matchError(refusal));
-    });
-
-    it('runs the workspace once under smoke even when counting is available', async ({ workspace, measured }) => {
-        workspace.write(report(true, { error_occurred: true, error_message: 'smoke started a counting process' }));
-
-        await expect(measured.run('smoke')).resolves.toStrictEqual({ success: true });
-
-        expect({ restored: measured.restored(), base: Predicate.hasProperty(measured.published(), 'base') }).toStrictEqual({ restored: [], base: false });
     });
 
     it('refuses to measure under Metal validation', async ({ measured }) => {

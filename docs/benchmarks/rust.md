@@ -9,7 +9,6 @@ Rust suites under `tests/benchmarks/rust/` hand one list of cases to every profi
 |  [01]   | `timing`       | `criterion`     | `wall_ns`                                                                      |
 |  [02]   | `counters`     | Kernel counters | `instructions`, `cycles`, `energy_nj` (macOS), `cache_misses`, `branch_misses` |
 |  [03]   | `instructions` | `gungraun`      | `instructions` under Callgrind, outside macOS                                  |
-|  [04]   | `smoke`        | `rasm-bench`    | `wall_ns` of one call                                                          |
 
 Rejected packages:
 
@@ -33,7 +32,7 @@ tests/
 │   ├── workloads.rs          # cases() chaining the workloads
 │   ├── workloads/<area>.rs   # Cases for one capability
 │   └── fixtures/             # Public files a format reads
-└── support/rust/bench/       # rasm-bench: cases, drivers, counters, smoke, reports
+└── support/rust/bench/       # rasm-bench: cases, drivers, counters, reports
 ```
 
 Suites group workloads by domain. Graph dependencies, layout and network analysis share the mathematics suite, with separate inputs and case names. A workload can target a module in a library, such as drawing views or the CLI's process operations.

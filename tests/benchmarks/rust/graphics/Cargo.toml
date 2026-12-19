@@ -13,11 +13,6 @@ path    = "timing.rs"
 harness = false
 
 [[bench]]
-name    = "smoke"
-path    = "smoke.rs"
-harness = false
-
-[[bench]]
 name    = "counters"
 path    = "counters.rs"
 harness = false

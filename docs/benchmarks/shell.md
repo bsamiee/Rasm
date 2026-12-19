@@ -23,7 +23,7 @@ tests/benchmarks/shell/commands/
 
 `@rasm/nx-typescript` infers `bench` from `modes` of `cli.ts`, and configuration `profile` records one run per row with Python import times and no verdict:
 - Runs compare `wall_ns`, `cpu_ns`, `cycles`, `instructions`, and `resident_peak_bytes`, and `cache_misses` and `branch_misses` on Linux
-- Both builds read inputs of the head commit, and `-c smoke` runs each row once
+- Both builds read inputs of the head commit
 
 Rejected tools:
 

@@ -60,12 +60,11 @@ Harness validators refuse uncategorized benchmarks and jobs with duplicate argum
 
 | [INDEX] | [CONFIGURATION]         | [RUNS]                                             | [HOSTS]         |
 | :-----: | :---------------------- | :------------------------------------------------- | :-------------- |
-|  [01]   | `smoke`                 | Each case once with its checks                     | All             |
-|  [02]   | `proxy`                 | Short run with memory, taking `-- --filter <glob>` | All             |
-|  [03]   | `analysis`              | Short run with memory and disassembly              | Headless, Metal |
-|  [04]   | `simd`                  | Baseline, narrower vectors, and intrinsics off     | Headless        |
-|  [05]   | `trace`                 | CPU sampling through `EventPipeProfiler`           | All             |
-|  [06]   | `headless`, `interface` | Compared run of one Rhino `Configurations` row     | Rhino           |
+|  [01]   | `proxy`                 | Short run with memory, taking `-- --filter <glob>` | All             |
+|  [02]   | `analysis`              | Short run with memory and disassembly              | Headless, Metal |
+|  [03]   | `simd`                  | Baseline, narrower vectors, and intrinsics off     | Headless        |
+|  [04]   | `trace`                 | CPU sampling through `EventPipeProfiler`           | All             |
+|  [05]   | `headless`, `interface` | Compared run of one Rhino `Configurations` row     | Rhino           |
 
 Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/suite.json`:
 

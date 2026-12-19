@@ -68,7 +68,7 @@ test.for([
 });
 
 test.for([
-    ['PYTEST_ADDOPTS', '-k smoke'],
+    ['PYTEST_ADDOPTS', '-k fast'],
     ['UV_PYTHON_PREFERENCE', 'only-managed'],
 ] as const)('hashes the pytest task of a member apart once %s changes', async ([name, value], { workspace, lock, root, member }) => {
     lock({ ...root({ test: ['pytest>=8'] }), ...member('proj/library', {}, ONE), ...TESTED });

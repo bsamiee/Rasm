@@ -103,10 +103,7 @@ internal actor PipelinedSession {
             let second = try await ring.frameDigest(of: workload, frame: 1, on: renderer)
             let digests = try alternating(first, second, for: workload.label)
             let session = PipelinedSession(workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, inFlight: try await ring.submitted(workload, frame: 0))
-            switch BenchmarkSupport.Measurement.current {
-            case .smoke: ()
-            case .timed, .counted, .instructions: try await session.settle()
-            }
+            try await session.settle()
             return session
         } catch {
             releaseResidency(residency, from: ring.commandQueue)
@@ -115,7 +112,7 @@ internal actor PipelinedSession {
     }
 
     internal func step(_ benchmark: Benchmark) async throws(any Error) {
-        let sample = try await advance(in: BenchmarkSupport.Measurement.current)
+        let sample = try await advance()
         benchmark.stopMeasurement()
         benchmark.measurement(MetalMetrics.gpuNs, sample.gpuNs)
         benchmark.measurement(MetalMetrics.encodeNs, sample.encodeNs)
@@ -134,13 +131,9 @@ internal actor PipelinedSession {
         try requireWorkload(workload.evolves || last == digests[inFlight.frame], or: .frameChanged(workload.label))
     }
 
-    private func advance(in mode: BenchmarkSupport.Measurement = .timed) async throws(any Error) -> Sample {
+    private func advance() async throws(any Error) -> Sample {
         let prior = inFlight
-        inFlight =
-            switch mode {
-            case .smoke: prior
-            case .instructions, .counted, .timed: try await ring.submitted(workload, frame: 1 - prior.frame)
-            }
+        inFlight = try await ring.submitted(workload, frame: 1 - prior.frame)
         let metrics = try await ring.awaitCompletion(prior.submission)
         let gpuNs = try gpuNanoseconds(metrics, after: gpuEnd, for: workload.label)
         gpuEnd = metrics.gpuEndTime

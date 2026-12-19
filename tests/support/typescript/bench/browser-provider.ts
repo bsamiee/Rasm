@@ -1,15 +1,7 @@
 import { Formatter, Record, Schema } from 'effect';
-import { type BenchmarkProvider, inject } from 'vitest';
+import type { BenchmarkProvider } from 'vitest';
 import { cdp } from 'vitest/browser';
 import { sample } from '#/sampler';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-declare module 'vitest' {
-    interface ProvidedContext {
-        readonly benchSmoke: boolean;
-    }
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,7 +17,6 @@ const decodeSeconds = Schema.decodeUnknownSync(Schema.Struct({ layout_ns: Schema
 const provider: BenchmarkProvider = {
     run: async (group) => {
         const { results } = await sample(group, {
-            smoke: inject('benchSmoke'),
             batchMs: 1,
             batches: {},
             format: (value) => Formatter.format(value, { ignoreToString: true }),

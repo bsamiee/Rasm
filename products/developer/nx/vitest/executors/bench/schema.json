@@ -15,7 +15,6 @@
         "noiseFloorNs": { "type": "number", "minimum": 0, "description": "Absolute nanosecond noise floor for paired time metrics", "default": 500 },
         "tailRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in paired P90", "default": 0.1 },
         "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts", "default": 0.05 },
-        "smoke": { "type": "boolean", "description": "Runs each benchmark once under BENCH_SMOKE=1 and writes the report with no comparison", "default": false },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

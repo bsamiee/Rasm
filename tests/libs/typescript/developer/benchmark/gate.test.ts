@@ -102,19 +102,19 @@ describe('benchmark gate', () => {
         { run: 'a benchmark with no metrics', suite: 'unit', benchmarks: [{ name: 'empty', metrics: {} }], finding: 'empty: benchmark recorded no metrics' },
         { run: 'no benchmark', suite: 'unit', benchmarks: [], finding: 'no benchmark entries' },
         { run: 'another suite', suite: 'other', benchmarks: timing(750).benchmarks, finding: 'expected cpp/other, observed cpp/unit' },
-    ])('refuses a smoke run with $run and writes no report', async ({ suite, benchmarks, finding }, { workspace }) => {
+    ])('refuses to publish a run with $run and writes no report', async ({ suite, benchmarks, finding }, { workspace }) => {
         const artifact = join(workspace.root, 'suite.json');
 
-        await expect(Runtime(opened(artifact, suite).pipe(Effect.flatMap((gate) => gate.smoke(suiteOf(benchmarks)))))).rejects.toMatchObject({ reason: { _tag: 'Refused', findings: [finding] } });
+        await expect(Runtime(opened(artifact, suite).pipe(Effect.flatMap((gate) => gate.publish(suiteOf(benchmarks)))))).rejects.toMatchObject({ reason: { _tag: 'Refused', findings: [finding] } });
 
         expect(existsSync(artifact)).toBe(false);
     });
 
-    it('writes a smoke run as the head alone, with no base or comparison', async ({ workspace }) => {
+    it('publishes a run as the head alone, with no base or comparison', async ({ workspace }) => {
         const artifact = join(workspace.root, 'suite.json');
         const measured = timing(750);
 
-        await Runtime(opened(artifact).pipe(Effect.flatMap((gate) => gate.smoke(measured))));
+        await Runtime(opened(artifact).pipe(Effect.flatMap((gate) => gate.publish(measured))));
         const report = readReport(artifact);
 
         expect({ fields: Struct.keys(report), benchmarks: report.head.benchmarks }).toStrictEqual({ fields: ['head'], benchmarks: measured.benchmarks });

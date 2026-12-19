@@ -106,7 +106,7 @@ Setup stays outside the measured call:
 - Cold starts run in a fresh worker or child process that measures its own load and returns `{ overriddenDuration }`, so process startup stays out
 - Node loads modules natively (`experimental.viteModuleRunner: false`), and Chromium loads its provider through Vitest's browser module runner
 
-Measured tasks use at least 250 ms and 25 iterations after 8 warmup iterations and 100 ms. A task with per-call hooks uses the iteration counts alone, and `BENCH_SMOKE=1` takes one timed iteration with no warmup. Runs pass `--expose-gc`, `--hash-seed=1`, and `--random-seed=1` to Node, as V8 seeds string hashing, `Math.random`, and heap-profile sampling per process otherwise.
+Measured tasks use at least 250 ms and 25 iterations after 8 warmup iterations and 100 ms. A task with per-call hooks uses the iteration counts alone. Runs pass `--expose-gc`, `--hash-seed=1`, and `--random-seed=1` to Node, as V8 seeds string hashing, `Math.random`, and heap-profile sampling per process otherwise.
 
 ## [04]-[MEASUREMENTS]
 
@@ -156,12 +156,11 @@ Measurement rules:
 | :-----: | :-------------------------------- | :--------------------------------------------------------------------- | :----------------------- |
 |  [01]   | `nx bench <project>`              | Fresh Vitest processes alternating merge base and head in ABBA pairs   | `head`, `base`, and rows |
 |  [02]   | `nx bench <project> --base=<ref>` | Merge base of `HEAD` and `<ref>` in place of `nx.json` `defaultBase`   | `head`, `base`, and rows |
-|  [03]   | `-c smoke`                        | One process under `BENCH_SMOKE=1`, each case once with its oracle      | `head` alone             |
-|  [04]   | `nx bench <project> -- <filter>`  | Vitest filter both sides run alike, so the comparison covers its cases | As its run               |
+|  [03]   | `nx bench <project> -- <filter>`  | Vitest filter both sides run alike, so the comparison covers its cases | As its run               |
 
 Harness targets run `node cli.ts` through `nx:run-commands`, and `runBenchmarks` reads these flags:
 - `--suite` selects one suite, every suite running by default
-- `--mode` takes `compare` by default, `smoke`, or an exported profile mode, and modes other than `compare` run once with no verdict
+- `--mode` takes `compare` by default or an exported profile mode, and modes other than `compare` run once with no verdict
 - `--base` names the ref whose merge base with `HEAD` the comparison measures, `nx.json` `defaultBase` by default
 - `nx` and `commands` export `profile`, writing Nx task profiles or Python import times under `.artifacts/bench/<ecosystem>/profiles`
 

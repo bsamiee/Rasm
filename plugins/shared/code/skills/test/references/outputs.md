@@ -73,7 +73,6 @@ Journeys test behavior only an integrated system shows (real binary, protocol, b
 |  [01]   | Hermetic script | Fresh work directory, empty home, local registry, pinned version |
 |  [02]   | Browser, device | Seeded data per test, cleared state, fixed clock and zone        |
 |  [03]   | Live service    | Dedicated account, unique names, request budget                  |
-|  [04]   | Smoke           | Representative journeys before release                           |
 
 [METHOD]:
 - Reproduce a flake's cause before fixing it, then repeat that test in parallel

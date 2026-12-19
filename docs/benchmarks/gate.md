@@ -10,10 +10,9 @@ Nx plugins infer `bench` without caching or parallelism, and CI runs none of the
 | :-----: | :-------------------------------- | :------------------------------------------------------------------------ |
 |  [01]   | `nx bench <project>`              | Working tree against the merge base of `HEAD` and `nx.json` `defaultBase` |
 |  [02]   | `nx bench <project> --base=<ref>` | Working tree against the merge base of `HEAD` and `<ref>`                 |
-|  [03]   | `nx bench <project> -c smoke`     | Each case once with its checks, compared with nothing                     |
 
 - Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
-- Configurations other than `smoke` hold a runner's profiles (traces, stacks, analysis), which run without a verdict
+- Configurations hold a runner's profiles (traces, stacks, analysis), which run without a verdict
 - Base side is one checkout of the merge base in scoped temporary storage, removed when the run ends or Nx cancels it
 - `NxWorkspace.restore` installs workspace packages offline in that checkout and runs every dependency task of the `bench` task through Nx
 - Dependency tasks read the workspace's own Nx cache and database, so a build the graph owns restores from cache in place of rebuilding
@@ -27,7 +26,7 @@ Each run writes one current report to the path its `bench` target declares as ou
 - `head` holds the working tree's suite, with every round and the host it ran on
 - `base` holds the merge base's suite, its `host.commit` naming the merge-base commit
 - `comparisons` holds one row per case, metric, and statistic: medians, relative change, interval, `p`, `q`, status, and reason
-- Smoke runs write `head` alone
+- Profile runs write `head` alone
 - Round outputs stay in scoped temporary storage until decoded, and no run folder or history survives a run
 - Logs print every comparison row, and cases the head adds print as unjudged
 

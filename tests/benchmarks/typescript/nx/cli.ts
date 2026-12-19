@@ -9,7 +9,7 @@ import { suites } from '#/suites';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const modes = ['smoke', 'profile'] as const;
+const modes = ['profile'] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -64,7 +64,7 @@ Rhino cases reaching documents, render windows, or geometry a running Rhino inst
 
 ## [04]-[RUNS]
 
-`@rasm/nx-cpp` infers `bench` from executables linking `benchmark::benchmark` in presets of build type `Release` (`release`, `xcode`), each preset a configuration and the first the default, beside `smoke`:
+`@rasm/nx-cpp` infers `bench` from executables linking `benchmark::benchmark` in presets of build type `Release` (`release`, `xcode`), each preset a configuration and the first the default:
 - `bench` depends on `build` of its preset, and `build` of a benchmark member defaults to that preset
 - Merge-base checkouts configure the preset before Nx restores their dependency tasks
 - Regressions print the workspace's allocation call sites by function name

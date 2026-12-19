@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { runCommands } from '@rasm/nx/executors/run/executor';
 import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Order, Predicate, Record } from 'effect';
 import { expect, vi } from 'vitest';
@@ -20,7 +20,7 @@ const drawing = (name: string) =>
     `const { mkdirSync, writeFileSync } = require('node:fs');\nconst { dirname } = require('node:path');\nconst { test } = require('@playwright/test');\n\ntest('draws', ({}, info) => {\n    const at = info.outputPath('${name}.png');\n    mkdirSync(dirname(at), { recursive: true });\n    writeFileSync(at, '${name}');\n});\n`;
 const suites = (outputDir: string, reporter = "[['list']]") => ({
     'apps/e2e/package.json': '{ "name": "e2e" }',
-    'apps/e2e/smoke.spec.js': drawing('smoke'),
+    'apps/e2e/home.spec.js': drawing('home'),
     'apps/e2e/store.media.js': drawing('tile'),
     'apps/e2e/playwright.config.js': `module.exports = { reporter: ${reporter}, projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '${outputDir}' }] };\n`,
 });
@@ -55,13 +55,14 @@ test('runs test after the build of each project the suite depends on, and after 
 });
 
 test.for([
-    { declared: 'test.only', outcome: 'fails over a focused test', success: false },
-    { declared: 'test', outcome: 'passes over the same test unfocused', success: true },
-])('$outcome where the config states forbidOnly false', async ({ declared, success }, { workspace }) => {
+    { declared: 'test.only', outcome: 'fails over a focused test', settled: { status: 'rejected', reason: { errors: [{ reason: { _tag: 'Exited', code: 1 } }] } } },
+    { declared: 'test', outcome: 'passes over the same test unfocused', settled: { status: 'fulfilled', value: { success: true } } },
+])('$outcome where the config states forbidOnly false', async ({ declared, settled }, { workspace }) => {
     const graph = await workspace.write({ 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/playwright.config.js': "module.exports = { forbidOnly: false, reporter: [['list']] };\n", 'apps/e2e/focused.spec.js': `const { test } = require('@playwright/test');\n\n${declared}('passes', () => {});\n` }).graph(plugin);
 
-    const result = run(workspace, { graph, project: 'e2e', target: 'test' });
-    await (success ? expect(result).resolves.toMatchObject({ success }) : expect(result).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] }));
+    const [result] = await Promise.allSettled([run(workspace, { graph, project: 'e2e', target: 'test' })]);
+
+    expect(result).toMatchObject(settled);
 });
 
 test.for([
@@ -303,7 +304,7 @@ test.for([
 });
 
 test('packs alone, with no test target, where every project writes under outputPath', async ({ workspace }) => {
-    const graph = await workspace.write({ ...suites(MEDIA), 'apps/e2e/smoke.spec.js': null, 'apps/e2e/playwright.config.js': `module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '${MEDIA}' }] };\n` }).graph(plugin, OUTPUT);
+    const graph = await workspace.write({ ...suites(MEDIA), 'apps/e2e/home.spec.js': null, 'apps/e2e/playwright.config.js': `module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '${MEDIA}' }] };\n` }).graph(plugin, OUTPUT);
 
     await expect(run(workspace, { graph, project: 'e2e', target: 'pack' })).resolves.toMatchObject({ success: true });
     expect([Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:pack|test)$/v.test(name)), pngs(workspace.files('node_modules', 'tmp')).map((file) => file.split('/').slice(0, 4).join('/'))]).toStrictEqual([['pack'], ['.artifacts/playwright/e2e/media']]);

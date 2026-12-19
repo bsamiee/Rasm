@@ -143,8 +143,10 @@ test('infers the test target of a member with its first test file and drops it w
     const populated = await write(TESTED).graph(python);
 
     const report = posix.join(workspace.root, 'pytest.xml');
+
     await expect(workspace.execute(runCommands, { graph: populated, project: 'library', target: 'test' }, { __unparsed__: [`--junitxml=${report}`] })).resolves.toMatchObject(PASSED);
-    expect(readFileSync(report, 'utf8')).toContain('tests="1"');
+
+    expect(readFileSync(report, 'utf-8')).toContain('tests="1"');
 
     const removed = await write(Record.map(TESTED, () => null)).graph(python);
 

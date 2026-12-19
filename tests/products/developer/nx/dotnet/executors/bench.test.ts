@@ -63,7 +63,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
             dotnet: [
                 '[ "$1" = "run" ] && [ "$2" = "--no-build" ] || exit 18',
                 'case " $* " in *" --project "*" --framework net10.0 -- --artifacts $ARTIFACTS_DIR --exporters fulljson "*) ;; *) exit 19 ;; esac',
-                'case "$BENCH_PROFILE" in default|smoke|proxy) ;; *) exit 20 ;; esac',
+                'case "$BENCH_PROFILE" in default|proxy) ;; *) exit 20 ;; esac',
                 'mkdir -p "$ARTIFACTS_DIR/results"',
                 'cp report.json "$ARTIFACTS_DIR/results/Rhino-report-full.json"',
                 'cp samples.json "$ARTIFACTS_DIR/results/Rhino-samples-runtime.json"',
@@ -82,12 +82,11 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputDir, 'suite.json') };
     });
 
-    it('runs smoke and proxy once in the workspace with no merge-base checkout, publishing a head-only report', async ({ workspace, benchmarks: { task, processOrder, prepared, suiteReport } }) => {
+    it('runs a profile once in the workspace with no merge-base checkout, publishing a head-only report', async ({ workspace, benchmarks: { task, processOrder, prepared, suiteReport } }) => {
         workspace.committed();
-        const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
-        const proxy = await workspace.execute(bench, { ...task, configuration: 'proxy' });
+        const { success } = await workspace.execute(bench, { ...task, configuration: 'proxy' });
 
-        expect({ smoke: smoke.success, proxy: proxy.success, order: lines(processOrder), prepared: lines(prepared), base: Predicate.hasProperty(published(suiteReport), 'base') }).toStrictEqual({ smoke: true, proxy: true, order: ['head', 'head'], prepared: [], base: false });
+        expect({ success, order: lines(processOrder), prepared: lines(prepared), base: Predicate.hasProperty(published(suiteReport), 'base') }).toStrictEqual({ success: true, order: ['head'], prepared: [], base: false });
     });
 
     it('interleaves merge-base and workspace processes, restores the base through the bench task graph, and refuses a wall_ns regression', async ({ workspace, benchmarks: { task, processOrder, prepared, runReport, suiteReport } }) => {

@@ -513,7 +513,7 @@ const plugin = Plugin({
                                                 weight: context.cores,
                                                 inputs: suiteInputs,
                                                 options: { packagePath: folder, target: target.name, buildCachePath: casPath, ...(outputDir !== undefined && { outputDir }) },
-                                                configurations: { smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } },
+                                                configurations: { stacks: { mode: 'stacks' } },
                                                 description: `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, comparing it with the merge base`,
                                                 help: 'swift package benchmark --help',
                                             })

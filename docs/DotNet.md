@@ -113,6 +113,7 @@ Library project file:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
+
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
@@ -205,33 +206,33 @@ Prerelease channels in force:
 
 Settings in force that depart from SDK defaults, root props meaning `Directory.Build.props` and catalog `Directory.Packages.props`:
 
-| [INDEX] | [SETTING]                                                        | [FILE]          | [ENABLES]                                         |
-| :-----: | :--------------------------------------------------------------- | :-------------- | :------------------------------------------------ |
-|  [01]   | `AnalysisLevel<Category>` `latest-all`, `WarningLevel` `9999`    | Root props      | CA rules but Security, every warning wave         |
-|  [02]   | `AnalysisLevelStyle` `preview-all`, `EnforceCodeStyleInBuild`    | Root props      | Code style analyzer rules reported by builds      |
-|  [03]   | `Features` `strict`                                              | Root props      | Compiler strict mode                              |
-|  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`          | Root props      | Compiler and MSBuild warnings fail                |
-|  [05]   | `dotnet_analyzer_diagnostic.severity` `error`                    | `.globalconfig` | Every analyzer rule at error                      |
-|  [06]   | `MeziantouAnalysisMode` `all-errors`                             | Root props      | Every Meziantou rule enabled at error             |
-|  [07]   | `GenerateDocumentationFile`                                      | Root props      | Comment parsing `IDE0005` reads                   |
-|  [08]   | `Nullable`, `CheckForOverflowUnderflow`                          | Root props      | Nullable analysis, checked arithmetic             |
-|  [09]   | `ImplicitUsings`                                                 | Root props      | SDK global usings                                 |
-|  [10]   | `Frozen` and `Immutable` usings in place of `Generic`            | Root targets    | Immutable collections by default                  |
-|  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`               | Root props      | Local restores write locks, CI matches them       |
-|  [12]   | `RestoreUseStaticGraphEvaluation`                                | Root props      | Static-graph restore                              |
-|  [13]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`       | Root props      | No framework fallback, no audit fetch             |
-|  [14]   | `CentralPackageVersionOverrideEnabled` `false`                   | Catalog         | One version per package                           |
-|  [15]   | `CentralPackageTransitivePinningEnabled`                         | Catalog         | Pins in every project but Roslyn components       |
-|  [16]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`               | Root props      | No commit stamp, sources inside each PDB          |
-|  [17]   | `DebugType` `embedded`                                           | Root props      | PDB inside each assembly                          |
-|  [18]   | `DeterministicTimestamp`                                         | Root props      | Identical packages from identical input           |
-|  [19]   | `SatelliteResourceLanguages` `en`                                | Root props      | English satellite assemblies alone                |
-|  [20]   | `Configuration` `Release` default                                | Root props      | Optimized builds unless `-c` names another        |
-|  [21]   | `xcode-asan` configuration                                       | Root targets    | Address Sanitizer native libraries on macOS       |
-|  [22]   | `CopyToPublishDirectory` `IfDifferent`                           | Root targets    | Publish copies Nx-restored files by content       |
-|  [23]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails      |
-|  [24]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                         |
-|  [25]   | `DeterministicSourcePaths`                                       | Root props      | `/_/` source paths on every machine               |
+| [INDEX] | [SETTING]                                                     | [FILE]          | [ENABLES]                                    |
+| :-----: | :------------------------------------------------------------ | :-------------- | :------------------------------------------- |
+|  [01]   | `AnalysisLevel<Category>` `latest-all`, `WarningLevel` `9999` | Root props      | CA rules but Security, every warning wave    |
+|  [02]   | `AnalysisLevelStyle` `preview-all`, `EnforceCodeStyleInBuild` | Root props      | Code style analyzer rules reported by builds |
+|  [03]   | `Features` `strict`                                           | Root props      | Compiler strict mode                         |
+|  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`       | Root props      | Compiler and MSBuild warnings fail           |
+|  [05]   | `dotnet_analyzer_diagnostic.severity` `error`                 | `.globalconfig` | Every analyzer rule at error                 |
+|  [06]   | `MeziantouAnalysisMode` `all-errors`                          | Root props      | Every Meziantou rule enabled at error        |
+|  [07]   | `GenerateDocumentationFile`                                   | Root props      | Comment parsing `IDE0005` reads              |
+|  [08]   | `Nullable`, `CheckForOverflowUnderflow`                       | Root props      | Nullable analysis, checked arithmetic        |
+|  [09]   | `ImplicitUsings`                                              | Root props      | SDK global usings                            |
+|  [10]   | `Frozen` and `Immutable` usings in place of `Generic`         | Root targets    | Immutable collections by default             |
+|  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`            | Root props      | Local restores write locks, CI matches them  |
+|  [12]   | `RestoreUseStaticGraphEvaluation`                             | Root props      | Static-graph restore                         |
+|  [13]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`    | Root props      | No framework fallback, no audit fetch        |
+|  [14]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog         | One version per package                      |
+|  [15]   | `CentralPackageTransitivePinningEnabled`                      | Catalog         | Pins in every project but Roslyn components  |
+|  [16]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`            | Root props      | No commit stamp, sources inside each PDB     |
+|  [17]   | `DebugType` `embedded`                                        | Root props      | PDB inside each assembly                     |
+|  [18]   | `DeterministicTimestamp`                                      | Root props      | Identical packages from identical input      |
+|  [19]   | `SatelliteResourceLanguages` `en`                             | Root props      | English satellite assemblies alone           |
+|  [20]   | `Configuration` `Release` default                             | Root props      | Optimized builds unless `-c` names another   |
+|  [21]   | `xcode-asan` configuration                                    | Root targets    | Address Sanitizer native libraries on macOS  |
+|  [22]   | `CopyToPublishDirectory` `IfDifferent`                        | Root targets    | Publish copies Nx-restored files by content  |
+|  [23]   | `build_check.BC0303` `error`                                  | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
+|  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`   | `dotnet test` in MTP mode                    |
+|  [25]   | `DeterministicSourcePaths`                                    | Root props      | `/_/` source paths on every machine          |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -278,7 +279,7 @@ Inference rules:
 - NuGet owns the shared assets file and generated imports
 - `build` runs single projects directly, batches compatible tasks, and reads a shared binary log for per-project outcomes
 - Builds needing a solution configuration map use an MSBuild traversal project
-- `bench` depends on the project's `build` and adds `smoke` and profile configurations beside each optimized MSBuild configuration
+- `bench` depends on the project's `build` and adds profile configurations beside each optimized MSBuild configuration
 - Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
@@ -297,7 +298,7 @@ Commands:
 - `nx check <project>` -> builds the project and its dependencies, then checks C# and VB style with `dotnet format style`
 - `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
-- `nx bench <project>` / `nx bench <project> -c smoke` -> compares benchmarks with the merge base, or runs each case once
+- `nx bench <project>` -> compares benchmarks with the merge base
 - `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
 - `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or `.yak`, or installs a plug-in into Rhino

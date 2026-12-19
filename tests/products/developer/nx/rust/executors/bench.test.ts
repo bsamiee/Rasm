@@ -12,20 +12,16 @@ import { test } from '#/cargo-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const COPYING = 'fn main() {\n    let args: Vec<String> = std::env::args().collect();\n    let output = args.iter().position(|arg| arg == "--output").unwrap() + 1;\n    std::fs::copy(concat!("reports/", env!("CARGO_CRATE_NAME"), ".json"), &args[output]).unwrap();\n}\n';
-const MEASURED = { name: 'kernel', digest: 'checked', threads: 'one' };
-const COUNTED = { ...MEASURED, instructions: [100], cycles: [100], p_cycles: [98] };
+const COUNTED = { name: 'kernel', digest: 'checked', threads: 'one', instructions: [100], cycles: [100], p_cycles: [98] };
 const SOURCES = {
     '.gitignore': '/target/\n/.artifacts/\n/.bin/\n/.cache/\n/.cargo-home/\n/node_modules/\n',
     'Cargo.toml': '[workspace]\nmembers = ["benchmarks/*"]\nresolver = "3"\n',
-    'benchmarks/kernels/Cargo.toml': `[package]\nname = "kernels"\nedition = "2024"\npublish = false\nautobenches = false\n${['timing', 'counters', 'smoke'].map((name) => `\n[[bench]]\nname = "${name}"\nharness = false\n`).join('')}`,
+    'benchmarks/kernels/Cargo.toml': `[package]\nname = "kernels"\nedition = "2024"\npublish = false\nautobenches = false\n${['timing', 'counters'].map((name) => `\n[[bench]]\nname = "${name}"\nharness = false\n`).join('')}`,
     'benchmarks/kernels/src/lib.rs': '',
-    'benchmarks/kernels/benches/counters.rs': COPYING,
-    'benchmarks/kernels/benches/smoke.rs': COPYING,
+    'benchmarks/kernels/benches/counters.rs': 'fn main() {\n    let args: Vec<String> = std::env::args().collect();\n    let output = args.iter().position(|arg| arg == "--output").unwrap() + 1;\n    std::fs::copy(concat!("reports/", env!("CARGO_CRATE_NAME"), ".json"), &args[output]).unwrap();\n}\n',
     'benchmarks/kernels/benches/timing.rs':
         'fn main() {\n    let folder = std::path::PathBuf::from(std::env::var("CRITERION_HOME").unwrap()).join("kernel/easy/new");\n    std::fs::create_dir_all(&folder).unwrap();\n    for report in ["benchmark.json", "sample.json"] { std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reports").join(report), folder.join(report)).unwrap(); }\n}\n',
     'reports/counters.json': Formatter.formatJson([COUNTED]),
-    'reports/smoke.json': Formatter.formatJson([{ ...MEASURED, wall_ns: [5] }]),
     'reports/benchmark.json': '{"group_id":"kernel","function_id":"easy","value_str":null,"throughput":null,"full_id":"kernel/easy","directory_name":"kernel/easy","title":"kernel/easy"}',
     'reports/sample.json': '{"sampling_mode":"Linear","iters":[2.0,4.0,8.0],"times":[20.0,44.0,96.0]}',
 };
@@ -55,13 +51,13 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
 });
 
 describe('bench executor', () => {
-    it('publishes a smoke run as a head-only report, and keeps only the report of the latest run', async ({ measured }) => {
-        await measured.run('smoke');
-        const smoked = measured.report('smoke');
+    it('keeps only the report of the latest run', async ({ measured }) => {
+        await measured.run('counters');
+        const counted = measured.reports();
 
         await measured.run('timing');
 
-        expect({ smoke: [smoked.base, smoked.head.benchmarks.map(({ name, metrics }) => [name, metrics['wall_ns']?.samples])], reports: measured.reports() }).toStrictEqual({ smoke: [undefined, [['kernel', [5]]]], reports: ['timing.json'] });
+        expect([counted, measured.reports()]).toStrictEqual([['counters.json'], ['timing.json']]);
     });
 
     it('divides each Criterion measurement by its iterations in every round of both trees', async ({ measured }) => {

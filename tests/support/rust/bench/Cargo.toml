@@ -3,7 +3,7 @@
 [package]
 name              = "rasm-bench"
 edition.workspace = true
-description       = "Benchmark case model, profile drivers, smoke reports, and process counters"
+description       = "Benchmark case model, profile drivers, and process counters"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

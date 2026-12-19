@@ -1,6 +1,6 @@
 {
     "executors": {
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs isolated Criterion, counter, and Callgrind benchmarks against the merge base with statistical regression gating" },
+        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics" },
         "cargo": {
             "implementation": "./dist/executors/cargo/executor#runCargo",
             "batchImplementation": "./dist/executors/cargo/executor#runCargo",

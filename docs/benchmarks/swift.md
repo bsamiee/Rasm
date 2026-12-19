@@ -13,7 +13,7 @@ tests/
 ├── benchmarks/swift/
 │   ├── headless/Benchmarks/<Suite>/       # Suites without a window or GPU
 │   └── metal/Benchmarks/MetalBenchmarks/  # Suites on a Metal 4 device, warming one renderer
-└── support/swift/BenchmarkSupport/        # Modes, units, smoke limits, GPU metric
+└── support/swift/BenchmarkSupport/        # Modes, units, GPU metric
 ```
 
 - Cases take `<Type>.<member>` of the measured member, with parameters in `tags` under lowerCamelCase keys and values free of spaces and `/`
@@ -37,17 +37,16 @@ tests/
 | [INDEX] | [CONFIGURATION] | [PHASES]                                                                                                      |
 | :-----: | :-------------- | :------------------------------------------------------------------------------------------------------------ |
 |  [01]   | Default         | `instructions`, `counted`, then `timed` in each round, alternating the merge base of `base` and the workspace |
-|  [02]   | `smoke`         | One iteration of each case at HEAD, reported with no comparison                                               |
-|  [03]   | `stacks`        | `counted` with `--allocation-stacks`                                                                          |
+|  [02]   | `stacks`        | `counted` with `--allocation-stacks`                                                                          |
 
-| [INDEX] | [NATIVE]                                            | [METRIC]                                                | [PHASE]          |
-| :-----: | :-------------------------------------------------- | :------------------------------------------------------ | :--------------- |
-|  [01]   | `instructions`                                      | Same name                                               | `instructions`   |
-|  [02]   | `mallocCountTotal`, `mallocBytesCount`              | `alloc_count`, `alloc_bytes`                            | `counted`        |
-|  [03]   | `memoryLeakedBytes`                                 | `live_bytes`, with no growth tolerated                  | `counted`        |
-|  [04]   | `retainCount`, `releaseCount`, `retainReleaseDelta` | `retain_count`, `release_count`, `retain_release_delta` | `counted`        |
-|  [05]   | `wallClock`, `cpuTotal`                             | `wall_ns`, `cpu_ns`                                     | `timed`, `smoke` |
-|  [06]   | Custom GPU metrics                                  | `gpu_ns`, `encode_ns`, `gpu_*`, `pass_<label>_ns`       | Every phase      |
+| [INDEX] | [NATIVE]                                            | [METRIC]                                                | [PHASE]        |
+| :-----: | :-------------------------------------------------- | :------------------------------------------------------ | :------------- |
+|  [01]   | `instructions`                                      | Same name                                               | `instructions` |
+|  [02]   | `mallocCountTotal`, `mallocBytesCount`              | `alloc_count`, `alloc_bytes`                            | `counted`      |
+|  [03]   | `memoryLeakedBytes`                                 | `live_bytes`, with no growth tolerated                  | `counted`      |
+|  [04]   | `retainCount`, `releaseCount`, `retainReleaseDelta` | `retain_count`, `release_count`, `retain_release_delta` | `counted`      |
+|  [05]   | `wallClock`, `cpuTotal`                             | `wall_ns`, `cpu_ns`                                     | `timed`        |
+|  [06]   | Custom GPU metrics                                  | `gpu_ns`, `encode_ns`, `gpu_*`, `pass_<label>_ns`       | Every phase    |
 
 - Each run clears `outputDir` and writes one report, `<project>.json`, naming entries of a suite other than the project `<suite>/<case>`
 - Merge-base trees build in their own scratch path under `.cache/` of the merge-base checkout

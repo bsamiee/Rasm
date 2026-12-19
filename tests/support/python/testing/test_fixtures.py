@@ -567,8 +567,8 @@ def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pyteste
     pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "rasm.testing.ocio").assert_outcomes(passed=2)
 
 
-def test_benchmark_plugin_collects_garbage_around_cases_and_smoke_runs_each_workload_once(pytester: pytest.Pytester) -> None:
-    """With automatic GC disabled, the plugin collects before a measured case sets up and after it tears down, and a smoke run exercises each oracle without replaying a single-use workload."""
+def test_benchmark_plugin_collects_garbage_around_cases_and_runs_each_untimed_workload_once(pytester: pytest.Pytester) -> None:
+    """With automatic GC disabled, the plugin collects before a measured case sets up and after it tears down, and an untimed run exercises each oracle without replaying a single-use workload."""
     pytester.makeconftest("""
         import gc
         import pytest
@@ -612,7 +612,7 @@ def test_benchmark_plugin_collects_garbage_around_cases_and_smoke_runs_each_work
     assert outcome.ret == pytest.ExitCode.OK
 
 
-@pytest.mark.parametrize("mode", [(), ("--benchmark-disable",)], ids=["timed", "smoke"])
+@pytest.mark.parametrize("mode", [(), ("--benchmark-disable",)], ids=["timed", "untimed"])
 def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pytest.Pytester, mode: tuple[str, ...]) -> None:
     """A measured session fails a skipped benchmark case and a module skipped at import, and keeps a skipped case that measures nothing."""
     pytester.makepyfile(

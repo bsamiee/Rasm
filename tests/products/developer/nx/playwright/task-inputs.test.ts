@@ -24,7 +24,7 @@ test.beforeEach(({ workspace }) => {
         'package.json': '{ "name": "repo", "workspaces": ["apps/*", "libs/*"] }',
         'tools/pw/base.js': 'module.exports = {};\n',
         'tools/pw/setup.js': 'module.exports = async () => {};\n',
-        'suites/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('passes', () => {});\n",
+        'suites/e2e/home.spec.js': "const { test } = require('@playwright/test');\n\ntest('passes', () => {});\n",
         'libs/shared/package.json': '{ "name": "shared", "main": "index.js" }',
         'libs/shared/index.js': 'module.exports = {};\n',
         'apps/e2e/package.json': '{ "name": "e2e" }',
@@ -34,7 +34,7 @@ test.beforeEach(({ workspace }) => {
 });
 
 test.for([
-    { file: 'a test file in a testDir outside the project', edit: { 'suites/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" }, changes: true },
+    { file: 'a test file in a testDir outside the project', edit: { 'suites/e2e/home.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" }, changes: true },
     { file: 'a global setup script outside the project', edit: { 'tools/pw/setup.js': 'module.exports = async () => {\n    await Promise.resolve();\n};\n' }, changes: true },
     { file: 'a workspace module the config requires from outside the project', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' }, changes: true },
     { file: 'the source of a workspace package the config requires', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' }, changes: true },

@@ -247,14 +247,14 @@ describe('targets of native and shader modules', () => {
 
 describe('targets of benchmark packages', () => {
     it('builds each benchmark executable in release with no allocation trait', async ({ benchmarked: { graph, workspace } }) => {
-        const built = new Set((await workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build' })).runs.flat());
+        const { runs } = await workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build' });
+        const built = new Set(runs.flat());
 
         expect({ release: built.has('release'), traits: built.has('--traits'), product: built.has('CoreBenchmarks') }).toStrictEqual({ release: true, traits: false, product: true });
     });
 
     it.for([
         { project: 'CoreBenchmarks', configuration: undefined, options: { target: 'CoreBenchmarks' } },
-        { project: 'CoreBenchmarks', configuration: 'smoke', options: { target: 'CoreBenchmarks', mode: 'smoke' } },
         { project: 'CoreBenchmarks', configuration: 'stacks', options: { target: 'CoreBenchmarks', mode: 'stacks' } },
         { project: 'SmoothnessHost', configuration: undefined, options: { mode: 'executable', executable: 'SmoothnessHost' } },
     ])('benches $project under $configuration in the folder of its package', async ({ project, configuration, options }, { benchmarked: { graph, workspace } }) => {

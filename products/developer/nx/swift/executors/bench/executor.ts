@@ -19,7 +19,6 @@ const MODES = {
     instructions: { environment: 'instructions', traits: [], flags: [] },
     counted: { environment: 'counted', traits: ['AllocationCounting'], flags: [] },
     timed: { environment: 'timed', traits: [], flags: [] },
-    smoke: { environment: 'smoke', traits: [], flags: [] },
     stacks: { environment: 'counted', traits: ['AllocationCounting'], flags: ['--allocation-stacks'] },
 } as const satisfies Record<string, { readonly environment: string; readonly traits: readonly string[]; readonly flags: readonly string[] }>;
 const REFUSAL = /^refused: (?<reason>.+)$/v;
@@ -31,7 +30,7 @@ const FAILED_ENTRY = /^(?<target>[^\/]+)\/(?<name>.+)$/v;
 const EXPORT_FAILURE = /^(?:Failed to (?:close fd for|open file|write to file)|Lacking permissions to write to) /v;
 const UNITS: Record.ReadonlyRecord<string, 'ns' | 'bytes'> = { ns: 'ns', bytes: 'bytes' };
 const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly unit?: 'ns' | 'bytes'; readonly budget: 'latency' | 'ceiling' | 'instructions' | 'zero-tolerance'; readonly modes: readonly (keyof typeof MODES)[] }> = {
-    wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency', modes: ['timed', 'smoke'] },
+    wallClock: { name: 'wall_ns', unit: 'ns', budget: 'latency', modes: ['timed'] },
     cpuTotal: { name: 'cpu_ns', unit: 'ns', budget: 'latency', modes: ['timed'] },
     mallocCountTotal: { name: 'alloc_count', budget: 'ceiling', modes: ['counted'] },
     mallocBytesCount: { name: 'alloc_bytes', unit: 'bytes', budget: 'ceiling', modes: ['counted'] },
@@ -126,7 +125,6 @@ const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<Re
                                         .filter((metric) => !present.has(metric))
                                         .map((metric) => `${metric} missing from ${label} export`),
                                     ...(present.size === observed.length ? [] : [`metric repeated within ${label} export`]),
-                                    ...(mode === 'smoke' && observed.some(({ series }) => series.samples.length !== 1) ? [`${label} must record one measured iteration`] : []),
                                 ];
                             }),
                             ...Record.collect(metrics, (metric, [first, ...rest]) => [...(rest.some(({ mode }) => mode !== first.mode) ? [`${metric} measured in more than one mode`] : []), ...(rest.some(({ series }) => series.unit !== first.series.unit) ? [`${metric} unit changed between exports`] : [])]).flat(),
@@ -153,7 +151,7 @@ const bench = Object.assign(
     executor(
         Schema.Struct({
             packagePath: Schema.NonEmptyString.annotate({ description: 'Swift package directory relative to the workspace root' }),
-            mode: executor.defaulted(Schema.Literals(['bench', 'smoke', 'stacks', 'executable']), 'bench', 'Merge-base comparison, one smoke iteration per case, allocation stacks, or a companion executable'),
+            mode: executor.defaulted(Schema.Literals(['bench', 'stacks', 'executable']), 'bench', 'Merge-base comparison, allocation stacks, or a companion executable'),
             target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets' }),
             executable: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Companion executable target run in release mode when mode is executable' }),
             buildCachePath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative SwiftPM CAS compilation cache directory shared across benchmark builds' }),
@@ -169,7 +167,6 @@ const bench = Object.assign(
             const buildCache = buildCachePath === undefined ? Array.empty<string>() : (yield* SwiftPackage.buildCache(root))(resolve(root, buildCachePath));
             const fs = yield* FileSystem.FileSystem;
             const report = outputDir === undefined ? undefined : resolve(root, outputDir);
-            const open = (host: { readonly gpu?: string | undefined; readonly toolchain?: string | undefined } = {}) => BenchGate.open({ ecosystem: 'swift', suite: project.name, ...host, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
             const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], environment: string, directory: string) {
                 const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env({ BENCHMARK_MODE: environment }), stdin: 'inherit' });
                 const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);
@@ -236,20 +233,13 @@ const bench = Object.assign(
                             : Effect.gen(function* () {
                                   const gpu = project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
                                   const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
-                                  const gate = yield* open({ gpu, toolchain });
+                                  const gate = yield* BenchGate.open({ ecosystem: 'swift', suite: project.name, gpu, toolchain, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
                                   const { sha, tree } = yield* BenchGate.base({ root, ref, prepare: NxWorkspace.restore(context) });
                                   const prior = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
                                   const side = (label: string, at: typeof head) => (index: number) =>
                                       measure(phases, at)(join(folder, `${label}-${index + 1}`)).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports' }, label)), onSome: Effect.succeed })));
                                   yield* gate.paired({ base: side('base', prior), head: side('head', head), baseCommit: sha });
                               });
-                    }).pipe(Effect.scoped),
-                ),
-                Match.when('smoke', () =>
-                    Effect.gen(function* () {
-                        const gate = yield* open();
-                        const smoked = yield* measure(['smoke'])(join(yield* scratchFolder, 'head'));
-                        yield* Option.match(smoked, { onNone: () => Effect.void, onSome: gate.smoke });
                     }).pipe(Effect.scoped),
                 ),
                 Match.when('stacks', () => Effect.asVoid(invoke('stacks', []))),

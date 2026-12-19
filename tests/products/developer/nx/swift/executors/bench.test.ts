@@ -11,7 +11,7 @@ import { test } from '#/xcode-workspace';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const REPORTS = 'reports';
-const Report = Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) });
+const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -33,7 +33,6 @@ timed) [ -n "\${BENCH_REFUSAL:-}" ] && { printf 'refused: %s\\n' "$BENCH_REFUSAL
     { printf 'Throughput (# / s) (#)\\n'; seq 1 20; } > "$run.throughput.histogram.samples.tsv"
     { printf 'Time (CPU total) (ns)\\n'; seq 750 769; } > "$run.cpuTotal.histogram.samples.tsv"
     { printf '%s\\n' "\${BENCH_GPU_HEADER:-gpu_ns }"; seq 500 519; } > "$run.gpu_ns.histogram.samples.tsv" ;;
-smoke) { printf 'Time (wall clock) (ns)\\n'; seq 1000 "$((1000 + \${BENCH_EXTRA_SMOKE:-0}))"; } > "$run.wallClock.histogram.samples.tsv" ;;
 counted) { printf '%s\\n' "\${BENCH_MALLOC_HEADER:-Malloc (total) }"; printf '%s\\n' "\${BENCH_ALLOC_COUNT:-400}"; } > "$run.mallocCountTotal.histogram.samples.tsv"
     { printf 'Malloc bytes \\n'; printf '8192\\n'; } > "$run.mallocBytesCount.histogram.samples.tsv"
     { printf 'Retained bytes \\n'; printf '0\\n'; } > "$run.memoryLeakedBytes.histogram.samples.tsv"
@@ -47,8 +46,8 @@ case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp 
     return {
         graph,
         sha: () => installed.committed()('rev-parse', 'HEAD').toString().trim(),
-        measured: (configuration?: string, overrides: Readonly<Record<string, unknown>> = {}, project = 'CoreBenchmarks') => installed.execute(bench, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) }, { outputDir: REPORTS, ...overrides }),
-        report: () => Schema.decodeUnknownSync(Report)(JSON.parse(readFileSync(join(installed.root, REPORTS, 'CoreBenchmarks.json'), 'utf-8'))),
+        measured: (overrides: Readonly<Record<string, unknown>> = {}, project = 'CoreBenchmarks') => installed.execute(bench, { graph, project, target: 'bench' }, { outputDir: REPORTS, ...overrides }),
+        report: () => decodeReport(readFileSync(join(installed.root, REPORTS, 'CoreBenchmarks.json'), 'utf-8')),
     };
 });
 
@@ -65,33 +64,26 @@ describe(bench, () => {
         });
     });
 
-    it('publishes a smoke run as a head-only report', async ({ suite: { measured, report } }) => {
-        await measured('smoke');
-
-        expect(report().base).toBeUndefined();
-    });
-
     it.for([
-        { case: 'a GPU export labelled as a count', configuration: undefined, overrides: {}, variables: { BENCH_GPU_HEADER: 'gpu_ns (#)' }, refusal: /undecodable.*gpu_ns/v },
-        { case: 'a run reporting an export it failed to write', configuration: undefined, overrides: {}, variables: { BENCH_EXPORT_FAILURE: '1' }, refusal: /failed to write to file.*no space left on device/iv },
-        { case: 'a hexadecimal allocation count', configuration: undefined, overrides: {}, variables: { BENCH_ALLOC_COUNT: '0x190' }, refusal: /undecodable.*mallocCountTotal/v },
-        { case: 'an allocation count with a scale', configuration: undefined, overrides: {}, variables: { BENCH_MALLOC_HEADER: 'Malloc (total) (K)' }, refusal: /undecodable/v },
-        { case: 'a target the merge base measures and the workspace dropped', configuration: undefined, overrides: {}, variables: { BENCH_BASE_ONLY: '1' }, refusal: /dropped from the candidate.*PreviousBenchmarks/v },
-        { case: 'a smoke case recording more than one iteration', configuration: 'smoke', overrides: {}, variables: { BENCH_EXTRA_SMOKE: '1' }, refusal: /must record one measured iteration/v },
-        { case: 'a run its host refuses, naming the reason', configuration: undefined, overrides: {}, variables: { BENCH_REFUSAL: 'host busy: thermal state 2, low power false' }, refusal: /refused by its host.*host busy/v },
-        { case: 'a benchmark the run reports failed', configuration: undefined, overrides: {}, variables: { BENCH_FAILED: 'Flaky (n: 4)' }, refusal: /Flaky_\(n:_4\).*failed in base-1-timed run/v },
-        { case: 'an executable mode naming no executable', configuration: undefined, overrides: { mode: 'executable' }, variables: {}, refusal: /executable option/v },
-    ])('refuses $case', async ({ configuration, overrides, variables, refusal }, { installed, suite: { measured } }) => {
+        { case: 'a GPU export labelled as a count', overrides: {}, variables: { BENCH_GPU_HEADER: 'gpu_ns (#)' }, refusal: /undecodable.*gpu_ns/v },
+        { case: 'a run reporting an export it failed to write', overrides: {}, variables: { BENCH_EXPORT_FAILURE: '1' }, refusal: /failed to write to file.*no space left on device/iv },
+        { case: 'a hexadecimal allocation count', overrides: {}, variables: { BENCH_ALLOC_COUNT: '0x190' }, refusal: /undecodable.*mallocCountTotal/v },
+        { case: 'an allocation count with a scale', overrides: {}, variables: { BENCH_MALLOC_HEADER: 'Malloc (total) (K)' }, refusal: /undecodable/v },
+        { case: 'a target the merge base measures and the workspace dropped', overrides: {}, variables: { BENCH_BASE_ONLY: '1' }, refusal: /dropped from the candidate.*PreviousBenchmarks/v },
+        { case: 'a run its host refuses, naming the reason', overrides: {}, variables: { BENCH_REFUSAL: 'host busy: thermal state 2, low power false' }, refusal: /refused by its host.*host busy/v },
+        { case: 'a benchmark the run reports failed', overrides: {}, variables: { BENCH_FAILED: 'Flaky (n: 4)' }, refusal: /Flaky_\(n:_4\).*failed in base-1-timed run/v },
+        { case: 'an executable mode naming no executable', overrides: { mode: 'executable' }, variables: {}, refusal: /executable option/v },
+    ])('refuses $case', async ({ overrides, variables, refusal }, { installed, suite: { measured } }) => {
         installed.committed();
         Object.entries(variables).forEach(([name, value]) => {
             vi.stubEnv(name, value);
         });
 
-        await expect(measured(configuration, overrides)).rejects.toSatisfy(matchError(refusal));
+        await expect(measured(overrides)).rejects.toSatisfy(matchError(refusal));
     });
 
     it('runs a companion executable in release from the folder of its package', async ({ installed, suite: { graph, measured } }) => {
-        const { success } = await measured(undefined, {}, 'SmoothnessHost');
+        const { success } = await measured({}, 'SmoothnessHost');
         const [folder, words = ''] = readFileSync(join(installed.root, 'swift-args.log'), 'utf-8').trim().split('\n').at(-1)?.split('|') ?? [];
 
         expect({ success, folder, words: words.split(' ').filter((word) => ['run', 'release', 'SmoothnessHost'].includes(word)) }).toStrictEqual({ success: true, folder: join(installed.root, graph.nodes['swift-benchmarks']?.data.root ?? ''), words: ['run', 'release', 'SmoothnessHost'] });

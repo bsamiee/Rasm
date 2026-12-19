@@ -58,9 +58,8 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 
 | [INDEX] | [CONFIGURATION] | [RUNS]                                                | [PROJECTS]           |
 | :-----: | :-------------- | :---------------------------------------------------- | :------------------- |
-|  [01]   | `smoke`         | Each case once with its checks, compared with nothing | All                  |
-|  [02]   | `gpu`           | Blender on the GPU backend of its OS, with Cycles log | Blender              |
-|  [03]   | `viewport`      | Windowed Blender                                      | Rows with `ui: true` |
+|  [01]   | `gpu`           | Blender on the GPU backend of its OS, with Cycles log | Blender              |
+|  [02]   | `viewport`      | Windowed Blender                                      | Rows with `ui: true` |
 
 - Executor pins `PYTHONHASHSEED`, and `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, and `VECLIB_MAXIMUM_THREADS` at 1
 - Reports replace `<benchmarkPath>/<member>.suite.json`, or `suite.json` under the Blender suite's artifact folder

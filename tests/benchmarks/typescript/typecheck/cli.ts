@@ -10,7 +10,7 @@ import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const modes = ['smoke'] as const;
+const modes = [] as const;
 const TSC = fileURLToPath(new URL(compiler.bin.tsc, import.meta.resolve('@typescript/native/package.json')));
 const COUNTS = { type_instantiations: /^Instantiations:\s+(?<count>\d+)$/mv, type_count: /^Types:\s+(?<count>\d+)$/mv, symbol_count: /^Symbols:\s+(?<count>\d+)$/mv } as const;
 

@@ -69,14 +69,12 @@ const repeat = async (work: () => unknown, ops: number) => {
 const sample = async (
     { test, registrations, options }: Omit<Parameters<BenchmarkProvider['run']>[0], 'config'>,
     {
-        smoke,
         batchMs,
         batches,
         host,
         format,
         probe,
     }: {
-        readonly smoke: boolean;
         readonly batchMs: number;
         readonly batches: Readonly<Record<string, number>>;
         readonly host?: NonNullable<Suite['host']>;
@@ -115,24 +113,22 @@ const sample = async (
         };
         try {
             const first = await observe(ONCE, 1);
-            const batch = smoke || single || first.cold ? 1 : (batches[key] ?? (await calibrate(1)));
-            const { result, metrics } = smoke
-                ? { result: first.result, metrics: {} }
-                : await probe({
-                      time: async () => {
-                          const { result: timed, digest, cold } = await observe({ ...MEASURED, ...options, ...(single && { time: 0, warmupTime: 0 }) }, batch);
-                          assert.strictEqual(digest, first.digest, 'output changed between calls, digest takes its stable part');
-                          assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
-                          return { result: timed, cold };
-                      },
-                      read: async (meter, spans) => {
-                          const ops = single ? 1 : batch * spans;
-                          const floor = await meter(() => repeat(first.empty, ops));
-                          const { promise, resolve } = Promise.withResolvers<typeof floor>();
-                          await run(ONCE, async () => resolve(await meter(() => repeat(fn, ops))));
-                          return Record.map(await promise, (value, counter) => Math.max(value - floor[counter], 0) / ops);
-                      },
-                  });
+            const batch = single || first.cold ? 1 : (batches[key] ?? (await calibrate(1)));
+            const { result, metrics } = await probe({
+                time: async () => {
+                    const { result: timed, digest, cold } = await observe({ ...MEASURED, ...options, ...(single && { time: 0, warmupTime: 0 }) }, batch);
+                    assert.strictEqual(digest, first.digest, 'output changed between calls, digest takes its stable part');
+                    assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
+                    return { result: timed, cold };
+                },
+                read: async (meter, spans) => {
+                    const ops = single ? 1 : batch * spans;
+                    const floor = await meter(() => repeat(first.empty, ops));
+                    const { promise, resolve } = Promise.withResolvers<typeof floor>();
+                    await run(ONCE, async () => resolve(await meter(() => repeat(fn, ops))));
+                    return Record.map(await promise, (value, counter) => Math.max(value - floor[counter], 0) / ops);
+                },
+            });
             return { key, batch, result, digest: first.digest, metrics };
         } catch (error) {
             throw new Error(`${name} failed`, { cause: error });

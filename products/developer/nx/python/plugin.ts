@@ -607,7 +607,6 @@ const plugin = Plugin({
                                     Plugin.bench(context, {
                                         inputs: Array.dedupe(t.inputs),
                                         options: { cwd: t.entry.cwd, uvArgs: t.prefix, targets: leaves.map((at) => NxWorkspace.relativize(t.entry.cwd, at)), cacheDir: cachePath('pytest'), ...benchTimeout, env: t.entry.env, outputDir: benchOut, suite: member.name },
-                                        configurations: { smoke: { smoke: true } },
                                         help: 'uv run pytest --help',
                                     }),
                                 ),

@@ -4,7 +4,6 @@ use std::io;
 use std::path::PathBuf;
 
 use clap::Parser;
-use criterion::measurement::{Measurement as _, WallTime};
 use itertools::Itertools as _;
 use serde::Serialize;
 use validated::Validated;
@@ -47,14 +46,6 @@ impl Row {
         held.recheck()?;
         Ok(Self { name, digest: format!("{:016x}", held.digest), threads, series: columns.into_iter().collect() })
     }
-}
-
-pub fn smoke(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
-    sampled(cases, ["wall_ns"], 1, |_, held| {
-        let started = WallTime.start();
-        held.call();
-        Ok([WallTime.end(started).as_nanos().strict_cast::<u64>()])
-    })
 }
 
 pub fn counters(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {

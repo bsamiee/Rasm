@@ -49,7 +49,6 @@ const nodeProvider = (probe: Parameters<typeof sample>[1]['probe'] = async ({ ti
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const file = Option.fromUndefinedOr(process.env['BENCH_BATCHES']);
-            const smoke = process.env['BENCH_SMOKE'] === '1';
             const batches = yield* Option.match(file, {
                 onNone: () => Effect.succeed({}),
                 onSome: (path) =>
@@ -60,7 +59,6 @@ const nodeProvider = (probe: Parameters<typeof sample>[1]['probe'] = async ({ ti
             });
             const measured = yield* Effect.promise(() =>
                 sample(group, {
-                    smoke,
                     batchMs: 0.1,
                     batches,
                     host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8, runtimeFlags: execArgv },
@@ -85,7 +83,7 @@ const nodeProvider = (probe: Parameters<typeof sample>[1]['probe'] = async ({ ti
                     },
                 }),
             );
-            yield* Option.match(smoke ? Option.none() : file, { onNone: () => Effect.void, onSome: (path) => fs.writeFileString(path, Formatter.formatJson({ ...batches, ...measured.batches })) });
+            yield* Option.match(file, { onNone: () => Effect.void, onSome: (path) => fs.writeFileString(path, Formatter.formatJson({ ...batches, ...measured.batches })) });
             return measured.results;
         }).pipe(Effect.provide(layer), Effect.runPromise),
 });

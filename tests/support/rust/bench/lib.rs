@@ -1,4 +1,4 @@
-#![feature(default_field_values, integer_casts, lazy_cell_into_inner)]
+#![feature(default_field_values, lazy_cell_into_inner)]
 #![cfg_attr(target_os = "linux", feature(array_try_map))]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -23,5 +23,5 @@ pub use case::{Case, Held, Threads};
 pub use errors::{BenchError, Refuse, Refused, must};
 pub use id::{Id, Label, Size};
 pub use output::{decoded, digest};
-pub use report::{counters, smoke};
+pub use report::counters;
 pub use timing::timing;

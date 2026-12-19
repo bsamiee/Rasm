@@ -10,7 +10,7 @@
         "suite": { "type": "string", "minLength": 1, "description": "Suite name, the project name qualified by MSBuild NxBenchSuite" },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where BenchmarkDotNet artifacts are written" },
         "benchHost": { "type": "string", "minLength": 1, "description": "Optional host runtime declared via MSBuild BenchHost property" },
-        "profile": { "type": "string", "enum": ["default", "smoke", "proxy", "analysis", "simd", "trace"], "description": "BenchmarkDotNet execution profile", "default": "default" },
+        "profile": { "type": "string", "enum": ["default", "proxy", "analysis", "simd", "trace"], "description": "BenchmarkDotNet execution profile", "default": "default" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the default profile measures against, defaulting to the nx.json base" },
         "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.05 },

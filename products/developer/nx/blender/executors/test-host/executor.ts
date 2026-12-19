@@ -4,7 +4,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Console, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Config, Console, Effect, Exit, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
@@ -40,11 +40,10 @@ const testHost = executor(
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
         timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
         debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Capture Blender Cycles timing and render progress logs' })),
-        smoke: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Runs every benchmark of the workspace once and reports it with no comparison' })),
         base: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Ref whose merge base with HEAD a benchmark comparison measures as its base, defaulting to the nx.json base' })),
         ...BenchGate.options({ instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
     }).annotate({ description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds' }),
-    function* ({ manifest, workspace, mode, testSupport, testDependencies, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, smoke, base, __unparsed__: words, ...thresholds }, context) {
+    function* ({ manifest, workspace, mode, testSupport, testDependencies, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, base, __unparsed__: words, ...thresholds }, context) {
         const { files, project, projectGraph, root, targetName = 'test-host', nxJsonConfiguration } = context;
         const [fs, path, environment, workspaceArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS')), Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts'))]);
         const subject = `${project.name}:${targetName}`;
@@ -101,7 +100,7 @@ const testHost = executor(
                     path.resolve(tree, project.data.root),
                     '--junitxml',
                     report,
-                    ...(benchmark ? ['-o', `python_files=${glob}`, ...(smoke === true ? ['--benchmark-disable'] : [...TIMED, '--benchmark-json', path.join(artifacts, 'benchmark.json')])] : []),
+                    ...(benchmark ? ['-o', `python_files=${glob}`, ...TIMED, '--benchmark-json', path.join(artifacts, 'benchmark.json')] : []),
                     ...words,
                 ],
                 { cwd: tree, stdout: 'inherit' },
@@ -149,11 +148,7 @@ const testHost = executor(
             const artifacts = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) => (Exit.isSuccess(exit) && requestedArtifacts === undefined ? fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie) : Console.log(`Blender test artifacts: ${folder}`)));
             yield* session(root, archive, artifacts);
         });
-        yield* Match.value({ benchmark, smoke: smoke === true }).pipe(
-            Match.when({ benchmark: false }, () => tested().pipe(Effect.scoped)),
-            Match.when({ smoke: true }, () => Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'blender-bench-' }), (artifacts) => session(root, archive, artifacts)).pipe(Effect.scoped)),
-            Match.orElse(() => compared()),
-        );
+        yield* benchmark ? compared() : Effect.scoped(tested());
     },
 );
 

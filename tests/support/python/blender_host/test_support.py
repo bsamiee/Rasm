@@ -1,4 +1,4 @@
-"""Unit tests and live Blender smoke tests for `rasm.blender_host`."""
+"""Unit tests and live Blender tests for `rasm.blender_host`."""
 
 from collections.abc import Callable
 from contextlib import closing
@@ -740,7 +740,7 @@ def test_one_probe_session_isolates_cases_detects_leaks_and_keeps_evidence(tmp_p
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
     monkeypatch.setenv("PYTEST_PLUGINS", "unavailable_host_plugin")
     archive = _write_probe_zip(tmp_path / "rasm_extension_probe-0.1.0.zip", prefix="rasm_extension_probe")
-    (tmp_path / "test_probe_smoke.py").write_text(
+    (tmp_path / "test_probe.py").write_text(
         """
 import os
 from pathlib import Path
@@ -769,7 +769,7 @@ def restored_test_state(addon, request):
     assert session_handler in bpy.app.handlers.render_pre, "session handler lost during scene reset"
     bpy.app.handlers.render_pre.remove(session_handler)
     assert active not in bpy.app.handlers.load_post, "case handler survived teardown"
-    assert identity.identifier("smoke_props") not in bpy.types.Scene.bl_rna.properties, "case property survived teardown"
+    assert identity.identifier("probe_props") not in bpy.types.Scene.bl_rna.properties, "case property survived teardown"
 
 
 class _ProbeProps(bpy.types.PropertyGroup):
@@ -805,10 +805,10 @@ def test_scene_and_artifacts_are_isolated(addon, identity, scene, blender_artifa
 
 
 def test_registered_fixture_opens_and_cleans_up(registered, identity):
-    attachment = Attachment(key="smoke_props", form=_ProbeProps, owner=bpy.types.Scene)
+    attachment = Attachment(key="probe_props", form=_ProbeProps, owner=bpy.types.Scene)
     opened = registered((attachment,))
     assert opened.manifest.id == identity.manifest.id
-    assert opened.identifier("smoke_props") in bpy.types.Scene.bl_rna.properties
+    assert opened.identifier("probe_props") in bpy.types.Scene.bl_rna.properties
 
 
 def test_no_datablock_leaks_context_catches_leaked_mesh():
@@ -836,7 +836,7 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
 """,
         encoding="utf-8",
     )
-    result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, pytest_args=("-c", str(pytestconfig.inipath), "test_probe_smoke.py", "--junitxml", "junit.xml")), echo=False)
+    result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, pytest_args=("-c", str(pytestconfig.inipath), "test_probe.py", "--junitxml", "junit.xml")), echo=False)
 
     assert result.artifacts is not None
     log = (result.artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")

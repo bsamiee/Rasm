@@ -12,7 +12,7 @@ import { Pyproject } from '#/pyproject';
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 const SUITES = {
     test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', channels: ['display'] } } },
-    bench: { verb: 'bench', mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true }, smoke: { smoke: true } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['display'] } } },
+    bench: { verb: 'bench', mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['display'] } } },
 } as const;
 const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 

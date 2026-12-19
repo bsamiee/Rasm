@@ -19,7 +19,7 @@ const CALLGRIND_CASE = /^case_(?<index>\d+)$/v;
 
 type Metric = Suite['benchmarks'][number]['metrics'][string];
 
-const Harness = Schema.Literals(['timing', 'counters', 'instructions', 'smoke']);
+const Harness = Schema.Literals(['timing', 'counters', 'instructions']);
 const NonNeg = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Samples = Schema.NonEmptyArray(NonNeg);
 const CriterionSample = Schema.fromJsonString(
@@ -39,7 +39,15 @@ const COUNTER_RULES = [
     ['cache_misses', 'latency'],
     ['branch_misses', 'latency'],
 ] as const satisfies readonly (readonly [string, Metric['budget'], string?])[];
-const NativeRows = Schema.Struct({ name: Schema.NonEmptyString, digest: Schema.NonEmptyString, threads: Schema.Literals(['one', 'pool']), ...Struct.Record([...COUNTER_RULES.map(([key]) => key), 'wall_ns'], Schema.optionalKey(Samples)) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
+const NativeRows = Schema.Struct({
+    name: Schema.NonEmptyString,
+    digest: Schema.NonEmptyString,
+    threads: Schema.Literals(['one', 'pool']),
+    ...Struct.Record(
+        COUNTER_RULES.map(([key]) => key),
+        Schema.optionalKey(Samples),
+    ),
+}).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
 const decodeArtifact = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), target: Schema.Struct({ kind: Schema.Array(Schema.String) }), executable: Schema.NonEmptyString })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -50,7 +58,6 @@ const globFiles = (pattern: string, directory: string) =>
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BenchmarkError.of({ _tag: 'Missing', expected: pattern }, directory)),
         Effect.map((files) => files.toSorted().map((file) => join(directory, file))),
     );
-const wallEntry = (name: string, samples: Array.NonEmptyReadonlyArray<number>): Suite['benchmarks'][number] => ({ name, metrics: { wall_ns: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,7 +68,7 @@ const bench = Object.assign(
             package: Schema.NonEmptyString.annotate({ description: 'Selected Cargo package' }),
             targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Harness })).annotate({ description: 'Benchmark targets with the harness profile each one runs' }),
             outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where each suite report is written' }),
-            profile: Schema.optionalKey(Harness).annotate({ description: 'Harness profile run alone, smoke running each case once with no comparison; absent runs paired timing and the counter profile of the host platform' }),
+            profile: Schema.optionalKey(Harness).annotate({ description: 'Harness profile run alone; absent runs paired timing and the counter profile of the host platform' }),
             base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }),
             ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, tailRatio: 0.1 }),
         }).annotate({ description: 'Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics' }),
@@ -73,7 +80,7 @@ const bench = Object.assign(
             const modes: readonly (typeof Harness.Type)[] = UndefinedOr.match(profile, { onUndefined: () => ['timing', ...Array.fromNullishOr(INSTRUCTION_PROFILES[platform])], onDefined: Array.of });
             const selected = targets.filter((target) => modes.includes(target.profile));
             yield* Array.isReadonlyArrayNonEmpty(selected) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `${modes.join(', ')} benchmark targets` }, project.name));
-            const toolchain = yield* profile === 'smoke' ? Effect.undefined : Effect.map(run(['rustc', '--version'], { cwd: directory }), ({ stdout }) => stdout.trim());
+            const toolchain = yield* Effect.map(run(['rustc', '--version'], { cwd: directory }), ({ stdout }) => stdout.trim());
             const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-rust-' });
             const suites = yield* Effect.forEach(
                 selected,
@@ -125,7 +132,9 @@ const bench = Object.assign(
                                 Effect.flatMap(
                                     Effect.forEach((file) =>
                                         Effect.all([readJson(CriterionSample, file), readJson(CriterionId, join(dirname(file), 'benchmark.json'))]).pipe(
-                                            Effect.flatMap(([{ iters, times }, { full_id }]) => BenchmarkError.decode(Samples, file)(Array.zipWith(times, iters, (t, n) => t / n)).pipe(Effect.map((s) => wallEntry(full_id, s)))),
+                                            Effect.flatMap(([{ iters, times }, { full_id }]) =>
+                                                BenchmarkError.decode(Samples, file)(Array.zipWith(times, iters, (t, n) => t / n)).pipe(Effect.map((samples): Suite['benchmarks'][number] => ({ name: full_id, metrics: { wall_ns: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } }))),
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -193,13 +202,7 @@ const bench = Object.assign(
                     yield* gate.paired({ baseCommit: sha, base: round(prior), head: round(head) });
                 });
 
-                const runSmoke = Effect.fnUntraced(function* () {
-                    const rows = yield* native(yield* buildBinary(directory), directory, join(folder, 'smoke.json'));
-                    const entries = yield* Effect.forEach(rows, ({ name: entry, digest, wall_ns }) => Effect.mapBoth(Effect.fromNullishOr(wall_ns), { onFailure: () => BenchmarkError.of({ _tag: 'Missing', expected: `wall_ns of ${entry}` }, folder), onSuccess: (samples) => ({ ...wallEntry(entry, samples), digest }) }));
-                    yield* gate.smoke(yield* measured(entries));
-                });
-
-                yield* Match.value(targetProfile).pipe(Match.when('timing', runCriterion), Match.when('instructions', runInstructions), Match.when('counters', runCounters), Match.when('smoke', runSmoke), Match.exhaustive);
+                yield* Match.value(targetProfile).pipe(Match.when('timing', runCriterion), Match.when('instructions', runInstructions), Match.when('counters', runCounters), Match.exhaustive);
             });
             yield* Effect.validate(suites, runSuite, { discard: true });
         },

@@ -187,7 +187,7 @@ Host prerequisites:
 
 Benchmarks sit under `tests/benchmarks/<lang>/` and run locally alone, without caching or parallelism. List projects with `nx show projects --withTarget=bench`.
 
-- `nx bench <project>` compares the working tree with the merge base of `HEAD` and `defaultBase` (`--base=<ref>` for another ref), and `-c smoke` runs each case once
+- `nx bench <project>` compares the working tree with the merge base of `HEAD` and `defaultBase` (`--base=<ref>` for another ref)
 - Use `docs/benchmarks/gate.md` for comparison regimes, reports, and metric names
 
 ## [07]-[DELIVERY]

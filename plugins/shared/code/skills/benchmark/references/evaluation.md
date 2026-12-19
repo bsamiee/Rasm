@@ -93,7 +93,7 @@ Green cases that no fault turns red are worse than none, as readers take them fo
 |  [10]   | Failed or filtered case left out of a report                        | Operation that stopped working     | Rebuild harness    |
 |  [11]   | Assertion in teardown, caught error, or a runner's printed warning  | Failure with no case name          | Rebuild check      |
 |  [12]   | Retry until one attempt passes                                      | Regression smaller than noise      | Rebuild comparison |
-|  [13]   | Smoke run of one sample reported as a speed result                  | Any speed                          | Delete its claim   |
+|  [13]   | One sample reported as a speed result                               | Any speed                          | Delete its claim   |
 |  [14]   | Check or bound reached in timed mode alone                          | Any answer in every quick run      | Rebuild check      |
 |  [15]   | Red and green on one commit, with no cause on record                | Noise, or state kept between cases | Rebuild comparison |
 

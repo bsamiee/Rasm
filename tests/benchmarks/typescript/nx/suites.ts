@@ -57,17 +57,6 @@ const HkRun = Schema.fromJsonString(Schema.Struct({ status: Schema.Literals(['pa
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const verifyProjects =
-    (expected: ReadonlySet<string>) =>
-    ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
-        Schema.decodeEffect(Projects)(output).pipe(
-            Effect.map((projects) => new Set(projects).symmetricDifference(expected)),
-            Effect.filterOrFail(
-                ({ size }) => size === 0,
-                (differing) => NxError.of({ _tag: 'Mismatch', field: 'project list', expected: `${expected.size} projects`, actual: `differs in ${[...differing].join(', ')}` }, benchmark.name),
-            ),
-        );
-
 const verifyFileHash = (fs: FileSystem.FileSystem, dataDirectory: string, clone: string, project: string, file: string, name: string) =>
     fs.readFileString(join(dataDirectory, 'file-map.json')).pipe(
         Effect.flatMap(Schema.decodeEffect(FileMap)),
@@ -136,7 +125,14 @@ const suites = {
         const expected = new Set(Record.keys(loaded.graph.nodes));
         const tsLeaf = yield* requireLeaf(loaded, 'graph');
         const readme = yield* findReadme(loaded);
-        const listed = verifyProjects(expected);
+        const listed = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
+            Schema.decodeEffect(Projects)(output).pipe(
+                Effect.map((projects) => new Set(projects).symmetricDifference(expected)),
+                Effect.filterOrFail(
+                    ({ size }) => size === 0,
+                    (differing) => NxError.of({ _tag: 'Mismatch', field: 'project list', expected: `${expected.size} projects`, actual: `differs in ${[...differing].join(', ')}` }, benchmark.name),
+                ),
+            );
         const baseStates = yield* Effect.forEach(
             ['false', 'true'] as const,
             Effect.fnUntraced(function* (daemon) {
@@ -273,7 +269,7 @@ const suites = {
                         Effect.flatMap(({ ruleResults: [result] }) => Effect.fromOption(Option.fromUndefinedOr(result), () => NxError.of({ _tag: 'Missing', expected: 'a rule result' }, rule.ruleModule.name))),
                     );
                     yield* evaluate;
-                    const results = yield* Effect.all(Array.makeBy(context.mode === 'smoke' ? 1 : 5, () => evaluate));
+                    const results = yield* Effect.all(Array.makeBy(5, () => evaluate));
                     return { name: `conformance:${rule.ruleModule.name}`, metrics: { wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const } } };
                 }),
             )),
@@ -336,7 +332,7 @@ const suites = {
                 .filter(({ data }) => data.root !== '.' && data.targets?.[target]?.executor === executor && data.metadata?.['host'] === undefined)
                 .map(Struct.get('name'))
                 .toSorted(Order.String)
-                .slice(0, context.mode === 'smoke' ? 3 : limit);
+                .slice(0, limit);
             return Array.isReadonlyArrayNonEmpty(projects) ? [{ executor, target, projects }] : [];
         });
         return yield* Effect.forEach(
@@ -373,7 +369,7 @@ const suites = {
                 const clearCache = yield* Effect.fromResult(CommandLine.join([execPath, '--eval', RM_SCRIPT, cacheDir]));
                 const measureHk = Effect.fnUntraced(function* (name: string, { prepare, runs }: { readonly prepare?: string; readonly runs: number }) {
                     const output = join(scratch, `${name.replaceAll(/[^\w\-.]+/gv, '-')}.json`);
-                    const processed = yield* Hyperfine.measure(hkArgv, { name, runs: context.mode === 'smoke' || context.mode === 'profile' ? 1 : runs, output, prepare, cwd: context.workspace, env: laneEnv });
+                    const processed = yield* Hyperfine.measure(hkArgv, { name, runs: context.mode === 'profile' ? 1 : runs, output, prepare, cwd: context.workspace, env: laneEnv });
                     const parsed = yield* fs.readFileString(output).pipe(Effect.flatMap(Schema.decodeEffect(HkRun)));
                     const ran = parsed.steps.filter(({ status }) => status !== 'skipped');
                     const diagnosticCount = Number.sumAll(ran.map(({ diagnostics }) => diagnostics.length));

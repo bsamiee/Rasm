@@ -131,7 +131,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 - `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`
-- `bench` holds one configuration per mode `entry` exports in `modes`, `smoke` among them, and compares with the merge base by default
+- `bench` holds one configuration per mode `entry` exports in `modes` and compares with the merge base by default
 
 ## [05]-[PUBLISHING]
 
@@ -139,7 +139,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 | :-----: | :--------------------- | :-------------------------------------- | :------------------------------------------- |
 |  [01]   | Library                | `tsc`, one `.js` and `.d.ts` per source | `check` (oxlint, `publint` when publishable) |
 |  [02]   | Private tool or script | None, Node strips types                 | `check` (`tsc --noEmit` + oxlint)            |
-|  [03]   | Hybrid TS and Vite app | `build--tsc` and `build--vite`   | `check` (oxlint)                             |
+|  [03]   | Hybrid TS and Vite app | `build--tsc` and `build--vite`          | `check` (oxlint)                             |
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
 - Type checks depend on referenced projects’ `build--tsc` tasks. Incremental `noEmit` programs without an explicit `tsBuildInfoFile` write their state under `$CACHE_DIR/tsc/`, mirroring the config path
