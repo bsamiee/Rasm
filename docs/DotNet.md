@@ -67,7 +67,7 @@ Placement rules:
 - Root targets import Rhino and Grasshopper files for `RhinoHost`, Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig`, and Metal compiles read `.config/metal.cfg`, files the Swift workspace owns
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, failed batch `logs`, crash dumps)
-- `NuGet.config` sets packages to `.cache/.build/nuget/packages`, and `FetchedResource` downloads land in `.cache/.build/dotnet/fetched/<sha256>`
+- Packages restore into the per-user NuGet folder, and `FetchedResource` downloads land in the per-user `dotnet/fetched/<sha256>` under local application data
 - Use `docs/architecture/CSharp.md` for categories, assemblies, and project folders
 
 ## [02]-[TOOLCHAIN]

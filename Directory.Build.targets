@@ -14,7 +14,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Fetched Files">
-        <_FetchedStore>$([MSBuild]::NormalizeDirectory('$(RepositoryRoot)', '.cache', '.build', 'dotnet', 'fetched'))</_FetchedStore>
+        <_FetchedStore>$([MSBuild]::NormalizeDirectory($([System.Environment]::GetFolderPath(SpecialFolder.LocalApplicationData)), 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'">

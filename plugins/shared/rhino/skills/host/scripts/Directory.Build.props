@@ -1,0 +1,6 @@
+<Project>
+    <!-- Plugin caches copy this script to a new path per version, and the SDK builds each path into its own runfile folder -->
+    <PropertyGroup>
+        <ArtifactsPath>$([MSBuild]::NormalizeDirectory($([System.Environment]::GetFolderPath(SpecialFolder.LocalApplicationData)), 'dotnet', 'runfile', '$(MSBuildProjectName)'))</ArtifactsPath>
+    </PropertyGroup>
+</Project>

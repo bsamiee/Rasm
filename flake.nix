@@ -389,10 +389,7 @@
               };
               browser = {
                 requires = [ "wasm" ];
-                variables = {
-                  PLAYWRIGHT_BROWSERS_PATH = "@root@/.cache/.build/playwright/browsers";
-                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
-                };
+                variables.PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
                 setup = {
                   browsers = "pnpm exec playwright install chromium firefox";
                   playwright = [
