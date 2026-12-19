@@ -13,12 +13,12 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT = { 'package.json': '{ "name": "root", "workspaces": ["libs/*", "libs/*/*"] }', 'package-lock.json': '' };
+const ROOT = { 'package.json': Formatter.formatJson({ name: 'root', type: 'module', workspaces: ['libs/*', 'libs/*/*'] }), 'package-lock.json': '' };
 const OXLINT_PLUGIN_MANIFEST = NxWorkspace.findManifest('@nx/oxlint', join(workspaceRoot, 'package.json'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const program = (compilerOptions?: object) => Formatter.formatJson({ files: ['index.ts'], compilerOptions: compilerOptions ?? { noEmit: true } });
+const program = (outDir?: string) => Formatter.formatJson({ files: ['index.ts'], compilerOptions: outDir === undefined ? { noEmit: true } : { outDir } });
 
 const oxlintPlugin = () => {
     assert(OXLINT_PLUGIN_MANIFEST !== undefined);
@@ -78,7 +78,7 @@ it('builds an emitting project beside a vite config through build--tsc, and type
         .write({
             ...ROOT,
             'libs/hybrid/package.json': '{ "name": "hybrid" }',
-            'libs/hybrid/tsconfig.json': program({ outDir: 'dist' }),
+            'libs/hybrid/tsconfig.json': program('dist'),
             'libs/hybrid/vite.config.ts': 'export default {};\n',
             'libs/hybrid/index.ts': 'export const value = 1;',
             'libs/consumer/package.json': '{ "name": "consumer", "nx": { "implicitDependencies": ["hybrid"] } }',
@@ -99,7 +99,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
             'libs/stylelint-plugin/package.json': '{ "name": "@test/stylelint-plugin", "type": "module", "exports": { ".": "./plugin.ts" } }',
             'libs/stylelint-plugin/plugin.ts': 'export const Stylelint = { plugins: [] };\n',
             'libs/ui/package.json': '{ "name": "@test/ui", "version": "1.0.0", "type": "module", "exports": { "./theme": "./theme.ts" } }',
-            'libs/ui/tsconfig.json': program({ outDir: 'dist' }),
+            'libs/ui/tsconfig.json': program('dist'),
             'libs/ui/index.ts': 'export {};',
             'libs/ui/theme.ts': 'export const Theme = {};\n',
             'libs/ui/styles.css': '@layer components { .box { display: block; } }\n',
