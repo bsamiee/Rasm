@@ -147,8 +147,8 @@ public sealed unsafe class Snapshots : NamedTable {
                         Atom<int> releases = Atom(0);
                         IO<Unit> release = IO.lift(() => releases.Swap(static count => count < 2 ? count + 1 : count) is 1
                                 ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_release(host, handle)).Map(static _ => unit)
-                                    .BindFail(static error => error.Only(RhinoReason.Missing) ? Fin.Succ(unit) : error)
-                                : Fin.Succ(unit))
+                                    .BindFail(static error => error.Only(RhinoReason.Missing) ? unit : error)
+                                : unit)
                             .OnMainThread.Uninterrupted;
                         IO<Unit> revert = IO.lift(() => releases.Value is 0
                                 ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_hold_restore(host, handle)).Map(static _ => unit)

@@ -129,50 +129,30 @@ public static class Links {
         => model switch {
             LinkedModel.Opened { Document: var serial } => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial))
                 .Bind(doc => Definitions.Live(doc)
-                    .Map(definitions => new LinkReading(doc.ModelUnits, None, Linked(model, Conversions.Present(doc.Path), doc.FindFile, definitions)))
+                    .Map(definitions => new LinkReading(doc.ModelUnits, None,
+                        Linked(model, Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()), doc.FindFile, definitions)))
                     .Bracket())
                 .OnMainThread,
             LinkedModel.Stored { Path: var path } => Archives.Use(
                 new ArchiveSource.Located(path) {
                     Filter = Some((Tables: File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.InstanceReference)),
                 },
-                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnits, read.Log, Linked(model, Some(path.To()), FileSettings.FindFile, read.Model.AllInstanceDefinitions)))),
+                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnits, read.Log, Linked(model, Some(path), FileSettings.FindFile, read.Model.AllInstanceDefinitions)))),
             LinkedModel.Missing { Definition: var id } => IO.fail<LinkReading>(Fault.Of(RhinoReason.Missing, id)),
         };
 
     private static Seq<DefinitionLink> Linked(
-        LinkedModel source, Option<string> holder, Func<string, string> find, System.Collections.Generic.IEnumerable<InstanceDefinitionGeometry> definitions)
+        LinkedModel source, Option<FilePath> holder, Func<string, string?> find, System.Collections.Generic.IEnumerable<InstanceDefinitionGeometry> definitions)
         => Conversions.Rows(definitions).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
-            .Map(definition => (Definition: definition, Recorded: Recorded(holder, definition)))
-            .Map(row => new DefinitionLink(source,
-                (Resolved(row.Recorded, find, row.Definition) || row.Recorded.Head)
-                    .Match<LinkedModel>(Some: static path => new LinkedModel.Stored(path), None: () => new LinkedModel.Missing(row.Definition.Id)),
-                row.Definition)).Strict();
-
-    private static Seq<FilePath> Recorded(Option<string> holder, InstanceDefinitionGeometry definition)
-        => Seq(
-                ResolveSourcePath(holder, definition.SourceArchive),
-                ResolveSourcePath(holder, definition.SourceArchiveRelativePath))
-            .Somes()
-            .Choose(static path => FilePath.From(path).ToOption())
-            .Distinct()
-            .Strict();
-
-    private static Option<string> ResolveSourcePath(Option<string> holder, string? raw)
-        => Conversions.Present(raw).Bind(value => {
-            string normalized = value.Replace('\\', Path.DirectorySeparatorChar);
-            return Path.IsPathFullyQualified(normalized)
-                ? Some(normalized)
-                : holder.Bind(static file => Optional(Path.GetDirectoryName(file)))
-                    .Filter(static folder => Path.IsPathFullyQualified(folder))
-                    .Map(folder => Path.GetFullPath(normalized, folder));
-        });
-
-    private static Option<FilePath> Resolved(Seq<FilePath> recorded, Func<string, string> find, InstanceDefinitionGeometry definition)
-        => recorded.Find(static path => File.Exists(path.To()))
-            || (Conversions.Present(definition.SourceArchive) || Conversions.Present(definition.SourceArchiveRelativePath))
-                .Bind(path => Conversions.Present(find(Path.GetFileName(path.Replace('\\', Path.DirectorySeparatorChar)))))
-                .Bind(static path => FilePath.From(path).ToOption());
+            .Map(definition => {
+                Option<string> full = Conversions.Present(definition.SourceArchive);
+                Option<string> relative = Conversions.Present(definition.SourceArchiveRelativePath);
+                Option<FilePath> resolved = References.Resolve(full, relative, holder, Some(find))
+                    || References.Candidates(full, relative, holder).Head;
+                return new DefinitionLink(source,
+                    resolved.Match<LinkedModel>(Some: static path => new LinkedModel.Stored(path), None: () => new LinkedModel.Missing(definition.Id)),
+                    definition);
+            }).Strict();
 
     // --- [AUTHORING]
 
@@ -239,6 +219,8 @@ public static class Links {
             select written.Value.Somes().Strict()).Bracket().OnMainThread;
 
     private static IO<bool> Repaired(RhinoDoc doc, InstanceDefinition definition, LinkRepair repair) {
+        Option<FilePath> holder = Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption());
+
         IO<bool> Stored(Option<FilePath> path, PathStyle style)
             => IO.lift(path.ToFin(Fault.Of(RhinoReason.Missing, definition.Id)))
                 .Bind(file => Relink(doc, definition, file, definition.UpdateType, definition.LayerStyle, style)).Map(static _ => true);
@@ -246,10 +228,12 @@ public static class Links {
         return repair switch {
             LinkRepair.Find when !string.IsNullOrWhiteSpace(definition.SourceArchive)
                 && Path.IsPathFullyQualified(definition.SourceArchive) && File.Exists(definition.SourceArchive) => IO.pure(value: false),
-            LinkRepair.Find => Stored(Resolved(Recorded(Conversions.Present(doc.Path), definition), doc.FindFile, definition), PathStyle.Of(definition)),
+            LinkRepair.Find => Stored(
+                References.Resolve(Conversions.Present(definition.SourceArchive), Conversions.Present(definition.SourceArchiveRelativePath), holder, Some<Func<string, string?>>(doc.FindFile)),
+                PathStyle.Of(definition)),
             LinkRepair.Store store when store.Style == PathStyle.Of(definition) => IO.pure(value: false),
             LinkRepair.Store store => Stored(
-                ResolveSourcePath(Conversions.Present(doc.Path), definition.SourceArchive).Filter(File.Exists).Bind(static path => FilePath.From(path).ToOption()),
+                References.Resolve(Conversions.Present(definition.SourceArchive), Conversions.Present(definition.SourceArchiveRelativePath), holder),
                 store.Style),
             LinkRepair.Reload => definition.ArchiveFileStatus switch {
                 InstanceDefinitionArchiveFileStatus.LinkedFileNotFound => IO.fail<bool>(Fault.Of(RhinoReason.Missing, definition.SourceArchive)),

@@ -219,12 +219,6 @@ public static unsafe class EditStage {
                     subd.ClearEvaluationCache();
                 })) >> IO.lift(() => staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log))));
 
-    public static Func<T, T, bool> Archived<T>(Func<T, T?> copy) where T : CommonObject
-        => (live, staged) => {
-            using T? untouched = copy(live);
-            return untouched is not null && Same(untouched, staged);
-        };
-
     public static bool Held<T>(T live, Seq<Step<T>> steps) where T : class => steps.ForAll(step => step.Holds.Exists(holds => holds(live)));
 
     // --- [EQUALITY]

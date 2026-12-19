@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
-using Rasm.Traversals;
 using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Files;
@@ -53,7 +54,9 @@ public closed partial record OutputFolder : IConvertible<string> {
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<DataReason>>]
 public closed partial record Stem : IConvertible<string> {
-    public sealed record DocumentName : Stem;
+    public sealed record DocumentName : Stem {
+        public bool FallbackToTitle { get; init; }
+    }
 
     public sealed record Literal(NamePart Value) : Stem;
 
@@ -74,8 +77,13 @@ public closed partial record Stem : IConvertible<string> {
             Literal { Value: var part } => part.To(),
         };
 
-    public Fin<NamePart> Of(Option<FilePath> document)
+    public Fin<NamePart> Of(Option<FilePath> document) => Of(document, None);
+
+    public Fin<NamePart> Of(Option<FilePath> document, Option<string> title)
         => this switch {
+            DocumentName { FallbackToTitle: true } => document.Match(
+                Some: static path => NamePart.From(Path.GetFileNameWithoutExtension(path.To())),
+                None: () => title.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(static name => NamePart.From(Path.GetFileNameWithoutExtension(name)))),
             DocumentName => document.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(static path => NamePart.From(Path.GetFileNameWithoutExtension(path.To()))),
             Literal { Value: var part } => part,
         };
@@ -98,33 +106,94 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
                 .As(),
         };
 
-    public IO<Seq<(OutputName Name, FilePath Path)>> Resolve(RhinoDoc doc, Seq<OutputName> names)
-        => from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
-           from place in IO.lift((Folder.Of(document), Stem.Of(document)).Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
+    public IO<(FolderPath Folder, Seq<(OutputName Name, FilePath Path)> Files)> Plan(RhinoDoc doc, Seq<OutputName> names)
+        => from location in IO.lift(() => (Path: Conversions.Present(doc.Path), Title: Conversions.Present(doc.Name))).OnMainThread
+           from document in IO.lift(location.Path.Traverse(static path => FilePath.From(path)).As())
+           from place in IO.lift((Folder.Of(document), Stem.Of(document, location.Title)).Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
            from planned in OutputName.Plan(place.Folder, place.Stem, names, Convention, Mode)
-           from created in unless(planned.IsEmpty, IO.lift(() => ignore(Directory.CreateDirectory(place.Folder)))
-                   .MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>()
-                       ? Fault.Of(RhinoReason.Unwritable, place.Folder, inner: error)
-                       : error))
-               .As()
-           select planned;
+           select (place.Folder, planned);
+
+    public static IO<Unit> EnsureFolder(FolderPath folder)
+        => Archives.OffThread(IO.lift(() => ignore(Directory.CreateDirectory(folder)))
+            .MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>()
+                ? Fault.Of(RhinoReason.Unwritable, folder, inner: error)
+                : error));
+
+    public IO<Seq<(OutputName Name, FilePath Path)>> Resolve(RhinoDoc doc, Seq<OutputName> names)
+        => from plan in Plan(doc, names)
+           from created in unless(plan.Files.IsEmpty, EnsureFolder(plan.Folder)).As()
+           select plan.Files;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class FileViewer {
     public static IO<Unit> Reveal(Seq<FilePath> files)
-        => IO.lift(() => files switch {
+        => files switch {
             [] => unitIO,
             _ when OperatingSystem.IsMacOS() => Selected(files).OnMainThread,
-            _ when OperatingSystem.IsWindows() => files.Distinct().MapM(static file => IO.lift(() => {
-                using Process? window = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { "/select,", file.To() } });
-            })).Map(unit),
+            _ when OperatingSystem.IsWindows() => RevealWindows(files),
             _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Environment.OSVersion)),
-        }).Flatten();
+        };
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Selected(Seq<FilePath> files)
         => files.Distinct().MapM(static file => use(() => NSUrl.FromFilename(file.To())))
             .Bind(urls => IO.lift(() => NSWorkspace.SharedWorkspace.ActivateFileViewer([.. urls]))).Bracket();
+
+    [SupportedOSPlatform("windows")]
+    private static IO<Unit> RevealWindows(Seq<FilePath> files)
+        => Archives.OffThread(
+            toSeq(files.Distinct().GroupBy(static file => file.Folder.To(), StringComparer.OrdinalIgnoreCase))
+                .MapM(static group => IO.lift(() => {
+                    Seq<FilePath> items = toSeq(group).Strict();
+                    if (items is [var first, ..])
+                        RevealFolder(first.Folder, items);
+                }))
+                .Map(unit));
+
+    [SupportedOSPlatform("windows")]
+    private static unsafe void RevealFolder(FolderPath folder, Seq<FilePath> group) {
+        nint folderPidl = Shell.ILCreateFromPathW(folder.To());
+        System.Collections.Generic.List<nint> owned = [];
+        try {
+            if (folderPidl is not 0) {
+                nint[] children = new nint[group.Count];
+                int count = 0;
+                foreach (FilePath file in group) {
+                    nint itemPidl = Shell.ILCreateFromPathW(file.To());
+                    if (itemPidl is not 0) {
+                        owned.Add(itemPidl);
+                        children[count++] = Shell.ILFindLastID(itemPidl);
+                    }
+                }
+
+                int hr;
+                fixed (nint* items = children)
+                    hr = Shell.SHOpenFolderAndSelectItems(folderPidl, (uint)count, count > 0 ? items : null, 0u);
+                if (hr >= 0) return;
+            }
+        } finally {
+            foreach (nint pidl in owned) Shell.ILFree(pidl);
+            if (folderPidl is not 0) Shell.ILFree(folderPidl);
+        }
+
+        _ = group.Head.Iter(static first => {
+            using Process? window = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { "/select,", first.To() } });
+        });
+    }
+}
+
+file static partial class Shell {
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial nint ILCreateFromPathW(string path);
+
+    [LibraryImport("shell32.dll")]
+    internal static partial nint ILFindLastID(nint pidl);
+
+    [LibraryImport("shell32.dll")]
+    internal static partial void ILFree(nint pidl);
+
+    [LibraryImport("shell32.dll")]
+    internal static unsafe partial int SHOpenFolderAndSelectItems(nint pidlFolder, uint cidl, nint* apidl, uint dwFlags);
 }

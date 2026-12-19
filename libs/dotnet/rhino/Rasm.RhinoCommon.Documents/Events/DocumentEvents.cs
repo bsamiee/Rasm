@@ -80,10 +80,11 @@ public closed record ObjectEvent {
                              select new SelectionChanged(serial, changes.Take(raised.Split).Strict(), changes.Skip(raised.Split).Strict(), None)) with {
             Fallback = Some((HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
                         + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
-                    .Choose(static args => Conversions.Serial(args.Document).Map<ObjectEvent>(serial => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects).Map(ObjectRevision.Of).Strict()) switch {
-                        (true, var objects) => new SelectionChanged(serial, objects, [], None),
-                        (false, var objects) => new SelectionChanged(serial, [], objects, None),
-                    }))),
+                    .Choose(static args => Conversions.Serial(args.Document).Map<ObjectEvent>(serial =>
+                        (args.Selected, Objects: Conversions.Rows(args.RhinoObjects).Map(ObjectRevision.Of).Strict()) switch {
+                            (true, var objects) => new SelectionChanged(serial, objects, [], None),
+                            (false, var objects) => new SelectionChanged(serial, [], objects, None),
+                        }))),
         },
         EventRow.Of<ObjectEvent, SelectionChanged>(rhino_event_kind.clear_object_selection,
             static raised => Conversions.Present(raised.DocumentSerial).Map(serial => new SelectionChanged(serial, [], [], Some(raised.Index)))) with {

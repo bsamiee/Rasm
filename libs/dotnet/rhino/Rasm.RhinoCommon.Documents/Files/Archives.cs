@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using NodaTime;
 using Rasm.Data;
@@ -29,17 +31,17 @@ public closed record ArchiveSource {
 
     internal IO<ArchiveRead> Opened
         => this switch {
-            Located { Path: var path, Filter: var filter } => path.Existing
+            Located { Path: var path, Filter: var filter } => Archives.OffThread(path.Existing
                 .Bind(_ => IO.lift(() => filter.Match<(File3dm? Model, string Log)>(
                     Some: held => (File3dm.ReadWithLog(path, held.Tables, held.Objects, out string log), log),
                     None: () => (File3dm.ReadWithLog(path, out string log), log))))
                 .Bind(read => IO.lift(Optional(read.Model)
                     .Map(model => new ArchiveRead(model, Conversions.Present(read.Log)))
-                    .ToFin(Fault.Of(RhinoReason.Unreadable, path, inner: Error.New(read.Log))))),
-            Buffered { Bytes: var bytes } => IO.lift(() => Optional(File3dm.FromByteArray(
+                    .ToFin(Fault.Of(RhinoReason.Unreadable, path, inner: Error.New(read.Log)))))),
+            Buffered { Bytes: var bytes } => Archives.OffThread(IO.lift(() => Optional(File3dm.FromByteArray(
                     MemoryMarshal.TryGetArray(bytes, out ArraySegment<byte> segment) && segment.Array is { } array && array.Length == bytes.Length ? array : bytes.ToArray()))
                 .Map(static model => new ArchiveRead(model, None))
-                .ToFin(Fault.Of(RhinoReason.Unreadable, bytes.Length))),
+                .ToFin(Fault.Of(RhinoReason.Unreadable, bytes.Length)))),
             Blank => IO.lift(static () => new ArchiveRead(new File3dm(), None)),
         };
 }
@@ -64,33 +66,49 @@ public sealed record ArchiveHeader(FilePath Path) {
                 : Fault.Of(RhinoReason.Declined, path));
 
     public IO<Option<EarthAnchor>> EarthAnchor
-        => Path.Existing
+        => Archives.OffThread(Path.Existing
             .Bind(static path => use(IO.lift(() => Optional(File3dm.ReadEarthAnchorPoint(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))))
             .Bind(static anchor => IO.lift(anchor.Placed.Traverse(Units.EarthAnchor.Of).As()))
+            .Bracket());
+
+    public IO<T> PageViews<T>(Func<Seq<ViewInfo>, IO<T>> read)
+        => Scopes.Acquired(Archives.OffThread(Path.Existing.Bind(static path => IO.lift(() => Conversions.Rows(File3dm.ReadPageViews(path))))))
+            .Bind(read)
             .Bracket();
 
-    public IO<Seq<ViewInfo>> PageViews => Read<Seq<ViewInfo>>(static path => Conversions.Rows(File3dm.ReadPageViews(path)));
+    public IO<T> DimensionStyles<T>(Func<Seq<DimensionStyle>, IO<T>> read)
+        => Scopes.Acquired(Archives.OffThread(Path.Existing.Bind(static path => IO.lift(() => Conversions.Rows(File3dm.ReadDimensionStyles(path))))))
+            .Bind(read)
+            .Bracket();
 
-    public IO<Seq<DimensionStyle>> DimensionStyles => Read<Seq<DimensionStyle>>(static path => Conversions.Rows(File3dm.ReadDimensionStyles(path)));
-
-    public IO<Option<Bitmap>> Preview => Read<Option<Bitmap>>(static path => Optional(File3dm.ReadPreviewImage(path)));
+    public IO<T> Preview<T>(Func<Option<Bitmap>, IO<T>> read)
+        => Scopes.Acquired(Archives.OffThread(Path.Existing.Bind(static path => IO.lift(() => Optional(File3dm.ReadPreviewImage(path))))))
+            .Bind(read)
+            .Bracket();
 
     public IO<T> Settings<T>(Func<File3dmSettings, IO<T>> read)
-        => Path.Existing
-            .Bind(static path => use(IO.lift(() => Optional(File3dm.ReadSettings(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))))
+        => use(Archives.OffThread(Path.Existing.Bind(static path => IO.lift(() => Optional(File3dm.ReadSettings(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path))))))
             .Bind(model => read(model.Settings))
             .Bracket();
 
-    private IO<T> Read<T>(Func<string, Fin<T>> read) => Path.Existing.Bind(path => IO.lift(() => read(path)));
+    public IO<Seq<File3dmPlugInDetails>> LoadedPlugIns => Settings(static settings => IO.lift(() => Conversions.Rows(settings.LoadedPlugIns())));
+
+    private IO<T> Read<T>(Func<string, Fin<T>> read) => Archives.OffThread(Path.Existing.Bind(path => IO.lift(() => read(path))));
 }
 
 public sealed record ObjectFinding(Guid Id, Option<string> Log);
 
 public sealed record ArchiveAddress(FilePath Path) : StoreAddress {
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => IO.lift(() => File.Exists(Path) ? new ArchiveSource.Located(Path) : (ArchiveSource)new ArchiveSource.Blank())
+        => Archives.OffThread(IO.lift(() => File.Exists(Path) ? new ArchiveSource.Located(Path) : (ArchiveSource)new ArchiveSource.Blank()))
             .Bind(static source => source.Opened)
-            .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model));
+            .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model, readOnly: false));
+}
+
+public sealed record ArchiveStringsAddress(FilePath Path) : StoreAddress {
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now)
+        => new ArchiveSource.Located(Path) { Filter = Some((Tables: File3dm.TableTypeFilter.UserTable, Objects: File3dm.ObjectTypeFilter.None)) }.Opened
+            .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model, readOnly: true));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -99,8 +117,9 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
     private readonly Atom<bool> _changed = Atom(value: false);
     private readonly FilePath _path;
     private readonly File3dm _model;
+    private readonly bool _readOnly;
 
-    internal ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model) : base(now, model, None) => (_path, _model) = (path, model);
+    internal ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model, bool readOnly) : base(now, model, None) => (_path, _model, _readOnly) = (path, model, readOnly);
 
     // --- [DOCUMENTS]
 
@@ -109,20 +128,17 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
             .Traverse(text => Opened(key, text)).As()).Map(static found => IO.pure(found)));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone && content.Kind == CodecKind.Json, DataReason.Unsupported, (_path, collection, key, when, content.Kind))
+        => from supported in Fault.Unless(!_readOnly && when.IsNone && content.Kind == CodecKind.Json, DataReason.Unsupported, (_path, collection, key, when, content.Kind))
            from section in KeyName.Validated(collection)
-           from payload in Try.lift(() => JsonElement.Parse(content.Bytes.Span)).Run()
-               .MapFail(error => Fault.Of(DataReason.Unreadable, (_path, collection, key), inner: error))
-           let revision = new EncodedBytes(CodecKind.Json, JsonSerializer.SerializeToUtf8Bytes(payload)).Digest
+           from valid in ValidateJson(content.Bytes, _path, collection, key)
+           let revision = content.Digest
            select (from time in Now
-                   let at = time.ToUnixTimeTicks()
-                   let envelope = version.Match(
-                       Some: schema => JsonSerializer.Serialize(new { schema, at, content = payload }),
-                       None: () => JsonSerializer.Serialize(new { at, content = payload }))
+                   let envelope = Envelope(time.ToUnixTimeTicks(), version, content.Bytes.Span)
                    from saved in Written(Some(section), key, Some(envelope))
                    select IO.pure(revision));
 
-    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => RemoveValue(collection, key, when);
+    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
+        => _readOnly ? Fault.Of(DataReason.Unsupported, (_path, collection, key)) : RemoveValue(collection, key, when);
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => KeyName.Validated(collection).Map(section => UserText.Read(_model, Some(section))
@@ -132,30 +148,64 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                 .As()))
             .Map(static rows => IO.pure(rows)));
 
+    // --- [VALUES]
+
+    protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => _readOnly ? Fault.Of(DataReason.Unsupported, (_path, keyspace, key)) : base.SetValue(keyspace, key, value, when, expiry);
+
+    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => _readOnly ? Fault.Of(DataReason.Unsupported, (_path, keyspace, key)) : base.RemoveValue(keyspace, key, when);
+
     // --- [LIFECYCLE]
 
-    protected override StoreCapabilities Capabilities => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values;
+    protected override StoreCapabilities Capabilities
+        => _readOnly ? StoreCapabilities.Documents | StoreCapabilities.Values : StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values;
 
     public override async ValueTask DisposeAsync() {
-        await when(_changed.Value, Archives.Write(_model, _path)).As().Ensuring(IO.lift(_model.Dispose)).RunAsync().ConfigureAwait(false);
+        await when(!_readOnly && _changed.Value, Archives.Write(_model, _path)).As().Ensuring(IO.lift(_model.Dispose)).RunAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
         => base.Written(place, key, value).Bind(changed => changed ? _changed.SwapIO(static _ => true) : IO.pure(value: false));
 
+    private static Fin<Unit> ValidateJson(ReadOnlyMemory<byte> bytes, FilePath path, string collection, string key)
+        => Try.lift(() => {
+            using (JsonDocument.Parse(bytes))
+                return unit;
+        }).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (path, collection, key), inner: error));
+
+    private static string Envelope(long at, Option<int> version, ReadOnlySpan<byte> payload) {
+        ArrayBufferWriter<byte> buffer = new();
+        using (Utf8JsonWriter writer = new(buffer)) {
+            writer.WriteStartObject();
+            _ = version.Iter(schema => writer.WriteNumber("schema", schema));
+            writer.WriteNumber("at", at);
+            writer.WritePropertyName("content");
+            writer.WriteRawValue(payload, skipInputValidation: true);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
     private Fin<Stored<EncodedBytes>> Opened(string key, string text)
         => Try.lift(() => {
-            JsonElement envelope = JsonElement.Parse(text);
-            EncodedBytes content = new(CodecKind.Json, JsonSerializer.SerializeToUtf8Bytes(envelope.GetProperty("content")));
-            return content.Stored(key, Instant.FromUnixTimeTicks(envelope.GetProperty("at").GetInt64()),
-                envelope.TryGetProperty("schema", out JsonElement schema) ? Some(schema.GetInt32()) : None);
+            using JsonDocument envelope = JsonDocument.Parse(text);
+            JsonElement root = envelope.RootElement;
+            EncodedBytes content = new(CodecKind.Json, Encoding.UTF8.GetBytes(root.GetProperty("content").GetRawText()));
+            return content.Stored(key, Instant.FromUnixTimeTicks(root.GetProperty("at").GetInt64()),
+                root.TryGetProperty("schema", out JsonElement schema) ? Some(schema.GetInt32()) : None);
         }).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (_path, key), inner: error));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Archives {
+
+    // --- [SCHEDULING]
+
+    internal static IO<T> OffThread<T>(IO<T> work) => IO.liftAsync(env => Task.Run(() => work.RunAsync(env).AsTask(), env.Token));
 
     // --- [SCOPES]
 
@@ -167,33 +217,40 @@ public static class Archives {
     // --- [WRITES]
 
     public static IO<Unit> Write(File3dm model, FilePath path, Option<File3dmWriteOptions> options = default)
-        => from folder in IO.lift(() => Directory.CreateDirectory(path.Folder))
-           let staged = path.Folder[NamePart.Create(Guid.NewGuid().ToString("N")), ModelFormat.Extension]
-           from published in IO.lift(() => model.WriteWithLog(staged, options.ValueUnsafe(), out string log)
-                   ? Fin.Succ(unit)
-                   : Fault.Of(RhinoReason.Unwritable, path, inner: Error.New(log)))
-               .Bind(_ => use(() => File.OpenHandle(staged, FileMode.Open, FileAccess.Write)).Bind(handle => IO.lift(() => RandomAccess.FlushToDisk(handle))).Bracket())
-               .Bind(_ => FilePublication.Publish(staged, path))
-               .Ensuring(IO.lift(() => File.Delete(staged)))
-           select published;
+        => OffThread(
+            from folder in IO.lift(() => Directory.CreateDirectory(path.Folder))
+            let staged = path.Folder[NamePart.Create(Guid.NewGuid().ToString("N")), ModelFormat.Extension]
+            from published in IO.lift(() => model.WriteWithLog(staged, options.ValueUnsafe(), out string log)
+                    ? Fin.Succ(unit)
+                    : Fault.Of(RhinoReason.Unwritable, path, inner: Error.New(log)))
+                .Bind(_ => FilePublication.Publish(staged, path))
+                .Ensuring(IO.lift(() => File.Delete(staged)))
+            select published);
 
     public static IO<ReadOnlyMemory<byte>> Bytes(File3dm model, Option<File3dmWriteOptions> options = default)
         => IO.lift(() => Optional(model.ToByteArray(options.ValueUnsafe()))
             .Map(static bytes => (ReadOnlyMemory<byte>)bytes)
             .ToFin(Fault.Of(RhinoReason.Unwritable, typeof(File3dm))));
 
-    public static IO<Unit> Embed(File3dm model, FilePath path) => path.Existing.Bind(_ => Calls.Accepted(() => model.EmbeddedFiles.Add(path)));
+    public static IO<Unit> Embed(File3dm model, FilePath path) => OffThread(path.Existing.Bind(_ => Calls.Accepted(() => model.EmbeddedFiles.Add(path))));
 
     public static IO<Seq<FilePath>> Extract(File3dm model, FolderPath folder)
-        => from candidates in IO.lift(() => Conversions.Rows(model.EmbeddedFiles)
-               .Traverse(file => NamePart.From(Path.GetFileName(file.Filename.Replace('\\', Path.DirectorySeparatorChar)))
-                   .Bind(part => FilePath.From(Path.Join(folder.To(), part.To())))
-                   .Map(path => (File: file, Path: path)))
-               .As())
-           from rows in IO.lift(Conversions.Unique(candidates, static row => row.Path.To(), StringComparer.OrdinalIgnoreCase))
-           from directory in unless(rows.IsEmpty, IO.lift(() => ignore(Directory.CreateDirectory(folder)))).As()
-           from saved in IO.lift(() => Calls.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, row.Path, index)))
-           select rows.Map(static row => row.Path);
+        => OffThread(
+            from candidates in IO.lift(() => Conversions.Rows(model.EmbeddedFiles)
+                .Traverse(file => NamePart.From(Path.GetFileName(file.Filename.Replace('\\', Path.DirectorySeparatorChar)))
+                    .Bind(part => FilePath.From(Path.Join(folder.To(), part.To())))
+                    .Map(path => (File: file, Path: path)))
+                .As())
+            from rows in IO.lift(Conversions.Unique(candidates, static row => row.Path.To(), StringComparer.OrdinalIgnoreCase))
+            from directory in unless(rows.IsEmpty, IO.lift(() => ignore(Directory.CreateDirectory(folder)))).As()
+            from saved in IO.lift(() => Calls.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, row.Path, index)))
+            select rows.Map(static row => row.Path));
+
+    public static IO<Unit> ModifySourceArchive(
+        File3dm model, int index, FileReference sourceArchive, InstanceDefinitionUpdateType updateType, InstanceDefinitionLayerStyle layerStyle)
+        => IO.lift(() => (Conversions.Within(index, model.AllInstanceDefinitions.Count), Conversions.Known(updateType), Conversions.Known(layerStyle))
+                .Apply(static (_, _, _) => unit).As())
+            .Bind(_ => Calls.Accepted(() => model.AllInstanceDefinitions.ModifySourceArchive(index, sourceArchive, updateType, layerStyle)));
 
     // --- [READS]
 
@@ -204,10 +261,13 @@ public static class Archives {
         }).Strict());
 
     public static IO<Transform> Scaling(File3dm model, RhinoDoc doc)
-        => IO.lift(() => (From: model.Settings.ModelUnits, To: doc.ModelUnits))
+        => IO.lift(() => doc.ModelUnits)
             .OnMainThread
-            .Bind(units => IO.lift(Conversions.Present(LengthUnit.Scale(in units.From, in units.To))
-                .Filter(static scale => scale > 0d)
-                .ToFin(Fault.Of(RhinoReason.Missing, units))
-                .Map(static scale => Transform.Scale(Point3d.Origin, scale))));
+            .Bind(to => IO.lift(() => {
+                LengthUnit from = model.Settings.ModelUnits;
+                return Conversions.Present(LengthUnit.Scale(in from, in to))
+                    .Filter(static scale => scale > 0d)
+                    .ToFin(Fault.Of(RhinoReason.Missing, (From: from, To: to)))
+                    .Map(static scale => Transform.Scale(Point3d.Origin, scale));
+            }));
 }

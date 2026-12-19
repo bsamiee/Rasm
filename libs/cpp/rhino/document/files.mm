@@ -3,13 +3,11 @@
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <optional>
 #include <ranges>
 #include <string_view>
 #include <utility>
@@ -81,11 +79,10 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
     });
 }
 
-auto restore_io_settings(CRhinoDocProperties& properties, const ON_3dmIOSettings& prior) noexcept -> void {
-    values::contain([&properties, prior] {
+auto io_settings_changed(const CRhinoDocProperties& properties, const ON_3dmIOSettings& prior) noexcept -> bool {
+    return values::contain(false, [&properties, prior] {
         const ON_3dmIOSettings current = properties.IOSettings();
-        const bool changed = current.SaveTextures() != prior.SaveTextures() || current.UseCompression() != prior.UseCompression() || current.m_idef_link_update != prior.m_idef_link_update;
-        std::ranges::for_each(changed ? std::optional<ON_3dmIOSettings>{prior} : std::nullopt, [&properties](const ON_3dmIOSettings& saved) { properties.SetIOSettings(saved); });
+        return current.SaveTextures() != prior.SaveTextures() || current.UseCompression() != prior.UseCompression() || current.m_idef_link_update != prior.m_idef_link_update;
     });
 }
 
@@ -117,7 +114,8 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
                 .and_then([&] { return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid); });
         })
         .and_then([&] {
-            const auto restore = boost::scope::make_scope_exit([&properties, prior_io] noexcept { restore_io_settings(properties, prior_io); });
+            const auto restore = boost::scope::make_scope_exit([&properties, prior_io] noexcept { values::contain([&properties, prior_io] { properties.SetIOSettings(prior_io); }); },
+                [&properties, prior_io] noexcept { return io_settings_changed(properties, prior_io); });
             properties.UpdateIOSettingsFromFileWriteOptions(staged);
             CRhinoFileWriteOptions actual;
             const bool accepted = found.WriteFile(std::move(staged), actual);
