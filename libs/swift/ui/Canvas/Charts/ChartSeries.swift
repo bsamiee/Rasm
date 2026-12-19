@@ -184,10 +184,6 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         }
     }
 
-    func nearest<Distance: Comparable>(partitioningAt boundary: (Position.PrimitivePlottable) -> Bool, distance: (Position.PrimitivePlottable) -> Distance?) -> Position.PrimitivePlottable? {
-        nearest(in: readings.keys, partitioningAt: boundary, distance: distance)
-    }
-
     func nearest<Distance: Comparable>(
         in keys: OrderedSet<Position.PrimitivePlottable>, partitioningAt boundary: (Position.PrimitivePlottable) -> Bool, distance: (Position.PrimitivePlottable) -> Distance?
     ) -> Position.PrimitivePlottable? {

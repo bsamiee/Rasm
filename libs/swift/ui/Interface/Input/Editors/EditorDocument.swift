@@ -216,8 +216,6 @@ struct EditorDocumentDelta {
     struct Presentation: Equatable {
         let version: EditorDocumentVersion
         let position: Position
-
-        var revision: Int { version.revision }
     }
 
     // --- [STATE]

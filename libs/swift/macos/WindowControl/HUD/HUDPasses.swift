@@ -1,7 +1,6 @@
 internal import CoreGraphics
 internal import Desktop
 internal import Effects
-internal import Foundation
 internal import Interface
 @unsafe @preconcurrency internal import Metal
 internal import OverlayLayout

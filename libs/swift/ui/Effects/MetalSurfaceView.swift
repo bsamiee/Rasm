@@ -5,7 +5,6 @@ public import Interface
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
-internal import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 

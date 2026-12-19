@@ -1,7 +1,5 @@
-internal import Color
 public import CoreGraphics
 internal import Desktop
-internal import Foundation
 public import Interface
 public import SwiftUI
 

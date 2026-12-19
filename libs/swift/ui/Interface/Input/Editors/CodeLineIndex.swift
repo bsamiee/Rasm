@@ -356,29 +356,4 @@ extension CodeLineIndex {
             return (next, movedSelections, movedFolds, edit)
         } ?? (text, selections, folds, EditorSourceEdit([]))
     }
-
-    static func utf8Offset(forUTF16Offset offset: Int, in text: String) -> Int {
-        let clamped = min(max(0, offset), text.utf16.count)
-        let index = String.Index(utf16Offset: clamped, in: text)
-        return index.samePosition(in: text.utf8).map { text.utf8.distance(from: text.utf8.startIndex, to: $0) }
-            ?? text.utf8.distance(from: text.utf8.startIndex, to: text.unicodeScalars.index(before: index))
-    }
-
-    static func utf16Offset(forUTF8Offset offset: Int, in text: String) -> Int {
-        let clamped = min(max(0, offset), text.utf8.count)
-        let index = text.utf8.index(text.utf8.startIndex, offsetBy: clamped)
-        return index.samePosition(in: text.utf16).map { text.utf16.distance(from: text.utf16.startIndex, to: $0) }
-            ?? text.utf16.distance(from: text.utf16.startIndex, to: text.unicodeScalars.index(before: index))
-    }
-
-    static func utf8Range(forUTF16Range range: NSRange, in text: String) -> Range<Int>? {
-        let length = text.utf16.count
-        return range.location >= 0 && range.length >= 0 && range.upperBound <= length
-            ? utf8Offset(forUTF16Offset: range.location, in: text)..<utf8Offset(forUTF16Offset: range.upperBound, in: text) : nil
-    }
-
-    static func utf16Range(forUTF8Range range: Range<Int>, in text: String) -> NSRange? {
-        let length = text.utf8.count
-        return range.lowerBound >= 0 && range.upperBound <= length ? NSRange(utf16Offset(forUTF8Offset: range.lowerBound, in: text)..<utf16Offset(forUTF8Offset: range.upperBound, in: text)) : nil
-    }
 }

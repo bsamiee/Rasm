@@ -1,5 +1,4 @@
 internal import Charts
-internal import Foundation
 internal import Interface
 internal import Observation
 internal import SwiftUI

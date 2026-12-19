@@ -1,6 +1,5 @@
 internal import Algorithms
 public import Charts
-internal import CoreGraphics
 internal import Interface
 internal import OrderedCollections
 public import SwiftUI

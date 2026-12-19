@@ -1,5 +1,4 @@
 public import Foundation
-internal import Interface
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering

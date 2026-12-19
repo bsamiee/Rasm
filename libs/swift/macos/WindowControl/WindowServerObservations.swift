@@ -1,10 +1,8 @@
 internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
-internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
-internal import Encoding
 internal import Foundation
 internal import Tagged
 internal import WindowServer

@@ -7,7 +7,6 @@ internal import Foundation
 internal import Interface
 internal import SwiftUI
 internal import Tagged
-internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -6,7 +6,6 @@ public import Interface
 internal import OverlayLayout
 public import SwiftUI
 public import Tagged
-internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
