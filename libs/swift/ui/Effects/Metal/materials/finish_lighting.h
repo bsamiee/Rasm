@@ -41,17 +41,18 @@ static inline auto studio_environment(
     return roughness_level.y * (colors * float3(sky, edge, strip));
 }
 
-static inline auto finish_color(const Surface_material sample, const float3 normal, const float variance, const Illuminated_field field) -> float3 {
+static inline auto finish_color(const Surface_material sample, const float4 relief, const Illuminated_field field, const float2 orientation) -> float3 {
     const shader_surface_finish finish = field.finish;
-    const float coherence = metal::fast::length(sample.orientation);
-    const float angle = coherence > 0.0F ? 0.5F * metal::precise::atan2(sample.orientation.y, sample.orientation.x) : 0.0F;
+    const float3 normal = relief.xyz;
+    const float coherence = metal::fast::length(orientation);
+    const float angle = coherence > 0.0F ? 0.5F * metal::precise::atan2(orientation.y, orientation.x) : 0.0F;
     const float3 across(bearing(angle), 0.0F);
     const float3 projected = across - normal * metal::dot(across, normal);
     const float3 fallback = metal::cross(normal, float3(0.0F, 1.0F, 0.0F));
     const float3 tangent = safe_normalize(metal::length_squared(projected) > 1e-6F ? projected : fallback);
     const float3 base = sample.color.rgb;
     const float3 view(0.0F, 0.0F, 1.0F);
-    const float roughness = metal::saturate(metal::fast::sqrt(sample.roughness * sample.roughness + finish.roughness_from_slope * variance));
+    const float roughness = metal::saturate(metal::fast::sqrt(sample.roughness * sample.roughness + finish.roughness_from_slope * relief.w));
     const auto lobes = shading::make_brdf_lobes(normal,
         tangent,
         view,
@@ -80,11 +81,11 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
 }
 
 template <typename Pattern>
-static inline auto pattern_color(const Pattern, const Surface_material surface, const float4 relief, const Illuminated_field field) -> float3 {
-    return finish_color(surface, relief.xyz, relief.w, field);
+static inline auto pattern_color(const Pattern, const Surface_material surface, const float4 relief, const Illuminated_field field, const float2 orientation) -> float3 {
+    return finish_color(surface, relief, field, orientation);
 }
 
-static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const float4, const Illuminated_field field) -> float3 {
+static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const float4, const Illuminated_field field, const float2) -> float3 {
     const shader_finish_film film = field.finish.film;
     return film_color(surface.color.rgb, pattern.record.cosine, {surface.features.x, film.refractive_index, film.substrate_index, film.strength});
 }

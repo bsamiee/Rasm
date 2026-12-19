@@ -49,7 +49,7 @@ template <typename Pattern, Placement Mode>
     const bool shaded = material_channels == shader_material_channels_lit;
     const bool normal = material_channels == shader_material_channels_normal;
     const bool bumps = (shaded || normal) && !metal::is_same_v<Pattern, Thin_film> && field.finish.relief_strength > 0.0F;
-    const auto axes = normal || bumps ? surface_axes(place.at) : metal::float3x3(0.0F);
+    const auto axes = normal || bumps || (Mode == Placement::projected && shaded) ? surface_axes(place.at) : metal::float3x3(0.0F);
     const bool metric = metal::any(axes[2] != 0.0F);
     const auto gradient = [&] {
         heights[slot] = here.height;
@@ -71,7 +71,7 @@ template <typename Pattern, Placement Mode>
             const float opacity = here.color.a * field.finish.opacity * place.coverage;
             switch (shader_material_channels(material_channels)) {
             case shader_material_channels_lit:
-                return float4(pattern_color(pattern, here, relief, field), opacity);
+                return float4(pattern_color(pattern, here, relief, field, Mode == Placement::projected ? chart_moment(here.orientation, axes) : here.orientation), opacity);
             case shader_material_channels_properties:
                 return float4(here.height, here.roughness, here.metalness, opacity);
             case shader_material_channels_normal:
@@ -159,7 +159,7 @@ INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered)
     const float4 source = unpremultiply(base.read(pixel));
     const float4 color = float4(display_decoded(source.rgb, record.source), source.a);
     const Surface_material surface = field.material().built(color, height.x, field.finish.roughness);
-    const float3 lit = metal::mix(color.rgb, finish_color(surface, relief.xyz, relief.w, field), field.finish.opacity);
+    const float3 lit = metal::mix(color.rgb, finish_color(surface, relief, field, surface.orientation), field.finish.opacity);
     output.write(premultiply(float4(display_encoded(lit, record.destination), color.a)), pixel);
 }
 

@@ -15,17 +15,6 @@ static inline auto source_mask(const device Thin_film& pattern) -> bool { return
 
 static inline auto source_mask(const device Liquid_metal& pattern) -> bool { return pattern.record.masked != 0U; }
 
-static inline auto chart_moment(const float2 axis, const Surface_location at) -> float2 {
-    const auto frame = surface_axes(at);
-    const float2 u = frame[0].xy;
-    const float2 v = -frame[1].xy;
-    const float strength = metal::fast::length(axis);
-    const metal::float2x2 moment(float2(strength + axis.x, axis.y), float2(axis.y, strength - axis.x));
-    const float2 across = moment * u;
-    const float2 up = moment * v;
-    return 0.5F * float2(metal::dot(u, across) - metal::dot(v, up), 2.0F * metal::dot(v, across));
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 template <typename Pattern>
@@ -39,15 +28,15 @@ template <typename Pattern>
     const device Pattern& pattern [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const Material_field field{pattern.record.finish, material_payload(pattern)};
-    const auto place =
-        metal::is_null_texture(positions) ? material_plane(field.finish.origin.xyz, field.finish.scale, pixel, float4(0.0F, 0.0F, 0.0F, 1.0F)) : traced(positions, charts, pixel, field.finish);
+    const bool projected = !metal::is_null_texture(positions);
+    const auto place = projected ? traced(positions, charts, pixel, field.finish) : material_plane(field.finish.origin.xyz, field.finish.scale, pixel, float4(0.0F, 0.0F, 0.0F, 1.0F));
     const bool covered = place.coverage > 0.0F;
     const float4 under = metal::is_null_texture(source) ? place.source : source.read(pixel);
     const auto surface = covered ? pattern(field, place.at, under) : Surface_material{};
     base.write(float4(surface.color.rgb, surface.color.a * field.finish.opacity * (source_mask(pattern) ? under.a : 1.0F)), pixel);
     properties.write(float4(surface.height, surface.roughness, surface.metalness, metal::max(place.coverage, 0.0F)), pixel);
-    const float2 orientation = metal::is_null_texture(positions) ? surface.orientation * float2(1.0F, -1.0F) : chart_moment(surface.orientation, place.at);
-    direction.write(float4(orientation, surface.anisotropy_weight * field.finish.anisotropy, surface.sheen), pixel);
+    const float2 orientation = projected ? chart_moment(surface.orientation, surface_axes(place.at)) : surface.orientation;
+    direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * field.finish.anisotropy, surface.sheen), pixel);
     features.write(surface.features, pixel);
 }
 

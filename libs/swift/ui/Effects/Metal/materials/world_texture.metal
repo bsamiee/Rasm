@@ -68,7 +68,13 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
             const Surface_location at{local * point, local * dx, local * dy};
             const float4 result = hex_tiled<Normal>(
                 [&](const float2 uv, const float2 du, const float2 dv) { return map.sample(mipmapped, uv, metal::gradient2d(du, dv)); }, at, record, branch(object ^ record.seed, axis));
-            return (Normal ? float4(frame * result.rgb, result.a) : result) * weight[axis];
+            const auto transported = [&] {
+                const float3 detail = frame * result.rgb;
+                const float3 rotation_axis = metal::cross(frame[2], world_normal);
+                const float3 turned = metal::cross(rotation_axis, detail);
+                return float4(detail + turned + metal::cross(rotation_axis, turned) / (1.0F + metal::dot(frame[2], world_normal)), result.a);
+            };
+            return (Normal ? transported() : result) * weight[axis];
         };
         const auto blended = [&](const auto... axis) { return (... + (weight[axis] > 0.0F ? project(axis) : float4(0.0F))); };
         const float4 surface = blended(0U, 1U, 2U);

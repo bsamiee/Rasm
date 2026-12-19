@@ -63,6 +63,13 @@ static inline auto planar_width(const Surface_location at, const float2 scale = 
     return Surface_location{at.point, float3(at.dx.xy * scale, 0.0F), float3(at.dy.xy * scale, 0.0F)}.footprint();
 }
 
+static inline auto harmonic(const Surface_location at, const float phase, const float3 frequency) -> float2 {
+    const float2 span = metal::min(metal::abs(at.differential(frequency)), 0.5F);
+    const float2 window = (1.0F - metal::smoothstep(float2(0.25F), float2(0.5F), span)) * safe_div(metal::sinpi(span), M_PI_F * span, float2(1.0F));
+    const float response = window.x * window.y;
+    return float2(response * metal::cospi(2.0F * phase), response);
+}
+
 struct Paper {
     shader_paper record;
 
@@ -72,7 +79,7 @@ struct Paper {
             const shader_paper_fold profile = folds[index];
             const float2 normal = bearing(profile.angle);
             const float distance = metal::abs(metal::dot(at.point.xy - profile.center, normal));
-            const float width = metal::length(float2(metal::dot(at.dx.xy, normal), metal::dot(at.dy.xy, normal)));
+            const float width = metal::length(at.differential(float3(normal, 0.0F)));
             return accumulated + profile.relief * metal::fast::exp(-distance / metal::max(record.scale * 5.0F, width));
         };
         const float folded = fold(0U, record.folds, 1U, 0.0F, crease);
@@ -83,8 +90,7 @@ struct Paper {
         };
         const float fibers = textured(float2(0.35F, 4.5F), field.finish.seed, record.fiber);
         const float tooth = textured(float2(2.3F), branch(field.finish.seed, 1U), record.tooth);
-        const float2 laid_scale(0.0F, 2.0F / record.laid);
-        const float laid = metal::fast::cospi(at.point.y * laid_scale.y) * metal::saturate(1.0F - planar_width(at, laid_scale));
+        const float laid = harmonic(at, at.point.y / record.laid, float3(0.0F, 1.0F / record.laid, 0.0F)).x;
         const float grain = fibers + tooth + 0.2F * record.fiber * laid;
         return field.built(
             record.tint * float4(float3(1.0F + 0.06F * grain - 0.08F * folded), 1.0F), (grain + folded) * (0.13F * record.scale), field.finish.roughness, float4(fibers, tooth, laid, folded));
@@ -99,12 +105,14 @@ struct Timber {
         const float2 base = metal::floor(board);
         const float2 tile = board - base;
         const float4 draw = field.drawn(base, 1U);
-        const float3 cut = float3(rotation(record.cut_angle) * (tile * record.board), at.point.z) + float3(draw.xy * 0.18F, 0.014F + 0.19F * draw.z);
+        const auto turn = rotation(record.cut_angle);
+        const float3 cut = float3(turn * (tile * record.board), at.point.z) + float3(draw.xy * 0.18F, 0.014F + 0.19F * draw.z);
         const float3 trunk = cut.xzy / record.ring_spacing;
         const float warp = fbm(trunk * float3(0.08F, 0.37F, 0.37F), {2.0F, 0.55F, 2.2F}, field.finish.seed);
-        const float ring = metal::fast::length(trunk.yz + float2(warp, 0.55F * warp) * record.fiber_distortion) + 0.04F * trunk.x;
-        const float resolution = metal::saturate(1.0F - 2.0F * at.footprint() / record.ring_spacing);
-        const float growth = metal::mix(0.5F, 0.5F - 0.5F * metal::fast::cospi(2.0F * ring), resolution);
+        const float2 radial = trunk.yz + float2(warp, 0.55F * warp) * record.fiber_distortion;
+        const float2 normal = safe_normalize(radial);
+        const float3 frequency(metal::transpose(turn) * float2(0.04F, normal.y), normal.x);
+        const float growth = 0.5F - 0.5F * harmonic(at, metal::fast::length(radial) + 0.04F * trunk.x, frequency / record.ring_spacing).x;
         const float latewood = metal::smoothstep(1.0F - record.latewood_fraction, 1.0F, growth);
         const float rays = record.ray_visibility * metal::fast::powr(metal::abs(gradient_noise(trunk * float3(0.6F, 9.0F, 1.5F), branch(field.finish.seed, 1U))), 3.0F);
         const float pores = record.pore_depth * metal::smoothstep(0.31F, 0.58F, gradient_noise(trunk * float3(0.4F, 2.0F, 7.0F), branch(field.finish.seed, 2U)));
@@ -116,7 +124,7 @@ struct Timber {
             record.joint * joint - record.ring_spacing * 0.19F * (pores + latewood),
             field.finish.roughness + 0.23F * latewood,
             float4(latewood, rays, pores, 1.0F - joint),
-            axial_moment(bearing(record.cut_angle)));
+            axial_moment(float2(turn[0].x, turn[1].x)));
     }
 };
 
@@ -345,13 +353,13 @@ struct Fabric {
         const float resolved = 1.0F - metal::smoothstep(0.26F, 0.65F, planar_width(at, record.threads));
         const float slub = gradient_noise(p * float2(0.42F, 5.2F), field.finish.seed);
         const float2 twist = bearing(record.twist * metal::fast::sinpi((over ? p.y : p.x) * 1.55F));
-        const float height = record.thread_height * (over ? cylinders.x : cylinders.y) * (1.0F + 0.09F * slub) * resolved;
+        const float height = record.thread_height * metal::mix(M_PI_F / 4.0F, (over ? cylinders.x : cylinders.y) * (1.0F + 0.09F * slub), resolved);
         const float4 average = metal::mix(record.weft, record.warp, record.warp_share);
         const float2 orientation = metal::mix(float2(1.0F - 2.0F * record.warp_share, 0.0F), axial_moment(over ? twist.yx : twist), resolved);
         return field.built(metal::mix(average, over ? record.warp : record.weft, resolved),
             height,
             field.finish.roughness + (1.0F - resolved) * 0.24F,
-            float4(metal::mix(record.warp_share, float(over), resolved), cylinders * resolved, slub * resolved),
+            float4(metal::mix(record.warp_share, float(over), resolved), metal::mix(float2(M_PI_F / 4.0F), cylinders, resolved), slub * resolved),
             orientation);
     }
 };
@@ -439,7 +447,9 @@ struct Ceramic {
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
         const float2 tile = at.point.xy / record.tile;
         const float2 local = (metal::fract(tile) - 0.5F) * record.tile;
-        const float border = field_box(local, record.tile * 0.5F - record.joint, record.joint).distance;
+        const float2 extent = 0.5F * record.tile - record.joint;
+        const float radius = metal::max(0.0F, metal::min(record.joint, metal::min(extent.x, extent.y)));
+        const float border = rounded_box(local, extent, radius);
         const float band = metal::max(at.footprint(), 1e-6F);
         const float tile_mask = field_coverage(border, band);
         const float pool = metal::fast::exp(metal::min(0.0F, border) / record.depth) * tile_mask;
@@ -494,18 +504,23 @@ struct Machined {
     shader_machined record;
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
-        constexpr bool circular = Direction == Machining::circular;
         const float2 point = at.point.xy - record.center;
         const float radius = metal::fast::length(point);
-        const float width = planar_width(at);
-        const float fade = circular ? metal::smoothstep(0.0F, record.groove_spacing * 2.0F + width, radius) : 1.0F;
-        const float2 along = circular ? safe_normalize(float2(-point.y, point.x)) : bearing(-record.angle);
-        const float2 p = (circular ? float2(0.0F, radius) : rotation(record.angle) * point) / record.groove_spacing;
-        const float groove = Direction == Machining::crossed ? metal::fast::sinpi(2.0F * (p.x + 0.63F * p.y)) * metal::fast::sinpi(2.0F * (p.x - 0.63F * p.y))
-                                                             : metal::fast::cospi(2.0F * p.y + 0.16F * gradient_noise(p * float2(0.2F, 0.63F), field.finish.seed));
-        const float resolved = metal::saturate(1.0F - 2.0F * width / record.groove_spacing);
-        return field.built(
-            record.tint, record.groove_depth * groove * resolved, field.finish.roughness + 0.26F * (1.0F - resolved), float4(groove * resolved, radius, fade, resolved), axial_moment(along), fade);
+        constexpr bool circular = Direction == Machining::circular;
+        const float fade = circular ? metal::smoothstep(0.0F, record.groove_spacing * 2.0F + planar_width(at), radius) : 1.0F;
+        const float2 radial = circular ? safe_normalize(point) : bearing(record.angle).yx;
+        const float2 along(radial.y, -radial.x);
+        const float2 p = float2(circular ? 0.0F : metal::dot(point, along), circular ? radius : metal::dot(point, radial)) / record.groove_spacing;
+        const auto wave = [&](const float phase, const float2 direction) { return harmonic(at, phase, float3(direction / record.groove_spacing, 0.0F)); };
+        const auto crossed = [&] {
+            constexpr float ratio = 2.0F * 0.63F;
+            const float2 across = wave(ratio * p.y, ratio * radial);
+            const float2 lengthwise = wave(2.0F * p.x, 2.0F * along);
+            return 0.5F * float2(across.x - lengthwise.x, across.y + lengthwise.y);
+        };
+        const auto grooved = [&] { return wave(p.y + 0.08F * gradient_noise(p * float2(0.2F, 0.63F), field.finish.seed), radial); };
+        const float2 groove = Direction == Machining::crossed ? crossed() : grooved();
+        return field.built(record.tint, record.groove_depth * groove.x, field.finish.roughness + 0.26F * (1.0F - groove.y), float4(groove.x, radius, fade, groove.y), axial_moment(along), fade);
     }
 };
 
