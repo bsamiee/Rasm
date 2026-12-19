@@ -71,14 +71,15 @@ class RaySlot(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-SKY_DEFAULT: Final = "MULTIPLE_SCATTERING"
+SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, ("sky_type",), bpy.types.EnumProperty).prop
+SKY_DEFAULT: Final = SKY_TYPE.default
 SKY: Final = tuple(
     prop
     for prop in bpy.types.ShaderNodeTexSky.bl_rna.properties
     if prop.identifier not in bpy.types.ShaderNode.bl_rna.properties and isinstance(prop, bpy.types.FloatProperty | bpy.types.BoolProperty) and not prop.is_array
 )
 FOLLOWED: Final = frozenset(("sun_elevation", "sun_rotation"))
-MODES: Final = choices((*Descriptor.of(bpy.types.ShaderNodeTexSky, ("sky_type",), bpy.types.EnumProperty).prop.enum_items, *((source.name, *source.value) for source in BackdropSource)))
+MODES: Final = choices((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

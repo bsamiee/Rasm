@@ -50,7 +50,9 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
         Schema.Struct({
             'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
             options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
-            manifest: Schema.Struct({ members: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.optionalKey),
+            manifest: Schema.Struct({ members: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.optionalKey(Schema.String), marker: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }).pipe(
+                Schema.optionalKey,
+            ),
             package: Schema.Struct({ name: Schema.NonEmptyString, source: Schema.optionalKey(Schema.Struct({ editable: Schema.optionalKey(Schema.String), virtual: Schema.optionalKey(Schema.String) })) }).pipe(Schema.Array, Schema.optionalKey),
         }),
     ) {};

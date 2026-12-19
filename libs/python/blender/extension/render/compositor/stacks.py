@@ -14,7 +14,7 @@ import PyOpenColorIO
 
 from rasm.imaging.color import processors
 from rasm.imaging.geometry.frames import Raster
-from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import amended, Lens
 
 from ...commands.native import called
@@ -34,7 +34,7 @@ from ...settings.storage import Stored
 from ..layers.passes import PassFlags, PassRequest, required
 from ..layers.recombination import LightGroups, Recombined
 from .catalog import OfferedEffects
-from .effects import CompositorEffect, CompositorRecord, Entry, Mix, Prepared, Stage
+from .effects import CompositorEffect, CompositorRecord, Entry, Mix
 from .entries import added_entry, relocated
 from .inputs import CameraFrame, defaulted, entered, FRAME, restored, snapshot, valued
 from .layers import Adjustment, EFFECTS, effects_lens, LAYERS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StoredLayer, TITLE
@@ -43,9 +43,7 @@ from .recipes import Valued
 from .stack_graph import planned, TermFiltering
 from .stack_sources import sources
 
-type StageTarget = tuple[
-    tuple[bpy.types.CompositorNodeGroup, ...], CompositorEffect, Entry, Callable[[Stage], Outcome[Option[Prepared]]], Mapping[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Key, ...]]
-]
+type StageTarget = tuple[tuple[bpy.types.CompositorNodeGroup, ...], CompositorEffect, Entry, Mapping[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Key, ...]]]
 
 FRAME_KEYS: Final = frozenset(socket.key for socket in FRAME)
 
@@ -152,15 +150,11 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.store.write(tree, {key: StoredLayer(layer.source, layer.effects, layer.blend) for key, layer in desired.items()}).bind(ordered)
 
-    def rebuilt(self, scene: bpy.types.Scene, tree: bpy.types.NodeTree, record: LayerStack, context: bpy.types.Context) -> Outcome[None]:
-        """Writes the stack, then rebuilds its graph."""
-        return self.written(tree, record).bind(lambda _: self.reconciled(scene, tree, context, record=Some(record))).map(lambda _: None)
-
     def replaced(self, context: bpy.types.Context, held: Selection, record: LayerStack, active: int) -> Outcome[bool]:
         """Writes the stack and the active layer index when either changed, answering whether one did."""
         rebuilt = record != held.record
         selected = active != held.active
-        contents = rooted(bpy.types.Scene, context).bind(lambda scene: self.rebuilt(scene, held.tree, record, context)) if rebuilt else Ok(None)
+        contents = rooted(bpy.types.Scene, context).bind(lambda scene: self.reconciled(scene, held.tree, context, record=Some(record))) if rebuilt else Ok(False)
         return contents.bind(lambda _: rooted(bpy.types.Screen, context).bind(lambda screen: written(self.view.struct(screen), ("active",), active)).map(lambda _: None) if selected else Ok(None)).map(
             lambda _: rebuilt or selected
         )
@@ -194,7 +188,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
             def updated(current: LayerStack) -> Outcome[bool]:
                 changed = current != weighted.structure
-                structure = self.rebuilt(scene, tree, weighted.structure, context) if changed else Ok(None)
+                structure = self.reconciled(scene, tree, context, record=Some(weighted.structure)) if changed else Ok(False)
                 return structure.bind(lambda _: defaulted(self.identity, entry, values=values, keep=FRAME_KEYS)).map(lambda wrote: changed or wrote)
 
             return self.read(tree).bind(updated)
@@ -285,11 +279,11 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [GRAPHS]
 
-    def graph(self, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree, /, *, files: bool = True) -> Outcome[NodeGroup]:
+    def graph(self, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree, /, *, files: bool = True, scope: Option[ExitStack] = NOTHING) -> Outcome[NodeGroup]:
         """Plans a scene's stack graph over the live source outputs and current color configuration."""
         return sources(self.identity, scene, record, tree).bind(
             lambda offered: processors.called(PyOpenColorIO.GetCurrentConfig, tree.name).bind(
-                lambda config: planned(self.identity, self.rows, self.filtering, self.flags, config, scene, record, offered, tree.session_uid, files=files)
+                lambda config: planned(self.identity, self.rows, self.filtering, self.flags, config, scene, record, offered, tree.session_uid, files=files, scope=scope)
             )
         )
 
@@ -301,17 +295,14 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             source = option.of_optional(groups.get(layer.node)).bind(lambda node: stacked_by(self.identity, node.node_tree).map(lambda inner: (node, inner)))
             nested = source.map(
                 lambda held: self.stages(held[1]).map(
-                    lambda found: tuple[StageTarget, ...](
-                        ((held[0], *path), row, entry, prepare, dict[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Key, ...]](((held[0], *owner), keys) for owner, keys in gates.items()))
-                        for path, row, entry, prepare, gates in found
-                    )
+                    lambda found: tuple[StageTarget, ...](((held[0], *path), row, entry, {(held[0], *owner): keys for owner, keys in gates.items()}) for path, row, entry, gates in found)
                 )
             ).default_value(Ok(()))
             entries = accumulated(self.rows.offering(type(entry.record)).map(lambda row: (prefix, row, entry)) for prefix, entry in zip(layer.places, layer.effects)).map(
                 lambda found: tuple[StageTarget, ...](
-                    ((groups[prefix],), row, entry, prepare, dict[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Key, ...]]((((), (item_key(layer.key, EFFECTS), prefix)),)))
+                    ((groups[prefix],), row, entry, {(): (item_key(layer.key, EFFECTS), prefix)})
                     for prefix, row, entry in sorted(found, key=lambda held: self.rows.rank(held[1]))
-                    for prepare in option.of_optional(entry.record.prepared).to_list()
+                    if entry.record.has_preparation
                 )
             )
             return combined(lambda nested_targets, entry_targets: (*nested_targets, *entry_targets), nested, entries)
@@ -356,18 +347,24 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                 lambda _: accumulated(entered(self.identity, entry, camera.values) for entry in scene.compositor_effects if entry.node_group == tree).map(lambda writes: changed or any(writes))
             )
 
-        def built(desired: LayerStack, stacked: LayerStack) -> Outcome[bool]:
-            return (
-                (Ok(None) if stacked == desired else self.written(tree, stacked))
-                .bind(lambda _: accumulated(map(requested, stacked.layers)))
-                .bind(lambda wanted: required(scene, context, tuple(itertools.chain.from_iterable(wanted))))
-                .bind(lambda _: self.graph(scene, stacked, tree))
-                .bind(lambda group: paired(reconciled(group, tree, self.identity), CameraFrame.of(self.identity, scene)))
-                .bind(framed)
-            )
+        def built(desired: LayerStack, layers: tuple[StackLayer, ...]) -> Outcome[bool]:
+            stacked = LayerStack(layers)
+            with ExitStack() as rollback:
+                return retained(
+                    accumulated(map(requested, layers))
+                    .bind(lambda wanted: required(scene, context, tuple(itertools.chain.from_iterable(wanted)), scope=Some(rollback)))
+                    .bind(lambda _: self.graph(scene, stacked, tree, scope=Some(rollback)))
+                    .bind(
+                        lambda group: CameraFrame.of(self.identity, scene).bind(
+                            lambda camera: reconciled(group, tree, self.identity, scope=Some(rollback)).bind(lambda changed: framed((changed, camera)))
+                        )
+                    )
+                    .bind(lambda changed: self.written(tree, stacked).map(lambda _: True) if record.is_some() or desired != stacked else Ok(changed)),
+                    rollback,
+                )
 
         desired = record.map(Ok).default_with(lambda: self.read(tree))
-        return desired.bind(lambda held: accumulated(map(grouped_lights, held.layers)).bind(lambda layers: built(held, LayerStack(layers))))
+        return desired.bind(lambda held: accumulated(map(grouped_lights, held.layers)).bind(partial(built, held)))
 
     def refreshed(self) -> Outcome[Option[str]]:
         """Reconciles each scene stack, naming the undo step when any changed."""

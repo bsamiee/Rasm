@@ -2,8 +2,10 @@
 
 import numpy
 from numpy.typing import NDArray
+import PyOpenColorIO
 import pytest
 
+from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.geometry.frames import Raster, Region
 from rasm.testing.arrays import synthetic_hdr_grid
 
@@ -34,3 +36,10 @@ def frame_raster(shape: tuple[int, int]) -> Raster:
 def positions(shape: tuple[int, int]) -> NDArray[numpy.float64]:
     """Pixel-center frame positions of `shape` from the bottom left with unit coverage, `(rows, columns, 3)` with rows top first."""
     return numpy.pad(Raster(bounds=Region(), shape=shape).centers, ((0, 0), (0, 0), (0, 1)), constant_values=1.0)
+
+
+@pytest.fixture
+def display_view(ocio_config: PyOpenColorIO.Config) -> DisplayView:
+    """Resolve the display and view the session's color config selects."""
+    display = ocio_config.getDefaultDisplay()
+    return DisplayView(display=display, view=ocio_config.getDefaultView(display))

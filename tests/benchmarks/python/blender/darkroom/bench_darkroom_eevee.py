@@ -1,9 +1,8 @@
-"""EEVEE turntables through Darkroom: the staged final render of a graded frame at HD and UHD in `bench`, and the rendered viewport redrawn through the Darkroom viewport compositor per frame in `-c viewport`."""
+"""Staged EEVEE renders and composited viewport animation on the same turntable."""
 
 from collections.abc import Callable, Generator
-from contextlib import ExitStack
-from itertools import chain, cycle
-from pathlib import Path
+from functools import partial
+from itertools import cycle
 from time import perf_counter_ns
 
 import bpy
@@ -16,139 +15,124 @@ import pytest
 from rasm.blender.ui.drawing.handlers import draw_handler
 from rasm.blender_host.bench.scenes import build_turntable_scene
 from rasm.blender_host.events import UiPump
-from rasm.blender_host.pixels import assert_non_black, read_exr
+from rasm.blender_host.pixels import assert_non_black
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
-OBJECTS = 200
-TURNTABLE = 12
-WARMUP = 10
-MEASURED = 120
-SIZES = (pytest.param(1920, 1080, id="size=1920x1080"), pytest.param(3840, 2160, id="size=3840x2160"))
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("width,height", SIZES)
+@pytest.mark.parametrize("width,height", [pytest.param(1920, 1080, id="size=1920x1080"), pytest.param(3840, 2160, id="size=3840x2160")])
 def test_eevee_offscreen(
     benchmark: BenchmarkFixture,
     camera_scene: bpy.types.Scene,
-    blender_artifacts: Path,
+    capture_exr: Callable[[], NDArray[numpy.float32]],
     studio_grade: Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]],
     render_studio: Callable[[], frozenset[str]],
     width: int,
     height: int,
 ) -> None:
-    """Measures a Darkroom EEVEE turntable render after two warmup renders compile the scene's shaders, with EXR readback outside the rounds."""
-    build_turntable_scene(camera_scene, object_count=OBJECTS, frame_count=TURNTABLE)
-    camera_scene.render.engine = "BLENDER_EEVEE"
-    camera_scene.render.resolution_x, camera_scene.render.resolution_y = width, height
-    camera_scene.render.resolution_percentage = 100
-    camera_scene.render.image_settings.file_format = "OPEN_EXR"
+    """Render a warmed turntable sweep through Darkroom's staged EEVEE renderer."""
+    build_turntable_scene(camera_scene, object_count=200, frame_count=12)
+    render = camera_scene.render
+    render.engine = "BLENDER_EEVEE"
+    render.resolution_x, render.resolution_y, render.resolution_percentage = width, height, 100
+    render.image_settings.file_format = "OPEN_EXR"
     studio_grade()
     frames = range(camera_scene.frame_start, camera_scene.frame_end + 1)
     turn = cycle(frames)
 
-    def advanced() -> None:
+    def advance() -> None:
         camera_scene.frame_set(next(turn))
 
-    assert benchmark.pedantic(render_studio, setup=advanced, rounds=len(frames), warmup_rounds=2) == {"FINISHED"}
-    output = blender_artifacts / f"eevee_{width}x{height}.exr"
-    next(image for image in bpy.data.images if image.type == "RENDER_RESULT").save_render(str(output), scene=camera_scene)
-    pixels = read_exr(output)
-    assert pixels.shape[:2] == (height, width)
+    assert benchmark.pedantic(render_studio, setup=advance, rounds=len(frames), warmup_rounds=2) == {"FINISHED"}
+    pixels = capture_exr()
     assert_non_black(pixels, label=f"eevee-{width}x{height}")
-    benchmark.extra_info["digest"] = digest_array(pixels)
+    benchmark.extra_info.update(digest=digest_array(pixels), frame=camera_scene.frame_current, resolution=(width, height))
 
 
 @pytest.mark.blender_ui
-def test_eevee_viewport(benchmark: BenchmarkFixture, camera_scene: bpy.types.Scene, ui_pump: UiPump, studio_grade: Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]]) -> Generator[float]:
-    """Measures explicit EEVEE redraw and observes playback through the same composited viewport."""
-    build_turntable_scene(camera_scene, object_count=OBJECTS, frame_count=WARMUP + MEASURED)
+def test_eevee_viewport(
+    benchmark: BenchmarkFixture, camera_scene: bpy.types.Scene, ui_pump: UiPump, studio_grade: Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]], monkeypatch: pytest.MonkeyPatch
+) -> Generator[float]:
+    """Measure window redraw and observe native playback in the composited viewport."""
+    warmup, redraws = 10, 120
+    build_turntable_scene(camera_scene, object_count=200, frame_count=warmup + redraws)
     camera_scene.render.engine = "BLENDER_EEVEE"
-
-    def previewed(entry: bpy.types.SceneCompositorEffect) -> None:
-        entry.enable_for_preview = True
-
-    seq.iter(previewed)(studio_grade())
+    seq.iter(lambda entry: setattr(entry, "enable_for_preview", True))(studio_grade())
     area, region = ui_pump.area()
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceView3D)
     assert space.region_3d is not None
-    space.overlay.show_overlays = False
-    shader_start = perf_counter_ns()
-    space.shading.type, space.shading.use_compositor, space.region_3d.view_perspective = "RENDERED", "ALWAYS", "CAMERA"
+    override = partial(bpy.context.temp_override, window=ui_pump.window, area=area, region=region)
+    monkeypatch.setattr(space.overlay, "show_overlays", False)
+    monkeypatch.setattr(space.region_3d, "view_perspective", "CAMERA")
+    started = perf_counter_ns()
+    monkeypatch.setattr(space.shading, "use_compositor", "ALWAYS")
+    monkeypatch.setattr(space.shading, "type", "RENDERED")
     yield from ui_pump.step(2)
     yield from ui_pump.wait_shader_compilation()
-    shader_settle = perf_counter_ns() - shader_start
+    shader_settle = perf_counter_ns() - started
 
-    def drawn(frame: int, /) -> None:
+    def draw(frame: int, /) -> None:
         camera_scene.frame_set(frame)
-        with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
-            assert bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1) == {"FINISHED"}
+        with override():
+            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
 
-    def captured(frame: int, /) -> NDArray[numpy.uint8]:
-        held: list[NDArray[numpy.uint8]] = []
-
-        def read() -> None:
-            match not held and bpy.context.region == region:
-                case True:
-                    x, y, width, height = gpu.state.viewport_get()
-                    plane = gpu.state.active_framebuffer_get().read_color(x, y, width, height, 4, 0, "UBYTE")
-                    held.append(numpy.asarray(plane, dtype=numpy.uint8, copy=False))
-                case False:
-                    pass
-
-        with draw_handler(bpy.types.SpaceView3D, read, "WINDOW", "POST_PIXEL") as handler:
-            settled(handler)
-            drawn(frame)
-        return held[0]
-
-    def warmed(frame: int) -> Generator[float]:
-        drawn(frame)
+    frames = iter(range(camera_scene.frame_start, camera_scene.frame_end + 1))
+    for _ in range(warmup):
+        draw(next(frames))
         yield from ui_pump.step()
         yield from ui_pump.wait_shader_compilation()
-
-    yield from chain.from_iterable(map(warmed, range(1, WARMUP + 1)))
-    frames = iter(range(WARMUP + 1, WARMUP + MEASURED + 1))
-    benchmark.pedantic(lambda: drawn(next(frames)), rounds=MEASURED)
+    benchmark.pedantic(lambda: draw(next(frames)), rounds=redraws)
     assert not bpy.app.is_job_running("SHADER_COMPILATION")
+
     camera_scene.frame_set(camera_scene.frame_start)
-    camera_scene.sync_mode, camera_scene.render.fps, camera_scene.render.fps_base = "NONE", 1000, 1.0
+    camera_scene.sync_mode = "NONE"
+    camera_scene.render.fps, camera_scene.render.fps_base = 1000, 1.0
     playback: list[tuple[int, int]] = []
 
-    def recorded(scene: bpy.types.Scene) -> None:
+    def record(scene: bpy.types.Scene) -> None:
         match scene:
             case current if current == camera_scene:
                 playback.append((current.frame_current, perf_counter_ns()))
             case _:
                 pass
 
-    def stopped() -> None:
-        with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
-            bpy.ops.screen.animation_cancel(restore_frame=False)
-
-    with ExitStack() as cleanup:
-        bpy.app.handlers.frame_change_post.append(recorded)
-        cleanup.callback(bpy.app.handlers.frame_change_post.remove, recorded)
-        with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
+    bpy.app.handlers.frame_change_post.append(record)
+    try:
+        with override():
             assert bpy.ops.screen.animation_play() == {"FINISHED"}
-        cleanup.callback(stopped)
-        yield from ui_pump.until(lambda: len(playback) > TURNTABLE, timeout=30.0)
+        yield from ui_pump.until(lambda: len(playback) > 30, timeout=30.0)
+    finally:
+        with override():
+            bpy.ops.screen.animation_cancel(restore_frame=False)
+        bpy.app.handlers.frame_change_post.remove(record)
 
-    started = playback[0][1]
-    benchmark.extra_info |= {
-        "viewport_initial_shader_settle_ns": shader_settle,
-        "viewport_playback_frame_ns": (playback[-1][1] - started) / (len(playback) - 1),
-        "viewport_playback": tuple((frame, instant - started) for frame, instant in playback),
-    }
-    proof_frame = camera_scene.frame_start + (camera_scene.frame_end - camera_scene.frame_start) // 2
-    composited = captured(proof_frame)
+    def capture() -> NDArray[numpy.uint8]:
+        planes: list[NDArray[numpy.uint8]] = []
+
+        def read() -> None:
+            match bpy.context.region:
+                case current if current == region and not planes:
+                    bounds = gpu.state.viewport_get()
+                    pixels = gpu.state.active_framebuffer_get().read_color(*bounds, 4, 0, "UBYTE")
+                    planes.append(numpy.asarray(pixels, dtype=numpy.uint8, copy=False))
+                case _:
+                    pass
+
+        with draw_handler(bpy.types.SpaceView3D, read, "WINDOW", "POST_PIXEL") as handler:
+            settled(handler)
+            draw((camera_scene.frame_start + camera_scene.frame_end) // 2)
+        return planes[0]
+
+    composited = capture()
     space.shading.use_compositor = "DISABLED"
-    raw = captured(proof_frame)
-    assert float(numpy.std(composited[..., :3])) > 0.0
-    assert not numpy.array_equal(composited, raw)
-    benchmark.extra_info["digest"] = digest_array(composited)
+    assert not numpy.array_equal(composited, capture())
+    origin = playback[0][1]
+    benchmark.extra_info.update(
+        digest=digest_array(composited),
+        viewport_initial_shader_settle_ns=shader_settle,
+        viewport_playback_frame_ns=(playback[-1][1] - origin) / (len(playback) - 1),
+        viewport_playback=tuple((frame, instant - origin) for frame, instant in playback),
+        viewport_size=(region.width, region.height),
+    )

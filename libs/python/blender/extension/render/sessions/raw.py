@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import bpy
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok, option
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -40,11 +40,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
     job: Job
     identity: Identity
 
-    def folder(self, scene: bpy.types.Scene) -> Path:
-        """A scene's frame receipts inside the producer snapshot's own raw directory."""
-        return self.job.raw_path / content_hash(str, scene.name).hex()
-
-    def decoded_tiles(self, file: Multilayer, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
+    def _decoded(self, file: Multilayer, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
         """Decodes 32-bit float lossless multi-part EXR parts and verifies view, layer, and vector/depth coverage."""
         _, window = Framing.of(scene.render).bounds
         views = {view.name for view in render_views(scene.render)} or {""}
@@ -69,56 +65,42 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return Error(Fault.of(Reason.INVALID, file.path, member="native scene and frame metadata"))
 
-    def read(self, scene: bpy.types.Scene, frame: int) -> Option[Mapping[str, tuple[Tile, ...]]]:
-        """Looks up valid tiles; absent, incomplete or damaged receipts require a render."""
-        digested = catch(file_sha256, exception=OSError)
-        return next(
-            (
-                tiles
-                for path in sorted(self.folder(scene).glob(f"{frame}-*.exr"))
-                if digested(path) == Ok(path.stem.rpartition("-")[2])
-                if (tiles := Multilayer.read(path).bind(lambda file: self.decoded_tiles(file, scene, frame)).to_option()).is_some()
-            ),
-            NOTHING,
-        )
-
-    def retain(self, scene: bpy.types.Scene, frame: int, path: Path) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-        """Publishes a decoded complete private multi-part EXR atomically beside the source job."""
-        folder = self.folder(scene)
-
-        def published() -> None:
-            target = folder / f"{frame}-{file_sha256(path)}.exr"
-            path.replace(target)
-            seq.iter(lambda stale: stale.unlink(missing_ok=True))(stale for stale in folder.glob(f"{frame}-*.exr") if stale != target)
-
-        return (
-            Multilayer
-            .read(path)
-            .bind(lambda file: self.decoded_tiles(file, scene, frame))
-            .bind(lambda tiles: catch(published, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(lambda _: tiles))
-        )
-
     def available(self, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
         """Returns a valid receipt, rendering the identical source scope at 32-bit multi-part EXR if it needs repair."""
+        folder = self.job.raw_path / content_hash(str, scene.name).hex()
+        existing = tuple(sorted(folder.glob(f"{frame}-*.exr")))
+        digest = catch(_file_digest, exception=OSError)
+
+        def decoded(path: Path) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
+            return Multilayer.read(path).bind(lambda file: self._decoded(file, scene, frame))
+
+        def published(path: Path) -> None:
+            target = folder / f"{frame}-{_file_digest(path)}.exr"
+            path.replace(target)
+            seq.iter(lambda path: path.unlink(missing_ok=True))(path for path in existing if path != target)
 
         def captured() -> Outcome[Mapping[str, tuple[Tile, ...]]]:
             started = perf_counter()
-            folder = self.folder(scene)
 
             def reported(tiles: Mapping[str, tuple[Tile, ...]]) -> Mapping[str, tuple[Tile, ...]]:
                 self.identity.telemetry.logger.info("Temporal source captured", scene=scene.name, frame=frame, engine=scene.render.engine, seconds=perf_counter() - started)
                 return tiles
 
-            def rendered(_: None) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-                with TemporaryDirectory(dir=folder) as directory:
-                    path = Path(directory) / f"capture-frame-{frame}.exr"
+            def rendered(temporary: TemporaryDirectory[str]) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
+                with temporary as directory:
+                    path = Path(directory) / "capture.exr"
                     return (
                         capture_passes(self.identity, scene, frame, path, PyOpenColorIO.GetCurrentConfig(), vectors=scene.name == self.job.scene)
-                        .bind(lambda _: self.retain(scene, frame, path))
+                        .bind(lambda _: decoded(path))
+                        .bind(lambda tiles: catch(published, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(lambda _: tiles))
                         .map(reported)
                     )
 
-            return catch(folder.mkdir, exception=OSError)(parents=True, exist_ok=True).map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).bind(rendered)
+            def directory() -> TemporaryDirectory[str]:
+                folder.mkdir(parents=True, exist_ok=True)
+                return TemporaryDirectory(dir=folder)
+
+            return catch(directory, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).bind(rendered)
 
         sample = SceneSample(frame)
         with ExitStack() as restored:
@@ -126,7 +108,8 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
                 case current if current != sample:
                     SceneSample.preserve(restored, scene)
                     sample.apply(scene)
-            return self.read(scene, frame).map(Ok).default_with(captured)
+            cached = (answer for path in existing if digest(path) == Ok(path.stem.rpartition("-")[2]) and (answer := decoded(path)).is_ok())
+            return option.of_optional(next(cached, None)).default_with(captured)
 
     def following(self, blend: Temporal) -> Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]]:
         """Replays reconstructed Combined, retaining the center and its immediate neighbors for consecutive deliveries."""
@@ -166,7 +149,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def file_sha256(path: Path) -> str:
+def _file_digest(path: Path) -> str:
     """Reads the exact encoded receipt bytes, including its complete pass inventory."""
     with path.open("rb") as source:
         return file_digest(source, "sha256").hexdigest()

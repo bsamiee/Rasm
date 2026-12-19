@@ -42,7 +42,7 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
                     editor = kind.bind(lambda actual: option.of_optional(next((draw for expected, draw in self.compound if issubclass(actual, expected)), None)))
                 case _:
                     editor = NOTHING
-            return action.map(lambda extra: (setting, editor.map(lambda draw: partial(edited, setting, draw, extra)).default_with(lambda: partial(beside, setting, extra))))
+            return action.map(lambda extra: (setting, partial(setting_cell, setting, editor.to_optional(), extra)))
 
         named = option.of_optional(rna_definition(owner_type).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner_type, member="name_property"))
         settings = accumulated(Descriptor.resolve(owner_type, path, bpy.types.Property) for path in self.settings).map(lambda found: tuple(leaf for each in found for leaf in each.leaves(kinds)))
@@ -151,21 +151,24 @@ def grid(layout: bpy.types.UILayout, columns: int) -> tuple[bpy.types.UILayout, 
     return names, values.grid_flow(row_major=True, columns=columns, even_columns=True, align=True)
 
 
-def edited(setting: Descriptor, place: Callable[[bpy.types.UILayout, Native, str], None], action: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-    """Draws a compound setting through its editor at each located owner, its action row first."""
+def setting_cell(
+    setting: Descriptor, editor: Callable[[bpy.types.UILayout, Native, str], None] | None, action: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context
+) -> None:
+    """Places compact actions beside a native field or above a compound control."""
+    owners = setting.owner_of(context, Some(holder)).to_list()
+    name = setting.prop.identifier
+    match editor:
+        case None:
+            line = layout.row(align=True) if action else layout
+            seq.iter(lambda owner: line.prop(owner, name, text="", index=setting.index.default_value(-1)))(owners)
+            seq.iter(lambda draw: draw(line, holder, context))(action)
+        case _:
 
-    def edited_owner(owner: Native) -> None:
-        seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(action)
-        place(layout, owner, setting.prop.identifier)
+            def edited(owner: Native) -> None:
+                seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(action)
+                editor(layout, owner, name)
 
-    seq.iter(edited_owner)(setting.owner_of(context, Some(holder)).to_list())
-
-
-def beside(setting: Descriptor, action: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-    """Draws a field with its action after it in one row."""
-    line = layout.row(align=True) if action else layout
-    seq.iter(lambda owner: line.prop(owner, setting.prop.identifier, text="", index=setting.index.default_value(-1)))(setting.owner_of(context, Some(holder)).to_list())
-    seq.iter(lambda draw: draw(line, holder, context))(action)
+            seq.iter(edited)(owners)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

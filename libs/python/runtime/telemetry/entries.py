@@ -69,19 +69,12 @@ def formatter(*added: Processor, service: str, version: str, export: Callable[[l
             _recorded,
             _redacted,
             *added,
-            correlated,
             ExceptionRenderer(_failure),
             EventRenamer("body"),
             partial(_nested, service, version, export),
             JSONRenderer(ensure_ascii=False, separators=(",", ":")),
         ),
     )
-
-
-def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
-    """Adds the current span's `trace_id`, `span_id`, and `trace_flags` in their W3C hexadecimal form, a remote parent's where the process starts no span of its own."""
-    span = trace.get_current_span().get_span_context()
-    return event_dict | dict(zip(_CONTEXT_KEYS, (trace.format_trace_id(span.trace_id), trace.format_span_id(span.span_id), f"{span.trace_flags:02x}"), strict=True)) if span.is_valid else event_dict
 
 
 def _wrapped(logger: logging.Logger, method: str, event_dict: EventDict, /) -> tuple[tuple[EventDict], dict[str, dict[str, object]]]:
@@ -127,7 +120,12 @@ def _nested(service: str, version: str, export: Callable[[logging.LogRecord], Lo
     severity = std_to_otel(record.levelno or logging.NOTSET)
     body = event_dict["body"]
     event = {"event_name": event_dict[OTEL_EVENT_NAME]} if OTEL_EVENT_NAME in event_dict else {}
-    correlation = {key: event_dict[key] for key in _CONTEXT_KEYS if key in event_dict}
+    span = trace.get_current_span().get_span_context()
+    correlation = (
+        dict(zip(_CONTEXT_KEYS, (trace.format_trace_id(span.trace_id), trace.format_span_id(span.span_id), f"{span.trace_flags:02x}"), strict=True))
+        if span.is_valid
+        else {key: event_dict[key] for key in _CONTEXT_KEYS if key in event_dict}
+    )
     exception = event_dict.get("exception")
     fields = {"timestamp", "body", OTEL_EVENT_NAME, *correlation}
     failure, fields = (exception, fields | {"exception"}) if isinstance(exception, Mapping) else ({}, fields)
@@ -202,12 +200,9 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
     Scope exit restores a held hook while this one is still installed, and leaves a hook installed over it in place with this one passing every exception on unlogged.
     """
     key = (log.name, packages)
-    match key in _UNHANDLED:
-        case True:
-            yield
-            return
-        case False:
-            pass
+    if key in _UNHANDLED:
+        yield
+        return
     process, thread, unraisable = sys.excepthook, threading.excepthook, sys.unraisablehook
     owner = object()
 

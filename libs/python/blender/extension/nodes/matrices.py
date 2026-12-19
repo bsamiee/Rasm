@@ -1,7 +1,6 @@
 """Matrix and transform expressions."""
 
 from collections.abc import Mapping
-from typing import Literal
 
 import bpy
 
@@ -44,34 +43,12 @@ def transformed(
     return Expr(kind=kind, inputs=((socket, value), ("Transform", source)), socket=socket, socket_type=bpy.types.NodeSocketVector)
 
 
-def transpose_matrix(source: Expr, /) -> Expr:
-    """Transposes a 4x4 matrix via Blender 5.4 `FunctionNodeTransposeMatrix`."""
-    return Expr(kind=bpy.types.FunctionNodeTransposeMatrix, inputs=(("Matrix", source),), socket="Matrix", socket_type=bpy.types.NodeSocketMatrix)
-
-
-def matrix_determinant(source: Expr, /) -> Expr:
-    """Computes a 4x4 matrix determinant via Blender 5.4 `FunctionNodeMatrixDeterminant`."""
-    return Expr(kind=bpy.types.FunctionNodeMatrixDeterminant, inputs=(("Matrix", source),), socket="Determinant", socket_type=bpy.types.NodeSocketFloat)
-
-
-def matrix_svd(source: Expr, /, *, output: Literal["U", "S", "V"] = "S") -> Expr:
-    """Computes singular value decomposition via Blender 5.4 `FunctionNodeMatrixSVD` (`U`, `S`, or `V`)."""
-    socket_type = bpy.types.NodeSocketVector if output == "S" else bpy.types.NodeSocketMatrix
-    return Expr(kind=bpy.types.FunctionNodeMatrixSVD, inputs=(("Matrix", source),), socket=output, socket_type=socket_type)
-
-
 def transform(*, translation: Term | None = None, rotation: Term | None = None, scale: Term | None = None) -> Expr:
     """Builds a 4x4 transform matrix via Blender 5.4 `FunctionNodeCombineTransform`."""
     entries = tuple((name, value) for name, value in (("Translation", translation), ("Rotation", rotation), ("Scale", scale)) if value is not None)
     return Expr(kind=bpy.types.FunctionNodeCombineTransform, inputs=entries, socket="Transform", socket_type=bpy.types.NodeSocketMatrix)
 
 
-def separate_transform(source: Expr, /, *, output: Literal["Translation", "Rotation", "Scale"] = "Translation") -> Expr:
-    """Decomposes a 4x4 transform matrix via Blender 5.4 `FunctionNodeSeparateTransform`."""
-    socket_type = bpy.types.NodeSocketRotation if output == "Rotation" else bpy.types.NodeSocketVector
-    return Expr(kind=bpy.types.FunctionNodeSeparateTransform, inputs=(("Transform", source),), socket=output, socket_type=socket_type)
-
-
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["cell", "composed", "inverted", "matrix", "matrix_determinant", "matrix_svd", "separate_transform", "transform", "transformed", "transpose_matrix"]
+__all__ = ["cell", "composed", "inverted", "matrix", "transform", "transformed"]

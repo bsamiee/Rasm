@@ -7,7 +7,6 @@ from typing import Annotated, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 import msgspec
 
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
@@ -20,6 +19,7 @@ from rasm.blender.render.compositor.inputs import entered, entry_value, snapshot
 from rasm.blender.render.outputs.results import active_render_slot
 from rasm.blender.render.previews.tiles import Tiled, TileEdit
 from rasm.blender.settings.attachments import Attachment
+from rasm.blender.ui.drawing.handlers import Refresh
 from rasm.blender.ui.images.slices import SlicePicture, SliceView
 from rasm.blender.ui.resources.theme import Metrics
 from rasm.blender.ui.screens.areas import AreaRef, Located, render_viewer_image
@@ -32,6 +32,9 @@ from ..catalog import effect_chain
 
 MAX_STRIPS: Final = 9
 MAX_SPREAD: Final = 1024.0
+
+type Candidate[K] = tuple[K, str, Tiled, EffectScale, bool]
+type Parameter = tuple[int, str, Key, Key, int | float]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -101,35 +104,41 @@ def proof_revision(identity: Identity, context: bpy.types.Context) -> Option[Con
             return NOTHING
 
 
-def slot(area: AreaRef, stem: str) -> str:
-    """Tile slot of one candidate in one editor area."""
-    return f"proof {area.screen_uid} {area.window_address} {area.address} {area.space_address} {stem}"
-
-
 def pictured[K: Hashable](
-    identity: Identity, context: bpy.types.Context, candidates: Callable[[bpy.types.Scene], Outcome[tuple[tuple[K, str, str, Tiled, EffectScale, bool], ...]]], refusal: str
+    proof: Key, title: str, candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]], identity: Identity, context: bpy.types.Context
 ) -> Outcome[tuple[SlicePicture[tuple[K, ContentHash]], ...]]:
     """Samples every candidate over the captured render at the editor's slice size, returning empty until every candidate is ready."""
     match proof_revision(identity, context), context.scene, Located.current(context).to_option().bind(lambda at: at.ref), context.region:
         case Some(captured_key), bpy.types.Scene() as scene, Some(area), bpy.types.Region() as region:
             side = max(1, round(min(region.width, Metrics.read().preview * 3)))
 
-            def sampled(held: tuple[tuple[K, str, str, Tiled, EffectScale, bool], ...]) -> tuple[SlicePicture[tuple[K, ContentHash]], ...]:
+            demands = (area, proof)
+
+            def sampled(held: tuple[Candidate[K], ...]) -> tuple[SlicePicture[tuple[K, ContentHash]], ...]:
+                effect_chain.tiles.release_where(identity, scene, lambda key: stale_demand(demands, len(held), key))
                 pictures = tuple(
                     SlicePicture(key=(key, captured_key), label=label, pixels=preview.pixels, token=preview.key, pinned=pinned)
-                    for key, tile_key, label, record, scale, pinned in held
-                    for preview in effect_chain.tiles.sample(identity, scene, slot(area, tile_key), record, side=side, scale=scale).to_list()
+                    for index, (key, label, record, scale, pinned) in enumerate(held)
+                    for preview in effect_chain.tiles.sample(identity, scene, (*demands, index), record, side=side, scale=scale).to_list()
                 )
                 return pictures if len(pictures) == len(held) else ()
 
-            return candidates(scene).map(sampled)
+            return candidates(identity, scene).map(sampled)
         case _:
-            return Error(Fault.of(Reason.UNMET, refusal, member="latest captured Render Result in the Image Editor"))
+            return Error(Fault.of(Reason.UNMET, title, member="latest captured Render Result in the Image Editor"))
 
 
-def released(identity: Identity, scene: bpy.types.Scene, area: AreaRef, keys: tuple[str, ...]) -> Outcome[None]:
+def stale_demand(group: tuple[AreaRef, Key], size: int, candidate: Hashable, /) -> bool:
+    match candidate:
+        case (AreaRef() as area, str(proof), int(index)):
+            return (area, proof) == group and index >= size
+        case _:
+            return False
+
+
+def released(proof: Key, identity: Identity, scene: bpy.types.Scene, area: AreaRef) -> Outcome[None]:
     """Releases every candidate tile of one editor area."""
-    seq.iter(lambda key: effect_chain.tiles.released(identity, scene, slot(area, key)))(keys)
+    effect_chain.tiles.release_where(identity, scene, partial(stale_demand, (area, proof), 0))
     return Ok(None)
 
 
@@ -146,13 +155,10 @@ def current(identity: Identity, context: bpy.types.Context, captured_key: Conten
 # --- [LOOKS]
 
 
-def look_candidates(scene: bpy.types.Scene) -> Outcome[tuple[tuple[str | None, str, str, Tiled, EffectScale, bool], ...]]:
+def look_candidates(_identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[str | None], ...]]:
     """Pinned model of the current stack, then every stock look across all pages."""
     effects = scene.compositor_effects
-    return Ok((
-        (None, "Model", "Model", effects[-1].name if effects else (), EffectScale.BROAD, True),
-        *((name, name, name, look, EffectScale.BROAD, False) for name, look in effect_chain.stacks.looks.items()),
-    ))
+    return Ok(((None, "Model", effects[-1].name if effects else (), EffectScale.BROAD, True), *((name, name, look, EffectScale.BROAD, False) for name, look in effect_chain.stacks.looks.items())))
 
 
 def choose_look(identity: Identity, context: bpy.types.Context, key: tuple[str | None, ContentHash]) -> Outcome[None]:
@@ -199,33 +205,32 @@ def stepped(identity: Identity, scene: bpy.types.Scene) -> Outcome[Stepped]:
     return option.of_optional(scene.compositor_effects.active).to_result(missing).bind(lambda entry: effect_chain.rows.row(identity, entry).to_result(missing).bind(partial(selected, entry)))
 
 
-def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[tuple[tuple[int, Key, int | float], str, str, Tiled, EffectScale, bool], ...]]:
+def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[Parameter], ...]]:
     """Strip values of the active entry's main property at its native spatial scale (`BROAD` or 1:1 `FINE` crop)."""
 
-    def candidates(held: Stepped, strip: TestStrip) -> tuple[tuple[tuple[int, Key, int | float], str, str, Tiled, EffectScale, bool], ...]:
-        pointer = held.entry.as_pointer()
+    def candidates(held: Stepped, strip: TestStrip) -> tuple[Candidate[Parameter], ...]:
+        pointer, name, effect, socket = held.entry.as_pointer(), held.entry.name, held.effect.kind, held.socket.key
         return tuple(
             (
-                (pointer, held.socket.key, value),
-                str(index),
-                f"{held.socket.title} {value:.4g}" + (" · Current" if abs(value - held.current) <= 1e-6 * max(1.0, abs(held.current)) else ""),
-                TileEdit(name=held.entry.name, values=snapshot({held.socket.key: value})),
+                (pointer, name, effect, socket, value),
+                f"{held.socket.title} {value:.4g}" + (" · Current" if math.isclose(value, held.current, rel_tol=1e-6, abs_tol=1e-6) else ""),
+                TileEdit(name=name, values=snapshot({socket: value})),
                 held.effect.scale,
                 False,
             )
-            for index, value in enumerate(held.candidates(strip.count, strip.spread))
+            for value in held.candidates(strip.count, strip.spread)
         )
 
     return stepped(identity, scene).bind(lambda held: STRIP.read(identity, scene).map(lambda strip: candidates(held, strip)))
 
 
-def choose_value(identity: Identity, context: bpy.types.Context, key: tuple[tuple[int, Key, int | float], ContentHash]) -> Outcome[None]:
+def choose_value(identity: Identity, context: bpy.types.Context, key: tuple[Parameter, ContentHash]) -> Outcome[None]:
     """Applies a candidate while the captured render and active compositor entry still match."""
-    (pointer, socket, choice), captured_key = key
+    (pointer, name, effect, socket, choice), captured_key = key
 
     def applied(held: Stepped) -> Outcome[None]:
-        match held.entry.as_pointer(), held.socket.key:
-            case seen, member if (seen, member) == (pointer, socket):
+        match (held.entry.as_pointer(), held.entry.name, held.effect.kind, held.socket.key) == (pointer, name, effect, socket):
+            case True:
                 return entered(identity, held.entry, {socket: choice}).map(lambda _: None)
             case _:
                 return Error(Fault.of(Reason.UNMET, held.entry.name, member="active effect changed during comparison"))
@@ -263,23 +268,27 @@ def wider_strip(call: Call[Empty]) -> Outcome[Answer]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 STRIP: Final = Attachment(key="test_strip", form=TestStrip, owner=bpy.types.Scene)
-proof: Final = SliceView(
-    key="compare_render_looks",
-    read=lambda identity, context: pictured(identity, context, look_candidates, "Compare Render Looks"),
-    choose=choose_look,
-    release=Some(lambda identity, scene, area: released(identity, scene, area, ("Model", *effect_chain.stacks.looks))),
-    refreshes=(effect_chain.tiles.changed,),
-    spaces=(bpy.types.SpaceImageEditor,),
-)
-strip_proof: Final = SliceView(
-    key="parameter_test_strip",
-    read=lambda identity, context: pictured(identity, context, lambda scene: strip_candidates(identity, scene), "Parameter Test Strip"),
-    choose=choose_value,
-    release=Some(lambda identity, scene, area: released(identity, scene, area, tuple(map(str, range(MAX_STRIPS))))),
-    refreshes=(effect_chain.tiles.changed, (STRIP, "spread"), (STRIP, "count")),
-    spaces=(bpy.types.SpaceImageEditor,),
-    page_size=MAX_STRIPS,
-)
+
+
+def comparison[K: Hashable](
+    key: Key,
+    title: str,
+    candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]],
+    choose: Callable[[Identity, bpy.types.Context, tuple[K, ContentHash]], Outcome[None]],
+    refreshes: tuple[Refresh, ...] = (),
+) -> SliceView[tuple[K, ContentHash]]:
+    return SliceView(
+        key=key,
+        read=partial(pictured, key, title, candidates),
+        choose=choose,
+        release=Some(partial(released, key)),
+        spaces=(bpy.types.SpaceImageEditor,),
+        refreshes=(effect_chain.tiles.changed, *refreshes),
+    )
+
+
+proof: Final = comparison("compare_render_looks", "Compare Render Looks", look_candidates, choose_look)
+strip_proof: Final = msgspec.structs.replace(comparison("parameter_test_strip", "Parameter Test Strip", strip_candidates, choose_value, ((STRIP, "spread"), (STRIP, "count"))), page_size=MAX_STRIPS)
 rows: Final = (STRIP, proof, strip_proof, finer_strip, wider_strip)
 
 # --- [EXPORTS] --------------------------------------------------------------------------

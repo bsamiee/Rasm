@@ -1,6 +1,7 @@
 """Compositor graph planning over ordered layers and effect groups."""
 
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from functools import partial, reduce
 import itertools
 from operator import mul
@@ -20,7 +21,7 @@ from ...data.lifecycle.identity import Identity, Key
 from ...data.rna.paths import subclass
 from ...nodes import groups
 from ...nodes.expressions import lowered
-from ...nodes.graph import FrameNode, INPUTS, Members
+from ...nodes.graph import INPUTS, Members, Node
 from ...nodes.interface import Interface, InterfacePanel, item_key, Socket
 from ...nodes.reconcile import NodeGroup
 from ...nodes.sockets import DATA_TYPES
@@ -87,6 +88,7 @@ def planned(
     uid: int,
     *,
     files: bool = True,
+    scope: Option[ExitStack] = NOTHING,
 ) -> Outcome[NodeGroup]:
     """Builds every layer and its matte even when its composite is hidden, framed per layer and filed to one multilayer data frame."""
     shown = frozenset(layer.key for layer, _ in record.composited())
@@ -120,7 +122,8 @@ def planned(
                     )
 
         def grouped_entry(prefix: Key, entry: Entry) -> Outcome[tuple[Key, CompositorEffect, NodeGroup]]:
-            return rows.offering(type(entry.record)).bind(lambda row: row.grouped(identity, scene, entry, config).map(lambda group: (prefix, row, group)))
+            view_layer = Some(layer.source.layer) if isinstance(layer.source, RenderPass | Recombined) else NOTHING
+            return rows.offering(type(entry.record)).bind(lambda row: row.grouped(identity, scene, entry, config, view_layer=view_layer, scope=scope).map(lambda group: (prefix, row, group)))
 
         def chained(source: Expr, entries: tuple[tuple[Key, CompositorEffect, NodeGroup], ...]) -> Expr:
             def step(entering_color: Expr, held: tuple[Key, CompositorEffect, NodeGroup]) -> Expr:
@@ -195,11 +198,10 @@ def planned(
             return groups.built(OWNERSHIP.key, interface, {COLOR_RESULT.key: composite.keeping(*extra, *rooted_terms)}, bpy.types.CompositorNodeTree, name=Some(TITLE))
 
         def enframed(built: NodeGroup, claimed: tuple[frozenset[Key], ...]) -> NodeGroup:
-            owner = {node: index for index in reversed(range(len(claimed))) for node in claimed[index]}
-            ordered_nodes = sorted(built.graph.nodes.items(), key=lambda row: owner.get(row[0], -1))
-            partitions = {index: dict(nodes) for index, nodes in itertools.groupby(ordered_nodes, key=lambda row: owner.get(row[0], -1))}
-            frames = {f"{layer.key}_frame": FrameNode(members={"label": layer.name}, nodes=partitions.get(index, {})) for index, layer in enumerate(record.layers)}
-            return msgspec.structs.replace(built, graph=msgspec.structs.replace(built.graph, nodes={**partitions.get(-1, {}), **frames}))
+            frames = {f"{layer.key}_frame": Node(kind=bpy.types.NodeFrame, members={"label": layer.name}) for layer in record.layers}
+            parents = {node: key for key, nodes in reversed(tuple(zip(frames, claimed, strict=True))) for node in nodes}
+            nodes = {key: msgspec.structs.replace(node, parent=parents[key]) if key in parents else node for key, node in built.graph.nodes.items()}
+            return msgspec.structs.replace(built, graph=msgspec.structs.replace(built.graph, nodes={**frames, **nodes}))
 
         def exported(output: OutputFormat) -> Outcome[NodeGroup]:
             members: Members = {Pathed.directory.path: bpy.app.tempdir, Pathed.file_name.path: stack_file(uid), **output.members(("format",))}

@@ -1,6 +1,6 @@
 """Compositor graph inputs, camera framing, native socket addressing, and entry input snapshots."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import partial
 from itertools import groupby
 from types import MappingProxyType
@@ -22,8 +22,8 @@ from ...data.rna.descriptors import converted_value, Descriptor, Value, written
 from ...data.rna.paths import Native, rna, rna_definition, RnaPath, Struct
 from ...data.rna.properties import length_scale
 from ...data.rna.snapshots import Snapshot
-from ...nodes.addressing import interface_sockets, InterfaceKeys, runtime_properties, runtime_socket
-from ...nodes.interface import InterfacePanel, item_key, Socket
+from ...nodes.addressing import InterfaceKeys, runtime_properties, runtime_socket
+from ...nodes.interface import Interface, InterfacePanel, item_key, Socket
 from ...nodes.items import Choice, MenuItem
 from ...nodes.terms import Expr, group_input, math, menu, Term, vector, xyz
 from ..outputs.framing import FrameSize, Framing
@@ -136,6 +136,10 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
         key = path_key(*path)
         return socket_input(self.sockets[key], key)
 
+    def stock(self, *items: Interface | Socket) -> dict[str, Expr]:
+        """Binds declared stock controls to their native node input identifiers."""
+        return {stock.input: self.input(socket) for item in items for socket in (item.inputs if isinstance(item, Interface) else (item,)) for stock in socket.stock.to_list()}
+
     @property
     def space(self) -> FrameSpace:
         """Camera frame of the entry input."""
@@ -173,14 +177,19 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def declared_inputs(interface: Interface, /) -> Iterator[Socket | InterfacePanel]:
+    """Yields input sockets and toggled panels in interface order."""
+    return (item if isinstance(item, InterfacePanel) else item[0] for _, item, _, _ in interface.walked() if (item.toggle.is_some() if isinstance(item, InterfacePanel) else item[1] == "INPUT"))
+
+
 def grouped(entry: CompositorOwner) -> Outcome[bpy.types.NodeTree]:
     """Returns the entry's group, absent before one is set."""
     return option.of_optional(entry.node_group).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="node_group"))
 
 
-def keyed(identity: Identity, entry: CompositorOwner) -> Outcome[tuple[bpy.types.NodeTree, Mapping[Key, str]]]:
-    """Returns the entry's group with its live input socket identifiers by interface item key, panel keys at their toggles."""
-    return grouped(entry).map(lambda group: (group, InterfaceKeys.of(group, identity).sockets))
+def input_sockets(keys: InterfaceKeys) -> dict[Key, bpy.types.NodeTreeInterfaceSocket]:
+    """Returns live input sockets by declared key, including panel toggles."""
+    return {key: socket for key, identifier in keys.sockets.items() if isinstance(socket := keys.live.get(identifier), bpy.types.NodeTreeInterfaceSocket) and socket.in_out == "INPUT"}
 
 
 def inputs_of(entry: CompositorOwner) -> Outcome[Struct]:
@@ -200,7 +209,7 @@ def path_key(*path: Step) -> Key:
 
 def entry_input(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[Struct]:
     """Resolves the live entry input a declaration path ends at after interface rebuilds."""
-    return keyed(identity, entry).bind(lambda held: addressed(entry, held[1], path_key(*path)))
+    return InterfaceKeys.of_owner(entry, identity).bind(lambda keys: keys.bound(entry, path_key(*path)))
 
 
 def entry_value(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[Value]:
@@ -218,8 +227,8 @@ def entry_values[T](identity: Identity, entry: CompositorOwner, keys: Iterable[K
     return (
         Ok(dict[Key, T]())
         if not requested
-        else keyed(identity, entry).bind(
-            lambda held: accumulated(addressed(entry, held[1], key).bind(read_value).bind(lambda value: read(key, value)).map(lambda value: (key, value)) for key in requested).map(dict[Key, T])
+        else InterfaceKeys.of_owner(entry, identity).bind(
+            lambda keys: accumulated(keys.bound(entry, key).bind(read_value).bind(lambda value: read(key, value)).map(lambda value: (key, value)) for key in requested).map(dict[Key, T])
         )
     )
 
@@ -246,11 +255,6 @@ def chosen[C: Choice](values: Mapping[Key, Value], choices: Iterable[C], /, *pat
 def valued(snapshot_value: Snapshot) -> Mapping[Key, Value]:
     """Returns the input values of a capture by item key."""
     return {rna(key): held for key, owner in snapshot_value.tree.rows if key for name, held in owner.rows if name == ("value",)}
-
-
-def addressed(entry: CompositorOwner, sockets: Mapping[Key, str], key: Key) -> Outcome[Struct]:
-    """Resolves the live entry input at an interface item key among the group's addressed socket identifiers."""
-    return option.of_optional(sockets.get(key)).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member=key)).bind(partial(interface_input, entry))
 
 
 def under(prefix: Key, key: Key) -> bool:
@@ -286,11 +290,13 @@ def projected(values: Snapshot, routes: Iterable[tuple[Key, Key]], /) -> Snapsho
 
 def captured(identity: Identity, entry: CompositorOwner, prefix: Key = "") -> Outcome[Snapshot]:
     """Captures the entry's input values at the item keys under a prefix, every key while empty."""
-
-    def renamed(snapshot_value: Snapshot, keys: Mapping[Key, str]) -> Snapshot:
-        return projected(snapshot_value, ((identifier, key) for key, identifier in keys.items() if under(prefix, key)))
-
-    return keyed(identity, entry).bind(lambda held: inputs_of(entry).bind(Snapshot.capture).map(lambda values: renamed(values, held[1])))
+    return InterfaceKeys.of_owner(entry, identity).bind(
+        lambda keys: (
+            inputs_of(entry)
+            .bind(lambda owner: Snapshot.capture(owner, inactive=True))
+            .map(lambda values: projected(values, ((socket.identifier, key) for key, socket in input_sockets(keys).items() if under(prefix, key))))
+        )
+    )
 
 
 def rebased(values: Snapshot, *routes: tuple[Key, Key]) -> Snapshot:
@@ -309,37 +315,37 @@ def rebased(values: Snapshot, *routes: tuple[Key, Key]) -> Snapshot:
 def restored(identity: Identity, entry: CompositorOwner, values: Snapshot) -> Outcome[bool]:
     """Writes captured input values at the entry's item keys they name, answering whether any changed."""
 
-    def placed(inputs: Native, keys: Mapping[Key, str]) -> Outcome[bool]:
-        native = projected(values, keys.items())
+    def placed(inputs: Native, keys: InterfaceKeys) -> Outcome[bool]:
+        native = projected(values, ((key, socket.identifier) for key, socket in input_sockets(keys).items()))
         applied = msgspec.structs.replace(native, struct=rna_definition(inputs).identifier).apply(inputs)
         return applied.outcome.map(lambda _: bool(applied.written))
 
-    return keyed(identity, entry).bind(lambda held: inputs_of(entry).bind(lambda inputs: placed(inputs, held[1])))
+    return InterfaceKeys.of_owner(entry, identity).bind(lambda keys: inputs_of(entry).bind(lambda inputs: placed(inputs, keys)))
 
 
 def defaulted(identity: Identity, entry: CompositorOwner, prefix: Key = "", *, values: Mapping[Key, Value] | None = None, keep: frozenset[Key] = frozenset()) -> Outcome[bool]:
     """Writes supplied values and native defaults to input keys under a prefix, keeping excluded keys."""
+    return InterfaceKeys.of_owner(entry, identity).bind(
+        lambda keys: assigned(
+            entry,
+            keys,
+            {
+                key: values[key] if values is not None and key in values else descriptor.read(socket)
+                for key, socket in input_sockets(keys).items()
+                if key not in keep and under(prefix, key)
+                for descriptor in Descriptor.resolve(socket, ("default_value",), bpy.types.Property).to_option().to_list()
+            },
+        )
+    )
 
-    def reset(group: bpy.types.NodeTree, keys: Mapping[Key, str]) -> Outcome[bool]:
-        sockets = {socket.identifier: socket for socket in interface_sockets(group)}
-        defaults = {
-            key: values[key] if values is not None and key in values else descriptor.read(sockets[identifier])
-            for key, identifier in keys.items()
-            if key not in keep and under(prefix, key) and identifier in sockets
-            for descriptor in Descriptor.resolve(sockets[identifier], ("default_value",), bpy.types.Property).to_option().to_list()
-        }
-        return assigned(entry, keys, defaults)
 
-    return keyed(identity, entry).bind(lambda held: reset(*held))
-
-
-def assigned(entry: CompositorOwner, keys: Mapping[Key, str], values: Mapping[Key, Value], /) -> Outcome[bool]:
-    return accumulated(addressed(entry, keys, key).bind(lambda owner: written(owner, ("value",), val)).map(lambda wrote: wrote.is_some()) for key, val in values.items()).map(any)
+def assigned(entry: CompositorOwner, keys: InterfaceKeys, values: Mapping[Key, Value], /) -> Outcome[bool]:
+    return accumulated(keys.bound(entry, key).bind(lambda owner: written(owner, ("value",), val)).map(lambda wrote: wrote.is_some()) for key, val in values.items()).map(any)
 
 
 def entered(identity: Identity, entry: CompositorOwner, values: Mapping[Key, Value]) -> Outcome[bool]:
     """Writes entry input values by interface key over one addressing pass, answering whether any changed."""
-    return keyed(identity, entry).bind(lambda held: assigned(entry, held[1], values))
+    return InterfaceKeys.of_owner(entry, identity).bind(lambda keys: assigned(entry, keys, values))
 
 
 def socket_input(socket: Socket, key: Key = "") -> Expr:
@@ -373,7 +379,6 @@ __all__ = [
     "GraphInputs",
     "PreviewFrame",
     "Step",
-    "addressed",
     "captured",
     "chosen",
     "defaulted",
@@ -384,7 +389,6 @@ __all__ = [
     "grouped",
     "inputs_of",
     "interface_input",
-    "keyed",
     "path_key",
     "rebased",
     "regrouped",

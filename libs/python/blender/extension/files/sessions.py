@@ -1,21 +1,27 @@
 """Blender session file state, saves, and reversible path rebasing."""
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import ExitStack
+from dataclasses import dataclass
 from functools import cache
 import os
 from pathlib import Path
 from typing import Self
 
 import bpy
-from expression import Option, option
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.records.faults import Outcome
+from rasm.records.faults import Fault, Outcome
 from rasm.records.stores import folder_made
 
 from ..commands.native import called, Operation, Setting
 from ..data.ids.references import Handle
+from ..data.rna.descriptors import Value
+from ..data.rna.paths import rna_definition, RnaPath, Struct
+from ..data.rna.snapshots import assigned
+from ..errors import HostReason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -52,55 +58,109 @@ class Rebased(msgspec.Struct, frozen=True, kw_only=True):
     target: Path
 
 
+@dataclass(slots=True, kw_only=True, eq=False)
+class Pending[T]:
+    """A file operation advanced by the main-thread scheduler."""
+
+    target: Path
+    poll: Callable[[], Outcome[Option[T]]]
+    finished: Callable[[Outcome[T]], Outcome[object] | None] | None
+    cancel: Callable[[], None] = lambda: None
+
+    def advanced(self) -> Outcome[Option[Self]]:
+        """Polls once and returns a continuation while work remains."""
+        if self.finished is None:
+            return Ok(NOTHING)
+        try:
+            step = self.poll()
+        except (OSError, ReferenceError, RuntimeError) as cause:
+            step = Error(Fault.of(HostReason.REFUSED, self.target, cause))
+        match step:
+            case Ok(Some(value)):
+                return self._finish(Ok(value)).map(lambda _: NOTHING)
+            case Ok():
+                return Ok(Some(self))
+            case Error() as error:
+                return self._finish(error).map(lambda _: NOTHING)
+
+    def close(self) -> None:
+        """Cancels outstanding work and reports cancellation."""
+        if self.finished is not None:
+            self.cancel()
+            cancelled = Fault.of(HostReason.CANCELLED, self.target)
+            match self._finish(Error(cancelled)):
+                case Error(faults) if faults == cancelled:
+                    return
+                case result:
+                    restored(result)
+
+    def _finish(self, result: Outcome[T], /) -> Outcome[object]:
+        callback, self.finished = self.finished, None
+        reported = callback(result) if callback is not None else None
+        return result if reported is None else reported
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def saved(path: Path, operator: Operation, /, **params: Setting) -> Outcome[Path]:
     """Saves the session through a save operator and its keywords, returning the file written."""
     return folder_made(path.parent).bind(lambda _: called(operator, {**params, "filepath": str(path)})).map(lambda _: path if params.get("copy") is True else Path(bpy.data.filepath))
+
+
+def restored(result: Outcome[object], /) -> None:
+    match result:
+        case Error(faults):
+            raise RuntimeError("\n".join(fault.message for fault in faults))
+        case Ok():
+            return
+
+
+def edited(scope: ExitStack, owner: Struct, members: Mapping[str, Value], /, *coupled: str) -> Outcome[None]:
+    prior = values_of(owner, (*members, *coupled))
+    scope.callback(lambda: restored(assigned(owner, prior)))
+    return assigned(owner, {(name,): value for name, value in members.items()})
+
+
+def values_of(owner: Struct, names: Iterable[str], /) -> dict[RnaPath, Value]:
+    properties = rna_definition(owner).properties
+    return {(name,): getattr(owner, name) for name in names if name in properties}
 
 
 # --- [PATHS]
 
 
 def relinked(
-    relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str, int], str] | Mapping[tuple[Handle[bpy.types.ID], str], str],
-    /,
-    *,
-    subset: set[bpy.types.ID] | None = None,
-    data: bpy.types.BlendData | None = None,
+    relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str, int], str], /, *, subset: set[bpy.types.ID] | None = None, data: bpy.types.BlendData | None = None
 ) -> dict[tuple[Handle[bpy.types.ID], str, int], str]:
     """Rewrites native path occurrences or restores an inverse in the same traversal scope."""
     originals: dict[tuple[Handle[bpy.types.ID], str, int], str] = {}
-    slots: Counter[Handle[bpy.types.ID]] = Counter()
+    slots: Counter[bpy.types.ID] = Counter()
     database = bpy.data if data is None else data
     start = str(Path(database.filepath).parent) if database.filepath else None
-    changes = {} if isinstance(relink, Rebased) else dict(relink.items())
+    change = Rebased(source=Path(os.path.abspath(relink.source)), target=Path(os.path.abspath(relink.target))) if isinstance(relink, Rebased) else relink
 
     @cache
     def identified(owner: bpy.types.ID, /) -> Handle[bpy.types.ID]:
         return Handle.of(owner, data=database)
 
-    def moved(path: str, rebase: Rebased) -> str | None:
+    def moved(source: Path, target: Path, path: str) -> str | None:
         absolute = Path(os.path.abspath(bpy.path.abspath(path, start=start)))
-        source = Path(os.path.abspath(rebase.source))
-        match absolute.is_relative_to(source):
-            case True:
-                target = Path(os.path.abspath(rebase.target)) / absolute.relative_to(source)
-                return os.fsdecode(bpy.path.relpath(str(target), start=start)) if path.startswith("//") and target.anchor == absolute.anchor else str(target)
-            case False:
-                return None
+        if absolute.is_relative_to(source):
+            location = target / absolute.relative_to(source)
+            return bpy.path.relpath(str(location), start=start) if path.startswith("//") and location.anchor == absolute.anchor else str(location)
+        return None
+
+    def destination(owner: bpy.types.ID, path: str, slot: int) -> str | None:
+        return moved(change.source, change.target, path) if isinstance(change, Rebased) else change.get((identified(owner), path, slot))
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
-        handle = identified(owner)
-        slot = slots[handle]
-        slots[handle] += 1
-        match meta.is_readonly, path:
-            case False, source if source:
-                target = moved(source, relink) if isinstance(relink, Rebased) else changes.get((handle, source, slot), changes.get((handle, source)))
-                match target:
-                    case str(new) if new != source:
-                        originals[handle, new, slot] = source
-                        return new
-                    case _:
-                        return None
+        slot = slots[owner]
+        slots[owner] += 1
+        match None if meta.is_readonly or not path else destination(owner, path, slot):
+            case str(new) if new != path:
+                originals[identified(owner), new, slot] = path
+                return new
             case _:
                 return None
 
@@ -110,4 +170,4 @@ def relinked(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BlendFile", "Rebased", "relinked", "saved"]
+__all__ = ["BlendFile", "Pending", "Rebased", "relinked", "saved"]

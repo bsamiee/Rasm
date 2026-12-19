@@ -1,6 +1,6 @@
 """Run pytest inside Blender with isolated resources and recorded session evidence."""
 
-import argparse
+from ast import literal_eval
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 import ctypes
@@ -15,7 +15,7 @@ from pathlib import Path
 import site
 import sys
 import sysconfig
-from tempfile import gettempdir, NamedTemporaryFile
+from tempfile import gettempdir, TemporaryDirectory
 from time import perf_counter_ns
 import tomllib
 from traceback import format_exception
@@ -25,6 +25,27 @@ if TYPE_CHECKING:
     import pytest
 
     from rasm.blender_host.archive import InstalledOrigins
+
+
+# --- [MODELS] ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Bootstrap:
+    """Launch arguments available before the embedded interpreter can import test dependencies."""
+
+    artifacts: str
+    mode: str
+    launch_ns: int
+    site_paths: tuple[str, ...]
+    installation: tuple[str, str, str] | None
+    install_ns: int | None
+    expected_build: str | None
+    test_dependencies: bool
+    gpu_backend: str | None
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _inject_site_paths(paths: tuple[str, ...], /) -> None:
@@ -304,8 +325,11 @@ def ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, i
             return pytest.ExitCode.INTERNAL_ERROR
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
 def main() -> None:
-    """Bootstraps pytest inside Blender using the arguments passed by `runner.py`."""
+    """Runs the child session supplied by the outer launcher."""
     started = perf_counter_ns()
     import bpy
 
@@ -313,29 +337,9 @@ def main() -> None:
         runtime = ctypes.CDLL(None)
         runtime.fesetenv(ctypes.byref(ctypes.c_char.in_dll(runtime, "_FE_DFL_ENV")))
 
-    after_blender = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    split = after_blender.index("--") if "--" in after_blender else len(after_blender)
-    own_args, pytest_args = after_blender[:split], tuple(after_blender[split + 1 :])
-    parser = argparse.ArgumentParser(prog=Path(__file__).stem, allow_abbrev=False)
-    parser.add_argument("--site-path", action="append", default=[])
-    parser.add_argument("--expected-build", default=None)
-    parser.add_argument("--archive", nargs=3, metavar=("PATH", "REPOSITORY", "ID"))
-    parser.add_argument("--test-dependencies", action="store_true")
-    parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--verdict", type=Path, required=True)
-    parser.add_argument("--mode", required=True)
-    parser.add_argument("--gpu-backend", default=None)
-    parser.add_argument("--launch-ns", type=int, required=True)
-    parser.add_argument("--install-ns", type=int)
-    parsed = parser.parse_args(own_args)
-    site_paths = tuple(str(entry) for entry in parsed.site_path)
-    expected_build: str | None = parsed.expected_build
-    artifacts: Path = parsed.artifacts
-    verdict_path: Path = parsed.verdict
-    mode: str = parsed.mode
-    gpu_backend: str | None = parsed.gpu_backend
-    launched: int = parsed.launch_ns
-    install_ns: int | None = parsed.install_ns
+    raw, *pytest_args = sys.argv[sys.argv.index("--") + 1 :]
+    launch = Bootstrap(**literal_eval(raw))
+    artifacts = Path(launch.artifacts)
     scratch = Path(gettempdir())
     python_abi: str | None = sysconfig.get_config_var("SOABI") or sys.implementation.cache_tag
 
@@ -343,7 +347,7 @@ def main() -> None:
     preferences = bpy.context.preferences
     raw_resource = os.environ.get("BLENDER_USER_RESOURCES") or ""
     pre_checks = (
-        (bool(expected_build) and build != expected_build, f"Blender build {build}, expected {expected_build}"),
+        (bool(launch.expected_build) and build != launch.expected_build, f"Blender build {build}, expected {launch.expected_build}"),
         (bpy.app.online_access, "Blender launched with online access enabled"),
         (preferences is None, "Blender context holds no preferences"),
         (not raw_resource, "BLENDER_USER_RESOURCES is not set"),
@@ -366,7 +370,8 @@ def main() -> None:
         vendored_file = installed / "vendored-imports.toml"
         vendored = tomllib.loads(vendored_file.read_text(encoding="utf-8")) if vendored_file.is_file() else {}
         package = f"bl_ext.{repository}.{extension_id}"
-        _inject_site_paths(site_paths if parsed.test_dependencies else ())
+        if launch.test_dependencies:
+            _inject_site_paths(launch.site_paths)
         if preferences.addons.get(package) is None:
             result = bpy.ops.preferences.addon_enable(module=package)
             _require((("FINISHED" not in result, f"Failed to enable extension {package}: {result}"),))
@@ -377,7 +382,8 @@ def main() -> None:
                 raise RuntimeError(f"{package}.{name} loaded from {found}, expected {expected}")
             case None:
                 pass
-        _inject_site_paths(() if parsed.test_dependencies else site_paths)
+        if not launch.test_dependencies:
+            _inject_site_paths(launch.site_paths)
 
         from rasm.blender_host.archive import verify_installed_archive
         from rasm.testing.outcomes import settled
@@ -389,10 +395,10 @@ def main() -> None:
 
     try:
         archive, package, origins = None, None, None
-        if parsed.archive is None:
-            _inject_site_paths(site_paths)
+        if launch.installation is None:
+            _inject_site_paths(launch.site_paths)
         else:
-            source, repository, extension_id = parsed.archive
+            source, repository, extension_id = launch.installation
             archive = Path(source)
             package, origins = load_archive(archive, repository, extension_id)
 
@@ -400,13 +406,14 @@ def main() -> None:
         import psutil
         import pytest
     except (ImportError, OSError, RuntimeError, ValueError) as failure:
-        failure.add_note(f"Blender {build} runs {sys.version.split()[0]} ({python_abi}). Harness site paths: {site_paths!r}")
+        failure.add_note(f"Blender {build} runs {sys.version.split()[0]} ({python_abi}). Harness site paths: {launch.site_paths!r}")
         raise
 
+    from rasm.blender_host.events import active_window
     from rasm.blender_host.runner import RunMode, SessionVerdict
     from rasm.blender_host.telemetry import peak_rss_bytes, record_pre_teardown_peak
 
-    execution = RunMode(mode)
+    execution = RunMode(launch.mode)
     measured = execution.measured
     _require((
         (measured and bool(sys.flags.hash_randomization), "Measured sessions require PYTHONHASHSEED=0"),
@@ -424,11 +431,11 @@ def main() -> None:
         *((f"--blender-archive={archive}",) if archive is not None else ()),
         *((f"--blender-extension={package}",) if package is not None else ()),
         f"--blender-artifacts={artifacts}",
-        f"--blender-mode={mode}",
+        f"--blender-mode={execution}",
         f"--basetemp={scratch / 'pytest'}",
         "-o",
         f"cache_dir={scratch / 'pytest-cache'}",
-        *((f"--blender-gpu-backend={gpu_backend}",) if gpu_backend is not None else ()),
+        *((f"--blender-gpu-backend={launch.gpu_backend}",) if launch.gpu_backend is not None else ()),
         *pytest_args,
     ]
 
@@ -454,40 +461,35 @@ def main() -> None:
             python_version=sys.version.split()[0],
             python_abi=python_abi,
             blender_cache_directory=bpy.app.cachedir,
-            install_seconds=None if install_ns is None else install_ns / 1e9,
-            startup_seconds=(started - launched) / 1e9,
+            install_seconds=None if launch.install_ns is None else launch.install_ns / 1e9,
+            startup_seconds=(started - launch.launch_ns) / 1e9,
             setup_seconds=(pytest_started - started) / 1e9,
             pytest_seconds=(finished - pytest_started) / 1e9,
         )
-        with NamedTemporaryFile(dir=verdict_path.parent, delete_on_close=False) as stream:
-            stream.write(msgspec.json.format(msgspec.json.encode(verdict), indent=2) + b"\n")
-            stream.close()
-            Path(stream.name).replace(verdict_path)
+        with TemporaryDirectory(dir=artifacts) as directory:
+            pending = Path(directory) / "session-exit.json"
+            pending.write_bytes(msgspec.json.format(msgspec.json.encode(verdict), indent=2) + b"\n")
+            pending.replace(artifacts / pending.name)
 
     def drive_ui_session() -> None:
+        callback_errors = (GeneratorExit, KeyboardInterrupt, OSError, ReferenceError, RuntimeError, TypeError, ValueError)
         steps = ui_pytest(full_args, measured=measured)
         preferences.view.show_splash = False
 
-        def window() -> bpy.types.Window:
-            manager = bpy.context.window_manager
-            if manager is None or not manager.windows:
-                raise RuntimeError("Blender UI window closed before pytest completed")
-            return manager.windows[0]
-
         def tick() -> float | None:
             try:
-                with bpy.context.temp_override(window=window()):
+                with bpy.context.temp_override(window=active_window()):
                     return next(steps)
             except StopIteration as completed:
                 code = completed.value
-            except (GeneratorExit, KeyboardInterrupt, OSError, ReferenceError, RuntimeError, TypeError, ValueError) as failure:
+            except callback_errors as failure:
                 code = pytest.ExitCode.INTERRUPTED if isinstance(failure, KeyboardInterrupt) else pytest.ExitCode.INTERNAL_ERROR
                 if inspect.getgeneratorstate(steps) == inspect.GEN_SUSPENDED:
                     try:
                         steps.throw(failure)
                     except StopIteration as completed:
                         code = completed.value
-                    except (GeneratorExit, OSError) as cleanup_failure:
+                    except callback_errors as cleanup_failure:
                         if cleanup_failure is not failure:
                             failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
                         sys.stderr.writelines(format_exception(failure))
@@ -501,7 +503,7 @@ def main() -> None:
                 sys.stderr.writelines(format_exception(failure))
 
             try:
-                with bpy.context.temp_override(window=window()):
+                with bpy.context.temp_override(window=active_window()):
                     if "FINISHED" in bpy.ops.wm.quit_blender():
                         return None
             except (ReferenceError, RuntimeError, ValueError) as failure:
@@ -510,17 +512,13 @@ def main() -> None:
 
         bpy.app.timers.register(tick, persistent=True)
 
-    match bpy.app.background:
-        case True:
-            code = int(pytest.main(full_args))
-            record_verdict(code)
-            match code:
-                case 0:
-                    return
-                case _:
-                    sys.exit(code)
-        case False:
-            drive_ui_session()
+    if bpy.app.background:
+        code = int(pytest.main(full_args))
+        record_verdict(code)
+        if code:
+            sys.exit(code)
+    else:
+        drive_ui_session()
 
 
 if __name__ == "__main__":

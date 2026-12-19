@@ -13,7 +13,6 @@ from typing import Annotated, Self
 from expression import NOTHING, Option, Some
 from expression.collections import seq
 import msgspec
-import numpy
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,7 +38,8 @@ class Frozen(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def __post_init__(self) -> None:
         """Marks every array field read-only."""
-        seq.iter(lambda array: array.setflags(write=False))(array for value in msgspec.structs.astuple(self) if isinstance(array := value.some if isinstance(value, Some) else value, numpy.ndarray))
+        ndarray = getattr(sys.modules.get("numpy"), "ndarray", ())
+        seq.iter(lambda array: array.setflags(write=False))(array for value in msgspec.structs.astuple(self) if isinstance(array := value.some if isinstance(value, Some) else value, ndarray))
 
 
 class Case(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=True):
@@ -97,7 +97,8 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
 
     def remove(self, value: T) -> Self:
         """Removes the entries holding value."""
-        return msgspec.structs.replace(self, past=tuple(entry for entry in self.past if entry.value != value), future=tuple(entry for entry in self.future if entry.value != value))
+        past, future = (tuple(entry for entry in entries if entry.value != value) for entries in (self.past, self.future))
+        return msgspec.structs.replace(self, past=past, future=future)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

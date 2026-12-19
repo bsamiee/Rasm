@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from enum import auto, Enum
 import functools
-import itertools
 from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
@@ -100,14 +99,6 @@ class FileSocket(msgspec.Struct, frozen=True, kw_only=True):
     output: Output
 
 
-class FileOutput(msgspec.Struct, frozen=True, kw_only=True):
-    """Sources, output class, and node format of one File Output node."""
-
-    output: Output
-    format: OutputFormat
-    sources: tuple[FileSocket, ...]
-
-
 def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], camera: Option[bpy.types.Object]) -> Expr:
     """Converts vector to reader axes, in camera space when given a camera."""
     rotated = camera.map(
@@ -132,13 +123,17 @@ def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], camera: Option[bpy.types
     return rotated if axes == (1, 2, 3) else xyz(*(-rotated[names[-axis]] if axis < 0 else rotated[names[axis]] for axis in axes))
 
 
+def _cryptomatte_rank(name: str) -> bool:
+    return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
+
+
 def sources(
     scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, live: bpy.types.Node, routing: Routing, role: Role, group: NodeGroup, flags: PassFlags
 ) -> Outcome[tuple[FileSocket, ...]]:
     """Returns sources layer files write in socket order, derived layers and ID images after, each kept by its file row's `use_output`."""
     families = flags.families
     offered = {socket.name: socket for socket in live.outputs if socket.enabled and socket.name != "Alpha" and base_socket(type(socket)) in DATA_TYPES}
-    outputs = {name: msgspec.structs.replace(rendered, socket=socket.identifier, socket_type=type(socket)) for name, socket in offered.items()}
+    outputs = {name: rendered.at(socket.identifier, type(socket)) for name, socket in offered.items()}
     spaces = {"Normal": VectorSpace[routing.normals], "Position": VectorSpace.WORLD, DataPass.POSITION.name.lower(): VectorSpace.WORLD, DataPass.REFERENCE.name.lower(): VectorSpace.WORLD}
     rows = {row.name: row for row in routing.files}
 
@@ -148,13 +143,13 @@ def sources(
     def missing(name: str) -> Faults:
         return Fault.of(Reason.ABSENT, live.outputs, member=name)
 
-    def sourced(expr: Expr, socket_key: Key, name: str, socket_type: type[bpy.types.NodeSocket], output: Output, dimensions: Option[int] = NOTHING) -> tuple[FileSocket, ...]:
-        listed = option.of_optional(rows.get(name))
-        return (
-            ()
-            if listed.filter(lambda row: not row.use_output).is_some()
-            else (FileSocket(key=socket_key, name=name, term=expr, socket_type=socket_type, dimensions=dimensions, output=listed.map(lambda row: Output[row.output]).default_value(output)),)
-        )
+    def enabled(name: str) -> bool:
+        row = rows.get(name)
+        return row is None or row.use_output
+
+    def sourced(expr: Expr, socket_key: Key, name: str, socket_type: type[bpy.types.NodeSocket], output: Output, dimensions: Option[int] = NOTHING) -> FileSocket:
+        row = rows.get(name)
+        return FileSocket(key=socket_key, name=name, term=expr, socket_type=socket_type, dimensions=dimensions, output=output if row is None else Output[row.output])
 
     def oriented(name: str) -> Outcome[Expr]:
         read = outputs[name]
@@ -173,28 +168,22 @@ def sources(
             case _:
                 return Ok(read)
 
-    def passed(name: str, socket: bpy.types.NodeSocket) -> Outcome[tuple[FileSocket, ...]]:
+    def passed(name: str, socket: bpy.types.NodeSocket) -> Outcome[FileSocket]:
         carrier = base_socket(type(socket))
         dimensions = (
             Descriptor.resolve(socket, ("default_value",), bpy.types.FloatProperty).map(lambda member: Some(member.prop.array_length)) if carrier is bpy.types.NodeSocketVector else Ok(NOTHING)
         )
-        classed = (
-            Output.MATTE
-            if any(name.startswith(entity.pass_name) and name.removeprefix(entity.pass_name).isdigit() for entity in CryptomatteKind)
-            else Output.DATA
-            if role is Role.DATA or carrier is not bpy.types.NodeSocketColor
-            else Output.BEAUTY
-        )
+        classed = Output.MATTE if _cryptomatte_rank(name) else Output.DATA if role is Role.DATA or carrier is not bpy.types.NodeSocketColor else Output.BEAUTY
         return combined(lambda expr, dim: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dim), oriented(name), dimensions)
 
-    def totaled(family: Family) -> Outcome[tuple[FileSocket, ...]]:
+    def totaled(family: Family) -> Outcome[FileSocket]:
         return (
             lobed(families[family], outputs, group)
             .to_result_with(lambda: missing(family.total))
             .map(lambda summed: sourced(summed, key(type(family), family.name), family.total, bpy.types.NodeSocketColor, Output.BEAUTY))
         )
 
-    def derived(kind: Derived) -> Outcome[tuple[FileSocket, ...]]:
+    def derived(kind: Derived) -> Outcome[FileSocket | None]:
         match kind:
             case Derived.DEPTH_MAP | Derived.INVERSE_DEPTH:
                 return (
@@ -207,9 +196,9 @@ def sources(
             case _:
                 lighting = frozenset({LightSlot.DIRECT if kind is Derived.DIRECT_LIGHT else LightSlot.INDIRECT})
                 lit = tuple(found for family in families.values() for found in lobed(family, outputs, group, lighting=lighting).to_list())
-                return Ok(sourced(sum(lit[1:], lit[0]), key(Derived, kind.name), kind.label, bpy.types.NodeSocketColor, Output.BEAUTY) if lit else ())
+                return Ok(sourced(sum(lit[1:], lit[0]), key(Derived, kind.name), kind.label, bpy.types.NodeSocketColor, Output.BEAUTY) if lit else None)
 
-    def identified(entity: CryptomatteKind) -> Outcome[tuple[FileSocket, ...]]:
+    def identified(entity: CryptomatteKind, name: str) -> Outcome[FileSocket | None]:
         source = f"{layer.name}.{entity.pass_name}"
         return accumulated(
             Ok((Expr(kind=bpy.types.CompositorNodeCryptomatteV2, members={"source": "RENDER", "scene": IdName.of(scene), "layer_name": source, "matte_id": name}, socket="Matte"), color))
@@ -221,62 +210,71 @@ def sources(
                 sourced(
                     with_alpha(functools.reduce(Expr.__add__, (cover * (*color, 1.0) for cover, color in covers)), functools.reduce(Expr.__add__, (cover for cover, _ in covers))),
                     key(type(entity), entity.name),
-                    f"{entity.label} IDs",
+                    name,
                     bpy.types.NodeSocketColor,
                     Output.MATTE,
                 )
                 if covers
-                else ()
+                else None
             )
         )
 
     return accumulated((
-        *itertools.starmap(passed, offered.items()),
-        *map(totaled, flagged(Family, routing.totals)),
-        *map(derived, flagged(Derived, routing.derived)),
-        *map(identified, flagged(CryptomatteKind, routing.ids)),
-    )).map(lambda parts: tuple(source for part in parts for source in part))
+        *(passed(name, socket) for name, socket in offered.items() if enabled(name)),
+        *(totaled(family) for family in flagged(Family, routing.totals) if enabled(family.total)),
+        *(derived(kind) for kind in flagged(Derived, routing.derived) if enabled(kind.label)),
+        *(identified(entity, name) for entity in flagged(CryptomatteKind, routing.ids) for name in (f"{entity.label} IDs",) if enabled(name)),
+    )).map(lambda parts: tuple(source for source in parts if source is not None))
 
 
-def file_outputs(found: tuple[FileSocket, ...], split: FileSplit) -> Outcome[tuple[FileOutput, ...]]:
-    """Splits layer sources into File Output nodes, one multilayer file unless split, each node in its output class's EXR."""
-    match split:
-        case FileSplit.ONE:
-            classed: tuple[tuple[Output, tuple[FileSocket, ...]], ...] = ((Output.BEAUTY, found),) if found else ()
-        case FileSplit.CLASSES | FileSplit.PASSES:
-            classed = tuple((output, held) for output in Output if output is not Output.PREVIEW for held in (tuple(source for source in found if source.output is output),) if held)
-    return accumulated(OutputFormat.exr(output, layered=split is not FileSplit.PASSES).map(lambda chosen: FileOutput(output=output, format=chosen, sources=held)) for output, held in classed)
+def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], split: FileSplit, *, key: Key, nuke: bool) -> Outcome[tuple[Expr, ...]]:
+    """Routes layer sockets into native File Output nodes with independent lossless data storage."""
+    layered = split is not FileSplit.PASSES
+    classes = (Output.BEAUTY,) if split is FileSplit.ONE else tuple(member for member in Output if member is not Output.PREVIEW)
 
+    def node(output: Output, sources: tuple[FileSocket, ...], paths: NodePaths, chosen: OutputFormat, data: OutputFormat) -> Expr:
+        def item(source: FileSocket, name: str) -> FileItem:
+            override = not layered and source.socket_type is not bpy.types.NodeSocketColor
+            return FileItem(
+                name=name,
+                label=source.name,
+                socket_type=DATA_TYPES[source.socket_type],
+                vector_socket_dimensions=source.dimensions.default_value(msgspec.UNSET),
+                override_node_format=override if not layered else msgspec.UNSET,
+                save_as_render=False if override else msgspec.UNSET,
+                format=data if override else msgspec.UNSET,
+            )
 
-def file_node(pathed: Pathed, path: OutputPath, layer: str, file_output: FileOutput, key: Key, *, nuke: bool) -> Outcome[Expr]:
-    """Builds File Output node under `key` in its node format, data items of a file per pass overriding it with full-float EXR, items under the names the host stores."""
-    data = OutputFormat.exr(Output.DATA, layered=False).to_option().filter(lambda _: not file_output.format.layered)
-
-    def item(source: FileSocket, requested: str) -> FileItem:
-        overridden = data.filter(lambda _: source.socket_type is not bpy.types.NodeSocketColor)
-        return FileItem(
-            name=requested,
-            label=source.name,
-            socket_type=DATA_TYPES[source.socket_type],
-            vector_socket_dimensions=source.dimensions.default_value(msgspec.UNSET),
-            override_node_format=overridden.map(lambda _: True).default_value(msgspec.UNSET),
-            save_as_render=overridden.map(lambda _: False).default_value(msgspec.UNSET),
-            format=overridden.default_value(msgspec.UNSET),
+        members: dict[str | RnaPath, Value] = {**{member.path: held for member, held in paths.members.items()}, **chosen.members(("format",))}
+        return Expr(
+            kind=bpy.types.CompositorNodeOutputFile,
+            inputs=tuple((source.key, source.term) for source in sources),
+            members=members,
+            content=Some(
+                FileItems(
+                    items={source.key: item(source, name) for source, name in zip(sources, paths.items, strict=True)},
+                    labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if nuke else {}),
+                )
+            ),
+            key=Some(f"{key}_{output.name.lower()}_{'layered' if layered else 'exr'}"),
         )
 
-    def node(paths: NodePaths) -> Expr:
-        content = FileItems(
-            items={source.key: item(source, requested) for source, requested in zip(file_output.sources, paths.items, strict=True)},
-            labels=FileLabels(layer=layer, output=file_output.output, channels=dict(NUKE_CHANNELS) if nuke else {}),
+    data = OutputFormat.exr(Output.DATA, layered=False)
+    return accumulated(
+        combined(
+            functools.partial(node, output, selected),
+            Pathed.node(path, layer, output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in selected), layered=layered),
+            OutputFormat.exr(storage, layered=layered),
+            data,
         )
-        members = dict[str | RnaPath, Value](itertools.chain(((member.path, held) for member, held in paths.members.items()), file_output.format.members(("format",)).items()))
-        return Expr(kind=bpy.types.CompositorNodeOutputFile, inputs=tuple((source.key, source.term) for source in file_output.sources), members=members, content=Some(content), key=Some(key))
-
-    return pathed.node(
-        path, layer, file_output.output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in file_output.sources), layered=file_output.format.layered
-    ).map(node)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["NUKE_CHANNELS", "ROUTING", "FileOutput", "FileSocket", "FileSplit", "Routing", "file_node", "file_outputs", "sources"]
+        for output in classes
+        for selected in (found if split is FileSplit.ONE else tuple(source for source in found if source.output is output),)
+        if selected
+        for storage in (
+            Output.DATA
+            if layered
+            and output is Output.BEAUTY
+            and any(source.output is not Output.BEAUTY or source.socket_type is not bpy.types.NodeSocketColor or _cryptomatte_rank(source.name) for source in selected)
+            else output,
+        )
+    )

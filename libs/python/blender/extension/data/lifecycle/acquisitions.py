@@ -15,7 +15,7 @@ from rasm.records.faults import Fault, Outcome
 
 from ...errors import HostReason
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [MODELS]
 
 
 class Tier(Enum):
@@ -38,77 +38,86 @@ class Tier(Enum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Classes:
-    """Deferred native classes, invoked in their acquisition band even when their factory also implements a context manager."""
+    """Builds native classes when their acquisition tier enters."""
 
     build: Callable[[], Outcome[tuple[type, ...]]]
 
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-type Scope = tuple[Tier, AbstractContextManager[Outcome[None]]]
 type Acquisition = type | AbstractContextManager[Outcome[None]] | Classes
-
-
 type Listener = Callable[[*tuple[object, ...]], None]
 
 
 class Handlers(Protocol):
-    """Blender handler list that accepts a callback projecting its native arguments."""
+    """Native callback list."""
 
     def append(self, listener: Listener, /) -> None:
-        """Registers a Python handler with Blender."""
+        """Registers a native listener."""
 
     def remove(self, listener: Listener, /) -> None:
-        """Removes that callback by native identity."""
+        """Releases the registered listener."""
 
 
 @dataclass(slots=True)
 class EventListeners:
-    """One persistent Blender callback per host event for an enabled extension."""
+    """One persistent Blender dispatcher per event in this registration."""
 
-    _listeners: dict[int, tuple[Listener, dict[Listener, None]]] = field(default_factory=dict, init=False)
+    _events: dict[int, tuple[Listener, dict[object, Listener]]] = field(default_factory=dict, init=False)
 
     @contextmanager
     def joined(self, handlers: Handlers, called: Listener, /) -> Generator[None]:
-        """Dispatches joined callbacks in order and releases the native handler after the final listener."""
+        """Holds a listener in the event dispatcher until scope exit."""
         key = id(handlers)
-        match self._listeners.get(key):
-            case dispatcher, joined:
-                pass
-            case _:
-                joined = {}
+        if key not in self._events:
+            listeners: dict[object, Listener] = {}
 
-                def dispatch(*arguments: object) -> None:
-                    seq.iter(lambda listener: listener(*arguments))(listener for listener in tuple(joined) if listener in joined)
+            def dispatch(*arguments: object) -> None:
+                seq.iter(lambda token: listeners[token](*arguments))(token for token in tuple(listeners) if token in listeners)
 
-                bpy.app.handlers.persistent(dispatch)
-                handlers.append(dispatch)
-                dispatcher = dispatch
-                self._listeners[key] = dispatch, joined
+            bpy.app.handlers.persistent(dispatch)
+            handlers.append(dispatch)
+            self._events[key] = dispatch, listeners
+
+        native, listeners = self._events[key]
+        token = object()
+        listeners[token] = called
         try:
-            joined[called] = None
             yield
         finally:
-            del joined[called]
-            if not joined:
-                del self._listeners[key]
-                handlers.remove(dispatcher)
+            del listeners[token]
+            if not listeners:
+                del self._events[key]
+                handlers.remove(native)
+
+    def attached(self, stack: ExitStack, called: Listener, /, *events: Handlers) -> None:
+        """Holds one callback in each event until the supplied scope exits."""
+        seq.iter(lambda event: stack.enter_context(self.joined(event, called)))(events)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [HOST]
+
+
+FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
 
 def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, "bpy.types.Context"], None], /, *, prepend: bool = False) -> Callable[[], None]:
-    """Bind Blender's two-argument draw callback and return its native removal."""
+    """Binds Blender's draw callback and returns its native removal."""
     methods: tuple[Callable[[Callable[[Owner, bpy.types.Context], None]], None], ...] = tuple(getattr(kind, method) for method in ("prepend" if prepend else "append", "remove"))
     attach, remove = methods
     attach(draw)
     return partial(remove, draw)
 
 
+def timed(stack: ExitStack, tick: Callable[[], float | None], first_interval: float, /) -> None:
+    """Registers a persistent native timer, removing it at scope exit if still active."""
+    timers = bpy.app.timers
+    timers.register(tick, first_interval=first_interval, persistent=True)
+
+    stack.callback(lambda: timers.unregister(tick) if timers.is_registered(tick) else None)
+
+
 @contextmanager
 def scoped[H](subject: str, acquired: Callable[[], H], released: Callable[[H], object], /, *, exception: type[Exception] = ValueError) -> Generator[Outcome[None]]:
-    """Runs a host acquisition and holds its handle's release until scope exit, yielding an `UNREGISTERED` fault on failure."""
+    """Acquires a host handle and releases it at scope exit."""
     with ExitStack() as stack:
         yield catch(acquired, exception=exception)().map(lambda handle: stack.callback(released, handle)).map(lambda _: None).map_error(partial(Fault.of, HostReason.UNREGISTERED, subject))

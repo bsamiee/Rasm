@@ -1,7 +1,5 @@
 """Owned data-block lifetimes (`Saved.{NEVER,USED,ALWAYS}`), rollback, rebuild collision handling, linked-ID isolation, and import deduplication."""
 
-from pathlib import Path
-
 import bpy
 from expression import Error, NOTHING, Ok, Some
 import pytest
@@ -101,7 +99,7 @@ def test_single_picks_lowest_session_uid_and_multi_serves_per_source(identity: I
     assert single.found(identity, of=Some(scene)) == Some(expected)
 
 
-def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`rebuilt` remaps users and reclaims the replaced block's name, refuses unmarked blocks (`ABSENT`), and refuses taken local names (`TAKEN`) while restoring the built name."""
     worlds = Ownership(kind=bpy.types.World, key="rebuilt_world", saved=Saved.ALWAYS)
     unmarked = bpy.data.worlds.new("Unmarked")
@@ -121,47 +119,36 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     assert (replaced.color.r, replaced.color.g, replaced.color.b) == (0.5, 0.25, 0.125)
     assert worlds.found(identity) == Some(replaced)
 
-    lib_blend = tmp_path / "collide.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(lib_blend)) == {"FINISHED"}
+    original_name = replaced.name
+    blend_file.save()
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-    local_blocker = bpy.data.worlds.new("OriginalWorld")
-    assert bpy.ops.wm.link(directory=f"{lib_blend}/World/", filename="OriginalWorld") == {"FINISHED"}
-    linked_holder = bpy.data.worlds["OriginalWorld", str(lib_blend)]
+    local_blocker = bpy.data.worlds.new(original_name)
+    assert bpy.ops.wm.link(directory=f"{blend_file.path}/World/", filename=local_blocker.name) == {"FINISHED"}
+    linked_holder = bpy.data.worlds[local_blocker.name, str(blend_file.path)]
     library = linked_holder.library
     assert library is not None
     assert worlds.marked(identity, linked_holder).is_some()
     assert not worlds.held(identity)
     assert worlds.found(identity) == NOTHING
-    built_holder: list[bpy.types.World] = []
-
-    def build_colliding() -> Outcome[bpy.types.World]:
-        candidate = bpy.data.worlds.new("UniqueBuilt")
-        built_holder.append(candidate)
-        return Ok(candidate)
-
-    refused(worlds.rebuilt(identity, linked_holder, build_colliding), HostReason.TAKEN)
+    replacement = "UniqueBuilt"
+    refused(worlds.rebuilt(identity, linked_holder, lambda: Ok(bpy.data.worlds.new(replacement))), HostReason.TAKEN)
     assert linked_holder.library == library
-    assert local_blocker.name == "OriginalWorld"
-    assert built_holder[0].name == "UniqueBuilt"
+    assert local_blocker.name == original_name
+    assert replacement in bpy.data.worlds
 
 
-def test_import_merge_deduplicates_appended_saved_singleton(registered: Registered, tmp_path: Path) -> None:
+def test_import_merge_deduplicates_appended_saved_singleton(registered: Registered, blend_file: BlendFile) -> None:
     """Appending a `.blend` holding a marked singleton remaps users to the earliest local holder and removes the imported duplicate."""
     worlds = Ownership(kind=bpy.types.World, key="merged_world", saved=Saved.ALWAYS)
     active_identity = registered((worlds,))
     exported = settled(worlds.created(active_identity, bpy.data.worlds.new, "SharedWorld"))
-    exported.color = (0.1, 0.2, 0.3)
     exported_name = exported.name
-
-    blend = tmp_path / "export_singleton.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-
+    blend_file.save()
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     local = settled(worlds.created(active_identity, bpy.data.worlds.new, "LocalShared"))
     local.color = (0.8, 0.7, 0.6)
 
-    assert bpy.ops.wm.append(directory=f"{blend}/World/", filename=exported_name) == {"FINISHED"}
-    holders = worlds.held(active_identity)
-    assert len(holders) == 1
-    assert holders[0][0] == local
+    assert bpy.ops.wm.append(directory=f"{blend_file.path}/World/", filename=exported_name) == {"FINISHED"}
+    ((held, _),) = worlds.held(active_identity)
+    assert held == local
     assert (local.color.r, local.color.g, local.color.b) == pytest.approx((0.8, 0.7, 0.6))

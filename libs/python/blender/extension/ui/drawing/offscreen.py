@@ -2,7 +2,7 @@
 
 from collections import OrderedDict
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 from functools import cache, partial
 from typing import Final, Literal
 
@@ -19,7 +19,6 @@ from numpy.typing import NDArray
 
 from rasm.records.faults import Fault, Outcome, Reason, typed
 
-from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Resource
 from ...errors import HostReason
 from ...scene.cameras import CameraProjection
@@ -32,10 +31,10 @@ from .canvas import Canvas, captured, matrices, programs, QUAD, Rect
 
 type OffscreenFormat = Literal["RGBA8", "RGBA16", "RGBA16F", "RGBA32F"]
 type ScreenRegion = tuple[tuple[int, int], tuple[int, int]]
+type PixelSelection = Callable[[int, int], tuple[slice[int, int, None], slice[int, int, None]]]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-LUMINANCE_BINS: Final = 64
 DEFAULT_MIN_LOG_LUMA: Final = -10.0
 DEFAULT_MAX_LOG_LUMA: Final = 6.0
 DEFAULT_FALLBACK_SIDE: Final = 256
@@ -52,17 +51,22 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
     height: int
     format: OffscreenFormat = "RGBA8"
 
+    @property
+    def bounds(self) -> Rect:
+        """Device pixel rectangle of the target attachments."""
+        return Rect(x=0.0, y=0.0, width=self.width, height=self.height)
+
     @contextmanager
     def opened(self) -> Generator[Outcome[gpu.types.GPUOffScreen]]:
         """Owns a native color and depth target for the duration of a GPU operation."""
         target = self.allocate()
-        match target:
-            case Ok(value):
-                with ExitStack() as stack:
+        with ExitStack() as stack:
+            match target:
+                case Ok(value):
                     stack.callback(value.free)
-                    yield target
-            case _:
-                yield target
+                case Error():
+                    pass
+            yield target
 
     def allocate(self) -> Outcome[gpu.types.GPUOffScreen]:
         """Allocates a native target. The recipient owns its release."""
@@ -77,7 +81,7 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
 
     def drawn(self, canvas: Canvas, draw: Callable[[Canvas], None], *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Draws a cleared pixel canvas under pixel projection with depth test off into an owned framebuffer, returning top-first RGBA."""
-        pixels = msgspec.structs.replace(canvas, extent=Rect(x=0.0, y=0.0, width=self.width, height=self.height), clipping=NOTHING, pointer=NOTHING)
+        pixels = msgspec.structs.replace(canvas, extent=self.bounds, clipping=NOTHING, pointer=NOTHING)
 
         def painted(target: gpu.types.GPUOffScreen) -> Outcome[NDArray[numpy.float32]]:
             with pixel_frame(target) as framebuffer, pixels.drawn(), Canvas.depth_tested("NONE"):
@@ -90,12 +94,13 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class LuminanceHistogram(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """64-bin log2-luminance histogram produced by GPU compute or downsampled framebuffer readback."""
+    """Log2-luminance histogram produced by compute or sampled framebuffer readback."""
 
     counts: NDArray[numpy.uint32]
     min_log_luma: float
     max_log_luma: float
     used_compute: bool
+    center_counts: NDArray[numpy.uint32] | None = None
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -149,73 +154,95 @@ class OffscreenPool:
 
         return used(*idle) if idle is not None else surface.allocate().bind(used)
 
-    def draw_view3d[T](
+    def viewport[T](
         self,
-        width: int,
-        height: int,
-        located: Located,
-        scene: bpy.types.Scene,
-        view_layer: bpy.types.ViewLayer,
+        surface: Offscreen,
+        at: Located,
         projection: CameraProjection,
-        consume: Callable[[gpu.types.GPUTexture], Outcome[T]],
+        consume: Callable[[gpu.types.GPUOffScreen, gpu.types.Buffer | None], Outcome[T]],
         *,
-        pixel_format: OffscreenFormat = "RGBA16F",
+        scene: bpy.types.Scene | None = None,
+        view_layer: bpy.types.ViewLayer | None = None,
+        readback: bool = False,
         do_color_management: bool = False,
         draw_background: bool = True,
         draw_overlays: bool = False,
     ) -> Outcome[T]:
-        """Renders a viewport and lends its color attachment to the consumer within the GPU scope."""
+        """Renders a viewport and lends the native target and optional readback buffer through `consume`."""
         return self.using(
-            Offscreen(width=width, height=height, format=pixel_format),
-            lambda target, _: render_viewport(
-                target, located, scene, view_layer, projection, do_color_management=do_color_management, draw_background=draw_background, draw_overlays=draw_overlays
-            ).bind(lambda _: consume(target.texture_color)),
+            surface,
+            lambda target, data: render_viewport(
+                target,
+                at,
+                at.window.scene if scene is None else scene,
+                at.window.view_layer if view_layer is None else view_layer,
+                projection,
+                do_color_management=do_color_management,
+                draw_background=draw_background,
+                draw_overlays=draw_overlays,
+            ).bind(lambda _: consume(target, data)),
+            readback=readback,
         )
 
     def read_view3d(
         self,
-        width: int,
-        height: int,
-        located: Located,
+        surface: Offscreen,
+        at: Located,
         camera: bpy.types.Object,
-        scene: bpy.types.Scene,
-        view_layer: bpy.types.ViewLayer,
         *,
-        pixel_format: OffscreenFormat = "RGBA16F",
+        scene: bpy.types.Scene | None = None,
+        view_layer: bpy.types.ViewLayer | None = None,
         do_color_management: bool = False,
         draw_background: bool = True,
+        draw_overlays: bool = False,
     ) -> Outcome[NDArray[numpy.float32]]:
-        """Captures a camera view into a pooled `GPUOffScreen` and reads it back through a reusable `gpu.types.Buffer`."""
-        return self.using(
-            Offscreen(width=width, height=height, format=pixel_format),
-            lambda offscreen, data: viewed(offscreen, located, camera, scene, view_layer, do_color_management=do_color_management, draw_background=draw_background, data=data),
-            readback=True,
+        """Captures a camera view as owned, top-first RGBA."""
+        scene = at.window.scene if scene is None else scene
+        view_layer = at.window.view_layer if view_layer is None else view_layer
+        render = scene.render
+
+        def read(target: gpu.types.GPUOffScreen, data: gpu.types.Buffer | None) -> Outcome[NDArray[numpy.float32]]:
+            with bound(target):
+                return captured(surface.bounds, data=data)
+
+        with at.override:
+            graph = typed(bpy.types.Depsgraph, view_layer, view_layer.depsgraph)
+        return graph.bind(lambda depsgraph: CameraProjection.of(camera, depsgraph, size=(surface.width, surface.height), pixel_aspect=(render.pixel_aspect_x, render.pixel_aspect_y))).bind(
+            lambda projection: self.viewport(
+                surface, at, projection, read, scene=scene, view_layer=view_layer, readback=True, do_color_management=do_color_management, draw_background=draw_background, draw_overlays=draw_overlays
+            )
         )
 
-    def free(self) -> int:
+    def close(self) -> None:
         """Frees every pooled `GPUOffScreen` and releases all reusable readback buffers."""
         self._generation += 1
         targets = tuple(target for target, _ in self._idle.values())
         self._idle.clear()
         seq.iter(lambda target: target.free())(targets)
-        return len(targets)
 
 
 class LuminanceReducer:
-    """64-bin log2-luminance reducer using `gpu.compute.dispatch` (256-byte SSBO readback) with downsampled `<=256x256` framebuffer fallback."""
+    """Log2-luminance reducer with GPU compute and downsampled framebuffer fallback."""
 
-    __slots__ = ("_fallback", "_max_fallback_side", "_ssbo")
+    __slots__ = ("_bins", "_fallback", "_max_fallback_side", "_ssbo")
 
-    def __init__(self, *, max_fallback_side: int = DEFAULT_FALLBACK_SIDE) -> None:
-        """Initializes reusable compute SSBO and fallback downsampling slots."""
+    def __init__(self, *, bins: int = 64, max_fallback_side: int = DEFAULT_FALLBACK_SIDE) -> None:
+        """Sets histogram resolution and the maximum fallback sampling side."""
+        self._bins = max(1, bins)
         self._max_fallback_side = max(1, max_fallback_side)
         self._ssbo: gpu.types.GPUStorageBuf | None = None
         self._fallback = OffscreenPool(capacity=1)
 
     def reduce(
-        self, texture: gpu.types.GPUTexture, *, luma_weights: tuple[float, float, float] = REC709_LUMA, min_log_luma: float = DEFAULT_MIN_LOG_LUMA, max_log_luma: float = DEFAULT_MAX_LOG_LUMA
+        self,
+        texture: gpu.types.GPUTexture,
+        *,
+        luma_weights: tuple[float, float, float] = REC709_LUMA,
+        min_log_luma: float = DEFAULT_MIN_LOG_LUMA,
+        max_log_luma: float = DEFAULT_MAX_LOG_LUMA,
+        middle: PixelSelection | None = None,
     ) -> Outcome[LuminanceHistogram]:
-        """Reduces a 2D `GPUTexture` into 64 log2-luminance bins via compute shader when supported, falling back to `<=256x256` framebuffer readback."""
+        """Bins log2 luminance of the whole texture and an optional top-first pixel selection."""
         if max_log_luma <= min_log_luma:
             return Error(Fault.of(Reason.OUTSIDE, "LuminanceReducer.reduce", (min_log_luma, max_log_luma), member="max_log_luma > min_log_luma"))
         if texture.width < 1 or texture.height < 1:
@@ -224,22 +251,21 @@ class LuminanceReducer:
         def dispatch(_: None) -> Outcome[LuminanceHistogram]:
             groups = ((texture.width + LOCAL_GROUP_SIDE - 1) // LOCAL_GROUP_SIDE, (texture.height + LOCAL_GROUP_SIDE - 1) // LOCAL_GROUP_SIDE)
             compute = all(count <= gpu.capabilities.max_work_group_count_get(axis) and gpu.capabilities.max_work_group_size_get(axis) >= LOCAL_GROUP_SIDE for axis, count in enumerate(groups))
-            match compute:
-                case True:
-                    return self._reduce_compute(texture, groups, luma_weights=luma_weights, min_log_luma=min_log_luma, max_log_luma=max_log_luma)
-                case False:
-                    return self._reduce_fallback(texture, luma_weights=luma_weights, min_log_luma=min_log_luma, max_log_luma=max_log_luma)
+            reduced = (
+                self._reduce_compute(texture, groups, luma_weights, min_log_luma, max_log_luma, middle) if compute else self._reduce_fallback(texture, luma_weights, min_log_luma, max_log_luma, middle)
+            )
+            return reduced.map(lambda bins: LuminanceHistogram(counts=bins[0], min_log_luma=min_log_luma, max_log_luma=max_log_luma, used_compute=compute, center_counts=bins[1]))
 
         return ensure_gpu().bind(dispatch)
 
     def _reduce_compute(
-        self, texture: gpu.types.GPUTexture, groups: tuple[int, int], *, luma_weights: tuple[float, float, float], min_log_luma: float, max_log_luma: float
-    ) -> Outcome[LuminanceHistogram]:
-        """Dispatches the 64-bin log2-luminance compute shader and reads back only 256 bytes."""
+        self, texture: gpu.types.GPUTexture, groups: tuple[int, int], weights: tuple[float, float, float], low: float, high: float, middle: PixelSelection | None
+    ) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32] | None]]:
+        rows, cols = middle(texture.height, texture.width) if middle is not None else (slice(0, 0), slice(0, 0))
         try:
             shader = luminance_compute_shader()
             if self._ssbo is None:
-                zeros = numpy.zeros(LUMINANCE_BINS, dtype=numpy.uint32)
+                zeros = numpy.zeros(2 * self._bins, dtype=numpy.uint32)
                 self._ssbo = gpu.types.GPUStorageBuf(gpu.types.Buffer("UBYTE", (zeros.nbytes,), memoryview(zeros).cast("B")))
             ssbo = self._ssbo
             ssbo.clear_to_zero()
@@ -248,23 +274,26 @@ class LuminanceReducer:
                 stack.callback(gpu.shader.unbind)
                 shader.uniform_sampler("source", texture)
                 shader.storage_block("bins", ssbo)
-                shader.uniform_float("lumaWeights", luma_weights)
-                shader.uniform_float("minLogLuma", min_log_luma)
-                shader.uniform_float("invLogRange", 1.0 / (max_log_luma - min_log_luma))
+                shader.uniform_float("lumaWeights", weights)
+                shader.uniform_float("minLogLuma", low)
+                shader.uniform_float("invLogRange", 1.0 / (high - low))
+                shader.uniform_int("binCount", self._bins)
                 shader.uniform_int("sourceSize", (texture.width, texture.height))
+                shader.uniform_int("middle", (cols.start, texture.height - rows.stop, cols.stop, texture.height - rows.start))
                 gpu.compute.dispatch(shader, *groups, 1)
-            counts = numpy.asarray(ssbo.read(), dtype=numpy.uint8).view(numpy.uint32)[:LUMINANCE_BINS].copy()
+            counts = numpy.asarray(ssbo.read(), dtype=numpy.uint8).view(numpy.uint32).copy()
         except (RuntimeError, ValueError, BufferError) as error:
             return Error(Fault.of(HostReason.REFUSED, "gpu.compute.dispatch", error))
-        return Ok(LuminanceHistogram(counts=counts, min_log_luma=min_log_luma, max_log_luma=max_log_luma, used_compute=True))
+        return Ok((counts[: self._bins], counts[self._bins : 2 * self._bins] if middle is not None else None))
 
-    def _reduce_fallback(self, texture: gpu.types.GPUTexture, *, luma_weights: tuple[float, float, float], min_log_luma: float, max_log_luma: float) -> Outcome[LuminanceHistogram]:
-        """Downsamples `texture` into a reusable `<=256x256` framebuffer, reads back with a reusable buffer, and bins log2 luminance."""
+    def _reduce_fallback(
+        self, texture: gpu.types.GPUTexture, weights: tuple[float, float, float], low: float, high: float, middle: PixelSelection | None
+    ) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32] | None]]:
         scale = min(1.0, self._max_fallback_side / max(texture.width, texture.height))
         target_w = max(1, min(self._max_fallback_side, round(texture.width * scale)))
         target_h = max(1, min(self._max_fallback_side, round(texture.height * scale)))
 
-        def reduced(target: gpu.types.GPUOffScreen, reusable: gpu.types.Buffer | None) -> Outcome[LuminanceHistogram]:
+        def reduced(target: gpu.types.GPUOffScreen, reusable: gpu.types.Buffer | None) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32] | None]]:
             try:
                 with pixel_frame(target) as framebuffer, Canvas.depth_tested("NONE"), Canvas.blended("NONE"):
                     shader, quad = bilinear_program()
@@ -273,48 +302,21 @@ class LuminanceReducer:
                     read = framebuffer.read_color(0, 0, target_w, target_h, 4, 0, "FLOAT", data=reusable)
             except (RuntimeError, ValueError, TypeError) as error:
                 return Error(Fault.of(HostReason.REFUSED, type(self), error))
-            counts = histogram_bins(numpy.asarray(read, dtype=numpy.float32), luma_weights=luma_weights, min_log_luma=min_log_luma, max_log_luma=max_log_luma)
-            return Ok(LuminanceHistogram(counts=counts, min_log_luma=min_log_luma, max_log_luma=max_log_luma, used_compute=False))
+            plane = numpy.asarray(read, dtype=numpy.float32)[::-1]
+            binned = partial(histogram_bins, luma_weights=weights, min_log_luma=low, max_log_luma=high, bins=self._bins)
+            return Ok((binned(plane), binned(plane[middle(target_h, target_w)]) if middle is not None else None))
 
         return self._fallback.using(Offscreen(width=target_w, height=target_h, format="RGBA16F"), reduced, readback=True)
 
-    def free(self) -> None:
+    def close(self) -> None:
         """Clears Python references to SSBO and fallback GPU resources before context teardown."""
         self._ssbo = None
-        self._fallback.free()
+        self._fallback.close()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CAPTURE]
-
-
-def viewed(
-    buffer: gpu.types.GPUOffScreen,
-    located: Located,
-    camera: bpy.types.Object,
-    scene: bpy.types.Scene,
-    view_layer: bpy.types.ViewLayer,
-    *,
-    do_color_management: bool = False,
-    draw_background: bool = True,
-    data: gpu.types.Buffer | None = None,
-) -> Outcome[NDArray[numpy.float32]]:
-    """Captures a camera view through a native `GPUOffScreen` and reads back top-first float32 RGBA."""
-    render = scene.render
-
-    def read(_: None) -> Outcome[NDArray[numpy.float32]]:
-        with bound(buffer):
-            return captured(Rect(x=0.0, y=0.0, width=float(buffer.width), height=float(buffer.height)), data=data)
-
-    with located.override:
-        graph = typed(bpy.types.Depsgraph, view_layer, view_layer.depsgraph)
-    return (
-        graph
-        .bind(lambda depsgraph: CameraProjection.of(camera, depsgraph, size=(buffer.width, buffer.height), pixel_aspect=(render.pixel_aspect_x, render.pixel_aspect_y)))
-        .bind(lambda projection: render_viewport(buffer, located, scene, view_layer, projection, do_color_management=do_color_management, draw_background=draw_background))
-        .bind(read)
-    )
 
 
 def render_viewport(
@@ -366,10 +368,11 @@ def window_screenshot(window: bpy.types.Window, *, region: ScreenRegion | None =
 
 @contextmanager
 def bound(target: gpu.types.GPUOffScreen) -> Generator[gpu.types.GPUFrameBuffer]:
-    with ExitStack() as stack:
-        target.bind()
-        stack.callback(target.unbind)
+    target.bind()
+    try:
         yield gpu.state.active_framebuffer_get()
+    finally:
+        target.unbind()
 
 
 @contextmanager
@@ -386,16 +389,15 @@ def pixel_frame(target: gpu.types.GPUOffScreen) -> Generator[gpu.types.GPUFrameB
         yield framebuffer
 
 
-def histogram_bins(plane: NDArray[numpy.float32], *, luma_weights: tuple[float, float, float], min_log_luma: float, max_log_luma: float) -> NDArray[numpy.uint32]:
-    """Computes the exact 64-bin log2-luminance histogram matching the compute shader over an RGBA float32 plane."""
+def histogram_bins(plane: NDArray[numpy.float32], *, luma_weights: tuple[float, float, float], min_log_luma: float, max_log_luma: float, bins: int) -> NDArray[numpy.uint32]:
+    """Bins covered finite luminance from an RGBA float plane."""
     rgb = plane[plane[..., 3] > 0.0, :3]
-    weights = numpy.asarray(luma_weights, dtype=numpy.float32)
-    luma = numpy.maximum(rgb @ weights, numpy.float32(1e-10))
-    log_luma = numpy.log2(luma)
+    luma = rgb @ numpy.asarray(luma_weights, dtype=numpy.float32)
+    log_luma = numpy.log2(numpy.maximum(luma[numpy.isfinite(luma)], numpy.float32(1e-10)))
     inv_range = numpy.float32(1.0 / (max_log_luma - min_log_luma))
     norm = numpy.clip((log_luma - numpy.float32(min_log_luma)) * inv_range, numpy.float32(0.0), numpy.float32(1.0))
-    indices = numpy.minimum(numpy.floor(norm * numpy.float32(LUMINANCE_BINS)).astype(numpy.intp), LUMINANCE_BINS - 1)
-    return numpy.bincount(indices, minlength=LUMINANCE_BINS).astype(numpy.uint32)
+    indices = numpy.minimum(numpy.floor(norm * numpy.float32(bins)).astype(numpy.intp), bins - 1)
+    return numpy.bincount(indices, minlength=bins).astype(numpy.uint32)
 
 
 @cache
@@ -428,7 +430,7 @@ void main() {
 
 @cache
 def luminance_compute_shader() -> gpu.types.GPUShader:
-    """Compiles the 64-bin log2-luminance compute shader with Apple Silicon friendly 8x8 workgroups."""
+    """Compiles a log2-luminance reduction with uniform bin count and selection."""
     info = gpu.types.GPUShaderCreateInfo()
     info.local_group_size(LOCAL_GROUP_SIDE, LOCAL_GROUP_SIDE, 1)
     info.sampler(0, "FLOAT_2D", "source")
@@ -436,49 +438,39 @@ def luminance_compute_shader() -> gpu.types.GPUShader:
     info.push_constant("VEC3", "lumaWeights")
     info.push_constant("FLOAT", "minLogLuma")
     info.push_constant("FLOAT", "invLogRange")
+    info.push_constant("INT", "binCount")
     info.push_constant("IVEC2", "sourceSize")
+    info.push_constant("IVEC4", "middle")
     info.compute_source(
-        f"""
-void main() {{
+        """
+void main() {
     ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
-    if (coord.x >= sourceSize.x || coord.y >= sourceSize.y) {{
+    if (coord.x >= sourceSize.x || coord.y >= sourceSize.y) {
         return;
-    }}
+    }
     vec4 texel = texelFetch(source, coord, 0);
-    if (texel.a <= 0.0) {{
+    float luma = dot(texel.rgb, lumaWeights);
+    if (!(texel.a > 0.0) || isnan(luma) || isinf(luma)) {
         return;
-    }}
-    float luma = max(dot(texel.rgb, lumaWeights), 1e-10);
-    float norm = clamp((log2(luma) - minLogLuma) * invLogRange, 0.0, 1.0);
-    uint bin_idx = min(uint(floor(norm * {float(LUMINANCE_BINS):.1f})), {LUMINANCE_BINS - 1}u);
+    }
+    float norm = clamp((log2(max(luma, 1e-10)) - minLogLuma) * invLogRange, 0.0, 1.0);
+    uint bin_idx = min(uint(floor(norm * float(binCount))), uint(binCount - 1));
     atomicAdd(bins[bin_idx], 1u);
-}}
+    if (all(greaterThanEqual(coord, middle.xy)) && all(lessThan(coord, middle.zw))) {
+        atomicAdd(bins[bin_idx + uint(binCount)], 1u);
+    }
+}
 """
     )
     return gpu.shader.create_from_info(info)
 
 
-@contextmanager
-def scoped_gpu[T](make: Callable[[], T], free: Callable[[T], object], _identity: Identity, /) -> Generator[T]:
-    """Holds GPU resources until file load or extension unregister."""
-    resource = make()
-
-    def on_load(*_: object) -> None:
-        free(resource)
-
-    bpy.app.handlers.persistent(on_load)
-    with ExitStack() as stack:
-        bpy.app.handlers.load_post.append(on_load)
-        stack.callback(bpy.app.handlers.load_post.remove, on_load)
-        stack.callback(free, resource)
-        yield resource
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-OFFSCREENS: Final = Resource[OffscreenPool](made=partial(scoped_gpu, OffscreenPool, OffscreenPool.free))
-LUMINANCE_REDUCERS: Final = Resource[LuminanceReducer](made=partial(scoped_gpu, LuminanceReducer, LuminanceReducer.free))
-OFFSCREEN_PROGRAMS: Final = programs(luminance_compute_shader.cache_clear, bilinear_program.cache_clear)
+OFFSCREENS: Final = Resource[OffscreenPool](made=lambda _identity: closing(OffscreenPool()), file_scoped=True)
+LUMINANCE_REDUCERS: Final = Resource[LuminanceReducer](
+    made=lambda _identity: closing(LuminanceReducer()), file_scoped=True, prerequisites=(programs(luminance_compute_shader.cache_clear, bilinear_program.cache_clear),)
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
@@ -486,19 +478,17 @@ __all__ = [
     "DEFAULT_FALLBACK_SIDE",
     "DEFAULT_MAX_LOG_LUMA",
     "DEFAULT_MIN_LOG_LUMA",
-    "LUMINANCE_BINS",
     "LUMINANCE_REDUCERS",
     "OFFSCREENS",
-    "OFFSCREEN_PROGRAMS",
     "REC709_LUMA",
     "LuminanceHistogram",
     "LuminanceReducer",
     "Offscreen",
     "OffscreenFormat",
     "OffscreenPool",
+    "PixelSelection",
     "ScreenRegion",
     "pixel_frame",
     "render_viewport",
-    "viewed",
     "window_screenshot",
 ]

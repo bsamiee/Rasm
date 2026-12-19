@@ -91,11 +91,6 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True):
 
         return {key: item for key, entry, _, _ in interface.walked() for item in (resolved.get(key),) if item is not None and matched(entry, item)}
 
-    def retained(self, interface: Interface, /) -> dict[Key, str]:
-        """Live socket identifiers by stored key of the items `kept` matches against `interface`."""
-        kept = self.kept(interface)
-        return {key: identifier for key, identifier in self.sockets.items() if key in kept}
-
     def item[T: bpy.types.NodeTreeInterfaceItem](self, key: Key, kind: type[T], /) -> Outcome[T]:
         """Live item at stored key as `kind`, `absent` fault naming the key otherwise."""
         return (
@@ -149,7 +144,7 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case (bpy.types.GeometryNodeRepeatInput() | bpy.types.NodeClosureInput() | bpy.types.GeometryNodeSimulationInput() | bpy.types.GeometryNodeForeachGeometryElementInput(), _):
                     match node.paired_output:
                         case bpy.types.Node() as holder if holder in by_node and isinstance(items := self.contents.get(by_node[holder]), ZoneItems):
-                            return {output: items.addressed(holder, node, output=output)[0] for output in (False, True)}
+                            return {output: items.addressed(node, output=output) for output in (False, True)}
                         case _:
                             return {False: {}, True: {}}
                 case _:

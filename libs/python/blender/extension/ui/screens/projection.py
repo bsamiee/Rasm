@@ -1,14 +1,23 @@
 """Projection between 3D View world coordinates and region pixels."""
 
 from collections.abc import Sequence
-from typing import Protocol, Self
+from functools import partial
+from typing import Protocol, Self, TYPE_CHECKING
 
 import bpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_location_3d
 from expression import NOTHING, Option, option, Some
-from mathutils import Vector
+from expression.extra.result import catch
+from mathutils import Matrix, Vector
+import msgspec
 
-from ...scene.cameras import viewport_camera
+from rasm.records.faults import Fault, Outcome
+
+from ...errors import HostReason
+from ...scene.cameras import CameraProjection, matrix_rows, viewport_camera
+
+if TYPE_CHECKING:
+    from rasm.imaging.geometry.frames import Region
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -85,6 +94,35 @@ def camera_frame[R: RegionBounds](
     return camera.bind(projected)
 
 
+def capture_projection(
+    scene: bpy.types.Scene, space: bpy.types.SpaceView3D, view: bpy.types.RegionView3D, depsgraph: bpy.types.Depsgraph, size: tuple[int, int], /, *, region: "Region | None" = None
+) -> Outcome[CameraProjection]:
+    """Projects the viewport's camera frame or live view, optionally filling the output with a normalized subregion."""
+
+    def cropped(region: "Region", projection: CameraProjection) -> CameraProjection:
+        left, bottom, right, top = region.left, region.bottom, region.right, region.top
+        sx, sy = 1.0 / max(right - left, 1e-4), 1.0 / max(top - bottom, 1e-4)
+        viewport = Matrix(((sx, 0.0, 0.0, sx * (1.0 - left - right)), (0.0, sy, 0.0, sy * (1.0 - bottom - top)), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
+        return msgspec.structs.replace(projection, clip_from_camera=matrix_rows(viewport @ projection.matrix))
+
+    def live() -> Outcome[CameraProjection]:
+        return (
+            catch(view.view_matrix.inverted, exception=ValueError)()
+            .map_error(partial(Fault.of, HostReason.REFUSED, view, member="view matrix"))
+            .map(lambda pose: CameraProjection.from_matrices(pose, view.window_matrix, perspective=view.is_perspective))
+        )
+
+    camera = viewport_camera(scene, space) if view.view_perspective == "CAMERA" else NOTHING
+    rendered = camera.map(lambda held: CameraProjection.of(held, depsgraph, size=size, pixel_aspect=(scene.render.pixel_aspect_x, scene.render.pixel_aspect_y))).default_with(live)
+    match region:
+        case None:
+            return rendered
+        case _ if max(region.left, region.bottom) <= 0.0 and min(region.right, region.top) >= 1.0:
+            return rendered
+        case _:
+            return rendered.map(partial(cropped, region))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RegionBounds", "camera_frame", "project", "unproject"]
+__all__ = ["RegionBounds", "camera_frame", "capture_projection", "project", "unproject"]

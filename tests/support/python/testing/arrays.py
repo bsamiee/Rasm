@@ -42,20 +42,11 @@ def synthetic_hdr_grid(
     plate = numpy.empty((height, width * column_step, channels), dtype=numpy.float32)[:, ::column_step]
     y = numpy.linspace(0.0, 1.0, height, dtype=numpy.float32)[:, None]
     x = numpy.linspace(0.0, 1.0, width, dtype=numpy.float32)[None, :]
-    workspace = numpy.empty(plate.shape[:2], dtype=numpy.float32)
-    numpy.multiply(0.15 * numpy.sin(x * 12.0), numpy.cos(y * 8.0), out=workspace)
-    numpy.add(0.04 + 0.85 * x, workspace, out=plate[..., 0])
-    numpy.add(x * 9.0, y * 5.0, out=workspace)
-    numpy.cos(workspace, out=workspace)
-    numpy.multiply(0.20, workspace, out=workspace)
-    numpy.add(0.05 + 0.70 * y, workspace, out=plate[..., 1])
+    plate[..., 0] = 0.04 + 0.85 * x + (0.15 * numpy.sin(x * 12.0)) * numpy.cos(y * 8.0)
+    plate[..., 1] = 0.05 + 0.70 * y + 0.20 * numpy.cos(x * 9.0 + y * 5.0)
     blue = plate[..., 2]
-    numpy.add(x, y, out=workspace)
-    numpy.multiply(0.5, workspace, out=workspace)
-    numpy.subtract(1.0, workspace, out=workspace)
-    numpy.multiply(0.60, workspace, out=workspace)
-    numpy.add(0.06, workspace, out=blue)
-    numpy.random.default_rng(seed).random(dtype=numpy.float32, out=workspace)
+    blue[:] = 0.06 + 0.60 * (1.0 - 0.5 * (x + y))
+    workspace = numpy.random.default_rng(seed).random(plate.shape[:2], dtype=numpy.float32)
     numpy.multiply(workspace, 0.10, out=workspace)
     numpy.add(blue, workspace, out=blue)
     match rgba:

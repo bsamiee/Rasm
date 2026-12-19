@@ -51,8 +51,8 @@ from ..outputs.framing import FrameSize
 from . import stack_documents
 from .catalog import OfferedEffects
 from .effects import CompositorEffect, Entry
-from .inputs import captured, FRAMING, interface_input
-from .layers import Edit, EffectAt, EffectMaskAt, EFFECTS, LayerAt, LayerMaskAt, LayerStack, OWNERSHIP, StackLayer, StackTarget, StoredLayer, TITLE
+from .inputs import captured, FRAMING, input_sockets, interface_input
+from .layers import Edit, EFFECTS, LayerStack, OWNERSHIP, StackLayer, StackTarget, StoredLayer, TITLE
 from .recipes import Valued
 from .stack_commands import add_effect_to_layer, add_mask, edit_layer, LAYER_SOURCES, new_stack, operators, select_output, STACK_COMMANDS
 from .stack_graph import TermFiltering
@@ -356,7 +356,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Layer list top first with visibility, solo, and matte columns and edit side buttons."""
 
         def pressing(edit: Edit, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-            stacking.identity.telemetry.faulted(stacking.selected(context).bind(lambda held: self.draw_edit_button(layout, stacking.identity, edit, LayerAt(layer=held.active))))
+            stacking.identity.telemetry.faulted(stacking.selected(context).bind(lambda held: self.draw_edit_button(layout, stacking.identity, edit, StackTarget(layer=held.active))))
 
         def spaced(layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
             layout.separator(type="SPACE")
@@ -401,21 +401,25 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             line = target_layout.row(align=True)
             seq.iter(identity.telemetry.faulted)(self.draw_edit_button(line, identity, edit, target) for edit in Edit)
 
-        def mask(target_layout: bpy.types.UILayout, target: LayerAt | EffectAt) -> None:
+        def mask(target_layout: bpy.types.UILayout, target: StackTarget) -> None:
             masking = operators[add_mask]
             identity.telemetry.faulted(operator_button(target_layout, identity, Placement(masking, msgspec.to_builtins(target)), {"text": masking.title, "icon": "MOD_MASK"}))
 
         def detail(held: Selection, layer: StackLayer) -> None:
-            nodes, sockets, places = owned(held.tree, identity), InterfaceKeys.of(held.tree, identity).sockets, layer.places
+            nodes, sockets, places = owned(held.tree, identity), input_sockets(InterfaceKeys.of(held.tree, identity)), layer.places
 
             def widgets(target_layout: bpy.types.UILayout, prefix: Key, inner: tuple[Key, ...]) -> None:
-                keys = frozenset(key for key in (*nodes, *sockets) if key.startswith(f"{prefix}_") and not any(key.startswith(f"{nested}_") for nested in inner))
-                node_editors(target_layout, (node for key, node in nodes.items() if key in keys))
+                def shown(key: Key) -> bool:
+                    return key.startswith(f"{prefix}_") and not any(key.startswith(f"{nested}_") for nested in inner)
+
+                node_editors(target_layout, (node for key, node in nodes.items() if shown(key)))
                 seq.iter(identity.telemetry.faulted)(
-                    interface_input(held.entry, identifier).map(lambda owner: target_layout.prop(owner, "value")) for key, identifier in sockets.items() if key in keys
+                    interface_input(held.entry, socket.identifier).map(lambda owner: target_layout.prop(owner, "value"))
+                    for key, socket in sockets.items()
+                    if shown(key) and not socket.hide_in_modifier
                 )
 
-            def effected(call: tuple[EffectAt, Key, Entry]) -> None:
+            def effected(call: tuple[StackTarget, Key, Entry]) -> None:
                 at, place, entry = call
                 header, body = layout.panel(f"{place}_{held.tree.session_uid}", default_closed=False)
                 header.label(text=titled(type(entry.record)))
@@ -424,11 +428,11 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     case bpy.types.UILayout() as inner:
                         widgets(inner, place, ())
                         mask(inner, at)
-                        seq.iter(partial(edits_row, inner))(EffectMaskAt(layer=at.layer, entry=at.entry, mask=index) for index in range(entry.blend.masks))
+                        seq.iter(partial(edits_row, inner))(msgspec.structs.replace(at, mask=index) for index in range(entry.blend.masks))
                     case None:
                         pass
 
-            at = LayerAt(layer=held.active)
+            at = StackTarget(layer=held.active)
             match nodes.get(layer.node):
                 case bpy.types.Node() as source:
                     source.draw_buttons_ext(context, layout)
@@ -446,8 +450,8 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             buttons = layout.row(align=True)
             mask(buttons, at)
             identity.telemetry.faulted(self.draw_edit_button(buttons, identity, Edit.RESET, at))
-            seq.iter(partial(edits_row, layout))(LayerMaskAt(layer=at.layer, mask=index) for index in range(layer.blend.masks))
-            seq.iter(effected)((EffectAt(layer=at.layer, entry=index), place, entry) for index, (place, entry) in enumerate(zip(places, layer.effects)))
+            seq.iter(partial(edits_row, layout))(msgspec.structs.replace(at, mask=index) for index in range(layer.blend.masks))
+            seq.iter(effected)((msgspec.structs.replace(at, entry=index), place, entry) for index, (place, entry) in enumerate(zip(places, layer.effects)))
 
         listing(layout, holder, context)
 

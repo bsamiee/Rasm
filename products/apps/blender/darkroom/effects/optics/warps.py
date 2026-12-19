@@ -17,7 +17,6 @@ from rasm.blender.nodes.expressions import EXPRESSIONS
 from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
 from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.matrices import composed, inverted, transformed
-from rasm.blender.nodes.rotations import euler_to_rotation, rotate_vector
 from rasm.blender.nodes.terms import Expr, math, switched, Term, vector, xyz
 from rasm.blender.nodes.textures import evolving, Noise
 from rasm.blender.render.compositor.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
@@ -188,9 +187,10 @@ class Projection(CompositorRecord, frozen=True, kw_only=True):
         across, along = (offset["X"], offset["Y"]) if self.panorama.centered else (frame.fraction["X"], frame.fraction["Y"])
         rx, ry, rz, coverage = self.panorama.to_ray((across, along, unit), EXPRESSIONS)
         up = to_camera_space((0.0, 0.0, 1.0))
-        level = euler_to_rotation(xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"])))
+        angles = xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"]))
+        level = Expr.of(bpy.types.FunctionNodeEulerToRotation, angles, socket_type=bpy.types.NodeSocketRotation)
         ray = xyz(rx, ry, rz)
-        turned = rotate_vector(ray, level) if self.panorama.upright else ray
+        turned = Expr.of(bpy.types.FunctionNodeRotateVector, ray, level, socket_type=bpy.types.NodeSocketVector) if self.panorama.upright else ray
         tiling, tiled = read(TILING, TILE_CENTER), read(TILING, COUNT)
         sampled = {
             KALEIDOSCOPE: frame.sampled(vector("DIVIDE", xyz(x, y) + center, frame.extent)),

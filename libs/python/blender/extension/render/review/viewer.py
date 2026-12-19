@@ -35,7 +35,7 @@ from ...data.rna.snapshots import Snapshot
 from ...settings.attachments import Attachment
 from ...ui.drawing.handlers import HandlerRefresh, Refresh
 from ...ui.images.compare import CompareView
-from ...ui.images.views import coverage, Masks, overlaid, revealed
+from ...ui.images.views import coverage, draw_masks, overlaid, revealed
 from ...ui.layout.members import Member
 from ...ui.layout.rows import even, grouped, Layout, OperatorButton, Property
 from ...ui.layout.sections import Section
@@ -442,7 +442,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.clearing,
             self.revealing,
             self.compare,
-            overlaid(Masks(read=partial(self.difference, identity)), self.compare.shown, self.refreshes(identity)),
+            overlaid(partial(self.difference, identity), draw_masks, self.compare.shown, self.refreshes(identity), draw_type="POST_VIEW"),
         )
 
 

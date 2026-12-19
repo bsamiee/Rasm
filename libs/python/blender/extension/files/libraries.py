@@ -10,13 +10,14 @@ from typing import Literal, Protocol, Self, TYPE_CHECKING, TypedDict, Unpack
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..data.ids.references import collection_name, Handle, STORES
-from ..data.rna.descriptors import converted_value, Descriptor
+from ..data.rna.descriptors import Descriptor
 from ..data.rna.paths import parsed_path
 from ..errors import HostReason
 
@@ -137,36 +138,21 @@ class OverrideResync(msgspec.Struct, frozen=True, kw_only=True):
 # --- [LOADS]
 
 
-@catch(exception=ValueError)
-def opened_library(data: bpy.types.BlendData, path: Path, load: LoadOptions) -> AbstractContextManager[tuple[LibrarySource, object]]:
-    """Opens a Blender 5.4 library load context manager."""
-    opened: AbstractContextManager[tuple[LibrarySource, object]] = data.libraries.load(str(path), **load)  # type: ignore[func-returns-value]  # ty: ignore[invalid-assignment]
-    return opened
-
-
 def sourced[T](
     data: bpy.types.BlendData, path: Path, take: Callable[[LibrarySource], Outcome[tuple[T, Mapping[str, Sequence[str]]]]], **load: Unpack[LoadOptions]
 ) -> Outcome[tuple[T, dict[str, tuple[bpy.types.ID | None, ...]]]]:
-    """Selects data-block names from a native library. Blender transfers the selection as the context exits."""
-    unreadable = partial(Fault.of, Reason.UNREADABLE, path)
-
-    def loaded(opened: AbstractContextManager[tuple[LibrarySource, object]]) -> Outcome[tuple[T, dict[str, tuple[bpy.types.ID | None, ...]]]]:
-        try:
-            with opened as (source, target):
-                selected = take(source)
-                requests = tuple((name, list(names)) for _, selection in selected.to_option().to_list() for name, names in selection.items())
-                for name, names in requests:
-                    setattr(target, name, names)
-        except (OSError, RuntimeError) as error:
-            return Error(unreadable(error))
-
-        def results(selection: tuple[T, Mapping[str, Sequence[str]]]) -> tuple[T, dict[str, tuple[bpy.types.ID | None, ...]]]:
-            value, requested = selection
-            return value, {name: tuple(getattr(target, name)) for name in requested}
-
-        return selected.map(results)
-
-    return opened_library(data, path, load).map_error(unreadable).bind(loaded)
+    """Selects names before assigning native load targets. Blender transfers IDs as the context exits."""
+    try:
+        opened: AbstractContextManager[tuple[LibrarySource, object]] = data.libraries.load(str(path), **load)  # type: ignore[func-returns-value]  # ty: ignore[invalid-assignment]
+        with opened as (source, target):
+            match take(source):
+                case Error() as error:
+                    return error
+                case Ok((value, requests)):
+                    seq.iter(lambda item: setattr(target, item[0], list(item[1])))(requests.items())
+        return Ok((value, {name: tuple(getattr(target, name)) for name in requests}))
+    except (OSError, RuntimeError, ValueError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, path, error))
 
 
 @contextmanager
@@ -200,22 +186,15 @@ def blocks_loaded[T: bpy.types.ID](path: Path, kind: type[T], names: tuple[str, 
     store = collection_name(kind)
     absent = partial(Fault.of, Reason.ABSENT, path)
 
-    def available(source: object) -> Outcome[tuple[None, Mapping[str, Sequence[str]]]]:
-        def selected(listed: tuple[str, ...]) -> Outcome[tuple[None, Mapping[str, Sequence[str]]]]:
-            names_in_library = frozenset(listed)
-            return accumulated(Ok(name).filter_with(names_in_library.__contains__, lambda missing: absent(member=missing)) for name in names).map(lambda present: (None, {store: present}))
-
-        return (
-            Error(absent(member=store))
-            if issubclass(kind, bpy.types.Library)
-            else catch(getattr, exception=AttributeError)(source, store)
-            .map_error(lambda error: absent(error, member=store))
-            .bind(lambda held: converted_value(held, tuple[str, ...], path))
-            .bind(selected)
-        )
+    def available(source: LibrarySource) -> Outcome[tuple[None, Mapping[str, Sequence[str]]]]:
+        listed = getattr(source, store, None)
+        if listed is None or issubclass(kind, bpy.types.Library):
+            return Error(absent(member=store))
+        available_names = frozenset(listed)
+        return accumulated(Ok(name) if name in available_names else Error(absent(member=name)) for name in names).map(lambda present: (None, {store: present}))
 
     return sourced(bpy.data if data is None else data, path, available, **load).bind(
-        lambda answer: accumulated(Ok(block) if isinstance(block, kind) else Error(Fault.of(Reason.ABSENT, path, member=name)) for name, block in zip(names, answer[1][store], strict=True))
+        lambda answer: accumulated(Ok(block) if isinstance(block, kind) else Error(absent(member=name)) for name, block in zip(names, answer[1][store], strict=True))
     )
 
 

@@ -6,13 +6,14 @@ from enum import Enum
 from functools import cached_property, partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Final, TYPE_CHECKING
+from typing import Annotated, Final, TYPE_CHECKING, TypeIs
 
 from bl_operators.presets import AddPresetBase
 import bpy
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
+from typing_extensions import TypeForm
 
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.stores import removed
@@ -27,6 +28,7 @@ from ...data.lifecycle.registration import Acquisitions, Resource
 from ...data.lifecycle.registries import PresetPath
 from ...data.rna.conditions import Scoped
 from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.enums import EnumItem
 from ...data.rna.paths import is_collection, Native, rna, rna_definition, RnaPath, rooted, Struct, struct_at
 from ...data.rna.snapshots import Applied, Snapshot
 from ...errors import HostReason
@@ -38,7 +40,8 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type CatalogEntry[T] = tuple[str, T | Path, Outcome[T]]
+type Catalog[T] = tuple[tuple[EnumItem, Outcome[T], bool], ...]
+type CatalogState[T] = tuple[TypeForm[T], Callable[[], Catalog[T]], Catalog[T]]
 
 
 class StoreCommand(Enum):
@@ -78,7 +81,9 @@ class StoreCommand(Enum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 NAME: Final = AddPresetBase.__annotations__["name"]
-CATALOGS: Final = Resource[dict[Key, object]](made=lambda _: nullcontext({}), renewed=Some(lambda _: {}))
+CATALOGS: Final = Resource[dict[tuple[Key, object], CatalogState[msgspec.Struct]]](
+    made=lambda _: nullcontext({}), renewed=Some(lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()})
+)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -127,35 +132,35 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         """Listing menu key an `Opens` row opens."""
         return menu_key(self.preset)
 
-    @cached_property
-    def _catalog_cache(self) -> dict[str, tuple[object, tuple[CatalogEntry[T], ...]]]:
-        """Decoded catalog per extension and revision."""
-        return {}
+    @property
+    def _catalog_key(self) -> tuple[Key, object]:
+        return self.preset.key, self.preset.decoder.type
 
-    def catalog(self, identity: Identity) -> tuple[CatalogEntry[T], ...]:
-        """Returns the in-memory cached preset catalog coherent across `Store`, `PresetMenu`, and `PresetGallery`."""
-        current = CATALOGS.get(identity).bind(lambda revisions: option.of_optional(revisions.get(self.preset.key)))
-        cached = option.of_optional(self._catalog_cache.get(identity.package))
-        return cached.filter(lambda entry: current.to_optional() is entry[0]).map(lambda entry: entry[1]).default_with(lambda: self.refresh(identity))
+    def catalog(self, identity: Identity) -> Catalog[T]:
+        """Reads immutable entries by preset namespace and decoder type."""
+        match CATALOGS.get(identity).bind(lambda held: option.of_optional(held.get(self._catalog_key))):
+            case Some(entry) if catalog_for(entry, self.preset.decoder.type):
+                return entry[2]
+            case _:
+                return ()
 
-    def refresh(self, identity: Identity) -> tuple[CatalogEntry[T], ...]:
-        """Rebuilds the in-memory preset catalog from stat-cached `Preset.listed` / `Preset.read` under the shared revision."""
-        entries = tuple((stem, kept, self.preset.read(kept)) for stem, kept in self.preset.listed(identity).items())
-        match CATALOGS.get(identity):
-            case Some(revisions):
-                self._catalog_cache[identity.package] = (revisions.setdefault(self.preset.key, object()), entries)
-            case Nothing():
-                pass
+    def refresh(self, identity: Identity) -> Catalog[T]:
+        """Replaces a shared catalog after writes or an external refresh request."""
+
+        def read() -> Catalog[T]:
+            sources = self.preset.listed(identity)
+            return tuple((entry, self.preset.read(source), self.preset.owned(identity, source)) for entry in self.preset.entries(sources) if (source := sources.get(entry[0])) is not None)
+
+        entries = read()
+        seq.iter(lambda held: held.update({self._catalog_key: (self.preset.decoder.type, read, entries)}))(CATALOGS.get(identity).to_list())
         return entries
 
-    def invalidate(self, identity: Identity) -> None:
-        """Invalidates all copies of this catalog in the extension's registration."""
-        match CATALOGS.get(identity):
-            case Some(revisions):
-                revisions.pop(self.preset.key, None)
-            case Nothing():
-                pass
-        self._catalog_cache.pop(identity.package, None)
+    @contextmanager
+    def catalog_scope(self, identity: Identity) -> Generator[Outcome[None]]:
+        """Prepares the catalog after Blender opens the preset paths."""
+        if self._catalog_key not in CATALOGS[identity]:
+            self.refresh(identity)
+        yield Ok(None)
 
     # --- [COMMANDS]
 
@@ -190,7 +195,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
     def step_preset(self, call: Call[Offset]) -> Outcome[Answer]:
         """Applies the preset the offset places from the first one the current values match."""
         step = call.properties.offset
-        values = tuple(value for _, _, value in self.refresh(call.identity))
+        values = tuple(value for _, value, _ in self.refresh(call.identity))
 
         def stepped(stored: tuple[T, ...], marks: tuple[bool, ...]) -> Outcome[Answer]:
             return self.applied(call.context, stored[next(((index + step) % len(stored) for index, matched in enumerate(marks) if matched), 0 if step > 0 else -1)])
@@ -200,8 +205,8 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         )
 
     def changed(self, identity: Identity, result: Outcome[Answer], /) -> Outcome[Answer]:
-        """Invalidates the catalog after a write, including a partially completed batch."""
-        self.invalidate(identity)
+        """Publishes edited entries after a write, including a partially completed batch."""
+        self.refresh(identity)
         return result
 
     def save_preset(self, call: Call[Saved]) -> Outcome[Answer]:
@@ -247,8 +252,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
     # --- [DRAWING]
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Warms the preset catalog cache once and realizes footer buttons."""
-        self.refresh(identity)
+        """Realizes footer buttons."""
         commands = self.commands
         footer = (*steps(commands[StoreCommand.STEP], -1, {"text": ""}), *(OperatorButton(target=commands[command], keywords={"text": ""}) for command in (StoreCommand.SAVE, StoreCommand.IMPORT)))
         return realized(footer, identity).map(lambda buttons: partial(self.shown, identity, buttons))
@@ -257,12 +261,12 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         """Draws one apply button per cached preset without touching the filesystem during `draw()`."""
         commands = self.commands
         catalog = self.catalog(identity)
-        valid = tuple((stem, held) for stem, _, value in catalog for held in value.to_option().to_list())
+        valid = tuple((entry[0], held) for entry, value, _ in catalog for held in value.to_option().to_list())
         matched = identity.telemetry.settled(self.matches(context, tuple(value for _, value in valid))).map(lambda marks: dict(zip((stem for stem, _ in valid), marks))).default_value({})
 
-        def drawn_preset(entry: CatalogEntry[T]) -> None:
-            stem, kept, value = entry
-            line, chosen, user, name = layout.row(align=True), {"stem": stem}, self.preset.owned(identity, kept), Preset.titled(stem, kept)
+        def drawn_preset(entry: tuple[EnumItem, Outcome[T], bool]) -> None:
+            (stem, name, _, _, _), value, user = entry
+            line, chosen = layout.row(align=True), {"stem": stem}
             match identity.telemetry.settled(value):
                 case Some():
                     caption: Keywords = {"text": name, "translate": False, "icon": "CHECKMARK" if matched.get(stem, False) else "BLANK1"}
@@ -278,17 +282,13 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
 
     # --- [REGISTRATION]
 
+    def catalog_acquisitions(self, identity: Identity, /) -> Acquisitions:
+        """Opens preset paths and prepares the decoded catalog for each presentation."""
+        return (PresetPath(), CATALOGS, (Tier.REGISTRIES, self.catalog_scope(identity)))
+
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Acquires the preset path, commands, `load_post` invalidation, and unregister cleanup."""
-
-        @contextmanager
-        def cache_scope() -> Generator[Outcome[None]]:
-            try:
-                yield Ok(None)
-            finally:
-                self._catalog_cache.pop(identity.package, None)
-
-        return (PresetPath(), CATALOGS, (Tier.RESOURCES, cache_scope()), *self.commands.values())
+        """Acquires the catalog scope and native preset commands."""
+        return (*self.catalog_acquisitions(identity), *self.commands.values())
 
 
 class Captured(msgspec.Struct, frozen=True, kw_only=True):
@@ -333,6 +333,11 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def catalog_for[T: msgspec.Struct](entry: CatalogState[msgspec.Struct], kind: TypeForm[T], /) -> TypeIs[CatalogState[T]]:
+    """Identifies the snapshot with entries from the declared decoder type."""
+    return entry[0] == kind
 
 
 def snapshot_matches(root: Native, snapshot: Snapshot, locked: frozenset[RnaPath] = frozenset()) -> Outcome[bool]:
@@ -411,4 +416,4 @@ def user_preset[T: msgspec.Struct](preset: Preset[T], identity: Identity, stem: 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CATALOGS", "Captured", "Listing", "Offset", "StoreCommand", "menu_key", "snapshot_matches", "steps"]
+__all__ = ["Captured", "Listing", "Offset", "StoreCommand", "menu_key", "snapshot_matches", "steps"]

@@ -57,9 +57,8 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
     assert any(isinstance(c, Deflate) for c in png.compressions)
     assert any(isinstance(c, formats.Dwa) for c in exr.compressions)
 
-    assert len(refused(png.stored(Depth.FLOAT), Reason.OUTSIDE)) == 1
-
-    assert len(refused(Format.of(tmp_path / "shot.not_a_real_format"), Reason.OUTSIDE)) == 1
+    refused(png.stored(Depth.FLOAT), Reason.OUTSIDE)
+    refused(Format.of(tmp_path / "shot.not_a_real_format"), Reason.OUTSIDE)
 
 
 # --- [IMAGE_FILE_IO]
@@ -78,10 +77,10 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
     assert reloaded_png.header.get_string_attribute("Artist") == "Rasm"
     assert tuple(reloaded_png.header.getattribute("CICP")) == (1, 13, 0, 1)
 
-    requested = ((), (2, 0))
-    swapped = tuple(settled(read_file(png_path, ocio_config, channels=Some(channels))).pixels for channels in requested)
-    assert tuple(pixels.shape for pixels in swapped) == tuple((2, 2, len(channels)) for channels in requested)
-    numpy.testing.assert_allclose(numpy.concatenate([pixels[0, 0] for pixels in swapped]), plane[0, 0, [channel for channels in requested for channel in channels]], atol=1.0 / 255.0)
+    assert settled(read_file(png_path, ocio_config, channels=Some(()))).pixels.shape == (*plane.shape[:2], 0)
+    swapped = settled(read_file(png_path, ocio_config, channels=Some((2, 0)))).pixels
+    numpy.testing.assert_array_equal(swapped, reloaded_png.pixels[..., (2, 0)])
+    numpy.testing.assert_allclose(swapped[0, 0], plane[0, 0, (2, 0)], atol=1.0 / 255.0)
 
     (codes,) = settled(read_codes(png_path)).to_list()
     assert codes.dtype == numpy.uint8

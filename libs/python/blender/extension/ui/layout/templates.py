@@ -21,20 +21,20 @@ from ...commands.operators import Done
 from ...data.lifecycle.acquisitions import Tier
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
-from ...data.rna.enums import choices, IconedItem, offered
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.enums import IconedItem, offered
 from ...data.rna.paths import id_data, Struct
 from ...data.rna.properties import Callbacks
 from ...settings.attachments import Attachment
 from ..drawing.canvas import Canvas, PROGRAMS
-from ..drawing.handlers import Part, Refresh, refreshing
+from ..drawing.handlers import Refresh, refreshing
 from ..drawing.offscreen import Offscreen
-from ..resources.icons import IconValue
 from ..resources.previews import PREVIEWS
 from ..resources.theme import Metrics
 from ..screens.areas import AreaRef, Located, region_in
-from .members import LocatedMembers, Member
-from .presets import CATALOGS, Listing, StoreCommand
-from .rows import ConditionalRow, gridded, Property, RowDraw
+from .members import At, Member
+from .presets import Listing, StoreCommand
+from .rows import ConditionalRow, gridded, MemberControl, RowDraw
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Preview(Property, frozen=True, kw_only=True):
+class Preview(MemberControl, frozen=True, kw_only=True):
     """Data-block pointer drawn as its `template_preview` shaded preview where the host renders one, else as the ID's own preview image."""
 
     show_buttons: bool = True
@@ -52,9 +52,9 @@ class Preview(Property, frozen=True, kw_only=True):
     icon_scale: float = 1.0
 
     @override
-    def shown(self, _identity: Identity, _icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context, /) -> None:
+    def draw_member(self, layout: bpy.types.UILayout, _descriptor: Descriptor, at: At, /) -> None:
         """Draws the located data-block's shaded preview or icon."""
-        match getattr(*held[0][1]):
+        match getattr(*at):
             case bpy.types.Material() | bpy.types.Texture() | bpy.types.World() | bpy.types.Light() | bpy.types.FreestyleLineStyle() as data:
                 layout.template_preview(data, show_buttons=self.show_buttons, parent=self.parent, slot=self.slot, preview_id=self.preview_id)
             case bpy.types.ID() as data:
@@ -63,15 +63,15 @@ class Preview(Property, frozen=True, kw_only=True):
                 pass
 
 
-class ImageFormat(Property, frozen=True, kw_only=True):
+class ImageFormat(MemberControl, frozen=True, kw_only=True):
     """Image format settings through `template_image_settings`, then view settings while the owning scene renders multiview."""
 
     color_management: bool = False
 
     @override
-    def shown(self, _identity: Identity, _icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context, /) -> None:
+    def draw_member(self, layout: bpy.types.UILayout, _descriptor: Descriptor, at: At, /) -> None:
         """Draws the located settings and their views under a multiview owner scene."""
-        match getattr(*held[0][1]):
+        match getattr(*at):
             case bpy.types.ImageFormatSettings() as settings:
                 layout.template_image_settings(settings, color_management=self.color_management)
                 seq.iter(lambda _: layout.template_image_views(settings))(id_data(bpy.types.Scene, settings).filter(lambda scene: scene.render.use_multiview).to_list())
@@ -86,16 +86,15 @@ class GalleryScale(TypedDict, total=False):
     scale_popup: float
 
 
-class Gallery(Property, frozen=True, kw_only=True):
+class Gallery(MemberControl, frozen=True, kw_only=True):
     """Enum of preview icons drawn through `template_icon_view` in the value cell beside the enum's name."""
 
     show_labels: bool = True
     sizes: GalleryScale | None = None
 
     @override
-    def shown(self, _identity: Identity, _icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context, /) -> None:
+    def draw_member(self, layout: bpy.types.UILayout, member: Descriptor, at: At, /) -> None:
         """Draws the located enum's icons in the value cell under its name in the label cell."""
-        member, at = held[0]
         value = gridded(member.prop.name, layout, text_ctxt=member.prop.translation_context)
         value.template_icon_view(*at, show_labels=self.show_labels, **(self.sizes or {}))
 
@@ -125,21 +124,15 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
 
     def presets(self, identity: Identity, context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
         """Item rows of the cached presets that load, each under its preview icon over the context."""
-        preset = self.listing.preset
-        catalog = self.listing.catalog(identity)
-        sources = {stem: source for stem, source, _ in catalog}
-        values = {stem: held for stem, _, outcome in catalog for held in outcome.to_option().to_list()}
-        return choices(
-            tuple((stem, name, description, self.tile(identity, context, values[stem]).default_value(0), number) for stem, name, description, _, number in preset.entries(sources) if stem in values)
+        return tuple(
+            (stem, name, description, self.tile(identity, context, value).default_value(0), number)
+            for (stem, name, description, _, number), found, _ in self.listing.catalog(identity)
+            for value in found.to_option().to_list()
         )
 
     def stem_numbers(self, identity: Identity) -> tuple[tuple[str, int], ...]:
         """Returns cached `(stem, enum_number)` pairs without re-invoking tile preview lookups."""
-        preset = self.listing.preset
-        catalog = self.listing.catalog(identity)
-        sources = {stem: source for stem, source, _ in catalog}
-        loaded = frozenset(stem for stem, _, outcome in catalog if outcome.is_ok())
-        return tuple((stem, number) for stem, _, _, _, number in preset.entries(sources) if stem in loaded)
+        return tuple((stem, number) for (stem, _, _, _, number), found, _ in self.listing.catalog(identity) if found.is_ok())
 
     def pick(self, identity: Identity, owner: Pick) -> int:
         """Returns the gallery value of the picked preset from the cached stem index."""
@@ -164,13 +157,12 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
         with identity.scheduler.deferred(applied) as deferred:
             yield {"preset": Callbacks(items=lambda _owner, context: offered(self.presets(identity, context)), get=partial(self.pick, identity), set=picked)}
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def acquisitions(self, identity: Identity, /) -> Acquisitions:
         """Acquires the pick and its preset catalog scope."""
-        return (CATALOGS, self.attachment)
+        return (*self.listing.catalog_acquisitions(identity), self.attachment)
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Warms the listing catalog once and realizes the gallery over the pick."""
-        self.listing.refresh(identity)
+        """Realizes the gallery over the pick."""
         return Gallery(target=Member(root=self.attachment, path=("preset",))).drawn(identity)
 
 
@@ -207,7 +199,8 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
     """Part rendered strictly off-draw via `Scheduler` into `PREVIEWS`; `Panel.draw()` only reads cached `icon_id` and tags only the owning region."""
 
     slot: Hashable
-    part: Part[S]
+    read: Callable[[Metrics], Outcome[Option[S]]]
+    paint: Callable[[S, Canvas], None]
     size: Callable[[Metrics], tuple[int, int]]
     scale: float
     refreshes: tuple[Refresh, ...] = ()
@@ -253,8 +246,8 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
     def rendered(self, canvas: Canvas) -> Outcome[Option[NDArray[numpy.float32]]]:
         """Renders the part's current state off-draw at its size in the canvas's metrics and theme, Nothing while the part holds no state."""
         width, height = self.size(canvas.metrics)
-        return self.part.read(canvas.metrics).bind(
-            lambda found: found.map(lambda state: Offscreen(width=width, height=height).drawn(canvas, lambda pixels: self.part.drawn(state, pixels)).map(Some)).default_value(Ok(NOTHING))
+        return self.read(canvas.metrics).bind(
+            lambda found: found.map(lambda state: Offscreen(width=width, height=height).drawn(canvas, partial(self.paint, state)).map(Some)).default_value(Ok(NOTHING))
         )
 
     def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:

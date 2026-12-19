@@ -1,10 +1,11 @@
 """End-to-end sparse temporal queue preparation, mid-run cancellation, corrupted-receipt auto-repair, and resumed scene-linear delivery."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from contextlib import ExitStack
 from itertools import repeat, takewhile
 from pathlib import Path
 import subprocess
+from typing import TypedDict
 
 import anyio
 import bpy
@@ -20,22 +21,19 @@ from rasm.blender.render.sessions.planning import RenderScope, Sent
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
-from rasm.records.stores import RecordFile
 from rasm.rendering.batch.control import Request
-from rasm.rendering.batch.host import HostCommands, RunCommand, RunFile
+from rasm.rendering.batch.host import HostCommands, RunCommand
 from rasm.rendering.batch.processes import terminate_child
-from rasm.rendering.batch.queue import Ending, Progress, PROGRESS_DECODER
+from rasm.rendering.batch.queue import Ending, Progress
 from rasm.rendering.batch.supervision import LocalMachine, Run
 from rasm.testing.outcomes import settled
 
-# --- [MODELS] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _CaptureRecord(msgspec.Struct, frozen=True, kw_only=True):
-    """Queue render log entry with the capture frame when present."""
-
+class _CaptureRecord(TypedDict):
     body: str
-    attributes: Mapping[str, object]
+    attributes: dict[str, object]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -46,7 +44,7 @@ class _CaptureRecord(msgspec.Struct, frozen=True, kw_only=True):
 @pytest.mark.timeout(180)
 def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_delivers(
     identity: Identity,
-    temporal_delivery: bpy.types.Scene,
+    camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, tuple[tuple[int, int, float], ...]],
     blender_artifacts: Path,
     prepare_queue: Callable[[Path, RenderScope], tuple[HostCommands, Sent]],
@@ -57,12 +55,12 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
 
     _, samples = motion_scene
     delivery = tuple(range(1, len(samples) + 1, 2))
-    temporal_delivery.frame_start, temporal_delivery.frame_end, temporal_delivery.frame_step = delivery[0], len(samples), delivery[1] - delivery[0]
-    configure_cycles_cpu(temporal_delivery)
-    temporal_delivery.view_layers.new("Unused").use = False
+    camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (delivery[0], len(samples), delivery[1] - delivery[0])
+    configure_cycles_cpu(camera_scene)
+    camera_scene.view_layers.new("Unused").use = False
     layer.use_pass_vector = False
-    attach_exr_compositor_sink(temporal_delivery, directory=blender_artifacts / "composite", exposure=1.0)
-    temporal_delivery.frame_set(3, subframe=0.25)
+    attach_exr_compositor_sink(camera_scene, directory=blender_artifacts / "composite", exposure=1.0)
+    camera_scene.frame_set(3, subframe=0.25)
 
     source = blender_artifacts / "Motion_001.blend"
     assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
@@ -75,7 +73,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
     host, sent = prepare_queue(blender_artifacts, RenderScope.LAYER)
-    assert (temporal_delivery.frame_current, temporal_delivery.frame_subframe, layer.use_pass_vector, temporal_delivery.view_layers["Unused"].use) == (3, 0.25, False, False)
+    assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
 
     base, temporal = sent.queue.jobs
     assert temporal.prerequisites == (0,)
@@ -84,8 +82,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert temporal.raw_source == 0
 
     job = Run(queue=sent.issued[0], target=LocalMachine(retries=0))
-    run_key = job.key_for(sent.queue, host).hex()
-    progress: RecordFile[Progress] = RecordFile(path=host.path(run_key, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    progress = host.progress(job.key_for(sent.queue, host).hex())
     binary, *arguments = host.argv(RunCommand.SUPERVISE, job)
     command = (binary, "--offline-mode", *arguments)
 
@@ -134,12 +131,12 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert tuple((mark.job, mark.frame) for mark in done.marks) == tuple((part, frame) for part in range(2) for frame in delivery)
     assert not receipts.exists()
 
-    native_frames = tuple(
+    native_frames = sorted(
         frame
         for record in msgspec.json.Decoder(_CaptureRecord).decode_lines(log.read_bytes()[prior_log_size:])
-        if record.body == "Temporal source captured" and isinstance(frame := record.attributes.get("frame"), int)
+        if record["body"] == "Temporal source captured" and isinstance(frame := record["attributes"].get("frame"), int)
     )
-    assert tuple(sorted(native_frames)) == (1, 2, 3, 3, 4, 5, 5, 6, 7, 9, 10), native_frames
+    assert native_frames == [1, 2, 3, 3, 4, 5, 5, 6, 7, 9, 10]
     assert prior.read_bytes() == b"prior delivery"
 
     temporal_path = Path(temporal.file)

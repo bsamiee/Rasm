@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "libcst", "msgspec", "packaging"]
+# dependencies = ["anyio", "libcst", "msgspec[toml]", "packaging"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -15,7 +15,7 @@ from itertools import filterfalse, starmap
 from pathlib import Path, PurePosixPath
 import sys
 import tomllib
-from typing import Annotated, override
+from typing import override
 from zipfile import ZipFile, ZipInfo
 
 from anyio import amap, run
@@ -33,11 +33,11 @@ from packaging.version import Version
 
 
 class _LocalWheel(msgspec.Struct, frozen=True):
-    name: Annotated[str, msgspec.Meta(min_length=1)]
-    version: Annotated[str, msgspec.Meta(min_length=1)]
+    name: str
+    version: str
     imports: tuple[str, ...]
     namespaces: tuple[str, ...]
-    wheel: Annotated[str, msgspec.Meta(min_length=1)]
+    wheel: str
 
 
 class _Imports(libcst.CSTTransformer):
@@ -96,10 +96,10 @@ _PURE = parse_tag("py3-none-any")
 
 
 def _require(checks: Iterable[tuple[bool, str]], /) -> None:
-    match tuple(message for refused, message in checks if refused):
-        case (first, *_):
-            raise ValueError(first)
-        case _:
+    match next((message for refused, message in checks if refused), None):
+        case str(message):
+            raise ValueError(message)
+        case None:
             return
 
 
@@ -178,7 +178,12 @@ def _stage_wheel(stage: Path, staged: tuple[frozendict[str, str], frozendict[Pat
 
 
 def _relative(stage: Path, portions: frozenset[str], path: Path, source: bytes, /) -> bytes:
-    return libcst.parse_module(source).visit(_Imports(portions, len(path.relative_to(stage).parts))).bytes if path.suffix == ".py" else source
+    relative = path.relative_to(stage)
+    try:
+        return libcst.parse_module(source).visit(_Imports(portions, len(relative.parts))).bytes if path.suffix == ".py" else source
+    except libcst.ParserSyntaxError as error:
+        error.add_note(str(relative))
+        raise
 
 
 def _written(stage: Path, portions: frozenset[str], entry: tuple[Path, bytes | None], /) -> int:
@@ -220,8 +225,8 @@ def _selected(registry: Path, /) -> tuple[dict[str, str], ...]:
 def _vendor(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> None:
     origins, files = reduce(partial(_stage_wheel, stage), inputs, (frozendict[str, str](), frozendict[Path, bytes]()))
     run(amap, partial(run_sync, partial(_written, stage, frozenset(origins))), (*files.items(), *((module, None) for module in stage.rglob("*.py"))))
-    with (stage / "vendored-imports.toml").open("x", encoding="utf-8") as stream:
-        stream.writelines(f"{msgspec.json.encode(name).decode()} = {msgspec.json.encode(origins[name]).decode()}\n" for name in sorted(origins))
+    with (stage / "vendored-imports.toml").open("xb") as stream:
+        stream.write(msgspec.toml.encode(dict(origins), order="sorted"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -230,8 +235,11 @@ def _vendor(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> None:
 def _main() -> None:
     stage, registry = map(Path, sys.argv[1:])
     inputs = msgspec.json.decode(sys.stdin.buffer.read(), type=tuple[_LocalWheel, ...])
-    if inputs:
-        _vendor(stage.resolve(strict=True), inputs)
+    match inputs:
+        case ():
+            pass
+        case _:
+            _vendor(stage.resolve(strict=True), inputs)
     sys.stdout.buffer.write(msgspec.json.encode(_selected(registry) if registry.is_file() else ()))
 
 

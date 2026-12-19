@@ -1,28 +1,25 @@
 """Blender project creation, configuration, and session transitions."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from contextlib import ExitStack
-from functools import partial
-from itertools import starmap
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, Self, TYPE_CHECKING
+from typing import Self, TYPE_CHECKING
 from urllib.parse import SplitResult, urlsplit
 from uuid import UUID, uuid4
 
 import bpy
 from expression import Error, Ok, option
-from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..commands.native import called
-from ..data.ids.ownership import retained, tracked
+from ..data.ids.ownership import retained
 from ..data.rna.descriptors import Value
-from ..data.rna.paths import RnaPath, Struct
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
+from .sessions import edited, restored, values_of
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -33,8 +30,9 @@ type VariableValue = Path | str | int | float
 
 
 class ProjectLibrary(msgspec.Struct, frozen=True, kw_only=True):
-    """A local project directory or an online asset library with native import preferences."""
+    """A local project directory or online asset library with native import preferences."""
 
+    name: str
     source: Path | SplitResult
     uuid: UUID | None = None
     method: "rna_enums.AssetImportMethodItems | None" = None
@@ -42,45 +40,46 @@ class ProjectLibrary(msgspec.Struct, frozen=True, kw_only=True):
     relative: bool | None = None
 
     @classmethod
-    def of(cls, library: bpy.types.ProjectAssetLibrary, /) -> Self:
-        """Captures a library declaration before a project transition."""
+    def of(cls, row: bpy.types.ProjectAssetLibrary, /) -> Self:
+        """Captures a library declaration independently of the loaded project."""
         return cls(
-            source=urlsplit(library.remote_url) if library.use_remote_url else Path(library.path),
-            uuid=UUID(library.uuid) if library.uuid else None,
-            method=library.import_method,
-            enabled=library.enabled,
-            relative=library.use_relative_path,
+            name=row.name,
+            source=urlsplit(row.remote_url) if row.use_remote_url else Path(row.path),
+            uuid=UUID(row.uuid) if row.uuid else None,
+            method=row.import_method,
+            enabled=row.enabled,
+            relative=row.use_relative_path,
         )
 
 
 class Project(msgspec.Struct, frozen=True, kw_only=True):
-    """Desired Blender project settings. Variable tuples carry a value and a description."""
+    """Desired active project settings. Variable tuples carry a value and description."""
 
     name: str
     root: Path
     variables: Mapping[str, VariableValue | tuple[VariableValue, str]] = MappingProxyType({})
-    libraries: Mapping[str, str | Path | ProjectLibrary] | tuple[tuple[str, ProjectLibrary], ...] = MappingProxyType({})
+    libraries: tuple[ProjectLibrary, ...] = ()
     splash: Path | None = None
     color_config: Path | str | None = None
 
     @classmethod
     def of(cls, current: bpy.types.BlenderProject, /) -> Self:
-        """Captures a project's native declarations without holding RNA beyond the call."""
+        """Captures the project's native declarations for use after a session transition."""
         return cls(
             name=current.name,
             root=Path(current.root_path),
-            variables=MappingProxyType({item.name: (value, item.description) for item in current.variables if (value := variable_value(item)) is not None}),
-            libraries=tuple((item.name, ProjectLibrary.of(item)) for item in current.asset_libraries),
+            variables=MappingProxyType({row.name: (value, row.description) for row in current.variables if (value := variable_value(row)) is not None}),
+            libraries=tuple(map(ProjectLibrary.of, current.asset_libraries)),
             splash=Path(current.splash_image_path) if current.splash_image_path else None,
             color_config=current.ocio_config_path if current.ocio_config == "PATH" else current.ocio_config,
         )
 
     def created(self) -> Outcome[bpy.types.BlenderProject]:
-        """Creates and configures a project without replacing the open blend file."""
+        """Creates the project and configures it in the current blend session."""
         return called(bpy.ops.project.new, {"name": self.name, "directory": str(self.root)}).bind(lambda _: self.configured())
 
     def opened(self, *, use_factory_startup: bool = False) -> Outcome[bpy.types.BlenderProject]:
-        """Starts a blend file in the existing project through Blender's project-open operator."""
+        """Replaces the blend session through project-open before applying configuration."""
         return called(bpy.ops.project.open, {"directory": str(self.root), "use_factory_startup": use_factory_startup}).bind(lambda _: self.configured())
 
     def configured(self) -> Outcome[bpy.types.BlenderProject]:
@@ -95,108 +94,53 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
 
     def _assigned(self, current: bpy.types.BlenderProject) -> Outcome[bpy.types.BlenderProject]:
         config = self.color_config
-        preset_property = current.bl_rna.properties["ocio_config"]
-        presets = preset_property.enum_items.keys() if isinstance(preset_property, bpy.types.EnumProperty) else ()
-        config_key = "ocio_config" if isinstance(config, str) and config in presets else "ocio_config_path"
-        settings: dict[RnaPath, Value] = {
-            ("name",): self.name,
-            **({("splash_image_path",): str(self.splash)} if self.splash is not None else {}),
-            **({(config_key,): str(config)} if config is not None else {}),
-        }
-        with ExitStack() as cleanup:
-            cleanup.callback(setattr, current, "is_dirty", current.is_dirty)
-            cleanup.callback(setattr, current, "active_variable_index", current.active_variable_index)
-            cleanup.callback(setattr, current, "active_asset_library", current.active_asset_library)
+        definition = current.bl_rna.properties["ocio_config"]
+        presets = definition.enum_items.keys() if isinstance(definition, bpy.types.EnumProperty) else ()
+        color = {} if config is None else {"ocio_config": config} if isinstance(config, str) and config in presets else {"ocio_config": "PATH", "ocio_config_path": str(config)}
+        fields: dict[str, Value] = {"name": self.name, **color, **({"splash_image_path": str(self.splash)} if self.splash is not None else {})}
 
-            def created[T](name: str, made: Callable[[], T | None]) -> Outcome[T]:
-                return (
-                    catch(made, exception=RuntimeError)()
-                    .map_error(partial(Fault.of, HostReason.REFUSED, current, member=name))
-                    .bind(lambda item: option.of_optional(item).to_result_with(lambda: Fault.of(Reason.ABSENT, current, member=name)))
+        try:
+            with ExitStack() as rollback:
+                rollback.callback(setattr, current, "is_dirty", current.is_dirty)
+                rollback.callback(setattr, current, "active_variable_index", current.active_variable_index)
+                rollback.callback(setattr, current, "active_asset_library", current.active_asset_library)
+                return retained(
+                    edited(rollback, current, fields, *(("ocio_config_path",) if color else ()))
+                    .bind(lambda _: accumulated(variable_placed(current.variables, rollback, name, value) for name, value in self.variables.items()))
+                    .bind(lambda _: accumulated(library_placed(library, current, rollback) for library in self.libraries))
+                    .bind(lambda _: called(bpy.ops.project.config_save, {}).map(lambda _: current) if current.is_dirty else Ok(current)),
+                    rollback,
                 )
-
-            def edited(item: Struct, fields: Mapping[RnaPath, Value]) -> Outcome[None]:
-                cleanup.callback(assigned, item, {key: getattr(item, key[0]) for key in fields if isinstance(key[0], str)})
-                return assigned(item, fields)
-
-            def placed(name: str, variable: VariableValue | tuple[VariableValue, str]) -> Outcome[None]:
-                variables = current.variables
-                index = variables.find(name)
-                prior = variables[index] if index >= 0 else None
-                raw, description = variable if isinstance(variable, tuple) else (variable, prior.description if prior is not None else None)
-                kind, fields = variable_fields(raw, description)
-                if prior is not None and prior.type == kind:
-                    return edited(prior, fields)
-
-                previous = variable_value(prior) if prior is not None else None
-                old_description = prior.description if prior is not None else None
-
-                def installed(item: bpy.types.ProjectVariable) -> Outcome[None]:
-                    def restore() -> None:
-                        variables.remove(item)
-                        if previous is not None and variables.find(name) < 0:
-                            old_kind, old_fields = variable_fields(previous, old_description)
-                            match created(name, lambda: variables.new(name, type=old_kind)).bind(lambda restored: assigned(restored, old_fields)):
-                                case Error(faults):
-                                    raise RuntimeError("\n".join(fault.message for fault in faults))
-                                case Ok():
-                                    variables.move(len(variables) - 1, index)
-
-                    cleanup.callback(restore)
-
-                    def replaced(_: None) -> Outcome[None]:
-                        if prior is None:
-                            return Ok(None)
-                        return (
-                            catch(variables.remove, exception=RuntimeError)(prior)
-                            .map_error(partial(Fault.of, HostReason.REFUSED, current, member=name))
-                            .bind(lambda _: assigned(item, {("name",): name}))
-                            .map(lambda _: variables.move(len(variables) - 1, index))
-                        )
-
-                    return assigned(item, fields).bind(replaced)
-
-                return created(name, lambda: variables.new(name, type=kind)).bind(installed)
-
-            def library(name: str, desired: ProjectLibrary | Path | str) -> Outcome[None]:
-                spec = desired if isinstance(desired, ProjectLibrary) else ProjectLibrary(source=Path(desired))
-                rows = current.asset_libraries
-                remote = isinstance(spec.source, SplitResult)
-                existing = (
-                    next((item for item in rows if item.uuid == str(spec.uuid)), None)
-                    if spec.uuid is not None
-                    else next((item for item in rows if item.name == name and item.use_remote_url == remote), None)
-                )
-                source = spec.source.geturl() if isinstance(spec.source, SplitResult) else str(spec.source)
-                field = "remote_url" if remote else "path"
-                fields: dict[RnaPath, Value] = {(key,): value for key, value in (("import_method", spec.method), ("enabled", spec.enabled), ("use_relative_path", spec.relative)) if value is not None}
-                if existing is not None:
-                    return (
-                        edited(existing, {("name",): name, (field,): source, **fields})
-                        if existing.use_remote_url == remote
-                        else Error(Fault.of(Reason.INVALID, spec.uuid, "asset library kind differs from the registered UUID"))
-                    )
-                return tracked(cleanup, rows.remove, created(name, lambda: rows.new(name=name, uuid=str(spec.uuid or uuid4()), **({"remote_url": source} if remote else {"directory": source})))).bind(
-                    lambda item: assigned(item, fields)
-                )
-
-            def save(_: tuple[None, ...]) -> Outcome[bpy.types.BlenderProject]:
-                return called(bpy.ops.project.config_save, {}).map(lambda _: current) if current.is_dirty else Ok(current)
-
-            definitions = self.libraries if isinstance(self.libraries, tuple) else self.libraries.items()
-            return retained(
-                edited(current, settings).bind(lambda _: accumulated(starmap(placed, self.variables.items()))).bind(lambda _: accumulated(starmap(library, definitions))).bind(save), cleanup
-            )
+        except (ReferenceError, RuntimeError, ValueError) as error:
+            return Error(Fault.of(HostReason.REFUSED, self.root, error))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def library_placed(spec: ProjectLibrary, current: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[None]:
+    rows = current.asset_libraries
+    remote = isinstance(spec.source, SplitResult)
+    source = spec.source.geturl() if isinstance(spec.source, SplitResult) else str(spec.source)
+    identity = str(spec.uuid) if spec.uuid is not None else None
+    prior = next((row for row in rows if (row.name, row.use_remote_url) == (spec.name, remote)), None) if identity is None else next((row for row in rows if row.uuid == identity), None)
+    fields: dict[str, Value] = {key: value for key, value in (("import_method", spec.method), ("enabled", spec.enabled), ("use_relative_path", spec.relative)) if value is not None}
+    match prior:
+        case None:
+            row = rows.new(name=spec.name, uuid=identity or str(uuid4()), **({"remote_url": source} if remote else {"directory": source}))
+            if row is None:
+                return Error(Fault.of(Reason.ABSENT, rows, member=spec.name))
+            scope.callback(rows.remove, row)
+            return assigned(row, {(key,): value for key, value in fields.items()})
+        case row if row.use_remote_url == remote:
+            return edited(scope, row, {"name": spec.name, "remote_url" if remote else "path": source, **fields})
+        case _:
+            return Error(Fault.of(Reason.INVALID, spec.uuid, "asset library kind differs from the registered UUID"))
+
+
 def variable_value(variable: bpy.types.ProjectVariable, /) -> VariableValue | None:
     match variable:
-        case bpy.types.ProjectVariableFilepath(value=value):
-            return Path(value)
-        case bpy.types.ProjectVariableString(value=value, subtype="FILEPATH"):
+        case bpy.types.ProjectVariableFilepath(value=value) | bpy.types.ProjectVariableString(value=value, subtype="FILEPATH"):
             return Path(value)
         case bpy.types.ProjectVariableString(value=value) | bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
             return value
@@ -204,15 +148,44 @@ def variable_value(variable: bpy.types.ProjectVariable, /) -> VariableValue | No
             return None
 
 
-def variable_fields(value: VariableValue, description: str | None, /) -> tuple[Literal["STRING", "INTEGER", "FLOAT"], Mapping[RnaPath, Value]]:
-    fields: dict[RnaPath, Value] = {("description",): description} if description is not None else {}
+def variable_placed(rows: bpy.types.ProjectVariables, rollback: ExitStack, name: str, desired: VariableValue | tuple[VariableValue, str], /) -> Outcome[None]:
+    index = rows.find(name)
+    prior = rows[index] if index >= 0 else None
+    value, description = desired if isinstance(desired, tuple) else (desired, prior.description if prior is not None else "")
+    kind, fields = variable_fields(value, description)
+    if prior is not None and prior.type == kind:
+        return edited(rollback, prior, fields)
+
+    item = rows.new(name, type=kind)
+    if item is None:
+        return Error(Fault.of(Reason.ABSENT, rows, member=name))
+    replaced = rollback.enter_context(ExitStack())
+    rollback.callback(rows.remove, item)
+
+    def replace(_: None) -> Outcome[None]:
+        if prior is None:
+            return Ok(None)
+        old_kind, old_fields = prior.type, values_of(prior, ("value", "description", "subtype"))
+
+        def restore() -> None:
+            restored(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: assigned(row, old_fields)))
+            rows.move(len(rows) - 1, index)
+
+        rows.remove(prior)
+        replaced.callback(restore)
+        return assigned(item, {("name",): name}).map(lambda _: rows.move(len(rows) - 1, index))
+
+    return assigned(item, {(key,): value for key, value in fields.items()}).bind(replace)
+
+
+def variable_fields(value: VariableValue, description: str, /) -> tuple["rna_enums.ProjectVariableTypeItems", dict[str, Value]]:
     match value:
         case Path() | str():
-            return "STRING", {**fields, ("subtype",): "FILEPATH" if isinstance(value, Path) else "NONE", ("value",): str(value)}
+            return "STRING", {"description": description, "subtype": "FILEPATH" if isinstance(value, Path) else "NONE", "value": str(value)}
         case int():
-            return "INTEGER", {**fields, ("value",): value}
+            return "INTEGER", {"description": description, "value": value}
         case float():
-            return "FLOAT", {**fields, ("value",): value}
+            return "FLOAT", {"description": description, "value": value}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

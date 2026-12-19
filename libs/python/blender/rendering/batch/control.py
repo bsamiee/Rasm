@@ -8,7 +8,7 @@ from pathlib import Path
 import socket
 import socketserver
 from threading import Event, Lock, Thread
-from typing import Annotated, Final, IO, override
+from typing import Annotated, Final, override
 from uuid import UUID, uuid4
 
 from expression import Error
@@ -77,7 +77,7 @@ class QueueControl:
         self._lock = Lock()
         self._cancelled = Event()
         self._phase: Request | None = Request.STOP
-        self._worker: IO[bytes] | None = None
+        self._worker: Callable[[], object] | None = None
 
     @property
     def stopped(self) -> bool:
@@ -92,19 +92,26 @@ class QueueControl:
                     return self._phase is Request.STOP and not self.stopped
                 case self._phase if not self.stopped:
                     self._cancelled.set()
-                    match self._worker:
-                        case None:
-                            pass
-                        case pipe:
-                            pipe.close()
-                    return True
+                    cancel = self._worker
                 case _:
                     return False
+        match cancel:
+            case None:
+                pass
+            case _:
+                cancel()
+        return True
 
-    def worker(self, pipe: IO[bytes] | None) -> None:
-        """Holds the pipe that a later stop request closes to notify the worker, `stopped` reporting an earlier one."""
+    @contextmanager
+    def worker(self, cancel: Callable[[], object]) -> Generator[None]:
+        """Registers the worker's cancellation action for the duration of its wait."""
         with self._lock:
-            self._worker = pipe
+            self._worker = cancel
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._worker = None
 
     def finish(self, phase: Request | None) -> bool:
         """Closes the current phase, opens the next one unless stopped, and reports whether the closed phase completed."""

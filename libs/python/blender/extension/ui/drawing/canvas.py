@@ -3,11 +3,11 @@
 from bisect import bisect_right
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, ExitStack
-from enum import Enum
-from functools import cache, partial, reduce
+from enum import auto, Enum
+from functools import cache, cached_property, partial, reduce
 import math
 from types import MappingProxyType
-from typing import Final, Literal, Self
+from typing import Final, get_args, Literal, Self
 from unicodedata import combining
 
 import blf
@@ -47,9 +47,9 @@ class Align(Enum):
 class ColorTransfer(Enum):
     """Explicit color transfer applied when drawing an image or texture onto the active framebuffer."""
 
-    RAW = "RAW"
-    LINEAR_TO_SRGB = "LINEAR_TO_SRGB"
-    CUSTOM_OCIO = "CUSTOM_OCIO"
+    RAW = auto()
+    LINEAR_TO_SRGB = auto()
+    CUSTOM_OCIO = auto()
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -58,25 +58,8 @@ QUAD: Final = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
 CLIPPED_UBO: Final = frozenset({"UNIFORM_COLOR", "FLAT_COLOR", "SMOOTH_COLOR"})
 CLIPPED_POLYLINE: Final = frozenset({"POLYLINE_UNIFORM_COLOR"})
 SHADOW_LEVELS: Final = MappingProxyType({item.identifier: item.value for item in Descriptor.of(bpy.types.ThemeUserInterface, ("text_shadow_type",), bpy.types.EnumProperty).prop.enum_items_static})
-BLENDS: Final[Mapping[str, Blend]] = MappingProxyType({
-    "NONE": "NONE",
-    "ALPHA": "ALPHA",
-    "ALPHA_PREMULT": "ALPHA_PREMULT",
-    "ADDITIVE": "ADDITIVE",
-    "ADDITIVE_PREMULT": "ADDITIVE_PREMULT",
-    "MULTIPLY": "MULTIPLY",
-    "SUBTRACT": "SUBTRACT",
-    "INVERT": "INVERT",
-})
-DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({
-    "NONE": "NONE",
-    "ALWAYS": "ALWAYS",
-    "LESS": "LESS",
-    "LESS_EQUAL": "LESS_EQUAL",
-    "EQUAL": "EQUAL",
-    "GREATER": "GREATER",
-    "GREATER_EQUAL": "GREATER_EQUAL",
-})
+BLENDS: Final[Mapping[str, Blend]] = MappingProxyType({mode: mode for mode in get_args(Blend.__value__)})
+DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
 UNCLIPPED: Final = partial(gpu.state.clip_distances_set, 0)
 
 DECODED: Final = """
@@ -179,24 +162,6 @@ class FontStyle(msgspec.Struct, frozen=True, kw_only=True):
     rotation: float = 0.0
 
 
-class ClipPlanes:
-    """Lazy `clip_planes` uniform buffer allocated only when a clipped 3D draw actually binds it."""
-
-    __slots__ = ("_buffer", "view")
-
-    def __init__(self, view: bpy.types.RegionView3D) -> None:
-        """Retains the 3D region view without allocating a GPU buffer yet."""
-        self.view = view
-        self._buffer: gpu.types.GPUUniformBuf | None = None
-
-    def uniform_buf(self) -> gpu.types.GPUUniformBuf:
-        """Allocates and returns the `clip_planes` uniform buffer on first clipped draw."""
-        if self._buffer is None:
-            values = numpy.concatenate((numpy.identity(4, numpy.float32).ravel(), numpy.asarray(self.view.clip_planes, numpy.float32).ravel()))
-            self._buffer = gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", values.shape, memoryview(values)))
-        return self._buffer
-
-
 class RoundedStorage:
     """Reusable `GPUStorageBuf` backing instanced rounded-rectangle draws without per-rect GPU allocations."""
 
@@ -227,7 +192,7 @@ class RoundedStorage:
         self._held = None
 
 
-class Canvas(msgspec.Struct, frozen=True, kw_only=True):
+class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Draw state of one region, with lazy clip planes for clipping 3D views and optional cursor pointer."""
 
     # --- [STATE]
@@ -236,7 +201,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
     extent: Rect
     space: bpy.types.Space
     region: bpy.types.Region
-    clipping: Option[ClipPlanes] = NOTHING
+    clipping: Option[bpy.types.RegionView3D] = NOTHING
     pointer: Option[tuple[int, int]] = NOTHING
 
     # --- [CONTEXT]
@@ -254,9 +219,9 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
                 case _ if not (left <= xmax and right >= x and bottom <= ymax and top >= y):
                     return bounds
                 case "LEFT" | "RIGHT":
-                    return (xmax if abs(left - x) < 2 else left), bottom, (x if abs(right - xmax) < 2 else right), top
+                    return (xmax + 1 if abs(left - x) < 2 else left), bottom, (x - 1 if abs(right - xmax) < 2 else right), top
                 case "TOP" | "BOTTOM":
-                    return left, (ymax if abs(bottom - y) < 2 else bottom), right, (y if abs(top - ymax) < 2 else top)
+                    return left, (ymax + 1 if abs(bottom - y) < 2 else bottom), right, (y - 1 if abs(top - ymax) < 2 else top)
                 case _:
                     return bounds
 
@@ -264,12 +229,12 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
         left, bottom, right, top = reduce(inset, siblings, (region.x, region.y, region.x + region.width - 1, region.y + region.height - 1))
         match phase, area.spaces.active, region.data:
             case "PRE_VIEW" | "POST_VIEW", bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="WIREFRAME" | "SOLID")) as space, bpy.types.RegionView3D(use_clip_planes=True) as view:
-                clipping: Option[ClipPlanes] = Some(ClipPlanes(view))
+                clipping: Option[bpy.types.RegionView3D] = Some(view)
             case _, bpy.types.Space() as space, _:
                 clipping = NOTHING
             case _:
                 raise TypeError(area)
-        extent = Rect(x=float(left - region.x), y=float(bottom - region.y), width=float(right - left + 1), height=float(top - bottom + 1))
+        extent = Rect(x=float(left - region.x), y=float(bottom - region.y), width=float(max(0, right - left + 1)), height=float(max(0, top - bottom + 1)))
         local = pointer.map(lambda xy: (xy[0] - region.x, xy[1] - region.y))
         return cls(metrics=metrics, extent=extent, space=space, region=region, clipping=clipping, pointer=local)
 
@@ -318,48 +283,49 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
             gpu.matrix.scale((rect.width, rect.height))
             yield
 
+    def projected(self, rect: Rect, /, *, view: bpy.types.View2D | None = None) -> Rect:
+        """Projects an editor rectangle into region pixels using the active native View2D by default."""
+        view = self.region.view2d if view is None else view
+        low, high = view.view_to_region(rect.x, rect.y, clip=False), view.view_to_region(rect.right, rect.top, clip=False)
+        return Rect(x=min(low[0], high[0]), y=min(low[1], high[1]), width=abs(high[0] - low[0]), height=abs(high[1] - low[1]))
+
     def clipped(self, rect: Rect, draw: Callable[[], None], /, *, view: Option[bpy.types.View2D] = NOTHING) -> None:
         """Draws inside the intersection of a pixel or View2D rectangle with the active scissor."""
-
-        def projected(held: bpy.types.View2D) -> Rect:
-            low, high = held.view_to_region(rect.x, rect.y, clip=False), held.view_to_region(rect.right, rect.top, clip=False)
-            left, bottom, right, top = float(low[0]), float(low[1]), float(high[0]), float(high[1])
-            return Rect(x=min(left, right), y=min(bottom, top), width=abs(right - left), height=abs(top - bottom))
-
         x, y, width, height = prior = gpu.state.scissor_get()
         current = Rect(x=x, y=y, width=width, height=height)
-        clipped = view.map(projected).default_value(rect).intersection(self.extent).translated(*self._framebuffer_origin).intersection(current).pixels
-        match clipped[2] > 0 and clipped[3] > 0:
-            case True:
-                with ExitStack() as stack:
-                    stack.callback(gpu.state.scissor_set, *prior)
-                    gpu.state.scissor_set(*clipped)
-                    draw()
-            case False:
-                return
+        clipped = view.map(lambda held: self.projected(rect, view=held)).default_value(rect).intersection(self.extent).translated(*self._framebuffer_origin).intersection(current).pixels
+        if min(clipped[2:]) > 0:
+            try:
+                gpu.state.scissor_set(*clipped)
+                draw()
+            finally:
+                gpu.state.scissor_set(*prior)
 
     # --- [SHADERS]
 
+    @cached_property
+    def _clip_buffer(self) -> Option[gpu.types.GPUUniformBuf]:
+        def uploaded(view: bpy.types.RegionView3D) -> gpu.types.GPUUniformBuf:
+            values = numpy.concatenate((numpy.identity(4, numpy.float32).ravel(), numpy.asarray(view.clip_planes, numpy.float32).ravel()))
+            return gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", values.shape, memoryview(values)))
+
+        return self.clipping.map(uploaded)
+
     def shader(self, name: str) -> Program:
-        """Returns a built-in program with lazy `clip_planes` binding on clipped 3D draws."""
+        """Returns a built-in program with lazy clip-plane binding on clipped 3D draws."""
+        block = name in CLIPPED_UBO
         match self.clipping:
-            case Some(planes) if name in CLIPPED_UBO:
+            case Some(view) if block or name in CLIPPED_POLYLINE:
                 shader = gpu.shader.from_builtin(name, config="CLIPPED")
 
-                def setup_ubo() -> None:
-                    shader.uniform_block("clip_planes", planes.uniform_buf())
-                    shader.uniform_float("ClipModelMatrix", planes.view.view_matrix.inverted() @ gpu.matrix.get_model_view_matrix())  # ty: ignore[invalid-argument-type]
-                    gpu.state.clip_distances_set(len(planes.view.clip_planes))
+                def setup() -> None:
+                    if block:
+                        self._clip_buffer.map(partial(shader.uniform_block, "clip_planes"))
+                    matrix = view.view_matrix.inverted() @ gpu.matrix.get_model_view_matrix()
+                    shader.uniform_float("ClipModelMatrix" if block else "ModelMatrix", tuple(value for column in matrix.transposed()[:] for value in column[:]))
+                    gpu.state.clip_distances_set(len(view.clip_planes))
 
-                return shader, setup_ubo
-            case Some(planes) if name in CLIPPED_POLYLINE:
-                shader = gpu.shader.from_builtin(name, config="CLIPPED")
-
-                def setup_polyline() -> None:
-                    shader.uniform_float("ModelMatrix", planes.view.view_matrix.inverted() @ gpu.matrix.get_model_view_matrix())  # ty: ignore[invalid-argument-type]
-                    gpu.state.clip_distances_set(len(planes.view.clip_planes))
-
-                return shader, setup_polyline
+                return shader, setup
             case _:
                 return gpu.shader.from_builtin(name), UNCLIPPED
 
@@ -375,16 +341,14 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
 
         return bound, setup
 
-    def points(self) -> Program:
-        """Prepares one square per six equal vertices, sized in viewport pixels."""
-        shader = point_program()
-
-        def setup() -> None:
-            UNCLIPPED()
-            shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
-            shader.uniform_float("pointSize", float(self.metrics.pixel_size))
-
-        return shader, setup
+    def points(self, data: gpu.types.GPUStorageBuf, count: int, *, size: float = 1.0) -> None:
+        """Draws a square per stored point with a device-pixel size and no global point state changes."""
+        shader, quad = point_program()
+        UNCLIPPED()
+        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        shader.uniform_float("pointSize", size * self.metrics.pixel_size)
+        shader.storage_block("samples", data)
+        quad.draw_instanced(shader, instance_count=count)
 
     def read(self, rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Reads top-first RGBA from a region-local rectangle in the active framebuffer viewport."""
@@ -427,9 +391,8 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def gradient(rect: Rect, bottom: Color, top: Color) -> None:
         """Draws a vertical fade between display colors over the active projection."""
-        shader, quad = gradient_program()
-        with Canvas.mapped(rect), Canvas.blended("ALPHA_PREMULT"):
-            draw_batch(quad, configured((shader, UNCLIPPED), partial(shader.uniform_float, "bottomColor", bottom), partial(shader.uniform_float, "topColor", top)))
+        with Canvas.blended("ALPHA_PREMULT"):
+            pattern(rect, bottom, top)
 
     # --- [PRIMITIVES]
 
@@ -485,36 +448,25 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 texture = source
                 resolved = ColorTransfer.RAW if transfer is None else transfer
-        match resolved, custom_shader:
-            case ColorTransfer.LINEAR_TO_SRGB, _:
-                shader = gpu.shader.from_builtin("IMAGE_COLOR_SCENE_LINEAR_TO_REC709_SRGB")
-                program = configured((shader, UNCLIPPED), partial(shader.uniform_sampler, "image", texture), partial(shader.uniform_float, "color", color))
-            case ColorTransfer.CUSTOM_OCIO, Some((shader, setup)):
-                program = configured((shader, setup), partial(shader.uniform_sampler, "image", texture))
-            case ColorTransfer.CUSTOM_OCIO, _:
-                raise ValueError("Image color transfer requires an OCIO shader")
-            case _:
-                shader = gpu.shader.from_builtin("IMAGE_COLOR")
-                program = configured((shader, UNCLIPPED), partial(shader.uniform_sampler, "image", texture), partial(shader.uniform_float, "color", color))
         with Canvas.mapped(rect), Canvas.blended(blend):
-            draw_batch(textured_quad(), program)
+            match resolved, custom_shader:
+                case ColorTransfer.CUSTOM_OCIO, Some((shader, setup)):
+                    pass
+                case ColorTransfer.CUSTOM_OCIO, _:
+                    raise ValueError("Image color transfer requires an OCIO shader")
+                case _:
+                    shader = gpu.shader.from_builtin("IMAGE_COLOR_SCENE_LINEAR_TO_REC709_SRGB" if resolved is ColorTransfer.LINEAR_TO_SRGB else "IMAGE_COLOR")
+                    shader.uniform_float("color", color)
+                    setup = UNCLIPPED
+            shader.uniform_sampler("image", texture)
+            setup()
+            textured_quad().draw(shader)
 
     @staticmethod
     def checkered(rect: Rect, checker: Checker) -> None:
         """Draws the transparency checker in one rectangle at the theme's device-pixel cell size."""
-        if rect.width <= 0.0 or rect.height <= 0.0 or checker.cell <= 0:
-            return
-        shader, quad = checker_program()
-        with Canvas.mapped(rect):
-            draw_batch(
-                quad,
-                configured(
-                    (shader, UNCLIPPED),
-                    partial(shader.uniform_float, "gridSize", (rect.width / checker.cell, rect.height / checker.cell)),
-                    partial(shader.uniform_float, "primary", checker.primary),
-                    partial(shader.uniform_float, "secondary", checker.secondary),
-                ),
-            )
+        if min(rect.width, rect.height, checker.cell) > 0:
+            pattern(rect, checker.secondary, checker.primary, grid=(rect.width / checker.cell, rect.height / checker.cell))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -571,10 +523,11 @@ def restored[T](read: Callable[[], str], write: Callable[[T], None], table: Mapp
     if prior == value:
         yield
         return
-    with ExitStack() as stack:
-        stack.callback(write, prior)
-        write(value)
+    write(value)
+    try:
         yield
+    finally:
+        write(prior)
 
 
 @contextmanager
@@ -622,13 +575,28 @@ def captured(rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDA
 # --- [PROGRAMS]
 
 
+def quad_info(interface: gpu.types.GPUStageInterfaceInfo, vertex: str, fragment: str) -> gpu.types.GPUShaderCreateInfo:
+    info = gpu.types.GPUShaderCreateInfo()
+    info.vertex_in(0, "VEC2", "pos")
+    info.vertex_out(interface)
+    info.push_constant("MAT4", "ModelViewProjectionMatrix")
+    info.push_constant("BOOL", "srgbTarget")
+    info.fragment_out(0, "VEC4", "fragColor")
+    info.vertex_source(vertex)
+    info.fragment_source(DECODED + fragment)
+    return info
+
+
+def quad_batch(info: gpu.types.GPUShaderCreateInfo) -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+    shader = gpu.shader.create_from_info(info)
+    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+
+
 @cache
 def rounded_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Builds instanced rounded-frame shader backed by `GPUStorageBuf` and its unit quad."""
     vertex = "void main() { RoundedBox box = boxes[gpu_InstanceIndex]; local = pos * box.rect.zw; boxIndex = int(gpu_InstanceIndex); gl_Position = ModelViewProjectionMatrix * vec4(box.rect.xy + local, 0.0, 1.0); }"
-    fragment = (
-        DECODED
-        + """
+    fragment = """
 void main() {
     RoundedBox box = boxes[boxIndex];
     vec2 half_size = 0.5 * box.rect.zw;
@@ -641,22 +609,13 @@ void main() {
     fragColor = vec4(targeted(box.edge.rgb) * rim + targeted(box.fill.rgb) * body, rim + body) * inside;
 }
 """
-    )
     interface = gpu.types.GPUStageInterfaceInfo("surface_rounded_rect")
     interface.smooth("VEC2", "local")
     interface.flat("INT", "boxIndex")
-    info = gpu.types.GPUShaderCreateInfo()
+    info = quad_info(interface, vertex, fragment)
     info.typedef_source("struct RoundedBox { vec4 rect; vec4 fill; vec4 edge; vec4 widths; };")
     info.storage_buf(0, "RoundedBox", "boxes[]", qualifiers={"READ"})
-    info.vertex_in(0, "VEC2", "pos")
-    info.vertex_out(interface)
-    info.push_constant("MAT4", "ModelViewProjectionMatrix")
-    info.push_constant("BOOL", "srgbTarget")
-    info.fragment_out(0, "VEC4", "fragColor")
-    info.vertex_source(vertex)
-    info.fragment_source(fragment)
-    shader = gpu.shader.create_from_info(info)
-    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+    return quad_batch(info)
 
 
 @cache
@@ -666,72 +625,56 @@ def textured_quad() -> gpu.types.GPUBatch:
 
 
 @cache
-def point_program() -> gpu.types.GPUShader:
-    """Builds fixed-size square samples without changing the backend's point raster state."""
+def point_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     interface = gpu.types.GPUStageInterfaceInfo("pixel_points")
     interface.flat("VEC4", "ink")
-    info = gpu.types.GPUShaderCreateInfo()
-    info.vertex_in(0, "VEC2", "pos")
-    info.vertex_in(1, "VEC4", "color")
-    info.vertex_out(interface)
-    info.push_constant("MAT4", "ModelViewProjectionMatrix")
+    vertex = """
+void main() {
+    Sample mark = samples[gpu_InstanceIndex];
+    vec4 clip = ModelViewProjectionMatrix * vec4(mark.position.xy, 0.0, 1.0);
+    clip.xy += (pos * 2.0 - 1.0) * pointSize / viewportSize * clip.w;
+    gl_Position = clip;
+    ink = mark.color;
+}
+"""
+    info = quad_info(interface, vertex, "void main() { fragColor = vec4(targeted(ink.rgb), ink.a); }")
+    info.typedef_source("struct Sample { vec4 position; vec4 color; };")
+    info.storage_buf(0, "Sample", "samples[]", qualifiers={"READ"})
     info.push_constant("VEC2", "viewportSize")
     info.push_constant("FLOAT", "pointSize")
-    info.push_constant("BOOL", "srgbTarget")
-    info.fragment_out(0, "VEC4", "fragColor")
-    info.vertex_source("""
+    return quad_batch(info)
+
+
+@cache
+def pattern_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+    interface = gpu.types.GPUStageInterfaceInfo("rect_pattern")
+    interface.smooth("VEC2", "unitPos")
+    vertex = "void main() { unitPos = pos; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }"
+    fragment = """
 void main() {
-    const vec2 corners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0),
-                                     vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
-    vec4 clip = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0);
-    clip.xy += corners[gl_VertexID % 6] * pointSize / viewportSize * clip.w;
-    gl_Position = clip;
-    ink = color;
+    vec4 first = vec4(targeted(firstColor.rgb), firstColor.a);
+    vec4 second = vec4(targeted(secondColor.rgb), secondColor.a);
+    vec2 tile = floor(unitPos * gridSize);
+    fragColor = gridSize.x > 0.0
+        ? mix(first, second, mod(tile.x + tile.y, 2.0))
+        : mix(vec4(first.rgb * first.a, first.a), vec4(second.rgb * second.a, second.a), unitPos.y);
 }
-""")
-    info.fragment_source(DECODED + "void main() { fragColor = vec4(targeted(ink.rgb), ink.a); }")
-    return gpu.shader.create_from_info(info)
-
-
-@cache
-def gradient_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
-    """Builds the unit rectangle for a color fade with associated output."""
-    interface = gpu.types.GPUStageInterfaceInfo("vertical_fade")
-    interface.smooth("FLOAT", "heightFraction")
-    info = gpu.types.GPUShaderCreateInfo()
-    info.vertex_in(0, "VEC2", "pos")
-    info.vertex_out(interface)
-    info.push_constant("MAT4", "ModelViewProjectionMatrix")
-    info.push_constant("BOOL", "srgbTarget")
-    info.push_constant("VEC4", "bottomColor")
-    info.push_constant("VEC4", "topColor")
-    info.fragment_out(0, "VEC4", "fragColor")
-    info.vertex_source("void main() { heightFraction = pos.y; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }")
-    info.fragment_source(
-        DECODED + "void main() { fragColor = mix(vec4(targeted(bottomColor.rgb) * bottomColor.a, bottomColor.a), vec4(targeted(topColor.rgb) * topColor.a, topColor.a), heightFraction); }"
-    )
-    shader = gpu.shader.create_from_info(info)
-    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
-
-
-@cache
-def checker_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
-    """Builds a checker shader whose cell size is independent of geometry density."""
-    interface = gpu.types.GPUStageInterfaceInfo("transparency_checker")
-    interface.smooth("VEC2", "grid")
-    info = gpu.types.GPUShaderCreateInfo()
-    info.vertex_in(0, "VEC2", "pos")
-    info.vertex_out(interface)
-    info.push_constant("MAT4", "ModelViewProjectionMatrix")
-    info.push_constant("BOOL", "srgbTarget")
+"""
+    info = quad_info(interface, vertex, fragment)
     info.push_constant("VEC2", "gridSize")
-    info.push_constant("VEC4", "primary")
-    info.push_constant("VEC4", "secondary")
-    info.fragment_out(0, "VEC4", "fragColor")
-    info.vertex_source("void main() { grid = pos * gridSize; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }")
-    info.fragment_source(DECODED + "void main() { vec4 ink = mix(secondary, primary, mod(floor(grid.x) + floor(grid.y), 2.0)); fragColor = vec4(targeted(ink.rgb), ink.a); }")
-    shader = gpu.shader.create_from_info(info)
-    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+    info.push_constant("VEC4", "firstColor")
+    info.push_constant("VEC4", "secondColor")
+    return quad_batch(info)
+
+
+def pattern(rect: Rect, first: Color, second: Color, *, grid: tuple[float, float] = (0.0, 0.0)) -> None:
+    shader, quad = pattern_program()
+    with Canvas.mapped(rect):
+        UNCLIPPED()
+        shader.uniform_float("firstColor", first)
+        shader.uniform_float("secondColor", second)
+        shader.uniform_float("gridSize", grid)
+        quad.draw(shader)
 
 
 def programs(*clears: Callable[[], None]) -> Resource[None]:
@@ -753,7 +696,7 @@ def programs(*clears: Callable[[], None]) -> Resource[None]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 ROUNDED_STORAGE: Final = RoundedStorage()
-PROGRAMS: Final = programs(rounded_program.cache_clear, textured_quad.cache_clear, point_program.cache_clear, gradient_program.cache_clear, checker_program.cache_clear, ROUNDED_STORAGE.clear)
+PROGRAMS: Final = programs(rounded_program.cache_clear, textured_quad.cache_clear, point_program.cache_clear, pattern_program.cache_clear, ROUNDED_STORAGE.clear)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
@@ -777,6 +720,5 @@ __all__ = [
     "draw_batch",
     "image_transfer",
     "matrices",
-    "point_program",
     "programs",
 ]

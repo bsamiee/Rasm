@@ -188,7 +188,3 @@ def freestyle_copy(call: Call[Empty]) -> Outcome[Answer]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 FREESTYLE: Final = Section(key="freestyle", rows=(FreestyleRow(),))
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["FREESTYLE", "freestyle_copy"]

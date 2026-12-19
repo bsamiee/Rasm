@@ -14,11 +14,11 @@ from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
 from rasm.records.faults import Outcome
-from rasm.records.fields import AtLeastOne, Count, NonNegative, Positive, Unit
+from rasm.records.fields import AtLeastOne, Count, Frozen, NonNegative, Positive, Unit
 
 from ..color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
 from ..color.processors import WorkingSpace
-from ..files.buffers import fitted, Frozen
+from ..files.buffers import fitted
 from ..geometry.frames import Region
 from ..geometry.units import Percent
 from .metering import Samples

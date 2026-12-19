@@ -1,7 +1,7 @@
 """Render history store: canonical EXR retention without re-hashing or config copying, preview tiling, and change signaling."""
 
-from collections.abc import Mapping
-from contextlib import nullcontext
+from collections.abc import Callable, Mapping
+from contextlib import ExitStack, nullcontext
 import datetime
 from functools import partial
 from pathlib import Path
@@ -111,7 +111,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def completed(identity: Identity, key: ContentHash, config: PyOpenColorIO.Config) -> Outcome[CompletedRender]:
         """Returns an explicitly selected immutable history file under the current ordinary-file color definitions."""
-        path, cache, current = RenderHistory.frame(identity, key), COMPLETED[identity], config.getCacheID()
+        path, cache, current = RenderHistory.frame(identity, key), COMPLETED[identity], config.getCacheID(config.getCurrentContext())
 
         def held(renders: Renders) -> Outcome[CompletedRender]:
             match cache.get(path):
@@ -209,7 +209,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         record = RenderHistory.record(identity)
         return option.of_optional(SERVED[identity].get(record.path)).map(Ok).default_with(lambda: record.found().map(lambda found: RenderHistory.served(identity, found.default_with(Renders))))
 
-    def kept(self, identity: Identity, before: Renders, after: Renders) -> Outcome[None]:
+    def kept(self, identity: Identity, before: Renders, after: Renders, staged: Callable[[ExitStack], Outcome[None]] = lambda _scope: Ok(None)) -> Outcome[None]:
         """Commits and publishes retained renders, then releases dropped files, tiles, and images while accumulating independent failures."""
         live = {entry.value.hex() for entry in after.history.past}
         current = msgspec.structs.replace(
@@ -227,20 +227,20 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 released(tuple(self.stored.found(identity, content=Some(key)).to_list())),
             ).map(lambda _: None)
 
-        return (
-            self
-            .record(identity)
-            .written(current)
-            .map(lambda _: self.served(identity, current))
-            .bind(lambda _: paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)))
-            .map(lambda _: None)
-        )
+        with ExitStack() as rollback:
+
+            def published() -> Outcome[None]:
+                rollback.pop_all()
+                self.served(identity, current)
+                return paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda _: None)
+
+            return staged(rollback).bind(lambda _: self.record(identity).written(current)).bind(lambda _: published())
 
     # --- [STORING]
 
     def tiled(self, identity: Identity, key: ContentHash, view: DisplayView, config: PyOpenColorIO.Config) -> Job:
         """Constructs a tile request from a stored frame through the cached OCIO viewing processor."""
-        shown = PreviewKey.read(content_hash(RenderHistory, key, view, config.getCacheID()))
+        shown = PreviewKey.read(content_hash(RenderHistory, key, view.content_key, config.getCacheID(config.getCurrentContext())))
         return Job(
             place=(RenderHistory, key),
             key=shown,
@@ -278,18 +278,22 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 samples={**renders.samples, **{key.hex(): sample for sample in samples}},
             )
 
-            def written() -> Outcome[None]:
-                return (
-                    Ok(None)
-                    if any(entry.value == key for entry in renders.history.past)
-                    else placed_file(canonical_path, self.frame(identity, key)).bind(lambda _: self.snapshot(identity, key).written(snapshot)).map(lambda _: None)
-                )
+            kept = any(entry.value == key for entry in added.history.past)
+            known = any(entry.value == key for entry in renders.history.past)
 
-            return (
-                written().bind(lambda _: self.kept(identity, renders, added)).bind(lambda _: PreviewQueue.executed(identity, self.tiled(identity, key, view, config), feed=Some(self.jobs)))
-                if any(entry.value == key for entry in added.history.past)
-                else Ok(None)
-            )
+            def staged(rollback: ExitStack) -> Outcome[None]:
+                frame, settings = self.frame(identity, key), self.snapshot(identity, key)
+
+                def owned(path: Path) -> None:
+                    rollback.callback(lambda: identity.telemetry.faulted(removed(path)))
+
+                return placed_file(canonical_path, frame).map(lambda _: owned(frame)).bind(lambda _: settings.written(snapshot)).map(owned) if kept and not known else Ok(None)
+
+            def scheduled() -> Outcome[None]:
+                PreviewQueue.invalidate(identity, feed=self.jobs)
+                return self.tiled(identity, key, view, config).run() if kept and not known else Ok(None)
+
+            return self.kept(identity, renders, added, staged).bind(lambda _: scheduled())
 
         retention = RENDER_HISTORY.read(identity).map(lambda held: held.retention)
         space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, canonical_path, member="captured output encoding"))

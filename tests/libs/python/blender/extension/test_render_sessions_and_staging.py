@@ -1,7 +1,7 @@
 """Render sessions: `StagedRender` CPU-stage capture/replay, `FollowUp` temporal planning & validation refusals, `RenderSet` lock/sync/conversion & `EffectSetups` entry locks, and `Preflight` audits."""
 
-from collections.abc import Callable
 import datetime
+from pathlib import Path
 from typing import ClassVar, override
 
 import bpy
@@ -37,26 +37,20 @@ class _CpuBoostRecord(CompositorRecord, frozen=True, kw_only=True):
     runs: ClassVar[list[tuple[tuple[int, ...], float]]] = []
     factor: float = 2.0
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]] | None:
-        factor = self.factor
-
-        def _stage(stage: Stage) -> Outcome[Option[Prepared]]:
-            arr = settled(pixels(stage.image)).copy()
-            arr[..., :3] *= factor
-            _CpuBoostRecord.runs.append((arr.shape, factor))
-            buf = OpenImageIO.ImageBuf(stage.image.spec())
-            buf.set_pixels(buf.roi, arr)
-            return Ok(Some(buf))
-
-        return _stage
+    def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
+        arr = settled(pixels(stage.image)).copy()
+        arr[..., :3] *= self.factor
+        self.runs.append((arr.shape, self.factor))
+        buf = OpenImageIO.ImageBuf(stage.image.spec())
+        buf.set_pixels(buf.roi, arr)
+        return Ok(Some(buf))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered: Registered, camera_scene: bpy.types.Scene) -> None:
+def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered: Registered, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """`StagedRender` captures compositor input, executes the CPU `prepared` stage on a tiny 8x8 render, and leaves authored entry groups, frame, and camera restored."""
     scene = camera_scene
     cam = scene.camera
@@ -71,19 +65,18 @@ def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered:
 
     entry = settled(offered.placed(active, scene, boost, Entry(_CpuBoostRecord(factor=2.5))))
     original_group = entry.node_group
-    prior_lock = scene.render.use_lock_interface
-    scene.render.use_lock_interface = False
+    monkeypatch.setattr(scene.render, "use_lock_interface", False)
     scene.frame_set(3)
 
-    _CpuBoostRecord.runs.clear()
+    runs: list[tuple[tuple[int, ...], float]] = []
+    monkeypatch.setattr(_CpuBoostRecord, "runs", runs)
     result = settled(staged.rendered(active, scene, RenderCall(review=False)))
     assert "FINISHED" in result
-    assert _CpuBoostRecord.runs == [((8, 8, 4), 2.5)]
+    assert runs == [((8, 8, 4), 2.5)]
     assert entry.node_group == original_group
     assert scene.frame_current == 3
     assert scene.camera == cam
     assert scene.render.use_lock_interface is False
-    scene.render.use_lock_interface = prior_lock
 
 
 @pytest.mark.usefixtures("render_output_dir")
@@ -123,9 +116,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     refused(followup.planned(active, base_plan), Reason.OUTSIDE)
     cam_a_data.type = "PERSP"
 
-    scene.sequence_editor_create()
-    assert scene.sequence_editor is not None
-    scene.sequence_editor.strips.new_effect(name="ColorStrip", type="COLOR", channel=1, frame_start=1, length=4)
+    scene.sequence_editor_create().strips.new_effect(name="ColorStrip", type="COLOR", channel=1, frame_start=1, length=4)
     scene.render.use_sequencer = True
     sequencer_fault, *extra = refused(followup.planned(active, base_plan), Reason.UNMET)
     assert not extra
@@ -148,24 +139,24 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     members.sets.struct(bpy.context.window_manager).form = "COPIES"
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 
-    settled(call_op(active, render_set.commands[render_set_add].key, {}))
+    settled(call_op(active, render_set.commands[render_set_add].key))
     copies = settled(members.copies(bpy.context))
     assert len(copies) == 2
     member_scene = copies[1]
 
     scene.render.resolution_x = 1920
     sync_key = render_set.syncs[0].key
-    settled(call_op(active, sync_key, {}))
+    settled(call_op(active, sync_key))
     assert member_scene.render.resolution_x == 1920
 
-    settled(call_op(active, render_set.commands[render_set_unsync].key, {}))
+    settled(call_op(active, render_set.commands[render_set_unsync].key))
     assert member_scene.render.resolution_x == 1280
 
     with bpy.context.temp_override(scene=member_scene):
-        settled(call_op(active, render_set.commands[render_set_lock].key, {}))
+        settled(call_op(active, render_set.commands[render_set_lock].key))
     assert members.membership(member_scene).locked
     scene.render.resolution_x = 2560
-    refused(call_op(active, sync_key, {}), Reason.FAILED)
+    refused(call_op(active, sync_key), Reason.FAILED)
     assert member_scene.render.resolution_x == 1280
 
     convert_key = render_set.commands[render_set_convert].key
@@ -174,11 +165,11 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     settled(call_op(active, convert_key, {"form": "COPIES"}))
     assert len(settled(members.copies(bpy.context))) == 3
 
-    settled(call_op(active, render_set.commands[render_set_restore].key, {}))
+    settled(call_op(active, render_set.commands[render_set_restore].key))
     assert len(settled(members.copies(bpy.context))) == 1
 
 
-def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(registered: Registered, scene: bpy.types.Scene) -> None:
+def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(registered: Registered, scene: bpy.types.Scene, tmp_path: Path) -> None:
     """`Preflight.audit_file` detects empty material slots, unlinked image/group nodes, and missing external files, while `measure_view_layer` reports exact vertex/face counts."""
     preflight = Preflight()
     settled(preflight_ocio())
@@ -200,7 +191,7 @@ def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(
 
     missing_img = bpy.data.images.new("GhostTex", width=2, height=2)
     missing_img.source = "FILE"
-    missing_img.filepath = "/nonexistent/rasm_audit_missing_file.png"
+    missing_img.filepath = str(tmp_path / "missing.png")
 
     empty_call = Call(identity=active, context=bpy.context, properties=empty_props)
     audit_answer = settled(preflight.audit_file(empty_call))

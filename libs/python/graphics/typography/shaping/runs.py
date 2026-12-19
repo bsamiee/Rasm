@@ -3,15 +3,15 @@
 from dataclasses import dataclass
 from functools import cache, cached_property, partial, reduce
 from typing import Literal, override
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Mapping, Sequence
 lazy from graphlib import TopologicalSorter
 lazy from io import BytesIO
 lazy from itertools import accumulate, groupby, islice
 lazy from math import fsum
-lazy from time import perf_counter
 
 import msgspec
 lazy from expression import Ok
+lazy from expression.collections import seq
 lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib import getTableClass, TTFont
 lazy from fontTools.ttLib.ttFont import GlyphOrder
@@ -190,12 +190,8 @@ class Binary[T: bytes | TTFont = bytes]:
             return Shaped(text=text, language=language, placed=(), serialized="")
         font, buffer = self._font, Buffer()
         buffer.add_utf8(text.encode())
-        if direction is not None:
-            buffer.direction = direction
-        if script is not None:
-            buffer.script = script
-        if language is not None:
-            buffer.language = language
+        properties = ((Buffer.direction, direction), (Buffer.script, script), (Buffer.language, language))
+        seq.iter(lambda pair: pair[0].__set__(buffer, pair[1]))(pair for pair in properties if pair[1] is not None)
         buffer.guess_segment_properties()
         shape(font, buffer, dict(features), shapers=list(shapers) or None)
         positions = buffer.glyph_positions
@@ -218,13 +214,6 @@ class Binary[T: bytes | TTFont = bytes]:
             ),
             serialized=buffer.serialize(font).removeprefix("[").removesuffix("]"),
         )
-
-    def timed(self, texts: Iterable[str], /) -> float:
-        """Measures seconds one pass of real shaping over the texts takes."""
-        start = perf_counter()
-        for text in texts:
-            self.shaped(text)
-        return perf_counter() - start
 
     # --- [GEOMETRY]
 

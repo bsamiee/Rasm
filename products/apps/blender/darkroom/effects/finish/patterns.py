@@ -158,14 +158,8 @@ class Palette(CompositorRecord, frozen=True, kw_only=True):
         steps = shell.input(POSTERIZE, LEVELS) - 1.0
         rounded = Expr(
             kind=bpy.types.ShaderNodeMapRange,
-            inputs=(
-                ("Vector", vector("FLOOR", vector("MULTIPLY_ADD", chosen, steps, offset) + (0.5,) * 3)),
-                ("From_Min_FLOAT3", (0.0, 0.0, 0.0)),
-                ("From_Max_FLOAT3", steps),
-                ("To_Min_FLOAT3", (0.0, 0.0, 0.0)),
-                ("To_Max_FLOAT3", (1.0, 1.0, 1.0)),
-            ),
-            members={"data_type": "FLOAT_VECTOR", "clamp": True},
+            inputs=(("Vector", vector("FLOOR", vector("MULTIPLY_ADD", chosen, steps, offset) + (0.5,) * 3)), ("From_Max_FLOAT3", steps)),
+            members={"data_type": "FLOAT_VECTOR"},
             socket="Vector",
             socket_type=bpy.types.NodeSocketVector,
         )

@@ -3,14 +3,14 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
 from enum import auto, Enum
-from functools import partial
+from functools import cached_property, partial
 import math
 from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
-from cachetools import LRUCache
 from expression import NOTHING, Ok, Option, option, snd, Some
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -31,14 +31,15 @@ from ...data.rna.paths import root_in
 from ...settings.attachments import Attachment
 from ...ui.drawing.canvas import Align, Canvas, FontStyle, Rect
 from ...ui.drawing.charts import Chart, GRID, Label, Layer, ruled, stop_histogram_chart, TRACE, vectorscope_chart
-from ...ui.drawing.handlers import Drawing, DrawingPart, Overlay, Signal
+from ...ui.drawing.handlers import Signal
 from ...ui.elements.menus import Append
 from ...ui.images.views import image_type, overlaid, RESULT
 from ...ui.layout.members import Member
 from ...ui.layout.rows import Layout, Property
 from ...ui.resources.theme import Metrics
-from ...ui.screens.areas import AreaQuery
+from ...ui.screens.areas import AreaQuery, AreaRef, Located
 from ..color.spaces import viewed, working_space
+from ..outputs.results import active_render_slot
 from ..previews.fingerprints import HotFingerprint, REVISIONS
 from ..previews.queue import Job, Latest, PreviewFeed, Rank
 from ..previews.runtime import PreviewScene, Sampling
@@ -88,7 +89,7 @@ class ScopeRequest(msgspec.Struct, frozen=True, kw_only=True):
     """Off-draw scope request keyed on L1 scene `HotFingerprint` and display width."""
 
     fingerprint: HotFingerprint
-    kind: ScopeKind
+    view: tuple[int, str | None, str, str, int | None]
     width: int
 
 
@@ -96,17 +97,26 @@ class ScopeRequest(msgspec.Struct, frozen=True, kw_only=True):
 
 CHARTED: Final = Attachment(key="tone_response", form=ResponseChart, owner=bpy.types.Screen)
 TONE_LATEST: Final = Resource[Latest[int, ToneRequest, Chart]](made=lambda _identity: nullcontext(Latest()))
-SCOPE_LATEST: Final = Resource[Latest[tuple[int, ScopeKind], ScopeRequest, Chart]](made=lambda _identity: nullcontext(Latest()))
-SCOPE_CACHE: Final = Resource[LRUCache[tuple[ScopeRequest, str, DisplayView, str, Align], Chart]](made=lambda _identity: nullcontext(LRUCache(32)), renewed=Some(lambda held: LRUCache(held.maxsize)))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def visible_scenes(context: bpy.types.Context, editors: AreaQuery, enabled: Callable[[bpy.types.Screen], Outcome[bool]], /) -> Outcome[tuple[bpy.types.Scene, ...]]:
-    """Returns the distinct scenes with a matching visible area and enabled screen."""
+def visible_editors(context: bpy.types.Context, editors: AreaQuery, enabled: Callable[[bpy.types.Screen], Outcome[bool]], /) -> Outcome[tuple[Located, ...]]:
+    """Locates matching editors on screens with the scope enabled."""
     windows = (window for manager in root_in(bpy.types.WindowManager, context).to_list() for window in manager.windows)
-    visible = tuple(dict.fromkeys(at.window for at in editors.located(windows)))
-    return accumulated(enabled(window.screen) for window in visible).map(lambda shown: tuple(dict.fromkeys(window.scene for window, active in zip(visible, shown, strict=True) if active)))
+    located = editors.located(windows)
+    screens = tuple(dict.fromkeys(at.window.screen for at in located))
+    return accumulated(map(enabled, screens)).map(
+        lambda shown: tuple(at for active in ({screen for screen, yes in zip(screens, shown, strict=True) if yes},) for at in located if at.window.screen in active)
+    )
+
+
+def displayed(scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> tuple[bpy.types.Scene, int | None, tuple[int, str | None, str, str, int | None]]:
+    """Reads the native scene, slot, and display selection made in an editor."""
+    effective = (editor.render_scene or scene) if editor.is_render_viewer else scene
+    slot, name = active_render_slot(effective, editor)
+    image = editor.image
+    return effective, slot, (effective.session_uid, name, editor.render_stage, editor.render_display_compositor, image.session_uid if image is not None else None)
 
 
 def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[float, float] = DEFAULT_TONE_WINDOW) -> tuple[float, float]:
@@ -281,7 +291,9 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return visible_scenes(context, editors, lambda screen: CHARTED.read(identity, screen).map(lambda held: held.shown)).bind(prepared)
+        return visible_editors(context, editors, lambda screen: CHARTED.read(identity, screen).map(lambda held: held.shown)).bind(
+            lambda shown: prepared(tuple(dict.fromkeys(at.window.scene for at in shown)))
+        )
 
     @staticmethod
     def rendered(signal: Signal, identity: Identity, request: ToneRequest, token: object) -> Outcome[None]:
@@ -342,13 +354,13 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         """Holds request cache, screen switch, event-driven preview feed, and cached `POST_PIXEL` chart overlay."""
         signal = Signal()
         read = partial(self.chart, identity)
-        overlay = overlaid(DrawingPart(read=read, drawn=Chart.drawn), VIEWER_IMAGE, (signal, (CHARTED, "shown")))
-        probe = Overlay(drawing=Drawing(area=overlay.drawing.area, part=DrawingPart(read=read, drawn=self.probe)), cursor=Some("IMAGE_EDITOR"), respect_overlays=overlay.respect_overlays)
+        overlay = overlaid(read, Chart.drawn, VIEWER_IMAGE, (signal, (CHARTED, "shown")))
+        probe = msgspec.structs.replace(overlay, drawn=self.probe, refreshes=(), cursor=Some("IMAGE_EDITOR"))
         with Latest.invalidating(identity, TONE_LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
-            yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay, probe))
+            yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.area)), overlay, probe))
 
 
-class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True):
+class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False):
     """Event-driven off-draw scope overlay (`StopHistogram`, `Vectorscope`, `Chromaticity`) recomputed on L1 dirty signal and drawn purely from cache."""
 
     kind: ScopeKind
@@ -358,80 +370,83 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True):
     units: int = 10
     corner: Align = Align.START
 
+    @cached_property
+    def charts(self) -> Resource[Latest[AreaRef, ScopeRequest, Chart]]:
+        """Holds published charts for the visible editors of this scope."""
+        return Resource(made=lambda _identity: nullcontext(Latest()))
+
     def chart(self, identity: Identity, metrics: Metrics) -> Outcome[Option[Chart]]:
-        """Reads cached `Chart` from `SCOPE_LATEST` during `POST_PIXEL` draw with zero pixel reads, NumPy, or OCIO."""
-        width = self.units * metrics.unit
-        return (
-            root_in(bpy.types.Screen, bpy.context)
-            .map(
-                lambda screen: self.enabled(identity, screen).map(
-                    lambda on: (
-                        root_in(bpy.types.Scene, bpy.context).bind(lambda scene: SCOPE_LATEST[identity].shown((scene.session_uid, self.kind))).filter(lambda pair: pair[0].width == width).map(snd)
-                        if on
-                        else NOTHING
-                    )
-                )
-            )
-            .default_value(Ok(NOTHING))
-        )
+        """Reads the chart for the slot and source selected in the drawing editor."""
+        context = bpy.context
+        match context.window, context.area, context.scene, context.space_data:
+            case bpy.types.Window() as window, bpy.types.Area() as area, bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as editor:
+                _, _, view = displayed(scene, editor)
+                width = self.units * metrics.unit
+                held = AreaRef.of(window, area).bind(self.charts[identity].shown).filter(lambda row: (row[0].width, row[0].view) == (width, view)).map(snd)
+                return self.enabled(identity, window.screen).map(lambda on: held if on else NOTHING)
+            case _:
+                return Ok(NOTHING)
 
     def fed(self, signal: Signal, editors: AreaQuery, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
-        """Enqueues off-draw scope recomputation only when a visible scene's L1 `HotFingerprint` changes."""
-        latest, metrics = SCOPE_LATEST[identity], Metrics.read()
+        """Queues missing charts for each visible editor and exact native source."""
+        latest, metrics = self.charts[identity], Metrics.read()
         width = self.units * metrics.unit
 
-        def queued(scene: bpy.types.Scene) -> Outcome[tuple[Job, ...]]:
-            slot = (scene.session_uid, self.kind)
-            request = ScopeRequest(fingerprint=REVISIONS[identity].fingerprint(scene), kind=self.kind, width=width)
-            changed, token, value = latest.wanting(slot, request)
+        def queued(ref: AreaRef, scene: bpy.types.Scene, editor: bpy.types.SpaceImageEditor) -> Outcome[tuple[Job, ...]]:
+            effective, slot, view = displayed(scene, editor)
+            request = ScopeRequest(fingerprint=REVISIONS[identity].fingerprint(effective, slot=slot), view=view, width=width)
+            changed, token, value = latest.wanting(ref, request)
             return signal.fired(changed=changed).map(
-                lambda _: () if value.is_some() else (Job(place=slot, key=token, rank=Rank.SHOWN, run=partial(self.evaluated, signal, identity, Handle.of(scene), metrics, request, token)),)
+                lambda _: () if value.is_some() else (Job(place=ref, key=token, rank=Rank.SHOWN, run=partial(self.evaluated, signal, identity, ref, metrics, request, token)),)
             )
 
-        def prepared(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[tuple[Job, ...]]:
-            wanted = frozenset(scene.session_uid for scene in scenes)
-            return signal.fired(changed=latest.cleared(lambda req: req.kind is self.kind and req.fingerprint.scene_uid not in wanted)).bind(
-                lambda _: accumulated(queued(scene) for scene in scenes).map(lambda batches: tuple(job for jobs in batches for job in jobs))
-            )
+        def prepared(visible: tuple[Located, ...]) -> Outcome[tuple[Job, ...]]:
+            wanted = {ref: (at.window.scene, space) for at in visible for space in (at.area.spaces.active,) if isinstance(space, bpy.types.SpaceImageEditor) for ref in at.ref.to_list()}
+            seq.iter(latest.held.__delitem__)(latest.held.keys() - wanted.keys())
+            return accumulated(queued(ref, *source) for ref, source in wanted.items()).map(lambda batches: tuple(job for jobs in batches for job in jobs))
 
-        return visible_scenes(context, editors, partial(self.enabled, identity)).bind(prepared)
+        return visible_editors(context, editors, partial(self.enabled, identity)).bind(prepared)
 
-    def evaluated(self, signal: Signal, identity: Identity, scene_handle: Handle[bpy.types.Scene], metrics: Metrics, request: ScopeRequest, token: object) -> Outcome[None]:
-        """Evaluates scope off-draw using `rasm.imaging.analysis.metering` and publishes the cached `Chart`."""
+    def evaluated(self, signal: Signal, identity: Identity, ref: AreaRef, metrics: Metrics, request: ScopeRequest, token: object) -> Outcome[None]:
+        """Samples inside the editor that requested the chart."""
         config = PyOpenColorIO.GetCurrentConfig()
 
         def built(scene: bpy.types.Scene, sample: ScopeSample) -> Outcome[Chart]:
             ungraded, graded, working = sample
-            view = viewed(scene)
-            key = request, working, view, config.getCacheID(), self.corner
-            cache = SCOPE_CACHE[identity]
+            match self.kind:
+                case ScopeKind.STOP_HISTOGRAM:
+                    return stop_histogram_scope(config, metrics, ungraded, working=working, graded=graded, corner=self.corner)
+                case ScopeKind.VECTORSCOPE:
+                    return vectorscope_scope(config, metrics, graded.default_value(ungraded), working=working, corner=self.corner)
+                case ScopeKind.CHROMATICITY:
+                    return chromaticity_scope(config, metrics, graded.default_value(ungraded), viewed(scene), working=working, corner=self.corner)
 
-            def computed() -> Outcome[Chart]:
-                match self.kind:
-                    case ScopeKind.STOP_HISTOGRAM:
-                        return stop_histogram_scope(config, metrics, ungraded, working=working, graded=graded, corner=self.corner)
-                    case ScopeKind.VECTORSCOPE:
-                        return vectorscope_scope(config, metrics, graded.default_value(ungraded), working=working, corner=self.corner)
-                    case ScopeKind.CHROMATICITY:
-                        return chromaticity_scope(config, metrics, graded.default_value(ungraded), view, working=working, corner=self.corner)
-
-            return option.of_optional(cache.get(key)).map(Ok).default_with(lambda: computed().map(lambda chart: cache.setdefault(key, chart)))
-
-        return scene_handle.resolve().bind(
-            lambda scene: self.source(identity, scene).bind(
-                lambda found: found.map(
-                    lambda sample: built(scene, sample).bind(lambda chart: signal.fired(changed=SCOPE_LATEST[identity].published((scene.session_uid, self.kind), token, chart)))
-                ).default_value(Ok(None))
-            )
-        )
+        match Located.resolve(ref):
+            case Some(Located(area=bpy.types.Area(spaces=spaces)) as at) if isinstance(editor := spaces.active, bpy.types.SpaceImageEditor):
+                scene, _, view = displayed(at.window.scene, editor)
+                with at.override:
+                    return (
+                        Some(scene)
+                        .filter(lambda _: view == request.view)
+                        .map(
+                            lambda source: self.source(identity, source).bind(
+                                lambda found: found.map(
+                                    lambda sample: built(source, sample).bind(lambda chart: signal.fired(changed=self.charts[identity].published(ref, token, chart)))
+                                ).default_value(Ok(None))
+                            )
+                        )
+                        .default_value(Ok(None))
+                    )
+            case _:
+                return Ok(None)
 
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds scope cache, event-driven feed, and cached `POST_PIXEL` chart overlay."""
         signal = Signal()
-        overlay = overlaid(DrawingPart(read=partial(self.chart, identity), drawn=Chart.drawn), self.shown, (signal,))
-        with Latest.invalidating(identity, SCOPE_LATEST, lambda req, scene: req.kind is self.kind and req.fingerprint.scene_uid == scene.session_uid, signal.fired) as lifecycle:
-            yield Ok((*lifecycle, SCOPE_CACHE, PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay))
+        overlay = overlaid(partial(self.chart, identity), Chart.drawn, self.shown, (signal,))
+        with Latest.invalidating(identity, self.charts, lambda req, scene: req.fingerprint.scene_uid == scene.session_uid, signal.fired) as lifecycle:
+            yield Ok((*lifecycle, PreviewFeed(feed=partial(self.fed, signal, overlay.area)), overlay))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

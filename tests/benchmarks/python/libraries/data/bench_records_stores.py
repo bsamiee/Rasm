@@ -18,7 +18,7 @@ from rasm.testing.outcomes import settled
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
-_RECORDS = (pytest.param(100, id="records=100"), pytest.param(10_000, id="records=10000"))
+_RECORDS = (100, 10_000)
 _KEYS = (pytest.param(False, id="keys=ordered"), pytest.param(True, id="keys=shuffled"))
 _SIZES = (pytest.param((256, 256), id="size=256x256"), pytest.param((2160, 3840), id="size=3840x2160"))
 _WIDTHS = (pytest.param(numpy.float16, id="dtype=float16"), pytest.param(numpy.float32, id="dtype=float32"))
@@ -47,7 +47,7 @@ class Batch(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def record_batch(records: int, /, *, shuffled: bool = False, seed: int) -> Batch:
+def _batch(records: int, /, *, shuffled: bool = False, seed: int = 42) -> Batch:
     """Returns a batch of seeded entries at revision zero."""
 
     def entry(index: int, /) -> Entry:
@@ -66,42 +66,46 @@ def record_batch(records: int, /, *, shuffled: bool = False, seed: int) -> Batch
     return Batch(revision=0, entries=tuple(map(entry, range(records))))
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+@pytest.fixture(params=_RECORDS, ids=lambda count: f"records={count}")
+def record_file(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[RecordFile[Batch], Batch]:
+    """Pair an empty record file with the workload its read and write cases use."""
+    return RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(Batch)), _batch(int(request.param))
+
+
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
 
-
-@pytest.mark.parametrize("records", _RECORDS)
-def test_record_file_written(benchmark: BenchmarkFixture, tmp_path: Path, records: int) -> None:
+def test_record_file_written(benchmark: BenchmarkFixture, record_file: tuple[RecordFile[Batch], Batch]) -> None:
     """Atomic write of a batch over its held file: deterministic encode, a staged file synced past the drive cache, `os.replace`, and the folder synced."""
-    batch = record_batch(records, seed=42)
-    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(Batch))
+    store, batch = record_file
     write = partial(store.written, batch)
     assert settled(benchmark.pedantic(write, rounds=30, warmup_rounds=3)) == store.path
     assert settled(store.read()) == batch
     benchmark.extra_info |= {"digest": digest_bytes(store.path.read_bytes()), **written(write, calls=4), **traced(write)}
 
 
-@pytest.mark.parametrize("records", _RECORDS)
-def test_record_file_read(benchmark: BenchmarkFixture, tmp_path: Path, records: int) -> None:
+def test_record_file_read(benchmark: BenchmarkFixture, record_file: tuple[RecordFile[Batch], Batch]) -> None:
     """Read and validated decode of a stored batch."""
-    batch = record_batch(records, seed=42)
-    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(Batch))
+    store, batch = record_file
     settled(store.written(batch))
     read = settled(benchmark(store.read))
     assert read == batch
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(read, order="deterministic")), **counted(store.read, calls=16), **traced(store.read), **allocated(store.read, calls=4)}
 
 
-@pytest.mark.parametrize("records", _RECORDS)
+@pytest.mark.parametrize("records", _RECORDS, ids=lambda count: f"records={count}")
 @pytest.mark.parametrize("shuffled", _KEYS)
 def test_content_hash(benchmark: BenchmarkFixture, records: int, *, shuffled: bool) -> None:
     """Framed BLAKE2b hash of a batch's entries, one digest whatever order their tags were inserted in."""
-    entries = record_batch(records, shuffled=shuffled, seed=42).entries
+    entries = _batch(records, shuffled=shuffled).entries
     hashed = benchmark(content_hash, Entry, *entries)
-    assert hashed == content_hash(Entry, *record_batch(records, seed=42).entries)
+    assert hashed == content_hash(Entry, *_batch(records).entries)
     assert hashed != content_hash(Entry, *entries[:-1])
-    benchmark.extra_info |= {"digest": hashed.hex(), **counted(partial(content_hash, Entry, *entries), calls=16), **traced(partial(content_hash, Entry, *entries))}
+    run = partial(content_hash, Entry, *entries)
+    benchmark.extra_info |= {"digest": hashed.hex(), **counted(run, calls=16), **traced(run)}
 
 
 @pytest.mark.parametrize("size", _SIZES)

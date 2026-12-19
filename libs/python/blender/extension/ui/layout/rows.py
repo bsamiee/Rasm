@@ -1,10 +1,11 @@
 """Declarative layout rows, Blender 5.4 UILayout widgets, layout style modifiers, and typed operator context scoping."""
 
+from abc import abstractmethod
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from functools import partial
 from types import MappingProxyType
-from typing import Concatenate, Final, Literal, override, Protocol, runtime_checkable, TYPE_CHECKING
+from typing import Concatenate, Final, Literal, override, Protocol, runtime_checkable, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -20,10 +21,10 @@ from ...commands.placements import filled, idname, Pairs, Placement, PopupTarget
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition, satisfied
-from ...data.rna.descriptors import Scalar
+from ...data.rna.descriptors import Descriptor, Scalar
 from ...data.rna.paths import Native, rna_definition, Struct
 from ..resources.icons import Icon, Icons, IconValue, Widget
-from .members import bound, LocatedMembers, Member
+from .members import At, bound, LocatedMembers, Member
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -35,7 +36,6 @@ type Keywords = Mapping[str, Scalar]
 type LayoutOwner = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | bpy.types.AddonPreferences
 type RowContent = Row | RowDraw
 type ContextMember = Callable[[Struct, bpy.types.Context], Option[Struct | str]]
-type TextAlign = Literal["LEFT", "RIGHT"]
 
 
 class LayoutStyle(TypedDict, closed=True, total=False):
@@ -62,14 +62,6 @@ class Row(Protocol):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 FUNCTIONS: Final = rna_definition(bpy.types.UILayout).functions
-INVOKED_CONTEXTS: Final[Mapping["rna_enums.OperatorContextItems", "rna_enums.OperatorContextItems"]] = MappingProxyType({
-    "EXEC_DEFAULT": "INVOKE_DEFAULT",
-    "EXEC_REGION_WIN": "INVOKE_REGION_WIN",
-    "EXEC_REGION_CHANNELS": "INVOKE_REGION_CHANNELS",
-    "EXEC_REGION_PREVIEW": "INVOKE_REGION_PREVIEW",
-    "EXEC_AREA": "INVOKE_AREA",
-    "EXEC_SCREEN": "INVOKE_SCREEN",
-})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -142,12 +134,29 @@ class Iconed(ConditionalRow, frozen=True, kw_only=True):
         return Icons.declarations(self.icon)
 
 
+class MemberControl(ConditionalRow, frozen=True, kw_only=True):
+    """Native control drawing one bound RNA member."""
+
+    target: Member
+
+    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+        """Acquires declarations needed by the control's owner."""
+        return acquired_rows((self.target,))
+
+    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+        """Binds the member once and places its native control over the live owner."""
+        return bound(identity, (self.target,), lambda held, layout, _holder, _context: self.draw_member(layout, *held[0]))
+
+    @abstractmethod
+    def draw_member(self, layout: bpy.types.UILayout, descriptor: Descriptor, at: At, /) -> None:
+        """Places the control over the live owner and RNA definition."""
+
+
 class Property(Iconed, frozen=True, kw_only=True):
     """Bound RNA property, native search field, or a caller-drawn member control."""
 
     target: Member
     search: Option[Member] = NOTHING
-    text_align: Option[TextAlign] = NOTHING
     control: Callable[[bpy.types.UILayout, Native, str], None] | None = None
 
     @property
@@ -170,24 +179,21 @@ class Property(Iconed, frozen=True, kw_only=True):
         title = identity.telemetry.settled(self.target.labelled(member, context))
         match held[1:]:
             case ((_, search),):
-                method = FUNCTIONS["prop_search"]
-                iconed = icon_keywords(method, self.icon, icon, layout, context, lambda: (Some(lambda ui: ui.wcol_text), False))
-                place = getattr(layout, method.identifier)
-                seq.iter(lambda label: place(*at, *search, **{**label, **self.keywords, **iconed}))(title.to_list())
+                method, args, options, button = FUNCTIONS["prop_search"], (*at, *search), self.keywords, lambda: (Some(lambda ui: ui.wcol_text), False)
             case _:
-                method = FUNCTIONS["prop"]
                 index = member.index.map(lambda element: {"index": element}).default_value({})
-                alignment = self.text_align.map(lambda align: {"text_align": align}).default_value({})
-                iconed = icon_keywords(method, self.icon, icon, layout, context, lambda: self.widget(member.prop, getattr(*at)))
-                place = getattr(layout, method.identifier)
-                seq.iter(lambda label: place(*at, **{**label, **alignment, **self.keywords, **index, **iconed}))(title.to_list())
+                method, args, options = FUNCTIONS["prop"], at, {**self.keywords, **index}
+                button = partial(self.widget, member, at)
+        place = getattr(layout, method.identifier)
+        styled = icon_keywords(method, self.icon, icon, layout, context, button)
+        seq.iter(lambda caption: place(*args, **{**caption, **options, **styled}))(title.to_list())
 
-    def widget(self, prop: bpy.types.Property, value: object) -> tuple[Option[Widget], bool]:
+    def widget(self, descriptor: Descriptor, at: At) -> tuple[Option[Widget], bool]:
         """Returns the widget Blender draws the button as and whether it draws selected, Nothing for a button drawing as a label."""
         keywords = self.keywords
-        match prop:
+        match descriptor.prop:
             case bpy.types.BoolProperty(array_length=0):
-                return Some(lambda ui: ui.wcol_toggle), bool(value) != (keywords.get("invert_checkbox") is True)
+                return Some(lambda ui: ui.wcol_toggle), bool(descriptor.read(at[0])) != (keywords.get("invert_checkbox") is True)
             case bpy.types.BoolProperty():
                 return Some(lambda ui: ui.wcol_toggle), False
             case bpy.types.EnumProperty() if keywords.get("expand") is True:
@@ -203,12 +209,11 @@ class Property(Iconed, frozen=True, kw_only=True):
 
 
 class OperatorButton(Iconed, frozen=True, kw_only=True):
-    """Operator button over a placement or command with explicit `depress` state and published context members."""
+    """Operator button over a placement or command with published context members."""
 
     target: Placement | Command
     function: bpy.types.Function = FUNCTIONS["operator"]
     published: Mapping[str, ContextMember] = MappingProxyType({})
-    depress: Option[bool] = NOTHING
     invoke: Option[bool] = NOTHING
 
     @property
@@ -234,10 +239,8 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
         line = layout.row(align=True) if self.published else layout
         publish_context(self.published, line, holder, context)
         source, icon, widget = appearance
-        depressed = self.depress.default_with(lambda: self.keywords.get("depress") is True)
-        depress_kw = self.depress.map(lambda value: {"depress": value}).default_value({})
-        iconed = icon_keywords(self.function, source, icon, line, context, lambda: (Some(widget), depressed))
-        identity.telemetry.faulted(draw_button(line, self.function, operator, {**self.keywords, **depress_kw, **iconed}, invoked=self.invoke.default_with(lambda: is_invoked(self.placement.operator))))
+        iconed = icon_keywords(self.function, source, icon, line, context, lambda: (Some(widget), self.keywords.get("depress") is True))
+        identity.telemetry.faulted(draw_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=self.invoke.default_with(lambda: is_invoked(self.placement.operator))))
 
 
 class Opens(Iconed, frozen=True, kw_only=True):
@@ -371,11 +374,11 @@ def icon_keywords(
     """Returns the function's supported icon argument, tinting previews only where they draw."""
     parameters = function.parameters
     match source.to_optional(), icon.to_optional():
+        case str(name), _ if "icon" in parameters:
+            return {"icon": name}
         case _, value if value is not None and "icon_value" in parameters:
             widget, selected = button()
             return {"icon_value": value(Icons.tint(context, layout.emboss, widget, selected=selected))}
-        case str(name), _ if "icon" in parameters:
-            return {"icon": name}
         case _:
             return {}
 
@@ -387,11 +390,22 @@ def is_invoked(operator: object) -> bool:
 
 def draw_button(layout: bpy.types.UILayout, function: bpy.types.Function, operator: tuple[str, Pairs], keywords: Keywords, *, invoked: bool) -> Outcome[None]:
     """Draws the button in its invoke or execute context while preserving the editor scope."""
-    prior = layout.operator_context
-    target = INVOKED_CONTEXTS.get(prior, prior) if invoked else next((execute for execute, invoke in INVOKED_CONTEXTS.items() if invoke == prior), prior)
-    with operator_context(layout, target):
+    previous = layout.operator_context
+    _, _, region = previous.partition("_")
+    mode = "INVOKE" if invoked else "EXEC"
+    context = f"{mode}_{region}"
+    with operator_context(layout, context if is_operator_context(context) else previous):
         properties = getattr(layout, function.identifier)(operator[0], **keywords)
     return filled(operator, properties)
+
+
+def is_operator_context(value: str, /) -> "TypeIs[rna_enums.OperatorContextItems]":
+    """Identifies a native operator execution context through its RNA enum."""
+    match rna_definition(bpy.types.UILayout).properties["operator_context"]:
+        case bpy.types.EnumProperty(enum_items_static=items):
+            return value in items
+        case _:
+            return False
 
 
 def publish_context(members: Mapping[str, ContextMember], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
@@ -458,6 +472,7 @@ __all__ = [
     "Keywords",
     "Layout",
     "LayoutOwner",
+    "MemberControl",
     "Opens",
     "OperatorButton",
     "Property",

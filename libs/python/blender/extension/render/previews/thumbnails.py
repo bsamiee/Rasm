@@ -21,11 +21,11 @@ import msgspec
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.imaging.color.processors import DisplayView, WorkingSpace
+from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.buffers import Depth
 from rasm.imaging.files.formats import Format, Storage
 from rasm.imaging.files.images import ImageFile, read_file
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.fields import Retention
 from rasm.records.stores import content_hash, ContentHash, removed
 
@@ -44,8 +44,8 @@ from ...data.rna.enums import case_choices, choices, enum_choices
 from ...data.rna.paths import rooted
 from ...data.rna.snapshots import Snapshot
 from ...nodes.graph import Graph
-from ...ui.drawing.canvas import Align, Canvas, DrawType, FontStyle, Rect
-from ...ui.drawing.handlers import Drawing, Overlay, Signal
+from ...ui.drawing.canvas import Align, Canvas, FontStyle, Rect
+from ...ui.drawing.handlers import Overlay, Signal
 from ...ui.elements.menus import Append
 from ...ui.elements.panels import Preference
 from ...ui.layout.members import Member
@@ -59,10 +59,10 @@ from ..color.spaces import viewed, working_space
 from ..compositor.motion import rate
 from ..outputs.results import INTERMEDIATES
 from ._nodes import CLAY, lighting_for, rendered, SWATCH
-from ._targets import Editor, enclosing, PreviewScope, PreviewTarget, RenderKind, SETTING, targets
+from ._targets import Editor, PreviewScope, PreviewTarget, RenderKind, SETTING, targets
 from .capture import Readback
 from .fingerprints import fingerprinted
-from .queue import Job, Latest, PreviewFeed, PreviewQueue, Rank
+from .queue import Job, PreviewFeed, PreviewQueue, Rank
 from .runtime import Ambient, PreviewLighting, PreviewMesh, PreviewScene, Studio
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -128,22 +128,6 @@ class Cell(msgspec.Struct, frozen=True, kw_only=True):
     node: str
     key: Hashable
     label: str
-    value: Option[float] = NOTHING
-
-
-class ThumbnailSettings(msgspec.Struct, frozen=True, kw_only=True):
-    """Settings a thumbnail's content hash covers."""
-
-    kind: RenderKind
-    socket: str
-    engine: Snapshot
-    size: int
-    lighting: PreviewLighting
-    view: DisplayView
-    frame: tuple[float, ...]
-    host: tuple[tuple[int, ...], bytes]
-    config: str
-    working: WorkingSpace
 
 
 class ThumbnailExport(bpy.types.PropertyGroup):
@@ -160,7 +144,7 @@ class NodeState:
 
     def __init__(self) -> None:
         """Holds no demand or cell."""
-        self.demands: Latest[PreviewTarget, Hashable, None] = Latest()
+        self.demands: dict[PreviewTarget, Hashable] = {}
         self.cells: dict[Editor, tuple[Cell, ...]] = {}
 
 
@@ -171,7 +155,6 @@ NODE_TEXTURES: Final = Resource[Textures[Option[float]]](made=lambda _identity: 
 class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
     """Drawn part placing cells beside nodes."""
 
-    draw_type: ClassVar[DrawType] = "POST_VIEW"
     identity: Identity
 
     def read(self, _metrics: Metrics, /) -> Outcome[Option[tuple[NodePreviews, tuple[Cell, ...]]]]:
@@ -202,9 +185,15 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
                     canvas.checkered(inner, checker)
                 case False:
                     pass
-            seq.iter(lambda held: canvas.picture(held[0], inner, blend="ALPHA_PREMULT"))(cache_tex.shown(item.key).to_list())
+            cached = cache_tex.shown(item.key)
+            seq.iter(lambda held: canvas.picture(held[0], inner, blend="ALPHA_PREMULT"))(cached.to_list())
             seq.iter(lambda text: canvas.label(text, at=center, color=canvas.theme.text_hi, style=FontStyle(size=style, align=Align.CENTER)))(
-                item.value.filter(lambda _: settings.show_values).map(lambda value: f"{value:.4g}").filter(lambda text: canvas.measured(text, FontStyle(size=points))[0] <= inner.width).to_list()
+                cached
+                .bind(lambda shown: shown[1])
+                .filter(lambda _: settings.show_values)
+                .map(lambda value: f"{value:.4g}")
+                .filter(lambda text: canvas.measured(text, FontStyle(size=points))[0] <= inner.width)
+                .to_list()
             )
             match labeled:
                 case True:
@@ -352,7 +341,6 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         identity: Identity,
         target: PreviewTarget,
         demand: Hashable,
-        token: object,
         size: int,
         kept: frozenset[Hashable],
         limit: int,
@@ -362,7 +350,8 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         view: DisplayView,
     ) -> Outcome[None]:
         """Renders a target into texture cache and previews folder, its uniform value held and stored as a typed header attribute."""
-        state = NODE_STATES[identity]
+        state, textures = NODE_STATES[identity], NODE_TEXTURES[identity]
+        name = identity.identifier(PreviewScene.value)
 
         def pruned() -> Outcome[None]:
             return (
@@ -374,7 +363,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .map(lambda _: None)
             )
 
-        def stored(readback: Readback, name: str) -> Outcome[None]:
+        def stored(readback: Readback) -> Outcome[None]:
             number = readback.uniform
 
             def written_file(digest: ContentHash) -> Outcome[None]:
@@ -387,26 +376,39 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
 
             return (
-                NODE_TEXTURES[identity]
+                textures
                 .stored(demand, readback.plane, limit, kept, metadata=number)
-                .bind(lambda _: written_file(demand) if isinstance(demand, bytes) else Ok(None))
                 .bind(lambda _: self.signal.fired())
-                if state.demands.published(target, token, None)
+                .bind(lambda _: written_file(demand) if isinstance(demand, bytes) else Ok(None))
+                if state.demands.get(target) == demand
                 else Ok(None)
             )
 
-        return (
-            rendered(identity, self.preview, target, size, lighting, world)
-            .bind(lambda readback: readback.formed(view, config))
-            .bind(lambda readback: stored(readback, identity.identifier(PreviewScene.value)))
-        )
+        def evaluated() -> Outcome[None]:
+            return rendered(identity, self.preview, target, size, lighting, world).bind(lambda readback: readback.formed(view, config)).bind(stored)
+
+        def restored(path: Path, image: ImageFile) -> Outcome[None]:
+            number = option.of_optional(try_downcast(float, image.header.getattribute(name)))
+            return (
+                textures
+                .stored(demand, image.pixels, limit, kept, metadata=number)
+                .bind(lambda _: self.signal.fired())
+                .bind(lambda _: catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
+            )
+
+        match demand:
+            case _ if state.demands.get(target) != demand or demand in textures.held:
+                return Ok(None)
+            case bytes() if (path := thumbnail_file(identity, demand)).is_file():
+                return read_file(path, config).to_option().map(lambda image: restored(path, image)).default_with(evaluated)
+            case _:
+                return evaluated()
 
     # --- [FEED]
 
     def jobs(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
         """Writes editor cells and returns a job per target key neither cache nor folder holds."""
         state, metrics = NODE_STATES[identity], Metrics.read()
-        inventory = cache(lambda: thumbnail_paths(identity).map(frozenset[Path]))
         views: dict[Editor, tuple[bpy.types.Scene, bpy.types.SpaceNodeEditor, bpy.types.NodeTree, list[Located]]] = {}
 
         def located(found: Located) -> Outcome[None]:
@@ -430,7 +432,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def keyed(
             node: bpy.types.Node,
             target: PreviewTarget,
-            basis: ThumbnailSettings,
+            basis: ContentHash,
             nested_nodes: tuple[bpy.types.Node, ...],
             images: tuple[bpy.types.Image, ...],
             hashes: Mapping[bpy.types.Node | bpy.types.Image, Option[ContentHash]],
@@ -443,19 +445,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
             )
 
-        def restored_file(key: ContentHash, path: Path, config: PyOpenColorIO.Config, name: str, limit: int, kept: frozenset[Hashable]) -> Outcome[None]:
-            def cached(image: ImageFile) -> Outcome[None]:
-                number = option.of_optional(try_downcast(float, image.header.getattribute(name)))
-                return (
-                    NODE_TEXTURES[identity]
-                    .stored(key, image.pixels, limit, kept, metadata=number)
-                    .bind(lambda _: catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
-                    .map(lambda _: None)
-                )
-
-            return read_file(path, config).bind(cached)
-
-        def planned(settings: NodePreviews, config: PyOpenColorIO.Config, name: str) -> Outcome[tuple[Job, ...]]:
+        def planned(settings: NodePreviews, config: PyOpenColorIO.Config) -> Outcome[tuple[Job, ...]]:
             host, cache_id, working = (bpy.app.version, bpy.app.build_hash), config.getCacheID(config.getCurrentContext()), working_space()
             scale = settings.scale
 
@@ -480,9 +470,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ) -> Outcome[tuple[Hashable, DisplayView]]:
                 def encoded(values: tuple[Snapshot, DisplayView, tuple[float, ...]]) -> Outcome[tuple[Hashable, DisplayView]]:
                     engine, view, frame = values
-                    basis = ThumbnailSettings(
-                        kind=target.kind, socket=target.socket, engine=engine, size=size, lighting=lighting[0], view=view, frame=frame, host=host, config=cache_id, working=working
-                    )
+                    basis = content_hash(PreviewTarget, target.kind, target.socket, engine, size, lighting[0], view.content_key, frame, host, cache_id, working)
                     return keyed(node, target, basis, nested_nodes, lighting[2], hashes).map(lambda found: (found.default_with(object), view))
 
                 return scene_values(scene).bind(encoded)
@@ -517,7 +505,8 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
                     return tuple(itertools.starmap(each, found))
 
-                return combined(rows, enclosing(space), targets(identity, editor, tree, settings))
+                parents = tuple(parent.nodes[name] for item, name in zip(space.path, editor.groups) if (parent := item.node_tree) is not None)
+                return targets(identity, editor, tree, settings).map(lambda found: rows(parents, found))
 
             def hashed(candidates: tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget, int, tuple[bpy.types.Node, ...], bpy.types.Scene, Rank], ...]) -> Outcome[tuple[Job, ...]]:
                 roots = tuple(dict.fromkeys(root for node, _socket, _target, _size, nested_nodes, _scene, _rank in candidates for root in (node, *nested_nodes)))
@@ -542,50 +531,27 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 lighting: Mapping[RenderKind, tuple[PreviewLighting, Graph, tuple[bpy.types.Image, ...]]],
                 plans: tuple[tuple[bpy.types.NodeSocket, PreviewTarget, int, Hashable, Rank, DisplayView], ...],
             ) -> Outcome[tuple[Job, ...]]:
-                wanted = {target: demand for _socket, target, _size, demand, _rank, _view in plans}
-                seq.iter(state.demands.held.__delitem__)(state.demands.held.keys() - wanted.keys())
-                tokens = {target: state.demands.wanting(target, demand)[1] for target, demand in wanted.items()}
+                state.demands = {target: demand for _socket, target, _size, demand, _rank, _view in plans}
                 kept = frozenset(demand for _socket, _target, _size, demand, held, _view in plans if held is not Rank.REST)
-
-                def shown(ready: frozenset[Hashable]) -> Outcome[tuple[Job, ...]]:
-                    cells = {
-                        editor: tuple(
-                            Cell(node=target.node, key=demand, label=socket.name, value=option.of_optional(NODE_TEXTURES[identity].held.get(demand)).bind(lambda held: held[1]))
-                            for socket, target, _size, demand, _rank, _view in group
+                cells = {
+                    editor: tuple(Cell(node=target.node, key=demand, label=socket.name) for socket, target, _size, demand, _rank, _view in group)
+                    for editor, group in itertools.groupby(plans, key=lambda plan: plan[1].editor)
+                }
+                changed, state.cells = cells != state.cells, cells
+                textures = NODE_TEXTURES[identity]
+                return self.signal.fired(changed=changed).map(
+                    lambda _: tuple(
+                        Job(
+                            place=target,
+                            key=demand,
+                            rank=rank,
+                            run=partial(self.thumbnailed, identity, target, demand, size, kept, settings.limit, light, world, config, view),
+                            playback=settings.frames,
                         )
-                        for editor, group in itertools.groupby(plans, key=lambda plan: plan[1].editor)
-                    }
-                    changed, state.cells = cells != state.cells, cells
-                    return self.signal.fired(changed=changed).map(
-                        lambda _: tuple(
-                            Job(
-                                place=target,
-                                key=demand,
-                                rank=rank,
-                                run=partial(self.thumbnailed, identity, target, demand, tokens[target], size, kept, settings.limit, light, world, config, view),
-                                playback=settings.frames,
-                            )
-                            for _socket, target, size, demand, rank, view in plans
-                            if demand not in ready
-                            for light, world, _images in (lighting[target.kind],)
-                        )
+                        for _socket, target, size, demand, rank, view in plans
+                        if demand not in textures.held
+                        for light, world, _images in (lighting[target.kind],)
                     )
-
-                return (
-                    accumulated(
-                        Ok(Some(key))
-                        if key in NODE_TEXTURES[identity].held
-                        else (
-                            inventory().bind(
-                                lambda files: restored_file(key, path, config, name, settings.limit, kept).map(lambda _: Some(key)) if (path := thumbnail_file(identity, key)) in files else Ok(NOTHING)
-                            )
-                            if isinstance(key, bytes)
-                            else Ok(NOTHING)
-                        )
-                        for key in dict.fromkeys(wanted.values())
-                    )
-                    .map(lambda parts: frozenset(key for part in parts for key in part.to_list()))
-                    .bind(shown)
                 )
 
             return accumulated(viewed_in(editor, *sources) for editor, sources in views.items()).map(lambda parts: tuple(itertools.chain.from_iterable(parts))).bind(hashed)
@@ -593,7 +559,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return NODE_PREVIEWS.read(identity).bind(
             lambda settings: (
                 rooted(bpy.types.WindowManager, context).bind(lambda manager: accumulated(map(located, areas(manager.windows)))).map(lambda _: None) if settings.enabled else Ok(None)
-            ).bind(lambda _: planned(settings, PyOpenColorIO.GetCurrentConfig(), identity.identifier(PreviewScene.value)))
+            ).bind(lambda _: planned(settings, PyOpenColorIO.GetCurrentConfig()))
         )
 
     # --- [SECTIONS]
@@ -630,7 +596,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def forgotten(switch: Callable[[NodePreviews], bool]) -> Outcome[None]:
             def cleared(_settings: NodePreviews) -> None:
-                NODE_STATES[identity].demands.cleared()
+                NODE_STATES[identity].demands.clear()
                 PreviewQueue.invalidate(identity, feed=self.jobs)
 
             return NODE_PREVIEWS.read(identity).map(lambda settings: Some(settings).filter(switch).map(cleared).default_value(None))
@@ -639,7 +605,8 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Ok(None) if scene.session_uid in INTERMEDIATES[identity] else forgotten(lambda settings: settings.automatic)
 
         area = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=Some(self.condition))
-        overlay = Overlay(drawing=Drawing(area=area, part=NodeThumbnails(identity=identity), refreshes=(self.signal,)))
+        thumbnails = NodeThumbnails(identity=identity)
+        overlay = Overlay(area=area, read=thumbnails.read, drawn=thumbnails.drawn, draw_type="POST_VIEW", refreshes=(self.signal,))
         keymap = Keymap(
             keymap="Node Editor",
             bindings=((Chord(type="P", ctrl=1, alt=1), Placement(self.toggle)), (Chord(type="Z", ctrl=1, alt=1), Placement(self.enlarge)), (Chord(type="R", ctrl=1, alt=1), Placement(self.refresh))),
@@ -672,11 +639,10 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def rerendered(self, identity: Identity, paths: Option[tuple[Path, ...]] = NOTHING) -> Outcome[None]:
         """Removes held textures, failures, and demand files, or supplied files, for a fresh render."""
         state = NODE_STATES[identity]
-        dropped = state.demands.held.copy()
-        state.demands.cleared()
-        PreviewQueue.forced(identity, dropped)
+        dropped, state.demands = state.demands, {}
+        PreviewQueue.forced(identity, dropped, feed=self.jobs)
         NODE_TEXTURES[identity].cleared()
-        files = paths.default_with(lambda: tuple(thumbnail_file(identity, key) for key in dict.fromkeys(key for key, _, _ in dropped.values()) if isinstance(key, bytes)))
+        files = paths.default_with(lambda: tuple(thumbnail_file(identity, key) for key in dict.fromkeys(dropped.values()) if isinstance(key, bytes)))
         return accumulated(removed(path) for path in files).bind(lambda _: self.signal.fired())
 
 

@@ -328,13 +328,13 @@ def primary(
     return saturated(contrasted, saturation)
 
 
-def gamut_compression(color: Expr, *, limits: tuple[Expr, Expr, Expr], thresholds: tuple[Expr, Expr, Expr], power: Expr) -> Expr:
+def gamut_compression(color: Expr, *, limits: tuple[Expr | float, Expr | float, Expr | float], thresholds: tuple[Expr | float, Expr | float, Expr | float], power: Expr | float) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
     achromatic = math("MAXIMUM", math("MAXIMUM", channels[0], channels[1]), channels[2])
     sign, inverse = math("SIGN", achromatic), 1.0 / power
 
-    def channel(value: Expr, bound: Expr, floor: Expr) -> Expr:
+    def channel(value: Expr, bound: Expr | float, floor: Expr | float) -> Expr:
         headroom = 1.0 - floor
         scale = headroom / (1.0 - (headroom / (bound - floor)) ** power) ** inverse
         distance = sign - value / abs(achromatic)

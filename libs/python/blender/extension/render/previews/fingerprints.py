@@ -2,9 +2,8 @@
 
 from collections.abc import Iterable, Iterator
 from contextlib import nullcontext
-from functools import cache, partial, reduce
-import itertools
-from itertools import product, takewhile
+from functools import cache, partial
+from itertools import count, product, takewhile
 import math
 from typing import Final, overload
 
@@ -24,42 +23,33 @@ from ...data.ids.images import pixels
 from ...data.ids.references import IdName
 from ...data.lifecycle.registration import Resource
 from ...data.rna.descriptors import Descriptor, DTYPES, Value
-from ...data.rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at
+from ...data.rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at, subclass
 from ...data.rna.snapshots import Capture, Snapshot
 from ...errors import HostReason
+from ...nodes.addressing import interface_sockets, runtime_socket
 from ...nodes.trees import endpoints
 from ..color.spaces import working_space
+from ..compositor.inputs import inputs_of, read_value
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Elements[T] = bpy.types.bpy_prop_collection[T]
 type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
-type ScalarValue = bool | int | float | str | tuple[float | int | bool, ...] | None
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class HotFingerprint(msgspec.Struct, frozen=True, kw_only=True):
-    """L1 hot fingerprint (<0.1ms): monotonic revision + cheap scalar RNA tuple with zero Snapshot.capture, zero DiGraph, and zero pixel readback."""
+    """Current scene and effect inputs without deep graph or image reads."""
 
     revision: int
     scene_uid: int
     frame: float
     slot: int | None
     color_config: tuple[str, ...]
-    view_settings: tuple[ScalarValue, ...]
-    active_effect_sockets: tuple[tuple[str, bool, bool, int, tuple[tuple[str, ScalarValue], ...]], ...]
-
-    @property
-    def digest(self) -> ContentHash:
-        """Compact content hash of the L1 hot state."""
-        return content_hash(HotFingerprint, self)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [L1_HOT_FINGERPRINT]
+    view_settings: tuple[Value, ...]
+    active_effect_sockets: tuple[tuple[str, bool, bool, int, tuple[tuple[str, Value], ...]], ...]
 
 
 class Revisions:
@@ -69,7 +59,7 @@ class Revisions:
 
     def __init__(self) -> None:
         """Starts with no scene updates."""
-        self._clock = itertools.count(1)
+        self._clock = count(1)
         self._baseline = 0
         self._scenes: dict[int, int] = {}
 
@@ -94,37 +84,26 @@ class Revisions:
 REVISIONS: Final = Resource[Revisions](made=lambda _identity: nullcontext(Revisions()))
 
 
-def scalar_socket_value(value: object) -> ScalarValue:
-    """Normalizes a cheap RNA input socket value into a hashable scalar or fixed tuple without reading pixel buffers."""
-    match value:
-        case bool() | int() | float() | str() | None:
-            return value
-        case bpy.types.ID() as block:
-            return block.session_uid
-        case Iterable() as values:
-            return tuple(float(item) if isinstance(item, float) else int(item) if isinstance(item, int | bool) else 0 for item in values)
-        case _:
-            return None
-
-
-def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, bool, bool, int, tuple[tuple[str, ScalarValue], ...]]:
-    """Reads an effect entry's active flags, node-group UID, and scalar input values in O(inputs) without Snapshot.capture."""
+def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, bool, bool, int, tuple[tuple[str, Value], ...]]:
+    """Reads an effect's live inputs by native interface identifier."""
     group = entry.node_group
-    group_uid = group.session_uid if group is not None else 0
-    raw_inputs = getattr(getattr(entry, "properties", None), "inputs", None)
-    sockets: tuple[tuple[str, ScalarValue], ...] = tuple((item.identifier, scalar_socket_value(getattr(item, "value", None))) for item in raw_inputs) if raw_inputs is not None else ()
-    return (entry.name, entry.enable_for_render, entry.enable_for_preview, group_uid, sockets)
+    sockets = (
+        tuple((socket.identifier, value) for socket in interface_sockets(group, "INPUT") for value in runtime_socket(entry, socket.identifier).bind(read_value).to_option().to_list())
+        if group is not None
+        else ()
+    )
+    return entry.name, entry.enable_for_render, entry.enable_for_preview, group.session_uid if group is not None else 0, sockets
 
 
 def hot_fingerprint(revision: int, scene: bpy.types.Scene, /, *, slot: int | None = None) -> HotFingerprint:
-    """Computes the L1 hot fingerprint (<0.1ms) using only monotonic revision and direct scalar RNA reads."""
+    """Reads direct native inputs alongside the last scene invalidation."""
     display = scene.display_settings
     view = scene.view_settings
     colorspace = bpy.data.colorspace
     working = working_space()
     render_image = scene.render_image
     active_slot = slot if slot is not None else (render_image.render_slots.active_index if render_image is not None and render_image.render_slots.active is not None else None)
-    view_tuple: tuple[ScalarValue, ...] = (
+    view_tuple: tuple[Value, ...] = (
         display.display_device,
         display.emulation,
         view.view_transform,
@@ -166,6 +145,7 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
     Returns:
         Content hash or tuple of hashes, Nothing for transient images or uncaptured external content, capture faults in root and dependency order.
     """
+    roots = frozenset(owner if isinstance(owner, tuple) else (owner,))
 
     def sealed(
         subject: Subject,
@@ -176,27 +156,19 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
         needs: Iterable[Subject | tuple[Subject]] = (),
     ) -> Outcome[Option[ContentHash]]:
         """Hashes captured records, then folds in the hash of each referenced block and need, Nothing once one has none."""
-        held = accumulated(
-            captured.bind(
-                lambda part: accumulated(hashed(block) if isinstance(block, bpy.types.NodeTree | bpy.types.Image) else Ok(NOTHING) for block in part[1]).map(lambda hashes: (part[0], hashes))
-            )
-            for captured in captures
-        )
-        return combined(
-            lambda held_parts, needed: (
-                Some((*(upstream for _, hashes in held_parts for upstream in hashes), *needed))
-                .filter(lambda hashes: NOTHING not in hashes)
-                .map(
-                    lambda hashes: reduce(
-                        partial(content_hash, type(subject)),
-                        (key for upstream in hashes for key in upstream.to_list()),
-                        content_hash(type(subject), *(record for record, _ in held_parts), *records, arrays=arrays),
-                    )
+        held = accumulated(captures)
+
+        def combined_parts(parts: tuple[tuple[object, Iterable[bpy.types.ID | None]], ...]) -> Outcome[Option[ContentHash]]:
+            references = dict.fromkeys(reference for _, linked in parts for reference in linked)
+            return accumulated((*(hashed(reference) if reference is not None else Ok(NOTHING) for reference in references), *map(hashed, needs))).map(
+                lambda keys: (
+                    Some(content_hash(type(subject), *(record for record, _ in parts), *records, *(digest for key in keys for digest in key.to_list()), arrays=arrays))
+                    if all(key.is_some() for key in keys)
+                    else NOTHING
                 )
-            ),
-            held,
-            accumulated(map(hashed, needs)),
-        )
+            )
+
+        return held.bind(combined_parts)
 
     def references[T](struct: Native, tree: Tree[T, RnaPath, RnaPath]) -> Iterable[bpy.types.ID | None]:
         """Returns each block the captured values reference once, in first-seen order, `None` standing for an external file."""
@@ -350,6 +322,13 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
         )
 
     def members(block: bpy.types.ID) -> Outcome[Option[ContentHash]]:
+        def valued(descriptor: Descriptor) -> bool:
+            match descriptor.prop:
+                case bpy.types.CollectionProperty(fixed_type=fixed) | bpy.types.PointerProperty(fixed_type=fixed):
+                    return fixed is not None and (fixed.identifier == bpy.types.ID.__name__ or subclass(bpy.types.ID, fixed.identifier).is_ok())
+                case _:
+                    return True
+
         native = Capture[Value | tuple[IdName | None, ...]](
             block,
             lambda descriptor, struct, _compound: Some(
@@ -357,7 +336,7 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
                 if isinstance(descriptor.prop, bpy.types.CollectionProperty)
                 else descriptor.read(struct)
             ),
-            valued=Some(lambda descriptor: not isinstance(descriptor.prop, bpy.types.CollectionProperty | bpy.types.PointerProperty) or isinstance(descriptor.prop.fixed_type, bpy.types.ID)),
+            valued=Some(valued),
             inactive=True,
         )
         captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, HostReason.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
@@ -369,26 +348,23 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
         return sealed(block, (captured,), bones)
 
     def item(block: bpy.types.Object) -> Outcome[Option[ContentHash]]:
-        earlier = tuple(takewhile(lambda modifier: before_modifier != Some(modifier.name), block.modifiers))
+        earlier = tuple(takewhile(lambda modifier: block not in roots or before_modifier != Some(modifier.name), block.modifiers))
         data = tuple(option.of_optional(block.data).to_list())
         selection = Descriptor.saved(block, lambda prop: prop != bpy.types.Object.bl_rna.properties["modifiers"])
         return sealed(
             block,
             (
-                captured.map(lambda part: (part[0], tuple(None for held in part[1] if not isinstance(held, bpy.types.NodeTree) if held not in data)))
+                captured.map(lambda part: (part[0], tuple(held for held in part[1] if held not in data)))
                 for captured in (capture(block, Some(selection)), *map(capture, block.modifiers[: len(earlier) + 1]))
             ),
             (msgspec.msgpack.encode(tuple(group.name for group in block.vertex_groups)),),
-            needs=(
-                *(group for modifier in earlier if isinstance(modifier, bpy.types.NodesModifier) for group in option.of_optional(modifier.node_group).to_list()),
-                *((held,) if block.vertex_groups else held for held in data),
-            ),
+            needs=((held,) if block.vertex_groups else held for held in data),
         )
 
     def effect(entry: bpy.types.SceneCompositorEffect) -> Outcome[Option[ContentHash]]:
         return sealed(
             entry,
-            map(capture, struct_at(entry, ("properties", "inputs")).to_list()),
+            map(capture, inputs_of(entry).to_option().to_list()),
             (msgspec.msgpack.encode((entry.enable_for_render, entry.enable_for_preview)),),
             needs=option.of_optional(entry.node_group).to_list(),
         )
@@ -399,9 +375,21 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
         links.add_nodes_from(tree.nodes)
         return links
 
+    active: set[Subject | tuple[Subject]] = set()
+
     @cache
     def hashed(key: Subject | tuple[Subject]) -> Outcome[Option[ContentHash]]:
-        """Hashes each subject once, a mesh in a tuple of its own together with its vertex group weights."""
+        match key in active:
+            case True:
+                return Ok(NOTHING)
+            case False:
+                active.add(key)
+        try:
+            return captured_subject(key)
+        finally:
+            active.remove(key)
+
+    def captured_subject(key: Subject | tuple[Subject]) -> Outcome[Option[ContentHash]]:
         match key:
             case (bpy.types.Mesh() as mesh,):
                 weights = (value for index, vertex in enumerate(mesh.vertices) for element in vertex.groups for value in (index, element.group, element.weight))
@@ -430,8 +418,3 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
             return hashed((owner,) if weighted else owner)
         case _:
             return accumulated(hashed((subject,) if weighted else subject) for subject in owner)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["REVISIONS", "HotFingerprint", "Revisions", "fingerprinted"]

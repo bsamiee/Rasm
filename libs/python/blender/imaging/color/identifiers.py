@@ -30,3 +30,11 @@ def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[Py
                 .filter(lambda space: space.getInteropID() in identities)
                 .or_else_with(declared)
             )
+
+
+def named_space(config: PyOpenColorIO.Config, name: str, /, *, interop_id: str | None = None) -> Option[PyOpenColorIO.ColorSpace]:
+    """Resolves a native OCIO name, alias or role, falling back to an explicit interoperability ID."""
+    return option.of_optional(config.getColorSpace(name)).or_else_with(lambda: interop_space(config, name if interop_id is None else interop_id))
+
+
+__all__ = ["interop_space", "named_space"]

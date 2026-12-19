@@ -3,7 +3,6 @@
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
-from itertools import starmap
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING
@@ -11,6 +10,7 @@ from typing import Literal, TYPE_CHECKING
 import bpy
 from bpy_extras.io_utils import path_reference, poll_file_object_drop
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -20,14 +20,14 @@ from rasm.records.stores import files_copied
 
 from ..commands.native import called, Operation, Setting
 from ..commands.operators import Operator
-from ..data.ids.ownership import retained, tracked
+from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import rna_definition, Struct, subclass
 from ..data.rna.properties import length_scale
-from ..data.rna.snapshots import assigned
 from ..errors import HostReason
+from .sessions import edited, restored
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -66,27 +66,6 @@ class Interchange[I: bpy.types.PropertyGroup, E: bpy.types.PropertyGroup](msgspe
         return (*self.importing.to_list(), *self.exporting.to_list(), kind)
 
 
-class References(msgspec.Struct, frozen=True, kw_only=True):
-    """Export path mode and optional destination subfolder for copied external files."""
-
-    mode: Literal["AUTO", "ABSOLUTE", "RELATIVE", "MATCH", "STRIP", "COPY"] | None = None
-    subfolder: str | None = None
-
-    def path(self, filepath: str, destination: Path, library: Option[bpy.types.Library] = NOTHING) -> Outcome[str]:
-        """Copies referenced files, returning export path."""
-        copies: set[tuple[str, str]] = set()
-        reference = path_reference(
-            filepath,
-            bpy.path.abspath("//"),
-            str(destination),
-            copy_set=copies,
-            library=library.to_optional(),
-            **option.of_optional(self.mode).map(lambda mode: {"mode": mode}).default_value({}),
-            **option.of_optional(self.subfolder).map(lambda folder: {"copy_subdir": folder}).default_value({}),
-        )
-        return files_copied((Path(source), Path(target)) for source, target in copies).map(lambda _: reference)
-
-
 class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
     """File and operator settings for a collection import or export through its file handler."""
 
@@ -94,21 +73,28 @@ class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
     path: str
     values: Mapping[str, Value] = MappingProxyType({})
 
-    def applied(self, item: bpy.types.CollectionImport | bpy.types.CollectionExport, /) -> Outcome[None]:
-        """Writes the collection file path and its operator settings."""
+    def applied(self, item: bpy.types.CollectionImport | bpy.types.CollectionExport, /, *, rollback: ExitStack | None = None) -> Outcome[None]:
+        """Writes the file path and operator settings together."""
         settings = item.import_properties if isinstance(item, bpy.types.CollectionImport) else item.export_properties
-        properties = (
-            option
-            .of_optional(settings)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, item, member=self.handler))
-            .bind(lambda group: assigned(group, {(key,): value for key, value in self.values.items()}))
-            if self.values
-            else Ok(None)
-        )
-        return properties.bind(lambda _: assigned(item, {("filepath",): self.path}))
+        with ExitStack() as changes:
+            properties = (
+                option.of_optional(settings).to_result_with(lambda: Fault.of(Reason.ABSENT, item, member=self.handler)).bind(lambda group: edited(changes, group, self.values))
+                if self.values
+                else Ok(None)
+            )
+            return retained(properties.bind(lambda _: edited(changes, item, {"filepath": self.path})), changes, option.of_optional(rollback))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def referenced(
+    filepath: str, destination: Path, /, *, mode: Literal["AUTO", "ABSOLUTE", "RELATIVE", "MATCH", "STRIP", "COPY"] = "AUTO", copy_subdir: str = "", library: bpy.types.Library | None = None
+) -> Outcome[str]:
+    """Resolves a Blender export reference and copies its source when requested."""
+    copies: set[tuple[str, str]] = set()
+    path = path_reference(filepath, bpy.path.abspath("//"), str(destination), mode=mode, copy_subdir=copy_subdir, copy_set=copies, library=library)
+    return files_copied((Path(source), Path(target)) for source, target in copies).map(lambda _: path)
 
 
 def dropped_in(spaces: frozenset["rna_enums.SpaceTypeItems"], context: bpy.types.Context) -> bool:
@@ -131,68 +117,78 @@ def operator_id(properties: Struct | None, /) -> str:
 
 
 def exporters_configured(collection: bpy.types.Collection, exporters: Mapping[str, CollectionFile]) -> Outcome[None]:
-    """Reconciles collection exporters by name, removing created exporters if any write refuses."""
+    """Prepares every exporter before removing superseded rows."""
     held = collection.exporters
     existing = dict(held.items())
-    request = f"{collection!r}.exporters"
+    name_field = Descriptor.of(bpy.types.CollectionExport, ("name",), bpy.types.StringProperty).prop
 
-    with ExitStack() as cleanup:
+    def configure() -> Outcome[None]:
+        with ExitStack() as rollback:
+            active = collection.active_exporter_index
+            rollback.callback(setattr, collection, "active_exporter_index", active)
 
-        def made(name: str, handler: str) -> Outcome[bpy.types.CollectionExport]:
-            try:
-                item = held.new(type=handler, name=name)  # ty: ignore[invalid-argument-type]
-            except (ReferenceError, RuntimeError, TypeError) as error:
-                return Error(Fault.of(HostReason.REFUSED, request, error))
-            return tracked(cleanup, held.remove, Ok(item))
-
-        def placed(name: str, exporter: CollectionFile) -> Outcome[None]:
-            def updated() -> Outcome[None]:
+            def prepared(name: str, spec: CollectionFile) -> Outcome[bpy.types.CollectionExport | None]:
                 prior = existing.get(name)
-                operator = subclass(bpy.types.FileHandler, exporter.handler).map(lambda handler: handler.bl_export_operator).default_value("")
-                match prior:
-                    case bpy.types.CollectionExport() as item if operator and operator_id(item.export_properties) == operator:
-                        return exporter.applied(item)
-                    case _:
-                        return made(name, exporter.handler).bind(
-                            lambda item: (
-                                exporter
-                                .applied(item)
-                                .bind(lambda _: catch(held.remove, exception=RuntimeError)(prior).map_error(partial(Fault.of, HostReason.REFUSED, request)) if prior is not None else Ok(None))
-                                .bind(lambda _: assigned(item, {("name",): name}))
-                            )
-                        )
+                with ExitStack() as candidate:
+                    made = held.new(type=spec.handler, name=name)  # ty: ignore[invalid-argument-type]
+                    candidate.callback(held.remove, made)
+                    if prior is not None and operator_id(prior.export_properties) == operator_id(made.export_properties):
+                        return spec.applied(prior, rollback=rollback).map(lambda _: None)
+                    return retained(spec.applied(made).map(lambda _: made), candidate, Some(rollback))
 
-            return Descriptor.resolve(bpy.types.CollectionExport, ("name",), bpy.types.StringProperty).bind(lambda field: Descriptor.validated(field.prop, name)).bind(lambda _: updated())
+            def commit(rows: tuple[bpy.types.CollectionExport | None, ...]) -> Outcome[None]:
+                replacements = {name: row for name, row in zip(exporters, rows, strict=True) if row is not None}
+                seq.iter(held.remove)(row for name, row in existing.items() if name in replacements or name not in exporters)
+                seq.iter(lambda pair: setattr(pair[1], "name", pair[0]))(replacements.items())
+                if not replacements:
+                    collection.active_exporter_index = active
+                return retained(Ok(None), rollback)
 
-        def completed(_: tuple[None, ...]) -> Outcome[None]:
+            return accumulated(Descriptor.validated(name_field, name).bind(lambda _: prepared(name, exporter)) for name, exporter in exporters.items()).bind(commit)
+
+    try:
+        return configure()
+    except (ReferenceError, RuntimeError, TypeError) as error:
+        return Error(Fault.of(HostReason.REFUSED, collection, error, member="exporters"))
+
+
+def importer_configured(
+    collection: bpy.types.Collection, importer: CollectionFile, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, replace: bool = False
+) -> Outcome[bpy.types.CollectionImport]:
+    """Sets importer properties. Replacing its handler can remove previously imported data."""
+
+    def configure(owner: bpy.types.Collection, /) -> Outcome[bpy.types.CollectionImport]:
+        override = Some(bpy.context.temp_override(collection=owner, scene=scene, view_layer=view_layer))
+        fresh = owner.importer is None
+        with ExitStack() as rollback:
+
+            def applied(item: bpy.types.CollectionImport) -> Outcome[bpy.types.CollectionImport]:
+                if fresh:
+                    rollback.callback(lambda: restored(called(bpy.ops.collection.importer_remove, {}, override=override)))
+                return importer.applied(item).map(lambda _: item)
+
             return retained(
-                accumulated(catch(held.remove, exception=RuntimeError)(item).map_error(partial(Fault.of, HostReason.REFUSED, request)) for name, item in existing.items() if name not in exporters),
-                cleanup,
-            ).map(lambda _: None)
+                called(bpy.ops.collection.importer_add, {"name": importer.handler}, override=override)
+                .bind(lambda _: option.of_optional(owner.importer).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member="importer")))
+                .bind(applied),
+                rollback,
+            )
 
-        return accumulated(starmap(placed, exporters.items())).bind(completed)
+    def replaced() -> Outcome[bpy.types.CollectionImport]:
+        with ExitStack() as temporary:
+            candidate = bpy.data.collections.new(importer.handler)
+            temporary.callback(bpy.data.collections.remove, candidate)
+            override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
+            return configure(candidate).bind(lambda _: called(bpy.ops.collection.importer_remove, {}, override=override)).bind(lambda _: configure(collection))
 
-
-def importer_configured(collection: bpy.types.Collection, importer: CollectionFile, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.CollectionImport]:
-    """Configures a Blender 5.4 `Collection.importer` over `handler`, replacing any mismatched importer before writing `filepath` and `import_properties`."""
-    override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
-
-    def added() -> Outcome[bpy.types.CollectionImport]:
-        return called(bpy.ops.collection.importer_add, {"name": importer.handler, "filepath": importer.path}, override=override).bind(
-            lambda _: option.of_optional(collection.importer).to_result_with(lambda: Fault.of(Reason.ABSENT, collection, member="importer"))
-        )
-
-    def ensured() -> Outcome[bpy.types.CollectionImport]:
-        operator = subclass(bpy.types.FileHandler, importer.handler).map(lambda handler: handler.bl_import_operator).default_value("")
-        match collection.importer:
-            case bpy.types.CollectionImport() as existing if operator and operator_id(existing.import_properties) == operator:
-                return Ok(existing)
-            case bpy.types.CollectionImport():
-                return called(bpy.ops.collection.importer_remove, {}, override=override).bind(lambda _: added())
-            case None:
-                return added()
-
-    return ensured().bind(lambda item: importer.applied(item).map(lambda _: item))
+    operator = subclass(bpy.types.FileHandler, importer.handler).map(lambda handler: handler.bl_import_operator).default_value("")
+    match collection.importer:
+        case bpy.types.CollectionImport() as current if operator and operator_id(current.import_properties) == operator:
+            return importer.applied(current).map(lambda _: current)
+        case bpy.types.CollectionImport() if replace:
+            return configure(collection).or_else_with(lambda _: replaced())
+        case _:
+            return configure(collection)
 
 
 def exported(operator: Operation, collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, **params: Setting) -> Outcome[Path]:
@@ -219,4 +215,4 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CollectionFile", "Interchange", "References", "dropped_in", "exported", "exporters_configured", "exporters_run", "importer_configured", "length"]
+__all__ = ["CollectionFile", "Interchange", "dropped_in", "exported", "exporters_configured", "exporters_run", "importer_configured", "length", "referenced"]

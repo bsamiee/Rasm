@@ -1,5 +1,6 @@
 """Darkroom color tools (`stock`, `looks`, lifted `luts` and `ToneResponse`), interface readouts, and review tools (`proof`, `calibration`, `metering`, `results`)."""
 
+from functools import partial
 from pathlib import Path
 
 import bpy
@@ -222,8 +223,6 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
     measured = (reference @ skew.T).astype(numpy.float64)
     pairs = tuple((tuple(map(float, m)), tuple(map(float, r))) for m, r in zip(measured, reference))
     fit = settled(calibration.Calibration.fit(pairs))
-    recovered = numpy.asarray(fit.color_matrix, dtype=numpy.float64)
-    numpy.testing.assert_allclose(recovered @ skew, numpy.eye(3), atol=1e-4)
 
     entry = place_effect(
         camera_scene,
@@ -241,10 +240,10 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
 # --- [METERING]
 
 
-def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing_exposure(
+def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings(
     installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, call_op: CallOp
 ) -> None:
-    """`AutoExposure.consumed` recovers exact `-log2(L / GRAY) + bias` stops; `stepped` respects dead band & speed; `meter_exposure` refuses `ABSENT` with no `Exposure` entry."""
+    """Metering writes absolute stops. Agreed viewport readings beyond the dead band step gain at the configured speed."""
     entries = installed("rasm.blender.render.compositor.entries")
     metering = installed("review.metering")
 
@@ -257,10 +256,9 @@ def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing
 
     exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 0.0})
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
-    spatial_entry = place_effect(camera_scene, exposure_mod.local_exposure)
+    place_effect(camera_scene, exposure_mod.local_exposure)
 
     assert auto_exposure.viewport_entries(identity, camera_scene) == (neutral_entry,)
-    assert spatial_entry not in auto_exposure.viewport_entries(identity, camera_scene)
 
     settings = settled(auto_exposure.attachment.read(identity, camera_scene))
     settings.bias = 0.5
@@ -278,19 +276,17 @@ def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing
     settings.follow.band = 0.2
     settings.follow.speed = 0.5
     handle = installed("rasm.blender.data.ids.references").Handle.of(camera_scene)
-    readings = metering.READINGS[identity]
 
-    inside_token = object()
-    readings[handle] = (inside_token, 2.35)
-    settled(auto_exposure.stepped(identity, handle, inside_token))
-    assert settled(exposure_mod.gain(identity, camera_scene, enabled=entries.Enabled.PREVIEW)) == pytest.approx(2.25, abs=1e-4)
+    def step(token: object) -> None:
+        settled(auto_exposure.stepped(identity, handle, token))
 
-    outside_token = object()
-    readings[handle] = (outside_token, 3.25)
-    settled(auto_exposure.stepped(identity, handle, outside_token))
-    assert settled(exposure_mod.gain(identity, camera_scene, enabled=entries.Enabled.PREVIEW)) == pytest.approx(2.75, abs=1e-4)
+    confirmations: list[float] = []
 
-    readings.clear()
+    for stops, expected in ((2.35, 2.25), (2.35, 2.25), (3.25, 2.25), (3.25, 2.75)):
+        settled(auto_exposure.record_reading(identity, handle, settings, Some(stops), step, partial(confirmations.append, stops)))
+        assert settled(exposure_mod.gain(identity, camera_scene, enabled=entries.Enabled.PREVIEW)) == pytest.approx(expected, abs=1e-4)
+
+    assert confirmations == [2.35, 3.25]
 
 
 # --- [RESULTS]

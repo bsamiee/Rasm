@@ -19,6 +19,7 @@ from numpy.typing import NDArray
 from rasm.blender.data.ids.ownership import copied_block
 from rasm.blender.data.rna.snapshots import Snapshot
 from rasm.blender.nodes.sockets import new_group
+from rasm.blender.scene.cameras import matrix_rows
 from rasm.testing.arrays import synthetic_hdr_grid
 from rasm.testing.outcomes import settled
 
@@ -35,18 +36,23 @@ def _set_socket(socket: bpy.types.NodeSocket, value: float | tuple[float, float,
             raise TypeError(f"Unsupported socket assignment {type(socket).__name__} = {value!r}")
 
 
-def _pbr_material(name: str, base_color: tuple[float, float, float, float], *, roughness: float = 0.35, transmission: float = 0.0, metallic: float = 0.0) -> bpy.types.Material:
+def _surface_material(name: str, kind: type[bpy.types.ShaderNode], /) -> tuple[bpy.types.Material, bpy.types.Node]:
     material = bpy.data.materials.new(name)
     tree = material.node_tree
     assert tree is not None
     tree.nodes.clear()
     output = tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__)
-    bsdf = tree.nodes.new(bpy.types.ShaderNodeBsdfPrincipled.__name__)
+    shader = tree.nodes.new(kind.__name__)
+    tree.links.new(shader.outputs[0], output.inputs["Surface"])
+    return material, shader
+
+
+def _pbr_material(name: str, base_color: tuple[float, float, float, float], *, roughness: float = 0.35, transmission: float = 0.0, metallic: float = 0.0) -> bpy.types.Material:
+    material, bsdf = _surface_material(name, bpy.types.ShaderNodeBsdfPrincipled)
     _set_socket(bsdf.inputs["Base Color"], base_color)
     _set_socket(bsdf.inputs["Roughness"], roughness)
     _set_socket(bsdf.inputs["Metallic"], metallic)
     _set_socket(bsdf.inputs["Transmission Weight"], transmission)
-    tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
     return material
 
 
@@ -63,11 +69,8 @@ def _subdivided_box_mesh(name: str, size: tuple[float, float, float], *, cuts: i
         bmesh.ops.triangulate(bm, faces=bm.faces[:])
         mesh = bpy.data.meshes.new(name)
         bm.to_mesh(mesh)
-    match material:
-        case bpy.types.Material():
-            mesh.materials.append(material)
-        case None:
-            pass
+    if material is not None:
+        mesh.materials.append(material)
     mesh.update()
     return mesh
 
@@ -87,13 +90,7 @@ def emission_plane(scene: bpy.types.Scene, /, *, size: float, name: str) -> tupl
     half = size / 2.0
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(((-half, -half, 0.0), (half, -half, 0.0), (half, half, 0.0), (-half, half, 0.0)), (), ((0, 1, 2, 3),))
-    material = bpy.data.materials.new(name)
-    tree = material.node_tree
-    assert tree is not None
-    tree.nodes.clear()
-    output = tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__)
-    emitter = tree.nodes.new(bpy.types.ShaderNodeEmission.__name__)
-    tree.links.new(emitter.outputs[0], output.inputs["Surface"])
+    material, emitter = _surface_material(name, bpy.types.ShaderNodeEmission)
     color = emitter.inputs["Color"]
     assert isinstance(color, bpy.types.NodeSocketColor)
     mesh.materials.append(material)
@@ -109,30 +106,30 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     brass = _pbr_material("BenchBrass", (0.82, 0.64, 0.28, 1.0), roughness=0.22, metallic=0.92)
     glass = _pbr_material("BenchGlass", (0.88, 0.96, 1.0, 1.0), roughness=0.05, transmission=0.90)
 
-    floor_mesh = _subdivided_box_mesh("BenchFloor", (12.0, 12.0, 0.2), cuts=cuts, material=plaster)
-    wall_mesh = _subdivided_box_mesh("BenchBackWall", (12.0, 0.25, 6.0), cuts=cuts, material=plaster)
+    for name, size, location, material in (
+        ("BenchFloor", (12.0, 12.0, 0.2), (0.0, 0.0, -0.1), plaster),
+        ("BenchBackWall", (12.0, 0.25, 6.0), (0.0, 4.5, 3.0), plaster),
+        ("BenchPlinth", (1.6, 1.6, 1.2), (0.0, 0.4, 0.6), brass),
+    ):
+        _link_object(scene, name, _subdivided_box_mesh(name, size, cuts=cuts, material=material), location=location)
+
     rib_mesh = _subdivided_box_mesh("BenchRib", (0.22, 1.4, 3.8), cuts=cuts, material=accent)
     fin_mesh = _subdivided_box_mesh("BenchGlassFin", (0.08, 1.1, 3.2), cuts=fin_cuts, material=glass)
-    plinth_mesh = _subdivided_box_mesh("BenchPlinth", (1.6, 1.6, 1.2), cuts=cuts, material=brass)
-
-    _link_object(scene, "BenchFloor", floor_mesh, location=(0.0, 0.0, -0.1))
-    _link_object(scene, "BenchBackWall", wall_mesh, location=(0.0, 4.5, 3.0))
-    _link_object(scene, "BenchPlinth", plinth_mesh, location=(0.0, 0.4, 0.6))
 
     def rib(index: int, /) -> None:
         angle = index * math.pi / rib_count - math.pi / 2.0
         _link_object(scene, f"BenchRib_{index:03d}", fin_mesh if index % 3 == 0 else rib_mesh, location=(math.sin(angle) * 3.6, math.cos(angle) * 2.88 + 0.5, 1.9), rotation=(0.0, 0.0, -angle))
 
     seq.iter(rib)(range(rib_count))
-    key_data = bpy.data.lights.new("BenchKeyLight", type="AREA")
-    assert isinstance(key_data, bpy.types.AreaLight)
-    key_data.energy, key_data.size = 650.0, 3.2
-    _link_object(scene, "BenchKeyLight", key_data, location=(-3.4, -2.8, 5.2), rotation=(math.radians(42.0), 0.0, math.radians(-38.0)))
-
-    fill_data = bpy.data.lights.new("BenchFillLight", type="AREA")
-    assert isinstance(fill_data, bpy.types.AreaLight)
-    fill_data.energy, fill_data.size, fill_data.color = 180.0, 4.5, (0.85, 0.92, 1.0)
-    _link_object(scene, "BenchFillLight", fill_data, location=(4.2, -1.6, 3.4), rotation=(math.radians(58.0), 0.0, math.radians(52.0)))
+    for name, energy, size, color, location, angles in (
+        ("BenchKeyLight", 650.0, 3.2, (1.0, 1.0, 1.0), (-3.4, -2.8, 5.2), (42.0, 0.0, -38.0)),
+        ("BenchFillLight", 180.0, 4.5, (0.85, 0.92, 1.0), (4.2, -1.6, 3.4), (58.0, 0.0, 52.0)),
+    ):
+        lamp = bpy.data.lights.new(name, type="AREA")
+        assert isinstance(lamp, bpy.types.AreaLight)
+        lamp.energy, lamp.size, lamp.color = energy, size, color
+        x, y, z = angles
+        _link_object(scene, name, lamp, location=location, rotation=(math.radians(x), math.radians(y), math.radians(z)))
 
     camera_data = bpy.data.cameras.new("BenchCamera")
     camera_data.lens = 35.0
@@ -283,10 +280,6 @@ def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
     return _digest_buffers(map(msgspec.msgpack.encode, rows))
 
 
-def _matrix_rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
-    return tuple(row[:] for row in matrix[:])
-
-
 def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
     """Hashes stored mesh topology and bindings, object placement, and global visibility at the current pose."""
     objects = sorted(((_id_reference(obj), obj) for obj in scene.objects), key=lambda entry: entry[0])
@@ -324,12 +317,12 @@ def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
                         anchor = tuple(obj.parent_vertices)
                     case _:
                         anchor = ()
-                return _id_reference(parent), mode, anchor, _matrix_rows(obj.matrix_parent_inverse)
+                return _id_reference(parent), mode, anchor, matrix_rows(obj.matrix_parent_inverse)
 
     def object_row(entry: tuple[tuple[str, tuple[str, ...]], bpy.types.Object], /) -> tuple[object, ...]:
         reference, obj = entry
         mesh = obj.data
-        return reference, obj.type, meshes[mesh] if isinstance(mesh, bpy.types.Mesh) else None, _matrix_rows(obj.matrix_basis), parenting(obj), obj.hide_viewport, obj.hide_render
+        return reference, obj.type, meshes[mesh] if isinstance(mesh, bpy.types.Mesh) else None, matrix_rows(obj.matrix_basis), parenting(obj), obj.hide_viewport, obj.hide_render
 
     header = msgspec.msgpack.encode((len(meshes), len(objects)))
     mesh_rows = chain.from_iterable(map(mesh_buffers, sorted(meshes, key=lambda mesh: meshes[mesh])))

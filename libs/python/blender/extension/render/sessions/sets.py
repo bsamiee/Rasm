@@ -3,7 +3,6 @@
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack, nullcontext
 from functools import cached_property, partial
-from itertools import starmap
 from types import MappingProxyType
 from typing import Annotated, ClassVar, TYPE_CHECKING
 
@@ -430,39 +429,36 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answ
     form, context = Form[call.properties.form], call.context
 
     def switched(current: Sets, rollback: ExitStack) -> Outcome[Answer]:
-        def committed(names: tuple[str, ...], old: tuple[bpy.types.Scene, ...] = ()) -> Outcome[tuple[str, ...]]:
-            def replaced(scene: bpy.types.Scene) -> Outcome[tuple[str, ...]]:
-                shown(scene, old)
+        def committed(names: tuple[str, ...], source: bpy.types.Scene, old: tuple[bpy.types.Scene, ...] = ()) -> Outcome[tuple[str, ...]]:
+            def replaced(_: object) -> Outcome[tuple[str, ...]]:
+                rollback.pop_all()
+                shown(source, old)
                 return accumulated(map(removed, old)).map(lambda _: names)
 
-            return assigned(current, {("form",): form.name}).map(lambda _: rollback.pop_all()).bind(lambda _: members.source(context).bind(replaced) if old else Ok(names))
+            return assigned(current, {("form",): form.name}).bind(replaced)
 
         def layered(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[tuple[str, ...]]:
             source, *copies = scenes
-            planned = tuple((scene, layer, scene.name if len(layers) == 1 else f"{scene.name} {layer.name}") for scene in copies for layers in (used(scene),) for layer in layers)
 
-            def placed(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, name: str) -> Outcome[tuple[bpy.types.Scene, bpy.types.ViewLayer, bpy.types.ViewLayer]]:
-                def created() -> tuple[bpy.types.Scene, bpy.types.ViewLayer, bpy.types.ViewLayer]:
-                    target = source.view_layers.new(name)
+            def placed(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[str]:
+                name = scene.name if len(scene.view_layers) == 1 else f"{scene.name} {layer.name}"
+
+                def filled(target: bpy.types.ViewLayer) -> Outcome[str]:
                     rollback.callback(removed, (source, target))
-                    return scene, layer, target
+                    membership = members.scenes.struct(scene)
+                    return (
+                        Snapshot
+                        .capture(layer)
+                        .bind(lambda snapshot: snapshot.apply(target).outcome)
+                        .bind(lambda _: samples(scene, layer).map(lambda count: written(target, ("samples",), count).map(lambda _: None)).default_value(Ok(None)))
+                        .bind(lambda _: assigned(target, {("use",): layer.use and membership.rendered}))
+                        .bind(lambda _: assigned(members.layers.struct(target), {("locked",): membership.locked or members.layers.struct(layer).locked}))
+                        .map(lambda _: target.name)
+                    )
 
-                return catch(created, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, f"{source!r}.view_layers.new({name!r})"))
+                return catch(source.view_layers.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, source, member=name)).bind(filled)
 
-            def filled(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, target: bpy.types.ViewLayer) -> Outcome[str]:
-                membership = members.scenes.struct(scene)
-                locked = membership.locked or members.layers.struct(layer).locked
-                return (
-                    Snapshot
-                    .capture(layer)
-                    .bind(lambda snapshot: snapshot.apply(target).outcome)
-                    .bind(lambda _: samples(scene, layer).map(lambda count: written(target, ("samples",), count).map(lambda _: None)).default_value(Ok(None)))
-                    .bind(lambda _: assigned(target, {("use",): membership.rendered}))
-                    .bind(lambda _: assigned(members.layers.struct(target), {("locked",): locked}))
-                    .map(lambda _: target.name)
-                )
-
-            return accumulated(starmap(placed, planned)).bind(lambda targets: accumulated(starmap(filled, targets))).bind(lambda names: committed(names, tuple(copies)))
+            return accumulated(placed(scene, layer) for scene in copies for layer in scene.view_layers).bind(lambda names: committed(names, source, tuple(copies)))
 
         def copied(source: bpy.types.Scene) -> Outcome[tuple[str, ...]]:
             def each(selected: bpy.types.ViewLayer) -> Outcome[str]:
@@ -475,7 +471,7 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answ
 
                 return added(members, source, selected.name, Some(rollback)).bind(retained_copy)
 
-            return accumulated(map(each, used(source))).bind(committed)
+            return accumulated(map(each, used(source))).bind(lambda names: committed(names, source))
 
         match Form[current.form], form:
             case Form.COPIES, Form.LAYERS:

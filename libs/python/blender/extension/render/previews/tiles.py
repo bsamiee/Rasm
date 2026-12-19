@@ -27,7 +27,7 @@ from ...data.ids.references import Handle, retained
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Resource, SceneHandler
-from ...data.rna.paths import root_in, Struct
+from ...data.rna.paths import Struct
 from ...data.rna.snapshots import Snapshot
 from ...nodes.graph import Graph
 from ...ui.drawing.handlers import Signal
@@ -43,7 +43,7 @@ from ..compositor.layers import LayerStack
 from ..compositor.motion import rate
 from ..compositor.recipes import Valued
 from ..compositor.stacks import LayerStackService, stacked_by
-from ..outputs.frames import CompletedRender, Consume
+from ..outputs.frames import CompletedRender, Consume, SceneSample
 from ..outputs.framing import FrameSize
 from ..outputs.results import INTERMEDIATES, ResultRead
 from .capture import Readback
@@ -54,8 +54,8 @@ from .runtime import PreviewLighting, PreviewScene, RoutedEntry, Staging
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Tiled = Valued[Entry] | Valued[LayerStack] | TileEdit | str | tuple[Valued[Entry], ...]
-type TileSlot = tuple[Handle[bpy.types.Scene], Rank, str]
-type FrameContext = tuple[Snapshot, DisplayView, float | None, float, ContentHash | None]
+type TileSlot = tuple[Handle[bpy.types.Scene], Rank, Hashable]
+type FrameContext = tuple[Snapshot, DisplayView, float | None, float, ContentHash | None, int]
 type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Region], object, TilePlan, FrameContext]
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -93,7 +93,7 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     data: Raster
     camera: Raster
     slot: int | None
-    time: tuple[int, float]
+    time: SceneSample
 
     @cached_property
     def key(self) -> ContentHash:
@@ -143,8 +143,9 @@ class TileState:
     def __init__(self) -> None:
         """Holds no proxy, empty bounded LRU cache, and no request."""
         self.proxy: Option[Proxy] = NOTHING
-        self.cache: LRUCache[tuple[int, ContentHash, str], EffectPreview] = LRUCache(256)
-        self.requests: Latest[tuple[Rank, str], tuple[Tiled, int, EffectScale, Option[Region]], EffectPreview] = Latest()
+        capacity = bpy.app.render_preview_size**2 * 4 * numpy.dtype(numpy.float32).itemsize * 256
+        self.cache: LRUCache[ContentHash, EffectPreview] = LRUCache(capacity, getsizeof=lambda preview: int(preview.pixels.nbytes))
+        self.requests: Latest[tuple[Rank, Hashable], tuple[Tiled, int, EffectScale, Option[Region]], EffectPreview | PreviewKey] = Latest()
 
     def invalidated(self, *, source_changed: bool = False) -> None:
         """Retires stale completions, drops LRU cache on source change, and requeues active requests."""
@@ -327,37 +328,48 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         return option.of_optional(self.states[identity].get(Handle.of(scene))).bind(lambda state: state.proxy).filter(lambda held: slot is None or held.slot == slot).map(lambda held: held.key)
 
     def sample(
-        self, identity: Identity, scene: bpy.types.Scene, slot: str, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
+        self, identity: Identity, scene: bpy.types.Scene, slot: Hashable, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
     ) -> Option[EffectPreview]:
         """Requests a picture preview (`BROAD` fit or `FINE` 1:1 crop) and returns it when ready; schedules event-driven queue if missing."""
         match side > 0 and self.has_proxy(identity, scene):
             case True:
                 changed, _, found = self.states[identity][Handle.of(scene)].requests.wanting((Rank.ACTIVE, slot), (record, side, scale, crop))
-                return self.requested(identity, found, changed=changed)
+                if changed:
+                    PreviewQueue.invalidate(identity, feed=self.jobs)
+                match found:
+                    case Some(EffectPreview() as value):
+                        return Some(value)
+                    case _:
+                        return NOTHING
             case False:
                 return NOTHING
 
-    def released(self, identity: Identity, scene: bpy.types.Scene, slot: str, /) -> None:
+    def released(self, identity: Identity, scene: bpy.types.Scene, slot: Hashable, /) -> None:
         """Releases a picture preview and cancels its queued work."""
-        self.states[identity][Handle.of(scene)].requests.held.pop((Rank.ACTIVE, slot), None)
+        self.release_where(identity, scene, lambda candidate: candidate == slot)
+
+    def release_where(self, identity: Identity, scene: bpy.types.Scene, predicate: Callable[[Hashable], bool], /) -> None:
+        """Releases matching active picture demands in one queue update."""
+        match self.states[identity].get(Handle.of(scene)):
+            case TileState() as state:
+                dropped = tuple(place for place in state.requests.held if place[0] is Rank.ACTIVE and predicate(place[1]))
+                seq.iter(state.requests.held.__delitem__)(dropped)
+                if dropped:
+                    PreviewQueue.invalidate(identity, feed=self.jobs)
+            case None:
+                pass
 
     def icon(self, identity: Identity, scene: bpy.types.Scene, slot: str, record: Tiled, /, side: Option[int] = NOTHING, *, scale: EffectScale = EffectScale.BROAD) -> Option[int]:
         """Records the slot's tile at its side in pixels and returns its published icon, waking the event-driven queue on miss."""
         source = Handle.of(scene)
-        changed, _token, _ = self.states[identity][source].requests.wanting((Rank.SHOWN, slot), (record, side.default_with(lambda: bpy.app.render_preview_size), scale, NOTHING))
-        found = PREVIEWS[identity].get((self.states, (source, slot))).map(lambda preview: preview.icon_id)
-        return self.requested(identity, found, changed=changed)
-
-    def requested[T](self, identity: Identity, found: Option[T], /, *, changed: bool) -> Option[T]:
-        """Schedules a changed or missing tile and returns any published value."""
-        match changed, found:
-            case True, _:
-                PreviewQueue.invalidate(identity, feed=self.jobs)
-            case False, Some():
-                pass
-            case False, _:
-                PreviewQueue.wake(identity, feed=self.jobs)
-        return found
+        changed, _, shown = self.states[identity][source].requests.wanting((Rank.SHOWN, slot), (record, side.default_with(lambda: bpy.app.render_preview_size), scale, NOTHING))
+        if changed:
+            PreviewQueue.invalidate(identity, feed=self.jobs)
+        match shown:
+            case Some(PreviewKey() as key):
+                return PREVIEWS[identity].read((self.states, (source, slot)), key).bind(lambda found: found).map(lambda preview: preview.icon_id)
+            case _:
+                return NOTHING
 
     def jobs(self, identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
         """Returns jobs for current picture and icon requests that miss the preview cache."""
@@ -395,7 +407,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             scene = live[source]
             proxy = sources[source].proxy
             time = None if proxy.is_some() else scene.frame_current_final
-            return self.preview.engine(scene).map(lambda engine: (engine, viewed(scene), time, rate(scene), proxy.map(lambda held: held.key).to_optional()))
+            return self.preview.engine(scene).map(lambda engine: (engine, viewed(scene), time, rate(scene), proxy.map(lambda held: held.key).to_optional(), revisions.revision(scene)))
 
         @cache
         def routes(source: Handle[bpy.types.Scene]) -> tuple[RoutedEntry, ...]:
@@ -413,16 +425,19 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             native_slot = self.states, (source, slot)
             location = rank, slot
             shown = PreviewKey.read(demand, side)
-            tile_key = Some((revisions.revision(scene), demand, working_space)) if rank is Rank.ACTIVE and isinstance(demand, bytes) else NOTHING
+            tile_key = Some(demand) if rank is Rank.ACTIVE and isinstance(demand, bytes) else NOTHING
 
             def published(plane: NDArray[numpy.float32], proxy: Option[Proxy]) -> Outcome[None]:
+                def kept(result: EffectPreview) -> Outcome[None]:
+                    for key in tile_key.filter(lambda _: result.pixels.nbytes <= state.cache.maxsize).to_list():
+                        state.cache[key] = result
+                    return self.changed.fired(changed=state.requests.published(location, token, result))
+
                 match state.requests.held.get(location), rank:
                     case (_, current, _), Rank.SHOWN if current is token:
-                        return previews.written(native_slot, shown, Some(shown.checkered(plane))).map(lambda _: None)
+                        return previews.written(native_slot, shown, Some(shown.checkered(plane))).map(lambda _: state.requests.published(location, token, shown)).map(lambda _: None)
                     case (_, current, _), Rank.ACTIVE if current is token and isinstance(proxy, Some):
-                        return effect_preview(demand, plane, proxy.value).bind(
-                            lambda result: self.changed.fired(changed=state.requests.published(location, token, tile_key.map(lambda key: state.cache.setdefault(key, result)).default_value(result)))
-                        )
+                        return effect_preview(demand, plane, proxy.value).bind(kept)
                     case _:
                         return Ok(None)
 
@@ -433,13 +448,17 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     )
                 )
 
-            match tile_key.bind(lambda key: option.of_optional(state.cache.get(key))):
-                case Some(cached):
+            match tile_key.bind(lambda key: option.of_optional(state.cache.get(key))), state.requests.held[location][2]:
+                case Some(cached), _:
                     identity.telemetry.faulted(self.changed.fired(changed=state.requests.published(location, token, cached)))
                     return ()
+                case _, _ if rank is Rank.SHOWN and previews.read(native_slot, shown).is_some():
+                    state.requests.published(location, token, shown)
+                    return ()
+                case _, Some(EffectPreview(key=key)) if key == demand:
+                    return ()
                 case _:
-                    ready = previews.read(native_slot, shown).is_some() if rank is Rank.SHOWN else state.requests.shown(location).filter(lambda held: held[1].key == demand).is_some()
-                    return () if ready else (Job(place=(source, rank, slot), key=shown, rank=rank, run=run),)
+                    return (Job(place=(source, rank, slot), key=shown, rank=rank, run=run),)
 
         def keyed(plans: tuple[RequestedTile, ...], entries: tuple[bpy.types.SceneCompositorEffect, ...], world: Graph, read: tuple[Option[ContentHash], ...]) -> tuple[Job, ...]:
             hashes = dict(zip(entries, read[: len(entries)]))
@@ -453,12 +472,17 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         reduce(
                             lambda own, item: own.map2(lambda previous, digest: content_hash(EffectTiles, previous, digest, item.values), hashes[item.entry]),
                             plan.routed,
-                            environment.map(lambda light: content_hash(EffectTiles, tuple(entry for _row, entry in plan.offered), plan.stack, captured_ctx, side, scale, crop, config_key, light)),
+                            environment.map(
+                                lambda light: content_hash(
+                                    EffectTiles, tuple(entry for _row, entry in plan.offered), plan.stack, engine, view.content_key, fields, side, scale, crop, config_key, working_space, light
+                                )
+                            ),
                         ).default_value(token),
                         world,
                     )
                     for request in plans
                     for _slot, side, scale, crop, token, plan, captured_ctx in (request,)
+                    for engine, view, *fields in (captured_ctx,)
                 )
             )
 
@@ -484,14 +508,10 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
 
         def captured_cb(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Consume]:
             source = Handle.of(scene)
-            time = scene.frame_current, scene.frame_subframe
+            time = SceneSample.of(scene)
             return FrameSize().bound(identity).bind(lambda frame: frame.rasters(scene)).map(lambda rasters: partial(consumed, source, rasters, time, config))
 
-        def consumed(source: Handle[bpy.types.Scene], rasters: tuple[Raster, Raster], time: tuple[int, float], config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[Option[str]]:
-            widest = root_in(bpy.types.WindowManager, bpy.context).bind(
-                lambda manager: option.of_optional(max((area.width for window in manager.windows for area in window.screen.areas), default=None))
-            )
-
+        def consumed(source: Handle[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneSample, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[Option[str]]:
             def stored(proxy: Proxy) -> Outcome[Option[str]]:
                 state = self.states[identity][source]
                 prior = state.proxy.map(lambda held: held.key)
@@ -533,7 +553,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         )
                     )
 
-                return completed.source_encoding.bind(linear).bind(lambda proxy: widest.map(proxy.fitted).default_value(Ok(proxy))).bind(stored)
+                return completed.source_encoding.bind(linear).bind(stored)
 
             return completed.source().bind(downscaled).or_else_with(unrendered)
 

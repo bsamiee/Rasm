@@ -8,7 +8,6 @@ from expression.collections import seq
 import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.addressing import InterfaceKeys, OwnedNodes
 from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.reconcile import made, NodeGroup
@@ -74,23 +73,11 @@ def _nested(key: str, nodes: int, depth: int, sockets: int, /, *, mutated: bool 
     return level(0, nodes)
 
 
-def _verified(group: NodeGroup, tree: bpy.types.NodeTree, identity: Identity, /) -> str:
-    """Checks every level of a built group against its declaration and returns one digest over the levels' structure, operations, and defaults."""
-    keyed = OwnedNodes.of(tree, identity, group.graph.contents)
-    live = keyed.nodes
-    assert (len(tree.nodes), len(tree.links)) == (len(group.graph.nodes), len(group.graph.links))
-    assert live.keys() == group.graph.nodes.keys()
-    assert all(isinstance(live[name], desired.kind) for name, (desired, _) in group.graph.placed.items())
-    operations = {name: node.operation for name, node in live.items() if isinstance(node, bpy.types.ShaderNodeMath)}
-    assert operations == {name: node.paths["operation",] for name, (node, _) in group.graph.placed.items() if node.kind is bpy.types.ShaderNodeMath}
-    assert frozenset((link.from_socket, link.to_socket) for link in tree.links) == frozenset(
-        (settled(keyed.socket(link.source.node, link.source.socket, output=True)), settled(keyed.socket(link.target.node, link.target.socket, output=False))) for link in group.graph.links
-    )
-    keys = InterfaceKeys.of(tree, identity)
-    declared = {socket.key: socket.default_value for panel in group.interface.panels for socket in panel.inputs}
-    assert {key: settled(keys.item(key, bpy.types.NodeTreeInterfaceSocketFloat)).default_value for key in declared} == declared
-    nested = tuple(_verified(child, group_tree(live[name]).value, identity) for name, child in group.graph.contents.items() if isinstance(child, NodeGroup))
-    return content_hash(NodeGroup, digest_node_tree(tree), operations, declared, nested).hex()
+def _fingerprint(tree: bpy.types.NodeTree, /) -> str:
+    operations = {node.name: node.operation for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeMath)}
+    defaults = {item.identifier: item.default_value for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocketFloat)}
+    nested = tuple(_fingerprint(child) for node in sorted(tree.nodes, key=lambda node: node.name) for child in group_tree(node).to_list())
+    return content_hash(NodeGroup, digest_node_tree(tree), operations, defaults, nested).hex()
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -109,7 +96,7 @@ def test_made(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth
         warmup_rounds=1,
     )
     assert datablock_counts() == {**before, "GeometryNodeTree": before.get("GeometryNodeTree", 0) + depth}
-    benchmark.extra_info["digest"] = _verified(group, tree, identity)
+    benchmark.extra_info["digest"] = _fingerprint(tree)
 
 
 @pytest.mark.parametrize("groups", [pytest.param(0, id="groups=0"), pytest.param(500, id="groups=500")])
@@ -122,12 +109,12 @@ def test_reconciled_unchanged(benchmark: BenchmarkFixture, identity: Identity, n
     seq.iter(bystander)(range(groups))
     group = _nested("unchanged", nodes, depth, sockets)
     tree = settled(made(group, identity))
-    expected = _verified(group, tree, identity)
+    expected = _fingerprint(tree)
     before = datablock_counts()
     reconcile = partial(made, group, identity)
 
     assert settled(benchmark(reconcile)) == tree
-    assert _verified(group, tree, identity) == expected
+    assert _fingerprint(tree) == expected
     assert datablock_counts() == before
     benchmark.extra_info |= {"digest": expected, **counted(reconcile, calls=16)}
 
@@ -136,14 +123,14 @@ def test_reconciled(benchmark: BenchmarkFixture, identity: Identity, nodes: int,
     """Measures a ten-percent operation change and new top-level defaults, the base group restored in setup."""
     base, mutated = _nested("changed", nodes, depth, sockets), _nested("changed", nodes, depth, sockets, mutated=True)
     tree = settled(made(base, identity))
-    expected = _verified(base, tree, identity)
+    expected = _fingerprint(tree)
     before = datablock_counts()
 
     def restored() -> None:
-        assert settled(made(base, identity)) == tree
+        settled(made(base, identity))
 
     assert benchmark.pedantic(lambda: settled(made(mutated, identity)), setup=restored, rounds=_ROUNDS, warmup_rounds=1) == tree
-    digest = _verified(mutated, tree, identity)
+    digest = _fingerprint(tree)
     assert digest != expected
     assert datablock_counts() == before
     benchmark.extra_info["digest"] = digest

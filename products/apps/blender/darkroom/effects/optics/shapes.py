@@ -31,6 +31,7 @@ from rasm.blender.render.compositor.shapes import (
     cross,
     diamond,
     ellipse,
+    grid,
     heart,
     Join,
     lattice,
@@ -80,42 +81,73 @@ EXPONENT: Final = Socket(key="exponent", kind=bpy.types.NodeSocketFloat, descrip
 
 # --- [PRIMITIVES]
 
-VERTEX_A: Final = Socket(key="vertex_a", kind=bpy.types.NodeSocketVector2D, description="First vertex offset over greater frame side", default_value=(0.0, 0.1))
-VERTEX_B: Final = Socket(key="vertex_b", kind=bpy.types.NodeSocketVector2D, description="Second vertex offset over greater frame side", default_value=(-0.05 * sqrt(3.0), -0.05))
-VERTEX_C: Final = Socket(key="vertex_c", kind=bpy.types.NodeSocketVector2D, description="Third vertex offset over greater frame side", default_value=(0.05 * sqrt(3.0), -0.05))
-VERTEX_ROUNDNESS: Final = Socket(key="roundness", kind=bpy.types.NodeSocketFloatFactor, description="Vertex rounding over incircle radius")
-ARM_LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Arm-to-arm length over greater frame side", min_value=0.0, default_value=0.2)
-ARM_WIDTH: Final = Socket(key="thickness", kind=bpy.types.NodeSocketFloatFactor, description="Bar width over length", default_value=0.3)
-ARM_ASPECT: Final = Socket(key="aspect", kind=bpy.types.NodeSocketFloat, description="Horizontal over vertical arm length", min_value=0.0, default_value=1.0)
-ARM_ROUNDNESS: Final = Socket(key="roundness", kind=bpy.types.NodeSocketFloatFactor, description="Corner radius over arm half width")
-LOBES: Final = Socket(key="height", kind=bpy.types.NodeSocketFloat, description="Tip-to-lobe height over greater frame side", min_value=0.0, default_value=0.2)
-SEGMENT_LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Full length over greater frame side", min_value=0.0, default_value=0.4)
-SEGMENT_WIDTH: Final = Socket(key="thickness", kind=bpy.types.NodeSocketFloat, description="Line width over greater frame side", min_value=0.0, default_value=0.005)
-SEGMENT_START: Final = Socket(key="start", kind=bpy.types.NodeSocketFloatFactor, description="Line start along length")
-SEGMENT_END: Final = Socket(key="end", kind=bpy.types.NodeSocketFloatFactor, description="Line end along length", default_value=1.0)
 COMPLETION: Final = Socket(key="completion", kind=bpy.types.NodeSocketFloatFactor, description="Filled share of bar", default_value=0.5)
 GROWTH: Final = Socket(key="growth", kind=bpy.types.NodeSocketMenu, description="Point the fill grows from", default_value=MenuItem.of(Growth.START).name, items=MenuItems.of(Growth).items)
 CELL_WIDTH: Final = Socket(key="cell_width", kind=bpy.types.NodeSocketFloat, description="Horizontal spacing over greater frame side", min_value=0.0, default_value=0.1)
 CELL_HEIGHT: Final = Socket(key="cell_height", kind=bpy.types.NodeSocketFloat, description="Vertical spacing over greater frame side", min_value=0.0, default_value=0.1)
 LINE: Final = Socket(key="line", kind=bpy.types.NodeSocketFloat, description="Line width over greater frame side", min_value=0.0, default_value=0.002)
 COURSE: Final = Socket(key="offset", kind=bpy.types.NodeSocketFloatFactor, description="Course shift over cell width")
-RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Distance from center to outer vertex", min_value=0.0, default_value=0.2)
-SIDES: Final = Socket(key="sides", kind=bpy.types.NodeSocketInt, description="Outer vertices", min_value=3, default_value=5)
-INSET: Final = Socket(key="inset", kind=bpy.types.NodeSocketFloatFactor, description="Side midpoint pull toward center")
-TIP_ROUNDNESS: Final = Socket(key="roundness", kind=bpy.types.NodeSocketFloatFactor, description="Vertex rounding radius over outer radius")
 BAND: Final = Socket(key="thickness", kind=bpy.types.NodeSocketFloatFactor, description="Band width over shorter half extent", default_value=0.1)
 GRID: Final = Interface(inputs=(CELL_WIDTH, CELL_HEIGHT, LINE, COURSE))
 BOX: Final = InterfacePanel.of("box", Interface(inputs=(WIDTH, HEIGHT, ROUNDNESS)), description="Rectangle with rounded corners")
 ELLIPSE: Final = InterfacePanel.of("ellipse", Interface(inputs=(WIDTH, HEIGHT, EXPONENT)), description="Ellipse inside width and height")
-TRIANGLE: Final = InterfacePanel.of("triangle", Interface(inputs=(VERTEX_A, VERTEX_B, VERTEX_C, VERTEX_ROUNDNESS)), description="Triangle with vertices offset from figure position")
-CROSS: Final = InterfacePanel.of("cross", Interface(inputs=(ARM_LENGTH, ARM_WIDTH, ARM_ASPECT, ARM_ROUNDNESS)), description="Plus sign of two crossing bars, an X when turned 45 degrees")
-HEART: Final = InterfacePanel.of("heart", Interface(inputs=(LOBES,)), description="Heart centered on figure position")
-SEGMENT: Final = InterfacePanel.of("segment", Interface(inputs=(SEGMENT_LENGTH, SEGMENT_WIDTH, SEGMENT_START, SEGMENT_END)), description="Round-capped line drawn between two shares of its length")
+TRIANGLE: Final = InterfacePanel.of(
+    "triangle",
+    Interface(
+        inputs=(
+            Socket(key="vertex_a", kind=bpy.types.NodeSocketVector2D, description="First vertex offset over greater frame side", default_value=(0.0, 0.1)),
+            Socket(key="vertex_b", kind=bpy.types.NodeSocketVector2D, description="Second vertex offset over greater frame side", default_value=(-0.05 * sqrt(3.0), -0.05)),
+            Socket(key="vertex_c", kind=bpy.types.NodeSocketVector2D, description="Third vertex offset over greater frame side", default_value=(0.05 * sqrt(3.0), -0.05)),
+            Socket(key="roundness", kind=bpy.types.NodeSocketFloatFactor, description="Vertex rounding over incircle radius"),
+        )
+    ),
+    description="Triangle with vertices offset from figure position",
+)
+CROSS: Final = InterfacePanel.of(
+    "cross",
+    Interface(
+        inputs=(
+            Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Arm-to-arm length over greater frame side", min_value=0.0, default_value=0.2),
+            Socket(key="thickness", kind=bpy.types.NodeSocketFloatFactor, description="Bar width over length", default_value=0.3),
+            Socket(key="aspect", kind=bpy.types.NodeSocketFloat, description="Horizontal over vertical arm length", min_value=0.0, default_value=1.0),
+            Socket(key="roundness", kind=bpy.types.NodeSocketFloatFactor, description="Corner radius over arm half width"),
+        )
+    ),
+    description="Plus sign of two crossing bars, an X when turned 45 degrees",
+)
+HEART: Final = InterfacePanel.of(
+    "heart",
+    Interface(inputs=(Socket(key="height", kind=bpy.types.NodeSocketFloat, description="Tip-to-lobe height over greater frame side", min_value=0.0, default_value=0.2),)),
+    description="Heart centered on figure position",
+)
+SEGMENT: Final = InterfacePanel.of(
+    "segment",
+    Interface(
+        inputs=(
+            Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Full length over greater frame side", min_value=0.0, default_value=0.4),
+            Socket(key="thickness", kind=bpy.types.NodeSocketFloat, description="Line width over greater frame side", min_value=0.0, default_value=0.005),
+            Socket(key="start", kind=bpy.types.NodeSocketFloatFactor, description="Line start along length"),
+            Socket(key="end", kind=bpy.types.NodeSocketFloatFactor, description="Line end along length", default_value=1.0),
+        )
+    ),
+    description="Round-capped line drawn between two shares of its length",
+)
 BAR: Final = InterfacePanel.of(
     "bar", Interface(inputs=(WIDTH, HEIGHT, ROUNDNESS, COMPLETION, GROWTH)).defaulted({WIDTH.key: 0.8, HEIGHT.key: 0.05}), description="Rounded box filled to a completion share"
 )
 GRID_LINES: Final = InterfacePanel.of("grid", GRID, description="Lattice lines through figure position, every second course shifted")
-POLYGON: Final = InterfacePanel.of("polygon", Interface(inputs=(RADIUS, SIDES, INSET, TIP_ROUNDNESS)), description="Regular polygon or inset star with rounded vertices")
+POLYGON: Final = InterfacePanel.of(
+    "polygon",
+    Interface(
+        inputs=(
+            Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Distance from center to outer vertex", min_value=0.0, default_value=0.2),
+            Socket(key="sides", kind=bpy.types.NodeSocketInt, description="Outer vertices", min_value=3, default_value=5),
+            Socket(key="inset", kind=bpy.types.NodeSocketFloatFactor, description="Side midpoint pull toward center"),
+            Socket(key="roundness", kind=bpy.types.NodeSocketFloatFactor, description="Vertex rounding radius over outer radius"),
+        )
+    ),
+    description="Regular polygon or inset star with rounded vertices",
+)
 RING: Final = InterfacePanel.of("ring", Interface(inputs=(WIDTH, HEIGHT, EXPONENT, BAND)), description="Band inside a superellipse boundary")
 PRIMITIVES: Final = Interface(panels=(BOX, ELLIPSE, TRIANGLE, CROSS, HEART, SEGMENT, BAR, GRID_LINES, POLYGON, RING))
 
@@ -158,25 +190,46 @@ LIGHTNING: Final = InterfacePanel.of(
 
 ORIGIN: Final = Socket(key="origin", kind=bpy.types.NodeSocketVector2D, description="Point the parameter grows from in frame fractions", default_value=(0.5, 0.5))
 TURN: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Turn of the parameter's axes")
-LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Distance from first stop to last over greater frame side", min_value=0.0, default_value=1.0)
-SWEEP: Final = Socket(key="sweep", kind=bpy.types.NodeSocketFloat, description="Chevron slope, 0 straight and 1 at 45 degrees", min_value=0.0)
 REACH: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Distance to last stop over greater frame side", min_value=0.0, default_value=0.5)
-ASPECT: Final = Socket(key="aspect", kind=bpy.types.NodeSocketFloat, description="Horizontal radius over vertical radius", min_value=0.0, default_value=1.0)
-HALF_WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketFloat, description="Horizontal distance to last stop", min_value=0.0, default_value=0.5)
-HALF_HEIGHT: Final = Socket(key="height", kind=bpy.types.NodeSocketFloat, description="Vertical distance to last stop", min_value=0.0, default_value=0.5)
 LINEAR: Final = InterfacePanel.of(
-    "linear", Interface(inputs=(ORIGIN, TURN, LENGTH, SWEEP)).defaulted({ORIGIN.key: (0.0, 0.5)}), description="Bands across a direction from an origin, swept back into chevrons"
+    "linear",
+    Interface(
+        inputs=(
+            ORIGIN,
+            TURN,
+            Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Distance from first stop to last over greater frame side", min_value=0.0, default_value=1.0),
+            Socket(key="sweep", kind=bpy.types.NodeSocketFloat, description="Chevron slope, 0 straight and 1 at 45 degrees", min_value=0.0),
+        )
+    ).defaulted({ORIGIN.key: (0.0, 0.5)}),
+    description="Bands across a direction from an origin, swept back into chevrons",
 )
-RADIAL: Final = InterfacePanel.of("radial", Interface(inputs=(ORIGIN, TURN, REACH, ASPECT)), description="Rings about an origin")
-ANGULAR: Final = InterfacePanel.of("angular", Interface(inputs=(ORIGIN, TURN)), description="Sweep around an origin")
-DIAMOND: Final = InterfacePanel.of("diamond", Interface(inputs=(ORIGIN, TURN, REACH)), description="Square rings about an origin")
-RECTANGULAR: Final = InterfacePanel.of("rectangular", Interface(inputs=(ORIGIN, TURN, HALF_WIDTH, HALF_HEIGHT)), description="Rectangular rings with independent half extents")
-GEOMETRIES: Final = Interface(panels=(LINEAR, RADIAL, ANGULAR, DIAMOND, RECTANGULAR))
+GEOMETRIES: Final[dict[InterfacePanel, Callable[[Expr, tuple[Expr, ...]], Expr]]] = {
+    LINEAR: lambda point, controls: linear(point, controls[0], controls[1]),
+    InterfacePanel.of(
+        "radial",
+        Interface(inputs=(ORIGIN, TURN, REACH, Socket(key="aspect", kind=bpy.types.NodeSocketFloat, description="Horizontal radius over vertical radius", min_value=0.0, default_value=1.0))),
+        description="Rings about an origin",
+    ): lambda point, controls: radial(point, controls[0], controls[1]),
+    InterfacePanel.of("angular", Interface(inputs=(ORIGIN, TURN)), description="Sweep around an origin"): lambda point, _: angular(point),
+    InterfacePanel.of("diamond", Interface(inputs=(ORIGIN, TURN, REACH)), description="Square rings about an origin"): lambda point, controls: diamond(point, controls[0]),
+    InterfacePanel.of(
+        "rectangular",
+        Interface(
+            inputs=(
+                ORIGIN,
+                TURN,
+                Socket(key="width", kind=bpy.types.NodeSocketFloat, description="Horizontal distance to last stop", min_value=0.0, default_value=0.5),
+                Socket(key="height", kind=bpy.types.NodeSocketFloat, description="Vertical distance to last stop", min_value=0.0, default_value=0.5),
+            )
+        ),
+        description="Rectangular rings with independent half extents",
+    ): lambda point, controls: rectangular(point, controls[0], controls[1]),
+}
 
 # --- [PAINTS]
 
 COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear fill color", default_value=(1.0, 1.0, 1.0, 1.0))
-GEOMETRY: Final = Socket(key="geometry", kind=bpy.types.NodeSocketMenu, description="Band shape", default_value=LINEAR.title, items=GEOMETRIES.menu.items)
+GEOMETRY: Final = Socket(key="geometry", kind=bpy.types.NodeSocketMenu, description="Band shape", default_value=LINEAR.title, items=tuple(panel.item for panel in GEOMETRIES))
 EXTENSION: Final = Socket(key="extension", kind=bpy.types.NodeSocketMenu, description="Parameter past ramp ends", default_value=MenuItem.of(Border.CLAMP).name, items=BORDERS.items)
 PHASE: Final = Socket(key="phase", kind=bpy.types.NodeSocketFloatAngle, description="Profile phase offset")
 WAVE_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=0.0))
@@ -197,9 +250,7 @@ SECOND: Final = Socket(key="second", kind=bpy.types.NodeSocketColor, description
 MORTAR: Final = Socket(key="mortar_color", kind=bpy.types.NodeSocketColor, description="Scene-linear mortar color", default_value=(1.0, 1.0, 1.0, 1.0))
 LATTICE: Final = InterfacePanel.of("grid", GRID, description="Cell lattice, every second course shifted")
 SOLID: Final = InterfacePanel.of("solid", Interface(inputs=(COLOR,)), description="One scene-linear color")
-GRADIENT: Final = InterfacePanel.of(
-    "gradient", Interface(inputs=(GEOMETRY, EXTENSION), panels=(*GEOMETRIES.panels, WAVE)), description="Colors along a geometric parameter with optional periodic motion"
-)
+GRADIENT: Final = InterfacePanel.of("gradient", Interface(inputs=(GEOMETRY, EXTENSION), panels=(*GEOMETRIES, WAVE)), description="Colors along a geometric parameter with optional periodic motion")
 CORNERS: Final = InterfacePanel.of(
     "corners", Interface(inputs=(TOP_LEFT, TOP_RIGHT, BOTTOM_RIGHT, BOTTOM_LEFT)), description="Four scene-linear corner colors interpolated across frame with smootherstep"
 )
@@ -296,18 +347,11 @@ class Shapes(CompositorRecord, frozen=True, kw_only=True):
         def read(*path: Step) -> Expr:
             return shell.input(FILL, *path)
 
-        def parameter(panel: InterfacePanel, geometry: Callable[[Expr, Callable[[Socket], Expr]], Expr]) -> Expr:
-            at = partial(read, GRADIENT, panel)
-            return geometry(turned(frame, at(ORIGIN), at(TURN)), at)
+        def parameter(panel: InterfacePanel, geometry: Callable[[Expr, tuple[Expr, ...]], Expr]) -> Expr:
+            origin, turn, *controls = map(partial(read, GRADIENT), panel.inputs)
+            return geometry(turned(frame, origin, turn), tuple(controls))
 
-        geometries = {
-            LINEAR.item: parameter(LINEAR, lambda local, at: linear(local, at(LENGTH), at(SWEEP))),
-            RADIAL.item: parameter(RADIAL, lambda local, at: radial(local, at(REACH), at(ASPECT))),
-            ANGULAR.item: parameter(ANGULAR, lambda local, _at: angular(local)),
-            DIAMOND.item: parameter(DIAMOND, lambda local, at: diamond(local, at(REACH))),
-            RECTANGULAR.item: parameter(RECTANGULAR, lambda local, at: rectangular(local, at(HALF_WIDTH), at(HALF_HEIGHT))),
-        }
-        coordinate = shell.menu(FILL, GRADIENT, GEOMETRY, cases=geometries)
+        coordinate = shell.menu(FILL, GRADIENT, GEOMETRY, cases={panel.item: parameter(panel, geometry) for panel, geometry in GEOMETRIES.items()})
         wave = partial(read, GRADIENT, WAVE)
         (waved,) = profiled(wave, (coordinate + (wave(PHASE) / tau - clocked(shell.input, FILL.panel(GRADIENT.key, WAVE.key, WAVE_CLOCK.key))),))
         extended, inside = folded(read(GRADIENT, EXTENSION), switched(read(GRADIENT, WAVE), coordinate, waved))
@@ -381,19 +425,10 @@ def figured(shell: GraphInputs, frame: FrameSpace, *path: Step) -> Bounded:
     bar = Bounded(
         distance=math("MAXIMUM", box(point, width, height, read(BAR, ROUNDNESS)).distance, clip), width=math("MINIMUM", switched(clip.at(MenuItem.of(Growth.EDGES).name), filled, filled * 0.5), height)
     )
-    lines = gridded(partial(read, GRID_LINES), point)
-    cases = {
-        BOX.item: box(point, read(BOX, WIDTH), read(BOX, HEIGHT), read(BOX, ROUNDNESS)),
-        ELLIPSE.item: ellipse(point, read(ELLIPSE, WIDTH), read(ELLIPSE, HEIGHT), read(ELLIPSE, EXPONENT)),
-        TRIANGLE.item: triangle(point, read(TRIANGLE, VERTEX_A), read(TRIANGLE, VERTEX_B), read(TRIANGLE, VERTEX_C), read(TRIANGLE, VERTEX_ROUNDNESS)),
-        CROSS.item: cross(point, read(CROSS, ARM_LENGTH), read(CROSS, ARM_WIDTH), read(CROSS, ARM_ASPECT), read(CROSS, ARM_ROUNDNESS)),
-        HEART.item: heart(point, read(HEART, LOBES)),
-        SEGMENT.item: line(point, read(SEGMENT, SEGMENT_LENGTH), read(SEGMENT, SEGMENT_WIDTH), read(SEGMENT, SEGMENT_START), read(SEGMENT, SEGMENT_END)),
-        BAR.item: bar,
-        GRID_LINES.item: Bounded(distance=lines[0], width=lines[2]),
-        POLYGON.item: polygon(point, read(POLYGON, RADIUS), read(POLYGON, SIDES), read(POLYGON, INSET), read(POLYGON, TIP_ROUNDNESS)),
-        RING.item: ellipse(point, read(RING, WIDTH), read(RING, HEIGHT), read(RING, EXPONENT)).ring(read(RING, BAND)),
-    }
+    cases: dict[MenuItem, Bounded] = {
+        panel.item: primitive(point, *tuple(map(read, panel.inputs)))
+        for panel, primitive in ((BOX, box), (ELLIPSE, ellipse), (TRIANGLE, triangle), (CROSS, cross), (HEART, heart), (SEGMENT, line), (GRID_LINES, grid), (POLYGON, polygon))
+    } | {BAR.item: bar, RING.item: ellipse(point, read(RING, WIDTH), read(RING, HEIGHT), read(RING, EXPONENT)).ring(read(RING, BAND))}
     return Bounded.of(shell.menu(*path, PRIMITIVE, cases={item: case.packed for item, case in cases.items()}) * scale)
 
 

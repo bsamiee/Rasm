@@ -11,8 +11,7 @@ from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGua
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
-from expression import Ok, Option, option, Some
-from expression.collections import seq
+from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 
 from rasm.records.faults import Fault, Outcome
@@ -95,8 +94,33 @@ def kept_items(callback: Callable[[Struct, bpy.types.Context | None], Iterable[E
     return items
 
 
-def hosted(definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDeferred:
-    """Adapts callbacks to Blender's positional arity and retains dynamic enum strings for the registration lifetime."""
+def hosted(
+    definition: bpy.props._PropertyDeferred,
+    /,
+    *,
+    remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({}),
+    callbacks: Mapping[str, object] = MappingProxyType({}),
+    change: Option[Changed] = NOTHING,
+) -> bpy.props._PropertyDeferred:
+    """Binds targets and callbacks into one Blender property definition."""
+    definition = replaced_keywords(definition, callbacks) if callbacks else definition
+    target = group_target(definition)
+    pointed = {"type": remap[target]} if target is not None and target in remap and remap[target] is not target else {}
+
+    def changed(notify: Changed, /) -> Callbacks:
+        prior = definition.keywords.get("update")
+
+        def update(owner: Struct, context: bpy.types.Context) -> None:
+            match prior:
+                case None:
+                    pass
+                case called:
+                    called(owner, context)
+            notify(owner, context)
+
+        return Callbacks(update=update)
+
+    changes: Mapping[str, object] = {**pointed, **change.filter(lambda _: definition.function is not bpy.props.CollectionProperty and target is None).map(changed).default_value(Callbacks())}
 
     def adapted(name: str, callback: Callable[[*tuple[object, ...]], object], /) -> object:
         match name, CALLBACK_ARITIES[name]:
@@ -111,8 +135,8 @@ def hosted(definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDef
             case _, 4:
                 return lambda a, b, c, d, /: callback(a, b, c, d)
 
-    wrapped = {name: adapted(name, callback) for name, callback in definition.keywords.items() if _callback_needs_hosting(callback, name)}
-    return replaced_keywords(definition, wrapped) if wrapped else definition
+    adapted_keywords = {name: adapted(name, callback) for name, callback in definition.keywords.items() if name not in changes and _callback_needs_hosting(callback, name)}
+    return replaced_keywords(definition, {**adapted_keywords, **changes}) if changes or adapted_keywords else definition
 
 
 def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callable[[*tuple[object, ...]], object]]:
@@ -128,7 +152,7 @@ def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callabl
 
 def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
     """Returns fresh hosted property definitions for `form`, remapping pointer/collection targets without mutating `form.__annotations__`."""
-    return {name: hosted(remapped(remap, definition)) for name, definition in annotated(form).items()}
+    return {name: hosted(definition, remap=remap) for name, definition in annotated(form).items()}
 
 
 def needs_hosting(form: type, /) -> bool:
@@ -174,26 +198,6 @@ def group_target(definition: bpy.props._PropertyDeferred, /) -> type[bpy.types.P
             return None
 
 
-def remapped(groups: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDeferred:
-    match group_target(definition):
-        case type() as target if (replacement := groups.get(target, target)) is not target:
-            return replaced_keywords(definition, {"type": replacement})
-        case _:
-            return definition
-
-
-def updated_definition(definition: bpy.props._PropertyDeferred, change: Changed) -> bpy.props._PropertyDeferred:
-    """Returns a fresh definition of a value property running the change callback after its declared update."""
-    valued = definition.function is not bpy.props.CollectionProperty and group_target(definition) is None
-    prior = definition.keywords.get("update")
-
-    def changed(owner: Struct, context: bpy.types.Context) -> None:
-        seq.iter(lambda update: update(owner, context))(option.of_optional(prior).to_list())
-        change(owner, context)
-
-    return replaced_keywords(definition, Callbacks(update=changed)) if valued else definition
-
-
 def scoped_group_name(identity: Identity, cls: type[bpy.types.PropertyGroup], /, *, scope: str = "") -> str:
     """Returns a collision-free Blender RNA class name for a property group under `identity`, staying within 63 bytes."""
     stem = f"{scope}_{cls.__name__}" if scope else cls.__name__
@@ -231,15 +235,11 @@ def declaring[G: bpy.types.PropertyGroup](
 
     ordered = graphlib.TopologicalSorter({group: tuple(targets(group)) for group in reached((form,), targets)}).static_order()
 
-    def derived_definition(
-        group: type[bpy.types.PropertyGroup], built: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], name: str, definition: bpy.props._PropertyDeferred
-    ) -> bpy.props._PropertyDeferred:
-        bound = replaced_keywords(definition, callbacks[name]) if group is form and name in callbacks else definition
-        pointed = remapped(built, bound)
-        return hosted(change.map(partial(updated_definition, pointed)).default_value(pointed))
-
     def step(built: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], group: type[bpy.types.PropertyGroup]) -> dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]]:
-        fresh = {name: derived_definition(group, built, name, definition) for name, definition in definitions(group).items()}
+        fresh = {
+            name: hosted(definition, remap=built, callbacks=callbacks.get(name, Callbacks[Never]()) if group is form else Callbacks[Never](), change=change)
+            for name, definition in definitions(group).items()
+        }
         return built | {group: subclass(group, scoped_group_name(identity, group, scope=scope), fresh)}
 
     rebuilt = reduce(step, ordered, {})

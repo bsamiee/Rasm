@@ -113,7 +113,7 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         def structural_key() -> Key:
             parts = (
                 expr.kind.__name__,
-                tuple(expr.members.items()),
+                tuple(sorted(expr.paths.items(), key=lambda row: msgspec.msgpack.encode(row[0]))),
                 tuple((address, term_form(term)) for address, term in expr.inputs),
                 expr.content.map(lambda content: content.digest_form).to_optional(),
                 expr.paired.map(keyed).to_optional(),
@@ -130,7 +130,7 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
         def claimed(expr: Expr) -> Outcome[tuple[Key, Node]]:
             literals = {address: term for address, term in expr.inputs if not isinstance(term, Expr | End)}
-            return resolve_kind(expr.kind).map(lambda kind: (keys[expr], Node(kind=kind, members=expr.members, inputs=literals, content=expr.content)))
+            return resolve_kind(expr.kind).map(lambda kind: (keys[expr], Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content)))
 
         links = (
             Link(source=End(node=keys[term], socket=term.socket) if isinstance(term, Expr) else term, target=End(node=keys[expr], socket=address))

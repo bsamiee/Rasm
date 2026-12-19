@@ -143,8 +143,8 @@ class Primary(CompositorRecord, frozen=True, kw_only=True):
             contrast=xyz(slope, slope, slope),
             pivot=Some(pivot),
         )
-        asc_cdl = color_balance(shell.color, "Offset/Power/Slope (ASC-CDL)", inputs={stock.input: shell.input(socket) for socket in ASC_CDL.inputs for stock in socket.stock.to_list()})
-        white_point = color_balance(shell.color, "White Point", inputs={stock.input: shell.input(socket) for socket in WHITE_POINT.inputs for stock in socket.stock.to_list()})
+        asc_cdl = color_balance(shell.color, "Offset/Power/Slope (ASC-CDL)", inputs=shell.stock(ASC_CDL))
+        white_point = color_balance(shell.color, "White Point", inputs=shell.stock(WHITE_POINT))
         return Ok(shell.menu(BALANCE_TYPE, cases={LINEAR_MODE: linear, ASC_CDL_MODE: asc_cdl, WHITE_POINT_MODE: white_point}))
 
 

@@ -18,7 +18,6 @@ from time import monotonic
 from typing import TextIO
 import warnings
 
-from expression.collections import seq
 from opentelemetry import context, metrics, propagate, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
 from opentelemetry.instrumentation.environment_variables import OTEL_PYTHON_DISABLED_INSTRUMENTATIONS
@@ -42,9 +41,11 @@ from .settings import LogSettings
 def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:
     threads = tuple(threading.Thread(target=shutdown, daemon=True) for shutdown in shutdowns)
     deadline = monotonic() + release.total_seconds()
-    seq.iter(atexit.unregister)(shutdowns)
-    seq.iter(threading.Thread.start)(threads)
-    seq.iter(lambda thread: thread.join(max(deadline - monotonic(), 0)))(threads)
+    for shutdown, thread in zip(shutdowns, threads, strict=True):
+        atexit.unregister(shutdown)
+        thread.start()
+    for thread in threads:
+        thread.join(max(deadline - monotonic(), 0))
 
 
 @contextmanager
@@ -53,37 +54,37 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
     sdk = logging.Filter(trace.__name__.partition(".")[0])
     sites: defaultdict[tuple[str, str, int], count[int]] = defaultdict(count)
 
-    def attach(stack: ExitStack, handler: logging.Handler, /) -> None:
-        stack.enter_context(closing(handler))
-        root.addHandler(handler)
-        stack.callback(root.removeHandler, handler)
-
     with ExitStack() as stack:
+
+        def attach(handler: logging.Handler, /) -> None:
+            stack.enter_context(closing(handler))
+            root.addHandler(handler)
+            stack.callback(root.removeHandler, handler)
+
         entries = settings.handler(
             sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)
         )
         entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
-        attach(stack, entries)
+        attach(entries)
         match sink:
             case Path() if sys.stderr is not None and sys.stderr.isatty():
                 console = logging.StreamHandler()
                 console.setLevel(logging.WARNING)
                 console.addFilter(lambda record: record.name != service and not sdk.filter(record))
                 console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
-                attach(stack, console)
+                attach(console)
 
+        stack.callback(root.setLevel, root.level)
+        root.setLevel(logging.WARNING)
         levels = stack.enter_context(ExitStack())
 
         def reload(held: LogSettings, /) -> None:
             levels.close()
 
-            def apply(row: tuple[str, int], /) -> None:
-                name, level = row
+            for name, level in (dict.fromkeys(scopes, held.severity) | held.overrides).items():
                 target = logging.getLogger(name)
                 levels.callback(target.setLevel, target.level)
                 target.setLevel(level)
-
-            seq.iter(apply)(({root.name: logging.WARNING} | dict.fromkeys(scopes, held.severity) | held.overrides).items())
 
         reload(settings)
         stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)

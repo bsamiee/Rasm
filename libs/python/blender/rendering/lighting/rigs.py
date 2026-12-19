@@ -149,8 +149,9 @@ class Matched(Case, frozen=True, kw_only=True):
                 case closed if closed <= 0.0:
                     return Arranged(lights=(), ambient=AmbientLight(color=filtered(reading.key)))
             azimuth, elevation = (component * math.pi / 2.0 for component in reading.direction)
-            scale = max(hardness, abs(reading.contrast))
-            size = math.pi - 2.0 * math.atan2(hardness / scale, self.softness * (reading.contrast / scale))
+            contrast = max(0.0, reading.contrast)
+            scale = max(hardness, contrast)
+            size = 2.0 * math.atan2(self.softness * (contrast / scale), hardness / scale)
             key = Light(emitter=self.key, azimuth=azimuth, elevation=elevation, size=size, color=filtered(reading.key))
             fill = Light(role=LightRole.FILL, azimuth=-azimuth, stops=self.fill if self.fill is not None else -reading.contrast, size=self.fill_size, color=filtered(reading.fill))
             rim = option.of_optional(self.rim).bind(
@@ -270,8 +271,7 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
         def transform(weights: list[float]) -> PyOpenColorIO.GroupTransform:
             return PyOpenColorIO.GroupTransform([
                 PyOpenColorIO.MatrixTransform.Fit(newMin=[1.0 - blend] * 3 + [0.0]),
-                PyOpenColorIO.MatrixTransform.Sat(max(self.color_strength, 1.0), weights),
-                PyOpenColorIO.MatrixTransform.Sat(self.color_saturation, weights),
+                PyOpenColorIO.MatrixTransform.Sat(max(self.color_strength, 1.0) * self.color_saturation, weights),
                 PyOpenColorIO.RangeTransform(minInValue=0.0, minOutValue=0.0),
             ])
 
@@ -327,10 +327,11 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
 def scaled(factors: tuple[float, ...], stops: float = 0.0) -> Outcome[float]:
     """Returns product times 2**stops as float, overflow as `RenderReason.OVERFLOW` fault."""
 
-    @catch(exception=FloatingPointError)
-    @numpy.errstate(over="raise")
+    @catch(exception=OverflowError)
     def product() -> float:
-        return float(numpy.prod(factors) * numpy.exp2(stops))
+        fraction, exponent = math.modf(stops)
+        mantissas, powers = zip(*(math.frexp(value) for value in factors), (1.0, 0), strict=True)
+        return math.ldexp(math.prod(mantissas) * math.exp2(fraction), sum(powers) + int(exponent))
 
     return product().map_error(partial(Fault.of, RenderReason.OVERFLOW, f"{factors} x 2^{stops}", member="float64 scaling"))
 

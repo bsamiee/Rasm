@@ -27,7 +27,7 @@ from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.paths import rna_definition, Struct
 from ...errors import HostReason
-from ..drawing.handlers import DrawCallback, Drawing
+from ..drawing.handlers import DrawCallback, Overlay
 from ..layout.rows import realized, RowContent, RowDraw
 from ..resources.icons import Icons
 from .gizmos import GizmoGroup
@@ -49,7 +49,7 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     cursor: "Option[rna_enums.WindowCursorItems]" = NOTHING
     widget: Option[GizmoGroup | type[bpy.types.GizmoGroup]] = NOTHING
     widget_properties: tuple[tuple[str, object], ...] = ()
-    pointer: Option[Drawing[S]] = NOTHING
+    pointer: Option[Overlay[S]] = NOTHING
     options: frozenset[Literal["KEYMAP_FALLBACK", "USE_BRUSHES"]] = frozenset()
     brush_type: Option[str] = NOTHING
     data_block: Option[str] = NOTHING
@@ -81,19 +81,19 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns what every tool holds, then the toolbar registration."""
-        pointers = tuple(tool.pointer.map(lambda drawing: drawing.acquired(identity)) for tool in self.tools)
+        tools = tuple((tool, tool.pointer.map(lambda drawing: drawing.acquired(identity)).default_value(((), None))) for tool in self.tools)
         held = tuple(
             row
-            for tool, pointed in zip(self.tools, pointers)
+            for tool, (rows, _) in tools
             for row in (
                 *(widget for widget in tool.widget.to_list() if isinstance(widget, GizmoGroup)),
-                *(row for rows, _ in pointed.to_list() for row in rows),
+                *rows,
                 *acquired_rows((tool.operator, *(placement for _, placement in tool.bindings), *tool.settings, *tool.widget_settings, *tool.extra_settings)),
             )
         )
-        return (*held, (Tier.INTERFACE, registered(self, identity, tuple(pointed.starmap(lambda _rows, callback: callback) for pointed in pointers))))
+        return (*held, (Tier.INTERFACE, self._registered(identity, tuple((tool, pointer) for tool, (_, pointer) in tools))))
 
-    def tool_class(self, identity: Identity, tool: Tool[S], pointer: Option[DrawCallback], keymap: str | None) -> Outcome[type[bpy.types.WorkSpaceTool]]:
+    def _tool_class(self, identity: Identity, tool: Tool[S], pointer: DrawCallback | None, keymap: str | None) -> Outcome[type[bpy.types.WorkSpaceTool]]:
         """Builds the tool class over its host keymap, widget and settings."""
         match tool.operator:
             case Operator(invoke=Some(Pick(cursor=picked))):
@@ -136,53 +136,44 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
                 "bl_keymap": keymap,
                 "bl_operator": operator,
                 "draw_settings": partial(draw_tool_settings, operator, draws),
-                "draw_cursor": pointer.map(lambda callback: lambda _context, _tool, xy: callback("POST_PIXEL", Some(xy))).to_optional(),
+                "draw_cursor": (lambda _context, _tool, xy: pointer(Some(xy))) if pointer is not None else None,
             }
             return type(name, (bpy.types.WorkSpaceTool,), native)
 
         drawn = paired(realizing(tool.settings), realizing(tool.widget_settings), realizing(tool.extra_settings))
         return combined(built, drawn, icon)
 
+    @contextmanager
+    def _registered(self, identity: Identity, tools: tuple[tuple[Tool[S], DrawCallback | None], ...]) -> Generator[Outcome[None]]:
+        names = tuple(identity.name(bpy.types.Operator, tool.key) for tool, _ in tools)
+        with ExitStack() as stack:
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+            def placed(prior: Outcome[None], entry: tuple[tuple[Tool[S], DrawCallback | None], str, str | None]) -> Outcome[None]:
+                (tool, pointer), name, previous = entry
+                first = previous is None
+                after = (set(self.after) or None) if previous is None else {previous}
+                keymap = " ".join((self.space, *self.mode.to_list(), name))
 
-# --- [CLASSES]
+                def installed(cls: type[bpy.types.WorkSpaceTool]) -> Outcome[None]:
+                    return (
+                        catch(bpy.utils.register_tool, exception=Exception)(cls, after=after, separator=self.separator and first, group=self.group and first)
+                        .map(lambda _: stack.callback(bpy.utils.unregister_tool, cls))
+                        .map(lambda _: None)
+                        .map_error(partial(Fault.of, HostReason.UNREGISTERED, cls))
+                    )
 
-
-@contextmanager
-def registered[S](tools: Tools[S], identity: Identity, pointers: tuple[Option[DrawCallback], ...]) -> Generator[Outcome[None]]:
-    """Registers each tool after the one before for the scope, stopping at the first refusal."""
-    with ExitStack() as stack:
-
-        def placed(previous: str | None, entry: tuple[Tool[S], Option[DrawCallback]]) -> Outcome[str | None]:
-            tool, pointer = entry
-            name = identity.name(bpy.types.Operator, tool.key)
-            keymap_name = " ".join((tools.space, *tools.mode.to_list(), name))
-            first = previous is None
-            after = (set(tools.after) or None) if previous is None else {previous}
-
-            def installed(cls: type[bpy.types.WorkSpaceTool]) -> Outcome[str | None]:
                 return (
-                    catch(bpy.utils.register_tool, exception=Exception)(cls, after=after, separator=tools.separator and first, group=tools.group and first)
-                    .map(lambda _: stack.callback(bpy.utils.unregister_tool, cls))
-                    .map(lambda _: name)
-                    .map_error(partial(Fault.of, HostReason.UNREGISTERED, cls))
+                    prior
+                    .bind(lambda _: resolved(identity, tool.bindings))
+                    .bind(lambda rows: stack.enter_context(tool_keymap(keymap, self.space, rows)))
+                    .bind(lambda registered: self._tool_class(identity, tool, pointer, registered))
+                    .bind(installed)
                 )
 
-            return (
-                resolved(identity, tool.bindings)
-                .bind(lambda rows: stack.enter_context(tool_keymap(keymap_name, tools.space, rows)))
-                .bind(lambda keymap: tools.tool_class(identity, tool, pointer, keymap))
-                .bind(installed)
-            )
-
-        def next_tool(prior: Outcome[str | None], entry: tuple[Tool[S], Option[DrawCallback]]) -> Outcome[str | None]:
-            return prior.bind(lambda name: placed(name, entry))
-
-        yield reduce(next_tool, zip(tools.tools, pointers), Ok(None)).map(lambda _: None)
+            yield reduce(placed, zip(tools, names, (None, *names[:-1]), strict=True), Ok(None))
 
 
-# --- [DRAWING]
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def draw_tool_settings(
@@ -203,8 +194,3 @@ def draw_tool_settings(
             settings.default_value(every)(layout, properties, context)
             seq.iter(lambda draw: draw(layout, tool.gizmo_group_properties(tool.widget), context))(widgeted.filter(lambda _: bool(tool.widget)).to_list())
             seq.iter(lambda _: layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="..."))(extras.to_list())
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Tool", "Tools"]

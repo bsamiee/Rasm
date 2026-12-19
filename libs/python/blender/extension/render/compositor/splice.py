@@ -62,7 +62,7 @@ def inserted(
 
         resources.callback(relinked)
         seq.iter(tree.links.remove)(filterfalse(incoming.__contains__, current))
-        return traverse(linked, Block.of_seq(incoming)).bind(lambda links: ordered(endpoints(links.head())[3], tuple(links)))
+        return traverse(linked, Block.of_seq(incoming)).bind(lambda links: ordered(tuple(links)))
 
     def spliced(owned_tree: bpy.types.NodeTree, node: bpy.types.Node) -> Outcome[bpy.types.Node]:
         at = after.map(lambda lead: (lead.location_absolute.x + lead.width + gap, lead.location_absolute.y)).default_value(cursor)

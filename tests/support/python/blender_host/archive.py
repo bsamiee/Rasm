@@ -10,6 +10,7 @@ from ntpath import splitdrive
 from pathlib import Path
 from stat import S_ISREG
 import sys
+from types import ModuleType
 from zipfile import BadZipFile, ZipExtFile, ZipFile, ZipInfo
 import zlib
 
@@ -47,20 +48,13 @@ _ENTRY_POINT = "__init__.py"
 _ZIP_READ_ERRORS = (BadZipFile, EOFError, LZMAError, OSError, RuntimeError, ValueError, zlib.error)
 
 
-def file_sha256(path: Path, /) -> str:
-    """Computes the hex SHA-256 digest of a file on disk."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, hashlib.sha256).hexdigest()
-
-
 def _selected_members(packed: ZipFile, archive: Path, /) -> Outcome[dict[str, ZipInfo]]:
     members = packed.infolist()
-    try:
-        packed.getinfo(_MANIFEST)
-    except KeyError:
-        prefixes = tuple(dict.fromkeys(name.removesuffix(_MANIFEST) for member in members if not (name := member.filename).startswith(".") and name.endswith(f"/{_MANIFEST}")))
-    else:
-        prefixes = ("",)
+    prefixes = (
+        ("",)
+        if any(member.filename == _MANIFEST for member in members)
+        else tuple(dict.fromkeys(name.removesuffix(_MANIFEST) for member in members if not (name := member.filename).startswith(".") and name.endswith(f"/{_MANIFEST}")))
+    )
     match prefixes:
         case ():
             prefix = ""
@@ -131,7 +125,8 @@ def _member_fault(packed: ZipFile, archive: Path, root: Path, name: str, member:
             case resolved if not S_ISREG(resolved.stat().st_mode):
                 return Fault.of(Reason.INVALID, target, "Expected a regular file")
             case resolved:
-                actual = file_sha256(resolved)
+                with resolved.open("rb") as stream:
+                    actual = hashlib.file_digest(stream, hashlib.sha256).hexdigest()
     except (FileNotFoundError, NotADirectoryError):
         return Fault.of(Reason.ABSENT, root, member=name)
     except (OSError, ValueError) as error:
@@ -164,24 +159,31 @@ def verify_archive_members(archive: Path, installed: Path, /) -> Outcome[tuple[i
     return _with_archive(archive, inspect)
 
 
-def _enabled_origin(package: str, root: Path, /) -> Outcome[Path]:
-    module = sys.modules.get(package)
-    match None if module is None else vars(module):
+def enabled_module(package: str, /) -> Outcome[ModuleType]:
+    """Read the module registered by Blender's add-on manager."""
+    match sys.modules.get(package):
         case None:
             return Error(Fault.of(Reason.ABSENT, "sys.modules", member=package))
-        case {"__addon_enabled__": True, "__file__": str(location)} if location:
+        case module if vars(module).get("__addon_enabled__") is True:
+            return Ok(module)
+        case _:
+            return Error(Fault.of(Reason.UNMET, package, member="__addon_enabled__"))
+
+
+def _enabled_origin(module: ModuleType, root: Path, /) -> Outcome[Path]:
+    package = module.__name__
+    match vars(module).get("__file__"):
+        case str(location) if location:
             try:
                 origin = Path(location).resolve()
             except (OSError, ValueError) as error:
                 return Error(Fault.of(Reason.UNREADABLE, package, error, member="__file__"))
             expected = root / _ENTRY_POINT
             return Ok(origin) if origin == expected else Error(Fault.of(Reason.OUTSIDE, package, origin, member=expected))
-        case {"__addon_enabled__": True, "__file__": location} if location is not None:
-            return Error(Fault.of(Reason.INVALID, package, f"Invalid __file__ {location!r}"))
-        case {"__addon_enabled__": True}:
+        case None:
             return Error(Fault.of(Reason.ABSENT, package, member="__file__"))
-        case _:
-            return Error(Fault.of(Reason.UNMET, package, member="__addon_enabled__"))
+        case invalid:
+            return Error(Fault.of(Reason.INVALID, package, f"Invalid __file__ {invalid!r}"))
 
 
 def verify_installed_archive(
@@ -194,48 +196,50 @@ def verify_installed_archive(
         return Error(Fault.of(Reason.UNREADABLE, installed, error))
 
     def inspect(packed: ZipFile, stream: BufferedReader, files: dict[str, ZipInfo], /) -> Outcome[InstalledOrigins]:
-        def verify(manifest: ArchiveManifest, /) -> Outcome[InstalledOrigins]:
-            match package.split("."):
-                case ["bl_ext", repository, extension_id] if repository.isidentifier() and extension_id == manifest.id:
-                    return _enabled_origin(package, root).bind(attest)
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, package, package, member=f"bl_ext.<repository>.{manifest.id}"))
-
-        def attest(origin: Path, /) -> Outcome[InstalledOrigins]:
-            try:
-                resolved = {name: path.resolve() for name, path in library_origins.items()}
-            except (OSError, ValueError) as error:
-                return Error(Fault.of(Reason.UNREADABLE, package, error, member="vendored origins"))
-            match next((path for path in resolved.values() if not path.is_relative_to(root)), None):
-                case None:
-                    names = chain((path.relative_to(root).as_posix() for path in resolved.values()), (_ENTRY_POINT,))
-                case outside:
-                    return Error(Fault.of(Reason.OUTSIDE, package, outside, member=root))
-
-            def receipt(_: None, /) -> InstalledOrigins:
+        match _manifest(packed, archive, files[_MANIFEST]):
+            case Error(faults):
+                return Error(faults)
+            case Ok(manifest):
+                match package.split("."):
+                    case ["bl_ext", repository, extension_id] if repository.isidentifier() and extension_id == manifest.id:
+                        pass
+                    case _:
+                        return Error(Fault.of(Reason.OUTSIDE, package, package, member=f"bl_ext.<repository>.{manifest.id}"))
+        match enabled_module(package).bind(lambda module: _enabled_origin(module, root)):
+            case Error(faults):
+                return Error(faults)
+            case Ok(origin):
+                pass
+        try:
+            resolved = {name: path.resolve() for name, path in library_origins.items()}
+        except (OSError, ValueError) as error:
+            return Error(Fault.of(Reason.UNREADABLE, package, error, member="vendored origins"))
+        if (outside := next((path for path in resolved.values() if not path.is_relative_to(root)), None)) is not None:
+            return Error(Fault.of(Reason.OUTSIDE, package, outside, member=root))
+        names = chain((path.relative_to(root).as_posix() for path in resolved.values()), (_ENTRY_POINT,))
+        if (missing := next((name for name in names if name not in files), None)) is not None:
+            return Error(Fault.of(Reason.ABSENT, archive, member=missing))
+        match _verify_members(packed, archive, root, files):
+            case Error(faults):
+                return Error(faults)
+            case Ok():
                 stream.seek(0)
-                return InstalledOrigins(
-                    blender_version=blender_version,
-                    blender_build_hash=blender_build_hash,
-                    blender_binary=blender_binary,
-                    archive=archive.name,
-                    archive_sha256=hashlib.file_digest(stream, hashlib.sha256).hexdigest(),
-                    extension_origin=str(origin),
-                    library_origins={name: str(path) for name, path in resolved.items()},
-                    verified_members=len(files),
+                return Ok(
+                    InstalledOrigins(
+                        blender_version=blender_version,
+                        blender_build_hash=blender_build_hash,
+                        blender_binary=blender_binary,
+                        archive=archive.name,
+                        archive_sha256=hashlib.file_digest(stream, hashlib.sha256).hexdigest(),
+                        extension_origin=str(origin),
+                        library_origins={name: str(path) for name, path in resolved.items()},
+                        verified_members=len(files),
+                    )
                 )
-
-            match next((name for name in names if name not in files), None):
-                case None:
-                    return _verify_members(packed, archive, root, files).map(receipt)
-                case missing:
-                    return Error(Fault.of(Reason.ABSENT, archive, member=missing))
-
-        return _manifest(packed, archive, files[_MANIFEST]).bind(verify)
 
     return _with_archive(archive, inspect)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ArchiveManifest", "InstalledOrigins", "read_manifest", "verify_archive_members", "verify_installed_archive"]
+__all__ = ["ArchiveManifest", "InstalledOrigins", "enabled_module", "read_manifest", "verify_archive_members", "verify_installed_archive"]

@@ -22,7 +22,7 @@ from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
 from ...data.rna.paths import rna_definition
 from ...errors import HostReason
 from .previews import filled_u8
-from .theme import Color, Metrics, Theme, widget_colors
+from .theme import Color, display_color, Metrics, Theme
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -39,21 +39,15 @@ type Widget = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColo
 class _IconSet:
     """Owns native preview IDs, lazily rasterized masters, and explicitly declared quarter-turns."""
 
-    __slots__ = ("collection", "coverage", "folder", "masters", "turned")
+    __slots__ = ("collection", "coverage", "folder", "turned")
 
     def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, folder: Path, /) -> None:
         self.collection, self.folder = collection, folder
-        self.masters = frozenset(path.relative_to(folder) for path in folder.rglob("*.svg"))
         self.coverage: dict[Path, NDArray[numpy.float32]] = {}
         self.turned: dict[Path, Path] = {}
 
-    def variants(self, turned: Mapping[Path, Path], /) -> Outcome[None]:
-        """Registers quarter-turn sources against the packaged masters."""
-
-        def registered(_: tuple[None, ...]) -> None:
-            self.turned.update(turned)
-
-        return accumulated(Ok(None) if master in self.masters else Error(Fault.of(Reason.ABSENT, self.folder, member=master)) for master in turned.values()).map(registered)
+    def master(self, source: Path, /) -> bool:
+        return source.suffix == ".svg" and not source.is_absolute() and ".." not in source.parts and (self.folder / source).is_file()
 
     def alpha(self, source: Path, /) -> NDArray[numpy.float32]:
         """Returns bottom-first alpha from the native rasterizer."""
@@ -61,36 +55,38 @@ class _IconSet:
             case numpy.ndarray() as held:
                 return held
             case _:
-                master = self.turned.get(source)
-                name = (master if master is not None else source).as_posix()
-                preview = self.collection.load(name, str(self.folder / name), "IMAGE")
-                try:
-                    size = preview.image_size
-                    width, height = size[0], size[1]
-                    pixels = numpy.empty((height, width, 4), dtype=numpy.float32)
-                    preview.image_pixels_float.foreach_get(pixels.ravel())
-                    alpha = pixels[..., 3]
-                    held = numpy.ascontiguousarray(numpy.rot90(alpha) if master is not None else alpha)
-                    self.coverage[source] = held
-                    return held
-                finally:
-                    del self.collection[name]
+                held = self.coverage[source] = self.rasterized(source)
+                return held
+
+    def rasterized(self, source: Path, /) -> NDArray[numpy.float32]:
+        name = source.as_posix()
+        preview = self.collection.load(name, str(self.folder / source), "IMAGE")
+        try:
+            size = preview.image_size
+            pixels = numpy.empty((size[1], size[0], 4), dtype=numpy.float32)
+            preview.image_pixels_float.foreach_get(pixels.ravel())
+            return numpy.ascontiguousarray(pixels[..., 3])
+        finally:
+            del self.collection[name]
 
     def icon(self, source: Path, /) -> Outcome[IconValue]:
         """Resolves one packaged icon to its runtime color variants."""
-        match source in self.masters or source in self.turned:
+        turned = self.turned.get(source)
+        master = source if turned is None else turned
+        match self.master(master):
             case True:
                 try:
-                    return Ok(partial(self.tinted, source, self.alpha(source)))
+                    pixels = self.alpha(master)
+                    return Ok(partial(self.tinted, (source, turned), numpy.rot90(pixels) if turned is not None else pixels))
                 except (OSError, RuntimeError, ValueError) as error:
                     return Error(Fault.of(HostReason.REFUSED, self.folder / source, error))
             case False:
                 return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
 
-    def tinted(self, source: Path, coverage: NDArray[numpy.float32], color: Color, /) -> int:
+    def tinted(self, source: tuple[Path, Path | None], coverage: NDArray[numpy.float32], color: Color, /) -> int:
         """Reuses immutable premultiplied preview pixels across every draw of a color variant."""
         channels = tuple(round(min(1.0, max(0.0, value)) * 255.0) for value in color)
-        name = repr((source.as_posix(), channels))
+        name = repr((source, channels))
         match self.collection.get(name):
             case bpy.types.ImagePreview() as preview:
                 return preview.icon_id
@@ -120,7 +116,13 @@ class Icons(msgspec.Struct, frozen=True, kw_only=True):
 
         @contextmanager
         def turning() -> Generator[Outcome[None]]:
-            yield _ICONS[identity].variants(self.turned)
+            icons = _ICONS[identity]
+            with_variants = accumulated(Ok(None) if icons.master(master) else Error(Fault.of(Reason.ABSENT, icons.folder, member=master)) for master in self.turned.values())
+            prior = icons.turned.copy()
+            try:
+                yield with_variants.map(lambda _: icons.turned.update(self.turned))
+            finally:
+                icons.turned = prior
 
         return (_ICONS, (Tier.RESOURCES, turning()))
 
@@ -164,7 +166,7 @@ class Icons(msgspec.Struct, frozen=True, kw_only=True):
                 return theme.text_hi if selected else theme.text
             case _:
                 colors = metrics.ui.wcol_regular
-        return widget_colors(colors, selected=selected)[2]
+        return display_color(colors.text_sel if selected else colors.text)
 
 
 def _builtin_icon(name: str, /) -> bpy.types.EnumPropertyItem | None:

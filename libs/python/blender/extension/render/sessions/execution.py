@@ -152,7 +152,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
         def rerouted() -> Outcome[None]:
             return self.routing.reconciled(scene, bpy.context, self.routing.pathed.path(scene, day)).map(lambda _: None)
 
-        return self.framed.recovery.reverted(scene).bind(lambda _: self.recovery.reverted(scene)).bind(lambda held: rerouted() if held else Ok(None))
+        return paired(self.framed.recovery.reverted(scene), self.recovery.reverted(scene)).bind(lambda restored: rerouted() if any(restored) else Ok(None))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -179,7 +179,7 @@ def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> 
         temporary(scope, settings, use_lock_interface=True, use_single_layer=layer.is_some() or settings.use_single_layer)
         seq.iter(lambda entry: temporary(scope, entry[0], use=entry[1]))(entry for chosen in layer.to_list() for entry in solo_uses(chosen) if entry[0].use != entry[1])
         active = bpy.context.view_layer
-        chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))
+        chosen = layer.default_with(lambda: active if active is not None and active.id_data == scene and active.use else next(iter(used(scene)), scene.view_layers[0]))
         with bpy.context.temp_override(view_layer=chosen):
             yield
 
@@ -323,7 +323,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .map(lambda _: None)
                 )
 
-            def rendered_call(title: Option[str]) -> Outcome[Done]:
+            def rendered_call(title: Option[str]) -> Outcome[None]:
                 options = RenderCall(animation=record.animation, write_still=record.write_still and not record.animation, layer=chosen)
 
                 def named(name: str) -> Outcome[None]:
@@ -335,18 +335,17 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         .default_value(Ok(None))
                     )
 
-                return render(identity, scene, options).bind(lambda _: title.map(named).default_value(Ok(None))).bind(lambda _: bound.restored(day, scene)).map(lambda _: Done())
+                return render(identity, scene, options).bind(lambda _: title.map(named).default_value(Ok(None)))
 
-            with ExitStack() as rollback:
-                outcome = retained(
-                    joined(
-                        lambda captured, versioned: prepared(captured, versioned).bind(lambda _: slotted(rollback, versioned[0])),
-                        Snapshot.capture(scene, owned=identity.owns),
-                        bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)),
-                    ).bind(rendered_call),
-                    rollback,
-                )
-            return outcome.or_else_with(lambda faults: paired(Error(faults), bound.restored(day, scene)).map(lambda _: Done()))
+            with ExitStack() as rollback, ExitStack() as recovery:
+                recovery.callback(identity.telemetry.reported(bound.restored), day, scene)
+                outcome = joined(
+                    lambda captured, versioned: prepared(captured, versioned).bind(lambda _: slotted(rollback, versioned[0])),
+                    Snapshot.capture(scene, owned=identity.owns),
+                    bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)),
+                ).bind(rendered_call)
+                recovery.pop_all()
+                return retained(paired(outcome, bound.restored(day, scene)).map(lambda _: Done()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Done]:
             return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(HostReason.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))

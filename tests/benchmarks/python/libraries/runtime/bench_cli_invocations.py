@@ -1,7 +1,6 @@
 """`rasm.cli` invocations: one command line parsed, supplied its folders, run, written, logged, and ended inside a held telemetry scope, and a tool's start to exit in a fresh process."""
 
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack
 from functools import partial
 import importlib
 import io
@@ -65,7 +64,7 @@ def tool(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 from cyclopts import App, config, Parameter
 
-from rasm.cli.settings import DEFAULTS, Settings
+from rasm.cli.settings import Settings
 lazy from rasm.cli.invocations import invoked
 
 app = App(name="bench-tool", version="0.1.0", version_format="plaintext", default_parameter=Parameter(negative=()), error_formatter=str)
@@ -75,7 +74,7 @@ app.command("bench_commands:refuse")
 
 
 @app.meta.default
-async def main(*tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)], settings: Settings = DEFAULTS) -> NoReturn:
+async def main(*tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)], settings: Settings | None = None) -> NoReturn:
     with invoked(app, tokens, settings) as invocation:
         await invocation.run()
 
@@ -124,22 +123,21 @@ def test_invoked(quiet_telemetry: Callable[[], list[logging.Handler]], benchmark
     """Parse, folder supply, dispatch, result lines, entries, and exit status of one command line inside a held telemetry scope, the cost an invocation pays past its process start."""
     commands, status = importlib.import_module("bench_commands"), reason_status(faults[0].reason) if faults else 0
     written, refused, logged = io.BytesIO(), io.StringIO(), io.StringIO()
-    captured = io.TextIOWrapper(written, encoding="utf-8")
-    with ExitStack() as stack:
-        discarded = stack.enter_context(Path(os.devnull).open("w", encoding="utf-8"))
-        process = stack.enter_context(pytest.MonkeyPatch.context())
+    captured = io.TextIOWrapper(written, encoding="utf-8", write_through=True)
+    with Path(os.devnull).open("w", encoding="utf-8") as discarded, pytest.MonkeyPatch.context() as process:
         process.setattr(sys, "stdout", discarded)
         process.setattr(sys, "stderr", discarded)
-        invocation = stack.enter_context(invoked(importlib.import_module("bench_tool").app, tokens, Settings(log_target="stderr", cache_dir=tool)))
-        scope = next(handler for handler in quiet_telemetry() if isinstance(handler, logging.StreamHandler) and handler.stream is discarded)
-        held = stack.enter_context(pytest.MonkeyPatch.context())
-        quiet_telemetry()[:] = [scope]
-        assert benchmark(_status, invocation) == status
-        costs = {**counted(partial(_status, invocation), calls=256), **traced(partial(_status, invocation))}
-        held.setattr(sys, "stdout", captured)
-        held.setattr(sys, "stderr", refused)
-        held.setattr(scope, "stream", logged)
-        assert _status(invocation) == status
+        with invoked(importlib.import_module("bench_tool").app, tokens, Settings(log_target="stderr", cache_dir=tool)) as invocation, pytest.MonkeyPatch.context() as observed:
+            handlers = quiet_telemetry()
+            handler = next(handler for handler in handlers if isinstance(handler, logging.StreamHandler) and handler.stream is discarded)
+            handlers[:] = [handler]
+            run = partial(_status, invocation)
+            assert benchmark(_status, invocation) == status
+            costs = counted(run, calls=256) | traced(run)
+            observed.setattr(sys, "stdout", captured)
+            observed.setattr(sys, "stderr", refused)
+            observed.setattr(handler, "stream", logged)
+            assert run() == status
     assert tuple(msgspec.json.Decoder(commands.Payload).decode_lines(written.getvalue())) == tuple(commands.Payload(label="shot", count=index, folder=str(tool)) for index in range(lines))
     assert refused.getvalue() == "".join(f"{fault.message}\n" for fault in faults)
     assert tuple((line.body, line.attributes.get("status")) for line in msgspec.json.Decoder(_Line).decode_lines(logged.getvalue())) == (

@@ -1,7 +1,7 @@
 """Host scripted HTTP servers on loopback for pytest."""
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager, ExitStack
 from datetime import timedelta
 import functools
 from http import HTTPStatus
@@ -79,13 +79,10 @@ async def _read_body(receive: ASGIReceiveCallable, /) -> bytes | None:
             match event:
                 case {"type": "http.disconnect"}:
                     return None
-                case {"type": "http.request", "body": bytes(chunk), "more_body": bool(more_body)}:
+                case {"type": "http.request", "body": bytes(chunk), "more_body": bool(more)}:
                     body.write(chunk)
-                    match more_body:
-                        case False:
-                            return body.getvalue()
-                        case True:
-                            pass
+                    if not more:
+                        return body.getvalue()
                 case _:
                     raise RuntimeError(f"Unexpected HTTP request event {event['type']}")
     return None
@@ -109,19 +106,16 @@ async def _respond(receive: ASGIReceiveCallable, send: ASGISendCallable, answer:
                     waiting.cancel_scope.cancel()
 
                 waiting.start_soon(disconnect)
-                match gate:
-                    case anyio.Event():
-                        await gate.wait()
-                    case None:
-                        pass
-                match delay:
-                    case seconds if seconds > 0:
-                        await anyio.sleep(seconds)
+                if gate is not None:
+                    await gate.wait()
+                if delay > 0:
+                    await anyio.sleep(delay)
                 await send_answer()
                 waiting.cancel_scope.cancel()
 
 
-def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
+@contextmanager
+def _hosting(portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> Generator[tuple[str, Sequence[Received]]]:
     received: list[Received] = []
     active: set[anyio.CancelScope] = set()
     stopped = portal.call(anyio.Event)
@@ -138,38 +132,35 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
                 await send({"type": "lifespan.startup.complete"})
                 await receive()
                 await send({"type": "lifespan.shutdown.complete"})
-            case {"type": "http"} if scope["type"] == "http" and not stopped.is_set():
+            case _ if scope["type"] == "http" and not stopped.is_set():
                 with anyio.CancelScope() as lifetime:
                     active.add(lifetime)
                     try:
-                        match await _read_body(receive):
-                            case bytes(body):
-                                request = Received(
-                                    method=scope["method"],
-                                    path=scope["path"],
-                                    raw_path=scope["raw_path"],
-                                    query_string=scope["query_string"],
-                                    header_items=tuple((name.decode("ascii").lower(), value.decode("latin-1")) for name, value in scope["headers"]),
-                                    body=body,
-                                    at=timedelta(seconds=anyio.current_time()),
-                                )
-                                received.append(request)
-                                await _respond(receive, send, answering(request))
-                            case None:
-                                pass
+                        if (body := await _read_body(receive)) is None:
+                            return
+                        request = Received(
+                            method=scope["method"],
+                            path=scope["path"],
+                            raw_path=scope["raw_path"],
+                            query_string=scope["query_string"],
+                            header_items=tuple((name.decode("ascii").lower(), value.decode("latin-1")) for name, value in scope["headers"]),
+                            body=body,
+                            at=timedelta(seconds=anyio.current_time()),
+                        )
+                        received.append(request)
+                        await _respond(receive, send, answering(request))
                     finally:
                         active.remove(lifetime)
             case _:
                 pass
 
-    with ExitStack() as starting:
-        listener = starting.enter_context(socket.create_server(_LOOPBACK))
+    with socket.create_server(_LOOPBACK) as listener:
         host, port = listener.getsockname()
         served = portal.start_task_soon(functools.partial(serve, app, _LoopbackConfig(listener), shutdown_trigger=stopped.wait, mode="asgi"))
-        starting.callback(served.result)
-        starting.callback(portal.call, stop)
-        stack.enter_context(starting.pop_all())
-    return f"http://{host}:{port}", received
+        with ExitStack() as shutdown:
+            shutdown.callback(served.result)
+            shutdown.callback(portal.call, stop)
+            yield f"http://{host}:{port}", received
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -186,7 +177,7 @@ def portal() -> Iterator[BlockingPortal]:
 def hosted(portal: BlockingPortal) -> Iterator[Hosted]:
     """Start loopback HTTP/1.1 and h2c servers and record completed requests in body completion order."""
     with ExitStack() as stack:
-        yield functools.partial(_hosting, stack, portal)
+        yield lambda answering: stack.enter_context(_hosting(portal, answering))
 
 
 @pytest.fixture

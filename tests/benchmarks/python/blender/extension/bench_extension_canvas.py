@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.blender.ui.drawing.canvas import Canvas, captured, FontStyle, Rect
-from rasm.blender.ui.drawing.handlers import draw_handler, Drawing, DrawingPart, Overlay
+from rasm.blender.ui.drawing.handlers import draw_handler, Overlay
 from rasm.blender.ui.screens.areas import AreaQuery
 from rasm.blender_host.events import UiPump
 from rasm.blender_host.plugin import Registered
@@ -73,7 +73,7 @@ def test_overlay_drawn(benchmark: BenchmarkFixture, registered: Registered, ui_p
             redrawn()
 
     sampled()
-    registered((Overlay(drawing=Drawing(area=AreaQuery(space=bpy.types.SpaceView3D), part=DrawingPart(read=lambda _: Ok(Some(labels)), drawn=_painted)), respect_overlays=False),))
+    registered((Overlay(area=AreaQuery(space=bpy.types.SpaceView3D), read=lambda _: Ok(Some(labels)), drawn=_painted, respect_overlays=False),))
     yield from ui_pump.step(2)
     before = datablock_counts()
     assert benchmark.pedantic(redrawn, rounds=30, warmup_rounds=3) == {"FINISHED"}

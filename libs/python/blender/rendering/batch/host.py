@@ -17,7 +17,7 @@ import subprocess
 import threading
 from typing import Final
 
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
 from opentelemetry import trace
@@ -27,12 +27,12 @@ import portalocker
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Case
-from rasm.records.stores import ContentHash, RecordFile, removed
+from rasm.records.stores import RecordFile, removed
 from rasm.telemetry.entries import relayed
 
-from .control import ControlAddress, leased, locked
+from .control import leased, locked
 from .processes import signal_group, spawned, terminate_child
-from .queue import Ending, observed, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, saved_key
+from .queue import Ending, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, saved_key
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -80,6 +80,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
     logs: Callable[[Path], logging.Handler]
     directory: Path | None = None
     environment: Mapping[str, str] | None = None
+    arguments: tuple[str, ...] = ()
 
     @staticmethod
     def encoded(record: msgspec.Struct, /) -> str:
@@ -88,7 +89,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
     def argv(self, command: RunCommand, record: msgspec.Struct, file: Option[str] = NOTHING, /) -> tuple[str, ...]:
         """Returns background command line opening `file` and passing `record` as its command argument."""
-        return (self.binary, *file.to_list(), "--command", self.commands[command], self.encoded(record))
+        return (self.binary, *self.arguments, *file.to_list(), "--command", self.commands[command], self.encoded(record))
 
     def launch(self, argv: tuple[str, ...], /, *, detached: bool = False, owned: bool = False) -> Outcome[subprocess.Popen[bytes]]:
         """Starts an invocation with this host's directory and environment overrides."""
@@ -98,9 +99,13 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         """Returns path of the run file of a plan or queue key."""
         return Path(self.folder, f"{key}{file}")
 
-    def resumed(self, key: ContentHash, control: ControlAddress) -> Outcome[Progress]:
-        """Reads unfinished progress with the queue's key."""
-        return observed(self.path(key.hex(), RunFile.PROGRESS)).map(lambda found: Progress.resumed(found, key, control))
+    def progress(self, key: str, /) -> RecordFile[Progress]:
+        """Persistent receipt shared by the supervisor, its workers, and observers."""
+        return RecordFile(path=self.path(key, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+
+    def inventory(self, key: str, /) -> RecordFile[RenderQueue]:
+        """Saved job inventory for a generated queue."""
+        return RecordFile(path=self.path(key, RunFile.QUEUE), decoder=RENDER_QUEUE_DECODER)
 
     def lease(self, key: str, *, worker: bool = False) -> Path:
         """Returns the stable lock path for the supervisor or its worker."""
@@ -121,8 +126,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
     def recorded(self, key: str, queue: RenderQueue) -> Outcome[Path]:
         """Publishes a local queue's inventory before any worker uses its files."""
-        record = RecordFile(path=self.path(key, RunFile.QUEUE), decoder=RENDER_QUEUE_DECODER)
-        return self._retained(lambda: record.written(queue))
+        return self._retained(lambda: self.inventory(key).written(queue))
 
     def completed(self, key: str, queue: RenderQueue) -> Outcome[None]:
         """Retires a completed queue's unshared receipts after its worker exits."""
@@ -144,12 +148,12 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
         def prune(key: str, paths: tuple[Path, ...]) -> Outcome[None]:
-            record = RecordFile(path=self.path(key, RunFile.QUEUE), decoder=RENDER_QUEUE_DECODER)
             return self._idle(
                 key,
                 lambda: self._retained(
                     lambda: (
-                        record
+                        self
+                        .inventory(key)
                         .found()
                         .bind(lambda found: found.map(lambda queue: self._retired(key, queue)).default_value(Ok(None)))
                         .bind(lambda _: accumulated(map(removed, paths)).map(lambda _: None))
@@ -186,8 +190,11 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         folder = Path(self.folder)
 
         def unfinished(path: Path) -> bool:
-            progress = RecordFile(path=self.path(path.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
-            return progress.found().to_option().bind(lambda found: found).filter(lambda held: held.queue.hex() == path.stem).filter(lambda held: held.ending is Ending.SUCCEEDED).is_none()
+            match self.progress(path.stem).found():
+                case Ok(Some(Progress(queue=queue_key, ending=Ending.SUCCEEDED))):
+                    return queue_key.hex() != path.stem
+                case _:
+                    return True
 
         def protected(others: tuple[Option[RenderQueue], ...]) -> Outcome[frozenset[Path]]:
             paths = (job.raw_path.resolve() for other in others for state in other.to_list() for job in state.jobs if job.raw_frames)
@@ -207,11 +214,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
             return accumulated(catch(remove, exception=OSError)(snapshot, path, root).map_error(partial(Fault.of, Reason.UNWRITABLE, path)) for snapshot, path, root in owned).map(lambda _: None)
 
         return (
-            accumulated(
-                RecordFile(path=path, decoder=RENDER_QUEUE_DECODER).found()
-                for path in sorted(folder.glob(f"*{RunFile.QUEUE}"))
-                if path.stem != key and saved_key(path.stem).is_some() and unfinished(path)
-            )
+            accumulated(self.inventory(path.stem).found() for path in sorted(folder.glob(f"*{RunFile.QUEUE}")) if path.stem != key and saved_key(path.stem).is_some() and unfinished(path))
             .bind(protected)
             .bind(retired)
             if owned

@@ -137,10 +137,9 @@ def linked_sockets(
     return linked.bind(answered)
 
 
-def ordered(socket: bpy.types.NodeSocket, desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
+def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
     """Orders multi-input links top to bottom within their slots by sort ID swaps."""
-    selected = frozenset(desired)
-    live = [link for link in links_of(socket) if link in selected]
+    live = sorted(desired, key=lambda link: link.multi_input_sort_id, reverse=True)
     positions = {link: index for index, link in enumerate(live)}
 
     def swap(index: int, wanted: bpy.types.NodeLink, /) -> tuple[bpy.types.NodeLink, bpy.types.NodeLink]:

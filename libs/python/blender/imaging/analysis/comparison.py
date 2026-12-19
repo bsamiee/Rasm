@@ -17,12 +17,12 @@ import PyOpenColorIO
 from scipy.ndimage import uniform_filter
 
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.fields import NonNegative
+from rasm.records.fields import Frozen, NonNegative
 
 from ..color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB
 from ..color.processors import color_space, GRAY, hdr, matrix, processor, WorkingSpace, xyz
 from ..errors import ImagingReason
-from ..files.buffers import applied, checked, Frozen, pixels
+from ..files.buffers import applied, checked, pixels
 from .metering import Reach
 
 # --- [TYPES] ----------------------------------------------------------------------------

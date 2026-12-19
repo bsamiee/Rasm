@@ -1,15 +1,14 @@
-"""Menu and header classes an extension registers or appends to stock ones with `SEARCH_ON_KEY_PRESS` support."""
+"""Native menus, pies, editor headers, and scoped contributions to their layout."""
 
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from itertools import dropwhile
-import operator
 from typing import TYPE_CHECKING
 
 from bl_ui import UI_MT_button_context_menu, UI_MT_list_item_context_menu
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 
@@ -21,17 +20,17 @@ from ...commands.operators import Command
 from ...commands.placements import idname, Placement, PopupKind, PopupTarget
 from ...data.lifecycle.acquisitions import Classes, hook_draw, Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition, polled, satisfied
 from ...data.rna.descriptors import Scalar
 from ...data.rna.paths import rna_definition, Struct, subclass
 from ...data.rna.snapshots import Snapshot
 from ..layout.members import Member
 from ..layout.presets import Captured, Listing
-from ..layout.rows import Layout, layout_method, Opens, operator_context, OperatorButton, Property, realized, RowContent, RowDraw
+from ..layout.rows import Layout, layout_method, native_row, Opens, operator_button, operator_context, OperatorButton, realized, RowContent, RowDraw
 from ..layout.stores import Store
 from ..resources.icons import Icon
-from .panels import Panel
+from .panels import Panel, PanelCopy
 
 if TYPE_CHECKING:
     import _bpy_types
@@ -39,14 +38,11 @@ if TYPE_CHECKING:
 
     type StockLayout = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | _bpy_types.Panel | _bpy_types.Menu | _bpy_types.Header
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Dropdown(msgspec.Struct, frozen=True, kw_only=True):
-    """Entries in declaration order, or in the order `order` reads from context, with optional `SEARCH_ON_KEY_PRESS`."""
+    """Menu rows and their optional draw-time order and keyboard search."""
 
     entries: tuple[RowContent, ...]
     order: Option[Callable[[bpy.types.Context], Iterable[int]]] = NOTHING
@@ -54,14 +50,14 @@ class Dropdown(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Submenus(msgspec.Struct, frozen=True, kw_only=True):
-    """Entries grouped by first appearance of each key, with `SEARCH_ON_KEY_PRESS` when enabled and a flat menu for a single group."""
+    """Menu rows grouped in first-appearance order. A single group draws inline."""
 
     entries: tuple[tuple[Key, RowContent], ...]
     search: bool = False
 
 
 class Pie(msgspec.Struct, frozen=True, kw_only=True):
-    """Pie slots in radial fill order, an empty slot kept free before a filled one."""
+    """Directional slots in Blender's fill order. Unoccupied directions stay empty."""
 
     west: Option[RowContent] = NOTHING
     east: Option[RowContent] = NOTHING
@@ -74,9 +70,7 @@ class Pie(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Menu(msgspec.Struct, frozen=True, kw_only=True):
-    """Extension menu with poll condition, acronym-preserving title, and `SEARCH_ON_KEY_PRESS` support."""
-
-    # --- [STATE]
+    """Registered dropdown, grouped menu, or radial menu."""
 
     key: Key
     description: str
@@ -84,56 +78,79 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
     title: Option[str] = NOTHING
     condition: Option[Condition] = NOTHING
 
-    # --- [PLACEMENT]
-
     @property
     def target(self) -> PopupTarget:
-        """Native identifier shared by the menu, its opener, and its keymap placement."""
+        """Native identity for this dropdown or pie."""
         return PopupTarget(self.key, PopupKind.PIE if isinstance(self.body, Pie) else PopupKind.MENU)
 
     @property
     def popup(self) -> Placement:
-        """Open the dropdown or pie from a keymap or operator button."""
+        """Open the menu at the pointer from a shortcut or operator control."""
         return Placement(self.target)
 
     def opener(self, *, icon: Option[Icon] = NOTHING, **keywords: Scalar) -> Opens | OperatorButton:
-        """Draw a native submenu or a button that invokes the pie at the pointer."""
-        match self.body:
-            case Pie():
-                return OperatorButton(target=self.popup, icon=icon, keywords=keywords)
-            case _:
-                return Opens(target=self.target, icon=icon, keywords=keywords)
-
-    # --- [REGISTRATION]
+        """Draw a submenu or invoke a pie through its native operator."""
+        return OperatorButton(target=self.popup, icon=icon, keywords=keywords) if isinstance(self.body, Pie) else Opens(target=self.target, icon=icon, keywords=keywords)
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns submenus, row acquisitions, then the menu class built when the interface tier opens."""
+        """Acquire nested menus and rows before registering the menu."""
+        rows: tuple[RowContent, ...]
+        drawing: Callable[[], Outcome[RowDraw]]
         match self.body:
-            case Dropdown(entries=rows, order=order, search=search):
-                submenus: tuple[Menu, ...] = ()
-                drawing = order.map(lambda read: partial(ordered_draws, identity, rows, read)).default_value(partial(realized, rows, identity))
             case Submenus(entries=entries, search=search):
                 groups: dict[Key, list[RowContent]] = {}
-                seq.iter(lambda entry: groups.setdefault(entry[0], []).append(entry[1]))(entries)
+                for group, row in entries:
+                    groups.setdefault(group, []).append(row)
                 submenus = tuple(
-                    Menu(
-                        key=f"{self.key}_{group}",
-                        title=Some(group_title := label(group)),
-                        description=f"{group_title}: {self.description}",
-                        body=Dropdown(entries=tuple(members)),
-                        condition=self.condition,
-                    )
-                    for group, members in groups.items()
+                    Menu(key=f"{self.key}_{group}", description=f"{group_title}: {self.description}", body=Dropdown(entries=tuple(rows)), title=Some(group_title), condition=self.condition)
+                    for group, rows in groups.items()
                     if len(groups) > 1
+                    for group_title in (label(group),)
                 )
-                rows = tuple(group.opener() for group in submenus) if submenus else tuple(row for _, row in entries)
+                rows = tuple(menu.opener() for menu in submenus) or tuple(row for _, row in entries)
+                return (*submenus, *msgspec.structs.replace(self, body=Dropdown(entries=rows, search=search)).acquisitions(identity))
+            case Dropdown(entries=rows, order=Some(order)):
+                drawing = lambda: accumulated(realized((row,), identity) for row in rows).map(
+                    lambda draws: lambda layout, holder, context: seq.iter(lambda index: draws[index](layout, holder, context))(index for index in order(context) if 0 <= index < len(draws))
+                )
+            case Dropdown(entries=rows):
                 drawing = partial(realized, rows, identity)
             case Pie():
-                slots, search, submenus = msgspec.structs.astuple(self.body), False, ()
+                slots = tuple(reversed(tuple(dropwhile(lambda slot: slot.is_none(), reversed(msgspec.structs.astuple(self.body))))))
                 rows = tuple(row for slot in slots for row in slot.to_list())
-                drawing = partial(radial_drawing, identity, slots)
-        title = self.title.default_with(lambda: label(self.key))
-        return (*submenus, *acquired_rows(rows), (Tier.INTERFACE, Classes(build=partial(build_menu, identity, self.key, title, self.description, drawing, search=search, condition=self.condition))))
+                drawing = lambda: realized((_pie_slot(slot) for slot in slots), identity).map(lambda draw: lambda layout, holder, context: draw(layout.menu_pie(), holder, context))
+        return (*acquired_rows(rows), (Tier.INTERFACE, Classes(build=lambda: drawing().map(partial(self._classed, identity)))))
+
+    def _classed(self, identity: Identity, draw: RowDraw) -> tuple[type, ...]:
+        name = idname(identity, self.target)
+        search = isinstance(self.body, Dropdown) and self.body.search
+        search_menu = Placement(bpy.ops.wm.search_single_menu, {"menu_idname": name})
+
+        def searched(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+            match layout.operator_context:
+                case "EXEC_REGION_WIN":
+                    identity.telemetry.faulted(operator_button(layout, identity, search_menu, {"text": "Search...", "icon": "VIEWZOOM"}))
+                    layout.separator()
+                case _:
+                    pass
+            with operator_context(layout, "INVOKE_REGION_WIN"):
+                draw(layout, holder, context)
+
+        return (
+            type(
+                name,
+                (bpy.types.Menu,),
+                {
+                    "bl_idname": name,
+                    "bl_label": self.title.default_with(lambda: label(self.key)),
+                    "bl_description": self.description,
+                    "bl_owner_id": identity.package,
+                    "bl_options": {"SEARCH_ON_KEY_PRESS"} if search else set(),
+                    **polled(self.condition),
+                    "draw": layout_method(searched if search else draw),
+                },
+            ),
+        )
 
 
 class PresetMenu[T: msgspec.Struct = Snapshot](msgspec.Struct, frozen=True, kw_only=True):
@@ -142,26 +159,29 @@ class PresetMenu[T: msgspec.Struct = Snapshot](msgspec.Struct, frozen=True, kw_o
     source: Store | Listing[T] | Captured
     entries: tuple[RowContent, ...] = ()
 
-    def acquisitions(self, identity: Identity) -> Acquisitions | Outcome[Acquisitions]:
-        """Returns source acquisitions, then the preset menu, none while a store holds no presets."""
+    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+        """Build a searchable menu over the selected preset source."""
+
+        def menu[S: msgspec.Struct](listing: Listing[S]) -> Menu:
+            title = label(listing.preset.key)
+            return Menu(key=listing.key, title=Some(f"{title} Presets"), description=f"Apply, add, or import {title.lower()} presets", body=Dropdown(entries=(listing, *self.entries), search=True))
+
         match self.source:
             case Store() as store:
-                return (
-                    store,
-                    *acquired_rows(self.entries),
-                    (Tier.INTERFACE, Classes(build=lambda: store.listing(identity).bind(lambda found: found.map(partial(build_preset_menu, identity, self.entries)).default_value(Ok(()))))),
-                )
-            case Listing() as listing:
-                return listed_menu(identity, self.entries, listing)
+                return store.listing(identity).map(lambda listing: (store, *map(menu, listing.to_list())))
             case Captured() as captured:
-                return captured.listing().map(partial(listed_menu, identity, self.entries))
+                return captured.listing().map(lambda listing: (menu(listing),))
+            case Listing() as listing:
+                return Ok((menu(listing),))
 
-
-# --- [HEADERS]
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Acquire a store before reading the listing it supplies."""
+        return (self.source,) if isinstance(self.source, Store) else ()
 
 
 class Header(msgspec.Struct, frozen=True, kw_only=True):
-    """Extension header drawn after an editor region's stock headers while its condition holds."""
+    """Editor header with collapsible menus and extension rows."""
 
     key: Key
     space: "rna_enums.SpaceTypeItems"
@@ -171,187 +191,111 @@ class Header(msgspec.Struct, frozen=True, kw_only=True):
     condition: Option[Condition] = NOTHING
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns the editor menus, row acquisitions, then the header class built when the interface tier opens."""
+        """Acquire header rows and any menu before binding the native header."""
 
         def built() -> Outcome[tuple[type, ...]]:
             name = identity.name(bpy.types.Header, self.key)
-            members = {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region}
+            menus = accumulated(subclass(bpy.types.Menu, idname(identity, menu.target)) if isinstance(menu, Menu) else Ok(menu) for menu in self.menus.to_list())
 
-            def menu_class(menu: "type[bpy.types.Menu | _bpy_types.Menu] | Menu") -> "Outcome[type[bpy.types.Menu | _bpy_types.Menu]]":
-                return subclass(bpy.types.Menu, identity.name(bpy.types.Menu, menu.key)) if isinstance(menu, Menu) else Ok(menu)
+            def classed(draw: RowDraw, held: "tuple[type[bpy.types.Menu | _bpy_types.Menu], ...]") -> tuple[type, ...]:
+                def shown(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+                    if satisfied(self.condition, context):
+                        seq.iter(lambda menu: menu.draw_collapsible(context, layout))(held)
+                        draw(layout, holder, context)
 
-            def classed(menu: "Option[type[bpy.types.Menu | _bpy_types.Menu]]") -> Outcome[tuple[type, ...]]:
-                def collapsed(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-                    seq.iter(lambda held: held.draw_collapsible(context, layout))(menu.to_list())
+                return (type(name, (bpy.types.Header,), {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, "draw": layout_method(shown)}),)
 
-                rows = (collapsed, *self.rows) if menu.is_some() else self.rows
-                return Layout(rows=rows, visible=self.condition).drawn(identity).map(lambda draw: (type(name, (bpy.types.Header,), {**members, "draw": layout_method(draw)}),))
-
-            return self.menus.map(lambda menu: menu_class(menu).map(Some)).default_value(Ok(NOTHING)).bind(classed)
+            return combined(classed, realized(self.rows, identity), menus)
 
         return (*acquired_rows((*self.menus.to_list(), *self.rows)), (Tier.INTERFACE, Classes(build=built)))
 
 
-# --- [EXTENSIONS]
-
-
 class ContextMenu(msgspec.Struct, frozen=True, kw_only=True):
-    """Button or list row context menu showing content only over the hovered button a struct type, a bound member, or an operator names."""
+    """Native context menu scoped to a hovered property, operator, pointer type, or condition."""
 
-    menu: type[UI_MT_button_context_menu | UI_MT_list_item_context_menu]
     hovered: type[Struct] | Member | Command | Operation | Condition
+    menu: type[UI_MT_button_context_menu | UI_MT_list_item_context_menu] = UI_MT_button_context_menu
 
     def pointing(self, identity: Identity) -> Outcome[Callable[[bpy.types.Context], bool]]:
-        """Resolves the hovered button test once."""
+        """Bind the hover test to the native property, operator, or pointer."""
         match self.hovered:
             case Condition() as requirement:
                 return Ok(requirement.holds)
             case Member() as member:
-                return member.realized(identity).map(lambda held: partial(hovered_member, "button_prop", partial(operator.eq, held.descriptor.prop)))
+                return member.realized(identity).map(lambda held: lambda context: getattr(context, "button_prop", None) == held.descriptor.prop)
             case type() as kind:
-                return Ok(partial(hovered_member, "button_pointer", lambda pointer: isinstance(pointer, kind)))
+                return Ok(lambda context: isinstance(getattr(context, "button_pointer", None), kind))
             case command:
-                return operator_type(idname(identity, command)).map(lambda kind: partial(hovered_member, "button_operator", lambda held: rna_definition(held) == kind))
+                return operator_type(idname(identity, command)).map(lambda kind: lambda context: (held := getattr(context, "button_operator", None)) is not None and rna_definition(held) == kind)
 
 
 class Append(msgspec.Struct, frozen=True, kw_only=True):
-    """Rows prepended or appended to a stock or extension panel, menu, or header."""
+    """Scoped rows on a stock or extension menu, header, panel, or panel copy."""
 
-    target: "type[StockLayout] | Menu | Header | Panel | ContextMenu"
+    target: "type[StockLayout] | Menu | Header | Panel | tuple[Panel, PanelCopy] | ContextMenu"
     rows: tuple[RowContent, ...]
     prepend: bool = False
     condition: Option[Condition] = NOTHING
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns what the content holds, then the draw function held on the target for the scope."""
-        return (*acquired_rows((self.target, *self.rows)), (Tier.APPENDS, extended(self, identity)))
+        """Acquire the target and content before attaching the draw callback."""
+        match self.target:
+            case (Panel() as panel) | (Panel() as panel, _):
+                dependencies = (panel,)
+            case ContextMenu(hovered=hovered):
+                dependencies = acquired_rows((hovered,))
+            case target:
+                dependencies = acquired_rows((target,))
+        return (*dependencies, *acquired_rows(self.rows), (Tier.APPENDS, self._extended(identity)))
+
+    @contextmanager
+    def _extended(self, identity: Identity) -> Generator[Outcome[None]]:
+        pointed: Outcome[Callable[[bpy.types.Context], bool]] = Ok(lambda _: True)
+        target: Outcome[type[StockLayout]]
+        match self.target:
+            case ContextMenu(menu=stock) as hovered:
+                target, pointed = Ok(stock), hovered.pointing(identity)
+            case Menu() as menu:
+                target = subclass(bpy.types.Menu, idname(identity, menu.target))
+            case Header(key=key):
+                target = subclass(bpy.types.Header, identity.name(bpy.types.Header, key))
+            case Panel() as panel:
+                target = subclass(bpy.types.Panel, idname(identity, panel.target()))
+            case (Panel() as panel, PanelCopy() as copy):
+                target = subclass(bpy.types.Panel, idname(identity, panel.target(copy)))
+            case stock:
+                target = Ok(stock)
+
+        with ExitStack() as stack:
+
+            def installed(kind: "type[StockLayout]", draw: RowDraw, test: Callable[[bpy.types.Context], bool]) -> None:
+                menu = issubclass(kind, bpy.types.Menu)
+
+                def shown(owner: "StockLayout", context: bpy.types.Context) -> None:
+                    match owner:
+                        case bpy.types.Panel(layout=layout) | bpy.types.Menu(layout=layout) | bpy.types.Header(layout=layout) if layout is not None:
+                            if satisfied(self.condition, context) and test(context):
+                                if menu and not self.prepend:
+                                    layout.separator()
+                                draw(layout, context, context)
+                                if menu and self.prepend:
+                                    layout.separator()
+                        case _:
+                            pass
+
+                stack.callback(hook_draw(kind, shown, prepend=self.prepend))
+
+            yield combined(installed, target, realized(self.rows, identity), pointed)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [CLASSES]
 
-
-def build_menu(
-    identity: Identity, key: Key, title: str, description: str, drawing: Callable[[], Outcome[RowDraw]], *, search: bool, condition: Option[Condition] = NOTHING
-) -> Outcome[tuple[type, ...]]:
-    """Builds the menu class with `SEARCH_ON_KEY_PRESS` when `search` is enabled."""
-    name = identity.name(bpy.types.Menu, key)
-    entry = OperatorButton(target=Placement(bpy.ops.wm.search_single_menu, {"menu_idname": name}), keywords={"text": "Search..."}, icon=Some("VIEWZOOM"))
-    heading = realized((entry,), identity).map(Some) if search else Ok(NOTHING)
-    members = {"bl_idname": name, "bl_label": title, "bl_description": description, "bl_owner_id": identity.package, "bl_options": {"SEARCH_ON_KEY_PRESS"} if search else set(), **polled(condition)}
-    return combined(lambda heading, drawn: (type(name, (bpy.types.Menu,), {**members, "draw": layout_method(partial(headed_draw, heading, drawn))}),), heading, drawing())
-
-
-def build_preset_menu[S: msgspec.Struct](identity: Identity, entries: tuple[RowContent, ...], listing: Listing[S]) -> Outcome[tuple[type, ...]]:
-    """Builds the searchable preset menu titled after the listing's preset."""
-    name = label(listing.preset.key)
-    owned = (listing, *entries)
-    return build_menu(identity, listing.key, f"{name} Presets", f"Apply, add, or import {name.lower()} presets", partial(realized, owned, identity), search=True)
-
-
-def listed_menu[S: msgspec.Struct](identity: Identity, entries: tuple[RowContent, ...], listing: Listing[S]) -> Acquisitions:
-    """Returns the listing and trailing rows, then the preset menu over them."""
-    return (*acquired_rows((listing, *entries)), (Tier.INTERFACE, Classes(build=partial(build_preset_menu, identity, entries, listing))))
-
-
-@contextmanager
-def extended(append: Append, identity: Identity) -> Generator[Outcome[None]]:
-    """Adds the draw function to the target for the scope once the content and hovered test realize."""
-    target: Outcome[type[StockLayout]]
-    pointed: Outcome[Option[Callable[[bpy.types.Context], bool]]]
-    match append.target:
-        case ContextMenu(menu=stock) as context_menu:
-            target, pointed = Ok(stock), context_menu.pointing(identity).map(Some)
-        case Menu(key=key):
-            target, pointed = subclass(bpy.types.Menu, identity.name(bpy.types.Menu, key)), Ok(NOTHING)
-        case Header(key=key):
-            target, pointed = subclass(bpy.types.Header, identity.name(bpy.types.Header, key)), Ok(NOTHING)
-        case Panel(section=section):
-            target, pointed = subclass(bpy.types.Panel, identity.name(bpy.types.Panel, section.key)), Ok(NOTHING)
-        case stock:
-            target, pointed = Ok(stock), Ok(NOTHING)
-    with ExitStack() as stack:
-
-        def installed(kind: "type[StockLayout]", draw: RowDraw, test: Option[Callable[[bpy.types.Context], bool]]) -> None:
-            stack.callback(hook_draw(kind, partial(shown_append, append, draw, test), prepend=append.prepend))
-
-        yield combined(installed, target, realized(append.rows, identity), pointed)
-
-
-# --- [DRAWING]
-
-
-def ordered_draws(identity: Identity, rows: tuple[RowContent, ...], order: Callable[[bpy.types.Context], Iterable[int]]) -> Outcome[RowDraw]:
-    """Realize each entry once for the order supplied at draw time."""
-    return accumulated(realized((row,), identity) for row in rows).map(lambda draws: partial(picked_draws, draws, order))
-
-
-def picked_draws(draws: tuple[RowDraw, ...], order: Callable[[bpy.types.Context], Iterable[int]], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-    """Draws the entries the order names, skipping an index past them."""
-    seq.iter(lambda draw: draw(layout, holder, context))(draws[index] for index in order(context) if 0 <= index < len(draws))
-
-
-def headed_draw(heading: Option[RowDraw], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-    """Leads with the search entry under `EXEC_REGION_WIN`, then runs entries under `INVOKE_REGION_WIN` so nested searchable submenus never duplicate Search."""
-    match heading:
-        case Some(entry):
-            match layout.operator_context:
-                case "EXEC_REGION_WIN":
-                    entry(layout, holder, context)
-                    layout.separator()
-                case _:
-                    pass
-            with operator_context(layout, "INVOKE_REGION_WIN"):
-                draw(layout, holder, context)
+def _pie_slot(slot: Option[RowContent]) -> RowContent:
+    match slot:
+        case Some(OperatorButton() | Opens() as row):
+            return row
+        case Some(row):
+            return Layout(rows=(row,), container=Some(lambda layout: layout.column()))
         case _:
-            draw(layout, holder, context)
-
-
-def radial_drawing(identity: Identity, slots: tuple[Option[RowContent], ...]) -> Outcome[RowDraw]:
-    """Keep explicit gaps and group composite rows into one native radial slot."""
-
-    def slot(row: RowContent) -> Outcome[RowDraw]:
-        content = row if isinstance(row, OperatorButton | Opens | Property) else Layout(rows=(row,), container=Some(lambda layout: layout.column()))
-        return realized((content,), identity)
-
-    filled = reversed(tuple(dropwhile(option.is_none, reversed(slots))))
-    return accumulated(each.map(lambda row: slot(row).map(Some)).default_with(lambda: Ok(NOTHING)) for each in filled).map(lambda draws: partial(radial_draw, draws))
-
-
-def radial_draw(draws: tuple[Option[RowDraw], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-    """Draws each slot into the pie, a separator keeping an empty slot free."""
-    pie = layout.menu_pie()
-    seq.iter(lambda drawn: drawn.map(lambda slot: slot(pie, holder, context)).default_with(pie.separator))(draws)
-
-
-def shown_append(append: Append, draw: RowDraw, pointed: Option[Callable[[bpy.types.Context], bool]], extended: object, context: bpy.types.Context) -> None:
-    """Draws the content while the condition holds and a context menu's hovered button passes its test."""
-    match extended:
-        case bpy.types.Panel(layout=layout) | bpy.types.Menu(layout=layout) | bpy.types.Header(layout=layout):
-            pass
-        case _:
-            return
-    match extended, layout, append.prepend:
-        case _, None, _:
-            return
-        case _, _, _ if not (pointed.map(lambda test: test(context)).default_value(value=True) and satisfied(append.condition, context)):
-            return
-        case bpy.types.Menu(), layout, False:
-            layout.separator()
-            draw(layout, context, context)
-        case bpy.types.Menu(), layout, True:
-            draw(layout, context, context)
-            layout.separator()
-        case _, layout, _:
-            draw(layout, context, context)
-
-
-def hovered_member(member: str, test: Callable[[Struct], bool], context: bpy.types.Context) -> bool:
-    """Whether the context member a button context menu publishes passes the test."""
-    return option.of_optional(getattr(context, member, None)).filter(test).is_some()
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Append", "ContextMenu", "Dropdown", "Header", "Menu", "Pie", "PresetMenu", "Submenus"]
+            return native_row(lambda layout: layout.separator())

@@ -152,16 +152,8 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
         def formed() -> NDArray[numpy.float32]:
             @numpy.errstate(over="ignore", under="ignore")
             def glow(x: float, y: float, sharpness: float) -> NDArray[numpy.float64]:
-                match sharpness:
-                    case 0.0:
-                        return numpy.ones_like(reach)
-                    case _:
-                        distance: NDArray[numpy.float64] = numpy.hypot(across - x, along - y)
-                        numpy.multiply(distance, math.sqrt(sharpness), out=distance)
-                        numpy.square(distance, out=distance)
-                        numpy.multiply(distance, -4.0, out=distance)
-                        numpy.exp(distance, out=distance)
-                        return distance
+                distance = numpy.hypot(across - x, along - y)
+                return numpy.exp(-4.0 * (distance * math.sqrt(sharpness)) ** 2) if sharpness else numpy.ones_like(distance)
 
             centers = (numpy.arange(size, dtype=numpy.float64) + 0.5 - size / 2.0) / (size / 2.0)
             xs, ys = numpy.meshgrid(centers, -centers, sparse=True)
@@ -176,25 +168,17 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
                 for x, y, sharpness, intensity in rng(content_hash(Dapple), dapple.seed).random((dapple.count, 4))
                 for envelope in ((glow(x, y, dapple.sharpness) * glow(x, y, float(sharpness * dapple.sharpness_spread)))[..., None],)
             )
-            lit = sum(dapples, start=sum(highlights, start=lit))
-            match self.blinds:
-                case Blinds() as blinds:
-                    rows = size - 2.0 * numpy.arange(size) - 1.0
-                    phase = numpy.remainder((numpy.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
-                    numpy.multiply(lit, (blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)))[:, None, None], out=lit)
-                case None:
-                    pass
-            match self.rim:
-                case Rim(radius=radius, falloff=falloff, amount=amount, color=color) if amount != 0.0:
-                    numpy.add(lit, (numpy.maximum(reach - radius, 0.0) ** falloff * amount)[..., None] * color, out=lit)
-                case _:
-                    pass
-            numpy.square(reach, out=reach)
-            numpy.minimum(reach, 1.0, out=reach)
-            numpy.multiply(reach, self.vignette, out=reach)
-            numpy.subtract(1.0, reach, out=reach)
-            numpy.multiply(lit, reach[..., None], out=lit)
-            return numpy.ascontiguousarray(lit, dtype=numpy.float32)
+
+            def shadow(blinds: Blinds) -> NDArray[numpy.float64]:
+                rows = size - 2.0 * numpy.arange(size) - 1.0
+                phase = numpy.remainder((numpy.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
+                return numpy.asarray(blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)), dtype=numpy.float64).reshape(-1, 1, 1)
+
+            rim = self.rim
+            direct = sum(dapples, start=sum(highlights, start=lit))
+            shaded = direct * shadow(self.blinds) if self.blinds is not None else direct
+            edged = shaded + (numpy.maximum(reach - rim.radius, 0.0) ** rim.falloff * rim.amount)[..., None] * rim.color if rim is not None and rim.amount else shaded
+            return numpy.ascontiguousarray(edged * (1.0 - self.vignette * numpy.minimum(numpy.square(reach), 1.0))[..., None], dtype=numpy.float32)
 
         return formed().map_error(partial(Fault.of, RenderReason.OVERFLOW, self, member="float32 radiance"))
 

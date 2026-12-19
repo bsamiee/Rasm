@@ -16,7 +16,7 @@ from ...data.rna.descriptors import Value
 from ...nodes.graph import End
 from ...nodes.interface import Socket
 from ...nodes.items import MenuItem, MenuItems
-from ...nodes.matrices import cell, composed, inverted, matrix, matrix_determinant, matrix_svd, transform, transformed
+from ...nodes.matrices import cell, composed, inverted, matrix, transform, transformed
 from ...nodes.terms import Expr, math, menu, Scalar, switched, Term, vector, where, xyz
 from .color_ops import AXES, with_alpha
 
@@ -145,8 +145,8 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         basis = transform(scale=xyz(self.scale["X"], self.scale["Y"], 1.0))
         pixel = composed(basis, composed(forward, inverted(basis)))
         planar = matrix({**{(row, column): cell(pixel, row, column) for column in range(1, 3) for row in range(1, 3)}, (3, 3): 0.0})
-        decomposed = matrix_svd(planar)
-        reflection = math("SIGN", matrix_determinant(pixel))
+        decomposed = Expr.of(bpy.types.FunctionNodeMatrixSVD, planar, socket="S", socket_type=bpy.types.NodeSocketVector)
+        reflection = math("SIGN", Expr.of(bpy.types.FunctionNodeMatrixDeterminant, pixel))
         center = vector("SCALE", self.extent, 0.5)
         location = dimensions(source).at("Location", bpy.types.NodeSocketVector)
 

@@ -145,14 +145,15 @@ def _flushed(paths: Iterable[Path], /) -> None:
     posix = os.name == "posix"
 
     def synced(path: Path, /) -> None:
-        with ExitStack() as held:
-            descriptor = os.open(path, os.O_RDONLY if posix else os.O_RDWR)
-            held.callback(os.close, descriptor)
+        descriptor = os.open(path, os.O_RDONLY if posix else os.O_RDWR)
+        try:
             match sys.platform:
                 case "darwin":
                     fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
                 case _:
                     os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
     seq.iter(synced)(path for path in paths if path.is_file() or (posix and path.is_dir()))
 
@@ -169,13 +170,11 @@ def _directory_moved(source: Path, target: Path, /) -> None:
                 rollback.pop_all()
 
 
-def _file_moved(source: Path, target: Path, /) -> None:
-    target.hardlink_to(source)
-    source.unlink()
-
-
-def _link_moved(source: Path, target: Path, /) -> None:
-    target.symlink_to(source.readlink(), target_is_directory=source.is_dir())
+def _linked(source: Path, target: Path, /) -> None:
+    if source.is_symlink():
+        target.symlink_to(source.readlink(), target_is_directory=source.is_dir())
+    else:
+        target.hardlink_to(source)
     source.unlink()
 
 
@@ -183,38 +182,42 @@ def no_clobber_move(source: Path, target: Path, /) -> None:
     """Moves an entry onto a free target, including case-only renames and moves between filesystems."""
     match source.is_symlink(), source.is_dir():
         case True, _:
-            move, copy, remove = _link_moved, partial(shutil.copy2, follow_symlinks=False), Path.unlink
+            move, copy, remove = _linked, partial(shutil.copy2, follow_symlinks=False), Path.unlink
         case False, True:
             move, copy, remove = _directory_moved, partial(shutil.copytree, symlinks=True), shutil.rmtree
         case False, False:
-            move, copy, remove = _file_moved, shutil.copy2, Path.unlink
+            move, copy, remove = _linked, shutil.copy2, Path.unlink
 
-    match catch(move, exception=OSError)(source, target):
-        case Error(FileExistsError()) if target.exists() and source.samefile(target):
-            source.replace(target)
-        case Error(OSError(errno=code)) if code == errno.EXDEV:
-            with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-                staged = Path(folder) / target.name
-                copy(source, staged)
-                _flushed(chain((staged,), staged.rglob("*")))
-                move(staged, target)
-            remove(source)
-        case Error(refused):
-            raise refused
-        case Ok():
-            pass
+    try:
+        move(source, target)
+    except FileExistsError:
+        names = {source.name, target.name}
+        if (
+            source.name.casefold() != target.name.casefold()
+            or not source.parent.samefile(target.parent)
+            or not os.path.samestat(source.lstat(), target.lstat())
+            or sum(entry.name in names for entry in source.parent.iterdir()) > 1
+        ):
+            raise
+        source.replace(target)
+    except OSError as refused:
+        if refused.errno != errno.EXDEV:
+            raise
+        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+            staged = Path(folder) / target.name
+            copy(source, staged)
+            _flushed(chain((staged,), staged.rglob("*")))
+            move(staged, target)
+        remove(source)
     _flushed({source.parent, target.parent})
 
 
 def _placed(place: Callable[[Path, Path], None], stage: Path, prior: Path, path: Path, /) -> None:
     _flushed(chain((stage,), stage.rglob("*")))
     with ExitStack() as undo:
-        match stage.is_dir() and path.is_dir() and place is not no_clobber_move:
-            case True:
-                path.replace(prior)
-                undo.callback(prior.replace, path)
-            case False:
-                pass
+        if stage.is_dir() and path.is_dir() and place is not no_clobber_move:
+            path.replace(prior)
+            undo.callback(prior.replace, path)
         place(stage, path)
         undo.pop_all()
     _flushed((path.parent,))
@@ -236,14 +239,12 @@ def committed(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *
         with tempfile.TemporaryDirectory(dir=path.parent) as name:
             folder = Path(name)
             stage = folder / path.name
-            staged = Ok(stage.write_bytes(write)) if isinstance(write, bytes) else write(stage)
-            match staged:
-                case Error():
-                    return staged
+            match Ok(stage.write_bytes(write)) if isinstance(write, bytes) else write(stage):
+                case Error() as refused:
+                    return refused
                 case Ok():
                     _placed(place, stage, folder / f"{path.name}.prior", path)
                     return Ok(path)
-
     except OSError as cause:
         return Error(Fault.of(Reason.UNWRITABLE, path, cause))
 

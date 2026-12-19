@@ -1,4 +1,4 @@
-"""Read compositor output through a viewer or a temporary OpenEXR file."""
+"""Read compositor output and value passes from a temporary OpenEXR file."""
 
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -19,7 +19,6 @@ from rasm.imaging.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.rendering.outputs import Output
 
-from ...data.ids.images import pixels
 from ...data.ids.ownership import Ownership, Saved
 from ...data.ids.references import IdName
 from ...data.lifecycle.identity import Identity
@@ -48,7 +47,6 @@ class CaptureItem(StrEnum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 CAPTURE: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_capture", saved=Saved.NEVER)
-VIEWER: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_viewer", saved=Saved.NEVER)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -74,40 +72,11 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
-    """Reads a runtime scene's viewer or captures its compositor output and optional AOVs to files."""
+    """Captures final compositor output and optional AOVs in one render."""
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
     colorspace = bpy.data.colorspace.working_space
     domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
     fitted = with_alpha(typed_mix(bpy.types.NodeSocketColor, 1.0, domain, image, blend="MIX"), image["Alpha"])
-
-    def attached(release: ExitStack, key: str, name: str, sink: Expr) -> Outcome[object]:
-        return (
-            built(key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree, name=Some(name))
-            .map(lambda graph: msgspec.structs.replace(graph, saved=Saved.NEVER))
-            .bind(lambda graph: made(graph, identity))
-            .bind(lambda tree: added_entry(release, scene, tree))
-        )
-
-    def viewer_pixels() -> Outcome[Option[Readback]]:
-        match scene.viewer_image:
-            case bpy.types.Image(has_data=True, is_float=True, is_multiview=False) as viewer:
-                return pixels(viewer).map(lambda plane: Some(Readback(plane=plane[::-1, :, :4], colorspace=colorspace)) if plane.shape[:2] == size[::-1] and plane.shape[-1] >= 4 else NOTHING)
-            case _:
-                return Ok(NOTHING)
-
-    def viewer() -> Outcome[Option[Readback]]:
-        with ExitStack() as release:
-            sink = Expr(kind=bpy.types.CompositorNodeViewer, inputs=(("Image", fitted),), key=Some("viewer"))
-
-            def rendered() -> Outcome[object]:
-                match scene.viewer_image:
-                    case bpy.types.Image(has_data=True) as held:
-                        held.buffers_free()
-                    case _:
-                        pass
-                return render(scene)
-
-            return attached(release, VIEWER.key, "Preview Viewer", sink).bind(lambda _: rendered()).bind(lambda _: viewer_pixels())
 
     def files() -> Outcome[Readback]:
         with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
@@ -124,7 +93,12 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
                     members={Pathed.directory.path: directory, Pathed.file_name.path: "", **members},
                     content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
                 )
-                return attached(release, CAPTURE.key, "Preview Capture", sink)
+                return (
+                    built(CAPTURE.key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree, name=Some("Preview Capture"))
+                    .map(lambda graph: msgspec.structs.replace(graph, saved=Saved.NEVER))
+                    .bind(lambda graph: made(graph, identity))
+                    .bind(lambda tree: added_entry(release, scene, tree))
+                )
 
             def read(item: CaptureItem, *channels: str) -> Outcome[NDArray[numpy.float32]]:
                 return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
@@ -148,15 +122,7 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
 
             return OutputFormat.exr(Output.DATA, layered=False).bind(declared).bind(lambda _: render(scene)).bind(lambda _: readback())
 
-    def file_capture() -> Outcome[Readback]:
-        try:
-            return files()
-        except OSError as cause:
-            return Error(Fault.of(Reason.FAILED, scene, cause))
-
-    return file_capture() if bpy.app.background or not scene.is_runtime_data or value.is_some() else viewer().bind(lambda shown: shown.map(Ok).default_with(file_capture))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["CAPTURE", "VIEWER", "Readback", "capture"]
+    try:
+        return files()
+    except OSError as cause:
+        return Error(Fault.of(Reason.FAILED, scene, cause))

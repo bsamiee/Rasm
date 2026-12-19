@@ -5,7 +5,7 @@ from typing import Annotated, NoReturn
 
 from cyclopts import App, config, Parameter
 
-from rasm.cli.settings import DEFAULTS, Settings
+from rasm.cli.settings import Settings
 lazy from rasm.cli.invocations import invoked
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -26,7 +26,7 @@ app.command(f"{_PACKAGE}.commands:publish", help="Publish verified TrueType and 
 
 
 @app.meta.default
-async def main(*tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)], settings: Settings = DEFAULTS) -> NoReturn:
+async def main(*tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=True)], settings: Settings | None = None) -> NoReturn:
     """Runs one command line inside the process telemetry scope, every module logger writing to its log."""
     with invoked(app, tokens, settings) as invocation:
         await invocation.run()

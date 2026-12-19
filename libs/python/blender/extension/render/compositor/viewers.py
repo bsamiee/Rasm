@@ -1,6 +1,6 @@
 """Compositor Viewer selection, capture sampling, and deferred frame delivery."""
 
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from functools import cached_property, partial, update_wrapper
 from typing import Annotated, ClassVar, Final, Protocol, TYPE_CHECKING
@@ -30,7 +30,7 @@ from ...nodes.graph import End, INPUTS, OUTPUTS
 from ...nodes.sockets import socket_at
 from ...nodes.trees import created, endpoints, linked_sockets, links_of, removed
 from ...ui.layout.rows import operator_button, RowDraw
-from ...ui.screens.areas import AreaQuery, areas, EditorState, Located, render_viewer, render_viewer_image, RenderViewerState
+from ...ui.screens.areas import AreaQuery, areas, EditorState, render_viewer, render_viewer_image
 from ..color.spaces import entering_space
 from ..outputs.results import INTERMEDIATES
 from ..sessions.staging import captured_input
@@ -218,7 +218,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return entering.bind(partial(connected_viewer, call.identity, entry, keyed_nodes))
 
         def focus_editors(node_state: EditorState, viewer_state: EditorState, manager: bpy.types.WindowManager) -> Outcome[Answer]:
-            render_viewers = tuple(at for at, _ in render_viewers_in(manager.windows))
+            render_viewers = tuple(at for at in areas(manager.windows) if render_viewer(at.area.spaces.active).is_some())
             node_editors_open = node_query.located(manager.windows)
             applied_viewers = accumulated(viewer_state.applied(at) for at in render_viewers)
             applied_nodes = Block.of_seq(node_editors_open).try_head().map(lambda at: node_state.applied(at).map(lambda _: True)).default_value(Ok(False))
@@ -278,11 +278,6 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def render_viewers_in(windows: Iterable[bpy.types.Window]) -> tuple[tuple[Located, RenderViewerState], ...]:
-    """Returns every open Blender 5.4 Render Viewer area (`SpaceImageEditor.is_render_viewer`) with its state."""
-    return tuple((at, state) for at in areas(windows) for state in render_viewer(at.area.spaces.active).to_list())
-
-
 def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = None) -> Option[bpy.types.Image]:
     """Resolves the active compositor viewer image via Blender 5.4 `SpaceImageEditor.{is_render_viewer,render_display_compositor}` and `Scene.viewer_image`."""
     from_space = option.of_optional(context).bind(lambda ctx: option.of_optional(try_downcast(bpy.types.SpaceImageEditor, ctx.space_data))).bind(lambda space: render_viewer_image(scene, space))
@@ -330,4 +325,4 @@ READ: Final = ViewerRead()
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["READ", "ViewTarget", "Viewers", "render_viewers_in", "viewer_image"]
+__all__ = ["READ", "ViewTarget", "Viewers", "viewer_image"]

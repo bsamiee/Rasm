@@ -138,7 +138,8 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         )
 
         def built(held: Manifest, directory: Path, kind: type[Self] = cls) -> Self:
-            telemetry = Telemetry(package, directory, extension=held.id, version=held.version)
-            return kind(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged))
+            events = EventListeners()
+            telemetry = Telemetry(package, directory, extension=held.id, version=held.version, events=events)
+            return kind(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged, events=events), listeners=events)
 
         return combined(built, manifest, folder)

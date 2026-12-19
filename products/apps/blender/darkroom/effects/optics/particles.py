@@ -35,7 +35,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
-from .._cache import PLANES
+from .._cache import PLANES, sampled_plane
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -167,11 +167,17 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         opening, closing = shutter if self.motion_blur else (0.0, 0.0)
         scintillation_time = self.scintillation.clock(frame, rate) if self.emission is not None and self.twinkle > 0.0 else 0.0
         channel = numpy.array(fringed(numpy.asarray(self.fringe), numpy))
-        config_id, evaluate = (linear_rgb.getCacheID(), partial(spectrum, identity, config=linear_rgb)) if isinstance(linear_rgb, PyOpenColorIO.Config) else (None, linear_rgb)
+        config = linear_rgb if isinstance(linear_rgb, PyOpenColorIO.Config) else None
+        evaluate = partial(spectrum, identity, config=linear_rgb) if isinstance(linear_rgb, PyOpenColorIO.Config) else linear_rgb
 
         def scatter_planes(shape: tuple[int, int]) -> Outcome[NDArray[numpy.float64]]:
             height, width = shape
             dx, dy = (bounds.right - bounds.left) / width, (bounds.top - bounds.bottom) / height
+            timing = (held, rate, (opening, closing), scintillation_time)
+
+            def cached(build: Callable[[], Outcome[NDArray[numpy.float64]]], colors: tuple[NDArray[numpy.float64], ...] = ()) -> Outcome[NDArray[numpy.float64]]:
+                key = content_hash(Particles, self, bounds, shape, timing, precision, config.getCacheID() if config is not None else None, arrays=colors, providers=(numpy, scipy, PyOpenColorIO))
+                return sampled_plane(identity, key, build)
 
             def baked(
                 reach: float,
@@ -192,10 +198,12 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                 extent = optical * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + 2.0**0.5 * sway
                 tree = cKDTree(centers)
                 largest_extent = extent.max(initial=0.0)
-                illuminant = light * (1.0 - self.incandescence + self.incandescence * thermal)
-                radiance = exp2(self.emission.intensity) if self.emission is not None else 0.0
                 unit_area, _ = self.iris.integral(self.population.softness, epsabs=precision.absolute, epsrel=precision.relative) if count and self.emission is not None else (1.0, 0.0)
                 weight = pi * optical**2 / self.squeeze / (dx * dy)
+                coating_rgba = gains[:, None] * numpy.pad(coating, ((0, 0), (0, 1)), constant_values=1.0)
+                radiance = exp2(self.emission.intensity) if self.emission is not None else 0.0
+                scaled = radiance * gains[:, None] * numpy.square(radii[:, None]) * (pi * self.squeeze / unit_area) * light * (1.0 - self.incandescence + self.incandescence * thermal)
+                emitted = numpy.divide(scaled, numpy.square(optical[:, None] * channel), out=numpy.zeros_like(scaled), where=channel > 0.0)
 
                 @cache
                 def neighbors(index: numpy.intp) -> NDArray[numpy.intp]:
@@ -258,22 +266,8 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                             temporal = (1.0 - self.fade + self.fade * net[index, selected, 2]) / (1.0 - self.fade / 2.0) if opening != closing else numpy.ones(len(arrived), dtype=numpy.float64)
                             occluded = occluders[slot].reshape(len(near), len(kept[slot]), 2)
                             transmittance = transmitted(gains[near], numpy.mean(profiles(near, arrived[None] - occluded), axis=-1))
-                            covered = gains[index] * numpy.mean(profile, axis=-1)[:, None] * numpy.append(coating[index], 1.0) if self.coverage is not None else 0.0
-                            glowing = (
-                                numpy.pad(
-                                    profile
-                                    * numpy.divide(
-                                        radiance * gains[index] * pi * radii[index] ** 2 * illuminant[index],
-                                        unit_area * numpy.square(optical[index] * channel) / self.squeeze,
-                                        out=numpy.zeros(3, dtype=numpy.float64),
-                                        where=channel > 0.0,
-                                    )
-                                    * twinkles[slot][:, None],
-                                    ((0, 0), (0, 1)),
-                                )
-                                if self.emission is not None
-                                else 0.0
-                            )
+                            covered = numpy.mean(profile, axis=-1)[:, None] * coating_rgba[index] if self.coverage is not None else 0.0
+                            glowing = numpy.pad(profile * emitted[index] * twinkles[slot][:, None], ((0, 0), (0, 1))) if self.emission is not None else 0.0
                             numpy.add.at(observation, (rows, columns), (covered + glowing) * (weight[index] / samples * temporal * transmittance)[:, None])
 
                         def spread(occluding: NDArray[numpy.float64], twinkling: NDArray[numpy.float64]) -> None:
@@ -306,33 +300,18 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
 
                 def resolved(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
                     coating, light, thermal = parts
-                    match config_id:
-                        case str():
-                            return baked(reach, keys, scales, rest_centers, radii, gains, coating, light, thermal)
-                        case None:
-                            key = content_hash(
-                                Particles, self, bounds, shape, held, rate, (opening, closing), scintillation_time, precision, arrays=(coating, light, thermal), providers=(numpy, scipy)
-                            )
-                            return PLANES.resolved(identity, key, lambda: baked(reach, keys, scales, rest_centers, radii, gains, coating, light, thermal))
+                    build = partial(baked, reach, keys, scales, rest_centers, radii, gains, coating, light, thermal)
+                    return build() if config is not None else cached(build, parts)
 
                 return colors.bind(resolved)
 
-            match config_id:
-                case str(cached_config):
-                    key = content_hash(Particles, self, bounds, shape, held, rate, (opening, closing), scintillation_time, precision, cached_config, providers=(numpy, scipy, PyOpenColorIO))
-                    return PLANES.resolved(identity, key, lambda: self.reach.bind(evaluated))
-                case None:
-                    return self.reach.bind(evaluated)
+            return cached(lambda: self.reach.bind(evaluated)) if config is not None else self.reach.bind(evaluated)
 
         def composited(source: NDArray[numpy.float64]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
             def applied_planes(planes: NDArray[numpy.float64]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
                 observations = source[None] * (1.0 - planes[..., 3:4]) + planes
                 estimate = Estimate.of(observations, precision)
-
-                def held_image(image: OpenImageIO.ImageBuf) -> Estimate[OpenImageIO.ImageBuf]:
-                    return estimate.holding(image)
-
-                return located(estimate.value.astype(numpy.float32), plane).map(held_image)
+                return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
 
             return scatter_planes((source.shape[0], source.shape[1])).bind(applied_planes)
 
@@ -346,42 +325,36 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
 
     requested = staticmethod(precise)
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """Integrates particle light over the captured window and the scene shutter."""
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        timing = Shutter.of(stage.scene)
+        covered = toggled(stage.values, lambda: colored(stage.values, self.coverage or Tint(), COVERAGE), COVERAGE)
+        light = self.emission or Emission()
+        lit = toggled(
+            stage.values,
+            lambda: colored(stage.values, light.spectrum, EMISSION, SPECTRUM).bind(lambda held: decoded(msgspec.structs.replace(light, spectrum=held), stage.values, EMISSION.key)),
+            EMISSION,
+        )
 
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            timing = Shutter.of(stage.scene)
-            covered = toggled(stage.values, lambda: colored(stage.values, self.coverage or Tint(), COVERAGE), COVERAGE)
-            light = self.emission or Emission()
-            lit = toggled(
-                stage.values,
-                lambda: colored(stage.values, light.spectrum, EMISSION, SPECTRUM).bind(lambda held: decoded(msgspec.structs.replace(light, spectrum=held), stage.values, EMISSION.key)),
-                EMISSION,
-            )
+        def assembled(record: Particles, coverage: Option[Spectrum], light: Option[Emission], wind: Basis) -> Particles:
+            return msgspec.structs.replace(record, coverage=coverage.to_optional(), emission=light.to_optional(), wind=wind)
 
-            def assembled(record: Particles, coverage: Option[Spectrum], light: Option[Emission], wind: Basis) -> Particles:
-                return msgspec.structs.replace(record, coverage=coverage.to_optional(), emission=light.to_optional(), wind=wind)
-
-            return (
-                combined(assembled, decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND))
-                .bind(
-                    lambda particles: particles.applied(
-                        stage.identity,
-                        stage.image,
-                        stage.rasters[0].bounds,
-                        frame=stage.scene.frame_current_final,
-                        rate=rate(stage.scene),
-                        shutter=(timing.opening * timing.length, (timing.opening + 1.0) * timing.length),
-                        precision=stage.precision,
-                        linear_rgb=stage.config,
-                    )
+        return (
+            combined(assembled, decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND))
+            .bind(
+                lambda particles: particles.applied(
+                    stage.identity,
+                    stage.image,
+                    stage.rasters[0].bounds,
+                    frame=stage.scene.frame_current_final,
+                    rate=rate(stage.scene),
+                    shutter=(timing.opening * timing.length, (timing.opening + 1.0) * timing.length),
+                    precision=stage.precision,
+                    linear_rgb=stage.config,
                 )
-                .map(Some)
             )
-
-        return prepared
+            .map(Some)
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

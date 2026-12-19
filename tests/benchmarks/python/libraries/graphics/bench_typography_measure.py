@@ -13,7 +13,7 @@ from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.measure import gap, restroked, stroke
 from rasm.typography.outlines.paths import bounds, Box
 from rasm.typography.shaping.corpus import Corpus
-from rasm.typography.shaping.runs import Binary
+from rasm.typography.shaping.runs import Binary, Shaped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -41,16 +41,12 @@ def _adjacent(rows: tuple[_PlacedOutline, ...], marks: frozenset[str], /) -> tup
 
 
 @pytest.mark.parametrize("select", [pytest.param(_attached, id="pair=mark"), pytest.param(_adjacent, id="pair=letter")])
-def test_outline_gap(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], select: Callable[[tuple[_PlacedOutline, ...], frozenset[str]], tuple[_OutlinePair, ...]]) -> None:
+def test_outline_gap(
+    benchmark: BenchmarkFixture, naskh: tuple[Binary, Corpus], naskh_runs: tuple[Shaped, ...], select: Callable[[tuple[_PlacedOutline, ...], frozenset[str]], tuple[_OutlinePair, ...]]
+) -> None:
     """Disjoint glyphs respect their boxes' separation. An overlap's inscribed circle must fit inside the intersection of their boxes."""
-    data, corpus = naskh
-    binary = Binary(data=data)
-    pairs = tuple(
-        pair
-        for line in corpus.lines
-        for shaped in (binary.shaped(line, language="fa"),)
-        for pair in select(tuple(zip(shaped.names, (placed.cluster for placed in shaped.placed), binary.drawn(shaped), strict=True)), binary.marks)
-    )
+    binary, _ = naskh
+    pairs = tuple(pair for shaped in naskh_runs for pair in select(tuple(zip(shaped.names, (placed.cluster for placed in shaped.placed), binary.drawn(shaped), strict=True)), binary.marks))
 
     def run() -> tuple[float, ...]:
         return tuple(starmap(gap, pairs))
@@ -71,9 +67,9 @@ def test_outline_gap(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], s
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(tuple(round(value, 2) for value in gaps))), **counted(run, calls=4), **traced(run)}
 
 
-def test_outline_restroked(benchmark: BenchmarkFixture, face: Face, naskh: tuple[bytes, Corpus]) -> None:
+def test_outline_restroked(benchmark: BenchmarkFixture, face: Face, naskh: tuple[Binary, Corpus]) -> None:
     """Restrokes each recipe mark the original draws to the mark pen the genre's lower band gives its stem stroke, as the mark rule does, each fit no farther from the pen than its mark was or within a twentieth of it."""
-    binary, script = Binary(data=naskh[0]), face.genre.script
+    binary, script = naskh[0], face.genre.script
     pen = face.genre.mark[0] * stroke(binary.outline(binary.encoded[script.stem]))
     marks = tuple(outline for code in sorted(script.recipes) if code in binary.encoded and (outline := binary.outline(binary.encoded[code])))
 

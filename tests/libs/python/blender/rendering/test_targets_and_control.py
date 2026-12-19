@@ -270,11 +270,11 @@ def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both
     assert not host.path(queue.stem, RunFile.RENDERON).exists()
 
 
-def _captured_submission(render_worker: Callable[[str], tuple[HostCommands, Event, list[str]]], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
+def _captured_submission(render_worker: Callable[[str], tuple[HostCommands, Event]], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(5.0)
         port = listener.getsockname()[1]
-        host, _, _ = render_worker(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[1].encode())\n")
+        host, _ = render_worker(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[1].encode())\n")
         written = settled(target.sent(queue, host))
         connection, _ = listener.accept()
         with connection:
@@ -282,7 +282,7 @@ def _captured_submission(render_worker: Callable[[str], tuple[HostCommands, Even
 
 
 @pytest.mark.enable_socket
-def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render_worker: Callable[[str], tuple[HostCommands, Event, list[str]]], make_job: partial[Job]) -> None:
+def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render_worker: Callable[[str], tuple[HostCommands, Event]], make_job: partial[Job]) -> None:
     """A local submission persists its queue and sends a Run to its detached supervisor."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
     target = LocalMachine(retries=2, sampled=False)
@@ -294,7 +294,7 @@ def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render
 
 
 @pytest.mark.enable_socket
-def test_renderon_launches_detached_supervisor_when_executable_is_set(render_worker: Callable[[str], tuple[HostCommands, Event, list[str]]], make_job: partial[Job]) -> None:
+def test_renderon_launches_detached_supervisor_when_executable_is_set(render_worker: Callable[[str], tuple[HostCommands, Event]], make_job: partial[Job]) -> None:
     """A configured executable receives a Program pointing to the written Renderon queue."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
     host, written, payload = _captured_submission(render_worker, Renderon(executable="/opt/b-renderon"), queue)

@@ -89,8 +89,3 @@ def restored(image: bpy.types.Image, identity: Identity) -> Outcome[None]:
         .map(lambda source: written(image, ("filepath",), source).bind(lambda _: catch(image.pop, exception=KeyError)(key).map_error(partial(Fault.of, HostReason.REFUSED, image))).map(lambda _: None))
         .default_value(Ok(None))
     )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["LongestSide", "Scaled", "proxied", "restored"]

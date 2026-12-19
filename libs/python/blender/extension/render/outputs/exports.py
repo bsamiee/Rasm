@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from functools import cached_property, partial
 from types import MappingProxyType
-from typing import Annotated, Final, get_args, Literal
+from typing import Annotated, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -31,9 +31,6 @@ from ..color.buffers import read
 from ..color.spaces import viewed
 from .frames import CompletedRender
 from .results import RENDER_ORIGINS
-
-type ResultKind = Literal["RENDER_RESULT", "COMPOSITING"]
-
 
 IDLE: Final = Job(kind="RENDER")
 
@@ -64,7 +61,7 @@ class Still(CameraView):
         bpy.props.EnumProperty(
             name="Source",
             description="Image the still writes",
-            items=choices(item for item in Descriptor.of(bpy.types.Image, ("type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in get_args(ResultKind.__value__)),
+            items=choices(item for item in Descriptor.of(bpy.types.Image, ("type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in {"RENDER_RESULT", "COMPOSITING"}),
         ),
     ]
     format: Annotated[
@@ -104,9 +101,11 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
                 selected(call.identity, call.context)
                 .bind(
                     lambda source: (
-                        rooted(bpy.types.Scene, call.context)
+                        source.scene
+                        .map(lambda handle: handle.resolve())
+                        .default_with(lambda: rooted(bpy.types.Scene, call.context))
                         .bind(lambda scene: self.document(call.identity, scene, source.file, Depth[call.properties.depth]))
-                        .bind(lambda document: document.written(target, PyOpenColorIO.GetCurrentConfig()))
+                        .bind(lambda document: document.written(target, source.config))
                     )
                 )
                 .map(lambda _: Done.wrote((target,)))
@@ -261,8 +260,3 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 def selected_compression(properties: Still) -> Outcome[Option[Compression]]:
     """Returns the chosen compression case at its defaults, Nothing while the writer default stands."""
     return converted_value({"kind": properties.compression}, Compression, properties.compression).map(Some) if properties.use_compression else Ok(NOTHING)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Export", "Layering"]

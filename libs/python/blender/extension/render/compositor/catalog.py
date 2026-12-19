@@ -1,12 +1,12 @@
 """Scene compositor effect catalog: `Scene.compositor_effects` placement, rank and stage-border enforcement, moves, removal, holds, refresh, pointwise reads, entry commands, add menu, and refresh handlers."""
 
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, ExitStack
 from functools import cached_property, partial, reduce
 from itertools import chain
 from operator import or_
 from types import MappingProxyType
-from typing import Annotated, Final, final, Self, TYPE_CHECKING
+from typing import Annotated, Final, final, TYPE_CHECKING
 
 from bl_ui.properties_compositor import SCENE_MT_add_compositor_effect
 import bpy
@@ -18,6 +18,7 @@ from typing_extensions import TypeForm
 
 from rasm.imaging.geometry.frames import Raster
 from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason, typed
+from rasm.records.trees import reached
 
 from ...commands.invocations import Open
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
@@ -31,6 +32,7 @@ from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.enums import choices
 from ...data.rna.paths import rna_definition, rooted
 from ...data.rna.properties import Callbacks, rebound
+from ...data.rna.snapshots import Snapshot
 from ...errors import HostReason
 from ...files.interchange import dropped_in, Interchange
 from ...nodes.interface import item_key
@@ -42,7 +44,7 @@ from ..outputs.results import RENDER_ORIGINS
 from . import holds
 from .effects import CompositorEffect, CompositorRecord, Entry, FromFile, Mix
 from .entries import added_entry, EXECUTING, keeping_active, marked, Named, Pinned, relocated, StackEnd, Toward
-from .inputs import captured, defaulted, FRAMING, PreviewFrame, valued
+from .inputs import captured, defaulted, entered, FRAMING, PreviewFrame, restored, valued
 from .masks import BLEND, MODE, OPACITY
 from .working_space import WORKING_SPACE
 
@@ -93,31 +95,9 @@ class Phase(msgspec.Struct, frozen=True, kw_only=True):
     members: tuple[CompositorEffect | tuple[CompositorEffect, ...], ...]
 
     @property
-    def title(self) -> str:
-        """Display name of the key."""
-        return bpy.path.display_name(self.key)
-
-    @property
     def ranked(self) -> tuple[tuple[CompositorEffect, ...], ...]:
         """Effects of each rank in order."""
-        return tuple(members for members, _ in self.slots)
-
-    @property
-    def slots(self) -> tuple[tuple[tuple[CompositorEffect, ...], bool], ...]:
-        """Effects of each rank paired with whether the slot is mutually exclusive."""
-        return tuple((member, True) if isinstance(member, tuple) else ((member,), False) for member in self.members)
-
-
-class Rank(msgspec.Struct, frozen=True, kw_only=True):
-    """Resolved rank of one effect across phases: global index, owning phase, and mutual-exclusion flag."""
-
-    index: int
-    phase: Phase
-    exclusive: bool = False
-
-    def rivals(self, other: Self) -> bool:
-        """Whether two resolved ranks occupy the same exclusive slot."""
-        return self.exclusive and self.index == other.index
+        return tuple(member if isinstance(member, tuple) else (member,) for member in self.members)
 
 
 class StageBorder(msgspec.Struct, frozen=True, kw_only=True):
@@ -163,22 +143,23 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return MappingProxyType({owner.key: row for row in self.rows for owner in row.ownerships})
 
     @cached_property
-    def ranks(self) -> Mapping[Key, Rank]:
+    def ranks(self) -> Mapping[Key, tuple[int, Phase, bool]]:
         """Resolved global rank, phase, and exclusivity of each offered effect by record key."""
-        slots = ((phase, members, exclusive) for phase in self.phases for members, exclusive in phase.slots)
-        return MappingProxyType({row.kind: Rank(index=index, phase=phase, exclusive=exclusive) for index, (phase, members, exclusive) in enumerate(slots) for row in members})
+        slots = ((phase, slot, members) for phase in self.phases for slot, members in zip(phase.members, phase.ranked, strict=True))
+        return MappingProxyType({row.kind: (index, phase, isinstance(slot, tuple)) for index, (phase, slot, members) in enumerate(slots) for row in members})
 
     def rank(self, row: CompositorEffect) -> int:
         """Position of the phase member holding the effect, across every phase."""
-        return self.ranks[row.kind].index
+        return self.ranks[row.kind][0]
 
     def phase(self, row: CompositorEffect) -> Phase:
         """Phase holding the effect."""
-        return self.ranks[row.kind].phase
+        return self.ranks[row.kind][1]
 
     def rivals(self, row: CompositorEffect, other: CompositorEffect) -> bool:
         """Whether two effects share an exclusive rank, a stack holding one entry of either."""
-        return self.ranks[row.kind].rivals(self.ranks[other.kind])
+        index, _, exclusive = self.ranks[row.kind]
+        return exclusive and index == self.rank(other)
 
     @cached_property
     def form(self) -> TypeForm[CompositorRecord]:
@@ -276,9 +257,17 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
     def placed(
-        self, identity: Identity, scene: bpy.types.Scene, row: CompositorEffect, record: Entry, *, preview: Option[PreviewFrame] = NOTHING, rasters: Option[tuple[Raster, Raster]] = NOTHING
+        self,
+        identity: Identity,
+        scene: bpy.types.Scene,
+        row: CompositorEffect,
+        record: Entry,
+        *,
+        preview: Option[PreviewFrame] = NOTHING,
+        rasters: Option[tuple[Raster, Raster]] = NOTHING,
+        values: Mapping[Key, Value] = MappingProxyType({}),
     ) -> Outcome[bpy.types.SceneCompositorEffect]:
-        """Places entry at its rank, keeping an occupied exclusive slot and rolling back a failed installation."""
+        """Places an entry with initial inputs at its rank, returning the occupant of an exclusive slot when held."""
         marks = dict(marked(identity, scene))
         existing = next((entry for entry, mark in marks.items() if (other := self.keyed.get(mark.key)) is not None and self.rivals(row, other)), None)
         match existing:
@@ -292,6 +281,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         self
                         .check_position(order, marks, at, row, row.title)
                         .bind(lambda _: row.appended(identity, scene, record, preview=preview, rasters=rasters, at=Some(at), scope=Some(rollback)))
+                        .bind(lambda entry: entered(identity, entry, values).map(lambda _: entry) if values else Ok(entry))
                         .bind(lambda entry: holds.hold(identity, scene, row.kind, row.holds, scope=Some(rollback)).map(lambda _: entry)),
                         rollback,
                     )
@@ -362,11 +352,13 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def separated(entry: bpy.types.SceneCompositorEffect, owner: Ownership[bpy.types.NodeTree], group: bpy.types.NodeTree) -> Outcome[bool]:
             with ExitStack() as rollback:
+
+                def placed(copy: bpy.types.NodeTree, values: Snapshot) -> Outcome[bool]:
+                    rollback.callback(lambda: identity.telemetry.faulted(written(entry, ("node_group",), group).bind(lambda _: restored(identity, entry, values))))
+                    return written(entry, ("node_group",), copy).bind(lambda _: restored(identity, entry, values)).map(lambda _: True)
+
                 return retained(
-                    typed(bpy.types.NodeTree, group, group.copy())
-                    .bind(lambda copied: owner.owned(identity, copied, of=Some(scene), scope=Some(rollback)))
-                    .bind(lambda owned_group: written(entry, ("node_group",), owned_group))
-                    .map(lambda _: True),
+                    joined(placed, typed(bpy.types.NodeTree, group, group.copy()).bind(lambda copied: owner.owned(identity, copied, of=Some(scene), scope=Some(rollback))), captured(identity, entry)),
                     rollback,
                 )
 
@@ -522,20 +514,22 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     for scene in bpy.data.scenes
                 ).map(lambda _: None)
 
-            def affected(images: frozenset[bpy.types.Image], trees: tuple[bpy.types.ID, ...] = ()) -> tuple[int, ...]:
-                users = bpy.data.user_map(subset=images, value_types={"NODETREE"}) if images else {}
-                return tuple(dict.fromkeys(tree.session_uid for tree in chain(trees, chain.from_iterable(users.values()))))
+            def affected(seeds: Iterable[bpy.types.ID]) -> tuple[int, ...]:
+                changed = tuple(dict.fromkeys(seeds))
+                users = bpy.data.user_map(key_types={"IMAGE", "NODETREE"}, value_types={"NODETREE"}) if changed else {}
+                return tuple(block.session_uid for block in reached(changed, lambda block: users.get(block, ())) if isinstance(block, bpy.types.CompositorNodeTree))
 
             def edited(scene: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-                groups = affected(
-                    frozenset(image for update in updates if isinstance(update.id, bpy.types.Image) for image in (update.id.original,) if isinstance(image, bpy.types.Image)),
-                    tuple(update.id for update in updates if isinstance(update.id, bpy.types.CompositorNodeTree)),
+                groups = affected(original for update in updates if (source := update.id) is not None and isinstance(original := source.original, bpy.types.Image | bpy.types.CompositorNodeTree))
+                seq.iter(lambda target: defer(Handle.of(target), groups))(
+                    chain(
+                        (scene,), (target for target in bpy.data.scenes if target != scene and any(entry.node_group and entry.node_group.session_uid in groups for entry in target.compositor_effects))
+                    )
                 )
-                defer(Handle.of(scene), groups)
                 return Ok(None)
 
             def retagged() -> Outcome[None]:
-                groups = affected(frozenset(bpy.data.images))
+                groups = affected(bpy.data.images)
                 seq.iter(lambda scene: defer(Handle.of(scene), groups))(bpy.data.scenes)
                 return Ok(None)
 

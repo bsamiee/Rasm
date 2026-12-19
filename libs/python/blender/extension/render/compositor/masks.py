@@ -17,12 +17,13 @@ from rasm.records.faults import accumulated, Outcome
 from ...data.lifecycle.identity import Key
 from ...data.rna.descriptors import Descriptor
 from ...nodes.groups import built, grouped, placed
-from ...nodes.interface import DesiredItem, Interface, InterfacePanel, item_key, Socket
+from ...nodes.interface import Interface, InterfacePanel, item_key, Socket
 from ...nodes.items import MenuItem, MenuItems
 from ...nodes.reconcile import NodeGroup
 from ...nodes.terms import Expr, group_input, math, menu, mixed, Scalar, switched, Term, typed_mix, vector, xyz
 from .color_ops import COLOR_INPUT, converted_color, hsy, logarithmic, straight, with_alpha
 from .coordinates import dimensions, FrameSpace, shorter, uv_mapped
+from .inputs import declared_inputs
 from .shapes import turned
 
 if TYPE_CHECKING:
@@ -295,15 +296,7 @@ def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
 
 def relayed(outer: Callable[[Key], Term], interface: Interface) -> dict[Key, Term]:
     """Returns operands for a group's input sockets and panel toggles."""
-
-    def entering(item: DesiredItem) -> bool:
-        match item:
-            case InterfacePanel(toggle=toggle):
-                return toggle.is_some()
-            case (_, side):
-                return side == "INPUT"
-
-    return {key: outer(key) for key, item, _, _ in interface.walked() if entering(item)}
+    return {item.key: outer(item.key) for item in declared_inputs(interface)}
 
 
 def masked(count: int) -> tuple[InterfacePanel, ...]:

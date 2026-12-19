@@ -12,7 +12,7 @@ from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.paths import area, bounds, Box, groups, offset, union
 from rasm.typography.shaping.corpus import Corpus
-from rasm.typography.shaping.runs import Binary
+from rasm.typography.shaping.runs import Binary, Shaped
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -34,9 +34,9 @@ def _flat(boxes: tuple[Box | None, ...], /) -> tuple[float | None, ...]:
 
 
 @pytest.fixture(scope="module")
-def glyphs(naskh: tuple[bytes, Corpus]) -> tuple[tuple[tuple[Point, ...], ...], ...]:
+def glyphs(naskh: tuple[Binary, Corpus]) -> tuple[tuple[tuple[Point, ...], ...], ...]:
     """Returns the outline of every glyph of the declared original that fills any area, drawn outside the rounds that read it."""
-    binary = Binary(data=naskh[0])
+    binary, _ = naskh
     return tuple(outline for name in binary.order if (outline := binary.outline(name)) and area(outline) > 0)
 
 
@@ -47,12 +47,14 @@ def glyphs(naskh: tuple[bytes, Corpus]) -> tuple[tuple[tuple[Point, ...], ...], 
 
 @pytest.mark.parametrize("split", _SPANS)
 def test_outline_union(
-    benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], split: Callable[[tuple[tuple[tuple[Point, ...], ...], ...]], tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]]
+    benchmark: BenchmarkFixture,
+    naskh: tuple[Binary, Corpus],
+    naskh_runs: tuple[Shaped, ...],
+    split: Callable[[tuple[tuple[tuple[Point, ...], ...], ...]], tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]],
 ) -> None:
     """Unites the placed glyphs of each word or whole line of shaped corpus runs, joins and marks overlapping, each union spanning its glyphs' joint extent."""
-    data, corpus = naskh
-    binary = Binary(data=data)
-    spans = tuple(span for line in corpus.lines for span in split(binary.drawn(binary.shaped(line, language="fa"))))
+    binary, _ = naskh
+    spans = tuple(span for shaped in naskh_runs for span in split(binary.drawn(shaped)))
 
     def run() -> tuple[tuple[tuple[Point, ...], ...], ...]:
         return tuple(starmap(union, spans))

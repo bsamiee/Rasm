@@ -20,7 +20,7 @@ from ...commands.operators import Answer, BoundBody, Call, Command, Done, Empty,
 from ...data.ids.images import loaded, Tag
 from ...data.ids.ownership import Mark, released, retained, tracked
 from ...data.lifecycle.identity import Identity, Key
-from ...data.rna.descriptors import converted_value, written
+from ...data.rna.descriptors import written
 from ...data.rna.enums import case_choices, choices, enum_choices, EnumItem
 from ...data.rna.paths import rooted, Struct, subclass
 from ...data.rna.properties import Callbacks, rebound
@@ -34,27 +34,7 @@ from ..layers.recombination import Recombination, Recombined
 from .catalog import Choice
 from .effects import CompositorEffect, Entry
 from .inputs import captured, defaulted, rebased, restored
-from .layers import (
-    Adjustment,
-    Edit,
-    EffectAt,
-    EffectMaskAt,
-    EFFECTS,
-    IMAGE_OUTPUT,
-    LayerAt,
-    LayerMaskAt,
-    LAYERS,
-    LayerStack,
-    NodeSource,
-    Order,
-    OWNERSHIP,
-    RenderPass,
-    Source,
-    StackLayer,
-    StackTarget,
-    TITLE,
-)
-from .masks import Blend
+from .layers import Adjustment, Edit, IMAGE_OUTPUT, LAYERS, LayerStack, NodeSource, Order, OWNERSHIP, RenderPass, Source, StackLayer, StackTarget, TITLE
 from .stacks import LayerStackService, nested_tree, Selection
 
 
@@ -95,13 +75,16 @@ class NodeKind(bpy.types.PropertyGroup):
 
 
 class LayerEdit(bpy.types.PropertyGroup):
-    """Edit of the layer, effect, or mask a target case names by its indices."""
+    """Edit of a layer, its effect, or a mask at either level."""
 
     action: Annotated[str, bpy.props.EnumProperty(name="Edit", items=enum_choices(Edit))]
-    kind: Annotated[str, bpy.props.EnumProperty(name="Target", description="Layer, effect, or mask edited", items=case_choices(StackTarget))]
     layer: Annotated[int, bpy.props.IntProperty(name="Layer", description="Bottom-first layer index", min=0)]
-    entry: Annotated[int, bpy.props.IntProperty(name="Effect", description="Effect index within the layer", min=0)]
-    mask: Annotated[int, bpy.props.IntProperty(name="Mask", description="Mask index within the blend", min=0)]
+    entry: Annotated[int, bpy.props.IntProperty(name="Effect", description="Effect index within the layer", default=-1, min=-1)]
+    mask: Annotated[int, bpy.props.IntProperty(name="Mask", description="Mask index within the blend", default=-1, min=-1)]
+
+    def target(self) -> StackTarget:
+        """Address of the item whose indices the operator holds."""
+        return StackTarget(layer=self.layer, entry=self.entry if self.entry >= 0 else None, mask=self.mask if self.mask >= 0 else None)
 
 
 class OutputChoice(bpy.types.PropertyGroup):
@@ -256,11 +239,13 @@ def select_output(stacking: LayerStackService, call: Call[OutputChoice]) -> Outc
 
 def add_mask(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[Answer]:
     """Add mask to layer or effect blend."""
-    return joined(
-        lambda targeted, selected: selected.record.masked(targeted, 1).bind(lambda record: stacking.replaced(call.context, selected, record, targeted.layer)),
-        targeted_edit(call.properties),
-        stacking.selected(call.context),
-    ).map(lambda _: Done())
+    target = LayerEdit.target(call.properties)
+    return (
+        stacking
+        .selected(call.context)
+        .bind(lambda selected: selected.record.masked(target, 1).bind(lambda record: stacking.replaced(call.context, selected, record, target.layer)))
+        .map(lambda _: Done())
+    )
 
 
 def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[Answer]:
@@ -290,23 +275,21 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
             )
         )
 
-    def applied(scene: bpy.types.Scene, held: Selection, target: StackTarget) -> Outcome[bool]:
-        within = held.record.layer
-        match target:
-            case LayerAt(layer=index) if edit is Edit.DUPLICATE:
-                return within(index).bind(lambda layer: duplicated(held, layer))
-            case LayerAt(layer=index) if edit is Edit.RESET:
-                return within(index).bind(lambda layer: structural(scene, held, target).bind(lambda done: defaulted(identity, held.entry, layer.key).map(lambda wrote: done[0] | wrote)))
-            case LayerAt():
-                return structural(scene, held, target).map(lambda done: done[0])
-            case EffectAt(layer=index):
-                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, EFFECTS)))
-            case LayerMaskAt(layer=index):
-                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, StackLayer.blend, Blend.masks)))
-            case EffectMaskAt(layer=index, entry=entry):
-                return within(index).bind(lambda layer: reindexed(scene, held, target, item_key(layer.key, EFFECTS, entry + 1, Entry.blend, Blend.masks)))
+    target = LayerEdit.target(call.properties)
 
-    return joined(applied, rooted(bpy.types.Scene, context), stacking.selected(context), targeted_edit(call.properties)).map(
+    def applied(scene: bpy.types.Scene, held: Selection) -> Outcome[bool]:
+        within = held.record.layer
+        match target.entry, target.mask, edit:
+            case None, None, Edit.DUPLICATE:
+                return within(target.layer).bind(lambda layer: duplicated(held, layer))
+            case None, None, Edit.RESET:
+                return within(target.layer).bind(lambda layer: structural(scene, held, target).bind(lambda done: defaulted(identity, held.entry, layer.key).map(lambda wrote: done[0] | wrote)))
+            case None, None, _:
+                return structural(scene, held, target).map(lambda done: done[0])
+            case _:
+                return within(target.layer).bind(lambda layer: reindexed(scene, held, target, target.prefix(layer.key)))
+
+    return joined(applied, rooted(bpy.types.Scene, context), stacking.selected(context)).map(
         lambda changed: Done() if changed else Unchanged(reason=f"{bpy.path.display_name(edit.name.lower())} changes nothing")
     )
 
@@ -370,11 +353,6 @@ def noded_layer(
     return tracked(scope, tree.nodes.remove, created(tree, kind)).bind(
         lambda node: Mark(key=item_key(key, StackLayer.source)).write(stacking.identity, node).bind(lambda _: setup(node)).bind(lambda _: first(node))
     )
-
-
-def targeted_edit(properties: LayerEdit) -> Outcome[StackTarget]:
-    """Decodes the target case an edit's properties name."""
-    return converted_value({"kind": properties.kind, "layer": properties.layer, "entry": properties.entry, "mask": properties.mask}, StackTarget, properties)
 
 
 def operators(identity: Identity, stacking: Callable[[Identity], Outcome[LayerStackService]], accepted: tuple[CompositorEffect, ...], /) -> Mapping[object, Command]:

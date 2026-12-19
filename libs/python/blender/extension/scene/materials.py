@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from enum import IntEnum, StrEnum
-from functools import partial
+from functools import cache, partial
 from itertools import starmap
 from pathlib import Path
 import re
@@ -47,20 +47,34 @@ type ShadingSetup = Textured | Clay | Emissive | Utility
 
 
 class MapKind(IntEnum):
-    """Texture map kind matched by filename words."""
+    """A texture channel with filename aliases and its direct Principled input, if any."""
 
-    BASE_COLOR = 1
-    METALLIC = 2
-    SPECULAR = 3
-    GLOSS = 4
-    ROUGHNESS = 5
-    NORMAL_DX = 6
-    NORMAL = 7
-    BUMP = 8
-    DISPLACEMENT = 9
-    TRANSMISSION = 10
-    EMISSION = 11
-    ALPHA = 12
+    BASE_COLOR = 1, ("basecolor", "base_color", "albedo", "diffuse", "diff", "colour", "color", "col"), "Base Color"
+    METALLIC = 2, ("metallic", "metalness", "metal"), "Metallic"
+    SPECULAR = 3, ("specular", "spec"), "Specular IOR Level"
+    GLOSS = 4, ("glossiness", "gloss", "smoothness")
+    ROUGHNESS = 5, ("roughness", "rough"), "Roughness"
+    NORMAL_DX = 6, ("normal_dx", "normaldx", "nor_dx", "nrm_dx")
+    NORMAL = 7, ("normal_gl", "normal", "nor", "nrm", "norm")
+    BUMP = 8, ("bump",)
+    DISPLACEMENT = 9, ("displacement", "disp", "height")
+    TRANSMISSION = 10, ("transmission", "transmissive"), "Transmission Weight"
+    EMISSION = 11, ("emission", "emissive", "emit"), "Emission Color"
+    ALPHA = 12, ("alpha", "opacity"), "Alpha"
+
+    aliases: tuple[str, ...]
+    socket: str | None
+
+    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None) -> Self:
+        """Binds a stable serialized channel value to its filename and shader metadata."""
+        member = int.__new__(cls, value)
+        member._value_, member.aliases, member.socket = value, aliases, socket
+        return member
+
+    @property
+    def color_space(self) -> Option[str]:
+        """Uses the loaded image's color space for color maps and the OCIO data role otherwise."""
+        return NOTHING if self in {MapKind.BASE_COLOR, MapKind.EMISSION} else Some(PyOpenColorIO.ROLE_DATA)
 
 
 class TextureProjection(StrEnum):
@@ -88,17 +102,9 @@ class DataPass(IntEnum):
 ACTIVE: Final = Descriptor.of(bpy.types.ViewLayer, ("objects", "active"), bpy.types.PointerProperty)
 ACTIVE_MATERIAL: Final = Descriptor(root=bpy.types.Object, prop=bpy.types.Object.bl_rna.properties["active_material"])
 DISPLACEMENT_METHOD: Final = Descriptor.of(bpy.types.Material, ("displacement_method",), bpy.types.EnumProperty)
-IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__.get("extensions_image", ())))
+IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["extensions_image"]))
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class MapRole(msgspec.Struct, frozen=True, kw_only=True):
-    """Filename words, colorspace role or name `Tag` resolves, and Principled BSDF input of one map kind."""
-
-    words: tuple[str, ...]
-    space: Option[str] = Some(PyOpenColorIO.ROLE_DATA)
-    socket: Option[str] = NOTHING
 
 
 class DisplacementMap(msgspec.Struct, frozen=True, kw_only=True):
@@ -119,9 +125,9 @@ class Textured(Case, frozen=True, kw_only=True):
     displacement: DisplacementMap | None = None
 
     @classmethod
-    def from_paths(cls, paths: Iterable[Path], /) -> Outcome[tuple[Self, tuple[Path, ...]]]:
-        """Classifies a texture set by filename and returns every unclassified or ambiguous path."""
-        classified = tuple((path, map_kind(path)) for path in paths)
+    def from_paths(cls, paths: Iterable[Path], /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
+        """Classifies a texture set with optional additional aliases and returns unclassified or ambiguous paths."""
+        classified = tuple((path, map_kind(path, aliases=aliases)) for path in paths)
         recognized = tuple((kind, path) for path, result in classified for kind in result.to_list())
         first = dict(reversed(recognized))
         conflicts = tuple(fault for kind, path in recognized if path != first[kind] for fault in Fault.of(HostReason.TAKEN, path, member=first[kind]))
@@ -167,20 +173,6 @@ class Materials(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [TABLES] ---------------------------------------------------------------------------
 
-MAPS: Final[Mapping[MapKind, MapRole]] = MappingProxyType({
-    MapKind.BASE_COLOR: MapRole(words=("basecolor", "base_color", "albedo", "diffuse", "diff", "colour", "color", "col"), space=NOTHING, socket=Some("Base Color")),
-    MapKind.METALLIC: MapRole(words=("metallic", "metalness", "metal"), socket=Some("Metallic")),
-    MapKind.SPECULAR: MapRole(words=("specular", "spec"), socket=Some("Specular IOR Level")),
-    MapKind.GLOSS: MapRole(words=("glossiness", "gloss", "smoothness")),
-    MapKind.ROUGHNESS: MapRole(words=("roughness", "rough"), socket=Some("Roughness")),
-    MapKind.NORMAL_DX: MapRole(words=("normal_dx", "normaldx", "nor_dx", "nrm_dx")),
-    MapKind.NORMAL: MapRole(words=("normal_gl", "normal", "nor", "nrm", "norm")),
-    MapKind.BUMP: MapRole(words=("bump",)),
-    MapKind.DISPLACEMENT: MapRole(words=("displacement", "disp", "height")),
-    MapKind.TRANSMISSION: MapRole(words=("transmission", "transmissive"), socket=Some("Transmission Weight")),
-    MapKind.EMISSION: MapRole(words=("emission", "emissive", "emit"), space=NOTHING, socket=Some("Emission Color")),
-    MapKind.ALPHA: MapRole(words=("alpha", "opacity"), socket=Some("Alpha")),
-})
 AOVS: Final[Mapping[DataPass, Expr]] = MappingProxyType({
     DataPass.DEPTH: Expr(kind=bpy.types.ShaderNodeCameraData, socket="View Z Depth"),
     DataPass.POSITION: Expr(kind=bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector),
@@ -211,7 +203,7 @@ def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity) ->
                 socket_type=bpy.types.NodeSocketVector,
             )
             textures = {
-                member: image(path, Tag(space=MAPS[member].space), (("Vector", mapping),), {"projection": setup.projection.name, "projection_blend": setup.projection_blend})
+                member: image(path, Tag(space=member.color_space), (("Vector", mapping),), {"projection": setup.projection.name, "projection_blend": setup.projection_blend})
                 for member, path in maps.items()
             }
             normal = option.of_optional(textures.get(MapKind.NORMAL)).or_else_with(
@@ -227,7 +219,7 @@ def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity) ->
             surface = Expr(
                 kind=bpy.types.ShaderNodeBsdfPrincipled,
                 inputs=(
-                    *((socket, textures[member]) for member in maps for socket in MAPS[member].socket.to_list()),
+                    *((member.socket, texture) for member, texture in textures.items() if member.socket is not None),
                     *((("Emission Strength", 1.0),) if MapKind.EMISSION in maps else ()),
                     *(("Roughness", 1.0 - gloss) for gloss in glossed.to_list()),
                     *(("Normal", held) for held in relief.or_else(mapped).to_list()),
@@ -257,7 +249,7 @@ def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity) ->
                 output(emission((0.0, 0.0, 0.0, 1.0), 0.0)),
                 *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=((member.kind.capitalize(), AOVS[member]),), members={"aov_name": member.name.lower()}) for member in sorted(passes)),
             )
-    method = "BOTH" if isinstance(setup, Textured) and setup.displacement is not None else DISPLACEMENT_METHOD.prop.default
+    method = "BOTH" if isinstance(setup, Textured) and setup.displacement is not None and MapKind.DISPLACEMENT in setup.maps else DISPLACEMENT_METHOD.prop.default
     return (
         joined(lambda graph, tree: reconciled(graph, tree, identity), lowered(bpy.types.ShaderNodeTree, *roots), tree_of(held))
         .bind(lambda _: DISPLACEMENT_METHOD.write(held, method))
@@ -297,9 +289,15 @@ def color_matrix(color: ColorExpr, red: VectorExpr, green: VectorExpr, blue: Vec
     return vector("SCALE", xyz(*(vector("DOT_PRODUCT", color, row) for row in (red, green, blue))), gain)
 
 
-def map_kind(path: Path, /) -> Option[MapKind]:
+@cache
+def _map_pattern(alias: str, /) -> re.Pattern[str]:
+    return re.compile(rf"(?<![a-z]){re.escape('_'.join(words(alias)))}(?![a-z])", re.IGNORECASE)
+
+
+def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Option[MapKind]:
+    """Returns the role with the longest matching filename alias, or Nothing for a tie."""
     stem = "_".join(words(path.stem))
-    matches = tuple((len(word), kind) for kind, role in MAPS.items() for word in role.words if re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", stem, re.IGNORECASE))
+    matches = tuple((len(match.group()), kind) for kind in MapKind for word in (*kind.aliases, *aliases.get(kind, ())) if words(word) and (match := _map_pattern(word).search(stem)))
     longest = max((size for size, _ in matches), default=0)
     match tuple(dict.fromkeys(kind for size, kind in matches if size == longest)):
         case (kind,):
@@ -344,6 +342,7 @@ __all__ = [
     "Textured",
     "Utility",
     "color_matrix",
+    "map_kind",
     "material",
     "referenced",
     "shaded",

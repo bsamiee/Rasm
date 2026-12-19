@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from enum import auto, StrEnum
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated
 
 from cyclopts import Group, Parameter
 lazy from platformdirs import PlatformDirs
@@ -63,6 +63,3 @@ class Settings:
                 return platform.user_log_path
             case _:
                 return platform.user_cache_path / kind
-
-
-DEFAULTS: Final = Settings()

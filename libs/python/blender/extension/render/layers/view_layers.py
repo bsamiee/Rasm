@@ -4,7 +4,8 @@ from collections.abc import Mapping
 import colorsys
 from contextlib import ExitStack
 from enum import auto, Enum
-from functools import partial, reduce
+from functools import partial
+from itertools import count
 from types import MappingProxyType
 from typing import Annotated, Final
 
@@ -13,7 +14,6 @@ from expression import Ok, Option, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import mathutils
-import networkx
 import numpy
 
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
@@ -21,7 +21,7 @@ from rasm.rendering.outputs import Fields, NumberKey, OutputName, TextKey
 
 from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Unchanged
 from ...commands.placements import Placement
-from ...data.ids.ownership import retained
+from ...data.ids.ownership import retained, tracked
 from ...data.lifecycle.identity import Identity
 from ...data.rna.conditions import Scenes, ViewLayers
 from ...data.rna.descriptors import Descriptor, Value, written
@@ -288,33 +288,26 @@ def view_layer_solo(call: Call[Empty]) -> Outcome[Answer]:
 def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
     """Name view layers by list position and base name."""
 
-    def renamed(grammar: OutputName, scene: bpy.types.Scene) -> Outcome[int]:
-        layers = tuple(scene.view_layers)
-        occupied = {layer.name: index for index, layer in enumerate(layers)}
-
-        def stepped(names: tuple[str, ...]) -> Outcome[int]:
-            graph: networkx.DiGraph[int, dict[str, object], dict[str, object]] = networkx.DiGraph()
-            graph.add_nodes_from(range(len(layers)))
-            graph.add_edges_from((holder, index) for index, name in enumerate(names) if (holder := occupied.get(name, index)) != index)
-            groups = tuple(networkx.strongly_connected_components(graph))
-            steps = (
-                step
-                for group in networkx.topological_sort(networkx.condensation(graph, groups))
-                for first in (min(groups[group]),)
-                for order in (tuple(networkx.dfs_preorder_nodes(graph.subgraph(groups[group]), first)),)
-                for step in (*(((first, "." if layers[first].name.startswith("_") else "_", False),) if len(order) > 1 else ()), *((index, names[index], True) for index in (*order[1:], first)))
-            )
-            return reduce(lambda done, step: done.bind(lambda count: written(layers[step[0]], ("name",), step[1]).map(lambda prior: count + (step[2] and prior.is_some()))), steps, Ok(0))
-
+    def planned(grammar: OutputName, scene: bpy.types.Scene) -> Outcome[tuple[tuple[bpy.types.ViewLayer, str], ...]]:
         return accumulated(
             grammar.compose(
                 Fields(
-                    texts={TextKey.LAYER: grammar.parse(layer.name).to_option().bind(lambda fields: option.of_optional(fields.texts.get(TextKey.LAYER))).default_value(layer.name)},
-                    numbers={NumberKey.ORDER: index + 1},
+                    texts={TextKey.LAYER: grammar.parse(layer.name).to_option().map(lambda fields: fields.texts.get(TextKey.LAYER, layer.name)).default_value(layer.name)},
+                    numbers={NumberKey.ORDER: index},
                 )
-            )
-            for index, layer in enumerate(layers)
-        ).bind(stepped)
+            ).map(lambda name: (layer, name))
+            for index, layer in enumerate(scene.view_layers, 1)
+        )
+
+    def renamed(plan: tuple[tuple[tuple[bpy.types.ViewLayer, str], ...], ...]) -> Outcome[int]:
+        changes = tuple((layer, name) for rows in plan for layer, name in rows if name != layer.name)
+        occupied = {name for rows in plan for layer, target in rows for name in (layer.name, target)}
+        temporary = (label for number in count() if (label := f"_{number}_") not in occupied)
+        return (
+            accumulated(written(layer, ("name",), spare) for (layer, _), spare in zip(changes, temporary))
+            .bind(lambda _: accumulated(written(layer, ("name",), target) for layer, target in changes))
+            .map(lambda priors: sum(prior.is_some() for prior in priors))
+        )
 
     scenes: Outcome[tuple[bpy.types.Scene, ...]]
     match RenameScope[call.properties.scope]:
@@ -324,8 +317,8 @@ def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
             scenes = rooted(bpy.types.BlendData, call.context).map(lambda data: tuple(data.scenes))
 
     return (
-        joined(lambda output_name, found: accumulated(renamed(output_name, scene) for scene in found), OutputName.of(call.properties.template), scenes)
-        .map(sum)
+        joined(lambda output_name, found: accumulated(planned(output_name, scene) for scene in found), OutputName.of(call.properties.template), scenes)
+        .bind(renamed)
         .map(lambda count: Done(notes=(("INFO", f"Renamed {count} view layers"),)) if count else Unchanged(reason="View layers hold their composed names"))
     )
 
@@ -360,11 +353,12 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
         with ExitStack() as rollback:
 
             def made(collection: bpy.types.Collection) -> Outcome[str]:
-                layer = scene.view_layers.new(collection.name)
-                rollback.callback(scene.view_layers.remove, layer)
-                return applied_restriction(scene, layer=layer.name, collection=collection.session_uid, flag=flag, value=False, extent=Extent.ISOLATE).map(lambda _: layer.name)
+                def configure(layer: bpy.types.ViewLayer) -> Outcome[str]:
+                    return applied_restriction(scene, layer=layer.name, collection=collection.session_uid, flag=flag, value=False, extent=Extent.ISOLATE).map(lambda _: layer.name)
 
-            added = retained(accumulated(map(made, tuple(collection for collection in scene.collection.children if collection not in isolated))), rollback)
+                return tracked(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configure)
+
+            added = retained(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback)
         return added.map(lambda names: Done(notes=tuple(("INFO", f"Added {name}") for name in names)) if names else Unchanged(reason="Each top-level collection has a layer isolating it"))
 
     return rooted(bpy.types.Scene, call.context).bind(split)
@@ -467,23 +461,3 @@ OVERRIDES: Final = Section(
     ),
 )
 COLLECTIONS: Final = Section(key="collection_states", title=Some("Collections"), rows=(Layout(builder=Some(restriction_rows), prerequisites=(collection_state,)),))
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "COLLECTIONS",
-    "LAYERS",
-    "LAYER_TAG",
-    "OVERRIDES",
-    "LayerTag",
-    "Role",
-    "collection_state",
-    "colors",
-    "view_layer_copy",
-    "view_layer_override",
-    "view_layer_paste",
-    "view_layer_rename",
-    "view_layer_solo",
-    "view_layer_split",
-    "view_layer_tint",
-]

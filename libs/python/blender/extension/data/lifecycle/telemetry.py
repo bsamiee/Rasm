@@ -1,4 +1,4 @@
-"""Extension log rotation, OTLP span export, command instrumentation, and fault logging."""
+"""Scoped extension logs, OTLP spans, and command instrumentation."""
 
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, closing, contextmanager, ExitStack
@@ -7,12 +7,11 @@ import logging
 import os
 from pathlib import Path
 import subprocess
-from threading import RLock
+from threading import Lock
 from typing import override, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
-from expression.collections import seq
+from expression import NOTHING, Ok, Option
 from expression.extra.result import catch
 from opentelemetry import trace
 from opentelemetry.sdk.environment_variables import OTEL_SDK_DISABLED
@@ -29,173 +28,124 @@ from rasm.telemetry.process import instrumented
 from rasm.telemetry.settings import LogSettings
 
 from ...errors import report_level
+from .acquisitions import EventListeners
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [SERVICES]
 
 
 class Telemetry(AbstractContextManager["Telemetry"]):
-    """Extension log file, fault deduplication, and OTLP span export entered first in registration scope.
+    """Log file and local span provider for one enabled extension."""
 
-    `logs` holds `<extension id>.log` under the extension's user folder, appending JSON records under one cross-process lock.
-    `configured` reopens the provider when log settings, active collector options, or online access changes.
-    """
+    __slots__ = ("_configuration", "_events", "_export", "_extension", "_lock", "_logged", "_resources", "_scope", "_service", "_version", "logger", "logs", "settings", "tracer")
 
-    # --- [STATE]
-
-    __slots__ = (
-        "_collector",
-        "_configuration",
-        "_export",
-        "_extension",
-        "_flushed",
-        "_loaded",
-        "_lock",
-        "_logged",
-        "_package",
-        "_scope",
-        "_service",
-        "_telemetry",
-        "_version",
-        "logger",
-        "logs",
-        "settings",
-        "tracer",
-    )
-
-    def __init__(self, package: str, folder: Path, /, *, extension: str, version: str) -> None:
-        """Initializes unbound logger and tracer state under the extension's user folder."""
-        self._package, self.logs, self._extension, self._version, self._service = package, folder / "logs", extension, version, extension
-        self._scope, self._telemetry = ExitStack(), ExitStack()
-        self.logger, self.settings = logger(package), LogSettings()
-        self.tracer = trace.get_tracer(package)
-        self._export: Option[TracerProvider] = NOTHING
-        self._collector: Option[Collector] = NOTHING
+    def __init__(self, package: str, folder: Path, /, *, extension: str, version: str, events: EventListeners | None = None) -> None:
+        """Binds log and span identity to the extension user folder and runtime package."""
+        self.logs, self._extension, self._service, self._version = folder / "logs", extension, extension, version
+        self._scope, self._resources, self._events = ExitStack(), ExitStack(), events or EventListeners()
+        self.logger, self.settings, self.tracer = logger(package), LogSettings(), trace.get_tracer(package)
         self._configuration: tuple[LogSettings, Option[Collector], bool] | None = None
+        self._export: TracerProvider | None = None
         self._logged: set[str] = set()
-        self._lock = RLock()
-
-        def loaded(*_: object) -> None:
-            """Drops deduplicated fault messages of the file a load replaced."""
-            with self._lock:
-                self._logged.clear()
-
-        def flushed(*_: object) -> None:
-            """Sends ended spans while the user's export preference holds a provider."""
-            seq.iter(lambda held: held.force_flush())(self._export.to_list())
-
-        bpy.app.handlers.persistent(loaded)
-        bpy.app.handlers.persistent(flushed)
-        self._loaded, self._flushed = loaded, flushed
+        self._lock = Lock()
 
     # --- [LIFECYCLE]
 
     @override
     def __enter__(self) -> Self:
-        """Opens the log file and attaches load/save/render handlers until scope exit."""
-        self._opened(self.settings, NOTHING)
-        self._configuration = (self.settings, NOTHING, bpy.app.online_access)
+        handlers = bpy.app.handlers
 
-        bpy.app.handlers.load_post.append(self._loaded)
-        self._scope.callback(bpy.app.handlers.load_post.remove, self._loaded)
-        bpy.app.handlers.save_post.append(self._flushed)
-        self._scope.callback(bpy.app.handlers.save_post.remove, self._flushed)
-        bpy.app.handlers.render_complete.append(self._flushed)
-        self._scope.callback(bpy.app.handlers.render_complete.remove, self._flushed)
-        bpy.app.handlers.render_cancel.append(self._flushed)
-        self._scope.callback(bpy.app.handlers.render_cancel.remove, self._flushed)
+        def loaded(*_: object) -> None:
+            with self._lock:
+                self._logged.clear()
+
+        def flushed(*_: object) -> None:
+            if self._export is not None:
+                self._export.force_flush()
+
+        with ExitStack() as stack:
+            stack.callback(self._closed)
+            self._opened((self.settings, NOTHING, bpy.app.online_access))
+            self._events.attached(stack, loaded, handlers.load_post)
+            self._events.attached(stack, flushed, handlers.save_post, handlers.render_complete, handlers.render_cancel)
+            self._scope.push(stack.pop_all())
         return self
 
     @override
     def __exit__(self, *_: object) -> None:
-        """Unregisters handlers, flushes export, and closes the log file."""
-        self._configuration = None
-        with self._telemetry:
-            self._scope.close()
+        self._scope.close()
 
-    def _opened(self, settings: LogSettings, collector: Option[Collector], /) -> None:
-        """Installs a replacement log handler and provider."""
-        handler = settings.handler(self.path, service=self._service, version=self._version)
-        self._telemetry.close()
-        self.logger.setLevel(settings.severity)
-        self.settings, self._collector = settings, collector
-        self._telemetry.enter_context(closing(handler))
-        self.logger.addHandler(handler)
-        self._telemetry.callback(self.logger.removeHandler, handler)
-        self._telemetry.enter_context(unhandled(self.logger, self._package))
-        held = provider(self._extension, self._version, *(ManualSpanProcessor(target.exporter(), allowed=lambda: bpy.app.online_access) for target in self._collector.to_list()))
-        self.tracer, self._export = held.get_tracer(self._package), Some(held)
-        self._telemetry.callback(held.shutdown)
-        self._telemetry.callback(self._flushed)
+    def _closed(self) -> None:
+        self._export, self._configuration = None, None
+        self._resources.close()
+
+    def _opened(self, configuration: tuple[LogSettings, Option[Collector], bool], /) -> None:
+        settings, collector, _ = configuration
+        package = self.logger.name
+        with ExitStack() as stack:
+            handler = stack.enter_context(closing(settings.handler(self.path, service=self._service, version=self._version)))
+            held = provider(self._service, self._version, *(ManualSpanProcessor(target.exporter(), allowed=lambda: bpy.app.online_access) for target in collector.to_list()))
+            stack.callback(held.shutdown)
+            stack.callback(held.force_flush)
+            self._closed()
+            stack.callback(self.logger.setLevel, self.logger.level)
+            self.logger.setLevel(settings.severity)
+            self.logger.addHandler(handler)
+            stack.callback(self.logger.removeHandler, handler)
+            stack.enter_context(unhandled(self.logger, package))
+            self.tracer, self._export = held.get_tracer(package), held
+            self.settings, self._configuration = settings, configuration
+            self._resources.push(stack.pop_all())
 
     def configured(self, settings: LogSettings, collector: Option[Collector], /) -> Outcome[None]:
-        """Reopens log file and span export only when active settings, collector, or online access changed.
-
-        Returns:
-            Ok when unchanged or reopened, `UNWRITABLE` fault when the log folder refuses creation.
-        """
+        """Reopens the log and span provider when their active inputs change."""
         online = bpy.app.online_access
-        active = collector.filter(lambda _: online)
-        configuration = (settings, active, online)
-
-        def applied() -> None:
-            self._opened(settings, active)
-            self._configuration = configuration
-
-        return Ok(None) if configuration == self._configuration else catch(applied, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, self.path))
+        configuration = (settings, collector.filter(lambda _: online), online)
+        return Ok(None) if configuration == self._configuration else catch(self._opened, exception=OSError)(configuration).map_error(partial(Fault.of, Reason.UNWRITABLE, self.path))
 
     @contextmanager
     def commanded(self, command: str, /) -> Generator[None]:
-        """Instruments a background CLI command process under its own program name until the command ends.
-
-        Yields:
-            Nothing while the process records as the command.
-        """
-        previous = self._configuration
-        service = self._service
+        """Instruments a native CLI invocation under its own service name."""
+        previous, service = self._configuration, self._service
+        online = bpy.app.online_access
+        collector = previous[1] if previous is not None and online else NOTHING
         disabled = os.environ.get(OTEL_SDK_DISABLED)
-        self._configuration = None
-        self._telemetry.close()
-        self._export = NOTHING
+        self._closed()
         self._service = command
         try:
-            os.environ.update({OTEL_SDK_DISABLED: "true"} if not bpy.app.online_access else {})
+            if not online:
+                os.environ[OTEL_SDK_DISABLED] = "true"
             with instrumented(
                 self.logs,
                 service=command,
                 version=self._version,
                 settings=self.settings,
-                scopes=(self._package,),
-                span_processors=tuple(BatchSpanProcessor(target.exporter()) for target in self._collector.to_list()),
+                scopes=(self.logger.name,),
+                span_processors=tuple(BatchSpanProcessor(target.exporter()) for target in collector.to_list()),
             ):
-                self.tracer = trace.get_tracer(self._package)
+                self.tracer = trace.get_tracer(self.logger.name)
                 yield
         finally:
-            match disabled:
-                case str():
-                    os.environ[OTEL_SDK_DISABLED] = disabled
-                case None:
-                    os.environ.pop(OTEL_SDK_DISABLED, None)
+            if disabled is None:
+                os.environ.pop(OTEL_SDK_DISABLED, None)
+            else:
+                os.environ[OTEL_SDK_DISABLED] = disabled
             self._service = service
-            match previous:
-                case (settings, collector, _):
-                    self._opened(settings, collector)
-                    self._configuration = previous
-                case None:
-                    pass
+            if previous is not None:
+                self._opened(previous)
 
     @property
     def path(self) -> Path:
-        """Log file of the extension, the one file every session of it appends to."""
+        """Rotating extension log path."""
         return self.logs / f"{self._extension}.log"
 
     def handler(self, path: Path, /) -> logging.Handler:
-        """Returns the handler writing records to a path under the held settings and active service name."""
+        """Makes a handler for a subprocess log with the active service identity."""
         return self.settings.handler(path, service=self._service, version=self._version)
 
     # --- [TRACING]
 
     def spanned[T](self, name: str, operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
-        """Runs an operation inside one span of a constant name, recording the first fault reason as `error.type`."""
+        """Runs work in a span and records the first failure."""
         with self.tracer.start_as_current_span(name) as span:
 
             def failed(faults: Faults, /) -> Faults:
@@ -209,32 +159,34 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     # --- [LOGGING]
 
     def logged(self, faults: tuple[Fault, ...], /) -> None:
-        """Logs each distinct fault once per loaded file, with process exit code and output or caught exception."""
+        """Logs one occurrence of each fault per loaded file."""
         with self._lock:
             fresh = {fault.message: fault for fault in faults if fault.message not in self._logged}
             self._logged.update(fresh)
 
-        def log(fault: Fault, /) -> None:
-            cause = fault.cause
-            detail = {"returncode": cause.returncode, "output": cause.output} if isinstance(cause, subprocess.CalledProcessError) else {"exc_info": cause} if isinstance(cause, BaseException) else {}
-            self.logger.error("Callback failed", report=report_level(fault), message=fault.message, **detail)
-
-        seq.iter(log)(fresh.values())
+        for message, fault in fresh.items():
+            match fault.cause:
+                case subprocess.CalledProcessError() as cause:
+                    detail = {"returncode": cause.returncode, "output": cause.output}
+                case BaseException() as cause:
+                    detail = {"exc_info": cause}
+                case _:
+                    detail = {}
+            self.logger.error("Callback failed", report=report_level(fault), message=message, **detail)
 
     def settled[T](self, result: Outcome[T], /) -> Option[T]:
-        """Returns Some(value) on success, or Nothing after logging faults."""
+        """Returns an optional result and logs any faults."""
         return result.map_error(self.logged).to_option()
 
     def faulted[T](self, result: Outcome[T], /) -> None:
-        """Logs faults of a failed result whose value no later read takes."""
+        """Logs any faults of a result."""
         self.logged(result.swap().default_value(()))
 
     def reported[**P, T](self, callback: Callable[P, Outcome[T]], /) -> Callable[P, Option[T]]:
-        """Wraps callback to return Some(value) on success, or Nothing after logging its faults."""
+        """Adapts a result callback to log faults and return an optional value."""
 
         @wraps(callback)
         def translated(*args: P.args, **kwargs: P.kwargs) -> Option[T]:
-            """Logs faults, returning Option."""
             return self.settled(callback(*args, **kwargs))
 
         return translated

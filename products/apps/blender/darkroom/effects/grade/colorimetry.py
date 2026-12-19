@@ -13,7 +13,7 @@ from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.matrices import matrix, transformed
 from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, rgba, xyz
+from rasm.blender.nodes.terms import Expr, rgba, xyz
 from rasm.blender.render.color.spaces import ColorSpace, tint_of
 from rasm.blender.render.compositor import color_ops
 from rasm.blender.render.compositor.color_ops import color_balance, converted_color, matrixed
@@ -84,7 +84,7 @@ class WhiteBalance(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Adapts straight scene-linear color between the white points through Blender 5.4 Color Balance white point sockets."""
-        return Ok(color_balance(shell.color, "White Point", inputs={stock.input: shell.input(socket) for panel in WHITES for socket in panel.inputs for stock in socket.stock.to_list()}))
+        return Ok(color_balance(shell.color, "White Point", inputs=shell.stock(*WHITES)))
 
 
 class Primaries(CompositorRecord, frozen=True, kw_only=True):
@@ -134,11 +134,6 @@ def matrix_step(entering: Expr, operation: PyOpenColorIO.MatrixTransform) -> Exp
     return rgba(mapped["X"], mapped["Y"], mapped["Z"])
 
 
-def constant_scalar(value: float) -> Expr:
-    """Constant scalar node term for compositor inputs expecting an Expr."""
-    return math("ADD", value, 0.0)
-
-
 def reference_gamut_compression(config: PyOpenColorIO.Config, space: str, entering: Expr) -> Outcome[Expr]:
     """Lowers Blender 5.4 bundled `ACES 2.0 - Reference Gamut Compression` (or its equivalent OCIO builtin) into exact compositor nodes."""
 
@@ -155,7 +150,7 @@ def reference_gamut_compression(config: PyOpenColorIO.Config, space: str, enteri
                 case PyOpenColorIO.MatrixTransform() as matrix_op:
                     return Ok(matrix_step(color, matrix_op))
                 case PyOpenColorIO.FixedFunctionTransform() as fixed_op if fixed_op.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13:
-                    lim_c, lim_m, lim_y, thr_c, thr_m, thr_y, pwr = map(constant_scalar, fixed_op.getParams())
+                    lim_c, lim_m, lim_y, thr_c, thr_m, thr_y, pwr = fixed_op.getParams()
                     return Ok(color_ops.gamut_compression(color, limits=(lim_c, lim_m, lim_y), thresholds=(thr_c, thr_m, thr_y), power=pwr))
                 case _:
                     return Error(Fault.of(Reason.OUTSIDE, ACES_RGC_LOOK, type(operation).__name__, member="MatrixTransform or FIXED_FUNCTION_ACES_GAMUT_COMP_13"))

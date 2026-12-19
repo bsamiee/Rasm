@@ -1,7 +1,7 @@
 """MessagePack record storage in Blender ID properties with data-block references."""
 
 from collections.abc import Callable
-from functools import lru_cache, partial
+from functools import partial
 from typing import ClassVar, Never
 
 import bpy
@@ -23,7 +23,7 @@ type Holder = Host | bpy.types.PropertyGroup
 
 
 class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
-    """MessagePack record with ID references under one ID property key, memoizing immutable reference-free decodes by `(owner.session_uid, raw_bytes)`."""
+    """MessagePack record with native ID references under one ID property key."""
 
     reference_code: ClassVar[int] = 0
     data_key: ClassVar[str] = ".data"
@@ -39,35 +39,29 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
 
     def read(self, host: Holder) -> Outcome[Option[T]]:
         """Decodes the stored value, returning Nothing until a record is written."""
-        decoder = self.decoder
-
-        def extended(references: IDPropertyGroup, code: int, data: memoryview) -> object:
-            if code == self.reference_code:
-                return references.get(bytes(data).decode())
-            hook = decoder.ext_hook
-            return msgspec.msgpack.Ext(code, data) if hook is None else hook(code, data)
-
-        def decoded(kind: type, value: object) -> object:
-            match value, decoder.dec_hook:
-                case _, _ if isinstance(value, kind):
-                    return value
-                case _, hook if hook is not None:
-                    return hook(kind, value)
-                case _:
-                    return refused_type(kind)
 
         def unpacked(references: IDPropertyGroup, data: bytes) -> Outcome[T]:
-            try:
-                match bool(references), decoder.dec_hook, decoder.ext_hook:
-                    case False, None, None:
-                        return Ok(decode_cached(decoder, owner_uid(host), data))
-                    case False, _, _:
-                        return Ok(decoder.decode(data))
+            decoder = self.decoder
+
+            def extended(code: int, data: memoryview) -> object:
+                match code:
+                    case self.reference_code:
+                        return references.get(bytes(data).decode())
                     case _:
-                        referenced = msgspec.msgpack.Decoder(decoder.type, strict=decoder.strict, dec_hook=decoded, ext_hook=partial(extended, references))
-                        return Ok(referenced.decode(data))
-            except msgspec.DecodeError as error:
-                return Error(Fault.of(Reason.OUTSIDE, host, error, member=self.name))
+                        hook = decoder.ext_hook
+                        return msgspec.msgpack.Ext(code, data) if hook is None else hook(code, data)
+
+            def decoded(kind: type, value: object) -> object:
+                match decoder.dec_hook:
+                    case _ if isinstance(value, kind):
+                        return value
+                    case None:
+                        return refused_type(kind)
+                    case hook:
+                        return hook(kind, value)
+
+            unpack = msgspec.msgpack.Decoder(decoder.type, strict=decoder.strict, dec_hook=decoded, ext_hook=extended) if bool(references) else decoder
+            return catch(unpack.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, host, member=self.name))
 
         def found(held: IDPropertyGroup) -> Outcome[T]:
             return joined(unpacked, typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key)))
@@ -102,23 +96,6 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
             return Ok(operation(host, self.name))
         except (TypeError, ReferenceError) as error:
             return Error(Fault.of(HostReason.REFUSED, host, error, member=self.name))
-
-
-def owner_uid(host: Holder, /) -> int:
-    """Returns the owning data-block's `session_uid` for cache keying without `as_pointer()`."""
-    match host:
-        case bpy.types.ID():
-            return host.session_uid
-        case bpy.types.bpy_struct(id_data=bpy.types.ID() as owner):
-            return owner.session_uid
-        case _:
-            return 0
-
-
-@lru_cache(maxsize=512)
-def decode_cached[T](decoder: msgspec.msgpack.Decoder[T], _owner_uid_key: int, data: bytes) -> T:
-    """Decodes an immutable reference-free MessagePack record once per `(decoder, owner_uid, raw_bytes)`."""
-    return decoder.decode(data)
 
 
 def refused_type(kind: type) -> Never:

@@ -136,10 +136,9 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def read(self, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
         """Reads final pixels in their captured encoding."""
+        preferred = self.raw.bind(lambda raw: option.of_optional(raw.layer))
         return self.space.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="encoding colorspace")).bind(
-            lambda space: combined_part(self.file, self.config, partial(selected_output, preferred=self.raw.bind(lambda raw: option.of_optional(raw.layer))), view).map(
-                lambda file: msgspec.structs.replace(file, colorspace=space)
-            )
+            lambda space: combined_part(self.file, self.config, view=view, preferred=preferred).map(lambda file: msgspec.structs.replace(file, colorspace=space))
         )
 
     def source(self, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
@@ -194,7 +193,7 @@ def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSour
         layer
         .or_else_with(lambda: option.of_optional(raw.layer))
         .to_result_with(partial(Fault.of, Reason.UNMET, file.path, member="raw render view layer"))
-        .bind(lambda name: combined_part(file, config, lambda _: Some(name), view))
+        .bind(lambda name: combined_part(file, config, layer=Some(name), view=view))
         .map(lambda image: msgspec.structs.replace(image, colorspace=raw.space))
     )
 
@@ -217,18 +216,18 @@ def combined(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHI
     Returns:
         Associated RGBA image with native source colorspace, absent fault without a matching layer or view, required fault for an ambiguous camera view.
     """
-    return Multilayer.read(Path(path)).bind(lambda file: combined_part(file, config, lambda owners: layer.or_else_with(lambda: selected_output(owners)), view))
+    return Multilayer.read(Path(path)).bind(lambda file: combined_part(file, config, layer=layer, view=view))
 
 
-def selected_output(owners: Mapping[str, tuple[Layer, ...]], *, preferred: Option[str] = NOTHING) -> Option[str]:
-    """Selects Composite, unnamed output, captured raw selection, then first raw output."""
-    return next((Some(name) for name in (COMPOSITE, "") if name in owners), preferred.filter(owners.__contains__)).or_else_with(lambda: next((Some(name) for name in owners), NOTHING))
-
-
-def combined_part(file: Multilayer, config: PyOpenColorIO.Config, selection: Callable[[Mapping[str, tuple[Layer, ...]]], Option[str]], view: Option[str]) -> Outcome[ImageFile]:
-    """Selects the Combined owner before selecting its native camera-view part."""
+def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING, preferred: Option[str] = NOTHING) -> Outcome[ImageFile]:
+    """Selects the Combined owner, then its native camera-view part."""
     owners = owners_of(file)
     views = {index: Some(spec.get_string_attribute("view")).filter(bool) for index, spec in file.parts.items()}
+
+    def fallback() -> Option[str]:
+        return (
+            next((Some(name) for name in (COMPOSITE, "") if name in owners), NOTHING).or_else(preferred.filter(owners.__contains__)).or_else_with(lambda: option.of_optional(next(iter(owners), None)))
+        )
 
     def selected(owner: str) -> Outcome[ImageFile]:
         match tuple(found for found in owners.get(owner, ()) if view.is_none() or views[found.part] == view):
@@ -239,9 +238,4 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, selection: Cal
             case _:
                 return Error(Fault.of(Reason.ABSENT, file.path, member=f"{owner}.{COMBINED}" + view.map(lambda name: f" ({name})").default_value("")))
 
-    return selection(owners).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=COMBINED)).bind(selected)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["COMBINED", "CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "SceneSample", "combined", "header_metadata", "source_image", "stable_metadata_key"]
+    return layer.or_else_with(fallback).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=COMBINED)).bind(selected)

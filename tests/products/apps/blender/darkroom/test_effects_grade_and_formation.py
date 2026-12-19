@@ -175,7 +175,7 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     luts_mod = installed("effects.grade.luts")
     plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)))
 
-    slope, offset, power, sat = (1.15, 0.95, 1.05), (0.02, -0.01, 0.03), (1.1, 0.9, 1.0), 0.85
+    slope, offset, power, sat = ((1.15, 0.95, 1.05), (0.02, -0.01, 0.03), (1.1, 0.9, 1.0), 0.85)
     cdl_entry = place_effect(camera_scene, luts_mod.cdl, values={"slope": slope, "offset": offset, "power": power, "saturation": sat})
     cdl_out = sampler((cdl_entry,), plane)
 
@@ -313,10 +313,9 @@ def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
     expected_film = settled(processors.converted(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), expected_709))
     assert_pixels_close(film_out[0, :, :3], expected_film, rtol=1e-2, atol=5e-3, label="film-default-vs-oracle")
 
-    nostalgia_entry = place_effect(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film Nostalgia"})
-    assert numpy.any(numpy.abs(sampler((nostalgia_entry,), plane)[0, :, :3] - film_out[0, :, :3]) > 1e-3)
-    silver_entry = place_effect(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film Silver"})
-    assert numpy.any(numpy.abs(sampler((silver_entry,), plane)[0, :, :3] - film_out[0, :, :3]) > 1e-3)
+    for stock in ("Film Nostalgia", "Film Silver"):
+        entry = place_effect(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: stock})
+        assert not numpy.allclose(sampler((entry,), plane)[0, :, :3], film_out[0, :, :3], rtol=0.0, atol=1e-3), stock
 
 
 @pytest.mark.parametrize(
@@ -366,18 +365,15 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 )
 def test_tone_curves_refuse_undefined_mapping(
     installed: Installed,
-    build_stage: Callable[[bpy.types.Scene, NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
-    camera_scene: bpy.types.Scene,
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
     effect: Callable[[ModuleType], CompositorEffect],
     color: float,
     values: dict[str, Value],
 ) -> None:
     """Refuses all-black auto-white and zero-contrast Hable mappings."""
     record = effect(installed("effects.formation.tone")).record()
-    stage = build_stage(camera_scene, numpy.full((4, 4, 4), color, dtype=numpy.float32), values, None)
-    prepare = record.prepared
-    assert prepare is not None
-    refused(prepare(stage), installed("rasm.records.faults").Reason.OUTSIDE)
+    stage = build_stage(numpy.full((4, 4, 4), color, dtype=numpy.float32), values, None)
+    refused(record.prepare(stage), installed("rasm.records.faults").Reason.OUTSIDE)
 
 
 def test_piecewise_power_preserves_monotonic_tones(installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:

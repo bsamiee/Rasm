@@ -1,29 +1,27 @@
 """Registration bands, typed handler union, callback lifetimes, manual maps, preset paths, and extension registries."""
 
 from abc import abstractmethod
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from dataclasses import dataclass, field
 from functools import partial
 import graphlib
 from inspect import getattr_static
 from itertools import chain
-from threading import Event
-from types import MappingProxyType
-from typing import ClassVar, Final, NoReturn, override, Protocol, runtime_checkable, TypeIs
+from typing import ClassVar, NoReturn, override, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 
-from ...errors import HostReason, rendered
+from ...commands.native import operator_type
+from ...errors import attempt, HostReason, rendered
 from ..rna.paths import root_in, Struct
 from ..rna.properties import annotated, group_target, hosted_annotations, needs_hosting, scoped_group_name, subclass
-from .acquisitions import Acquisition, Classes, Handlers, Tier
+from .acquisitions import Acquisition, Classes, FILE_CHANGED, FILE_CHANGING, Handlers, scoped, Tier, timed
 from .events import runtime
 from .identity import Identity
 from .registries import ManualMap, mapped
@@ -31,7 +29,7 @@ from .registries import ManualMap, mapped
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-type RegistrableStruct = (
+type _RegistrableClass = type[
     bpy.types.Panel
     | bpy.types.UIList
     | bpy.types.Menu
@@ -48,19 +46,18 @@ type RegistrableStruct = (
     | bpy.types.NodeSocket
     | bpy.types.Gizmo
     | bpy.types.GizmoGroup
-)
-type RegistrableClass = type[RegistrableStruct]
+]
 type Declaration = Registrable | AppHandler | Subscription | Timer
 type Acquisitions = tuple[Declaration | type | tuple[Tier, Acquisition], ...]
-type Declarations = tuple[Declaration | Gathering | type | tuple[Tier, Acquisition], ...]
-type Answer = Acquisitions | Outcome[Acquisitions] | AbstractContextManager[Acquisitions | Outcome[Acquisitions]]
+type RegistrationRow = Declaration | Gathering | type | tuple[Tier, Acquisition]
+type _Answer = Acquisitions | Outcome[Acquisitions] | AbstractContextManager[Acquisitions | Outcome[Acquisitions]]
 
 
 @runtime_checkable
 class Registrable(Protocol):
     """Row building its acquisitions under extension identity."""
 
-    def acquisitions(self, identity: Identity, /) -> Answer:
+    def acquisitions(self, identity: Identity, /) -> _Answer:
         """Builds acquisitions under the extension identity, directly or yielded by a construction scope."""
 
 
@@ -77,21 +74,22 @@ class Dependent(Protocol):
 class Gathering(Protocol):
     """Row building its acquisitions over every declaration the scope built before it."""
 
-    def gathered(self, identity: Identity, declared: "tuple[Declaration | Gathering, ...]", /) -> Answer:
+    def gathered(self, identity: Identity, declared: "tuple[Declaration | Gathering, ...]", /) -> _Answer:
         """Builds acquisitions over the declarations of every other row, in build order."""
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-EAGER: Final = (Tier.GROUPS, Tier.ATTACHMENTS, Tier.RESOURCES)
-BANDS: Final[Mapping[type, Tier]] = MappingProxyType({
+_EAGER = (Tier.GROUPS, Tier.ATTACHMENTS, Tier.RESOURCES)
+_BANDS: dict[type, Tier] = {
     bpy.types.PropertyGroup: Tier.GROUPS,
     bpy.types.AddonPreferences: Tier.PREFERENCES,
     bpy.types.KeyConfigPreferences: Tier.PREFERENCES,
     bpy.types.Operator: Tier.OPERATORS,
     bpy.types.Macro: Tier.OPERATORS,
     bpy.types.bpy_struct: Tier.INTERFACE,
-})
+}
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -108,14 +106,7 @@ class AppHandler(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Joins the persistent dispatcher until scope exit."""
-
-        def called(*arguments: object) -> None:
-            identity.telemetry.faulted(
-                catch(self._called, exception=Exception)(identity, arguments).map_error(
-                    lambda error: Fault.of(HostReason.REFUSED, type(self).__name__, error) if isinstance(error, Exception) else error
-                )
-            )
-
+        called = _listener(identity, self, lambda *arguments: self._called(identity, arguments))
         with identity.listeners.joined(self.handlers, called):
             yield Ok(None)
 
@@ -220,18 +211,18 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Holds the subscription under its own msgbus owner until scope exit."""
         owner = object()
+        notified = _listener(identity, self, self.body)
 
-        def notified() -> None:
-            identity.telemetry.faulted(self.body())
-
-        def subscribed() -> Outcome[None]:
+        def subscribed() -> None:
             bpy.msgbus.subscribe_rna(key=(self.owner, self.setting.identifier), owner=owner, args=(), notify=notified)  # ty: ignore[invalid-argument-type]
-            return Ok(None)
+
+        def renewed(*_: object) -> None:
+            bpy.msgbus.clear_by_owner(owner)
+            subscribed()
 
         with ExitStack() as stack:
-            stack.callback(bpy.msgbus.clear_by_owner, owner)
-            identity.telemetry.faulted(subscribed())
-            yield stack.enter_context(UnitHandler(handlers=bpy.app.handlers.load_post, body=subscribed).held(identity))
+            held = stack.enter_context(scoped(self.setting.identifier, subscribed, lambda _: bpy.msgbus.clear_by_owner(owner), exception=TypeError))
+            yield held.map(lambda _: identity.listeners.attached(stack, _listener(identity, self, renewed), bpy.app.handlers.load_post))
 
 
 class Timer(msgspec.Struct, frozen=True, kw_only=True):
@@ -244,17 +235,8 @@ class Timer(msgspec.Struct, frozen=True, kw_only=True):
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
         """Holds the persistent timer until it stops or scope exits."""
-        body = identity.telemetry.reported(self.body)
-
-        def ticked() -> float | None:
-            return body().bind(lambda interval: interval).to_optional()
-
-        def stopped() -> None:
-            seq.iter(bpy.app.timers.unregister)(Some(ticked).filter(bpy.app.timers.is_registered).to_list())
-
         with ExitStack() as stack:
-            bpy.app.timers.register(ticked, first_interval=self.first_interval, persistent=True)
-            stack.callback(stopped)
+            timed(stack, lambda: identity.telemetry.settled(attempt(type(self).__name__, self.body).bind(lambda result: result)).bind(lambda interval: interval).to_optional(), self.first_interval)
             yield Ok(None)
 
 
@@ -265,16 +247,14 @@ class Startup(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def acquisitions(self, _identity: Identity, /) -> tuple[AppHandler | Timer, ...]:
         """Builds the `load_post` handler and the one-shot timer sharing this registration's load mark."""
-        loaded = Event()
+        loaded = False
 
         def reloaded() -> Outcome[None]:
-            loaded.set()
+            nonlocal loaded
+            loaded = True
             return self.body()
 
-        def once() -> Outcome[Option[float]]:
-            return (Ok(None) if loaded.is_set() else self.body()).map(lambda _: NOTHING)
-
-        return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=once)
+        return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=lambda: (Ok(None) if loaded else self.body()).map(lambda _: NOTHING))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -323,42 +303,33 @@ class Resource[T]:
             opened()
             return value
 
-        def releasing() -> Outcome[None]:
+        def releasing(*_: object) -> None:
             nonlocal value, suspended
             suspended, value = True, NOTHING
             content.close()
-            return Ok(None)
 
-        def reopened() -> Outcome[None]:
+        def reopening(*_: object) -> None:
             nonlocal suspended
             suspended = False
             opened()
-            return Ok(None)
 
-        def refreshed() -> Outcome[None]:
-            nonlocal value
-            value = value.bind(lambda held: self.renewed.map(lambda renew: renew(held))).or_else(value)
-            return Ok(None)
-
-        handlers = bpy.app.handlers
-        hooks = (
-            (
-                *((listeners, releasing) for listeners in (handlers.load_pre, handlers.undo_pre, handlers.redo_pre)),
-                *((listeners, reopened) for listeners in (handlers.load_post, handlers.load_post_fail, handlers.undo_post, handlers.redo_post)),
-            )
-            if self.file_scoped
-            else ((handlers.load_post, refreshed),)
-            if self.renewed.is_some()
-            else ()
-        )
         with ExitStack() as stack:
             content = stack.enter_context(ExitStack())
             opened()
             self._readers[identity] = read
             stack.callback(self._readers.pop, identity)
-            yield each(lambda hook: stack.enter_context(UnitHandler(handlers=hook[0], body=hook[1], scenes=lambda _identity, _scene: True).held(identity)), hooks)
+            if self.file_scoped:
+                identity.listeners.attached(stack, _listener(identity, self, releasing), *FILE_CHANGING)
+                identity.listeners.attached(stack, _listener(identity, self, reopening), *FILE_CHANGED)
+            elif isinstance(self.renewed, Some):
+                renew = self.renewed.value
 
-    # --- [REGISTRATION]
+                def refreshed(*_: object) -> None:
+                    nonlocal value
+                    value = value.map(renew)
+
+                identity.listeners.attached(stack, _listener(identity, self, refreshed), bpy.app.handlers.load_post)
+            yield Ok(None)
 
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
         """Builds the resource scope."""
@@ -375,7 +346,7 @@ class Registration:
 
     __slots__ = ("_held", "package", "rows")
 
-    def __init__(self, package: str, rows: Declarations, /) -> None:
+    def __init__(self, package: str, rows: tuple[RegistrationRow, ...], /) -> None:
         """Holds the package `Identity.read` reads and the rows, with nothing registered."""
         self.package, self.rows, self._held = package, rows, ExitStack()
 
@@ -386,71 +357,83 @@ class Registration:
     @contextmanager
     def opened(self) -> Generator[Outcome[Identity]]:
         """Yields the acquired identity or registration faults, releasing acquisitions in reverse at scope exit."""
-
-        def merged() -> None:
-            seq.iter(lambda manager: manager.keyconfigs.update(keep_properties=True))(root_in(bpy.types.WindowManager, bpy.context).to_list())
-
-        def registered(stack: ExitStack, identity: Identity) -> Outcome[None]:
-            """Enters keymap merge, band stacks, optional manual map, and all rows."""
-            scoped_groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
-
-            def opened(band: Tier) -> Outcome[None]:
-                pending = pairs[band]
-                fresh = tuple(acquisition for acquisition, done in pending.items() if not done)
-                return entered(identity, stacks[band], fresh, scoped_groups=scoped_groups).map(lambda _: pending.update(dict.fromkeys(fresh, True)))
-
-            def managed(answer: Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
-                return isinstance(answer, AbstractContextManager)
-
-            def declared(declaration: Declaration | Gathering, answer: Answer) -> Outcome[Acquisitions]:
-                declarations.append(declaration)
-                held = stack.enter_context(answer) if managed(answer) else answer
-                return held if isinstance(held, Ok | Error) else Ok(held)
-
-            def built(row: Declaration | Gathering | type | tuple[Tier, Acquisition]) -> Outcome[None]:
-                answer: Callable[[], Answer]
-                match row:
-                    case type() as cls:
-                        return (
-                            Block
-                            .of_seq(cls.__mro__)
-                            .choose(lambda base: option.of_optional(BANDS.get(base)))
-                            .try_head()
-                            .to_result_with(partial(Fault.of, Reason.ABSENT, cls, member="registrable host base"))
-                            .map(lambda band: pairs[band].setdefault(cls, False))
-                            .map(lambda _: None)
-                        )
-                    case _ if row in declarations:
-                        return Ok(None)
-                    case AppHandler() | Subscription() | Timer() as event:
-                        answer = lambda: ((event.tier, event.held(identity)),)
-                    case Gathering() as gathering:
-                        answer = lambda: gathering.gathered(identity, tuple(declarations))
-                    case Registrable() as registrable:
-                        answer = partial(registrable.acquisitions, identity)
-                    case band, acquisition:
-                        pairs[band].setdefault(acquisition, False)
-                        return Ok(None)
-                return each(built, prerequisites_of(row)).bind(lambda _: each(opened, EAGER)).bind(lambda _: declared(row, answer())).bind(partial(each, built)).bind(lambda _: each(opened, EAGER))
-
-            stack.callback(merged)
-            stacks = {band: stack.enter_context(ExitStack()) for band in Tier}
-            declarations: list[Declaration | Gathering] = []
-            pairs: dict[Tier, dict[Acquisition, bool]] = {band: {} for band in Tier}
-            manual_rows: tuple[Declaration, ...] = tuple(ManualMap(hook=partial(mapped, identity, website), subject=website) for website in option.of_optional(identity.manifest.website).to_list())
-            prereqs = chain.from_iterable(map(prerequisites_of, self.rows))
-            return each(built, (*manual_rows, *prereqs, *sorted(self.rows, key=lambda row: isinstance(row, Gathering)))).bind(lambda _: each(opened, Tier))
-
         with ExitStack() as stack:
-            yield Identity.read(self.package).bind(
-                lambda identity: (
+
+            def acquired(identity: Identity) -> Outcome[Identity]:
+                return (
                     catch(stack.enter_context, exception=OSError)(identity.telemetry)
                     .map_error(partial(Fault.of, Reason.UNWRITABLE, identity.folder))
                     .map(lambda _: stack.enter_context(identity.scheduler))
-                    .bind(lambda _: registered(stack, identity))
+                    .bind(lambda _: self._installed(stack, identity))
                     .map(lambda _: identity)
                 )
-            )
+
+            result = Identity.read(self.package).bind(acquired)
+            if result.is_error():
+                stack.close()
+            yield result
+
+    def _installed(self, stack: ExitStack, identity: Identity, /) -> Outcome[None]:
+        def merged() -> None:
+            for manager in root_in(bpy.types.WindowManager, bpy.context).to_list():
+                manager.keyconfigs.update(keep_properties=True)
+
+        stack.callback(merged)
+        scopes = {band: stack.enter_context(ExitStack()) for band in Tier}
+        pending: dict[Tier, list[Acquisition]] = {band: [] for band in Tier}
+        installed = dict.fromkeys(Tier, 0)
+        groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
+        declared: list[Declaration | Gathering] = []
+        building: set[int] = set()
+
+        def acquired(band: Tier) -> Outcome[None]:
+            items = pending[band]
+            limit = len(items)
+            return entered(identity, scopes[band], tuple(items[installed[band] :]), scoped_groups=groups).map(lambda _: installed.update({band: limit}))
+
+        def queued(band: Tier, item: Acquisition) -> Outcome[None]:
+            items = pending[band]
+            if item not in items:
+                items.append(item)
+            return Ok(None)
+
+        def built(row: RegistrationRow) -> Outcome[None]:
+            if _tiered(row):
+                return queued(*row)
+            match row:
+                case type() as cls:
+                    band = next((_BANDS[base] for base in cls.__mro__ if base in _BANDS), None)
+                    return queued(band, cls) if band is not None else Error(Fault.of(Reason.ABSENT, cls, member="registrable host base"))
+                case _ if row in declared:
+                    return Ok(None)
+                case _ if id(row) in building:
+                    return Error(Fault.of(HostReason.UNREGISTERED, type(row).__name__, member="cyclic declaration prerequisites"))
+                case _:
+                    building.add(id(row))
+                    try:
+                        return each(built, prerequisites_of(row)).bind(lambda _: each(acquired, _EAGER)).bind(lambda _: expanded(row))
+                    finally:
+                        building.remove(id(row))
+
+        def expanded(row: Declaration | Gathering) -> Outcome[None]:
+            match row:
+                case AppHandler() | Subscription() | Timer() as event:
+                    answer: _Answer = ((event.tier, event.held(identity)),)
+                case Gathering() as gathering:
+                    answer = gathering.gathered(identity, tuple(declared))
+                case Registrable() as registrable:
+                    answer = registrable.acquisitions(identity)
+
+            declared.append(row)
+            held = stack.enter_context(answer) if _managed(answer) else answer
+            rows: Outcome[Acquisitions] = Ok(held) if isinstance(held, tuple) else held
+            return rows.bind(lambda items: each(built, items)).bind(lambda _: each(acquired, _EAGER))
+
+        manual = option.of_optional(identity.manifest.website).map(lambda url: ManualMap(hook=partial(mapped, identity, url), subject=url))
+        classes = tuple(row for row in self.rows if isinstance(row, type))
+        rows = sorted((row for row in self.rows if not isinstance(row, type)), key=lambda row: isinstance(row, Gathering))
+        prerequisites = chain.from_iterable(map(prerequisites_of, rows))
+        return each(built, (*classes, *manual.to_list(), *prerequisites, *rows)).bind(lambda _: each(acquired, Tier))
 
     def register(self) -> None:
         """Holds the acquired scope until unregister, raising rendered registration faults after cleanup."""
@@ -484,78 +467,81 @@ def prerequisites_of(row: object, /) -> tuple[Declaration, ...]:
 # --- [CLASSES]
 
 
-def is_registrable(cls: type, /) -> TypeIs[RegistrableClass]:
-    """Narrows a class type to Blender's `register_class` union."""
-    return issubclass(cls, (RegistrableStruct.__value__, bpy.types.Macro, bpy.types.KeyConfigPreferences))
+def _tiered(row: RegistrationRow, /) -> TypeIs[tuple[Tier, Acquisition]]:
+    return isinstance(row, tuple)
 
 
-def needs_remapping(cls: type, registry: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], /) -> bool:
-    """Whether any pointer or collection property on `cls` names a property group mapped to a derived class in `registry`."""
-    return any(registry.get(pointed, pointed) is not pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) is not None)
+def _managed(answer: _Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
+    return isinstance(answer, AbstractContextManager)
+
+
+def _registrable(cls: type, /) -> TypeIs[_RegistrableClass]:
+    return issubclass(cls, (_RegistrableClass.__value__.__args__[0], bpy.types.Macro, bpy.types.KeyConfigPreferences, bpy.types.USDHook, bpy.types.NodeTreeInterfaceSocket))
 
 
 def entered(
     identity: Identity, stack: ExitStack, acquisitions: tuple[Acquisition, ...], /, *, scoped_groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] | None = None
 ) -> Outcome[None]:
     """Registers a band's classes after the pointer targets and parent panels they name, then its managers and deferred builds."""
-    registry = {} if scoped_groups is None else scoped_groups
-    classes = tuple(acquisition for acquisition in acquisitions if isinstance(acquisition, type) and issubclass(acquisition, bpy.types.bpy_struct))
-    panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
-    targets = {
-        cls: {*(pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) in classes), *(panels[name] for name in panels.keys() & {getattr_static(cls, "bl_parent_id", None)})}
-        for cls in classes
-    }
+    groups = {} if scoped_groups is None else scoped_groups
+    classes = frozenset(item for item in acquisitions if isinstance(item, type))
+    panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in acquisitions if isinstance(panel, type) and issubclass(panel, bpy.types.Panel)}
+
+    def needs(cls: type) -> tuple[type, ...]:
+        parent = panels.get(getattr_static(cls, "bl_parent_id", None))
+        return (*(pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) is not None and pointed in classes), *((parent,) if parent is not None else ()))
+
+    def installed(item: Acquisition) -> Outcome[None]:
+        match item:
+            case type() as cls:
+                return _registered_class(identity, stack, groups, cls)
+            case Classes(build=build):
+                return build().bind(lambda built: entered(identity, stack, built, scoped_groups=groups))
+            case manager:
+                return stack.enter_context(manager)
+
+    graph = graphlib.TopologicalSorter({cls: needs(cls) for cls in acquisitions if isinstance(cls, type)})
     return (
-        catch(tuple, exception=graphlib.CycleError)(graphlib.TopologicalSorter({cls: held & targets.keys() for cls, held in targets.items()}).static_order())
-        .map_error(partial(Fault.of, HostReason.UNREGISTERED, ", ".join(cls.__name__ for cls in classes)))
-        .bind(lambda order: each(partial(registered_item, identity, stack, registry), (*order, *(acquisition for acquisition in acquisitions if acquisition not in classes))))
+        catch(tuple, exception=graphlib.CycleError)(graph.static_order())
+        .map_error(lambda error: Fault.of(HostReason.UNREGISTERED, ", ".join(cls.__name__ for cls in acquisitions if isinstance(cls, type)), error))
+        .bind(lambda order: each(installed, (*order, *(item for item in acquisitions if not isinstance(item, type)))))
     )
 
 
-def prepared_class(identity: Identity, cls: type, registry: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], /) -> Option[tuple[RegistrableClass, str]]:
-    """Prepares a registrable class without mutating `__name__` or `__annotations__` in place, returning Nothing when already covered."""
+def _registered_class(identity: Identity, stack: ExitStack, groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], cls: type, /) -> Outcome[None]:
     name = cls.__name__
-    remapped = needs_remapping(cls, registry)
-    match cls:
-        case _ if issubclass(cls, bpy.types.PropertyGroup):
-            if cls in registry:
-                return NOTHING
-            identity_prefix = identity.manifest.id.upper() + "_"
-            scoped_name = name if name.startswith(identity_prefix) else scoped_group_name(identity, cls)
-        case _:
-            scoped_name = name
-    prepared = subclass(cls, scoped_name, hosted_annotations(cls, remap=registry)) if scoped_name != name or remapped or (not issubclass(cls, bpy.types.PropertyGroup) and needs_hosting(cls)) else cls
-    return Some((prepared, name)) if is_registrable(prepared) else NOTHING
+    if cls in groups:
+        return Ok(None)
+    scoped = scoped_group_name(identity, cls) if issubclass(cls, bpy.types.PropertyGroup) and not name.startswith(f"{identity.manifest.id.upper()}_") else name
+    remapped = any(groups.get(pointed, pointed) is not pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) is not None)
+    target = subclass(cls, scoped, hosted_annotations(cls, remap=groups)) if scoped != name or remapped or (not issubclass(cls, bpy.types.PropertyGroup) and needs_hosting(cls)) else cls
+    if not _registrable(target):
+        return Error(Fault.of(HostReason.UNREGISTERED, name, member="registrable class"))
+
+    def release() -> None:
+        if "bl_rna" in vars(target):
+            bpy.utils.unregister_class(target)
+
+    try:
+        if "bl_rna" not in vars(target):
+            if issubclass(target, bpy.types.Operator | bpy.types.Macro) and operator_type(target.bl_idname).is_ok():
+                return Error(Fault.of(HostReason.UNREGISTERED, name, member=target.bl_idname))
+            stack.callback(release)
+        bpy.utils.register_class(target)
+    except (ValueError, RuntimeError, AttributeError) as error:
+        return Error(Fault.of(HostReason.UNREGISTERED, name, error))
+
+    if issubclass(cls, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
+        groups.update({cls: target, target: target})
+    return Ok(None)
 
 
-def registered_item(identity: Identity, stack: ExitStack, registry: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], acquisition: Acquisition, /) -> Outcome[None]:
-    """Registers a prepared class and pushes its release, enters a manager, or registers deferred classes."""
-    match acquisition:
-        case type() as cls:
-            match prepared_class(identity, cls, registry):
-                case Some((target, named)):
-                    pass
-                case _:
-                    return Ok(None) if issubclass(cls, bpy.types.PropertyGroup) and cls in registry else Error(Fault.of(HostReason.UNREGISTERED, cls.__name__, member="registrable class"))
+def _listener[**P](identity: Identity, subject: object, body: Callable[P, Outcome[None] | None], /) -> Callable[P, None]:
+    def called(*args: P.args, **kwargs: P.kwargs) -> None:
+        result = attempt(type(subject).__name__, partial(body, *args, **kwargs))
+        identity.telemetry.faulted(result.bind(lambda answer: Ok(None) if answer is None else answer))
 
-            def released() -> None:
-                if "bl_rna" in vars(target):
-                    bpy.utils.unregister_class(target)
-
-            if "bl_rna" not in vars(target):
-                stack.callback(released)
-            try:
-                bpy.utils.register_class(target)
-            except (ValueError, RuntimeError, AttributeError) as error:
-                return Error(Fault.of(HostReason.UNREGISTERED, named, error))
-            if issubclass(cls, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
-                registry[cls] = target
-                registry[target] = target
-            return Ok(None)
-        case Classes(build=build):
-            return build().bind(lambda classes: entered(identity, stack, classes, scoped_groups=registry))
-        case manager:
-            return stack.enter_context(manager)
+    return called
 
 
 def each[T](step: Callable[[T], Outcome[None]], items: Iterable[T], /) -> Outcome[None]:

@@ -93,7 +93,9 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
     def found(self, identity: Identity, **origin: Unpack[Origin]) -> Option[T]:
         """Returns earliest holder of origin."""
-        wanted = Mark(key=self.key, **origin)
+        return self._found(identity, Mark(key=self.key, **origin))
+
+    def _found(self, identity: Identity, wanted: Mark, /) -> Option[T]:
         return option.of_optional(min((block for block, mark in self.held(identity) if mark == wanted), key=lambda block: block.session_uid, default=None))
 
     def reused(self, identity: Identity, **origin: Unpack[Origin]) -> Option[T]:
@@ -106,17 +108,24 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
     def owned(self, identity: Identity, block: T, *, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, **origin: Unpack[Origin]) -> Outcome[T]:
         """Marks and fills new block under `kept_block` rollback."""
+        return self._owned(identity, Ok(block), Mark(key=self.key, **origin), filled, scope)
 
-        def configured() -> T:
-            block.is_runtime_data = self.saved is Saved.NEVER
-            block.use_fake_user = self.saved is Saved.ALWAYS
-            return block
+    def _owned(self, identity: Identity, made: Outcome[T], mark: Mark, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, /) -> Outcome[T]:
+        def configured(block: T) -> Outcome[T]:
+            def keep(_: None) -> Outcome[T]:
+                block.is_runtime_data = self.saved is Saved.NEVER
+                block.use_fake_user = self.saved is Saved.ALWAYS
+                return filled(block)
 
-        return kept_block(Ok(block), lambda block: Mark(key=self.key, **origin).write(identity, block).map(lambda _: configured()).bind(filled), scope)
+            return mark.write(identity, block).bind(keep)
+
+        return kept_block(made, configured, scope)
 
     def made(self, identity: Identity, build: Callable[[], Outcome[T]], *, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, **origin: Unpack[Origin]) -> Outcome[T]:
         """Reuses equal-mark holder of single row or owns built block, then fills it."""
-        return self.reused(identity, **origin).map(filled).default_with(lambda: build().bind(lambda block: self.owned(identity, block, filled=filled, scope=scope, **origin)))
+        mark = Mark(key=self.key, **origin)
+        held = self._found(identity, mark) if self.single else NOTHING
+        return held.map(filled).default_with(lambda: self._owned(identity, build(), mark, filled, scope))
 
     def created(self, identity: Identity, new: Callable[[str], T], name: str) -> Outcome[T]:
         """Reuses equal-mark holder of single row or owns the block a collection's `new` creates under name."""
@@ -139,13 +148,7 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
             return renamed(block, name, mode="ALWAYS" if held.library is None else "NEVER").bind(swapped_name)
 
-        return (
-            self
-            .marked(identity, held)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, held, member=identity.manifest.id))
-            .bind(lambda mark: build().bind(lambda block: self.owned(identity, block, of=mark.of, content=mark.content, slot=mark.slot)))
-            .bind(swapped)
-        )
+        return self.marked(identity, held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member=identity.manifest.id)).bind(lambda mark: self._owned(identity, build(), mark)).bind(swapped)
 
     def removed(self, identity: Identity) -> Outcome[int]:
         """Removes zero-user holders of `USED` row, returning their count."""
@@ -155,48 +158,23 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns the saved single row's place on its extension's import merge."""
-        return (MERGES, (Tier.APP_HANDLERS, Merges.holding(identity, (self.kind, self.key)))) if self.single and self.saved is not Saved.NEVER else ()
+        return (_MERGES, (Tier.APP_HANDLERS, _merge_row(identity, (self.kind, self.key)))) if self.single and self.saved is not Saved.NEVER else ()
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class Merges:
-    """Saved single rows of one extension, remapping imported duplicates to the earliest local holder."""
+@contextmanager
+def _merging(identity: Identity, /) -> Generator[list[tuple[type[bpy.types.ID], Key]]]:
+    rows: list[tuple[type[bpy.types.ID], Key]] = []
 
-    __slots__ = ("rows",)
-
-    def __init__(self) -> None:
-        """Holds no row."""
-        self.rows: list[tuple[type[bpy.types.ID], Key]] = []
-
-    @classmethod
-    @contextmanager
-    def opened(cls, identity: Identity) -> Generator[Self]:
-        """Holds a new merge with its import handler until scope exit."""
-        merges = cls()
-        with ImportHandler(handlers=bpy.app.handlers.blend_import_post, body=partial(merges.merged, identity)).held(identity):
-            yield merges
-
-    @staticmethod
-    @contextmanager
-    def holding(identity: Identity, row: tuple[type[bpy.types.ID], Key]) -> Generator[Outcome[None]]:
-        """Holds row on the extension's merge until scope exit."""
-        merges = MERGES[identity]
-        with ExitStack() as stack:
-            merges.rows.append(row)
-            stack.callback(merges.rows.remove, row)
-            yield Ok(None)
-
-    def merged(self, identity: Identity, context: bpy.types.BlendImportContext) -> Outcome[None]:
-        """Scans each held kind once, remapping imported duplicates and removing them in one batch."""
+    def merged(context: bpy.types.BlendImportContext) -> Outcome[None]:
         imported = frozenset(item.id for item in context.import_items if item.id is not None and item.id.library is None)
-        kinds = {kind: frozenset(key for held, key in self.rows if held is kind) for kind, _ in self.rows}
         duplicates = tuple(
             (block, keeper)
-            for kind, keys in kinds.items()
+            for kind in dict.fromkeys(kind for kind, _ in rows)
             if any(isinstance(block, kind) for block in imported)
-            for local in (local_held(identity, kind, keys),)
+            for local in (local_held(identity, kind, frozenset(key for held, key in rows if held is kind)),)
             for keepers in ({mark: block for block, mark in sorted(local, key=lambda pair: pair[0].session_uid, reverse=True)},)
             for block, mark in local
             if block in imported and block != (keeper := keepers[mark])
@@ -204,8 +182,22 @@ class Merges:
         seq.iter(lambda pair: pair[0].user_remap(pair[1]))(duplicates)
         return released(tuple(block for block, _ in duplicates)).map(lambda _: None)
 
+    with ImportHandler(handlers=bpy.app.handlers.blend_import_post, body=merged).held(identity):
+        yield rows
 
-MERGES: Final = Resource[Merges](made=Merges.opened)
+
+_MERGES: Final = Resource(made=_merging)
+
+
+@contextmanager
+def _merge_row(identity: Identity, row: tuple[type[bpy.types.ID], Key], /) -> Generator[Outcome[None]]:
+    rows = _MERGES[identity]
+    rows.append(row)
+    try:
+        yield Ok(None)
+    finally:
+        rows.remove(row)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

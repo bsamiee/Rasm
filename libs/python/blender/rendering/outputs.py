@@ -134,12 +134,12 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return catch(tuple, exception=ValueError)(string.Formatter().parse(template)).map_error(functools.partial(Fault.of, Reason.INVALID, template)).bind(parsed)
 
-    @property
+    @functools.cached_property
     def fields(self) -> frozenset[Field]:
         """Text and number fields in template."""
         return frozenset(part for part in self.parts if not isinstance(part, Text))
 
-    @property
+    @functools.cached_property
     def keys(self) -> frozenset[TextKey | NumberKey]:
         """Keys of the text and number fields in template."""
         return frozenset(part.key for part in self.fields)
@@ -217,9 +217,12 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .map(lambda paths: paths[0])
         )
 
-    def next_version(self, root: Path, fields: Fields, *, stem_suffixes: tuple[str, ...] = ()) -> int:
-        """Returns next version past matching files, allowing known suffixes before or without a file extension."""
-        held = {key: count for key, count in fields.numbers.items() if key not in {NumberKey.VERSION, NumberKey.FRAME}}
+    def next_version(self, root: Path, fields: Fields | tuple[Fields, ...], *, stem_suffixes: tuple[str, ...] = ()) -> int:
+        """Finds the next version free across every supplied selection in one directory traversal."""
+        selections = tuple(
+            (selection.texts.items(), {key: count for key, count in selection.numbers.items() if key not in {NumberKey.VERSION, NumberKey.FRAME}}.items())
+            for selection in ((fields,) if isinstance(fields, Fields) else fields)
+        )
 
         def spellings(file: Path) -> set[str]:
             relative = file.relative_to(root)
@@ -235,7 +238,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 for text in spellings(file)
                 if (found := self._grammar.fullmatch(text)) is not None
                 for name in (self._matched(found),)
-                if NumberKey.VERSION in name.numbers and fields.texts.items() <= name.texts.items() and held.items() <= name.numbers.items()
+                if NumberKey.VERSION in name.numbers and any(texts <= name.texts.items() and numbers <= name.numbers.items() for texts, numbers in selections)
             ),
             default=0,
         )

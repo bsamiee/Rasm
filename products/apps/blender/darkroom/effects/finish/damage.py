@@ -27,7 +27,7 @@ from rasm.records.faults import accumulated, joined, Outcome, paired
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
-from .._cache import PLANES
+from .._cache import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,9 +72,8 @@ class Scratches(msgspec.Struct, frozen=True, kw_only=True):
         scale = self.count / extent[0]
         height, radius = clock * self.rate, self.width * scale / 2.0
         start, step = raster.bounds.left * scale, raster.step[0] * scale
-        columns = numpy.arange(raster.shape[1], dtype=numpy.float64)
-        lefts, rights = start + columns * step, start + (columns + 1.0) * step
-        first, last, row = int(numpy.floor(lefts[0])), int(numpy.floor(rights[-1])), int(numpy.floor(height))
+        edges = start + numpy.arange(raster.shape[1] + 1, dtype=numpy.float64) * step
+        first, last, row = int(numpy.floor(edges[0])), int(numpy.floor(edges[-1])), int(numpy.floor(height))
         strips = numpy.arange(first, last + 1, dtype=numpy.int64)
         xs, ys = numpy.arange(first - 1, last + 2, dtype=numpy.int64), numpy.arange(row - 1, row + 2, dtype=numpy.int64)
         grid = numpy.stack(numpy.meshgrid(xs, ys, indexing="ij"), axis=-1)
@@ -92,10 +91,15 @@ class Scratches(msgspec.Struct, frozen=True, kw_only=True):
         earlier = (other_cx < cell_x) | ((other_cx == cell_x) & (other_cy < cell_y))
         excluded = ((coefficient == 0.0) & ((bound < 0.0) | ((bound == 0.0) & earlier))).any(axis=2)
         active = (~excluded) & (upper > lower)
-        low, high = lower[active], upper[active]
-        weights = numpy.column_stack((numpy.ones(len(low), dtype=numpy.float64), draws[:, :, 1][active] < self.white))
-        overlap = numpy.maximum(0.0, numpy.minimum(rights[:, None], high[None, :]) - numpy.maximum(lefts[:, None], low[None, :]))
-        return numpy.asarray((overlap @ weights) / (rights - lefts)[:, None], dtype=numpy.float64)
+        knots = numpy.concatenate((lower[active], upper[active]))
+        weights = numpy.column_stack((numpy.ones(numpy.count_nonzero(active)), draws[:, :, 1][active] < self.white))
+        order = knots.argsort()
+        anchors = numpy.concatenate(([knots.min(initial=start)], knots[order]))
+        density = numpy.cumulative_sum(numpy.concatenate((weights, -weights))[order], axis=0, include_initial=True)
+        area = numpy.cumulative_sum(density[:-1] * numpy.diff(anchors)[:, None], axis=0, include_initial=True)
+        bins = numpy.searchsorted(anchors, edges, side="right") - 1
+        integral = area[bins] + density[bins] * (edges - anchors[bins])[:, None]
+        return numpy.asarray(numpy.diff(integral, axis=0) / numpy.diff(edges)[:, None], dtype=numpy.float64)
 
 
 class Hairs(msgspec.Struct, frozen=True, kw_only=True):
@@ -206,81 +210,75 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
 class Damage(CompositorRecord, frozen=True, kw_only=True):
     """Film marks and weave behind a stationary projector aperture, rendered on the CPU before the graph reads them."""
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """Marks captured film with its projector damage."""
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        """Marks captured film in original camera units, weaves it through the gate, and estimates the result with its numerical error.
 
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            """Marks captured film in original camera units, weaves it through the gate, and estimates the result with its numerical error.
+        Args:
+            stage: Captured film, entry values, camera frame, scene, and precision.
 
-            Args:
-                stage: Captured film, entry values, camera frame, scene, and precision.
+        Returns:
+            Damaged film estimate, or the faults of the entry values, mark integrals, and warp.
+        """
+        values, identity, source, precision = stage.values, stage.identity, stage.image, stage.precision
+        raster, camera = stage.rasters
+        extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
 
-            Returns:
-                Damaged film estimate, or the faults of the entry values, mark integrals, and warp.
-            """
-            values, identity, source, precision = stage.values, stage.identity, stage.image, stage.precision
-            raster, camera = stage.rasters
-            extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
+        def part[T: msgspec.Struct](panel: InterfacePanel, record: T) -> Outcome[Option[T]]:
+            return toggled(values, partial(decoded, record, values, panel.key), panel)
 
-            def part[T: msgspec.Struct](panel: InterfacePanel, record: T) -> Outcome[Option[T]]:
-                return toggled(values, partial(decoded, record, values, panel.key), panel)
+        def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, parts: Parts) -> Outcome[Option[Prepared]]:
+            speckles, scratches, hairs, weave, gate = parts
 
-            def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, parts: Parts) -> Outcome[Option[Prepared]]:
-                speckles, scratches, hairs, weave, gate = parts
+            def sampled_field(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
+                return accumulated(footprints(field, raster, precision)).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
 
-                def sampled_field(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
-                    return accumulated(footprints(field, raster, precision)).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
+            def baked[T: msgspec.Struct](part: Option[T], sampled: Callable[[T], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
+                return part.map(lambda held: sampled_plane(identity, content_hash(type(held), held, raster, extent, seed, *state), lambda: sampled(held)).map(Some)).default_value(Ok(NOTHING))
 
-                def baked[T: msgspec.Struct](part: Option[T], sampled: Callable[[T], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
-                    return part.map(lambda held: PLANES.resolved(identity, content_hash(type(held), held, raster, extent, seed, *state), lambda: sampled(held)).map(Some)).default_value(Ok(NOTHING))
-
-                def composited(*fields: Option[NDArray[numpy.float64]]) -> Outcome[Option[Prepared]]:
-                    *marks, aperture = fields
-                    shape = (precision.replicates, *plane.shape)
-                    alpha = plane[..., 3:]
-                    color = reduce(
-                        lambda shown, layer: shown * (1.0 - layer[..., :1]) + alpha * layer[..., 1:2], (layer for held in marks for layer in held.to_list()), plane[..., :3].astype(numpy.float64)
-                    )
-                    film = numpy.concatenate((numpy.broadcast_to(color, (*shape[:-1], 3)), numpy.broadcast_to(alpha, (*shape[:-1], 1))), axis=-1, dtype=numpy.float32)
-
-                    def warped(shift: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
-                        transform = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, float(shift[0] / raster.step[0]), float(-shift[1] / raster.step[1]), 1.0)
-                        return accumulated(
-                            located(replicate, source).bind(lambda image: checked(OpenImageIO.ImageBufAlgo.warp(image, transform, "triangle", 2.0, wrap="clamp"))).bind(pixels) for replicate in film
-                        ).map(lambda replicates: numpy.stack(replicates, dtype=numpy.float32))
-
-                    def gated(shown: NDArray[numpy.float32]) -> Outcome[Option[Prepared]]:
-                        result = shown.astype(numpy.float64)
-
-                        def projected(opening: NDArray[numpy.float64], bezel: Gate) -> NDArray[numpy.float64]:
-                            rgb, opacity = result[..., :3], result[..., 3:4]
-                            outside = numpy.asarray(bezel.color[:3])
-                            return numpy.concatenate((rgb * opening + outside * opacity * (1.0 - opening), opacity), axis=-1)
-
-                        estimate = Estimate.of(aperture.map2(projected, gate).default_value(result), precision)
-                        return located(estimate.value.astype(numpy.float32), source).map(lambda image: Some(estimate.holding(image)))
-
-                    return weave.map(lambda held: held.shifted(identity, clock, seed=seed).bind(warped)).default_value(Ok(film)).bind(gated)
-
-                return joined(
-                    composited,
-                    baked(speckles, lambda held: held.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
-                    baked(scratches, lambda held: Ok(held.covered(raster, extent, clock, seed=seed)), clock),
-                    baked(hairs, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, clock, seed=seed)), precision, clock),
-                    baked(gate, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, seed=seed)), precision),
+            def composited(*fields: Option[NDArray[numpy.float64]]) -> Outcome[Option[Prepared]]:
+                *marks, aperture = fields
+                shape = (precision.replicates, *plane.shape)
+                alpha = plane[..., 3:]
+                color = reduce(
+                    lambda shown, layer: shown * (1.0 - layer[..., :1]) + alpha * layer[..., 1:2], (layer for held in marks for layer in held.to_list()), plane[..., :3].astype(numpy.float64)
                 )
+                film = numpy.concatenate((numpy.broadcast_to(color, (*shape[:-1], 3)), numpy.broadcast_to(alpha, (*shape[:-1], 1))), axis=-1, dtype=numpy.float32)
+
+                def warped(shift: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
+                    transform = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, float(shift[0] / raster.step[0]), float(-shift[1] / raster.step[1]), 1.0)
+                    return accumulated(
+                        located(replicate, source).bind(lambda image: checked(OpenImageIO.ImageBufAlgo.warp(image, transform, "triangle", 2.0, wrap="clamp"))).bind(pixels) for replicate in film
+                    ).map(lambda replicates: numpy.stack(replicates, dtype=numpy.float32))
+
+                def gated(shown: NDArray[numpy.float32]) -> Outcome[Option[Prepared]]:
+                    result = shown.astype(numpy.float64)
+
+                    def projected(opening: NDArray[numpy.float64], bezel: Gate) -> NDArray[numpy.float64]:
+                        rgb, opacity = result[..., :3], result[..., 3:4]
+                        outside = numpy.asarray(bezel.color[:3])
+                        return numpy.concatenate((rgb * opening + outside * opacity * (1.0 - opening), opacity), axis=-1)
+
+                    estimate = Estimate.of(aperture.map2(projected, gate).default_value(result), precision)
+                    return located(estimate.value.astype(numpy.float32), source).map(lambda image: Some(estimate.holding(image)))
+
+                return weave.map(lambda held: held.shifted(identity, clock, seed=seed).bind(warped)).default_value(Ok(film)).bind(gated)
 
             return joined(
-                damaged,
-                pixels(source),
-                value(values, Seed, SEED),
-                decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.clock(stage.scene.frame_current, rate(stage.scene))),
-                paired(part(SPECKLES, Speckles()), part(SCRATCHES, Scratches()), part(HAIRS, Hairs()), part(WEAVE, Weave()), part(GATE, Gate())),
+                composited,
+                baked(speckles, lambda held: held.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
+                baked(scratches, lambda held: Ok(held.covered(raster, extent, clock, seed=seed)), clock),
+                baked(hairs, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, clock, seed=seed)), precision, clock),
+                baked(gate, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, seed=seed)), precision),
             )
 
-        return prepared
+        return joined(
+            damaged,
+            pixels(source),
+            value(values, Seed, SEED),
+            decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.clock(stage.scene.frame_current, rate(stage.scene))),
+            paired(part(SPECKLES, Speckles()), part(SCRATCHES, Scratches()), part(HAIRS, Hairs()), part(WEAVE, Weave()), part(GATE, Gate())),
+        )
 
     requested = staticmethod(precise)
 

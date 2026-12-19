@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from functools import lru_cache, partial, wraps
+from itertools import batched
 import math
 from typing import Annotated, Final, Literal, TYPE_CHECKING
 
@@ -27,7 +28,7 @@ from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import rna_definition, root_in, rooted
 from ...errors import HostReason
 from ..drawing.canvas import Canvas, configured, draw_batch, programs, Rect
-from ..drawing.handlers import DrawingPart, Refresh
+from ..drawing.handlers import Refresh
 from ..elements.gizmos import Gizmo, GizmoGroup, TargetHandler
 from ..resources.theme import display_color, Metrics
 from .views import framed, HANDLE, overlaid, RESULT
@@ -102,8 +103,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
                     color = display_color(canvas.metrics.ui.gizmo_primary)
                     draw_batch(batch, configured(program, partial(program[0].uniform_float, "color", color)))
 
-                edges = DrawingPart(read=read, drawn=drawn, draw_type="POST_VIEW")
-                return (group, programs(batched.cache_clear), overlaid(edges, self.shown, self.refreshes))
+                return (group, programs(batched.cache_clear), overlaid(read, drawn, self.shown, self.refreshes, draw_type="POST_VIEW"))
 
     # --- [READS]
 
@@ -120,7 +120,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def caging(state: tuple[Quad, Rect]) -> tuple[float, ...]:
         """Returns the cage frame in the native target's column order."""
-        return tuple(map(float, numpy.asarray(cage_frame(quad_pixels(*state))).ravel(order="F")))
+        return tuple(value for column in cage_frame(quad_pixels(*state)).transposed()[:] for value in column[:])
 
     @staticmethod
     def corner(index: int, state: tuple[Quad, Rect]) -> tuple[float, ...]:
@@ -136,7 +136,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 
         def rewritten(quad: Quad, frame: Rect) -> Outcome[None]:
             pixels = quad_pixels(quad, frame)
-            original, target = cage_frame(pixels), Matrix(numpy.reshape(values, (4, 4)).tolist()).transposed()
+            original, target = cage_frame(pixels), Matrix(tuple(batched(values, 4, strict=True))).transposed()
             shifted = numpy.array_equal(numpy.asarray(target.to_2x2()), numpy.asarray(original.to_2x2()))
             return (
                 catch(original.inverted, exception=ValueError)()
@@ -198,22 +198,16 @@ def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.type
     frame = framed(region)
     zoom = space.zoom
     zoom_x, zoom_y = float(zoom[0]), float(zoom[1])
-    match space.image, frame.contains(record.x, record.y), zoom_x > 0.0 and zoom_y > 0.0:
-        case bpy.types.Image(), True, True:
-            width, height = round(frame.width / zoom_x), round(frame.height / zoom_y)
-            column = math.floor((record.x - frame.x) / zoom_x)
-            row = math.floor((record.y - frame.y) / zoom_y)
-            match 0 <= column < width and 0 <= row < height:
-                case True:
-                    radius = record.radius
-                    return Ok(
-                        Region(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height)
-                    )
-                case False:
-                    pass
-        case _:
-            pass
-    return Error(Fault.of(Reason.ABSENT, space.image, member=(record.x, record.y)))
+    if space.image is None or not frame.contains(record.x, record.y) or min(zoom_x, zoom_y) <= 0.0:
+        return Error(Fault.of(Reason.ABSENT, space.image, member=(record.x, record.y)))
+    width, height = round(frame.width / zoom_x), round(frame.height / zoom_y)
+    column, row = math.floor((record.x - frame.x) / zoom_x), math.floor((record.y - frame.y) / zoom_y)
+    radius = record.radius
+    return (
+        Ok(Region(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
+        if 0 <= column < width and 0 <= row < height
+        else Error(Fault.of(Reason.ABSENT, space.image, member=(record.x, record.y)))
+    )
 
 
 # --- [CAGES]

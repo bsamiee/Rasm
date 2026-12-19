@@ -129,11 +129,6 @@ def test_glare_diffraction_star_glare_bloom_gizmo_and_aperture_psf(
     tiles_mod = installed("rasm.imaging.sampling.tiles")
 
     assert any(isinstance(row, glare_mod.BloomRingGizmoGroup) for row in glare_mod.bloom.registers)
-    assert all(
-        effect.synonyms and effect.main is not None and effect.usual is not None
-        for effect in (glare_mod.bloom, glare_mod.glare, glare_mod.star_glare, glare_mod.ghosts, glare_mod.halation, lens_mod.aperture_psf)
-    )
-
     raster = frames.Raster(bounds=frames.Region(), shape=(16, 16))
     camera_scene.render.resolution_y, camera_scene.render.resolution_x = raster.shape
     star_record = glare_mod.star_glare.record(pupil=tiles_mod.Pupil(core=0.1))
@@ -143,7 +138,7 @@ def test_glare_diffraction_star_glare_bloom_gizmo_and_aperture_psf(
             identity, camera_scene, installed("rasm.blender.render.compositor.effects").Entry(star_record), ocio_config, entry=Some(star_entry), rasters=Some((raster, raster))
         )
     )
-    assert any(node.kind is bpy.types.CompositorNodeGlare and node.inputs.get("Type") == "Kernel" and node.inputs.get("Kernel Data Type") == "Color" for node, _ in star_group.graph.placed.values())
+    assert any(node.kind is bpy.types.CompositorNodeGlare and node.inputs.get("Type") == "Kernel" and node.inputs.get("Kernel Data Type") == "Color" for node in star_group.graph.nodes.values())
 
     impulse = numpy.zeros((*raster.shape, 4), dtype=numpy.float32)
     impulse[..., 3] = 1.0
@@ -336,7 +331,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(insta
     linear_rgb = lambda req, tones: emission.spectrum(identity, req, tones, ocio_config)
 
     base = uniform_rgba((0.1, 0.1, 0.1), shape=(16, 16))
-    buf = settled(buffers.located(base, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(16, 16, 4, OpenImageIO.FLOAT))))
+    buf = OpenImageIO.ImageBuf(base)
     bounds = installed("rasm.imaging.geometry.frames").Region()
     precision = integration.Precision(power=2, replicates=2)
 

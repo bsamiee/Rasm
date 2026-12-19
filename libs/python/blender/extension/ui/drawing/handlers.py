@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from functools import partial
-from typing import Protocol, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
@@ -29,25 +29,8 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Part[S](Protocol):
-    """Scale-dependent read and draw of a part, in the draw phase an overlay places it."""
-
-    @property
-    def draw_type(self) -> DrawType:
-        """Region draw phase."""
-        ...
-
-    def read(self, metrics: Metrics, /) -> Outcome[Option[S]]:
-        """Returns draw state, Nothing while none exists."""
-        ...
-
-    def drawn(self, state: S, canvas: Canvas, /) -> None:
-        """Draws state on canvas."""
-        ...
-
-
 type Refresh = tuple[type[Struct] | Attachment[bpy.types.PropertyGroup], str] | HandlerRefresh | Signal
-type DrawCallback = Callable[[DrawType, Option[tuple[int, int]]], None]
+type DrawCallback = Callable[[Option[tuple[int, int]]], None]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -60,39 +43,35 @@ class HandlerRefresh(msgspec.Struct, frozen=True, kw_only=True):
     changes: Option[Change] = NOTHING
 
 
-class DrawingPart[S](msgspec.Struct, frozen=True, kw_only=True):
-    """Read and draw callbacks with their region draw phase."""
+class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
+    """Draws live state in matching editor regions or under Blender's paint cursor."""
 
+    area: AreaQuery
     read: Callable[[Metrics], Outcome[Option[S]]]
     drawn: Callable[[S, Canvas], None]
     draw_type: DrawType = "POST_PIXEL"
-
-
-class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
-    """Part drawn in matching areas, tagging only matching regions on refresh."""
-
-    area: AreaQuery
-    part: Part[S]
     refreshes: tuple[Refresh, ...] = ()
+    respect_overlays: bool = True
+    region: "rna_enums.RegionTypeItems" = "WINDOW"
+    cursor: "Option[rna_enums.SpaceTypeItems]" = NOTHING
 
     def acquired(self, identity: Identity, *, region: "Option[rna_enums.RegionTypeItems]" = NOTHING) -> tuple[Acquisitions, DrawCallback]:
-        """Builds region-targeted refresh sources and the callback reading state in each native draw context."""
-        reported = identity.telemetry.reported(self.part.read)
+        """Prepares refresh sources and a callback for a native tool or draw handler."""
+        reported = identity.telemetry.reported(self.read)
 
         def refreshed() -> Outcome[None]:
             invalidate(Some(self.area), region)
             return Ok(None)
 
-        def callback(phase: DrawType, pointer: Option[tuple[int, int]]) -> None:
-            """Reads and draws the part in the host's current region."""
+        def callback(pointer: Option[tuple[int, int]]) -> None:
             context = bpy.context
             match context.area, context.region:
-                case bpy.types.Area() as area, bpy.types.Region() as current_region if region.default_value(current_region.type) == current_region.type and self.area.matches(area):
-                    canvas = Canvas.of(area, current_region, phase, pointer)
-                    match reported(canvas.metrics).bind(lambda state: state):
-                        case Some(state):
+                case bpy.types.Area() as area, bpy.types.Region() as live if region.default_value(live.type) == live.type and self.area.matches(area):
+                    canvas = Canvas.of(area, live, "POST_PIXEL" if pointer.is_some() else self.draw_type, pointer)
+                    match reported(canvas.metrics):
+                        case Some(Some(state)):
                             with canvas.drawn():
-                                self.part.drawn(state, canvas)
+                                self.drawn(state, canvas)
                         case _:
                             return
                 case _:
@@ -100,18 +79,9 @@ class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
 
         return (PROGRAMS, *refreshing(identity, self.refreshes, refreshed)), callback
 
-
-class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
-    """Native region or cursor drawing over the same region-local canvas and refresh contract."""
-
-    drawing: Drawing[S]
-    respect_overlays: bool = True
-    region: "rna_enums.RegionTypeItems" = "WINDOW"
-    cursor: "Option[rna_enums.SpaceTypeItems]" = NOTHING
-
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Owns region draw handle, hiding the drawing while the editor's overlays are off."""
-        space, draw_type = self.drawing.area.space, self.drawing.part.draw_type
+        space = self.area.space
         switch = (
             Descriptor
             .resolve(space, ("overlay", "show_overlays"), bpy.types.BoolProperty)
@@ -120,18 +90,19 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
             if self.respect_overlays
             else NOTHING
         )
-        shown = AllOf(conditions=(*self.drawing.area.shows.to_list(), *switch.map(lambda descriptor: Setting(descriptor=descriptor)).to_list()))
-        held, callback = msgspec.structs.replace(self.drawing, area=msgspec.structs.replace(self.drawing.area, shows=Some(shown))).acquired(identity, region=Some(self.region))
+        area = switch.map(lambda descriptor: msgspec.structs.replace(self.area, shows=Some(AllOf(conditions=(*self.area.shows.to_list(), Setting(descriptor=descriptor)))))).default_value(self.area)
+        overlay = msgspec.structs.replace(self, area=area)
+        held, callback = overlay.acquired(identity, region=Some(self.region))
         match self.cursor:
             case Some(space_type):
                 native = scoped(
                     f"WindowManager.draw_cursor_add, {self.region}",
-                    partial(bpy.types.WindowManager.draw_cursor_add, lambda xy: callback("POST_PIXEL", Some(xy)), (), space_type, self.region),
+                    partial(bpy.types.WindowManager.draw_cursor_add, lambda xy: callback(Some(xy)), (), space_type, self.region),
                     bpy.types.WindowManager.draw_cursor_remove,
                     exception=TypeError,
                 )
             case _:
-                native = draw_handler(space, partial(callback, draw_type, NOTHING), self.region, draw_type)
+                native = draw_handler(space, partial(callback, NOTHING), self.region, self.draw_type)
         return (*held, (Tier.DRAW_HANDLERS, native))
 
 
@@ -222,4 +193,4 @@ def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Ca
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DrawCallback", "Drawing", "DrawingPart", "HandlerRefresh", "Overlay", "Part", "Refresh", "Signal", "draw_handler", "refreshing", "scrub_playhead"]
+__all__ = ["DrawCallback", "HandlerRefresh", "Overlay", "Refresh", "Signal", "draw_handler", "refreshing", "scrub_playhead"]

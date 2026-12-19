@@ -3,11 +3,10 @@
 from collections.abc import Callable
 from functools import partial
 import math
-from typing import ClassVar, Final, Literal, TYPE_CHECKING
+from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
-from expression.collections import seq
 import gpu
 import msgspec
 import numpy
@@ -23,7 +22,7 @@ from ...data.rna.conditions import Condition, Setting
 from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import rna_definition, rooted
 from ..drawing.canvas import Canvas, ColorTransfer, DrawType, Rect
-from ..drawing.handlers import Drawing, Overlay, Part, Refresh
+from ..drawing.handlers import Overlay, Refresh
 from ..elements.panels import Beside, Sidebar
 from ..resources.previews import Texture, uploaded
 from ..resources.theme import Color, Metrics
@@ -77,28 +76,17 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OVERLAYS]
 
 
-class Masks(msgspec.Struct, frozen=True, kw_only=True):
-    """Part reading uploaded tints and drawing them over the frame."""
-
-    draw_type: ClassVar[DrawType] = "POST_VIEW"
-    read: Callable[[Metrics], Outcome[Option[tuple[Texture[Color], ...]]]]
-
-    @staticmethod
-    def drawn(state: tuple[Texture[Color], ...], canvas: Canvas, /) -> None:
-        """Draws each coverage over the unit frame in its tint associated with its alpha, nearest filtering past full zoom."""
-        match canvas.space:
-            case bpy.types.SpaceImageEditor(zoom=zoom):
-                filtered = min(float(zoom[0]), float(zoom[1])) < 1.0
-                frame = Rect(x=0.0, y=0.0, width=1.0, height=1.0)
-
-                def pictured(entry: Texture[Color]) -> None:
-                    texture, (red, green, blue, alpha) = entry
-                    texture.filter_mode(filtered)
-                    canvas.picture(texture, frame, blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha), transfer=ColorTransfer.RAW)
-
-                seq.iter(pictured)(state)
-            case _:
-                return
+def draw_masks(state: tuple[Texture[Color], ...], canvas: Canvas, /) -> None:
+    """Draws each coverage over the unit frame with its associated tint."""
+    match canvas.space:
+        case bpy.types.SpaceImageEditor(zoom=zoom):
+            filtered = min(float(zoom[0]), float(zoom[1])) < 1.0
+            frame = Rect(x=0.0, y=0.0, width=1.0, height=1.0)
+            for texture, (red, green, blue, alpha) in state:
+                texture.filter_mode(filtered)
+                canvas.picture(texture, frame, blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha), transfer=ColorTransfer.RAW)
+        case _:
+            return
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -177,9 +165,11 @@ def revealed(context: bpy.types.Context) -> Outcome[Located]:
     )
 
 
-def overlaid[S](part: Part[S], shown: Condition, refreshes: tuple[Refresh, ...]) -> Overlay[S]:
-    """Places a part over the image editor while `shown` holds, in the draw phase the part states."""
-    return Overlay(drawing=Drawing(area=image_editor(shown), part=part, refreshes=refreshes))
+def overlaid[S](
+    read: Callable[[Metrics], Outcome[Option[S]]], drawn: Callable[[S, Canvas], None], shown: Condition, refreshes: tuple[Refresh, ...], *, draw_type: DrawType = "POST_PIXEL"
+) -> Overlay[S]:
+    """Places a drawing over the image editor while `shown` holds."""
+    return Overlay(area=image_editor(shown), read=read, drawn=drawn, refreshes=refreshes, draw_type=draw_type)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -191,4 +181,4 @@ RENDERED: Final = image_editor(RESULT)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HANDLE", "RENDER_VIEWER", "RESULT", "Masks", "RenderView", "coverage", "displayed_aspect", "framed", "image_editor", "image_type", "overlaid", "revealed"]
+__all__ = ["HANDLE", "RENDER_VIEWER", "RESULT", "RenderView", "coverage", "displayed_aspect", "draw_masks", "framed", "image_editor", "image_type", "overlaid", "revealed"]

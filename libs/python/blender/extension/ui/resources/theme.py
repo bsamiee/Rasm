@@ -48,34 +48,6 @@ class Checker(msgspec.Struct, frozen=True, kw_only=True):
     cell: int
 
 
-class HdrDisplay(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 HDR display capability across the GPU backend, window surface, and scene view transform."""
-
-    gpu_supported: bool
-    window_supported: bool
-    view_is_hdr: bool
-
-    @property
-    def active(self) -> bool:
-        """Whether the GPU backend, window surface, and active view transform all output HDR color."""
-        return self.gpu_supported and self.window_supported and self.view_is_hdr
-
-    @classmethod
-    def read(cls, window: bpy.types.Window | None = None, scene: bpy.types.Scene | None = None) -> Self:
-        """Reads HDR capability from `gpu.capabilities.hdr_support_get()`, `Window.support_hdr_color`, and `view_settings.is_hdr`."""
-        active_window = window if window is not None else bpy.context.window
-        active_scene = scene if scene is not None else bpy.context.scene
-        try:
-            gpu_supported = gpu.capabilities.hdr_support_get()
-        except SystemError:
-            gpu_supported = False
-        return cls(
-            gpu_supported=gpu_supported,
-            window_supported=bool(active_window.support_hdr_color) if active_window is not None else False,
-            view_is_hdr=bool(active_scene.view_settings.is_hdr) if active_scene is not None else False,
-        )
-
-
 class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     """Interface scale and pixel size with Blender's derived sizes."""
 
@@ -229,6 +201,14 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def hdr_active(window: bpy.types.Window | None, scene: bpy.types.Scene | None, /) -> bool:
+    """Reads whether the backend, window and chosen scene can output HDR."""
+    try:
+        return bool(window is not None and window.support_hdr_color and scene is not None and scene.view_settings.is_hdr and gpu.capabilities.hdr_support_get())
+    except SystemError:
+        return False
+
+
 def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItems", region: "rna_enums.RegionTypeItems") -> bool:
     """Returns whether a region of the editor draws over its window region under the region overlap preference and the 3D View header alpha."""
     match space, region:
@@ -287,4 +267,4 @@ def _hovered(color: Color, factor: float, /) -> Color:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "HdrDisplay", "Metrics", "Shade", "Spacing", "Theme", "display_color", "overlaps", "widget_colors"]
+__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color", "hdr_active", "overlaps", "widget_colors"]

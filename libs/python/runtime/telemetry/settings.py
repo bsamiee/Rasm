@@ -21,10 +21,10 @@ from .entries import formatter
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _variable[T](name: str, form: type[T], /, *, default: T) -> Callable[[], T]:
+def _variable[T](name: str, /, *, default: T) -> Callable[[], T]:
     """Returns the default factory of a field: the variable `LOG_<NAME>` converted from its text to its form, else the default."""
     key = f"LOG_{name.upper()}"
-    return lambda: msgspec.convert(text, form, strict=False) if (text := os.environ.get(key)) is not None else default
+    return lambda: msgspec.convert(text, type(default), strict=False) if (text := os.environ.get(key)) is not None else default
 
 
 def _named(name: str, /) -> str:
@@ -45,24 +45,19 @@ class LogSettings:
 
     Level names are structlog's, read in any case with surrounding space ignored, and a name no stdlib level holds reads as `NOTSET`.
     `filter` holds comma-separated `<logger>=<level>` pairs, the grammar every runtime's `LOG_FILTER` reads, so one value serves a process tree.
-    Construction holds any size, age, and count, `refused` names each outside its bound, and an unknown field raises `TypeError`.
+    File handlers require a positive size and count and an age of at least one second.
     Each field's description is its metadata `doc`.
     """
 
-    level: str = field(default_factory=_variable("level", str, default="info"), metadata={"doc": "Least severe entry the program's own loggers pass."})
+    level: str = field(default_factory=_variable("level", default="info"), metadata={"doc": "Least severe entry the program's own loggers pass."})
     filter: str = field(
-        default_factory=_variable("filter", str, default=""),
+        default_factory=_variable("filter", default=""),
         metadata={"doc": "Level of each named logger as comma-separated `<logger>=<level>` pairs, over the program's level and the `warning` every other logger passes."},
     )
-    size: int = field(default_factory=_variable("size", int, default=8 << 20), metadata={"doc": "Bytes the log file reaches before it rotates, one or more."})
-    age: timedelta = field(default_factory=_variable("age", timedelta, default=timedelta(days=1)), metadata={"doc": "Age the log file reaches before it rotates, in whole seconds, one or more."})
-    files: int = field(default_factory=_variable("files", int, default=7), metadata={"doc": "Rotated files kept of the log file, and crash logs of exited processes holding a dump, one or more."})
-    gzip: bool = field(default_factory=_variable("gzip", bool, default=False), metadata={"doc": "Whether each rotated log file is compressed."})
-
-    @property
-    def refused(self) -> tuple[str, ...]:
-        """Name of each field outside its bound: a size or count below one, an age below one second."""
-        return tuple(name for name, outside in (("size", self.size < 1), ("files", self.files < 1), ("age", self.age < timedelta(seconds=1))) if outside)
+    size: int = field(default_factory=_variable("size", default=8 << 20), metadata={"doc": "Bytes the log file reaches before it rotates, one or more."})
+    age: timedelta = field(default_factory=_variable("age", default=timedelta(days=1)), metadata={"doc": "Age the log file reaches before it rotates, in whole seconds, one or more."})
+    files: int = field(default_factory=_variable("files", default=7), metadata={"doc": "Rotated files kept of the log file, and crash logs of exited processes holding a dump, one or more."})
+    gzip: bool = field(default_factory=_variable("gzip", default=False), metadata={"doc": "Whether each rotated log file is compressed."})
 
     @property
     def severity(self) -> int:
@@ -94,15 +89,16 @@ class LogSettings:
             export: Logger receiving the normalized entry when the record is exported.
 
         Raises:
-            ValueError: A path sink under settings holding a field `refused` names.
+            ValueError: A file rotation setting below its bound.
         """
         match sink:
-            case Path() if refused := self.refused:
-                raise ValueError(f"LogSettings refuses {', '.join(refused)} below its bound")
             case Path():
+                seconds = self.age // timedelta(seconds=1)
+                if refused := tuple(name for name, count in (("size", self.size), ("files", self.files), ("age", seconds)) if count < 1):
+                    raise ValueError(f"LogSettings refuses {', '.join(refused)} below its bound")
                 sink.parent.mkdir(parents=True, exist_ok=True)
                 handler: logging.Handler = ConcurrentTimedRotatingFileHandler(
-                    sink, when="S", interval=self.age // timedelta(seconds=1), backupCount=self.files, encoding="utf-8", utc=True, maxBytes=self.size, use_gzip=self.gzip
+                    sink, when="S", interval=seconds, backupCount=self.files, encoding="utf-8", utc=True, maxBytes=self.size, use_gzip=self.gzip
                 )
             case _:
                 handler = logging.StreamHandler(sink)

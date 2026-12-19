@@ -1,6 +1,6 @@
 """Compositor clocks, noise streams, shutter poses, and motion trails."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from math import floor
 from types import MappingProxyType
 from typing import Annotated, Final, Self
@@ -18,11 +18,12 @@ from ...data.rna import animation
 from ...data.rna.animation import Animation, Keys
 from ...data.rna.descriptors import Descriptor, Value
 from ...data.rna.paths import id_path, RnaPath, Struct
+from ...nodes.addressing import InterfaceKeys
 from ...nodes.interface import InterfacePanel, item_key, Socket
 from ...nodes.terms import Expr, math, Scalar, vector, xyz
 from .color_ops import with_alpha
 from .coordinates import dimensions
-from .inputs import addressed, CompositorOwner, DerivedInputs, entry_values, keyed
+from .inputs import CompositorOwner, DerivedInputs, entry_values
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -102,9 +103,9 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         lengths = animation.sampled(scene.render, ("motion_blur_shutter",), frames)
         opening = Shutter.of(scene).opening
 
-        def baked(sampled_lengths: tuple[float, ...], identifiers: Mapping[Key, str]) -> Outcome[tuple[Animation, ...]]:
+        def baked(sampled_lengths: tuple[float, ...], keys: InterfaceKeys) -> Outcome[tuple[Animation, ...]]:
             moments = tuple(tuple(frame + (opening + side) * length for frame, length in zip(frames, sampled_lengths)) for side in range(2))
-            sources = {socket.key: addressed(entry, identifiers, socket.key) for socket in self.sockets}
+            sources = {socket.key: keys.bound(entry, socket.key) for socket in self.sockets}
 
             def sampled(source: Struct, target: RnaPath, side: int) -> Outcome[tuple[Animation, ...]]:
                 sizes = Descriptor.dimensions(source.bl_rna.properties["value"])
@@ -117,13 +118,13 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
                 joined(
                     lambda source, path: sampled(source, path, side),
                     sources[socket.key],
-                    addressed(entry, identifiers, self.key(side, socket.key)).bind(lambda target: id_path(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value"))),
+                    keys.bound(entry, self.key(side, socket.key)).bind(lambda target: id_path(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value"))),
                 )
                 for socket in self.sockets
                 for side in range(2)
             ).map(lambda channels: tuple(channel for held in channels for channel in held))
 
-        return joined(baked, lengths, keyed(identity, entry).map(lambda held: held[1])) if self.sockets else lengths.map(lambda _: ())
+        return joined(baked, lengths, InterfaceKeys.of_owner(entry, identity)) if self.sockets else lengths.map(lambda _: ())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

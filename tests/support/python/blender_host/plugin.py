@@ -8,21 +8,19 @@ from importlib import import_module
 import inspect
 from pathlib import Path
 import re
-import sys
 from tempfile import mkdtemp
 from types import MappingProxyType, ModuleType
 from typing import Protocol, TYPE_CHECKING
 
 import bpy
-from expression import Option
-from expression.collections import seq
+from expression import Error, Ok, Option
 import msgspec
 import pytest
 
 from rasm.blender.commands.native import called, Setting
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Declarations, Registration
-from rasm.blender_host.archive import read_manifest
+from rasm.blender.data.lifecycle.registration import Registration, RegistrationRow
+from rasm.blender_host.archive import enabled_module, read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.bootstrap import collect_ui_cases
 from rasm.blender_host.events import UiPump
@@ -40,7 +38,7 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Registered = Callable[[Declarations], Identity]
+type Registered = Callable[[tuple[RegistrationRow, ...]], Identity]
 
 
 class CallOp(Protocol):
@@ -65,10 +63,6 @@ _SAFE_NODE = re.compile(r"[^A-Za-z0-9_.-]+")
 _RENDERS = pytest.StashKey[dict[str, tuple[CyclesMetrics, ...]]]()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _handler_lists() -> Mapping[str, list[object]]:
-    return {name: value for name in dir(bpy.app.handlers) if not name.startswith("_") and isinstance(value := getattr(bpy.app.handlers, name), list)}
 
 
 def _handler_changes(name: str, before: tuple[int, ...], after: tuple[int, ...], /) -> str:
@@ -96,9 +90,9 @@ def pytest_addoption(parser: pytest.Parser, pluginmanager: pytest.PytestPluginMa
         case False:
             pass
     group = parser.getgroup("blender", "In-Blender host testing options")
-    group.addoption("--blender-archive", action="store", default=None, help="Path to the packed Blender extension .zip archive installed for this session.")
+    group.addoption("--blender-archive", type=Path, help="Path to the packed Blender extension .zip archive installed for this session.")
     group.addoption("--blender-extension", action="store", default=None, help="Fully-qualified enabled extension module name (bl_ext.user_default.<id>).")
-    group.addoption("--blender-artifacts", action="store", default=None, help="Directory for test artifacts and failure evidence dumps.")
+    group.addoption("--blender-artifacts", type=Path, help="Directory for test artifacts and failure evidence dumps.")
     group.addoption("--blender-mode", action="store", type=RunMode, default=RunMode.HEADLESS, choices=tuple(RunMode), help="Host execution mode active inside Blender.")
     group.addoption("--blender-gpu-backend", action="store", type=GpuBackend, default=None, choices=tuple(GpuBackend), help="GPU backend passed to Blender.")
 
@@ -109,11 +103,8 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "blender_subprocess: tests launching an isolated Blender subprocess boundary")
     config.addinivalue_line("markers", "blender_gpu: benchmarks requiring an explicit hardware graphics backend")
     config.addinivalue_line("markers", "blender_replay: save the current blend file to blender_artifacts when the case fails")
-    match config.getoption("--blender-artifacts"):
-        case str(folder) if folder:
-            Path(folder).mkdir(parents=True, exist_ok=True)
-        case _:
-            pass
+    if isinstance(folder := config.getoption("--blender-artifacts"), Path):
+        folder.mkdir(parents=True, exist_ok=True)
     match config.getoption("--blender-mode"):
         case RunMode(measured=True) if active := tuple(name for name in ("randomly", "timeout") if config.pluginmanager.has_plugin(name)):
             raise pytest.UsageError(f"Blender benchmarks must disable measurement-distorting plugins: {active!r}")
@@ -177,11 +168,8 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Writes each node's render rows to `metrics.json` under `--blender-artifacts`."""
-    match session.config.getoption("--blender-artifacts"):
-        case str(folder) if folder:
-            Path(folder, "metrics.json").write_bytes(msgspec.json.format(msgspec.json.encode({"render": session.config.stash.get(_RENDERS, {})}), indent=2) + b"\n")
-        case _:
-            pass
+    if isinstance(folder := session.config.getoption("--blender-artifacts"), Path):
+        (folder / "metrics.json").write_bytes(msgspec.json.format(msgspec.json.encode({"render": session.config.stash.get(_RENDERS, {})}), indent=2) + b"\n")
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -194,8 +182,8 @@ def pytest_runtest_teardown() -> None:
 def blender_archive(request: pytest.FixtureRequest) -> Path:
     """Returns the resolved path of the session's packed extension `.zip` archive."""
     match request.config.getoption("--blender-archive", default=None):
-        case str(raw) if raw:
-            return Path(raw).resolve()
+        case Path() as raw:
+            return raw.resolve()
         case _:
             pytest.fail("No --blender-archive configured for this Blender pytest session", pytrace=False)
 
@@ -204,9 +192,9 @@ def blender_archive(request: pytest.FixtureRequest) -> Path:
 def blender_artifacts(request: pytest.FixtureRequest) -> Path:
     """Returns a per-test artifact directory under `--blender-artifacts` or `tmp_path`."""
     match request.config.getoption("--blender-artifacts", default=None):
-        case str(raw) if raw:
+        case Path() as folder:
             label = _SAFE_NODE.sub("_", request.node.name).strip("_")[:64] or "test"
-            return Path(mkdtemp(prefix=f"{label}-", dir=Path(raw).resolve()))
+            return Path(mkdtemp(prefix=f"{label}-", dir=folder.resolve()))
         case _:
             temporary = request.getfixturevalue("tmp_path")
             assert isinstance(temporary, Path)
@@ -221,7 +209,7 @@ def addon(request: pytest.FixtureRequest) -> ModuleType:
             package = selected
         case _:
             archive = request.config.getoption("--blender-archive", default=None)
-            extension_id = settled(read_manifest(Path(archive))).id if archive else None
+            extension_id = settled(read_manifest(archive)).id if isinstance(archive, Path) else None
             preferences = bpy.context.preferences
             enabled = preferences.addons if preferences is not None else ()
             matching = tuple(entry.module for entry in enabled if entry.module.startswith("bl_ext.") and (extension_id is None or entry.module.rsplit(".", maxsplit=1)[-1] == extension_id))
@@ -230,13 +218,11 @@ def addon(request: pytest.FixtureRequest) -> ModuleType:
                     package = only
                 case _:
                     pytest.fail(f"Expected one enabled Blender extension, found {matching!r}. Select it with --blender-extension.", pytrace=False)
-    match sys.modules.get(package):
-        case None:
-            pytest.fail(f"Extension {package} is not loaded in sys.modules", pytrace=False)
-        case module if vars(module).get("__addon_enabled__") is True:
+    match enabled_module(package):
+        case Ok(module):
             return module
-        case _:
-            pytest.fail(f"Extension {package} did not finish registration", pytrace=False)
+        case Error(faults):
+            pytest.fail("\n".join(fault.message for fault in faults), pytrace=False)
 
 
 @pytest.fixture(scope="session")
@@ -286,16 +272,14 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
         case _:
             yield
             return
-    handlers = tuple((name, entries, tuple(entries)) for name, entries in _handler_lists().items())
+    handlers = {name: (entries, tuple(entries)) for name in dir(bpy.app.handlers) if not name.startswith("_") and isinstance(entries := getattr(bpy.app.handlers, name), list)}
 
     def restore_handlers() -> None:
-        def restored(row: tuple[str, list[object], tuple[object, ...]], /) -> None:
-            _, entries, before = row
+        for entries, before in handlers.values():
             entries[:] = before
 
-        seq.iter(restored)(handlers)
-
     def reset_scene() -> None:
+        restore_handlers()
         try:
             _reset_scene()
         finally:
@@ -307,33 +291,25 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     baseline_names = Counter((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else Counter()
     baseline_datablocks = Counter(kind for kind, _ in baseline_names.elements()) if measured else datablock_counts()
 
-    def restore() -> None:
-        with ExitStack() as reset:
-            reset.callback(reset_scene)
-            handler_leaks = tuple(
-                _handler_changes(name, before_ids, after_ids) for name, entries, before in handlers if (before_ids := tuple(map(id, before))) != (after_ids := tuple(map(id, entries)))
-            )
-            restore_handlers()
-            runtime_scenes = tuple(sorted(scene.name_full for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes))
-            missing = baseline_names - Counter((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else Counter()
-        reset_leaks = datablock_leaks(baseline_datablocks, datablock_counts())
-        benchmark_leaks = ", ".join(f"{kind} {name!r}" for kind, name in sorted(missing))
-        leaks = (
-            *handler_leaks,
-            *((f"runtime scenes leaked: {runtime_scenes!r}",) if runtime_scenes else ()),
-            *((f"benchmark lost startup datablocks: {benchmark_leaks}",) if benchmark_leaks else ()),
-            *((f"bpy.data datablocks leaked across reset: {reset_leaks}",) if reset_leaks else ()),
-        )
-        match leaks:
-            case ():
-                pass
-            case _:
-                pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
-
     try:
         yield
     finally:
-        restore()
+        with ExitStack() as reset:
+            reset.callback(reset_scene)
+            handler_leaks = tuple(
+                _handler_changes(name, before_ids, after_ids) for name, (entries, before) in handlers.items() if (before_ids := tuple(map(id, before))) != (after_ids := tuple(map(id, entries)))
+            )
+            runtime_scenes = tuple(sorted(scene.name_full for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes))
+            missing = baseline_names - Counter((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else Counter()
+        reset_leaks = datablock_leaks(baseline_datablocks, datablock_counts())
+        leaks = (
+            *handler_leaks,
+            *((f"runtime scenes leaked: {runtime_scenes!r}",) if runtime_scenes else ()),
+            *(("benchmark lost startup datablocks: " + ", ".join(f"{kind} {name!r}" for kind, name in sorted(missing)),) if missing else ()),
+            *((f"bpy.data datablocks leaked across reset: {reset_leaks}",) if reset_leaks else ()),
+        )
+        if leaks:
+            pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
 
 
 @pytest.fixture
@@ -394,7 +370,7 @@ def registered(addon: ModuleType) -> Iterator[Registered]:
     """Yields a factory registering extension rows under `addon` with guaranteed teardown."""
     with ExitStack() as stack:
 
-        def open_rows(rows: Declarations, /) -> Identity:
+        def open_rows(rows: tuple[RegistrationRow, ...], /) -> Identity:
             return settled(stack.enter_context(Registration(addon.__name__, rows).opened()))
 
         yield open_rows
@@ -403,15 +379,9 @@ def registered(addon: ModuleType) -> Iterator[Registered]:
 @pytest.fixture
 def ui_pump() -> UiPump:
     """Returns a `UiPump` bound to the active Blender window for `@pytest.mark.blender_ui` tests."""
-    match bpy.app.background, bpy.context.window, bpy.context.window_manager:
-        case True, _, _:
-            pytest.fail("ui_pump requires Blender UI mode (--mode ui / @pytest.mark.blender_ui)", pytrace=False)
-        case False, bpy.types.Window() as window, _:
-            return UiPump(window=window)
-        case False, _, manager if manager is not None and manager.windows:
-            return UiPump(window=manager.windows[0])
-        case _:
-            pytest.fail("Blender has no open UI window for ui_pump", pytrace=False)
+    if bpy.app.background:
+        pytest.fail("ui_pump requires Blender UI mode (--mode ui / @pytest.mark.blender_ui)", pytrace=False)
+    return UiPump()
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,7 +392,11 @@ class BlendFile:
 
     def save(self) -> None:
         """Saves the current scene, exercising Blender's save handlers."""
-        assert bpy.ops.wm.save_as_mainfile(filepath=str(self.path)) == {"FINISHED"}
+        preferences = bpy.context.preferences
+        assert preferences is not None
+        with pytest.MonkeyPatch.context() as scoped:
+            scoped.setattr(preferences.filepaths, "save_version", 0)
+            assert bpy.ops.wm.save_as_mainfile(filepath=str(self.path)) == {"FINISHED"}
 
     def open(self) -> bpy.types.Scene:
         """Opens the saved file and acquires the new scene."""

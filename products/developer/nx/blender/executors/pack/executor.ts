@@ -43,7 +43,7 @@ const pack = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
-        hostDistributions: Schema.optionalKey(Schema.Union([Schema.Literal('constraints'), Schema.Array(Schema.NonEmptyString)]).annotate({ description: 'Python distributions Blender supplies, given by name or by exact version constraints in the owning uv.lock' })),
+        hostDistributions: Schema.optionalKey(Schema.Union([Schema.Literal('constraints'), Schema.Array(Schema.NonEmptyString)]).annotate({ description: 'Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock' })),
         wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory of this extension caching downloaded third-party wheels by SHA-256, a pack of every platform removing wheels it no longer selects' }),
         platform: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory' })),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
@@ -78,7 +78,7 @@ const pack = executor(
                 const pylock = ['export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project'];
                 const selection = ['--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name])];
                 const whole = yield* uv([...pylock, ...selection]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(decodeLocked));
-                const supplied = new Set(hostDistributions === 'constraints' ? lock?.manifest?.constraints?.filter(({ specifier }) => specifier !== undefined && /^==[^*,=]+$/v.test(specifier)).map(Struct.get('name')) : hostDistributions.map(distributionName));
+                const supplied = new Set(hostDistributions === 'constraints' ? lock?.manifest?.constraints?.filter(({ specifier, marker }) => marker === undefined && specifier !== undefined && /^==[^*,=]+$/v.test(specifier)).map(Struct.get('name')) : hostDistributions.map(distributionName));
                 const [provided, registryPackages] = Array.partition(
                     whole.packages.filter(({ directory }) => directory === undefined),
                     (entry) => (supplied.has(entry.name) ? Result.succeed(entry.name) : Result.fail(entry)),

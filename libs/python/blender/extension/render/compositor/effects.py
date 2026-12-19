@@ -48,7 +48,7 @@ from .color_ops import COLOR_INPUT, COLOR_RESULT, converted_color, pointwise_col
 from .coordinates import PixelGrid, uv_mapped
 from .entries import added_entry, marked
 from .holds import Holds
-from .inputs import assigned, captured, CompositorOwner, DerivedInputs, FRAME_ASPECT, FRAME_SCALE, FRAMING, GraphInputs, grouped, keyed, PreviewFrame, restored
+from .inputs import captured, CompositorOwner, declared_inputs, DerivedInputs, entered, FRAME_ASPECT, FRAME_SCALE, FRAMING, GraphInputs, grouped, PreviewFrame, restored
 from .masks import Blend, blended
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -109,10 +109,14 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
         """Passes the entering image through a CPU-only effect."""
         return Ok(shell.color)
 
+    def prepare(self, _stage: Stage, /) -> Outcome[Option[Prepared]]:  # ruff: ignore[unused-self]
+        """Prepares CPU inputs when the effect needs them."""
+        return Ok(NOTHING)
+
     @property
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]] | None:
-        """CPU preparation, absent for a native graph."""
-        return None
+    def has_preparation(self) -> bool:
+        """Whether the record supplies CPU preparation."""
+        return type(self).prepare is not CompositorRecord.prepare
 
     @property
     def requested(self) -> Callable[[str], Outcome[PassRequest]] | None:
@@ -275,15 +279,10 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Installs an entry at the given stack position, with new resources held by the caller's scope when provided."""
         with ExitStack() as rollback:
             return retained(
-                joined(
-                    lambda request, config: self.made(identity, scene, record, config, preview, request, rasters=rasters, scope=Some(rollback)),
-                    self.met(identity, scene, record.record, NOTHING, scope=Some(rollback)),
-                    called(PyOpenColorIO.GetCurrentConfig, scene),
-                ).bind(
-                    lambda built: self.remembered(identity, built[0], record, rollback).bind(
-                        lambda _: added_entry(rollback, scene, built[0], name=Some(name.default_value(self.title)), at=at).bind(lambda entry: self.derive(identity, scene, entry).map(lambda _: entry))
-                    )
-                ),
+                self
+                .made(rollback, identity, scene, record, preview=preview, rasters=rasters)
+                .bind(lambda built: added_entry(rollback, scene, built[0], name=Some(name.default_value(self.title)), at=at))
+                .bind(lambda entry: self.derive(identity, scene, entry).map(lambda _: entry)),
                 rollback,
                 scope,
             )
@@ -301,36 +300,29 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         scope: Option[ExitStack] = NOTHING,
     ) -> Outcome[bool]:
         """Revises an occurrence with its authored inputs preserved by stable interface key."""
-        previous = option.of_optional(entry.node_group)
+        previous = entry.node_group
+        values = captured(identity, entry).map(Some) if previous is not None else Ok(NOTHING)
         with ExitStack() as rollback:
 
-            def install(found: tuple[bpy.types.NodeTree, bool], values: Option[Snapshot]) -> Outcome[bool]:
+            def install(found: tuple[bpy.types.NodeTree, bool], capture: Option[Snapshot]) -> Outcome[bool]:
                 group, changed = found
-                swapped = previous != Some(group)
+                swapped = previous != group
 
-                def pointed(*, saved: bool) -> Outcome[bool]:
-                    def adopt() -> Outcome[bool]:
-                        rollback.callback(lambda: identity.telemetry.faulted(written(entry, ("node_group",), previous.to_optional())))
-                        return written(entry, ("node_group",), group).bind(lambda _: values.map(lambda capture: restored(identity, entry, capture)).default_value(Ok(False)))
+                def restore() -> Outcome[bool]:
+                    return capture.map(lambda held: restored(identity, entry, held)).default_value(Ok(False))
 
-                    return (adopt() if swapped else Ok(False)).bind(lambda _: self.derive(identity, scene, entry, source).map(lambda derived: changed or swapped or saved or derived))
+                def adopted() -> Outcome[bool]:
+                    rollback.callback(lambda: identity.telemetry.faulted(written(entry, ("node_group",), previous)))
+                    return written(entry, ("node_group",), group).bind(lambda _: restore())
 
-                return self.remembered(identity, group, record, rollback).bind(lambda saved: pointed(saved=saved))
+                placed = adopted() if swapped else restore() if changed else Ok(False)
+                return placed.bind(lambda wrote: self.derive(identity, scene, entry, source).map(lambda derived: any((changed, swapped, wrote, derived))))
 
-            def rewrite(values: Option[Snapshot], request: tuple[str, Option[PassRequest]], config: PyOpenColorIO.Config) -> Outcome[bool]:
-                rollback.callback(lambda: identity.telemetry.faulted(values.map(lambda capture: restored(identity, entry, capture)).default_value(Ok(False))))
-                return self.made(identity, scene, record, config, preview, request, previous, rasters=rasters, scope=Some(rollback)).bind(lambda found: install(found, values))
+            def rewrite(capture: Option[Snapshot]) -> Outcome[bool]:
+                rollback.callback(lambda: identity.telemetry.faulted(capture.map(lambda snapshot: restored(identity, entry, snapshot)).default_value(Ok(False))))
+                return self.made(rollback, identity, scene, record, entry=Some(entry), source=source, preview=preview, rasters=rasters).bind(lambda found: install(found, capture))
 
-            return retained(
-                joined(
-                    rewrite,
-                    previous.map(lambda _: captured(identity, entry).map(Some)).default_value(Ok(NOTHING)),
-                    self.met(identity, scene, record.record, Some(entry), source, scope=Some(rollback)),
-                    called(PyOpenColorIO.GetCurrentConfig, scene),
-                ),
-                rollback,
-                scope,
-            )
+            return retained(values.bind(rewrite), rollback, scope)
 
     def revised(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[R], Outcome[CompositorRecord]], /) -> Outcome[bool]:
         """Transforms the entry's stored record while preserving its blend."""
@@ -353,9 +345,13 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         preview: Option[PreviewFrame] = NOTHING,
         staged: Option[IdName] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
+        view_layer: Option[str] = NOTHING,
+        scope: Option[ExitStack] = NOTHING,
     ) -> Outcome[NodeGroup]:
         """Builds entry group from graph builder and blend, the image a CPU stage prepared entering the graph in place of the entry input when staged."""
-        return self.met(identity, scene, record.record, entry).bind(lambda request: self.built(identity, scene, record, config, preview, request, staged, rasters=rasters))
+        return self.met(identity, scene, record.record, entry, scope=scope, view_layer=view_layer).bind(
+            lambda request: self.built(identity, scene, record, config, preview, request, staged, rasters=rasters)
+        )
 
     def checked(self, identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
         """Runs the scene check of the entry."""
@@ -370,17 +366,18 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         source: Option[bpy.types.Scene] = NOTHING,
         *,
         scope: Option[ExitStack] = NOTHING,
+        view_layer: Option[str] = NOTHING,
     ) -> Outcome[tuple[str, Option[PassRequest]]]:
         """Runs the scene check, then names the scene's first rendered view layer the group reads and makes its pass request."""
         request = option.of_optional(record.requested)
-        layers = used(scene)
-        first = next(iter(layers), None)
-        layer = (
-            option
-            .of_optional(first if first is not None or request.is_some() else next(iter(scene.view_layers), None))
-            .map(lambda held: held.name)
-            .to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="view layer"))
-        )
+        layer = view_layer.or_else_with(
+            lambda: (
+                option
+                .of_optional(next(iter(used(scene)), None))
+                .or_else_with(lambda: NOTHING if request.is_some() else option.of_optional(next(iter(scene.view_layers), None)))
+                .map(lambda held: held.name)
+            )
+        ).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="view layer"))
         return joined(
             lambda _checked, layer: (
                 request
@@ -403,7 +400,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         staged: Option[IdName] = NOTHING,
         *,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
-        camera: Option[Raster] = NOTHING,
     ) -> Outcome[NodeGroup]:
         """Builds the owned group of a record and blend over the met view layer and pass request."""
         layer, request = met
@@ -430,16 +426,10 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             return convert(term) if straight else pointwise_color(f"{key}_scope", term, convert)
 
         def camera_raster() -> Outcome[Raster]:
-            return (
-                camera.or_else(rasters.map(lambda frames: frames[1])).map(Ok).default_with(lambda: FrameSize().bound(identity).bind(lambda frame: frame.rasters(scene)).map(lambda frames: frames[1]))
-            )
+            return rasters.map(lambda frames: Ok(frames[1])).default_with(lambda: FrameSize().bound(identity).bind(lambda frame: frame.rasters(scene)).map(lambda frames: frames[1]))
 
         def graph(resolved: Interface) -> Outcome[Expr | ResultOverBase]:
-            items = tuple(resolved.walked())
-            sockets = {
-                **{key: item[0] for key, item, _, _ in items if not isinstance(item, InterfacePanel)},
-                **{key: Socket(key=key, kind=bpy.types.NodeSocketBool) for key, item, _, _ in items if isinstance(item, InterfacePanel) and item.toggle.is_some()},
-            }
+            sockets = {item.key: Socket(key=item.key, kind=bpy.types.NodeSocketBool) if isinstance(item, InterfacePanel) else item for item in declared_inputs(resolved)}
             color = space.map(lambda name: matrix("space_in", linear, name, source)).default_value(Ok(source))
             passes = (
                 render_layers(
@@ -493,24 +483,24 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     def made(
         self,
+        rollback: ExitStack,
         identity: Identity,
         scene: bpy.types.Scene,
         record: Entry[CompositorRecord],
-        config: PyOpenColorIO.Config,
-        preview: Option[PreviewFrame],
-        met: tuple[str, Option[PassRequest]],
-        tree: Option[bpy.types.NodeTree] = NOTHING,
         *,
+        entry: Option[bpy.types.SceneCompositorEffect] = NOTHING,
+        source: Option[bpy.types.Scene] = NOTHING,
+        preview: Option[PreviewFrame] = NOTHING,
         rasters: Option[tuple[Raster, Raster]] = NOTHING,
-        scope: Option[ExitStack] = NOTHING,
     ) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-        """Reconciles the held group of the record's ownership, keeping an owned Viewer and its feed, arranging changed nodes during reconcile."""
+        """Builds and stores the revised group, preserving its owned Viewer and feed."""
+        scope = Some(rollback)
+        tree = entry.bind(lambda held: option.of_optional(held.node_group))
 
         def refreshed(group: NodeGroup, live: bpy.types.NodeTree, keys: Mapping[Key, str]) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
             keyed_nodes = {node: mark.key for node in live.nodes for mark in Mark.read(identity, node).to_list()}
             viewers = tuple(node for node, key in keyed_nodes.items() if key == VIEWER)
             semantic = {identifier: key for key, identifier in keys.items()}
-            placed = group.graph.placed
 
             def endpoint(node: bpy.types.Node, socket: bpy.types.NodeSocket) -> End:
                 return End(node=keyed_nodes[node], socket=semantic.get(socket.identifier, socket.identifier) if keyed_nodes[node] in {INPUTS, OUTPUTS} else socket.identifier)
@@ -520,7 +510,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                     Link(source=endpoint(source, outlet), target=endpoint(target, inlet))
                     for link in links_of(socket)
                     for source, outlet, target, inlet in (endpoints(link),)
-                    if source in keyed_nodes and keyed_nodes[source] in placed
+                    if source in keyed_nodes and keyed_nodes[source] in group.graph.nodes
                 )
 
             graph = msgspec.structs.replace(
@@ -533,11 +523,9 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             )
 
         transient = preview.is_some() or rasters.is_some()
-        own = self.ownerships[1] if transient or met[1].is_some() else self.ownership(record)
         owner = Some(scene)
-        existing = own.reused(identity, of=owner)
 
-        def adopted(group: NodeGroup, live: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+        def adopted(own: Ownership[bpy.types.NodeTree], group: NodeGroup, live: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
             def refresh(target_tree: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
                 return refreshed(group, target_tree, InterfaceKeys.of(target_tree, identity).sockets)
 
@@ -555,18 +543,25 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 case _:
                     return copied()
 
-        return (
-            self
-            .built(identity, scene, record, config, preview, met, camera=rasters.map(lambda frames: frames[1]))
-            .map(lambda group: msgspec.structs.replace(group, key=own.key, single=own.single))
-            .bind(
-                lambda group: (
-                    existing
-                    .or_else(tree)
-                    .map(partial(adopted, group))
-                    .default_with(lambda: reconcile.made(group, identity, of=owner, scope=scope).bind(lambda live: arrange_tree(live, identity).map(lambda _: (live, True))))
+        def formed(met: tuple[str, Option[PassRequest]], config: PyOpenColorIO.Config) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+            own = self.ownerships[1] if transient or met[1].is_some() else self.ownership(record)
+            existing = own.reused(identity, of=owner)
+            return (
+                self
+                .built(identity, scene, record, config, preview, met, rasters=rasters)
+                .map(lambda group: msgspec.structs.replace(group, key=own.key, single=own.single))
+                .bind(
+                    lambda group: (
+                        existing
+                        .or_else(tree)
+                        .map(partial(adopted, own, group))
+                        .default_with(lambda: reconcile.made(group, identity, of=owner, scope=scope).bind(lambda live: arrange_tree(live, identity).map(lambda _: (live, True))))
+                    )
                 )
             )
+
+        return joined(formed, self.met(identity, scene, record.record, entry, source, scope=scope), called(PyOpenColorIO.GetCurrentConfig, scene)).bind(
+            lambda built: self.remembered(identity, built[0], record, rollback).map(lambda saved: (built[0], any((built[1], saved))))
         )
 
     @staticmethod
@@ -593,11 +588,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                     return channel.apply(scene)
 
         target = source.default_value(scene)
-        native = keyed(identity, entry).bind(
-            lambda held: accumulated(part.of(identity, target, entry) for part in self.framed).bind(
-                lambda parts: assigned(entry, held[1], {key: value for part in parts for key, value in part.items()})
-            )
-        )
+        native = accumulated(part.of(identity, target, entry) for part in self.framed).bind(lambda parts: entered(identity, entry, {key: value for part in parts for key, value in part.items()}))
         match entry:
             case bpy.types.SceneCompositorEffect():
                 return native.bind(

@@ -25,7 +25,7 @@ from rasm.records.faults import Fault, Outcome, Reason, typed
 
 from ...errors import HostReason
 from ..ids.references import IdName
-from .paths import defined, definition_at, is_collection, Native, rna, rna_definition, RnaPath, root_in, Struct, struct_at, subclass
+from .paths import defined, definition_at, is_collection, Native, rna, rna_definition, RnaPath, root_in, Step, Struct, struct_at, subclass
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -417,12 +417,10 @@ class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # r
                     case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop if not is_collection(owner):
                         values = numpy.array(self.array(owner), DTYPES[type(prop)])
                         values[self.coordinates] = numpy.asarray(native).reshape(values[self.coordinates].shape)
-                        setattr(owner, name, values.tolist())
-                    case _:
-                        setattr(owner, name, native)
+                        native = values.tolist()
             except (AttributeError, TypeError, ValueError, ReferenceError) as error:
                 return Error(Fault.of(HostReason.REFUSED, f"{type(owner).__name__}.{rna(self.path)}", error))
-            return Ok(None)
+            return assign(owner, name, native).map_error(partial(Fault.of, HostReason.REFUSED, f"{type(owner).__name__}.{rna(self.path)}"))
 
         return Ok(NOTHING) if self.equal(held, value) else stored_value().bind(hosted).bind(placed).map(lambda _: Some(prior))
 
@@ -591,7 +589,13 @@ def sequenced[W](writes: Iterable[tuple[RnaPath, Native, Descriptor, W]]) -> tup
     Returns:
         Sorted writes.
     """
-    return tuple(sorted(writes, key=lambda write: (LEADING.get(write[2].prop, len(LEADING)), write[0], rna_definition(write[1]).properties.find(write[2].prop.identifier), write[2].coordinates)))
+
+    def order(write: tuple[RnaPath, Native, Descriptor, W]) -> tuple[int, tuple[tuple[int, Step], ...], int, tuple[int, ...]]:
+        path, owner, descriptor, _ = write
+        steps = tuple((0 if isinstance(step, str) else 1 if isinstance(step, int) else 2, step) for step in path)
+        return LEADING.get(descriptor.prop, len(LEADING)), steps, rna_definition(owner).properties.find(descriptor.prop.identifier), descriptor.coordinates
+
+    return tuple(sorted(writes, key=order))
 
 
 # --- [CONVERSIONS]

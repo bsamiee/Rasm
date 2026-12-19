@@ -16,7 +16,6 @@ from ...nodes.expressions import EXPRESSIONS
 from ...nodes.groups import grouped
 from ...nodes.interface import fielded, Interface, InterfacePanel, Socket
 from ...nodes.matrices import inverted, transformed
-from ...nodes.rotations import invert_rotation, rotate_vector
 from ...nodes.stock import StockInput
 from ...nodes.terms import equal, Expr, math, Scalar, switched, Term, vector, xyz
 from .coordinates import FrameSpace
@@ -57,7 +56,7 @@ class Sighted(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def of(cls, target: Term, direction: Scalar) -> Self:
         """Projects an object's location, or its local Z axis as a direction at the clip end where `direction` holds, through the scene camera."""
         located = Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", target),), socket="Location", socket_type=bpy.types.NodeSocketVector)
-        axis = rotate_vector((0.0, 0.0, 1.0), located.at("Rotation", bpy.types.NodeSocketRotation))
+        axis = Expr.of(bpy.types.FunctionNodeRotateVector, (0.0, 0.0, 1.0), located.at("Rotation", bpy.types.NodeSocketRotation), socket_type=bpy.types.NodeSocketVector)
         local = to_camera_space(switched(direction, located - camera_object("Location", bpy.types.NodeSocketVector), axis))
         position = seen(local, camera_info("Projection Matrix"))
         return cls(position=position, ahead=position["Z"], depth=switched(direction, -local["Z"], camera_info("Clip End")))
@@ -83,8 +82,8 @@ def camera_object(socket: str, socket_type: type[bpy.types.NodeSocket] = bpy.typ
 
 def to_camera_space(direction: Term) -> Expr:
     """Turns a world vector into the scene camera's space by the inverse of its world rotation."""
-    inverse = invert_rotation(camera_object("Rotation", bpy.types.NodeSocketRotation))
-    return rotate_vector(direction, inverse)
+    inverse = Expr.of(bpy.types.FunctionNodeInvertRotation, camera_object("Rotation", bpy.types.NodeSocketRotation), socket_type=bpy.types.NodeSocketRotation)
+    return Expr.of(bpy.types.FunctionNodeRotateVector, direction, inverse, socket_type=bpy.types.NodeSocketVector)
 
 
 def seen(local: Expr, lens: Expr, coverage: Scalar = 1.0) -> Expr:

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, Literal, Self
 
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, fst, NOTHING, Ok, Option, option
 import imagecodecs
 import msgspec
 import numpy
@@ -16,7 +16,7 @@ import OpenImageIO
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Case
 
-from .buffers import Coded, Coding, Depth, unassociated
+from .buffers import Coded, Coding, Depth
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -144,8 +144,8 @@ class Storage(msgspec.Struct, frozen=True, kw_only=True):
     def stored(self, plane: NDArray[numpy.float32], /, *, alpha_channel: int | None = None) -> Outcome[NDArray[Coded]]:
         """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin, or `FAILED` fault."""
         match self.depth:
-            case Depth.UINT8 | Depth.UINT16:
-                return self.depth.coded(unassociated(plane, alpha_channel=alpha_channel), self.coding, alpha_channel=alpha_channel)
+            case Depth.UINT8 | Depth.UINT16 as depth:
+                return self.coding.coded(plane, depth, alpha_channel=alpha_channel, straight=False)
             case Depth.HALF:
                 bound = float(numpy.finfo(numpy.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
                 return Ok(numpy.clip(plane, -bound, bound))
@@ -179,10 +179,15 @@ class Format(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, path: Path) -> Outcome[Self]:
         """Returns the writable format OpenImageIO picks for `path`, `OUTSIDE` fault naming every writable suffix and the OpenImageIO refusal."""
+        return cls.output(path).map(fst)
+
+    @classmethod
+    def output(cls, path: Path) -> Outcome[tuple[Self, OpenImageIO.ImageOutput]]:
+        """Resolves a format and the native encoder prepared to write it."""
         return (
             option
             .of_optional(OpenImageIO.ImageOutput.create(str(path)))
-            .bind(lambda output: cls.writer(output.format_name()))
+            .bind(lambda output: cls.writer(output.format_name()).map(lambda row: (row, output)))
             .to_result_with(lambda: Fault.of(Reason.OUTSIDE, path, OpenImageIO.geterror() or path.suffix, member=", ".join(suffix for row in cls.writable() for suffix in row.suffixes)))
         )
 

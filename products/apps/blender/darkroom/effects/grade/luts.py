@@ -1,6 +1,6 @@
 """Color transforms exchanged as files: the ASC CDL grade in the color timing space with corrections read from and written to ASC and transform files, and LUT files applied in their declared colorspace."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from enum import auto, Enum
 from functools import partial
 from pathlib import Path
@@ -111,23 +111,19 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
     def operation_space(self) -> str:
         return self.space
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            """Applies the file's operations before its first 3D table to the entering pixels in the LUT's colorspace, Nothing while a lattice samples them or the file holds none."""
-            return lookup_parts(stage.identity, self, stage.config).bind(
-                lambda parts: (
-                    Ok(NOTHING)
-                    if self.lattice is not None or not len(parts[0])
-                    else pixels(stage.image)
-                    .bind(lambda values: bracketed(stage.config, self.space, parts[0]).bind(lambda transform: converted(stage.config, transform, values)))
-                    .bind(lambda values: located(values, stage.image))
-                    .map(Some)
-                )
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        """Applies the file's operations before its first 3D table to the entering pixels in the LUT's colorspace, Nothing while a lattice samples them or the file holds none."""
+        return lookup_parts(stage.identity, self, stage.config).bind(
+            lambda parts: (
+                Ok(NOTHING)
+                if self.lattice is not None or not len(parts[0])
+                else pixels(stage.image)
+                .bind(lambda values: bracketed(stage.config, self.space, parts[0]).bind(lambda transform: converted(stage.config, transform, values)))
+                .bind(lambda values: located(values, stage.image))
+                .map(Some)
             )
-
-        return prepared
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

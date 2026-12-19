@@ -8,7 +8,7 @@ from typing import Annotated, Final
 from bl_ui.properties_render import RENDER_PT_color_management
 from bl_ui.space_topbar import TOPBAR_MT_file_export
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import PyOpenColorIO
@@ -39,7 +39,7 @@ from rasm.blender.ui.layout.sections import Section
 from rasm.blender.ui.layout.templates import Gallery
 from rasm.imaging.color.film import Film
 from rasm.imaging.color.processors import DisplayView
-from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ..catalog import effect_chain, tones
 from ..effects.formation.display import displays, encoding, Formation, formation, reformed
@@ -156,24 +156,23 @@ def selected_tone_entries(identity: Identity, scene: bpy.types.Scene) -> tuple[t
 def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[Answer]:
     """Apply Film, Film Nostalgia, or Film Silver immediately via the runtime compositor LUT without restarting Blender."""
     chosen = call.properties.stock
+    values = {STOCK.key: chosen}
+    done = Done(notes=(("INFO", f"Applied {chosen}"),))
 
     def applied(scene: bpy.types.Scene) -> Outcome[Answer]:
-        def select(entry: bpy.types.SceneCompositorEffect, *, added: bool) -> Outcome[Answer]:
-            match effect_chain.rows.row(call.identity, entry):
-                case Some(row) if row == film:
-                    result = entered(call.identity, entry, {STOCK.key: chosen})
-                    return (result.or_else_with(lambda faults: paired(Error(faults), effect_chain.rows.removed(call.identity, scene, entry.name)).map(lambda _: False)) if added else result).map(
-                        lambda changed: Done(notes=(("INFO", f"Applied {chosen}"),)) if added or changed else Unchanged(reason=f"{entry.name} already uses {chosen}")
+        match next(film.entries(call.identity, scene), None):
+            case bpy.types.SceneCompositorEffect() as entry:
+                return entered(call.identity, entry, values).map(lambda changed: done if changed else Unchanged(reason=f"{entry.name} already uses {chosen}"))
+            case _:
+                return (
+                    effect_chain.rows
+                    .placed(call.identity, scene, film, Entry(film.record()), values=values)
+                    .filter_with(
+                        lambda entry: effect_chain.rows.row(call.identity, entry) == Some(film),
+                        lambda entry: Fault.of(Reason.UNMET, entry.name, member=f"Remove this tone effect before applying {chosen}"),
                     )
-                case _:
-                    return Error(Fault.of(Reason.UNMET, entry.name, member=f"Remove this tone effect before applying {chosen}"))
-
-        return (
-            option
-            .of_optional(next(film.entries(call.identity, scene), None))
-            .map(lambda entry: select(entry, added=False))
-            .default_with(lambda: effect_chain.rows.placed(call.identity, scene, film, Entry(film.record())).bind(lambda entry: select(entry, added=True)))
-        )
+                    .map(lambda _: done)
+                )
 
     return rooted(bpy.types.Scene, call.context).bind(applied)
 

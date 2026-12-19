@@ -14,7 +14,7 @@ from rasm.blender.render.compositor.effects import CompositorEffect, CompositorR
 from rasm.blender.render.compositor.entries import Enabled, Toward
 from rasm.blender.render.compositor.holds import Holds
 from rasm.blender.render.compositor.inputs import captured, FRAME_METERS, valued
-from rasm.blender.render.compositor.layers import Adjustment, Edit, EffectAt, EffectMaskAt, LayerAt, LayerMaskAt, LayerStack, RenderPass, StackLayer
+from rasm.blender.render.compositor.layers import Adjustment, Edit, LayerStack, RenderPass, StackLayer, StackTarget
 from rasm.blender.render.compositor.recipes import recorded, Valued
 from rasm.blender.render.compositor.stack_editor import LayerStackExtension
 from rasm.blender_host.plugin import Registered
@@ -116,21 +116,23 @@ def test_layer_stack_composited_solo_matte_and_edited_index_remapping() -> None:
     assert [layer.key for layer, _ in solo_stack.composited()] == ["layer_2"]
     assert next(stack.fresh()) == "layer_5"
 
-    edited_stack, active_idx, order = settled(stack.edited(Edit.UP, LayerAt(layer=0), Ok))
+    saved_layer = StackTarget(layer=0)
+    first_effect = replace(saved_layer, entry=0)
+    edited_stack, active_idx, order = settled(stack.edited(Edit.UP, saved_layer, Ok))
     assert [layer.key for layer in edited_stack.layers[:2]] == ["layer_2", "layer_1"]
     assert active_idx == 1
     assert order[:2] == (Some(1), Some(0))
 
-    dup_fx, _, _ = settled(stack.edited(Edit.DUPLICATE, EffectAt(layer=0, entry=0), Ok))
+    dup_fx, _, _ = settled(stack.edited(Edit.DUPLICATE, first_effect, Ok))
     assert len(dup_fx.layers[0].effects) == 3
 
-    masked = settled(stack.masked(LayerAt(layer=0), 2))
+    masked = settled(stack.masked(saved_layer, 2))
     assert masked.layers[0].blend.masks == 2
-    rm_mask, _, _ = settled(masked.edited(Edit.REMOVE, LayerMaskAt(layer=0, mask=0), Ok))
+    rm_mask, _, _ = settled(masked.edited(Edit.REMOVE, replace(saved_layer, mask=0), Ok))
     assert rm_mask.layers[0].blend.masks == 1
 
-    fx_masked = settled(stack.masked(EffectAt(layer=0, entry=0), 1))
-    rm_fx_mask, _, _ = settled(fx_masked.edited(Edit.REMOVE, EffectMaskAt(layer=0, entry=0, mask=0), Ok))
+    fx_masked = settled(stack.masked(first_effect, 1))
+    rm_fx_mask, _, _ = settled(fx_masked.edited(Edit.REMOVE, replace(first_effect, mask=0), Ok))
     assert rm_fx_mask.layers[0].effects[0].blend.masks == 0
     refused(stack.layer(99), Reason.ABSENT)
 
@@ -149,7 +151,7 @@ def test_layer_stack_service_builds_reconciles_and_collects_stages(registered: R
 
     layer = StackLayer("layer_1", "Main", RenderPass(layer=scene.view_layers[0].name), (Entry(_FirstEffect()),))
     desired = LayerStack((layer,))
-    settled(service.rebuilt(scene, tree, desired, bpy.context))
+    settled(service.reconciled(scene, tree, bpy.context, record=Some(desired)))
     assert settled(service.read(tree)) == desired
 
 

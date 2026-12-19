@@ -1,6 +1,6 @@
 """Multipart OpenEXR files holding passes under "<layer>.<channel>" names, header metadata, OpenEXR ID manifests, and Cryptomatte mattes."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Buffer, Callable, Iterable, Mapping
 from copy import replace
 from enum import IntEnum
 from functools import partial
@@ -22,11 +22,11 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.stores import committed, content_hash, ContentHash
 
 from ..errors import ImagingReason
 from .formats import Deflate, Storage
-from .images import emitted, headers, ImageFile, opened, read_file, read_pixels, Subimage
+from .images import emitted, encode_subimages, headers, ImageFile, opened, read_file, read_pixels, Subimage
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -263,25 +263,43 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             Path, or `UNREADABLE` or `UNWRITABLE` fault.
         """
 
-        def parts(image: OpenImageIO.ImageInput) -> Outcome[Option[tuple[Subimage, ...]]]:
-            specs = tuple(spec for _, spec in headers(image))
-            renamed = tuple(channels(spec.channelnames) for spec in specs)
-            return (
-                Ok(NOTHING)
-                if display.is_none() and renamed == tuple(spec.channelnames for spec in specs)
-                else accumulated(read_pixels(path, image, spec, subimage=index).map(partial(subimage, spec, names)) for index, (spec, names) in enumerate(zip(specs, renamed))).map(Some)
-            )
+        def replace_parts(parts: tuple[tuple[int, OpenImageIO.ImageSpec, tuple[str, ...]], ...]) -> Outcome[pathlib.Path]:
+            if display.is_none() and all(names == spec.channelnames for _, spec, names in parts):
+                return Ok(path)
 
-        def subimage(spec: OpenImageIO.ImageSpec, names: tuple[str, ...], array: NDArray[numpy.float32]) -> Subimage:
-            match display:
-                case Some(frame):
-                    spec.x, spec.y, spec.full_x, spec.full_y, spec.full_width, spec.full_height = -frame.xbegin, -frame.ybegin, 0, 0, frame.width, frame.height
-                case _:
-                    pass
-            spec.channelnames = names
-            return Subimage(spec=spec, attributes=(), pixels=lambda: Ok(array))
+            def encode(stage: pathlib.Path, image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
+                def selected(index: int, spec: OpenImageIO.ImageSpec) -> Outcome[Buffer | OpenImageIO.ImageInput | OpenImageIO.DeepData]:
+                    prior = image.spec(index, 0)
+                    match prior:
+                        case _ if prior.channelnames == spec.channelnames and (prior.x, prior.y) == (spec.x, spec.y):
+                            return Ok(image) if image.seek_subimage(index, 0) else Error(Fault.of(Reason.UNREADABLE, path, image.geterror(), member=f"subimage {index}"))
+                        case _ if prior.deep:
+                            pixels: Buffer | OpenImageIO.DeepData | None = image.read_native_deep_image(index, 0)
+                        case _:
+                            kinds = prior.get_channelformats()
+                            kind = prior.format if OpenImageIO.TypeDesc.all_types_equal(list(kinds)) else OpenImageIO.TypeFloat
+                            pixels = image.read_image(index, 0, 0, prior.nchannels, kind)
+                    return option.of_optional(pixels).to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror(), member=f"subimage {index}"))
 
-        return opened(path, parts).bind(lambda read: read.map(lambda parts: emitted(path, lambda _: parts)).default_value(Ok(path)))
+                def part(index: int, spec: OpenImageIO.ImageSpec, names: tuple[str, ...]) -> Subimage:
+                    match display:
+                        case Some(frame):
+                            spec.x, spec.y, spec.full_x, spec.full_y, spec.full_width, spec.full_height = -frame.xbegin, -frame.ybegin, 0, 0, frame.width, frame.height
+                        case _:
+                            pass
+                    spec.channelnames = names
+                    return Subimage(spec=spec, pixels=partial(selected, index, spec))
+
+                return (
+                    option
+                    .of_optional(OpenImageIO.ImageOutput.create(str(path)))
+                    .map(lambda output: encode_subimages(path, stage, output, tuple(itertools.starmap(part, parts))))
+                    .default_with(lambda: Error(Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror())))
+                )
+
+            return committed(path, lambda stage: opened(path, partial(encode, stage)))
+
+        return opened(path, lambda image: Ok(tuple((index, spec, channels(spec.channelnames)) for index, spec in headers(image)))).bind(replace_parts)
 
 
 class Matte(msgspec.Struct, frozen=True, kw_only=True):

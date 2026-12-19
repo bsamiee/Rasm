@@ -7,7 +7,7 @@ from functools import partial
 from typing import Annotated, Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -130,12 +130,12 @@ def marked(identity: Identity, scene: bpy.types.Scene) -> Iterator[tuple[bpy.typ
 def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
     """Restores the active compositor entry after scoped operations."""
     entries = scene.compositor_effects
-    prior = entries.active
+    name = option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, entries.active)).map(lambda entry: entry.name)
     try:
         yield
     finally:
-        match prior, entries.active:
-            case bpy.types.SceneCompositorEffect() as active, current if active != current and active in tuple(entries):
+        match name.map(lambda before: try_downcast(bpy.types.SceneCompositorEffect, entries.get(before))).to_optional():
+            case bpy.types.SceneCompositorEffect() as active if active != entries.active:
                 entries.active = active
             case _:
                 pass
@@ -146,10 +146,11 @@ def capturing(
     identity: Identity, scene: bpy.types.Scene, before: bpy.types.SceneCompositorEffect, output: tuple[Expr, ...], *, stop: bool = False
 ) -> Generator[Outcome[bpy.types.SceneCompositorEffect]]:
     """Places scoped pass-through outputs before an entry and restores enabled and active entries on exit."""
-    at = tuple(scene.compositor_effects).index(before)
+    entries = tuple(scene.compositor_effects)
+    at = entries.index(before)
     interface = Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,))
     with keeping_active(scene), ExitStack() as scope:
-        suffix = tuple(scene.compositor_effects)[at:] if stop else ()
+        suffix = entries[at:] if stop else ()
 
         def restore(entry: bpy.types.SceneCompositorEffect) -> None:
             scope.callback(setattr, entry, Enabled.RENDER, entry.enable_for_render)

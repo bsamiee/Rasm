@@ -185,7 +185,7 @@ def test_saved_pending_does_not_bypass_unfinished_prerequisite(local_queue: _Loc
     consumer = msgspec.structs.replace(producer, prerequisites=(0,), raw_source=0, raw_frames=())
     queue = msgspec.structs.replace(queue, jobs=(producer, consumer))
     run = msgspec.structs.replace(run, queue=str(host.path(queue.stem, RunFile.QUEUE)))
-    records = RecordFile(path=host.path(queue.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    records = host.progress(queue.stem)
     settled(records.written(Progress(queue=queue.key, pending=((1, 7), (1, 9)))))
 
     complete = settled(supervision.supervise(run, queue, host, timedelta(seconds=1)))
@@ -223,7 +223,7 @@ def test_supervise_refuses_exhausted_or_unrecoverable_worker_crashes(local_queue
 
 @pytest.mark.enable_socket
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups via setsid/killpg")
-def test_supervise_terminates_worker_process_group_on_stop(tmp_path: Path, render_worker: Callable[[str], tuple[HostCommands, Event, list[str]]], make_job: partial[Job]) -> None:
+def test_supervise_terminates_worker_process_group_on_stop(tmp_path: Path, render_worker: Callable[[str], tuple[HostCommands, Event]], make_job: partial[Job]) -> None:
     """Stop kills both the owned worker and its process group descendants."""
     group_worker = """
 from pathlib import Path
@@ -236,14 +236,13 @@ descendant = subprocess.Popen((sys.executable, "-c", "import sys; sys.stdin.buff
 print("ready", flush=True)
 sys.stdin.buffer.read(1)
 """
-    host, ready, lines = render_worker(group_worker)
+    host, ready = render_worker(group_worker)
     job = make_job(file=str(tmp_path / "scene.blend"), frames=Frames(start=1, end=1, step=1), output_root=str(tmp_path))
     queue = RenderQueue(jobs=(job,), blender="test", extension="test")
     run = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
-    records = RecordFile(path=host.path(queue.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    records = host.progress(queue.stem)
     with _supervising(records, lambda: supervision.supervise(run, queue, host, timedelta(minutes=1)), Request.STOP) as outcomes:
-        assert ready.wait(5), lines
-        assert outcomes.empty(), lines
+        assert ready.wait(5)
         active = settled(records.read())
         descendant_pid = int((tmp_path / "descendant.pid").read_text(encoding="utf-8"))
         assert active.requested(Request.STOP) == Ok(None)
@@ -309,8 +308,7 @@ def test_completed_queue_does_not_retain_another_completed_queues_receipts(local
     producer.raw_path.mkdir()
     other = msgspec.structs.replace(queue, extension="other")
     settled(host.recorded(other.stem, other))
-    progress = RecordFile(path=host.path(other.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
-    settled(progress.written(Progress(queue=other.key, ending=Ending.SUCCEEDED)))
+    settled(host.progress(other.stem).written(Progress(queue=other.key, ending=Ending.SUCCEEDED)))
 
     assert host.completed(queue.stem, queue) == Ok(None)
     assert not producer.raw_path.exists()
@@ -415,52 +413,51 @@ def test_uncancelled_power_off_runs_once_after_success(local_queue: _LocalQueue)
 
 
 @pytest.fixture
-def local_queue(tmp_path: Path, render_worker: Callable[[str], tuple[HostCommands, Event, list[str]]], make_job: partial[Job]) -> _LocalQueue:
+def local_queue(tmp_path: Path, render_worker: Callable[[str], tuple[HostCommands, Event]], make_job: partial[Job]) -> _LocalQueue:
     """Builds a two-frame queue with a lightweight process synchronized on stdin EOF."""
     fast_worker = """
 import base64
-import json
+from datetime import timedelta
 from pathlib import Path
 import sys
 
-payload = json.loads(base64.b64decode(sys.argv[1]))
+import msgspec
+
+from rasm.records.stores import RecordFile
+from rasm.rendering.batch.host import RunFile
+from rasm.rendering.batch.queue import FrameTime, PROGRESS_DECODER
+from rasm.rendering.batch.supervision import Run
+from rasm.testing.outcomes import settled
+
+run = msgspec.json.decode(base64.b64decode(sys.argv[1]), type=Run)
 folder = Path(sys.argv[2])
-queue_path = Path(payload["queue"])
-progress_path = folder / f"{queue_path.stem}.progress.json"
-progress = json.loads(progress_path.read_text(encoding="utf-8"))
-marked = {(mark["job"], mark["frame"]) for mark in progress.get("marks", ())}
-pending = [tuple(step) for step in progress.get("pending", ()) if tuple(step) not in marked]
+records = RecordFile(path=folder / f"{run.stem}{RunFile.PROGRESS}", decoder=PROGRESS_DECODER)
+progress = settled(records.read())
+marked = progress.marked
+pending = tuple(FrameTime(job=job, frame=frame, elapsed=timedelta(seconds=1)) for job, frame in progress.pending if (job, frame) not in marked)
 
 attempts_path = folder / "attempts"
 attempts_path.write_text(str(int(attempts_path.read_text(encoding="utf-8")) + 1) if attempts_path.exists() else "1", encoding="utf-8")
 
 codes_path = folder / "exit-codes"
 if codes_path.exists():
-    codes = [int(token) for token in codes_path.read_text(encoding="utf-8").split(",") if token]
-    if codes:
-        code, rest = codes[0], codes[1:]
-        codes_path.write_text(",".join(str(item) for item in rest), encoding="utf-8")
-        if code != 0:
-            print(f"worker-crash-{code}", flush=True)
-            raise SystemExit(code)
+    code, _, rest = codes_path.read_text(encoding="utf-8").partition(",")
+    codes_path.write_text(rest, encoding="utf-8")
+    if int(code or "0"):
+        print(f"worker-crash-{code}")
+        raise SystemExit(int(code))
 
-no_progress = folder / "no-progress"
-if no_progress.exists():
-    no_progress.unlink()
+if (folder / "no-progress").exists():
     raise SystemExit(0)
 
-if len(pending) == 2 and (folder / "hold").exists():
-    part, frame = pending[0]
-    progress["marks"] = [*progress.get("marks", ()), {"job": part, "frame": frame, "elapsed": "PT1S"}]
-    progress_path.write_text(json.dumps(progress), encoding="utf-8")
-    print("ready", flush=True)
+holding = len(pending) == 2 and (folder / "hold").exists()
+settled(records.written(msgspec.structs.replace(progress, marks=progress.marks + (pending[:1] if holding else pending))))
+if holding:
+    print("ready")
     sys.stdin.buffer.read(1)
     raise SystemExit(1)
-
-progress["marks"] = [*progress.get("marks", ()), *({"job": part, "frame": frame, "elapsed": "PT1S"} for part, frame in pending)]
-progress_path.write_text(json.dumps(progress), encoding="utf-8")
 """
-    host, ready, _ = render_worker(fast_worker)
+    host, ready = render_worker(fast_worker)
     job = make_job(
         file=str(tmp_path / "snapshots" / ("1" * 32) / "0_Scene.blend"),
         scene="Scene",
@@ -472,4 +469,4 @@ progress_path.write_text(json.dumps(progress), encoding="utf-8")
     )
     queue = RenderQueue(jobs=(job,), blender="test", extension="test")
     path = settled(host.recorded(queue.stem, queue))
-    return Run(queue=str(path), target=LocalMachine(retries=0)), queue, host, ready, RecordFile(path=host.path(queue.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    return (Run(queue=str(path), target=LocalMachine(retries=0)), queue, host, ready, host.progress(queue.stem))

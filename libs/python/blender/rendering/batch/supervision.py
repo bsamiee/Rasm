@@ -26,8 +26,8 @@ from rasm.records.stores import ContentHash, RecordFile
 from ..errors import RenderReason
 from .control import ControlAddress, leased, listening, QueueControl, Request
 from .host import HostCommands, RunCommand, RunFile
-from .processes import reaped, signal_group
-from .queue import Ending, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue, saved_key
+from .processes import reaped, signal_group, terminate_child
+from .queue import Ending, observed, Progress, RENDER_QUEUE_DECODER, RenderQueue, saved_key
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -105,7 +105,11 @@ class Run(Case, frozen=True, kw_only=True):
     def key_for(self, queue: RenderQueue, host: HostCommands) -> ContentHash:
         """Retains a generated queue's saved key and hashes queues opened from job files."""
         stem = self.stem
-        return saved_key(stem).default_with(lambda: queue.key) if Path(self.queue) == host.path(stem, RunFile.QUEUE) else queue.key
+        return saved_key(stem).default_with(lambda: queue.key) if Path(self.queue).absolute() == host.path(stem, RunFile.QUEUE).absolute() else queue.key
+
+    def located(self, host: HostCommands, /) -> HostCommands:
+        """A keyed job file keeps its run records at its own location, including a shared farm directory."""
+        return msgspec.structs.replace(host, folder=str(Path(self.queue).absolute().parent)) if saved_key(self.stem).is_some() else host
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -125,7 +129,7 @@ def supervise(
     """Owns the queue, its worker processes, and any delayed shutdown."""
     key = run.key_for(queue, host)
     stem = key.hex()
-    records = RecordFile(path=host.path(stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    records = host.progress(stem)
     control = QueueControl()
     restarted = Retrying(
         stop=stop_after_attempt(run.target.retries + 1),
@@ -144,9 +148,9 @@ def supervise(
         )
 
     def waited(child: subprocess.Popen[bytes]) -> Outcome[int]:
-        control.worker(child.stdin)
-        polls = takewhile(lambda _: not control.stopped, repeat(None))
-        return Seq.of_iterable(polls).try_pick(lambda _: polled(child)).default_with(lambda: Error(Fault.of(RenderReason.CANCELLED, child.pid, member="cancelled worker")))
+        with control.worker(partial(terminate_child, child, owned=True)):
+            polls = takewhile(lambda _: not control.stopped, repeat(None))
+            return Seq.of_iterable(polls).try_pick(lambda _: polled(child)).default_with(lambda: Error(Fault.of(RenderReason.CANCELLED, child.pid, member="cancelled worker")))
 
     def confirmed(held: Progress, pending: tuple[tuple[int, int], ...]) -> Outcome[Progress]:
         missing = frozenset(pending) - held.marked
@@ -207,7 +211,13 @@ def supervise(
 
     def supervised() -> Outcome[Progress]:
         with listening(control) as address:
-            return host.recorded(stem, queue).bind(lambda _: host.resumed(key, address)).bind(lambda progress: records.written(progress).bind(lambda _: outcome(progress)))
+            return (
+                host
+                .recorded(stem, queue)
+                .bind(lambda _: observed(records.path))
+                .map(lambda found: Progress.resumed(found, key, address))
+                .bind(lambda progress: records.written(progress).bind(lambda _: outcome(progress)))
+            )
 
     return leased(host.lease(stem), lambda: leased(host.lease(stem, worker=True), lambda: Ok(None)).bind(lambda _: supervised()))
 
@@ -215,7 +225,7 @@ def supervise(
 def worked[T](run: Run, key: ContentHash, host: HostCommands, operation: Callable[[], Outcome[T]]) -> Outcome[T]:
     """Runs the worker only while the supervisor's pipe and attempt own its queue."""
     stem = key.hex()
-    records = RecordFile(path=host.path(stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+    records = host.progress(stem)
     unelected = Fault.of(Reason.UNMET, records.path, member="current supervisor attempt")
 
     def parent_exited() -> None:

@@ -2,7 +2,6 @@
 
 import bpy
 from expression import Ok, Some
-from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -10,8 +9,7 @@ import pytest
 from rasm.blender.data.ids.evaluation import meshed
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.data.rna.paths import Struct
+from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender.nodes.addressing import InterfaceKeys, owned
 from rasm.blender.nodes.content import CurvePoints, Ramp, Stop
 from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
@@ -57,7 +55,6 @@ def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) ->
     with meshed(obj, depsgraph) as held:
         mesh = settled(held)
         (face,) = mesh.polygons
-        assert len(face.vertices) == 3
         return {tuple(mesh.vertices[index].co) for index in face.vertices}
 
 
@@ -81,14 +78,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
     assert isinstance(modifier, bpy.types.NodesModifier)
     modifier.node_group = tree
     translations = (("First", (4.0, -2.0, 8.0)), ("Second", (-3.0, 6.0, 2.0)))
-    sockets = tuple(modifier.path_resolve(f"properties.inputs.{initial_inputs[key]}") for key, _ in translations)
-    assert all(isinstance(socket, bpy.types.bpy_struct) for socket in sockets)
-
-    def translate(pair: tuple[Struct, tuple[str, tuple[float, float, float]]], /) -> None:
-        socket, (_, translation) = pair
-        settled(written(socket, ("value",), translation))
-
-    seq.iter(translate)(zip(sockets, translations, strict=True))
+    settled(assigned(modifier, {("properties", "inputs", initial_inputs[key], "value"): value for key, value in translations}))
 
     assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
 

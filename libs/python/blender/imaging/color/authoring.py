@@ -49,7 +49,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def built() -> PyOpenColorIO.Config:
-            merged = reduce(partial(absorbed_source, self.merge), ((PyOpenColorIO.Config.CreateFromFile(str(path)), path.parent) for path in self.sources), base)
+            merged = reduce(partial(absorbed_source, self.merge), ((PyOpenColorIO.Config.CreateFromFile(str(path)), path.parent) for path in self.sources), copy.deepcopy(base))
             merged.upgradeToLatestVersion()
             return merged
 

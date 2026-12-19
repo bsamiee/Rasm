@@ -10,10 +10,10 @@ from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.records.faults import accumulated, Fault, Outcome
-from rasm.records.fields import NonNegative
+from rasm.records.fields import Frozen, NonNegative
 
 from ..errors import ImagingReason
-from ..files.buffers import checked, Frozen, pixels, unassociated
+from ..files.buffers import checked, pixels, unassociated
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

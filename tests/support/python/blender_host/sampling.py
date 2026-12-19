@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import ModuleType
 from typing import Literal, Protocol, TYPE_CHECKING
 
 import bpy
+from expression import Some
 from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
@@ -49,13 +50,13 @@ def effect_placement(installed: Callable[[str], ModuleType], identity: Identity,
     return placed
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
 class PreviewSampler:
     """A preview service bound to one registration and source scene, including vendored extension modules."""
 
-    identity: Identity = field(compare=False, repr=False)
-    scene: bpy.types.Scene = field(compare=False, repr=False)
-    preview: PreviewScene = field(compare=False, repr=False)
+    identity: Identity
+    scene: bpy.types.Scene
+    preview: PreviewScene
 
     # --- [DEVICE]
 
@@ -71,23 +72,24 @@ class PreviewSampler:
 
     # --- [SAMPLE]
 
-    def _rendered(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], viewpoint: CameraPose | bpy.types.Object | None, /) -> NDArray[numpy.float32]:
-        return settled(self.preview.sampled(self.identity, self.scene, entries, plane, viewpoint=viewpoint))
-
     def __call__(
         self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, alpha: bool = False, viewpoint: CameraPose | bpy.types.Object | None = None
     ) -> NDArray[numpy.float32]:
         """Samples compositor entries, reading alpha through an opaque RGB probe on request."""
         contiguous = numpy.ascontiguousarray(plane, dtype=numpy.float32)
+
+        def rendered(active: tuple[bpy.types.SceneCompositorEffect, ...], /) -> NDArray[numpy.float32]:
+            return settled(self.preview.sampled(self.identity, self.scene, active, contiguous, viewpoint=viewpoint))
+
         match contiguous.shape, alpha:
             case (height, width, 4), True if height and width:
-                result = self._rendered(entries, contiguous, viewpoint)
+                result = rendered(entries)
                 with ExitStack() as cleanup:
                     probe = _alpha_probe(cleanup, self.scene)
-                    alpha_plane = self._rendered((*entries, probe), contiguous, viewpoint)
+                    alpha_plane = rendered((*entries, probe))
                 return numpy.concatenate((result[..., :3], alpha_plane[..., :1]), axis=-1)
             case (height, width, channels), _ if height and width and 1 <= channels <= 4:
-                return self._rendered(entries, contiguous, viewpoint)
+                return rendered(entries)
             case _:
                 raise ValueError(f"Preview plane needs a positive height and width and up to four channels, received {contiguous.shape}")
 
@@ -117,11 +119,8 @@ def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, preview: P
     baseline = frozenset(block.session_uid for block in service.runtime_blocks(identity))
 
     def release() -> None:
-        match tuple(block for block in service.runtime_blocks(identity) if block.session_uid not in baseline):
-            case ():
-                pass
-            case created:
-                bpy.data.batch_remove(ids=created)
+        if created := tuple(block for block in service.runtime_blocks(identity) if block.session_uid not in baseline):
+            bpy.data.batch_remove(ids=created)
 
     with ExitStack() as cleanup:
         cleanup.callback(release)
@@ -137,10 +136,9 @@ def effect_evaluator(addon: ModuleType, scene: bpy.types.Scene, /) -> Callable[[
         effect = CompositorEffect(type(record), mix=mix)
         with Registration(addon.__name__, (preview, effect)).opened() as entered, ExitStack() as scope:
             active = settled(entered)
-            sample = scope.enter_context(preview_sampler(active, scene, preview=preview))
-            entry = settled(effect.appended(active, scene, Entry(record)))
-            scope.callback(scene.compositor_effects.remove, entry)
-            return sample((entry,), pixels)
+            entry = settled(effect.appended(active, scene, Entry(record), scope=Some(scope)))
+            with preview_sampler(active, scene, preview=preview) as sample:
+                return sample((entry,), pixels)
 
     return run
 

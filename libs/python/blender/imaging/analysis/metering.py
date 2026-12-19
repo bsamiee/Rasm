@@ -11,12 +11,12 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.records.faults import combined, Fault, Outcome
-from rasm.records.fields import Unit
+from rasm.records.fields import Frozen, Unit
 
 from ..color.colorimetry import coordinates, rgb_to_ycbcr, st2084_eotf, ycbcr_to_rgb_matrix
 from ..color.processors import basis, chromaticities, converted, DisplayView, GRAY, WorkingSpace, xyz
 from ..errors import ImagingReason
-from ..files.buffers import Frozen, unassociated
+from ..files.buffers import unassociated
 from ..geometry.frames import Region
 from ..geometry.units import Percent
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cached_property, partial
-from itertools import chain
+from itertools import chain, groupby
 from types import MappingProxyType, MemberDescriptorType
 from typing import Annotated
 
@@ -29,7 +29,7 @@ from ...data.rna.paths import rna_definition, root_in, rooted, Struct
 from ...data.rna.properties import Callbacks, rebound
 from ...nodes.addressing import owned
 from ...nodes.content import Content
-from ...nodes.interface import Interface, InterfacePanel, item_key
+from ...nodes.interface import InterfacePanel, item_key
 from ...nodes.items import MenuItem
 from ...settings.attachments import Attachment
 from ...ui.elements.panels import Beside, Panel
@@ -254,66 +254,61 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .or_else_with(lambda: Some(self.writing) if isinstance(field_form(annotation), msgspec.inspect.StrType) else NOTHING)
         )
 
-    def edited(self, interface: Interface, record: msgspec.Struct, /) -> tuple[tuple[Key, tuple[str, ...], Operator[FieldEdit], Keywords, Mapping[str, float | str]], ...]:
-        """Reads edited fields of a record and nested records whose item key names no socket of the interface."""
-        declared = frozenset(key for key, item, _, _ in interface.walked() if isinstance(item, tuple))
-
-        def shown(names: tuple[str, ...], current: object, command: Operator[FieldEdit], choices_found: Option[Mapping[str, tuple[str, object]]]) -> Keywords:
-            match current:
-                case bool() if command is self.toggling:
-                    return {"text": bpy.path.display_name(names[-1]), "icon": "CHECKBOX_HLT" if current else "CHECKBOX_DEHLT", "emboss": False}
-                case msgspec.Struct():
-                    return {"text": MenuItem.of(type(current)).name}
-                case _:
-                    chosen = choices_found.bind(lambda found: Block.of_seq(found.values()).filter(lambda pair: pair[1] == current).try_head().map(lambda pair: pair[0]))
-                    return {"text": chosen.default_with(lambda: f"{current:g}" if isinstance(current, int | float) else bpy.path.basename(str(current)) if command is self.opening else str(current))}
-
-        return tuple(
-            (
-                key,
-                names,
-                command,
-                shown(names, val, command, choices_found),
-                {
-                    **choices_found.map(lambda found: {"choices": msgspec.json.encode({identifier: label for identifier, (label, _) in found.items()}).decode()}).default_value(dict[str, str]()),
-                    **dict(
-                        (("number", float(val)),)
-                        if command is self.numbering and isinstance(val, int | float)
-                        else (("text", str(val)),)
-                        if command is self.writing
-                        else (("choice", str(not val)),)
-                        if command is self.toggling
-                        else ()
-                    ),
-                },
-            )
-            for key, (field, val) in declared_fields(record).items()
-            if key not in declared
-            for names in (field.names,)
-            for choices_found in (field_choices(field.annotation),)
-            for command in self.editing(field.annotation, choices_found).to_list()
-        )
-
     def fielded(self, identity: Identity, row: CompositorEffect, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
         """Draws one button per edited record field at any depth, each run of nested fields headed by the names along their path."""
-        held = option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).filter(lambda _: bool(msgspec.structs.fields(row.record)))
-        edits = tuple((entry, edit) for entry in held.to_list() for found in identity.telemetry.settled(row.read(identity, entry)).to_list() for edit in self.edited(row.interface, found.record))
+        declared = frozenset(key for key, item, _, _ in row.interface.walked() if isinstance(item, tuple))
 
-        def drawn(edit: tuple[tuple[bpy.types.SceneCompositorEffect, tuple[Key, tuple[str, ...], Operator[FieldEdit], Keywords, Mapping[str, float | str]]], tuple[str, ...]]) -> None:
-            (entry, (key, names, command, keywords, seeded)), prior = edit
-            match names[:-1]:
-                case (_, *_) as heading if heading != prior:
-                    layout.label(text=" ".join(map(bpy.path.display_name, heading)))
-                case _:
-                    pass
-            toggled = command is self.toggling
-            values = gridded("" if toggled else bpy.path.display_name(names[-1]), layout)
-            values.alignment = "LEFT" if toggled else "EXPAND"
-            placement = Placement(command, {"name": entry.name, "kind": row.kind, "field": key, **seeded})
-            identity.telemetry.faulted(operator_button(values, identity, placement, {**keywords, "translate": False}))
+        def draw(entry: bpy.types.SceneCompositorEffect, record: CompositorRecord) -> None:
+            edits = (
+                (field.names, key, val, items, command)
+                for key, (field, val) in declared_fields(record).items()
+                if key not in declared
+                for items in (field_choices(field.annotation),)
+                for command in self.editing(field.annotation, items).to_list()
+            )
 
-        previous = chain(((),), (edit[1][:-1] for _, edit in edits))
-        seq.iter(drawn)(zip(edits, previous))
+            def drawn(names: tuple[str, ...], key: Key, val: object, items: Option[Mapping[str, tuple[str, object]]], command: Operator[FieldEdit]) -> None:
+                title = bpy.path.display_name(names[-1])
+                form: dict[str, float | str] = {"name": entry.name, "kind": row.kind, "field": key}
+                match items:
+                    case Some(options):
+                        form["choices"] = msgspec.json.encode({identifier: label for identifier, (label, _) in options.items()}).decode()
+                    case _:
+                        pass
+                match val:
+                    case bool() if command is self.toggling:
+                        form["choice"] = str(not val)
+                        keywords: Keywords = {"text": title, "icon": "CHECKBOX_HLT" if val else "CHECKBOX_DEHLT", "emboss": False}
+                    case int() | float() if command is self.numbering:
+                        form["number"] = float(val)
+                        keywords = {"text": f"{val:g}"}
+                    case str() if command is self.writing:
+                        form["text"] = val
+                        keywords = {"text": val}
+                    case msgspec.Struct():
+                        keywords = {"text": MenuItem.of(type(val)).name}
+                    case _:
+                        label = next((label for found in items.to_list() for label, current in found.values() if current == val), None)
+                        keywords = {"text": label if label is not None else bpy.path.basename(str(val)) if command is self.opening else str(val)}
+                toggle = command is self.toggling
+                line = gridded("" if toggle else title, layout)
+                line.alignment = "LEFT" if toggle else "EXPAND"
+                identity.telemetry.faulted(operator_button(line, identity, Placement(command, form), {**keywords, "translate": False}))
+
+            for heading, fields in groupby(edits, key=lambda edit: edit[0][:-1]):
+                match heading:
+                    case (_, *_):
+                        layout.label(text=" ".join(map(bpy.path.display_name, heading)))
+                    case _:
+                        pass
+                for names, key, val, items, command in fields:
+                    drawn(names, key, val, items, command)
+
+        match holder:
+            case bpy.types.SceneCompositorEffect() as entry if msgspec.structs.fields(row.record):
+                seq.iter(lambda found: draw(entry, found.record))(identity.telemetry.settled(row.read(identity, entry)).to_list())
+            case _:
+                pass
 
     @cached_property
     def headed(self) -> Mapping[Key, tuple[tuple[Command, Keywords], ...]]:

@@ -28,20 +28,17 @@ def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persi
     names = ("Hero", "Props", "Env")
     seq.iter(scene.collection.children.link)(map(bpy.data.collections.new, names))
 
-    settled(call_op(active, view_layer_split.key, {"others": "indirect_only"}))
-    assert set(names) <= {layer.name for layer in scene.view_layers}
+    def flags(scene: bpy.types.Scene) -> dict[tuple[str, str], bool]:
+        return {(name, child.collection.name): child.indirect_only for name in names for child in scene.view_layers[name].layer_collection.children if child.collection.name in names}
 
-    flags = {target: {child.collection.name: child.indirect_only for child in scene.view_layers[target].layer_collection.children} for target in names}
-    assert {(target, source): row[source] for target, row in flags.items() for source in names} == {(target, source): source != target for target in names for source in names}
-
+    split = {"others": "indirect_only"}
+    expected = {(target, source): source != target for target in names for source in names}
+    settled(call_op(active, view_layer_split.key, split))
+    assert flags(scene) == expected
     count_before = len(scene.view_layers)
-    refused(call_op(active, view_layer_split.key, {"others": "indirect_only"}), Reason.FAILED)
+    refused(call_op(active, view_layer_split.key, split), Reason.FAILED)
     assert len(scene.view_layers) == count_before
-
-    reloaded = blend_file.reload()
-    assert set(names) <= {layer.name for layer in reloaded.view_layers}
-    hero_flags = {child.collection.name: child.indirect_only for child in reloaded.view_layers["Hero"].layer_collection.children}
-    assert (hero_flags["Hero"], hero_flags["Props"], hero_flags["Env"]) == (False, True, True)
+    assert flags(blend_file.reload()) == expected
 
 
 def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restrictions(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
@@ -56,7 +53,7 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     assert [layer.name for layer in scene.view_layers] == ["01_Shot", "02_Shot", "03_Shot"]
 
     with bpy.context.temp_override(scene=scene, view_layer=second):
-        settled(call_op(active, view_layer_solo.key, {}))
+        settled(call_op(active, view_layer_solo.key))
     assert [layer.use for layer in scene.view_layers] == [False, True, False]
     third.use = True
 
@@ -147,7 +144,7 @@ def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registe
     lineset.linestyle.color_modifiers.new(name="DepthTint", type="DISTANCE_FROM_CAMERA")
 
     with bpy.context.temp_override(scene=scene, view_layer=src):
-        settled(call_op(active, freestyle_copy.key, {}))
+        settled(call_op(active, freestyle_copy.key))
 
     assert dst.freestyle_settings.crease_angle == pytest.approx(1.25)
     assert "Outline" in dst.freestyle_settings.linesets

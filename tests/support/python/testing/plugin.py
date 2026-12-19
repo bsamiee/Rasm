@@ -11,10 +11,6 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 import pytest
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_DISCOVERED = pytest.StashKey[None]()
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -26,11 +22,6 @@ def _installed(requirement: Requirement, /) -> bool:
 
 
 def _load_optional_plugins(config: pytest.Config, /) -> None:
-    match _DISCOVERED in config.stash:
-        case True:
-            return
-        case False:
-            config.stash[_DISCOVERED] = None
     try:
         dist = distribution(canonicalize_name(__name__.rpartition(".")[0]))
     except PackageNotFoundError:
@@ -40,30 +31,18 @@ def _load_optional_plugins(config: pytest.Config, /) -> None:
     requirements = tuple((requirement, marker) for requirement in map(Requirement, dist.requires or ()) if (marker := requirement.marker) is not None and not marker.evaluate())
 
     def available(entry: EntryPoint, /) -> bool:
-        module = entry.module
-        extra = canonicalize_name(module.rpartition(".")[2])
-        return (
-            extra in extras
-            and not any(map(manager.is_blocked, (entry.name, module)))
-            and not manager.has_plugin(entry.name)
-            and bool(needed := tuple(requirement for requirement, marker in requirements if marker.evaluate({"extra": extra})))
-            and all(map(_installed, needed))
-        )
-
-    def register(entry: EntryPoint, /) -> None:
-        match sys.modules.get(entry.module):
-            case None:
-                pytest.register_assert_rewrite(entry.module)
-            case _:
-                pass
-        match entry.load():
-            case plugin if not manager.is_registered(plugin):
-                manager.register(plugin, entry.name)
-            case _:
-                pass
+        extra = canonicalize_name(entry.module.rpartition(".")[2])
+        if extra not in extras or any(map(manager.is_blocked, (entry.name, entry.module))) or any(map(manager.has_plugin, (entry.name, entry.module))):
+            return False
+        needed = tuple(requirement for requirement, marker in requirements if marker.evaluate({"extra": extra}))
+        return bool(needed) and all(map(_installed, needed))
 
     for entry in filter(available, dist.entry_points.select(group="pytest11.optional")):
-        register(entry)
+        if entry.module not in sys.modules:
+            pytest.register_assert_rewrite(entry.module)
+        plugin = entry.load()
+        if not manager.is_registered(plugin):
+            manager.register(plugin, entry.name)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -82,10 +61,7 @@ def pytest_load_initial_conftests(early_config: pytest.Config) -> Iterator[None]
 def pytest_configure(config: pytest.Config) -> None:
     """Load fixtures for late registration and keep Hypothesis storage in pytest's cache."""
     _load_optional_plugins(config)
-    match config.pluginmanager.get_plugin("cacheprovider"):
-        case None:
-            pass
-        case _:
-            previous = storage_directory(intent_to_write=False).home_directory
-            config.add_cleanup(partial(set_hypothesis_home_dir, previous))
-            set_hypothesis_home_dir(config.cache.mkdir("hypothesis"))
+    if config.pluginmanager.has_plugin("cacheprovider"):
+        previous = storage_directory(intent_to_write=False).home_directory
+        config.add_cleanup(partial(set_hypothesis_home_dir, previous))
+        set_hypothesis_home_dir(config.cache.mkdir("hypothesis"))

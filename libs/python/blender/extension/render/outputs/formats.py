@@ -1,8 +1,7 @@
 """Image and Blender 5.4 FFmpeg video format settings, HDR video validation, File Output node items, and written file storage."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
-from functools import partial
 from types import MappingProxyType
 from typing import Final, Self
 
@@ -17,14 +16,14 @@ from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import answered
-from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import rooted
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import RnaPath, rooted
 from ...data.rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
 from ...nodes.graph import member_paths
 from ...nodes.trees import nested
 from ...settings.presets import Preset
 from ...ui.layout.presets import Listing
-from ..color.spaces import DisplaySettings, Settings, ViewSettings
+from ..color.spaces import EmulationMode
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -39,6 +38,38 @@ EXTENSIONS: Final = MappingProxyType({
 })
 
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+class Settings(msgspec.Struct, frozen=True, kw_only=True):
+    """Native format members and the settings structs they contain."""
+
+    def members(self, owner: RnaPath = ()) -> Mapping[RnaPath, Value]:
+        """Flattens supplied native values to member paths under the owner."""
+        return {
+            path: value
+            for name, held in msgspec.structs.asdict(self).items()
+            for path, value in (held.members((*owner, name)).items() if isinstance(held, Settings) else (((*owner, name), held),) if isinstance(held, bool | int | float | str) else ())
+        }
+
+
+class DisplaySettings(Settings, frozen=True, kw_only=True):
+    """Display device and emulation carried by image format settings."""
+
+    display_device: str | msgspec.UnsetType = msgspec.UNSET
+    emulation: EmulationMode | msgspec.UnsetType = msgspec.UNSET
+
+
+class ViewSettings(Settings, frozen=True, kw_only=True):
+    """View formation carried by image format settings."""
+
+    view_transform: str | msgspec.UnsetType = msgspec.UNSET
+    look: str | msgspec.UnsetType = msgspec.UNSET
+    exposure: float | msgspec.UnsetType = msgspec.UNSET
+    gamma: float | msgspec.UnsetType = msgspec.UNSET
+    use_curve_mapping: bool | msgspec.UnsetType = msgspec.UNSET
+    use_white_balance: bool | msgspec.UnsetType = msgspec.UNSET
+    white_balance_temperature: float | msgspec.UnsetType = msgspec.UNSET
+    white_balance_tint: float | msgspec.UnsetType = msgspec.UNSET
 
 
 class Colorspace(Settings, frozen=True, kw_only=True):
@@ -89,14 +120,20 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
     @classmethod
     def exr(cls, output: Output, *, layered: bool) -> Outcome[Self]:
         """Returns the EXR an output class writes (multi-part when layered), half-float DWAB for beauty and full-float ZIP for data and mattes, refusing preview."""
-        container = partial(cls, media_type="MULTI_LAYER_IMAGE", file_format="OPEN_EXR_MULTILAYER", use_exr_interleave=False) if layered else partial(cls, media_type="IMAGE", file_format="OPEN_EXR")
         match output:
-            case Output.BEAUTY:
-                return Ok(container(color_depth="16", exr_codec="DWAB"))
-            case Output.DATA | Output.MATTE:
-                return Ok(container(color_depth="32", exr_codec="ZIP"))
             case Output.PREVIEW:
                 return Error(Fault.of(Reason.OUTSIDE, "File Output class", output.name, member=", ".join(member.name for member in Output if member is not Output.PREVIEW)))
+            case _:
+                beauty = output is Output.BEAUTY
+                return Ok(
+                    cls(
+                        media_type="MULTI_LAYER_IMAGE" if layered else "IMAGE",
+                        file_format="OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
+                        use_exr_interleave=False if layered else msgspec.UNSET,
+                        color_depth="16" if beauty else "32",
+                        exr_codec="DWAB" if beauty else "ZIP",
+                    )
+                )
 
     @classmethod
     def stored(cls, settings: bpy.types.ImageFormatSettings) -> Self:
@@ -231,7 +268,3 @@ format_listing: Final = Listing(
     matches=lambda context, values: captured_format(context).map(lambda held: tuple(not transfer(held.tree, value.tree) for value in values)),
     applied=lambda context, value: rooted(bpy.types.Scene, context).bind(lambda scene: answered(value.apply(scene.render.image_settings), "Output format holds preset")),
 )
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["EXR", "Colorspace", "OutputFormat", "Stereo3dFormat", "VideoFormat", "code_step", "extension", "format_listing", "image_formats", "rounds_straight", "storage_depth", "validate_hdr_video"]

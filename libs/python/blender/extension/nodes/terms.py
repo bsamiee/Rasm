@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from functools import reduce
 from itertools import starmap
 from types import MappingProxyType
-from typing import Final, Literal, override, TYPE_CHECKING
+from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Option, Some
@@ -13,7 +13,7 @@ import msgspec
 from ..data.lifecycle.identity import Key
 from ..data.rna.descriptors import Value
 from .content import Content
-from .graph import End, INPUTS, Membered
+from .graph import End, INPUTS, Membered, Members
 from .items import MenuItem, MenuItems
 from .sockets import base_socket, DATA_TYPES, StructureType
 from .zones import SocketItem, ZoneItems, ZoneSection
@@ -56,11 +56,16 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
     kept: tuple["Expr", ...] = ()
     paired: Option["Expr"] = NOTHING
 
-    @override
     def __post_init__(self) -> None:
-        """Normalizes member paths and uses the base Blender socket class."""
-        super().__post_init__()
+        """Uses the base Blender socket class."""
         msgspec.structs.force_setattr(self, "socket_type", base_socket(self.socket_type))
+
+    @classmethod
+    def of(
+        cls, kind: type[bpy.types.Node], /, *operands: Term, socket: str | int = 0, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, members: Members = MappingProxyType({})
+    ) -> "Expr":
+        """Builds a native node over its enabled inputs in order and selects an output."""
+        return cls(kind=kind, inputs=tuple(enumerate(operands)), socket=socket, socket_type=socket_type, members=members)
 
     def __add__(self, other: Term, /) -> "Expr":
         """Builds the sum node."""
@@ -158,16 +163,16 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False):
 
 def math(operation: "rna_enums.NodeMathItems", /, *operands: Term, clamp: bool = False) -> Expr:
     """Builds Math node of one operation over its enabled inputs in order."""
-    return Expr(kind=bpy.types.ShaderNodeMath, inputs=tuple(enumerate(operands)), members={"operation": operation, "use_clamp": clamp})
+    return Expr.of(bpy.types.ShaderNodeMath, *operands, socket="Value", members={"operation": operation, "use_clamp": clamp})
 
 
 def vector(operation: "rna_enums.NodeVecMathItems", /, *operands: Term) -> Expr:
     """Builds Vector Math node of one operation over its enabled inputs in order."""
     scalar, scaled = operation in {"DOT_PRODUCT", "DISTANCE", "LENGTH"}, operation in {"SCALE", "REFRACT"}
     broadcast = tuple(operand if scaled and index == len(operands) - 1 else broadcast_term(operand, bpy.types.NodeSocketVector) for index, operand in enumerate(operands))
-    return Expr(
-        kind=bpy.types.ShaderNodeVectorMath,
-        inputs=tuple(enumerate(broadcast)),
+    return Expr.of(
+        bpy.types.ShaderNodeVectorMath,
+        *broadcast,
         members={"operation": operation},
         socket="Value" if scalar else "Vector",
         socket_type=bpy.types.NodeSocketFloat if scalar else bpy.types.NodeSocketVector,
@@ -282,7 +287,7 @@ def widest(*terms: Term) -> type[bpy.types.NodeSocket]:
 def typed_mix(socket_type: type[bpy.types.NodeSocket], factor: Term, a: Term, b: Term, *, blend: str) -> Expr:
     """Builds typed `ShaderNodeMix` over `factor`, `a`, and `b`."""
     shape = bpy.types.NodeSocketFloat if socket_type in SCALAR_SOCKETS else socket_type
-    return Expr(kind=bpy.types.ShaderNodeMix, inputs=tuple(enumerate((factor, a, b))), members={"data_type": DATA_TYPES[shape], "blend_type": blend}, socket=0, socket_type=shape)
+    return Expr.of(bpy.types.ShaderNodeMix, factor, a, b, members={"data_type": DATA_TYPES[shape], "blend_type": blend}, socket_type=shape)
 
 
 def combined_op(operation: str, a: Term, b: Term) -> Expr:
@@ -320,17 +325,17 @@ def broadcast_term(term: Term, socket_type: type[bpy.types.NodeSocket]) -> Term:
 
 def float_to_int(value: Scalar, /, *, rounding_mode: "rna_enums.NodeFloatToIntItems" = "ROUND") -> Expr:
     """Converts a float scalar to an integer via Blender 5.4 `FunctionNodeFloatToInt`."""
-    return Expr(kind=bpy.types.FunctionNodeFloatToInt, inputs=((0, value),), members={"rounding_mode": rounding_mode}, socket=0, socket_type=bpy.types.NodeSocketInt)
+    return Expr.of(bpy.types.FunctionNodeFloatToInt, value, members={"rounding_mode": rounding_mode}, socket_type=bpy.types.NodeSocketInt)
 
 
 def integer_math(operation: "rna_enums.NodeIntegerMathItems", /, *operands: Term) -> Expr:
     """Builds Blender 5.4 `FunctionNodeIntegerMath` over its enabled integer inputs in order."""
-    return Expr(kind=bpy.types.FunctionNodeIntegerMath, inputs=tuple(enumerate(operands)), members={"operation": operation}, socket=0, socket_type=bpy.types.NodeSocketInt)
+    return Expr.of(bpy.types.FunctionNodeIntegerMath, *operands, members={"operation": operation}, socket_type=bpy.types.NodeSocketInt)
 
 
 def boolean_math(operation: "rna_enums.NodeBooleanMathItems", /, *operands: Term) -> Expr:
     """Builds Blender 5.4 `FunctionNodeBooleanMath` over its enabled boolean inputs in order."""
-    return Expr(kind=bpy.types.FunctionNodeBooleanMath, inputs=tuple(enumerate(operands)), members={"operation": operation}, socket=0, socket_type=bpy.types.NodeSocketBool)
+    return Expr.of(bpy.types.FunctionNodeBooleanMath, *operands, members={"operation": operation}, socket_type=bpy.types.NodeSocketBool)
 
 
 def compare(

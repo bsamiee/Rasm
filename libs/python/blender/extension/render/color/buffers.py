@@ -8,26 +8,17 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import Lighting, LightingReading
-from rasm.imaging.color.identifiers import interop_space
-from rasm.imaging.color.processors import called, color_space, DisplayView, WorkingSpace
+from rasm.imaging.color.identifiers import named_space
+from rasm.imaging.color.processors import color_space, DisplayView, space_processor, WorkingSpace
 from rasm.imaging.files.buffers import premultiplied
 from rasm.imaging.files.images import ImageFile, read_file
-from rasm.records.faults import combined, Fault, Outcome, paired, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 from ...data.ids.images import disk_path, ImageTag, pixels, straight_alpha
 from ...data.rna.paths import rooted
 from .spaces import viewed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, /) -> Outcome[PyOpenColorIO.CPUProcessor]:
-    """Resolves both colorspaces and compiles their conversion through the config's processor cache."""
-    return (
-        paired(color_space(config, source).map(PyOpenColorIO.ColorSpace.getName), color_space(config, target).map(PyOpenColorIO.ColorSpace.getName))
-        .bind(lambda names: called(config.getProcessor, names, *names))
-        .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
-    )
 
 
 def read(image: bpy.types.Image, colorspace: str, /) -> Outcome[ImageFile]:
@@ -44,9 +35,7 @@ def normalized(image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, worki
             pass
 
     def convert(tag: ImageTag) -> Outcome[ImageFile]:
-        declared = (
-            option.of_optional(config.getColorSpace(tag.colorspace)).or_else_with(lambda: interop_space(config, tag.interop_id)).map(PyOpenColorIO.ColorSpace.getName).default_value(tag.colorspace)
-        )
+        declared = named_space(config, tag.colorspace, interop_id=tag.interop_id).map(PyOpenColorIO.ColorSpace.getName).default_value(tag.colorspace)
         host = WorkingSpace(name=tag.working_space, interop_id=tag.working_space_interop_id or None)
         unassociated = tag.is_data or tag.alpha_mode in {"CHANNEL_PACKED", "NONE"}
 
@@ -86,7 +75,7 @@ def lighting(image: bpy.types.Image | None, config: PyOpenColorIO.Config, /, *, 
     return (
         option
         .of_optional(image)
-        .map(lambda held: normalized(held, config, working=working).bind(lambda file: Lighting().read(config, file.pixels, working=file.colorspace)))
+        .map(lambda held: normalized(held, config, working=working).bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace)))
         .default_value(Ok(NOTHING))
     )
 
@@ -107,4 +96,4 @@ def editor_view(context: bpy.types.Context, image: bpy.types.Image, config: PyOp
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["editor_view", "lighting", "normalized", "read", "space_processor"]
+__all__ = ["editor_view", "lighting", "normalized", "read"]

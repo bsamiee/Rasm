@@ -2,19 +2,17 @@
 
 import builtins
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import partial
 from hashlib import blake2s
 from types import MappingProxyType
 from typing import Generic, TypeVar
 
 from bl_ui import UI_MT_list_item_context_menu
-from bl_ui.generic_ui_list import draw_ui_list
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
-from expression.extra.result import catch
-import msgspec
 
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 
@@ -22,7 +20,7 @@ from ...commands.modal import Gesture, Modal, Travel
 from ...commands.native import Operation
 from ...commands.operators import Answer, Call, Done, Empty, Operator
 from ...commands.placements import Placement
-from ...data.lifecycle.acquisitions import Classes, Tier
+from ...data.lifecycle.acquisitions import Classes, hook_draw, Tier
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition
@@ -38,30 +36,43 @@ from .rows import ConditionalRow, draw_button, FUNCTIONS, Keywords, operator_but
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Predicate[O: Struct] = Condition | Callable[[bpy.types.Context, bpy.types.UIList, O], Outcome[bool]]
-type MoveTarget = tuple[bpy.types.bpy_prop_collection_idprop[Struct], int, int]
+type Move = Callable[[bpy.types.Context, int, int], Outcome[None]]
+type Index = At | tuple[bpy.types.Region, str, str]
 T_co = TypeVar("T_co", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
 O_contra = TypeVar("O_contra", bound=Struct, contravariant=True, default=Struct)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class RegionSelection(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 region-owned active item index reference (`Region.active_item_index_get/set`)."""
+@dataclass(slots=True, kw_only=True)
+class Drag:
+    """Native list, visible slots and current item position during one gesture."""
 
-    region: bpy.types.Region
-    listtype_name: str
-    list_id: str
-
-
-class Drag(msgspec.Struct, frozen=True, kw_only=True):
-    """Visible storage slots and native selection captured when a drag starts."""
-
-    start: int
+    origin: int
+    current: int
     pitch: float
     rows: tuple[int, ...]
     size: int
     items: At
-    selection: At | RegionSelection
+    selection: Index
+
+    def place(self, move: Option[Move], context: bpy.types.Context, target: int) -> Outcome[None]:
+        try:
+            members = getattr(*self.items)
+            match self.current == target, len(members) == self.size:
+                case _, False:
+                    return Error(Fault.of(Reason.ABSENT, self.items[0], member=self.items[1]))
+                case True, _:
+                    return Ok(None)
+                case _:
+                    edit = move.map(lambda reorder: reorder(context, self.current, target)).default_with(lambda: Ok(members.move(self.current, target)))
+                    return edit.bind(lambda _: self.selected(target))
+        except (ReferenceError, TypeError, IndexError, RuntimeError) as error:
+            return Error(Fault.of(HostReason.REFUSED, self.items[0], error, member=self.items[1]))
+
+    def selected(self, target: int) -> Outcome[None]:
+        self.current = target
+        return write_index(self.selection, target)
 
 
 class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
@@ -82,7 +93,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
     icon: Option[str] = NOTHING
     where: Option[Predicate[O_contra]] = NOTHING
     enabled: Option[Predicate[O_contra]] = NOTHING
-    move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]] = NOTHING
+    move: Option[Move] = NOTHING
     filters: Option[builtins.type[bpy.types.PropertyGroup]] = NOTHING
     keywords: Keywords = MappingProxyType({})
 
@@ -109,10 +120,13 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
 
         def pick(collection: ResolvedMember[bpy.types.CollectionProperty], active: Option[ResolvedMember[bpy.types.IntProperty]], holder: Struct, context: bpy.types.Context) -> tuple[Struct, ...]:
             def selected(owner: Native, member: str) -> tuple[Struct, ...]:
-                index = active.map(lambda bound: bound.at(holder, context).starmap(getattr).default_value(-1)).default_with(
-                    lambda: option.of_optional(context.region).map(lambda region: region.active_item_index_get(name, list_instance(owner, member))).default_value(-1)
-                )
-                return tuple(struct_at(owner, (member, index), bpy.types.bpy_struct).to_list()) if 0 <= index < len(getattr(owner, member)) else ()
+                size = len(getattr(owner, member))
+                match active:
+                    case Some(bound):
+                        slot = bound.at(holder, context).map(read_index).default_value(-1)
+                    case _:
+                        slot = region_index(context, name, list_instance(owner, member)).map(lambda held: min(max(read_index(held), 0), size - 1)).default_value(-1)
+                return tuple(struct_at(owner, (member, slot), bpy.types.bpy_struct).to_list()) if 0 <= slot < size else ()
 
             return collection.at(holder, context).starmap(selected).default_value(())
 
@@ -159,21 +173,19 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
                 if collection.descriptor.prop.is_runtime and self.move.is_none()
                 else ()
             )
+            occupied = bool(getattr(*listing))
+            options = {key: value for key, value in keywords.items() if key in FUNCTIONS["template_list"].parameters}
+            if paths:
+                options.setdefault("rows", 4 if occupied else 1)
+            row = layout.row()
+            getattr(row, FUNCTIONS["template_list"].identifier)(name, list_id, *listing, *active, **options)
+            buttons = row.column(align=True)
             match paths:
-                case (items, index) if "rows" not in keywords:
-                    stock: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=list_id, list_path=items, active_index_path=index, **keywords)  # ty: ignore[invalid-argument-type]
-                    return stock
+                case (items, index):
+                    entry_buttons(identity, buttons, items, index, keywords, occupied=occupied)
                 case _:
-                    row = layout.row()
-                    options = {key: value for key, value in keywords.items() if key not in {"insertion_operators", "move_operators", "menu_class_name"}}
-                    getattr(row, FUNCTIONS["template_list"].identifier)(name, list_id, *listing, *active, **options)
-                    buttons = row.column(align=True)
-                    match paths:
-                        case (items, index):
-                            entry_buttons(identity, buttons, items, index, keywords, occupied=bool(getattr(*listing)))
-                        case _:
-                            pass
-                    return buttons
+                    pass
+            return buttons
 
         match collection.at(holder, context), selection.map(lambda bound: bound.at(holder, context)):
             case Nothing(), _:
@@ -240,7 +252,12 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
             dragging = supports_dragging(self.move, collection)
             active_prop = selection.map(lambda target: str(target.path[-1]))
             begin = partial(drag_began, self.where, name, collection.descriptor.prop, active_prop)
-            modal = Modal(gesture=Gesture.DRAG_Y, begin=begin, preview=partial(drag_previewed, self.move), restore=partial(drag_restored, self.move))
+            modal = Modal(
+                gesture=Gesture.DRAG_Y,
+                begin=begin,
+                preview=lambda context, drag, travel: drag.place(self.move, context, drag.rows[min(max(drag.origin + round(travel.dy / drag.pitch), 0), len(drag.rows) - 1)]).map(lambda _: NOTHING),
+                restore=lambda context, drag: drag.place(self.move, context, drag.rows[drag.origin]),
+            )
             return (
                 *self.attachment.to_list(),
                 *acquired_rows(self.children),
@@ -260,7 +277,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
         def fielded(attachment: Attachment[T_co]) -> Outcome[tuple[RowDraw, ...]]:
             return attachment.bound(identity).bind(
                 lambda attached: accumulated(
-                    realized((Property(target=Member(root=attached.form, path=(member,)), keywords={"text": ""}),), identity).map(lambda draw: partial(draw_grouped, attached, draw))
+                    Property(target=Member(root=attached.form, path=(member,)), keywords={"text": ""}).drawn(identity).map(lambda draw: partial(draw_grouped, attached, draw))
                     for member in annotated(attached.form)
                 )
             )
@@ -287,15 +304,6 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
             ) -> None:
                 editable = self.enabled.map(lambda predicate: eval_predicate(predicate, context, ui, item)).default_value(Ok(True))
 
-                def is_active_row() -> bool:
-                    match active_data, active_property, context.region:
-                        case bpy.types.bpy_struct() as owner, str(prop), _ if prop:
-                            return read_selection((owner, prop)) == index
-                        case _, _, bpy.types.Region() as region:
-                            return region.active_item_index_get(name, ui.list_id) == index
-                        case _:
-                            return False
-
                 def drawn_item(*, enabled: bool) -> None:
                     row = layout.row(align=True)
                     row.enabled = enabled
@@ -310,7 +318,8 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
                     match ui.layout_type:
                         case "DEFAULT":
                             seq.iter(lambda cell: cell(row, item, context))(shown)
-                            seq.iter(handle)(drag.filter(lambda _: is_active_row()).to_list())
+                            selected = Some((active_data, active_property)) if active_data is not None else region_index(context, name, ui.list_id)
+                            seq.iter(handle)(drag.filter(lambda _: selected.map(read_index).default_value(-1) == index).to_list())
                         case "COMPACT":
                             pass
 
@@ -318,15 +327,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
 
             def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: Struct, propname: str) -> tuple[list[int], list[int]]:
                 items: bpy.types.bpy_prop_collection[O_contra] = getattr(data, propname)
-                flag, held, where = ui.bitflag_filter_item, identity.telemetry.reported(eval_predicate), self.where.to_optional()
-                named = name_flags(ui, label, items)
-                match where:
-                    case None:
-                        flags = named
-                    case _:
-                        accepted = named or [flag] * len(items)
-                        hidden = ui.bitflag_item_never_show
-                        flags = [kept if kept and held(where, context, ui, item) == Some(True) else hidden for kept, item in zip(accepted, items, strict=True)]
+                flags = [identity.telemetry.settled(held).default_value(ui.bitflag_item_never_show) for held in filter_flags(self.where, label, context, ui, items)]
                 match order, label:
                     case _ if ui.use_filter_sort_lock:
                         return flags, []
@@ -351,7 +352,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
                 seq.iter(sorted_by)(option.of_optional(None if ui.use_filter_sort_lock else line.row(align=True)).to_list())
                 seq.iter(lambda form: seq.iter(lambda member: layout.prop(ui, member))(annotated(form)))(self.filters.to_list())
 
-            filtering = {"filter_items": filter_items} if self.where.is_some() or order.is_some() else {}
+            filtering = {"filter_items": filter_items} if dragging or self.where.is_some() or order.is_some() else {}
             declared = self.filters.map(lambda form: {"__annotations__": annotated(form), "draw_filter": draw_filter}).default_value({})
             return type(name, (bpy.types.UIList,), {"bl_idname": name, "draw_item": draw_item, **filtering, **declared})
 
@@ -360,14 +361,15 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
     @contextmanager
     def _menu(self, identity: Identity, name: str) -> Generator[Outcome[None]]:
         """Appends the menu rows to the list row context menu without private `_bpy_types` imports."""
-        with ExitStack() as stack:
-
-            def added(draw: RowDraw) -> None:
-                shown = partial(draw_list_menu, name, draw)
-                UI_MT_list_item_context_menu.append(shown)  # ty: ignore[invalid-argument-type]
-                stack.callback(UI_MT_list_item_context_menu.remove, shown)  # ty: ignore[invalid-argument-type]
-
-            yield realized(self.menu, identity).map(added)
+        match realized(self.menu, identity):
+            case Ok(draw):
+                remove = hook_draw(UI_MT_list_item_context_menu, partial(draw_list_menu, name, draw))
+                try:
+                    yield Ok(None)
+                finally:
+                    remove()
+            case Error(faults):
+                yield Error(faults)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -424,7 +426,7 @@ def item_property[P: bpy.types.Property](found: Option[str], fixed: bpy.types.St
     ).default_value(Ok(NOTHING))
 
 
-def supports_dragging(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]], collection: ResolvedMember[bpy.types.CollectionProperty]) -> bool:
+def supports_dragging(move: Option[Move], collection: ResolvedMember[bpy.types.CollectionProperty]) -> bool:
     """Whether the list reorders by drag: a stated move or a `bpy.props` collection."""
     return move.is_some() or collection.descriptor.prop.is_runtime
 
@@ -437,9 +439,17 @@ def list_instance(owner: Native, member: str, /) -> str:
     return blake2s(repr((owner_key(owner), member)).encode(), digest_size=16).hexdigest()
 
 
-def name_flags[O: Struct](ui: bpy.types.UIList, label: Option[str], items: "bpy.types.bpy_prop_collection[O]") -> list[int]:
-    """Uses the host's name filter and a single mask for the optional inversion."""
-    return label.map(lambda member: bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, ui.bitflag_filter_item, items, member, reverse=ui.use_filter_invert)).default_value([]) or []
+def filter_flags[O: Struct](where: Option[Predicate[O]], label: Option[str], context: bpy.types.Context, ui: bpy.types.UIList, items: "bpy.types.bpy_prop_collection[O]") -> tuple[Outcome[int], ...]:
+    """Computes the same original-index mask for the template and the drag."""
+    flag = ui.bitflag_filter_item
+    named = label.map(lambda member: bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, flag, items, member, reverse=ui.use_filter_invert)).default_value([]) or []
+    match where:
+        case Some(predicate):
+            accepted = named or [flag] * len(items)
+            hidden = ui.bitflag_item_never_show
+            return tuple(eval_predicate(predicate, context, ui, item).map(lambda show: flag if show else hidden) if kept else Ok(hidden) for kept, item in zip(accepted, items, strict=True))
+        case _:
+            return tuple(map(Ok, named))
 
 
 def selected_index(collection: ResolvedMember[bpy.types.CollectionProperty], active: ResolvedMember, owner: Struct) -> int:
@@ -459,19 +469,24 @@ def write_selected(collection: ResolvedMember[bpy.types.CollectionProperty], act
     )
 
 
-def read_selection(selection: At | RegionSelection) -> int:
+def region_index(context: bpy.types.Context, name: str, list_id: str) -> Option[Index]:
+    """Binds regional selection to Blender's opening region, including in a popup."""
+    return option.of_optional(context.region).map(lambda region: (region, name, list_id))
+
+
+def read_index(selection: Index) -> int:
     """Reads the current active item index from either a bound RNA property or a Blender 5.4 region."""
     match selection:
-        case RegionSelection(region=region, listtype_name=listtype_name, list_id=list_id):
+        case (region, listtype_name, list_id):
             return region.active_item_index_get(listtype_name, list_id)
         case (owner, member):
             return int(getattr(owner, member))
 
 
-def update_selection(selection: At | RegionSelection, row: int) -> Outcome[None]:
+def write_index(selection: Index, row: int) -> Outcome[None]:
     """Updates the active item index on either a bound RNA property or a Blender 5.4 region."""
     match selection:
-        case RegionSelection(region=region, listtype_name=listtype_name, list_id=list_id):
+        case (region, listtype_name, list_id):
             try:
                 region.active_item_index_set(listtype_name, list_id, row)
             except (RuntimeError, ReferenceError, TypeError) as error:
@@ -500,10 +515,10 @@ def ranked_item(prop: bpy.types.Property, item: Struct) -> tuple[bool, object]:
     return position.is_none(), position.default_value(0)
 
 
-def draw_list_menu(name: str, draw: RowDraw, menu: bpy.types.Menu, context: bpy.types.Context) -> None:
+def draw_list_menu(name: str, draw: RowDraw, menu: UI_MT_list_item_context_menu, context: bpy.types.Context) -> None:
     """Draws the menu rows while the clicked list is the named list."""
     seq.iter(lambda layout: draw(layout, context, context))(
-        option.of_optional(menu.layout).filter(lambda _: option.of_optional(context.ui_list).filter(lambda ui: ui.bl_idname == name).is_some()).to_list()
+        option.of_optional(getattr(menu, "layout", None)).filter(lambda _: option.of_optional(context.ui_list).filter(lambda ui: ui.bl_idname == name).is_some()).to_list()
     )
 
 
@@ -527,79 +542,33 @@ def drag_began[O: Struct](where: Option[Predicate[O]], name: str, collection: bp
         found: Option[Struct] = option.of_optional(try_downcast(bpy.types.bpy_struct, getattr(context, member, None)))
         return found.to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=member))
 
-    def resolve_selection(ui: bpy.types.UIList) -> Outcome[At | RegionSelection]:
+    def resolve_selection(ui: bpy.types.UIList) -> Outcome[Index]:
         match active_prop:
             case Some(index_name):
                 return pointer(active_key(name)).map(lambda chosen: (chosen, index_name))
             case Nothing():
-                return (
-                    option
-                    .of_optional(context.region)
-                    .map(lambda region: RegionSelection(region=region, listtype_name=name, list_id=ui.list_id))
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, "bpy.context", member="region"))
-                )
+                return region_index(context, name, ui.list_id).to_result_with(lambda: Fault.of(Reason.ABSENT, "bpy.context", member="region"))
 
     def state(ui: bpy.types.UIList, data: Struct) -> Outcome[Drag]:
         items = collection.identifier
         members: bpy.types.bpy_prop_collection[O] = getattr(data, items)
-        named = name_flags(ui, item_name(collection), members) or [ui.bitflag_filter_item] * len(members)
-        shown = ((index, item) for index, (flag, item) in enumerate(zip(named, members, strict=True)) if flag)
-        visible = accumulated(where.map(lambda predicate: eval_predicate(predicate, context, ui, item)).default_value(Ok(True)).map(lambda keep: (index, keep)) for index, item in shown)
+        mask = accumulated(filter_flags(where, item_name(collection), context, ui, members))
 
-        def built(selection: At | RegionSelection) -> Outcome[Drag]:
-            pitch = float(Metrics.read().unit) * (1.0 if ui.use_filter_sort_reverse else -1.0)
-            origin = read_selection(selection)
+        def built(selection: Index, flags: tuple[int, ...]) -> Outcome[Drag]:
+            rows = tuple(index for index, flag in enumerate(flags) if flag & ui.bitflag_filter_item) if flags else tuple(range(len(members)))
+            displayed = rows[::-1] if ui.use_filter_sort_reverse else rows
+            current = read_index(selection)
             return (
-                visible
-                .map(lambda flags: tuple(index for index, keep in flags if keep))
-                .filter_with(lambda rows: origin in rows, lambda _: Fault.of(Reason.ABSENT, items, member=f"index {origin}"))
-                .map(lambda rows: Drag(start=rows.index(origin), pitch=pitch, rows=rows, size=len(members), items=(data, items), selection=selection))
+                Ok(displayed)
+                .filter_with(lambda slots: current in slots, lambda _: Fault.of(Reason.ABSENT, items, member=current))
+                .map(
+                    lambda slots: Drag(origin=slots.index(current), current=current, pitch=-float(Metrics.read(context).unit), rows=slots, size=len(members), items=(data, items), selection=selection)
+                )
             )
 
-        return resolve_selection(ui).bind(built)
+        return joined(built, resolve_selection(ui), mask)
 
     return joined(state, option.of_optional(context.ui_list).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="ui_list")), pointer(name))
-
-
-def drag_previewed(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]], context: bpy.types.Context, state: Drag, travel: Travel) -> Outcome[Option[str]]:
-    """Places the dragged item at the row the travel reaches."""
-    row = min(max(state.start + round(travel.dy / state.pitch), 0), len(state.rows) - 1)
-    return drag_placed(move, context, state, state.rows[row]).map(lambda _: NOTHING)
-
-
-def drag_restored(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]], context: bpy.types.Context, state: Drag) -> Outcome[None]:
-    """Returns the dragged item to its row at press."""
-    return drag_placed(move, context, state, state.rows[state.start])
-
-
-def drag_placed(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]], context: bpy.types.Context, state: Drag, target: int) -> Outcome[None]:
-    """Moves the selected item to the clamped target row and updates the bound or region-owned selection."""
-
-    @catch(exception=ReferenceError)
-    def targeted() -> MoveTarget:
-        members, selected = getattr(*state.items), read_selection(state.selection)
-        current = selected if len(members) == state.size and 0 <= selected < state.size else -1
-        return members, current, target
-
-    def reordered(placement: MoveTarget) -> Outcome[None]:
-        members, current, row = placement
-
-        def native_move() -> Outcome[None]:
-            try:
-                members.move(current, row)
-            except (TypeError, IndexError) as error:
-                return Error(Fault.of(HostReason.REFUSED, "bpy_prop_collection.move", error))
-            return Ok(None)
-
-        match current:
-            case -1:
-                return Error(Fault.of(Reason.ABSENT, state.items[0], member=state.items[1]))
-            case _ if row != current:
-                return move.map(lambda reorder: reorder(context, current, row)).default_with(native_move).bind(lambda _: update_selection(state.selection, row))
-            case _:
-                return Ok(None)
-
-    return targeted().map_error(partial(Fault.of, HostReason.REFUSED, state.items[1])).bind(reordered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

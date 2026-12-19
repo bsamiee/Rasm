@@ -48,23 +48,23 @@ pkg = {addon.__name__!r}
 operators = getattr(bpy.ops, {identity.manifest.id!r})
 adding = {offered.adding.key!r}
 
-def handlers():
-    return {{name: tuple(value) for name in dir(bpy.app.handlers) if isinstance(value := getattr(bpy.app.handlers, name), list)}}
+def state():
+    handlers = {{name: tuple(value) for name in dir(bpy.app.handlers) if isinstance(value := getattr(bpy.app.handlers, name), list)}}
+    return handlers, adding in dir(operators)
 
-baseline = handlers()
-assert adding not in dir(operators)
-assert bpy.ops.preferences.addon_enable(module=pkg) == {{'FINISHED'}}
-enabled = handlers()
-assert enabled != baseline
-assert adding in dir(operators)
+def enable():
+    assert bpy.ops.preferences.addon_enable(module=pkg) == {{'FINISHED'}}
+    handlers, present = state()
+    assert present
+    return {{name: len(value) for name, value in handlers.items()}}
 
+baseline, present = state()
+assert not present
+enabled = enable()
+assert enabled != {{name: len(value) for name, value in baseline.items()}}
 assert bpy.ops.preferences.addon_disable(module=pkg) == {{'FINISHED'}}
-assert handlers() == baseline
-assert adding not in dir(operators)
-
-assert bpy.ops.preferences.addon_enable(module=pkg) == {{'FINISHED'}}
-assert {{name: len(value) for name, value in handlers().items()}} == {{name: len(value) for name, value in enabled.items()}}
-assert adding in dir(operators)
+assert state() == (baseline, False)
+assert enable() == enabled
 
 scene = bpy.context.scene
 before = {{entry.name for entry in scene.compositor_effects}}

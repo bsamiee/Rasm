@@ -1,12 +1,12 @@
 """Wide-gamut and HDR-aware before/after compare in the image editor."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import auto, Enum
 from functools import cache, cached_property, partial
-from typing import Annotated, ClassVar, Final, Self
+from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, Ok, Option, Some
 from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -22,16 +22,15 @@ from ...data.rna.conditions import Condition
 from ...data.rna.descriptors import Value, written
 from ...data.rna.enums import enum_choices
 from ...data.rna.paths import RnaPath, root_in, rooted
-from ...data.rna.snapshots import assigned
 from ...settings.attachments import Attached, Attachment
-from ..drawing.canvas import Align, Canvas, ColorTransfer, configured, DECODED, draw_batch, DrawType, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED
+from ..drawing.canvas import Align, Canvas, ColorTransfer, configured, DECODED, draw_batch, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED
 from ..drawing.handlers import Refresh
 from ..elements.gizmos import GizmoGroup, point_handle, TargetHandler
 from ..layout.members import Member
 from ..layout.rows import Layout, native_row, Property
 from ..resources.icons import Icon
 from ..resources.previews import Texture
-from ..resources.theme import Color, display_color, HdrDisplay, Metrics
+from ..resources.theme import Color, display_color, hdr_active, Metrics
 from .views import framed, HANDLE, image_type, overlaid, RENDER_VIEWER
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -69,112 +68,95 @@ class Showing(bpy.types.PropertyGroup):
     mode: Annotated[str, bpy.props.EnumProperty(name="Compare", description="Layout to show, hiding the before frame while it shows in this layout", items=MODES)]
 
 
-class CompareLayout(msgspec.Struct, frozen=True, kw_only=True):
-    """Compare layout in region pixels: the before plate, the clip it draws in, the split rule, and the captions."""
-
-    plate: Rect
-    clip: Rect
-    rule: Option[Rect]
-    captions: tuple[tuple[str, float, float, Align], ...]
-
-    @classmethod
-    def of(cls, compare: Compare, frame: Rect, bounds: Rect, size: tuple[float, float], names: tuple[str, str], metrics: Metrics, text: float) -> Self:
-        """Lays out the plate inside visible bounds with the before and shown captions on either side of the split."""
-        (width, height), right, top = size, bounds.x + bounds.width, bounds.y + bounds.height
-        gap, inset = metrics.line(1.0), metrics.margin
-        plate = Rect(x=frame.x + (frame.width - width) / 2, y=frame.y + (frame.height - height) / 2, width=width, height=height)
-        low, high, left = max(frame.y, bounds.y), min(frame.y + frame.height, top), max(frame.x, bounds.x)
-        first, last = reversed(names) if compare.swapped else names
-        match Mode[compare.mode]:
-            case Mode.SIDE_BY_SIDE:
-                beside = msgspec.structs.replace(plate, x=frame.x + frame.width + gap if compare.swapped else frame.x - gap - width)
-                outer = (beside.x + inset, Align.START) if compare.swapped else (beside.x + width - inset, Align.END)
-                inner = (frame.x + frame.width - inset, Align.END) if compare.swapped else (frame.x + inset, Align.START)
-                captions = ((names[0], outer[0], high - inset - text, outer[1]), (names[1], inner[0], high - inset - text, inner[1]))
-                return cls(plate=beside, clip=beside, rule=NOTHING, captions=captions)
-            case Mode.VERTICAL_WIPE:
-                at = frame.x + compare.split * frame.width
-                cut = min(max(at, bounds.x), right)
-                clip = msgspec.structs.replace(bounds, x=cut, width=right - cut) if compare.swapped else msgspec.structs.replace(bounds, width=cut - bounds.x)
-                captions = ((first, at - inset, high - inset - text, Align.END), (last, at + inset, high - inset - text, Align.START))
-                rule = Some(Rect(x=at, y=low, width=0.0, height=high - low)) if bounds.x <= at < right and high > low else NOTHING
-                return cls(plate=plate, clip=clip, rule=rule, captions=captions if rule.is_some() else ())
-            case Mode.HORIZONTAL_WIPE:
-                at = frame.y + (1.0 - compare.split) * frame.height
-                cut = min(max(at, bounds.y), top)
-                clip = msgspec.structs.replace(bounds, height=cut - bounds.y) if compare.swapped else msgspec.structs.replace(bounds, y=cut, height=top - cut)
-                captions = ((first, left + inset, at + inset, Align.START), (last, left + inset, at - inset - text, Align.START))
-                length = min(frame.right, right) - left
-                rule = Some(Rect(x=left, y=at, width=length, height=0.0)) if bounds.y <= at < top and length > 0.0 else NOTHING
-                return cls(plate=plate, clip=clip, rule=rule, captions=captions if rule.is_some() else ())
-            case Mode.OFF:
-                return cls(plate=plate, clip=bounds, rule=NOTHING, captions=())
+def _composition(
+    compare: Compare, frame: Rect, bounds: Rect, size: tuple[float, float], names: tuple[str, str], metrics: Metrics, text: float, /
+) -> tuple[Rect, Rect, Rect | None, tuple[tuple[str, float, float, Align], ...]]:
+    """Places the before image and its captions relative to the visible frame."""
+    width, height = size
+    visible = frame.intersection(bounds)
+    gap, inset = metrics.line(1.0), metrics.margin
+    center_x, center_y = frame.center
+    plate = frame.located(center_x - width / 2, center_y - height / 2, width, height)
+    line = visible.top - inset - text
+    mode = Mode[compare.mode]
+    match mode:
+        case Mode.OFF:
+            return plate, bounds, None, ()
+        case Mode.SIDE_BY_SIDE:
+            beside = plate.located(frame.right + gap if compare.swapped else frame.x - gap - width, plate.y, width, height)
+            outer, inner = ((beside.x + inset, Align.START), (frame.right - inset, Align.END)) if compare.swapped else ((beside.right - inset, Align.END), (frame.x + inset, Align.START))
+            return beside, beside, None, ((names[0], outer[0], line, outer[1]), (names[1], inner[0], line, inner[1]))
+        case _:
+            first, last = reversed(names) if compare.swapped else names
+            across = mode is Mode.VERTICAL_WIPE
+            fraction = compare.split if across else 1.0 - compare.split
+            origin, extent = (frame.x, frame.width) if across else (frame.y, frame.height)
+            start, end = (bounds.x, bounds.right) if across else (bounds.y, bounds.top)
+            at = origin + fraction * extent
+            cut = max(start, min(at, end))
+            low, high = (cut, end) if compare.swapped == across else (start, cut)
+            if across:
+                clip = bounds.located(low, bounds.y, high - low, bounds.height)
+                rule = bounds.located(at, visible.y, 0.0, visible.height) if start <= at < end and visible.height > 0.0 else None
+                captions = ((first, at - inset, line, Align.END), (last, at + inset, line, Align.START))
+            else:
+                clip = bounds.located(bounds.x, low, bounds.width, high - low)
+                rule = bounds.located(visible.x, at, visible.width, 0.0) if start <= at < end and visible.width > 0.0 else None
+                captions = ((first, visible.x + inset, at + inset, Align.START), (last, visible.x + inset, at - inset - text, Align.START))
+            return plate, clip, rule, captions if rule is not None else ()
 
 
-class CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
-    """Part drawing the wide-gamut / HDR-aware before frame in the editor's display channels, with split rule and captions."""
+def _draw_compare(compare: Callable[[bpy.types.Context], Option[Compare]], state: Texture[tuple[str, str]], canvas: Canvas, /) -> None:
+    """Draws the before frame in the editor's display channels with its split rule and captions."""
+    (texture, names), metrics = state, canvas.metrics
+    style = metrics.styles.widget
+    tint = display_color(metrics.preferences.themes[0].image_editor.metadatatext)
+    strokes = (*((shadow.color, shadow.offset) for shadow in Shadow.of(metrics).to_list()), (tint, (0.0, 0.0)))
 
-    draw_type: ClassVar[DrawType] = "POST_PIXEL"
-    read: Callable[[Metrics], Outcome[Option[Texture[tuple[str, str]]]]]
-    compare: Callable[[bpy.types.Context], Option[Compare]]
-
-    def drawn(self, state: Texture[tuple[str, str]], canvas: Canvas) -> None:
-        """Draws the plate preserving wide-gamut and HDR values when HDR display output is active, then rule and captions."""
-        (texture, names), metrics = state, canvas.metrics
-        style = metrics.styles.widget
-        tint = display_color(metrics.preferences.themes[0].image_editor.metadatatext)
-        strokes = (*((shadow.color, shadow.offset) for shadow in Shadow.of(metrics).to_list()), (tint, (0.0, 0.0)))
-
-        def pictured(plate: Rect, channels: str, *, preserve_hdr: bool) -> None:
-            match channels:
-                case "COLOR":
-                    Canvas.picture(texture, plate, blend="NONE", transfer=ColorTransfer.RAW)
-                case "COLOR_ALPHA":
-                    Canvas.checkered(plate, metrics.checker())
-                    Canvas.picture(texture, plate, blend="ALPHA_PREMULT", transfer=ColorTransfer.RAW)
-                case channel if (shown := {"RED": 0, "GREEN": 1, "BLUE": 2, "ALPHA": 3}.get(channel)) is not None:
-                    shader, quad = channeled_program()
-                    with Canvas.mapped(plate):
-                        draw_batch(
-                            quad,
-                            configured(
-                                (shader, UNCLIPPED),
-                                partial(shader.uniform_sampler, "image", texture),
-                                partial(shader.uniform_int, "shown", shown),
-                                partial(shader.uniform_bool, "preserveHdr", preserve_hdr),
-                            ),
-                        )
-                case _:
-                    pass
-
-        def ruled(rule: Rect) -> None:
-            lines = canvas.lines(1.0)
-
-            def stroked(entry: tuple[Color, tuple[float, float]]) -> None:
-                shade, (dx, dy) = entry
-                with Canvas.mapped(msgspec.structs.replace(rule, x=rule.x + dx, y=rule.y + dy)):
-                    draw_batch(diagonal_batch(), configured(lines, partial(lines[0].uniform_float, "color", shade)))
-
-            seq.iter(stroked)(strokes)
-
-        def composed(laid: CompareLayout, channels: str, *, preserve_hdr: bool) -> None:
-            canvas.clipped(laid.clip, partial(pictured, laid.plate, channels, preserve_hdr=preserve_hdr))
-            seq.iter(ruled)(laid.rule.to_list())
-            seq.iter(lambda row: canvas.label(row[0], (row[1], row[2]), tint, FontStyle(size=style, align=row[3])))(laid.captions)
-
-        match canvas.space:
-            case bpy.types.SpaceImageEditor(display_channels=channels, zoom=zoom, render_scene=render_scene):
-                across, up = float(zoom[0]), float(zoom[1])
-                match self.compare(bpy.context):
-                    case Some(compare):
-                        laid = CompareLayout.of(compare, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
-                        texture.filter_mode(min(across, up) < 1.0)
-                        hdr = HdrDisplay.read(bpy.context.window, render_scene or bpy.context.scene)
-                        canvas.clipped(canvas.extent, partial(composed, laid, channels, preserve_hdr=hdr.active))
-                    case _:
-                        return
+    def pictured(plate: Rect, channels: str, *, preserve_hdr: bool) -> None:
+        match channels:
+            case "COLOR":
+                Canvas.picture(texture, plate, blend="NONE", transfer=ColorTransfer.RAW)
+            case "COLOR_ALPHA":
+                Canvas.checkered(plate, metrics.checker())
+                Canvas.picture(texture, plate, blend="ALPHA_PREMULT", transfer=ColorTransfer.RAW)
+            case channel if (shown := {"RED": 0, "GREEN": 1, "BLUE": 2, "ALPHA": 3}.get(channel)) is not None:
+                shader, quad = channeled_program()
+                with Canvas.mapped(plate):
+                    draw_batch(
+                        quad,
+                        configured(
+                            (shader, UNCLIPPED),
+                            partial(shader.uniform_sampler, "image", texture),
+                            partial(shader.uniform_int, "shown", shown),
+                            partial(shader.uniform_bool, "preserveHdr", preserve_hdr),
+                        ),
+                    )
             case _:
-                return
+                pass
+
+    def ruled(rule: Rect) -> None:
+        lines = canvas.lines(1.0)
+
+        def stroked(entry: tuple[Color, tuple[float, float]]) -> None:
+            shade, (dx, dy) = entry
+            with Canvas.mapped(rule.translated(dx, dy)):
+                draw_batch(diagonal_batch(), configured(lines, partial(lines[0].uniform_float, "color", shade)))
+
+        seq.iter(stroked)(strokes)
+
+    match canvas.space, compare(bpy.context):
+        case bpy.types.SpaceImageEditor(display_channels=channels, zoom=zoom, render_scene=render_scene), Some(held):
+            across, up = float(zoom[0]), float(zoom[1])
+            plate, clip, rule, captions = _composition(held, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
+            texture.filter_mode(min(across, up) < 1.0)
+            hdr = hdr_active(bpy.context.window, render_scene or bpy.context.scene)
+            canvas.clipped(clip, partial(pictured, plate, channels, preserve_hdr=hdr))
+            seq.iter(ruled)(() if rule is None else (rule,))
+            for label, x, y, align in captions:
+                canvas.label(label, (x, y), tint, FontStyle(size=style, align=align))
+        case _:
+            return
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -209,22 +191,22 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    def screened[T: bpy.types.PropertyGroup](self, call: Call[T], change: Callable[[Compare], Mapping[RnaPath, Value]]) -> Outcome[Answer]:
+    def screened[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[Compare], Value]) -> Outcome[Answer]:
         """Writes one change of the calling screen's compare."""
-        return rooted(bpy.types.Screen, call.context).bind(lambda screen: self.state.read(call.identity, screen)).bind(lambda held: assigned(held, change(held))).map(lambda _: Done())
+        return rooted(bpy.types.Screen, call.context).bind(lambda screen: self.state.read(call.identity, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Done())
 
     def show_compare(self, call: Call[Showing]) -> Outcome[Answer]:
         """Show the before frame in a layout, hiding it while it shows in that layout."""
         wanted = call.properties.mode
-        return self.screened(call, lambda held: {("mode",): Mode.OFF.name if held.mode == wanted else wanted})
+        return self.screened(call, ("mode",), lambda held: Mode.OFF.name if held.mode == wanted else wanted)
 
     def mirror_split(self, call: Call[Empty]) -> Outcome[Answer]:
         """Mirror the wipe across the frame."""
-        return self.screened(call, lambda held: {("split",): 1.0 - held.split})
+        return self.screened(call, ("split",), lambda held: 1.0 - held.split)
 
     def swap_sides(self, call: Call[Empty]) -> Outcome[Answer]:
         """Draw the before frame on the other side of the split."""
-        return self.screened(call, lambda held: {("swapped",): not held.swapped})
+        return self.screened(call, ("swapped",), lambda held: not held.swapped)
 
     @cached_property
     def showing(self) -> Operator[Showing]:
@@ -314,7 +296,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 self.mirroring,
                 self.swapping,
                 GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=lambda context: Ok(self.wiped(attached, context)), condition=Some(self.shown)),
-                overlaid(CompareOverlay(read=partial(self.read, identity), compare=partial(self.compared, attached)), self.shown, refreshes),
+                overlaid(partial(self.read, identity), partial(_draw_compare, partial(self.compared, attached)), self.shown, refreshes),
                 COMPARE_PROGRAMS,
             )
 

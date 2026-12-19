@@ -1,6 +1,6 @@
 """Registration and access for Blender form pointer properties."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from dataclasses import dataclass
 import datetime
@@ -153,17 +153,19 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     def hosts(self) -> tuple[Host, ...]:
         """Returns file hosts of owner class, embedded IDs, nodes, and view layers included."""
+        candidates: Iterable[Host]
         match self.owner:
             case owner if issubclass(owner, bpy.types.ViewLayer):
-                return tuple(layer for scene in bpy.data.scenes for layer in scene.view_layers if isinstance(layer, owner))
+                candidates = (layer for scene in bpy.data.scenes for layer in scene.view_layers)
             case owner if issubclass(owner, bpy.types.Node):
-                return tuple(node for tree in node_trees() for node in tree.nodes if isinstance(node, owner))
+                candidates = (node for tree in node_trees() for node in tree.nodes)
             case owner if issubclass(owner, bpy.types.NodeTree):
-                return tuple(tree for tree in node_trees() if isinstance(tree, owner))
+                candidates = node_trees()
             case owner if issubclass(bpy.types.NodeTree, owner):
-                return tuple(dict.fromkeys((*filter(lambda block: isinstance(block, owner), bpy.data.all_ids), *node_trees())))
+                candidates = dict.fromkeys((*bpy.data.all_ids, *node_trees()))
             case owner:
-                return tuple(block for block in bpy.data.all_ids if isinstance(block, owner))
+                candidates = bpy.data.all_ids
+        return tuple(item for item in candidates if isinstance(item, owner))
 
     # --- [PERSISTENCE]
 
@@ -219,16 +221,17 @@ class Attachment(Generic[G_co]):  # ruff: ignore[non-pep695-generic-class]
         """Binds to registered pointer target."""
         name = identity.identifier(self.key)
 
-        def registered(target: bpy.types.Struct) -> Outcome[Attached[G_co]]:
-            form: object = bpy.types.PropertyGroup.bl_rna_get_subclass_py(target.identifier)
-            match form:
-                case type() if issubclass(form, self.form):
-                    return Ok(Attached(name=name, owner=self.owner, form=form))
-                case _:
-                    return Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
-
         def attached(member: Descriptor[bpy.types.PointerProperty]) -> Outcome[Attached[G_co]]:
-            return option.of_optional(member.prop.fixed_type).to_result_with(lambda: Fault.of(Reason.ABSENT, member.prop, member="fixed type")).bind(registered)
+            match member.prop.fixed_type:
+                case None:
+                    return Error(Fault.of(Reason.ABSENT, member.prop, member="fixed type"))
+                case target:
+                    form: object = bpy.types.PropertyGroup.bl_rna_get_subclass_py(target.identifier)
+                    match form:
+                        case type() if issubclass(form, self.form):
+                            return Ok(Attached(name=name, owner=self.owner, form=form))
+                        case _:
+                            return Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
 
         return Descriptor.resolve(self.owner, (name,), bpy.types.PointerProperty).bind(attached)
 
@@ -281,25 +284,18 @@ def skipped_paths(struct: Struct, incoming: Snapshot | None = None) -> frozenset
         return frozenset(path for path in prefixes for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
 
     def paths(owner: Struct, path: RnaPath) -> Generator[RnaPath]:
-        members = tuple((descriptor.prop, (*path, descriptor.prop.identifier)) for descriptor in Descriptor.saved(owner))
-        yield from (slot for prop, slot in members if prop.is_skip_preset)
-        yield from (
-            nested
-            for prop, slot in members
-            if not prop.is_skip_preset
-            if isinstance(prop, bpy.types.PointerProperty)
-            for group in (getattr(owner, prop.identifier),)
-            if isinstance(group, bpy.types.PropertyGroup)
-            for nested in paths(group, slot)
-        )
-        yield from (
-            nested
-            for prop, slot in members
-            if isinstance(prop, bpy.types.CollectionProperty) and not prop.is_skip_preset
-            for step, group in collection_rows(owner, prop)
-            if isinstance(group, bpy.types.PropertyGroup)
-            for nested in paths(group, (*slot, step))
-        )
+        for descriptor in Descriptor.saved(owner):
+            prop = descriptor.prop
+            slot = (*path, prop.identifier)
+            match prop:
+                case _ if prop.is_skip_preset:
+                    yield slot
+                case bpy.types.PointerProperty() if isinstance(group := getattr(owner, prop.identifier), bpy.types.PropertyGroup):
+                    yield from paths(group, slot)
+                case bpy.types.CollectionProperty():
+                    yield from (nested for step, item in collection_rows(owner, prop) if isinstance(item, bpy.types.PropertyGroup) for nested in paths(item, (*slot, step)))
+                case _:
+                    pass
 
     return frozenset(paths(struct, ()))
 

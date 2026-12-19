@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from functools import partial
 from types import MappingProxyType
-from typing import Final, Protocol, runtime_checkable
+from typing import Final
 
 import bpy
 import numpy
@@ -11,17 +11,6 @@ import numpy
 from .descriptors import Descriptor
 from .enums import choices
 from .properties import replaced_keywords
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-@runtime_checkable
-class BytesProperty(Protocol):
-    """Blender 5.4 `bpy_prop` exposing raw `BYTE_STRING` bytes via `as_bytes()`."""
-
-    def as_bytes(self) -> bytes:
-        """Returns raw bytes without UTF-8 decoding."""
-
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -90,7 +79,7 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
 def byte_default(prop: bpy.types.StringProperty, /) -> bytes:
     """Reads a `BYTE_STRING` default without UTF-8 loss via Blender 5.4 `as_bytes()`."""
     match prop.path_resolve("default", False):  # ruff: ignore[boolean-positional-value-in-call]
-        case BytesProperty() as raw:
+        case bpy.types.bpy_prop() as raw:
             return raw.as_bytes()
         case bytes(raw_bytes):
             return raw_bytes

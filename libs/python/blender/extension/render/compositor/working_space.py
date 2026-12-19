@@ -13,6 +13,7 @@ import msgspec
 import numpy
 import PyOpenColorIO
 
+from rasm.imaging.color.processors import space_processor
 from rasm.records.faults import accumulated, Outcome
 
 from ...data.lifecycle.events import updated
@@ -21,7 +22,6 @@ from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Resou
 from ...data.rna.descriptors import Descriptor, written
 from ...nodes.addressing import interface_sockets
 from ...settings.storage import Stored
-from ..color.buffers import space_processor
 from .inputs import interface_input
 
 # --- [MODELS] ---------------------------------------------------------------------------

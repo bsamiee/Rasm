@@ -2,7 +2,7 @@
 
 from functools import partial
 from itertools import chain
-from typing import Annotated, ClassVar
+from typing import Annotated
 
 from bl_ui.space_view3d import VIEW3D_MT_select_object
 import bpy
@@ -17,8 +17,8 @@ from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.conditions import chosen, Scenes, scope_choice, SCOPE_COLLECTION
 from ...data.rna.descriptors import Value
 from ...data.rna.paths import RnaPath, root_in, rooted, subclass
-from ...data.rna.snapshots import Applied, assigned, Snapshot
-from ...settings.attachments import Attached, Attachment
+from ...data.rna.snapshots import Applied, Snapshot
+from ...settings.recovery import Recovery
 from ...ui.elements.menus import Append
 from ...ui.layout.lists import ItemList
 from ...ui.layout.members import Member
@@ -29,14 +29,6 @@ from .emitters import emitters, emitting, strengths
 from .photometry import TEMPERATURE
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Solo(bpy.types.PropertyGroup):
-    """Emitter visibility before solo, held while solo hides the emitter."""
-
-    hidden: Annotated[bool, bpy.props.BoolProperty(name="Hidden", description="Solo hides the emitter")]
-    render: Annotated[bool, bpy.props.BoolProperty(name="Render", description="Shown in renders before solo", default=True)]
-    viewport: Annotated[bool, bpy.props.BoolProperty(name="Viewport", description="Shown in viewports before solo", default=True)]
 
 
 class Bulk(bpy.types.PropertyGroup):
@@ -60,13 +52,9 @@ class Emissives(bpy.types.PropertyGroup):
 class LightList(msgspec.Struct, frozen=True, kw_only=True):
     """Emitter list with solo, bulk, and select operators."""
 
-    solo: ClassVar[Attachment[Solo]] = Attachment(key="solo", form=Solo, owner=bpy.types.Object)
-
     def acquisitions(self, _identity: Identity) -> Outcome[Acquisitions]:
-        """Returns solo attachment, emissive select menu entry, and section."""
-        return subclass(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(
-            lambda menu: (self.solo, Append(target=menu, rows=(OperatorButton(target=emissives_select),)), *acquired_rows((self.section(),)))
-        )
+        """Returns the emissive select menu entry and the light list section."""
+        return subclass(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, rows=(OperatorButton(target=emissives_select),)), *acquired_rows((self.section(),))))
 
     @staticmethod
     def section() -> Section:
@@ -95,14 +83,14 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
                 *(
                     Property(target=Member(root=kind, path=(member,), reach=Some(partial(light, kind))))
                     for kind, members in (
+                        (bpy.types.Light, ("exposure", "normalize", "use_temperature", "temperature")),
                         (bpy.types.PointLight, ("energy", "shadow_soft_size")),
-                        (bpy.types.SpotLight, ("energy", "shadow_soft_size")),
-                        (bpy.types.AreaLight, ("energy", "size", "spread")),
+                        (bpy.types.SpotLight, ("energy", "shadow_soft_size", "spot_size", "spot_blend")),
+                        (bpy.types.AreaLight, ("energy", "shape", "size", "size_y", "spread")),
                         (bpy.types.SunLight, ("energy", "angle")),
                     )
                     for member in members
                 ),
-                *(Property(target=Member(root=bpy.types.Light, path=(member,), reach=Some(partial(light, bpy.types.Light)))) for member in ("exposure", "normalize", "use_temperature", "temperature")),
                 OperatorButton(target=light_bulk),
                 OperatorButton(target=emissives_select),
             ),
@@ -117,50 +105,28 @@ def picked(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.View
     return accumulated(ObjectState(selected=Some(item in chosen_items)).apply(item, (view_layer,)) for item in view_layer.objects).map(lambda _: None)
 
 
-def shown_state(*, render: bool, viewport: bool) -> Snapshot:
-    """Returns `Object` snapshot writing render and viewport visibility."""
-    return Snapshot.of(bpy.types.Object, {("hide_render",): not render, ("hide_viewport",): not viewport})
-
-
-def restored_visibility(item: bpy.types.Object, solo: Attached[Solo]) -> Outcome[None]:
-    """Restores emitter visibility solo held, clearing its solo mark."""
-    held = solo.struct(item)
-    return shown_state(render=held.render, viewport=held.viewport).apply(item).outcome.bind(lambda _: assigned(held, {("hidden",): False}))
+def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, identity: Identity, /) -> Outcome[Answer]:
+    recovery = Recovery.before_after(identity, "solo")
+    hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True, ("hide_viewport",): True})
+    wanted = frozenset(item for item in emitters(scene) if item != chosen) if chosen is not None else frozenset()
+    held = frozenset(item for item in scene.objects if item.get(recovery.stored.name) is not None)
+    changed = held ^ wanted
+    changes = tuple(
+        recovery.reverted(item).map(lambda _: None) if item in held else recovery.recorded(item, ((item, hidden),), lambda ends: ends).map(lambda _: None) for item in scene.objects if item in changed
+    )
+    return accumulated(changes).map(lambda _: Done()) if changes else Ok(Unchanged(reason="Emitter visibility already matches the solo selection"))
 
 
 @Operator.of(Empty)
 def light_solo(call: Call[Empty]) -> Outcome[Answer]:
-    """Hides every other scene emitter, storing visibility for unsolo."""
-
-    def updated(chosen_item: bpy.types.Object, scene: bpy.types.Scene, solo: Attached[Solo], /) -> Outcome[Answer]:
-        emit = frozenset(emitters(scene))
-        rows = tuple((item, solo.struct(item).hidden) for item in scene.objects if item in emit or solo.stored(item))
-        hidden = shown_state(render=False, viewport=False)
-
-        def hide(item: bpy.types.Object, /) -> Outcome[None]:
-            return assigned(solo.struct(item), {("hidden",): True, ("render",): not item.hide_render, ("viewport",): not item.hide_viewport}).bind(lambda _: hidden.apply(item).outcome)
-
-        changes = (
-            *(restored_visibility(item, solo) for item, held in rows if held and (item == chosen_item or item not in emit)),
-            *(hide(item) for item, held in rows if not held and item != chosen_item and item in emit),
-        )
-        return accumulated(changes).map(lambda _: Done()) if changes else Ok(Unchanged(reason="Solo hides every other emitter"))
-
-    return joined(updated, rooted(bpy.types.ViewLayer, call.context).bind(active_object), rooted(bpy.types.Scene, call.context), LightList.solo.bound(call.identity))
+    """Hides other scene emitters, preserving their authored visibility."""
+    return joined(lambda scene, item: _soloed(scene, item, call.identity), rooted(bpy.types.Scene, call.context), rooted(bpy.types.ViewLayer, call.context).bind(active_object))
 
 
 @Operator.of(Empty)
 def light_unsolo(call: Call[Empty]) -> Outcome[Answer]:
-    """Restores the emitters solo hid."""
-    return joined(
-        lambda scene, solo: (
-            accumulated(restored_visibility(item, solo) for item in hidden).map(lambda _: Done())
-            if (hidden := tuple(item for item in scene.objects if solo.stored(item) if solo.struct(item).hidden))
-            else Ok(Unchanged(reason="Solo hides no emitter"))
-        ),
-        rooted(bpy.types.Scene, call.context),
-        LightList.solo.bound(call.identity),
-    )
+    """Releases every held solo visibility change in the scene."""
+    return rooted(bpy.types.Scene, call.context).bind(lambda scene: _soloed(scene, None, call.identity))
 
 
 @Operator.of(Bulk)
@@ -198,4 +164,4 @@ def emissives_select(call: Call[Emissives]) -> Outcome[Answer]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bulk", "Emissives", "LightList", "Solo", "emissives_select", "light_bulk", "light_solo", "light_unsolo", "picked"]
+__all__ = ["Bulk", "Emissives", "LightList", "emissives_select", "light_bulk", "light_solo", "light_unsolo", "picked"]

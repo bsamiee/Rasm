@@ -2,21 +2,24 @@
 
 from base64 import b64decode
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import partial
-from itertools import starmap
 from pathlib import Path
 import sys
+from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, NOTHING, Ok, Option
 import msgspec
 
 from rasm.records.faults import Fault, Outcome, Reason
 
 from ..rna.paths import rna_definition
-from .acquisitions import Scope, scoped, Tier
+from .acquisitions import scoped, Tier
 from .identity import Identity, Key
+
+if TYPE_CHECKING:
+    from .registration import Acquisitions
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -26,7 +29,7 @@ class Translations(msgspec.Struct, frozen=True, kw_only=True):
 
     table: Mapping[str, Mapping[tuple[str, str], str]]
 
-    def acquisitions(self, identity: Identity, /) -> tuple[Scope, ...]:
+    def acquisitions(self, identity: Identity, /) -> "Acquisitions":
         """Builds the registry acquisition holding the table under the extension package."""
         table = {locale: dict(entries) for locale, entries in self.table.items()}
         return ((Tier.REGISTRIES, scoped(identity.package, partial(bpy.app.translations.register, identity.package, table), lambda _: bpy.app.translations.unregister(identity.package))),)
@@ -38,7 +41,7 @@ class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
     hook: Callable[[], tuple[str, list[tuple[str, str]]]]
     subject: str = "manual_map"
 
-    def acquisitions(self, _identity: Identity, /) -> tuple[Scope, ...]:
+    def acquisitions(self, _identity: Identity, /) -> "Acquisitions":
         """Builds the registry acquisition holding the manual map hook until scope exit."""
         return ((Tier.REGISTRIES, scoped(self.subject, partial(bpy.utils.register_manual_map, self.hook), lambda _: bpy.utils.unregister_manual_map(self.hook))),)
 
@@ -48,7 +51,7 @@ class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
 
     folder: Option[Path] = NOTHING
 
-    def acquisitions(self, identity: Identity, /) -> tuple[Scope, ...]:
+    def acquisitions(self, identity: Identity, /) -> "Acquisitions":
         """Builds the registry acquisition holding the preset path until scope exit."""
         target = str(self.folder.default_with(lambda: identity.installed))
         return ((Tier.REGISTRIES, scoped(target, partial(bpy.utils.register_preset_path, target), lambda _: bpy.utils.unregister_preset_path(target))),)
@@ -66,7 +69,7 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
         """Passes the exact native arguments to a command without a record decoder."""
         return CliCommand(key=key, decoder=lambda args: Ok((args, ())), run=lambda args, _trailing: run(args))
 
-    def acquisitions(self, identity: Identity, /) -> tuple[Scope, ...]:
+    def acquisitions(self, identity: Identity, /) -> "Acquisitions":
         """Builds the prefixed command acquisition, stderr holding command faults."""
         command = identity.identifier(self.key)
         return ((Tier.REGISTRIES, scoped(command, partial(bpy.utils.register_cli_command, command, partial(self.traced, identity, command)), bpy.utils.unregister_cli_command)),)
@@ -116,9 +119,9 @@ def mapped(identity: Identity, website: str, /) -> tuple[str, list[tuple[str, st
     def grouped(struct: bpy.types.Struct) -> bool:
         return struct.base == group
 
-    attached = tuple(target for identifier, target in walked((rna_definition(bpy.types.BlendData),), lambda _: True) if identity.owns(identifier) and grouped(target))
+    attached = tuple(target for identifier, target in _walked((rna_definition(bpy.types.BlendData),), lambda _: True) if identity.owns(identifier) and grouped(target))
     owned = identity.preferences(bpy.types.AddonPreferences).map(rna_definition).to_list()
-    nested = tuple(target for _, target in walked((*attached, *owned), grouped) if grouped(target))
+    nested = tuple(target for _, target in _walked((*attached, *owned), grouped) if grouped(target))
     return website, [
         *((f"bpy.ops.{category}.{key}", f"#{key}") for key in dir(getattr(bpy.ops, category))),
         *((f"bpy.types.{identifier.lower()}.*", "") for identifier in dict.fromkeys(struct.identifier for struct in (*owned, *attached, *nested))),
@@ -127,28 +130,12 @@ def mapped(identity: Identity, website: str, /) -> tuple[str, list[tuple[str, st
     ]
 
 
-def walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.Struct], bool], /) -> tuple[tuple[str, bpy.types.Struct], ...]:
-    """Returns identifier and fixed target of each pointer and collection property breadth-first."""
-    seen, frontier = {start.identifier for start in starts}, deque(starts)
-
-    def take() -> bpy.types.Struct | None:
-        return frontier.popleft() if frontier else None
-
-    def followed_edge(name: str, target: bpy.types.Struct, /) -> tuple[str, bpy.types.Struct]:
-        if target.identifier not in seen and followed(target):
-            seen.add(target.identifier)
-            frontier.append(target)
-        return name, target
-
-    return tuple(
-        starmap(
-            followed_edge,
-            (
-                (prop.identifier, target)
-                for held in iter(take, None)
-                for prop in held.properties
-                if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty)
-                for target in option.of_optional(prop.fixed_type).to_list()
-            ),
-        )
-    )
+def _walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.Struct], bool], /) -> Iterator[tuple[str, bpy.types.Struct]]:
+    seen, pending = {start.identifier for start in starts}, deque(starts)
+    while pending:
+        for prop in pending.popleft().properties:
+            if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (target := prop.fixed_type) is not None:
+                if target.identifier not in seen and followed(target):
+                    seen.add(target.identifier)
+                    pending.append(target)
+                yield prop.identifier, target

@@ -1,15 +1,15 @@
 """Authoring and direct sampling of RNA channels in slotted actions and drivers."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial
-from itertools import starmap
+from itertools import takewhile
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
 from bpy_extras import anim_utils
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from mathutils import Vector
 import msgspec
@@ -70,32 +70,41 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
                     lambda changed: written(curve, ("mute",), value=False).map(lambda mute: changed | mute.is_some())
                 )
 
+            def reconcile(data: bpy.types.AnimData, rollback: ExitStack) -> Outcome[bool]:
+                held = _curves(data, self.source)
+                match held.find(path, index=index) if held is not None else None:
+                    case bpy.types.FCurve() as current:
+                        return update(current)
+                    case None:
+                        pass
+
+                match self.source:
+                    case Keys():
+                        action = _assigned_action(owner, data, rollback)
+                        curve = action.fcurve_ensure_for_datablock(owner, path, index=index)
+                    case Driven():
+                        curve = data.drivers.new(path, index=index)
+
+                match _curves(data, self.source):
+                    case None:
+                        pass
+                    case created:
+                        rollback.callback(lambda: created.remove(curve))
+                return update(curve).map(lambda _: True)
+
             try:
                 with ExitStack() as rollback:
-                    data = struct_at(owner, ("animation_data",), bpy.types.AnimData).to_optional()
-                    if data is None:
-                        data = owner.animation_data_create()
-                        if data is None:
-                            return Error(Fault.of(Reason.ABSENT, owner, member=owner.animation_data_create.__name__))
-                        rollback.callback(owner.animation_data_clear)
-                    held = _curves(data, self.source)
-                    curve = held.find(path, index=index) if held is not None else None
-                    if curve is not None:
-                        return retained(update(curve), rollback)
-                    match self.source:
-                        case Keys():
-                            action = data.action
-                            if action is None:
-                                action = bpy.data.actions.new(f"{owner.name}Action")
-                                rollback.callback(bpy.data.actions.remove, action)
-                                data.action = action
-                            curve = action.fcurve_ensure_for_datablock(owner, path, index=index)
-                        case Driven():
-                            curve = data.drivers.new(path, index=index)
-                    created = _curves(data, self.source)
-                    if created is not None:
-                        rollback.callback(lambda: created.remove(curve))
-                    return retained(update(curve).map(lambda _: True), rollback)
+
+                    def created() -> Option[bpy.types.AnimData]:
+                        match owner.animation_data_create():
+                            case bpy.types.AnimData() as data:
+                                rollback.callback(owner.animation_data_clear)
+                                return Some(data)
+                            case _:
+                                return NOTHING
+
+                    data = struct_at(owner, ("animation_data",), bpy.types.AnimData).or_else_with(created)
+                    return retained(data.to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=owner.animation_data_create.__name__)).bind(lambda held: reconcile(held, rollback)), rollback)
             except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
                 return Error(refused(error))
 
@@ -107,6 +116,25 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _assigned_action(owner: bpy.types.ID, data: bpy.types.AnimData, rollback: ExitStack, /) -> bpy.types.Action:
+    match data.action:
+        case bpy.types.Action() as action:
+            prior_slot = data.action_slot
+            prior_slots = frozenset(slot.handle for slot in action.slots)
+
+            def restore_slot() -> None:
+                data.action_slot = prior_slot
+                seq.iter(action.slots.remove)(tuple(slot for slot in action.slots if slot.handle not in prior_slots))
+
+            rollback.callback(restore_slot)
+            return action
+        case _:
+            action = bpy.data.actions.new(f"{owner.name}Action")
+            rollback.callback(bpy.data.actions.remove, action)
+            data.action = action
+            return action
 
 
 def _addressed(owner: Native, descriptor: Descriptor, /) -> Option[tuple[bpy.types.ID, str, int]]:
@@ -136,8 +164,11 @@ def _curves(data: bpy.types.AnimData | None, source: Keys | Driven | None, /) ->
 def _cleared(owner: bpy.types.ID, path: str, index: int, source: Keys | Driven, /) -> Outcome[None]:
     held = _curves(struct_at(owner, ("animation_data",), bpy.types.AnimData).to_optional(), source)
     try:
-        if held is not None and (curve := held.find(path, index=index)) is not None:
-            held.remove(curve)
+        match held:
+            case _ if held is not None and (curve := held.find(path, index=index)) is not None:
+                held.remove(curve)
+            case _:
+                pass
     except (ReferenceError, RuntimeError) as error:
         return Error(Fault.of(HostReason.REFUSED, owner, error, member=path))
     return Ok(None)
@@ -147,12 +178,15 @@ def _keyed(owner: bpy.types.ID, curve: bpy.types.FCurve, source: Keys, /) -> Out
     """Reconciles exact float32 time and value while preserving metadata at retained times."""
     co = bpy.types.Keyframe.bl_rna.properties["co"]
     frames = curve.keyframe_points
-    if curve.sampled_points:
-        return Error(Fault.of(Reason.UNMET, curve, member=curve.convert_to_keyframes.__name__))
     with numpy.errstate(over="ignore"):
         coordinates = numpy.asarray(source.points, dtype=numpy.float32)
-    if not numpy.isfinite(coordinates).all():
-        return Error(Fault.of(Reason.OUTSIDE, curve, member=co.identifier))
+    match bool(curve.sampled_points), bool(numpy.isfinite(coordinates).all()):
+        case True, _:
+            return Error(Fault.of(Reason.UNMET, curve, member=curve.convert_to_keyframes.__name__))
+        case _, False:
+            return Error(Fault.of(Reason.OUTSIDE, curve, member=co.identifier))
+        case False, True:
+            pass
     desired: dict[float, float] = dict(coordinates.tolist())
     buffer = numpy.empty((len(frames), 2), dtype=numpy.float32)
     frames.foreach_get(co.identifier, buffer.ravel())
@@ -162,64 +196,72 @@ def _keyed(owner: bpy.types.ID, curve: bpy.types.FCurve, source: Keys, /) -> Out
     added = tuple((frame, value) for frame, value in desired.items() if frame not in current)
     changed = tuple((index, pair) for index, pair in retained_keys.items() if pair[1] != current[pair[0]][1])
 
-    def placed(row: tuple[int, tuple[float, float]]) -> None:
-        frames[row[0]].co_ui = Vector(row[1])
-
-    if not (removed or added or changed):
-        return Ok(False)
-    seq.iter(placed)(changed)
-    if len(removed) == len(frames) and removed:
-        frames.clear()
-    else:
-        seq.iter(lambda index: frames.remove(frames[index], fast=True))(removed)
-    if added:
-        frames.add(len(added))
-        positions = (*tuple(retained_keys[index] for index in sorted(retained_keys)), *added)
-        frames.foreach_set(co.identifier, numpy.asarray(positions, dtype=numpy.float32).ravel())
-    curve.update_autoflags(owner)
-    curve.update()
-    return Ok(True)
+    match removed, added, changed:
+        case (), (), ():
+            return Ok(False)
+        case _:
+            seq.iter(lambda row: setattr(frames[row[0]], "co_ui", Vector(row[1])))(changed)
+            match removed:
+                case ():
+                    pass
+                case _ if len(removed) == len(frames):
+                    frames.clear()
+                case _:
+                    seq.iter(lambda index: frames.remove(frames[index], fast=True))(removed)
+            match added:
+                case ():
+                    pass
+                case _:
+                    frames.add(len(added))
+                    positions = (*(retained_keys[index] for index in sorted(retained_keys)), *added)
+                    frames.foreach_set(co.identifier, numpy.asarray(positions, dtype=numpy.float32).ravel())
+            curve.update_autoflags(owner)
+            curve.update()
+            return Ok(True)
 
 
 def _changed_members(owner: Struct, values: Mapping[RnaPath, Value], /) -> Outcome[bool]:
     return assigned(owner, changes).map(lambda _: bool(changes)) if (changes := differing(owner, values)) else Ok(False)
 
 
+def _reconciled[R, T](
+    held: Iterable[T], desired: tuple[R, ...], matches: Callable[[T, R], bool], create: Callable[[R], Outcome[T]], update: Callable[[T, R], Outcome[bool]], remove: Callable[[T], None], /
+) -> Outcome[bool]:
+    live = tuple(held)
+    keep = sum(1 for _ in takewhile(lambda pair: matches(*pair), zip(live, desired)))
+
+    def added(row: R) -> Outcome[bool]:
+        return create(row).bind(lambda item: update(item, row))
+
+    seq.iter(remove)(live[keep:])
+    return accumulated((*map(update, live[:keep], desired), *map(added, desired[keep:]))).map(lambda changes: keep != len(live) or keep != len(desired) or any(changes))
+
+
 def _driven(curve: bpy.types.FCurve, source: Driven, /) -> Outcome[bool]:
     def reconcile(driver: bpy.types.Driver) -> Outcome[bool]:
-        held = tuple(driver.variables)
-        name = ("name",)
-        keep = next((index for index, (item, row) in enumerate(zip(held, source.variables)) if row.get(name, item.name) != item.name), min(len(held), len(source.variables)))
-
-        def variable(index: int, row: Mapping[RnaPath, Value]) -> Outcome[bool]:
-            item = held[index] if index < keep else driver.variables.new()
+        def variable(item: bpy.types.DriverVariable, row: Mapping[RnaPath, Value]) -> Outcome[bool]:
             kind = ("type",)
             selection = _changed_members(item, {kind: row[kind]}) if kind in row else Ok(False)
             return selection.bind(lambda changed: _changed_members(item, {path: value for path, value in row.items() if path != kind}).map(lambda rest: changed | rest))
 
-        def placed() -> Outcome[bool]:
-            seq.iter(driver.variables.remove)(held[keep:])
-            return accumulated(starmap(variable, enumerate(source.variables))).map(lambda updates: keep != len(held) or keep != len(source.variables) or any(updates))
-
-        return _changed_members(driver, source.values).bind(lambda changed: placed().map(lambda variables: changed | variables))
+        return _changed_members(driver, source.values).bind(
+            lambda changed: _reconciled(
+                driver.variables, source.variables, lambda live, row: row.get(("name",), live.name) == live.name, lambda _: Ok(driver.variables.new()), variable, driver.variables.remove
+            ).map(lambda variables: changed | variables)
+        )
 
     return option.of_optional(curve.driver).to_result_with(lambda: Fault.of(Reason.ABSENT, curve, member="driver")).bind(reconcile)
 
 
 def _modified(curve: bpy.types.FCurve, desired: tuple[Modifier, ...], /) -> Outcome[bool]:
-    held = tuple(curve.modifiers)
-    keep = next((index for index, (modifier, row) in enumerate(zip(held, desired)) if modifier.type != row.kind), min(len(held), len(desired)))
-
-    def added(row: Modifier) -> Outcome[bool]:
-        return (
-            option
-            .of_optional(curve.modifiers.new(row.kind))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, curve.modifiers, member=row.kind))
-            .bind(lambda made: assigned(made, row.values).map(lambda _: True))
-        )
-
-    seq.iter(curve.modifiers.remove)(held[keep:])
-    return accumulated((*(_changed_members(modifier, row.values) for modifier, row in zip(held[:keep], desired)), *map(added, desired[keep:]))).map(lambda changes: keep < len(held) or any(changes))
+    return _reconciled(
+        curve.modifiers,
+        desired,
+        lambda modifier, row: modifier.type == row.kind,
+        lambda row: option.of_optional(curve.modifiers.new(row.kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, curve.modifiers, member=row.kind)),
+        lambda modifier, row: _changed_members(modifier, row.values),
+        curve.modifiers.remove,
+    )
 
 
 def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Option[float] = NOTHING) -> Outcome[tuple[float, ...]]:

@@ -5,11 +5,12 @@ from enum import StrEnum
 from functools import cache, cached_property
 from typing import Annotated, ClassVar, Self
 lazy from collections.abc import Callable, Mapping
-lazy from itertools import groupby, pairwise
+lazy from itertools import chain, groupby, pairwise
 lazy import unicodedata
 
 import msgspec
 lazy from expression import Option, option
+lazy from expression.collections import seq
 lazy from fontTools.pens.basePen import AbstractPen
 lazy from fontTools.pens.boundsPen import BoundsPen
 lazy from fontTools.pens.cu2quPen import Cu2QuPen
@@ -138,8 +139,7 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True):
     def draw(self, pen: AbstractPen, /) -> None:
         """Draws contours and component references through the native segment-pen protocol."""
         draw_points(PointToSegmentPen(pen), self.contours, closed=True)
-        for component in self.components:
-            pen.addComponent(component.name, component.transform)
+        seq.iter(lambda component: pen.addComponent(component.name, component.transform))(self.components)
 
     def decomposed(self, glyphs: Mapping[str, Glyph], /) -> Self:
         """Resolves component geometry against a glyph set while retaining the glyph's other facts."""
@@ -230,8 +230,7 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         @cache
         def measured(name: str, /) -> tuple[float, float, float, float] | None:
             pen = BoundsPen(named)
-            if (glyph := named.get(name)) is not None:
-                glyph.draw(pen)
+            seq.iter(lambda glyph: glyph.draw(pen))(self.glyph(name).to_list())
             return pen.bounds
 
         return measured
@@ -263,12 +262,16 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def draw_points(points: AbstractPointPen, outline: tuple[tuple[Point, ...], ...], /, *, closed: bool) -> None:
     """Draws contour points, each on-curve point typed by its predecessor, an open contour starting with a move."""
-    for contour in outline:
+
+    def draw(contour: tuple[Point, ...]) -> None:
         points.beginPath()
-        for index, (before, point) in enumerate(pairwise((*contour[-1:], *contour))):
-            segment = None if not point.on else "move" if not closed and not index else "line" if before.on else "qcurve"
-            points.addPoint((point.x, point.y), segment)
+        seq.iter(lambda item: points.addPoint(item[0], item[1]))(
+            ((point.x, point.y), None if not point.on else "move" if not closed and not index else "line" if before.on else "qcurve")
+            for index, (before, point) in enumerate(pairwise(chain(contour[-1:], contour)))
+        )
         points.endPath()
+
+    seq.iter(draw)(outline)
 
 
 def recorded(recording: RecordingPointPen, /) -> tuple[tuple[Point, ...], ...]:

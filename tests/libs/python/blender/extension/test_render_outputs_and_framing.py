@@ -16,7 +16,7 @@ from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.errors import HostReason
 from rasm.blender.render.outputs.formats import code_step, OutputFormat, rounds_straight, validate_hdr_video, VideoFormat
 from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, RenderRegion, Whole
-from rasm.blender.render.outputs.paths import frame_file, OutputPath, ScenePaths
+from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
 from rasm.blender.render.outputs.proxies import LongestSide, proxied, restored, Scaled
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
@@ -175,7 +175,6 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
     assert "Depth" in depth
     assert "Normal" in normal
 
-    assert settled(frame_file(scene.render, 12)).name
     refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), HostReason.REQUIRED)
 
 

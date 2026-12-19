@@ -12,15 +12,12 @@ from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_OWNERS = (pytest.param(100, id="owners=100"), pytest.param(10_000, id="owners=10000"))
-_EDITED = (pytest.param(0.01, id="edited=1%"), pytest.param(0.25, id="edited=25%"))
-_NODES = (pytest.param(1000, id="nodes=1000"), pytest.param(100_000, id="nodes=100000"))
 _SHAPES = (pytest.param(1, id="shape=chain"), pytest.param(4, id="shape=lattice"))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def owner_tree(owners: int, /, *, seed: int) -> Tree[int, str, str]:
+def _owner_tree(owners: int, /, *, seed: int = 137) -> Tree[int, str, str]:
     """Returns a keyed tree of `owners` owners, each holding four seeded values and up to four children in breadth-first key order."""
     return Tree(
         roots=("n00000",) if owners else (),
@@ -42,16 +39,17 @@ def owner_tree(owners: int, /, *, seed: int) -> Tree[int, str, str]:
     )
 
 
-def edited_tree(before: Tree[int, str, str], /, *, share: float, seed: int) -> Tree[int, str, str]:
+def _edited_tree(before: Tree[int, str, str], /, *, share: float, seed: int = 139) -> Tree[int, str, str]:
     """Returns the tree with a `share` of its owners changed in value and sibling order, a fifth of that share's leaves deleted, and a quarter of it gaining an inserted child."""
     step = max(1, round(1.0 / share))
     deleted = frozenset(key for key, owner in before.rows[step :: step * 5] if not owner.children)
     kept = tuple((index, key, owner) for index, (key, owner) in enumerate(before.rows) if key not in deleted)
 
     def edited(index: int, owner: Owner[int, str, str], /) -> Owner[int, str, str]:
+        changes = index % step == 0
         children = tuple(child for child in owner.children if child not in deleted)
-        ordered = (children[-1], *children[:-1]) if len(children) >= 2 and index % step == 0 else children
-        values = tuple((name, value + index % 7 + 1 if name == "x" and index % step == 0 else value) for name, value in owner.rows)
+        ordered = (*children[-1:], *children[:-1]) if changes else children
+        values = tuple((name, value + index % 7 + 1 if name == "x" and changes else value) for name, value in owner.rows)
         return Owner(rows=values, children=(*ordered, *((f"ins{index:05d}",) if index % (step * 4) == 0 else ())))
 
     return Tree(
@@ -90,40 +88,41 @@ def digest(value: object, /) -> str:
     return digest_bytes(msgspec.json.encode(value, order="deterministic", enc_hook=_builtin))
 
 
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+@pytest.fixture(params=(100, 10_000), ids=lambda count: f"owners={count}")
+def owner_tree(request: pytest.FixtureRequest) -> Tree[int, str, str]:
+    """Supply the same baseline topology for each tree operation at a given size."""
+    return _owner_tree(int(request.param))
+
+
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
 
-
-@pytest.mark.parametrize("owners", _OWNERS)
-@pytest.mark.parametrize("edited", _EDITED)
-def test_tree_diff(benchmark: BenchmarkFixture, owners: int, edited: float) -> None:
+@pytest.mark.parametrize("edited", [0.01, 0.25], ids=lambda share: f"edited={share:.0%}")
+def test_tree_diff(benchmark: BenchmarkFixture, owner_tree: Tree[int, str, str], edited: float) -> None:
     """`diff` of an owner tree against its edit: deletions, value changes, reordered siblings, and inserted children."""
-    before = owner_tree(owners, seed=137)
-    after = edited_tree(before, share=edited, seed=139)
+    before, after = owner_tree, _edited_tree(owner_tree, share=edited)
     drawn = partial(diff, before, after)
     edits = benchmark(drawn)
     assert canonical(merge(before, edits)) == canonical(after)
     benchmark.extra_info |= {"digest": digest(tuple((type(edit).__name__, edit) for edit in edits)), **counted(drawn, calls=16), **traced(drawn)}
 
 
-@pytest.mark.parametrize("owners", _OWNERS)
-@pytest.mark.parametrize("edited", _EDITED)
-def test_tree_merge(benchmark: BenchmarkFixture, owners: int, edited: float) -> None:
+@pytest.mark.parametrize("edited", [0.01, 0.25], ids=lambda share: f"edited={share:.0%}")
+def test_tree_merge(benchmark: BenchmarkFixture, owner_tree: Tree[int, str, str], edited: float) -> None:
     """`merge` of the edits `diff` draws, which rebuilds the edited tree."""
-    before = owner_tree(owners, seed=137)
-    after = edited_tree(before, share=edited, seed=139)
+    before, after = owner_tree, _edited_tree(owner_tree, share=edited)
     applied = partial(merge, before, diff(before, after))
     merged = benchmark(applied)
     assert canonical(merged) == canonical(after)
     benchmark.extra_info |= {"digest": digest(canonical(merged)), **counted(applied, calls=16), **traced(applied)}
 
 
-@pytest.mark.parametrize("owners", _OWNERS)
-def test_tree_transfer(benchmark: BenchmarkFixture, owners: int) -> None:
+def test_tree_transfer(benchmark: BenchmarkFixture, owner_tree: Tree[int, str, str]) -> None:
     """`transfer` of a source tree's values onto the owners and names a target shares with it."""
-    target = owner_tree(owners, seed=137)
-    source = edited_tree(target, share=0.30, seed=139)
+    target, source = owner_tree, _edited_tree(owner_tree, share=0.30)
     shared = source.owners
     transferred = partial(transfer, target, source)
     applied = benchmark(transferred)
@@ -134,11 +133,10 @@ def test_tree_transfer(benchmark: BenchmarkFixture, owners: int) -> None:
     benchmark.extra_info |= {"digest": digest(applied), **counted(transferred, calls=16), **traced(transferred)}
 
 
-@pytest.mark.parametrize("owners", _OWNERS)
-def test_tree_revert(benchmark: BenchmarkFixture, owners: int) -> None:
+def test_tree_revert(benchmark: BenchmarkFixture, owner_tree: Tree[int, str, str]) -> None:
     """`revert` of a transfer, whose merge restores the target tree."""
-    target = owner_tree(owners, seed=137)
-    applied = transfer(target, edited_tree(target, share=0.30, seed=139))
+    target = owner_tree
+    applied = transfer(target, _edited_tree(target, share=0.30))
     updated = merge(target, applied)
     reverted = partial(revert, updated, applied)
     undone = benchmark(reverted)
@@ -147,7 +145,7 @@ def test_tree_revert(benchmark: BenchmarkFixture, owners: int) -> None:
     benchmark.extra_info |= {"digest": digest(undone), **counted(reverted, calls=16), **traced(reverted)}
 
 
-@pytest.mark.parametrize("nodes", _NODES)
+@pytest.mark.parametrize("nodes", [1000, 100_000], ids=lambda nodes: f"nodes={nodes}")
 @pytest.mark.parametrize("fanout", _SHAPES)
 def test_reached(benchmark: BenchmarkFixture, nodes: int, fanout: int) -> None:
     """`reached` over a chain and over a lattice whose nodes each link their next four, every later node reached again from up to three others, each node once in depth-first child order."""

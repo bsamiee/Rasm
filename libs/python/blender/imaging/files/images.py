@@ -1,6 +1,6 @@
 """Image file reads, color tags, and atomic writes."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Buffer, Callable, Iterator, Mapping
 import contextlib
 import functools
 import itertools
@@ -20,8 +20,8 @@ import PyOpenColorIO
 from rasm.records.faults import Fault, joined, Outcome, paired, Reason
 from rasm.records.stores import committed
 
-from ..color.identifiers import interop_space
-from .buffers import applied, checked, Coded, Depth, pixels, premultiplied, rgba
+from ..color.identifiers import interop_space, named_space
+from .buffers import applied, checked, Depth, pixels, premultiplied, rgba
 from .formats import Format, Storage
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -44,11 +44,11 @@ INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
 
 
 class Subimage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Written subimage with pixels on demand."""
+    """A part header and on-demand pixel array or positioned native reader."""
 
     spec: OpenImageIO.ImageSpec
-    attributes: tuple[tuple[str, OpenImageIO.TypeDesc, object], ...]
-    pixels: Callable[[], Outcome[NDArray[Coded]]]
+    pixels: Callable[[], Outcome[Buffer | OpenImageIO.ImageInput | OpenImageIO.DeepData]]
+    attributes: tuple[tuple[str, OpenImageIO.TypeDesc, object], ...] = ()
 
 
 class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -111,7 +111,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Path, `OUTSIDE` fault for a path no writer takes or a depth its writer changes, `UNREADABLE` fault for profile IO, `FAILED` fault for coding, or `UNWRITABLE` fault.
         """
         (height, width, channels), coded = self.pixels.shape, storage.depth in {Depth.UINT8, Depth.UINT16}
-        identifier = option.of_optional(config.getColorSpace(self.colorspace)).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
+        identifier = named_space(config, self.colorspace).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
         bt709_transfer = 1
 
         def subimages(icc: Option[bytes], output: OpenImageIO.ImageOutput) -> tuple[Subimage, ...]:
@@ -135,9 +135,10 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 spec.channelnames, spec.alpha_channel, spec.z_channel = self.header.channelnames, self.header.alpha_channel, self.header.z_channel
             return (Subimage(spec=spec, attributes=attributes, pixels=lambda: storage.stored(self.pixels, alpha_channel=self.alpha_channel)),)
 
-        return joined(
-            lambda _format, icc_profile: emitted(path, functools.partial(subimages, icc_profile)), Format.of(path).bind(lambda row: row.stored(storage.depth)), profile(config, self.colorspace)
-        )
+        def encode(output: OpenImageIO.ImageOutput, icc: Option[bytes]) -> Outcome[pathlib.Path]:
+            return committed(path, lambda stage: encode_subimages(path, stage, output, subimages(icc, output)))
+
+        return joined(encode, Format.output(path).bind(lambda pair: pair[0].stored(storage.depth).map(lambda _: pair[1])), profile(config, self.colorspace))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -185,32 +186,25 @@ def read_file(
     def decoded(image: OpenImageIO.ImageInput) -> Outcome[ImageFile]:
         spec = image.spec(subimage, 0)
 
-        def resolved() -> Outcome[str]:
-            def by_name(requested: str) -> Outcome[str]:
-                return (
-                    option
-                    .of_optional(config.getColorSpace(requested))
-                    .or_else_with(lambda: interop_space(config, requested))
-                    .map(PyOpenColorIO.ColorSpace.getName)
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=requested))
-                )
+        def by_name(requested: str) -> Outcome[str]:
+            return named_space(config, requested).map(PyOpenColorIO.ColorSpace.getName).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=requested))
 
-            def tagged() -> Outcome[str]:
-                def by_rule() -> Outcome[str]:
-                    role = "default_float" if spec.format.basetype in {OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE} else "default_byte"
-                    return by_name(role if config.hasRole(role) and config.filepathOnlyMatchesDefaultRule(name) else config.getColorSpaceFromFilepath(name)[0])
-
-                return (
-                    interop_space(config, spec.get_string_attribute("colorInteropID"))
-                    .or_else_with(lambda: option.of_optional(config.getColorSpace(spec.get_string_attribute("oiio:ColorSpace"))))
-                    .map(lambda space: Ok(space.getName()))
-                    .default_with(by_rule)
-                )
-
-            return colorspace.map(by_name).default_with(tagged)
+        def tagged() -> Outcome[str]:
+            role = "default_float" if spec.format.basetype in {OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE} else "default_byte"
+            return (
+                interop_space(config, spec.get_string_attribute("colorInteropID"))
+                .or_else_with(lambda: named_space(config, spec.get_string_attribute("oiio:ColorSpace")))
+                .map(lambda space: Ok(space.getName()))
+                .default_with(lambda: by_name(role if config.hasRole(role) and config.filepathOnlyMatchesDefaultRule(name) else config.getColorSpaceFromFilepath(name)[0]))
+            )
 
         return read_pixels(path, image, spec, subimage=subimage, channels=channels).bind(
-            lambda values: resolved().map(lambda space: ImageFile(pixels=values, colorspace=space, header=channels.map(lambda indices: projected(spec, indices)).default_value(spec)))
+            lambda values: (
+                colorspace
+                .map(by_name)
+                .default_with(tagged)
+                .map(lambda space: ImageFile(pixels=values, colorspace=space, header=channels.map(lambda indices: projected(spec, indices)).default_value(spec)))
+            )
         )
 
     return opened(path, decoded, options=options)
@@ -303,42 +297,48 @@ def written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outc
     return committed(path, encoded)
 
 
+def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageIO.ImageOutput, parts: tuple[Subimage, ...], /) -> Outcome[pathlib.Path]:
+    """Encodes parts into a caller-owned stage through one native output."""
+    name = str(stage)
+
+    def answered(*, done: bool) -> Outcome[pathlib.Path]:
+        return Ok(path) if done else Error(Fault.of(Reason.UNWRITABLE, path, output.geterror()))
+
+    def specified(subimage: Subimage) -> OpenImageIO.ImageSpec:
+        spec = OpenImageIO.ImageSpec(subimage.spec)
+        seq.iter(lambda row: spec.attribute(row[0], row[1], row[2]))(subimage.attributes)
+        return spec
+
+    def transfer(source: Buffer | OpenImageIO.ImageInput | OpenImageIO.DeepData) -> Outcome[pathlib.Path]:
+        match source:
+            case OpenImageIO.ImageInput():
+                return answered(done=output.copy_image(source))
+            case OpenImageIO.DeepData():
+                return answered(done=output.write_deep_image(source))
+            case _:
+                return answered(done=output.write_image(source))
+
+    def append(prior: Outcome[pathlib.Path], index: int) -> Outcome[pathlib.Path]:
+        return prior.bind(lambda _: answered(done=index == 0 or output.open(name, specs[index], "AppendSubimage"))).bind(lambda _: parts[index].pixels()).bind(transfer)
+
+    specs = list(map(specified, parts))
+    try:
+        encoded = functools.reduce(append, range(len(parts)), answered(done=output.open(name, specs)))
+    finally:
+        closed = answered(done=output.close())
+    return paired(encoded, closed).map(lambda _: path)
+
+
 def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], tuple[Subimage, ...]]) -> Outcome[pathlib.Path]:
-    """Encodes subimages built for the writer `path` suffix names through one output, closing it before replacing the file.
-
-    Returns:
-        Path, or `UNWRITABLE` fault.
-    """
-    refused = functools.partial(Fault.of, Reason.UNWRITABLE, path)
-
-    def into(stage: str, output: OpenImageIO.ImageOutput) -> Outcome[pathlib.Path]:
-        def answered(*, done: bool) -> Outcome[pathlib.Path]:
-            return Ok(path) if done else Error(refused(output.geterror()))
-
-        def specified(subimage: Subimage) -> OpenImageIO.ImageSpec:
-            spec = OpenImageIO.ImageSpec(subimage.spec)
-            seq.iter(lambda row: spec.attribute(row[0], row[1], row[2]))(subimage.attributes)
-            return spec
-
-        def step(written: Outcome[pathlib.Path], indexed: tuple[int, tuple[OpenImageIO.ImageSpec, Subimage]]) -> Outcome[pathlib.Path]:
-            index, (spec, subimage) = indexed
-            return (
-                written
-                .bind(lambda _: answered(done=index == 0 or output.open(stage, spec, "AppendSubimage")))
-                .bind(lambda _: subimage.pixels())
-                .bind(lambda array: answered(done=output.write_image(array)))
-            )
-
-        parts = subimages(output)
-        specs = tuple(map(specified, parts))
-        try:
-            encoded = functools.reduce(step, enumerate(zip(specs, parts, strict=True)), answered(done=output.open(stage, list(specs))))
-        finally:
-            closed = answered(done=output.close())
-        return paired(encoded, closed).map(lambda _: path)
-
+    """Opens the suffix-selected output and atomically publishes its encoded parts."""
     return committed(
-        path, lambda stage: option.of_optional(OpenImageIO.ImageOutput.create(str(path))).map(functools.partial(into, str(stage))).default_with(lambda: Error(refused(OpenImageIO.geterror())))
+        path,
+        lambda stage: (
+            option
+            .of_optional(OpenImageIO.ImageOutput.create(str(path)))
+            .map(lambda output: encode_subimages(path, stage, output, subimages(output)))
+            .default_with(lambda: Error(Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror())))
+        ),
     )
 
 
@@ -376,9 +376,9 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
             .map(Some)
         )
 
-    return option.of_optional(config.getColorSpace(colorspace)).map(lambda space: space.getInterchangeAttribute("icc_profile_name")).filter(bool).map(loaded).default_value(Ok(NOTHING))
+    return named_space(config, colorspace).map(lambda space: space.getInterchangeAttribute("icc_profile_name")).filter(bool).map(loaded).default_value(Ok(NOTHING))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ImageFile", "Subimage", "aspect", "emitted", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]
+__all__ = ["ImageFile", "Subimage", "aspect", "emitted", "encode_subimages", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]

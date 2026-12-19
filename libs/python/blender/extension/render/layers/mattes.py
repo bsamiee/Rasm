@@ -47,13 +47,12 @@ def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple
     roots: dict[bpy.types.Object, bpy.types.Object] = {}
 
     def root(item: bpy.types.Object) -> bpy.types.Object:
-        def climb(current: Option[bpy.types.Object], _: None) -> Option[bpy.types.Object]:
-            return current.filter(lambda parent: parent not in roots).bind(lambda parent: option.of_optional(parent.parent))
-
-        ancestors = itertools.accumulate(itertools.repeat(None), climb, initial=Some(item))
-        path = tuple(parent for ancestor in itertools.takewhile(option.is_some, ancestors) for parent in ancestor.to_list())
-        top = roots.get(path[-1], path[-1])
-        roots.update(dict.fromkeys(path, top))
+        chain: list[bpy.types.Object] = []
+        while item not in roots and (parent := item.parent) is not None:
+            chain.append(item)
+            item = parent
+        top = roots.get(item, item)
+        roots.update(dict.fromkeys(chain, top))
         return top
 
     blocks: dict[str, bpy.types.Object | bpy.types.Material]
@@ -64,11 +63,7 @@ def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple
             blocks = {top.name: top for top in map(root, shown)}
         case _:
             blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
-    return tuple(
-        (name, block, (float(red), float(green), float(blue)))
-        for name, block in sorted(blocks.items())
-        for red, green, blue, _ in (numpy.asarray(block.diffuse_color if isinstance(block, bpy.types.Material) else block.color),)
-    )
+    return tuple((name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,))
 
 
 def located_matte(scene: bpy.types.Scene, matte: Matte, layer: Option[str] = NOTHING) -> Outcome[tuple[bpy.types.ViewLayer, CryptomatteKind]]:
@@ -170,8 +165,3 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
 
 
 ids_export: Final = Finish(run=exported, formats=frozenset({"OPEN_EXR_MULTILAYER"}))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Recolor", "Recoloring", "document", "ids_export", "named_entities"]

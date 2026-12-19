@@ -1,4 +1,4 @@
-"""Pure geometry charts with content-digest cached GPU batches for stop histograms and vectorscopes."""
+"""Plot geometry, lazy GPU marks, and View2D-compatible chart placement."""
 
 from collections.abc import Iterable
 from functools import cached_property
@@ -6,7 +6,7 @@ from itertools import chain
 import math
 from typing import Final, Literal, Self
 
-from expression import NOTHING, Option, option, Some
+from expression import NOTHING, Option, option
 from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -15,7 +15,7 @@ import numpy
 from numpy.typing import NDArray
 
 from ..resources.theme import Color, Metrics, Spacing
-from .canvas import Align, Blend, Canvas, draw_batch, FontStyle, point_program, Program, Rect
+from .canvas import Align, Blend, Canvas, draw_batch, FontStyle, Rect
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,51 +53,38 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return cls(primitive=primitive, positions=points, colors=colors, indices=elements, blend=blend, width=width)
 
     @cached_property
-    def _batch(self) -> Option[gpu.types.GPUBatch]:
+    def _geometry(self) -> gpu.types.GPUBatch | gpu.types.GPUStorageBuf | None:
         if not self.positions.size or self.indices.map(lambda held: held.size == 0).default_value(value=False):
-            return NOTHING
+            return None
         primitive, points, colors, indices = self.primitive, self.positions, self.colors, self.indices
-        match primitive, indices:
-            case (("POINTS" | "LINE_STRIP"), Some(held)):
-                order = held.ravel()
-                points, colors = points[order], colors[order]
-                indices = NOTHING
-            case _:
-                pass
+        if primitive in {"POINTS", "LINE_STRIP"}:
+            points, colors = indices.map(lambda held: (points[held.ravel()], colors[held.ravel()])).default_value((points, colors))
+            indices = NOTHING
         match primitive:
             case "POINTS":
-                shader = point_program()
-                primitive, points, colors = "TRIS", numpy.repeat(points, 6, axis=0), numpy.repeat(colors, 6, axis=0)
+                records = numpy.concatenate((points, numpy.zeros_like(points), colors), axis=1)
+                return gpu.types.GPUStorageBuf(gpu.types.Buffer("FLOAT", records.shape, memoryview(records)))
             case "TRIS":
                 shader = gpu.shader.from_builtin("FLAT_COLOR")
             case _:
                 shader = gpu.shader.from_builtin("POLYLINE_FLAT_COLOR")
-        return Some(
-            batch_for_shader(
-                shader,
-                primitive,
-                {"pos": gpu.types.Buffer("FLOAT", points.shape, memoryview(points)), "color": gpu.types.Buffer("FLOAT", colors.shape, memoryview(colors))},
-                indices=indices.map(memoryview).to_optional(),
-            )
+        return batch_for_shader(
+            shader,
+            primitive,
+            {"pos": gpu.types.Buffer("FLOAT", points.shape, memoryview(points)), "color": gpu.types.Buffer("FLOAT", colors.shape, memoryview(colors))},
+            indices=indices.map(memoryview).to_optional(),
         )
 
-    def _program(self, canvas: Canvas) -> Program:
-        match self.primitive:
-            case "POINTS":
-                return canvas.points()
-            case "TRIS":
-                return canvas.shader("FLAT_COLOR")
-            case _:
-                return canvas.lines(self.width, shader="POLYLINE_FLAT_COLOR")
-
     def drawn(self, canvas: Canvas) -> None:
-        """Draws the cached batch under its blend, no-op for empty layers."""
-        match self._batch:
-            case Some(batch):
-                with Canvas.blended(self.blend):
-                    draw_batch(batch, self._program(canvas))
-            case _:
-                return
+        """Draws cached geometry under its blend."""
+        with Canvas.blended(self.blend):
+            match self._geometry:
+                case gpu.types.GPUStorageBuf() as data:
+                    canvas.points(data, self.indices.map(lambda held: int(held.size)).default_value(len(self.positions)), size=self.width)
+                case gpu.types.GPUBatch() as batch:
+                    draw_batch(batch, canvas.shader("FLAT_COLOR") if self.primitive == "TRIS" else canvas.lines(self.width, shader="POLYLINE_FLAT_COLOR"))
+                case None:
+                    return
 
 
 class Label(msgspec.Struct, frozen=True, kw_only=True):
@@ -126,37 +113,41 @@ class Chart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         width, height = self.width * scale, self.height * scale
         return Rect(x=extent.x + margin + (extent.width - 2.0 * margin - width) * self.corner.value, y=extent.y + margin, width=width, height=height)
 
-    def nearest(self, canvas: Canvas, layer: Layer, /, *, reach: float) -> Option[tuple[float, float]]:
-        """Returns the closest plotted sample within a device-pixel reach of the cursor."""
-        plot = self.bounds(canvas)
+    def nearest(self, canvas: Canvas, layer: Layer, /, *, reach: float, plot: Rect | None = None) -> Option[tuple[float, float]]:
+        """Returns the closest visible sample in plot fractions within a device-pixel reach of the cursor."""
+        bounds = self.bounds(canvas) if plot is None else plot
+        clip = bounds.intersection(canvas.extent)
 
         def nearest(xy: tuple[int, int]) -> Option[tuple[float, float]]:
             points = layer.indices.map(lambda elements: layer.positions[elements.ravel()]).default_value(layer.positions)
-            visible = points[numpy.isfinite(points).all(axis=1) & ((points >= 0.0) & (points <= 1.0)).all(axis=1)]
-            distances = numpy.sum(numpy.square(visible * (plot.width, plot.height) + (plot.x, plot.y) - xy), axis=1)
+            pixels = points * (bounds.width, bounds.height) + (bounds.x, bounds.y)
+            visible = (pixels >= (clip.x, clip.y)).all(axis=1) & (pixels <= (clip.right, clip.top)).all(axis=1)
+            distances = numpy.sum(numpy.square(pixels[visible] - xy), axis=1)
             index = int(distances.argmin()) if distances.size else None
-            return option.of_optional(index).filter(lambda held: distances[held] <= reach * reach).map(lambda held: (float(visible[held, 0]), float(visible[held, 1])))
+            samples = points[visible]
+            return option.of_optional(index).filter(lambda held: distances[held] <= reach * reach).map(lambda held: (float(samples[held, 0]), float(samples[held, 1])))
 
-        return canvas.pointer.filter(lambda xy: plot.contains(*xy)).bind(nearest)
+        return canvas.pointer.filter(lambda xy: clip.contains(*xy)).bind(nearest)
 
-    def drawn(self, canvas: Canvas) -> None:
-        """Draws the chart at its lower corner of the canvas extent, inset by Blender's panel margin."""
-        plot, metrics, theme = self.bounds(canvas), canvas.metrics, canvas.theme
+    def drawn(self, canvas: Canvas, *, plot: Rect | None = None) -> None:
+        """Draws a chart in the supplied pixel rectangle or the fitted editor corner."""
+        bounds = self.bounds(canvas) if plot is None else plot
+        metrics, theme = canvas.metrics, canvas.theme
         style = FontStyle(size=metrics.styles.widget)
         size = metrics.font(metrics.styles.widget)
         pitch = size + metrics.spaced(Spacing.BUTTON_Y)
 
         def plotted() -> None:
             radius = float(metrics.scaled(3.0))
-            canvas.frame(plot, theme.back, (*theme.text[:3], GRID[3]), radius)
-            with Canvas.mapped(plot):
+            canvas.frame(bounds, theme.back, (*theme.text[:3], GRID[3]), radius)
+            with Canvas.mapped(bounds):
                 seq.iter(lambda layer: layer.drawn(canvas))(self.layers)
-            labels = ((label.text, (plot.x + label.x * plot.width + size / 2 * (1 - 2 * label.align.value), plot.y + label.y * plot.height + size / 2), label.align) for label in self.labels)
-            caption_x = plot.x + size / 2 + (plot.width - size) * self.corner.value
-            captions = ((line, (caption_x, plot.top - index * pitch), self.corner) for index, line in enumerate(self.caption, 1))
+            labels = ((label.text, (bounds.x + label.x * bounds.width + size / 2 * (1 - 2 * label.align.value), bounds.y + label.y * bounds.height + size / 2), label.align) for label in self.labels)
+            caption_x = bounds.x + size / 2 + (bounds.width - size) * self.corner.value
+            captions = ((line, (caption_x, bounds.top - index * pitch), self.corner) for index, line in enumerate(self.caption, 1))
             seq.iter(lambda row: canvas.label(row[0], row[1], theme.text, msgspec.structs.replace(style, align=row[2])))(chain(labels, captions))
 
-        canvas.clipped(plot, plotted)
+        canvas.clipped(bounds, plotted)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

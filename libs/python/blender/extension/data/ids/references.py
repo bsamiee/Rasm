@@ -83,7 +83,12 @@ class Handle[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         collection = collection_name(self.owner[0] if self.owner is not None else self.kind)
         database = bpy.data if data is None else data
         found = option.of_optional(next((block for block in getattr(database, collection) if block.session_uid == self.uid), None))
-        return found.bind(lambda block: held_id(self, block)).to_result_with(partial(Fault.of, Reason.ABSENT, self.kind, member=self.uid))
+        return found.bind(lambda block: _held_id(self, block)).to_result_with(partial(Fault.of, Reason.ABSENT, self.kind, member=self.uid))
+
+
+def _held_id[T: bpy.types.ID](handle: Handle[T], block: bpy.types.ID, /) -> Option[T]:
+    value = getattr(block, handle.owner[1].identifier) if handle.owner is not None else block
+    return Some(value) if isinstance(value, handle.kind) else NOTHING
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -98,7 +103,8 @@ def collection_name(kind: type[bpy.types.ID]) -> str:
 
 def retained[T: bpy.types.ID, V](values: MutableMapping[Handle[T], V], originals: Iterable[bpy.types.ID], /) -> dict[Handle[T], T]:
     """Removes absent entries and returns their live originals from one native ID join."""
-    live = joined_handles(values, originals)
+    indexed = {block.session_uid: block for block in originals} if values else {}
+    live = {handle: block for handle in values for owner in option.of_optional(indexed.get(handle.uid)).to_list() for block in _held_id(handle, owner).to_list()}
     seq.iter(values.__delitem__)(values.keys() - live.keys())
     return live
 
@@ -142,7 +148,8 @@ def contained(block: bpy.types.ID, data: bpy.types.BlendData, /) -> Option[tuple
 
 def holder(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
     """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
-    return contained(block, bpy.data if data is None else data).map(lambda pair: pair[0]) if block.is_embedded_data else Some(block)
+    original = option.of_optional(block.original).default_value(block)
+    return contained(original, bpy.data if data is None else data).map(lambda pair: pair[0]) if original.is_embedded_data else Some(original)
 
 
 # --- [IDS]
@@ -160,23 +167,6 @@ def pack_linked_hierarchy(root: bpy.types.ID, /) -> Outcome[bpy.types.ID]:
         .map_error(partial(Fault.of, HostReason.REFUSED, root))
         .bind(lambda packed: option.of_optional(packed).to_result_with(lambda: Fault.of(Reason.ABSENT, root, member="pack_linked_ids_hierarchy")))
     )
-
-
-# --- [HELPERS]
-
-
-def held_id[T: bpy.types.ID](handle: Handle[T], block: bpy.types.ID, /) -> Option[T]:
-    """Projects the matching ID from its top-level holder."""
-    value = getattr(block, handle.owner[1].identifier) if handle.owner is not None else block
-    return Some(value) if isinstance(value, handle.kind) else NOTHING
-
-
-def joined_handles[T: bpy.types.ID](handles: Iterable[Handle[T]], originals: Iterable[bpy.types.ID]) -> dict[Handle[T], T]:
-    """Joins handles to current originals through one native ID index."""
-    held = tuple(handles)
-    live = {block.session_uid: block for block in originals} if held else {}
-
-    return {handle: block for handle in held for holder in option.of_optional(live.get(handle.uid)).to_list() for block in held_id(handle, holder).to_list()}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

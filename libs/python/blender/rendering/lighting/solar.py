@@ -15,10 +15,9 @@ import numpy
 from numpy.typing import NDArray
 from pvlib import spa
 
-from rasm.imaging.files.buffers import Frozen
 from rasm.imaging.geometry.units import Bearing, Inclination
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Count
+from rasm.records.fields import Count, Frozen
 
 from ..errors import RenderReason
 
@@ -92,9 +91,11 @@ class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
     @staticmethod
     def equatorial(longitude: float, seconds: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
         """Returns NREL declination and hour angle in the input shape."""
-        match tuple(spa.solar_position(seconds.ravel(), 0.0, 0.0, 0.0, 0.0, 0.0, delta_t=0.0, atmos_refract=0.0, sst=True)):
-            case (sidereal, ascension, declination):
-                return numpy.radians(declination).reshape(seconds.shape), numpy.radians(spa.local_hour_angle(sidereal, math.degrees(longitude), ascension)).reshape(seconds.shape)
+        positions = spa.solar_position(seconds.ravel(), 0.0, 0.0, 0.0, 0.0, 0.0, delta_t=0.0, atmos_refract=0.0, sst=True)
+        match tuple(positions):
+            case sidereal, ascension, declination:
+                hour = spa.local_hour_angle(sidereal, math.degrees(longitude), ascension)
+                return numpy.radians(declination).reshape(seconds.shape), numpy.radians(hour).reshape(seconds.shape)
             case values:
                 raise ValueError("SPA returned a different set of coordinates", len(values))
 
@@ -107,7 +108,8 @@ class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
         east = -cosine * numpy.sin(hour)
         north = latitude_cosine * sine - latitude_sine * meridian
         up = latitude_sine * sine + latitude_cosine * meridian
-        return cls(azimuth=numpy.unwrap(numpy.arctan2(east, north), axis=-1), elevation=numpy.arctan2(up, numpy.hypot(east, north)), north=site.north)
+        azimuth = numpy.arctan2(east, north)
+        return cls(azimuth=numpy.unwrap(numpy.atleast_1d(azimuth), axis=-1).reshape(azimuth.shape), elevation=numpy.arctan2(up, numpy.hypot(east, north)), north=site.north)
 
     @classmethod
     def at(cls, site: Site, seconds: NDArray[numpy.float64]) -> Self:
@@ -187,7 +189,9 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
         high = min(float(declination.max()), site.latitude + math.pi / 2.0)
         rows = numpy.linspace(low, high, math.ceil((high - low) / spacing) + 1)[:, None]
         half_day = numpy.arccos(numpy.clip(-math.tan(site.latitude) * numpy.tan(rows), -1.0, 1.0))
-        return cls(analemmas=SunPosition.of(site, declination, hour).vectors, sky_band=SunPosition.of(site, rows, half_day * numpy.linspace(-1.0, 1.0, round(math.tau / spacing) + 1)).vectors)
+        return cls(
+            analemmas=SunPosition.of(site, declination, hour).vectors, sky_band=SunPosition.of(site, rows, half_day * numpy.linspace(-1.0, 1.0, max(1, math.ceil(math.tau / spacing)) + 1)).vectors
+        )
 
     @property
     def arcs(self) -> tuple[tuple[NDArray[numpy.float64], bool], ...]:

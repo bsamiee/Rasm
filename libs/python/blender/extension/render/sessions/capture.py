@@ -41,13 +41,12 @@ def capture_passes(
 ) -> Outcome[None]:
     """Captures native 32-bit multi-part EXR passes from one exact frame without publishing render receipts or compositor files."""
     settings = scene.render
-    with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+    with ExitStack() as scope:
         scope.enter_context(intermediate(identity, scene))
         SceneSample.preserve(scope, scene)
         temporary(
             scope,
             settings,
-            use_lock_interface=True,
             use_compositing=False,
             use_sequencer=False,
             use_render_cache=False,

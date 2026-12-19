@@ -32,7 +32,7 @@ from ...data.rna.paths import rooted, Struct
 from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes.addressing import owned
 from ...nodes.expressions import lowered
-from ...nodes.graph import FrameNode, Link
+from ...nodes.graph import Graph, Node
 from ...nodes.groups import built
 from ...nodes.interface import Interface, Socket
 from ...nodes.reconcile import made, NodeGroup, reconciled
@@ -49,7 +49,7 @@ from ..outputs.file_nodes import FileItems, FileLabels
 from ..outputs.paths import file_output_path, frame_views, OutputPath, Pathed, ScenePaths, today
 from ..outputs.receipts import Written
 from .mattes import document, named_entities, Recolor, Recoloring
-from .pass_files import file_node, file_outputs, FileOutput, FileSocket, FileSplit, ROUTING, Routing, sources
+from .pass_files import file_nodes, FileSocket, FileSplit, ROUTING, Routing, sources
 from .passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, layer_listing, LightSlot, OCCLUSION, PassFlags, PassRequest, render_layers, required, synced, used
 from .recombination import lobe_group
 from .view_layers import colors, LAYER_TAG, LayerTag, Role
@@ -119,49 +119,46 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         """Returns routing tree identity holds for scene."""
         return RoutingRow.ownership.found(self.identity, of=Some(scene))
 
-    def files_for(self, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, source: bpy.types.CompositorNodeRLayers, flags: PassFlags) -> Outcome[tuple[FileOutput, ...]]:
-        """Derives file layouts from the layer's settings and live Render Layers sockets."""
-        route = self.routing.struct(layer)
-        tag = self.layers.struct(layer)
-        return sources(scene, layer, rendered, source, route, Role[tag.role], self.lobe, flags).bind(lambda found: file_outputs(found, FileSplit[route.split]))
+    def sources_for(self, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, source: bpy.types.CompositorNodeRLayers, flags: PassFlags) -> Outcome[tuple[FileSocket, ...]]:
+        """Derives the live layer's routed pass sockets, independent of file splitting."""
+        return sources(scene, layer, rendered, source, self.routing.struct(layer), Role[self.layers.struct(layer).role], self.lobe, flags)
 
     def _graph(self, scene: bpy.types.Scene, tree: Option[bpy.types.NodeTree], path: Outcome[OutputPath], flags: PassFlags) -> Outcome[NodeGroup]:
         held = tree.map(lambda found: owned(found, self.identity)).default_value({})
         keys = {layer.name: f"layer_{index}" for index, layer in enumerate(used(scene))}
 
-        def frame(layer: bpy.types.ViewLayer, source: bpy.types.CompositorNodeRLayers) -> Outcome[tuple[FrameNode, tuple[Link, ...]]]:
+        def frame(layer: bpy.types.ViewLayer, source: bpy.types.CompositorNodeRLayers) -> Outcome[Graph]:
             prefix = keys[layer.name]
             key = f"{prefix}_render"
             rendered = Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene), "layer": layer.name}, key=Some(key))
             routing, tag = self.routing.struct(layer), self.layers.struct(layer)
 
-            def placed(files: tuple[FileOutput, ...]) -> Outcome[tuple[Expr, ...]]:
-                return path.bind(lambda at: accumulated(file_node(self.pathed, at, layer.name, file, output_key(prefix, file), nuke=routing.nuke) for file in files)) if files else Ok(())
+            def placed(found: tuple[FileSocket, ...]) -> Outcome[tuple[Expr, ...]]:
+                return path.bind(lambda at: file_nodes(at, layer.name, found, FileSplit[routing.split], key=prefix, nuke=routing.nuke)) if found else Ok(())
 
             return (
                 self
-                .files_for(scene, layer, rendered, source, flags)
+                .sources_for(scene, layer, rendered, source, flags)
                 .bind(placed)
                 .bind(lambda files: lowered(bpy.types.CompositorNodeTree, rendered, *files))
-                .map(lambda graph: (FrameNode(members={"label": layer.name, "use_custom_color": True, "color": tag.color.from_scene_linear_to_srgb()[:]}, nodes=graph.nodes), graph.links))
+                .map(
+                    lambda graph: msgspec.structs.replace(
+                        graph,
+                        nodes={
+                            prefix: Node(kind=bpy.types.NodeFrame, members={"label": layer.name, "use_custom_color": True, "color": tag.color.from_scene_linear_to_srgb()[:]}),
+                            **{name: msgspec.structs.replace(node, parent=prefix) for name, node in graph.nodes.items()},
+                        },
+                    )
+                )
             )
 
-        def grouped(frames: tuple[tuple[FrameNode, tuple[Link, ...]], ...]) -> Outcome[NodeGroup]:
+        def grouped(frames: tuple[Graph, ...]) -> Outcome[NodeGroup]:
             return built(
                 RoutingRow.ownership.key,
                 Interface(outputs=(Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor),), inputs=(Socket(key="image", kind=bpy.types.NodeSocketColor),)),
                 {"result": group_input("image", bpy.types.NodeSocketColor)},
                 bpy.types.CompositorNodeTree,
-            ).map(
-                lambda group: msgspec.structs.replace(
-                    group,
-                    graph=msgspec.structs.replace(
-                        group.graph,
-                        nodes={**group.graph.nodes, **{key: node for key, (node, _) in zip(keys.values(), frames, strict=True)}},
-                        links=tuple(dict.fromkeys((*group.graph.links, *(link for _, links in frames for link in links)))),
-                    ),
-                )
-            )
+            ).bind(lambda group: Graph.merged(group.graph.kind, (group.graph, *frames)).map(lambda graph: msgspec.structs.replace(group, graph=graph)))
 
         return render_layers(scene, keys, frame, held.values()).bind(lambda frames: grouped(tuple(frames[name] for name in keys)))
 
@@ -204,11 +201,10 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             ).map(lambda _: None)
         )
 
-    def watched(self, body: Callable[[], Outcome[None]] | None = None) -> tuple[Subscription, ...]:
+    def watched(self, body: Callable[[], Outcome[None]]) -> tuple[Subscription, ...]:
         """Builds subscriptions queueing routing refreshes, one per pass flag, watched setting, and runtime attachment member."""
         groups = tuple((form, prop) for form in (self.routing.form, self.pathed.attached.form, self.layers.form) for prop in form.bl_rna.properties if prop.is_runtime)
-        callback = body if body is not None else lambda: self.refreshed(bpy.context, today())
-        return tuple(Subscription(owner=owner, setting=prop, body=callback) for owner, prop in (*((owner, flag.prop) for owner, flag in PassFlags.of().every), *WATCHED, *groups))
+        return tuple(Subscription(owner=owner, setting=prop, body=body) for owner, prop in (*((owner, flag.prop) for owner, flag in PassFlags.of().every), *WATCHED, *groups))
 
     def listing(self) -> Listing[PassPreset]:
         """Returns pass presets over layer flags and routing, applied to every used layer."""
@@ -225,7 +221,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             ("lightray_rebuild", common | flags.lobes, (), (Derived.DIRECT_LIGHT, Derived.INDIRECT_LIGHT)),
             ("material_rebuild", common | flags.lobes, tuple(Family), ()),
             ("multipass_breakdown", common | flags.lobes, (), ()),
-            ("eevee_material_rebuild", common | eevee, (Family.DIFFUSE, Family.GLOSSY, Family.TRANSMISSION, Family.VOLUME), ()),
+            ("eevee_material_rebuild", common | eevee, tuple(Family), ()),
             ("eevee_multipass", common | eevee | shadows | {OCCLUSION}, (), ()),
         )
 
@@ -273,7 +269,7 @@ class RoutingRow(ConditionalRow, frozen=True):
 
         def written_at(live: bpy.types.CompositorNodeOutputFile, labels: FileLabels, item: Option[bpy.types.NodeCompositorFileOutputItem], passes: Map[str, str]) -> Outcome[tuple[Written, ...]]:
             settings = item.filter(lambda held: held.override_node_format).map(lambda held: held.format).default_value(live.format)
-            individual = (settings.file_format == "OPEN_EXR" and settings.views_format == "INDIVIDUAL") or (settings.file_format == "OPEN_EXR_MULTILAYER" and settings.views_format != "MULTIVIEW")
+            individual = settings.views_format != "MULTIVIEW" if item.is_none() else settings.file_format == "OPEN_EXR" and settings.views_format == "INDIVIDUAL"
             return accumulated(
                 file_output_path(scene, live, settings, frame, animation=animation, item=item, view=view).map(
                     lambda path: Written.of(str(path), settings, labels.output, labels.channels, Some(labels.layer), passes, view=view.map(lambda held: held.name))
@@ -283,13 +279,11 @@ class RoutingRow(ConditionalRow, frozen=True):
 
         def collected(live: bpy.types.CompositorNodeOutputFile) -> Outcome[tuple[Written, ...]]:
             def files(labels: FileLabels | None, items: tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]) -> Outcome[tuple[Written, ...]]:
-                match labels, items:
-                    case FileLabels() as held, (first, *rest) if live.format.file_format == "OPEN_EXR_MULTILAYER":
-                        return written_at(live, held, NOTHING, Map.of_seq((item.name, name) for item, name in (first, *rest)))
-                    case FileLabels() as held, registered:
-                        return accumulated(written_at(live, held, Some(item), Map.of_seq((("", name),))) for item, name in registered).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
-                    case _:
-                        return Ok(())
+                if labels is None or not items:
+                    return Ok(())
+                if live.format.file_format == "OPEN_EXR_MULTILAYER":
+                    return written_at(live, labels, NOTHING, Map.of_seq((item.name, name) for item, name in items))
+                return accumulated(written_at(live, labels, Some(item), Map.of_seq((("", name),))) for item, name in items).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
 
             return FileItems.read(live, identity).bind(lambda held: files(*held))
 
@@ -346,11 +340,6 @@ class RoutingRow(ConditionalRow, frozen=True):
         return Section(key=self.key, title=Some("File Output"), rows=(self,), store=Some(Store(attachment=ROUTING, retention=retention)))
 
 
-def output_key(prefix: Key, file: FileOutput) -> Key:
-    """Keys a File Output by layer placement, class, and container."""
-    return f"{prefix}_{file.output.name.lower()}_{'layered' if file.format.layered else 'exr'}"
-
-
 def unlisted(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[FileSocket, ...]]:
     """Returns context layer sources no file row holds."""
 
@@ -358,18 +347,11 @@ def unlisted(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Fi
         taken = {row.name for row in routing.routing.struct(layer).files}
 
         def from_tree(tree: bpy.types.NodeTree) -> Outcome[tuple[FileSocket, ...]]:
-            sources: dict[str, bpy.types.CompositorNodeRLayers] = {
-                node.layer: node for node in owned(tree, identity).values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene
-            }
+            source = next((node for node in owned(tree, identity).values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None)
             return (
-                option
-                .of_optional(sources.get(layer.name))
-                .map(
-                    lambda source: routing.files_for(scene, layer, Expr(kind=bpy.types.CompositorNodeRLayers), source, PassFlags.of()).map(
-                        lambda files: tuple(source for file in files for source in file.sources if source.name not in taken)
-                    )
-                )
-                .default_value(Ok(()))
+                routing.sources_for(scene, layer, Expr(kind=bpy.types.CompositorNodeRLayers), source, PassFlags.of()).map(lambda found: tuple(socket for socket in found if socket.name not in taken))
+                if source is not None
+                else Ok(())
             )
 
         return routing.held(scene).map(from_tree).default_value(Ok(()))
@@ -418,8 +400,3 @@ def adding(package: str) -> Operator[bpy.types.PropertyGroup]:
         {"__doc__": "Source name a file row adds from sources no row holds.", "__annotations__": {"name": bpy.props.EnumProperty(name="Pass", description="Pass the file row names", items=items)}},
     )
     return Operator(form=form, invoke=Some(Popup.search()), primary=Some("name"), run=pass_file_add)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["PassRouting", "RoutingRow"]

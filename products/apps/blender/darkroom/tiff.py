@@ -4,23 +4,22 @@ from pathlib import Path
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, Some
 from expression.collections import seq
 
 from rasm.blender.commands.invocations import Open
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.conditions import Setting
-from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.data.rna.paths import PropertyRows, rooted
+from rasm.blender.data.rna.paths import PropertyRows, rooted, Struct
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.layout.lists import ItemList
 from rasm.blender.ui.layout.members import Member
-from rasm.blender.ui.layout.rows import aligned, Collapsible, Layout, OperatorButton, Property, RowContent
+from rasm.blender.ui.layout.rows import aligned, Collapsible, Layout, OperatorButton
 from rasm.blender.ui.layout.text import Label
 from rasm.blender.ui.layout.widgets import FilePath
 from rasm.imaging.files.documents import Document
 from rasm.records.faults import Fault, Outcome, Reason
+
+from .review.viewer import IMAGE_SPACE
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -46,20 +45,12 @@ TIFF_INSPECTION: Final = Attachment(key="tiff_inspector", form=TiffInspection, o
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def tiff_layer_included(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
-    """Resolves the registered `TiffLayerRow` collection subclass to build a declarative `Property` cell."""
-
-    def row_cell(descriptor: Descriptor[bpy.types.CollectionProperty]) -> Outcome[tuple[RowContent, ...]]:
-        row_type = option.of_optional(descriptor.prop.fixed_type).bind(lambda fixed: option.of_optional(bpy.types.PropertyGroup.bl_rna_get_subclass_py(fixed.identifier)))
-        return row_type.to_result_with(lambda: Fault.of(Reason.ABSENT, TiffLayerRow, member="registered row class")).map(
-            lambda form: (Property(target=Member(root=form, path=("included",)), keywords={"text": ""}),)
-        )
-
-    return TIFF_INSPECTION.bound(identity).bind(lambda attached: Descriptor.resolve(attached.form, ("layers",), bpy.types.CollectionProperty)).bind(row_cell)
-
-
 def settings(call: Call[Empty], /) -> Outcome[TiffInspection]:
     return rooted(bpy.types.Scene, call.context).bind(lambda scene: TIFF_INSPECTION.read(call.identity, scene))
+
+
+def included(layout: bpy.types.UILayout, item: Struct, _context: bpy.types.Context) -> None:
+    layout.prop(item, "included", text="")
 
 
 def inspected(held: TiffInspection, path: Path, /) -> Outcome[Answer]:
@@ -105,12 +96,7 @@ def inspect_layered_tiff(call: Call[Empty]) -> Outcome[Answer]:
     return settings(call).bind(read_path)
 
 
-@Operator.of(
-    Empty,
-    condition=Some(Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))),
-    icon=Some("IMAGE_DATA"),
-    options=frozenset(),
-)
+@Operator.of(Empty, condition=Some(IMAGE_SPACE), icon=Some("IMAGE_DATA"), options=frozenset())
 def inspect_active_tiff(call: Call[Empty]) -> Outcome[Answer]:
     """Read layer names from the TIFF open in the Image Editor."""
     match call.context.space_data:
@@ -136,12 +122,7 @@ inspection: Final = Collapsible(
         Layout(
             rows=(OperatorButton(target=inspect_layered_tiff, keywords={"text": "Read Layers"}), OperatorButton(target=inspect_active_tiff, keywords={"text": "Active Image"})), container=Some(aligned)
         ),
-        ItemList(
-            key="tiff_layers",
-            collection=Member(root=TIFF_INSPECTION, path=("layers",)),
-            cells=(Layout(builder=Some(tiff_layer_included)),),
-            absent=(Label(text="Inspect a layered TIFF to list its layers."),),
-        ),
+        ItemList(key="tiff_layers", collection=Member(root=TIFF_INSPECTION, path=("layers",)), cells=(included,), absent=(Label(text="Inspect a layered TIFF to list its layers."),)),
     ),
 )
 

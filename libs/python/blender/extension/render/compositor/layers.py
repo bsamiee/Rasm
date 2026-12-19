@@ -23,7 +23,6 @@ from .entries import Pinned, StackEnd, Toward
 from .masks import Blend
 
 type Source = Adjustment | RenderPass | NodeSource | Recombined
-type StackTarget = LayerAt | EffectAt | LayerMaskAt | EffectMaskAt
 type Order = tuple[Option[int], ...]
 
 
@@ -76,32 +75,29 @@ class NodeSource(Case, frozen=True, kw_only=True):
     output: str
 
 
-class LayerAt(Case, frozen=True, kw_only=True):
-    """Edit of one layer."""
+class StackTarget(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """Layer, optional effect of that layer, and optional mask of the selected blend."""
 
     layer: int
+    entry: int | None = None
+    mask: int | None = None
 
+    @property
+    def blend(self) -> Lens:
+        """Lens reaching the blend addressed by this layer and optional effect."""
+        return (LAYERS, self.layer, StackLayer.blend) if self.entry is None else (*effects_lens(self.layer), self.entry, Entry.blend)
 
-class EffectAt(Case, frozen=True, kw_only=True):
-    """Edit of one effect within a layer."""
-
-    layer: int
-    entry: int
-
-
-class LayerMaskAt(Case, frozen=True, kw_only=True):
-    """Edit of one layer mask."""
-
-    layer: int
-    mask: int
-
-
-class EffectMaskAt(Case, frozen=True, kw_only=True):
-    """Edit of one effect's blend mask."""
-
-    layer: int
-    entry: int
-    mask: int
+    def prefix(self, layer: Key, /) -> Key:
+        """Input key prefix of the collection an edit reorders."""
+        match self.entry, self.mask:
+            case None, None:
+                return layer
+            case _, None:
+                return item_key(layer, EFFECTS)
+            case None, _:
+                return item_key(layer, StackLayer.blend, Blend.masks)
+            case entry, _:
+                return item_key(layer, EFFECTS, entry + 1, Entry.blend, Blend.masks)
 
 
 @final
@@ -179,19 +175,16 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     def edited(self, edit: Edit, target: StackTarget, seeded: Callable[[CompositorRecord], Outcome[CompositorRecord]]) -> Outcome[tuple["LayerStack", int, Order]]:
         """Applies an edit to a target's item, answering the edited stack, active layer index, and prior value order."""
         absent = partial(Fault.of, Reason.ABSENT, type(self), member=target)
-        match target:
-            case LayerMaskAt(layer=layer, mask=index) | EffectMaskAt(layer=layer, mask=index):
-                return (
-                    self
-                    .blended(target)
-                    .filter(lambda blend: 0 <= index < blend.masks)
-                    .to_result_with(absent)
-                    .bind(lambda blend: self.masked(target, {Edit.REMOVE: -1, Edit.DUPLICATE: 1}.get(edit, 0)).map(lambda stack: (stack, layer, edit.reordered(index, blend.masks))))
-                )
-            case LayerAt(layer=index):
-                lens: Lens = (LAYERS,)
-            case EffectAt(layer=layer, entry=index):
-                lens = effects_lens(layer)
+        if (mask := target.mask) is not None:
+            return (
+                focused(Blend, self, target.blend)
+                .filter(lambda blend: 0 <= mask < blend.masks)
+                .to_result_with(absent)
+                .bind(lambda blend: self.masked(target, {Edit.REMOVE: -1, Edit.DUPLICATE: 1}.get(edit, 0)).map(lambda stack: (stack, target.layer, edit.reordered(mask, blend.masks))))
+            )
+        layer_edit = target.entry is None
+        lens: Lens = (LAYERS,) if layer_edit else effects_lens(target.layer)
+        index = target.layer if target.entry is None else target.entry
 
         def fresh(item: object) -> Outcome[object]:
             match item:
@@ -203,22 +196,23 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
                     return Ok(item)
 
         def applied_edit(items: tuple[object, ...]) -> Outcome[tuple[LayerStack, int, Order]]:
-            order = edit.reordered(index, len(items), drawn_reversed=isinstance(target, LayerAt))
-            kept = accumulated(prior.map(lambda at: Ok(items[at])).default_with(lambda: fresh(items[index])) for prior in order)
+            order = edit.reordered(index, len(items), drawn_reversed=layer_edit)
+
+            def selected(position: int, at: int) -> object:
+                item = items[at]
+                return msgspec.structs.replace(item, key=next(self.fresh())) if isinstance(item, StackLayer) and edit is Edit.DUPLICATE and position == index + 1 else item
+
+            kept = accumulated(prior.map(lambda at: Ok(selected(position, at))).default_with(lambda: fresh(items[index])) for position, prior in enumerate(order))
             moved = max((position for position, prior in enumerate(order) if prior == Some(index)), default=index if edit is Edit.RESET else max(index - 1, 0))
-            active = moved if isinstance(target, LayerAt) else target.layer
+            active = moved if layer_edit else target.layer
             return kept.bind(lambda changed: amended(tuple, self, lens, lambda _: changed).to_result_with(absent).map(lambda stack: (stack, active, order)))
 
         found = focused(tuple, self, lens).filter(lambda items: 0 <= index < len(items))
         return found.to_result_with(absent).bind(applied_edit)
 
-    def blended(self, target: StackTarget) -> Option[Blend]:
-        """Returns the blend a target edits, the layer's or its effect's."""
-        return focused(Blend, self, blend_lens(target))
-
     def masked(self, target: StackTarget, change: int) -> Outcome[Self]:
         """Changes the mask count of the targeted blend by `change`, never below zero."""
-        changed = amended(Blend, self, blend_lens(target), lambda blend: msgspec.structs.replace(blend, masks=max(blend.masks + change, 0)))
+        changed = amended(Blend, self, target.blend, lambda blend: msgspec.structs.replace(blend, masks=max(blend.masks + change, 0)))
         return changed.to_result_with(partial(Fault.of, Reason.ABSENT, type(self), member=target))
 
 
@@ -245,15 +239,6 @@ def effects_lens(layer: int, /) -> Lens:
     return (LAYERS, layer, StackLayer.__dict__["_effects"])
 
 
-def blend_lens(target: StackTarget) -> Lens:
-    """Lens reaching the blend a target edits, the layer's or its effect's."""
-    match target:
-        case LayerAt(layer=layer) | LayerMaskAt(layer=layer):
-            return (LAYERS, layer, StackLayer.blend)
-        case EffectAt(layer=layer, entry=entry) | EffectMaskAt(layer=layer, entry=entry):
-            return (*effects_lens(layer), entry, Entry.blend)
-
-
 __all__ = [
     "COMPOSITE_PART",
     "EFFECTS",
@@ -264,10 +249,6 @@ __all__ = [
     "TITLE",
     "Adjustment",
     "Edit",
-    "EffectAt",
-    "EffectMaskAt",
-    "LayerAt",
-    "LayerMaskAt",
     "LayerStack",
     "NodeSource",
     "Order",

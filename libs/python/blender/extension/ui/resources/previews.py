@@ -68,17 +68,6 @@ class Previews:
         self.held: dict[Hashable, tuple[Hashable, str | None]] = {}
         self._serials = count()
 
-    @classmethod
-    @contextmanager
-    def opened(cls) -> Generator[Self]:
-        """Holds a new preview collection, closed at scope exit.
-
-        Yields:
-            Previews over the open collection.
-        """
-        with closing(bpy.utils.previews.new()) as collection:
-            yield cls(collection)
-
     # --- [READS]
 
     def get(self, slot: Hashable) -> Option[bpy.types.ImagePreview]:
@@ -112,7 +101,7 @@ class Previews:
                         del self.collection[native_key]
                     return Error(Fault.of(HostReason.REFUSED, slot, error))
                 self.held[slot] = key, native_key
-                return notify.map(lambda tell: tell()).default_with(lambda: redrawn().map(lambda _: None)).map(lambda _: Some(picture.icon_id))
+                return _notify(notify).map(lambda _: Some(picture.icon_id))
             case _:
                 name = self.held.get(slot, (None, None))[1]
                 self.held[slot] = key, None
@@ -126,7 +115,7 @@ class Previews:
         match name:
             case str():
                 del self.collection[name]
-                return notify.map(lambda tell: tell()).default_with(lambda: redrawn().map(lambda _: None))
+                return _notify(notify)
             case _:
                 return Ok(None)
 
@@ -206,7 +195,7 @@ def ensure_gpu() -> Outcome[None]:
 def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /) -> None:
     """Writes bottom-first premultiplied RGBA into both native 8-bit preview buffers."""
     height, width, _ = rgba_u8.shape
-    packed = numpy.ascontiguousarray(rgba_u8, dtype=numpy.uint8).view(numpy.int32).ravel()
+    packed = numpy.ascontiguousarray(rgba_u8, dtype=numpy.uint8).reshape(height, width, 4).view(numpy.int32).ravel()
     preview.image_size = preview.icon_size = width, height
     preview.image_pixels.foreach_set(packed)
     preview.icon_pixels.foreach_set(packed)
@@ -236,7 +225,18 @@ def uploaded(plane: NDArray[numpy.float32] | NDArray[numpy.uint8], /, *, existin
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-PREVIEWS: Final = Resource[Previews](made=lambda _identity: Previews.opened())
+
+def _notify(callback: Option[Callable[[], Outcome[None]]], /) -> Outcome[None]:
+    return callback.map(lambda tell: tell()).default_with(lambda: redrawn().map(lambda _: None))
+
+
+@contextmanager
+def _previews(_identity: object, /) -> Generator[Previews]:
+    with closing(bpy.utils.previews.new()) as collection:
+        yield Previews(collection)
+
+
+PREVIEWS: Final = Resource(made=_previews)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

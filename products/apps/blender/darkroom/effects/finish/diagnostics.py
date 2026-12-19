@@ -1,6 +1,5 @@
 """Diagnostic overlays: whole-stop luminance contours with highlight burn hatch, SDF mask isolation with dimmed hatched exterior, and Reach-scaled signed difference plate."""
 
-from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import ClassVar, Final, override
@@ -185,31 +184,25 @@ class Difference(CompositorRecord, frozen=True, kw_only=True):
         clamped = vector("MINIMUM", vector("MAXIMUM", plate, (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0))
         return Ok(with_alpha(clamped, math("MAXIMUM", before["Alpha"], after["Alpha"])))
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """Measures the 96th-percentile difference Reach against the reference image to drive automatic gain."""
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        values = stage.values
 
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            values = stage.values
-
-            def measured(reference_path: Path, quantile: float, ceiling: float) -> Outcome[Prepared]:
-                return joined(
-                    lambda before_file, after_plane: fitted(before_file.rgba(), (after_plane.shape[1], after_plane.shape[0]), exact=True).bind(
-                        lambda before_plane: Reach.of(before_plane, rgba(after_plane), quantile=quantile, ceiling=ceiling).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
-                    ),
-                    read_file(reference_path, stage.config),
-                    pixels(stage.image),
-                )
-
-            return (
-                option
-                .of_optional(self.reference)
-                .map(lambda reference: toggled(values, lambda: joined(partial(measured, Path(reference)), value(values, float, QUANTILE), value(values, float, CEILING)), AUTO_GAIN))
-                .default_value(Ok(NOTHING))
+        def measured(reference_path: Path, quantile: float, ceiling: float) -> Outcome[Prepared]:
+            return joined(
+                lambda before_file, after_plane: fitted(before_file.rgba(), (after_plane.shape[1], after_plane.shape[0]), exact=True).bind(
+                    lambda before_plane: Reach.of(before_plane, rgba(after_plane), quantile=quantile, ceiling=ceiling).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
+                ),
+                read_file(reference_path, stage.config),
+                pixels(stage.image),
             )
 
-        return prepared
+        return (
+            option
+            .of_optional(self.reference)
+            .map(lambda reference: toggled(values, lambda: joined(partial(measured, Path(reference)), value(values, float, QUANTILE), value(values, float, CEILING)), AUTO_GAIN))
+            .default_value(Ok(NOTHING))
+        )
 
     requested = staticmethod(precise)
 

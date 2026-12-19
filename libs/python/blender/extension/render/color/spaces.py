@@ -19,7 +19,7 @@ import PyOpenColorIO
 
 from rasm.imaging.color.authoring import ConfigBuild
 from rasm.imaging.color.colorimetry import WhitePoint
-from rasm.imaging.color.identifiers import interop_space
+from rasm.imaging.color.identifiers import named_space
 from rasm.imaging.color.processors import called, color_space, DisplayView, hdr, pq, WorkingSpace
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.fields import Name
@@ -54,38 +54,6 @@ NO_LOOK: Final[str] = "None"
 TINT_PER_DUV: Final = 3000.0
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Settings(msgspec.Struct, frozen=True, kw_only=True):
-    """Host settings record with unset members keeping the host's values, nested records standing for pointer members."""
-
-    def members(self, owner: RnaPath = ()) -> Mapping[RnaPath, Value]:
-        """Set members by path under `owner`, nested records flattened to their member paths."""
-        return {
-            path: value
-            for name, held in msgspec.structs.asdict(self).items()
-            for path, value in (held.members((*owner, name)).items() if isinstance(held, Settings) else (((*owner, name), held),) if isinstance(held, bool | int | float | str) else ())
-        }
-
-
-class DisplaySettings(Settings, frozen=True, kw_only=True):
-    """`ColorManagedDisplaySettings` members."""
-
-    display_device: str | msgspec.UnsetType = msgspec.UNSET
-    emulation: EmulationMode | msgspec.UnsetType = msgspec.UNSET
-
-
-class ViewSettings(Settings, frozen=True, kw_only=True):
-    """`ColorManagedViewSettings` members, the white point left to the temperature and tint it derives from."""
-
-    view_transform: str | msgspec.UnsetType = msgspec.UNSET
-    look: str | msgspec.UnsetType = msgspec.UNSET
-    exposure: float | msgspec.UnsetType = msgspec.UNSET
-    gamma: float | msgspec.UnsetType = msgspec.UNSET
-    use_curve_mapping: bool | msgspec.UnsetType = msgspec.UNSET
-    use_white_balance: bool | msgspec.UnsetType = msgspec.UNSET
-    white_balance_temperature: float | msgspec.UnsetType = msgspec.UNSET
-    white_balance_tint: float | msgspec.UnsetType = msgspec.UNSET
 
 
 class ConfigView(msgspec.Struct, frozen=True, kw_only=True):
@@ -128,7 +96,9 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def merged(self) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
         """Bundled base configuration and the application build with the views and prior installation's views kept."""
-        base, earlier = (str(Path(folder, "config.ocio")) for folder in (bpy.utils.system_resource("DATAFILES", path="colormanagement"), self.folder))  # ty: ignore[missing-attribute]
+        name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
+        base = str(Path(bpy.utils.system_resource("DATAFILES", path="colormanagement"), name))  # ty: ignore[missing-attribute]
+        earlier = str(self.folder / name)
 
         def kept(config: PyOpenColorIO.Config, rows: tuple[PyOpenColorIO.ViewTransform, ...], prior: Option[PyOpenColorIO.Config]) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
             build = msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *rows))
@@ -142,24 +112,21 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
         )
 
-    def staged(self, stage: Path) -> Outcome[PyOpenColorIO.Config]:
-        """Stages full build in caller's resource scope."""
-        return self.merged.bind(lambda parts: parts[1].staged(parts[0], stage))
-
     def written(self, identity: Identity) -> Outcome[Path]:
         """Installs the complete configuration Blender reads on restart."""
         kept = self.folder / identity.manifest.id
+        name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
 
         def staged(stage: Path) -> Outcome[object]:
             prior = kept if kept.is_dir() else self.folder
             return (
-                self
-                .staged(stage)
-                .bind(lambda config: committed(stage / "config.ocio", config.serialize().encode()))
+                self.merged
+                .bind(lambda parts: parts[1].staged(parts[0], stage))
+                .bind(lambda config: committed(stage / name, config.serialize().encode()))
                 .bind(lambda _: files_copied(((prior, stage / identity.manifest.id),)) if prior.is_dir() else folder_made(stage / identity.manifest.id))
             )
 
-        return committed(self.folder, staged).map(lambda folder: folder / "config.ocio")
+        return committed(self.folder, staged).map(lambda folder: folder / name)
 
     def restored(self, identity: Identity) -> Outcome[Path]:
         """Restores the folder content the first installation replaced."""
@@ -295,20 +262,18 @@ def tint_of(white: WhitePoint) -> float:
 
 
 def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = 1024) -> NDArray[numpy.float32]:
-    """Samples an initialized Blender `ColorManagedViewSettings.curve_mapping` onto a read-only `(samples, 3)` float32 RGB LUT over `[0, 1]` without mutating RNA (exact for `STANDARD` tone)."""
+    """Samples Blender's RGB channels or a film-like master in normalized curve coordinates."""
     curves = tuple(mapping.curves)
-    grid = numpy.linspace(0.0, 1.0, samples, dtype=numpy.float64)
-    black = tuple(float(channel) for channel in mapping.black_level)
-    white = tuple(float(channel) for channel in mapping.white_level)
-
-    def channel_lut(channel: int) -> NDArray[numpy.float32]:
-        span = max(white[channel] - black[channel], 1e-6)
-        normalized = (grid - black[channel]) / span
-        combined_vals = tuple(mapping.evaluate(curves[3], float(value)) for value in normalized) if len(curves) > 3 else tuple(float(value) for value in normalized)
-        channel_curve = curves[channel] if channel < len(curves) else curves[0]
-        return numpy.fromiter((mapping.evaluate(channel_curve, value) for value in combined_vals), dtype=numpy.float32, count=samples)
-
-    table = numpy.ascontiguousarray(numpy.stack(tuple(map(channel_lut, range(3))), axis=-1), dtype=numpy.float32)
+    grid = numpy.linspace(0.0, 1.0, samples).tolist()
+    master = partial(mapping.evaluate, curves[3]) if len(curves) > 3 else float
+    table = (
+        numpy.fromiter(map(master, grid), dtype=numpy.float32, count=samples)
+        if mapping.tone == "FILMLIKE"
+        else numpy.stack(
+            tuple(numpy.fromiter((master(mapping.evaluate(curve, value)) for value in grid), dtype=numpy.float32, count=samples) for curve in (curves[:3] if len(curves) >= 3 else curves[:1] * 3)),
+            axis=-1,
+        )
+    )
     table.setflags(write=False)
     return table
 
@@ -327,7 +292,7 @@ def viewed(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | 
     white_balance = (
         catch(white_of, exception=msgspec.ValidationError)(settings.white_balance_temperature, settings.white_balance_tint).to_option().to_optional() if settings.use_white_balance else None
     )
-    curves = option.of_optional(settings.curve_mapping).filter(lambda _: settings.use_curve_mapping).map(sampled_curve_mapping)
+    curves = settings.curve_mapping if settings.use_curve_mapping else None
     return DisplayView(
         display=holder.display_settings.display_device,
         view=settings.view_transform,
@@ -335,24 +300,24 @@ def viewed(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | 
         exposure=settings.exposure,
         gamma=settings.gamma,
         white_balance=white_balance,
-        curve_lut=curves.to_optional(),
+        curve_lut=sampled_curve_mapping(curves) if curves is not None else None,
+        curve_levels=(((curves.black_level.r, curves.black_level.g, curves.black_level.b), (curves.white_level.r, curves.white_level.g, curves.white_level.b)) if curves is not None else None),
+        curve_preserves_hue=curves is not None and curves.tone == "FILMLIKE",
     )
 
 
 def view_members(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", tone: bool = True) -> Mapping[RnaPath, Value]:
     """Returns native view writes in host order. Set `tone=False` when exposure and gamma are applied by the graph."""
     white = view.white_balance
-    settings = ViewSettings(
-        view_transform=view.view,
-        look=NO_LOOK if view.looks_override is None else view.looks_override,
-        exposure=view.exposure if tone else msgspec.UNSET,
-        gamma=view.gamma if tone else msgspec.UNSET,
-        use_curve_mapping=view.curve_lut is not None,
-        use_white_balance=white is not None,
-        white_balance_temperature=white.temperature if white is not None else msgspec.UNSET,
-        white_balance_tint=tint_of(white) if white is not None else msgspec.UNSET,
-    )
-    return {**DisplaySettings(display_device=view.display, emulation=emulation).members(("display_settings",)), **settings.members(("view_settings",))}
+    viewing: dict[str, Value] = {
+        "view_transform": view.view,
+        "look": view.looks_override or NO_LOOK,
+        **({"exposure": view.exposure, "gamma": view.gamma} if tone else {}),
+        "use_curve_mapping": view.curve_lut is not None,
+        "use_white_balance": white is not None,
+        **({"white_balance_temperature": white.temperature, "white_balance_tint": tint_of(white)} if white is not None else {}),
+    }
+    return {("display_settings", "display_device"): view.display, ("display_settings", "emulation"): emulation, **{("view_settings", member): value for member, value in viewing.items()}}
 
 
 def displayed(scene: bpy.types.Scene, view: DisplayView, /, *, emulation: EmulationMode = "AUTO") -> Outcome[None]:
@@ -362,8 +327,8 @@ def displayed(scene: bpy.types.Scene, view: DisplayView, /, *, emulation: Emulat
 
 def followed(scene: bpy.types.Scene, nodes: Iterable[bpy.types.CompositorNodeConvertToDisplay]) -> Outcome[tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]]:
     """Writes the scene display device to each display node showing another, returning each written node with the view Blender matched."""
-    display = bare_view(scene).display
-    return accumulated(written(node, ("display_settings", "display_device"), display).map(lambda _: (node, viewed(node))) for node in nodes if bare_view(node).display != display)
+    display = str(scene.display_settings.display_device)
+    return accumulated(written(node, ("display_settings", "display_device"), display).map(lambda _: (node, viewed(node))) for node in nodes if node.display_settings.display_device != display)
 
 
 def displays(
@@ -449,9 +414,9 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
                 invert = inputs["Invert"]
                 return (NOTHING if invert in fed else linear if invert.default_value else Some(bare_view(display))), ()
             case _, bpy.types.CompositorNodeConvertColorSpace(to_color_space=name, to_interop_id=interop), _:
-                return interop_space(config, str(interop)).or_else_with(lambda: color_space(config, name).to_option()).map(PyOpenColorIO.ColorSpace.getName), ()
+                return named_space(config, name, interop_id=str(interop)).map(PyOpenColorIO.ColorSpace.getName), ()
             case _, bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True, name=name))), _:
-                return Some(name), ()
+                return color_space(config, name).to_option().map(PyOpenColorIO.ColorSpace.getName), ()
             case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node, _:
                 source = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option().to_optional()
                 return linear, ((source, (*stack, node)),) if source is not None else ()
@@ -528,11 +493,8 @@ __all__ = [
     "ConfigInstall",
     "ConfigView",
     "DisplayFollowing",
-    "DisplaySettings",
     "EmulationMode",
     "HdrWindow",
-    "Settings",
-    "ViewSettings",
     "current_view",
     "displayed",
     "displays",

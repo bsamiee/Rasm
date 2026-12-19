@@ -205,8 +205,3 @@ def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str
         if name in offered
     }
     return Some(placed(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["TERMS", "LightGroups", "Lobes", "Recombination", "Recombined", "TermFilter", "lobe_group", "lobed"]

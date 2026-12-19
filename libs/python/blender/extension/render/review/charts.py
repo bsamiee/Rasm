@@ -146,7 +146,8 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         return (
             self.views,
             overlaid(
-                Patches(charting=self, identity=identity),
+                Patches(charting=self, identity=identity).read,
+                Patches.drawn,
                 self.imaged,
                 (RenderHistory.signal[identity], HandlerRefresh(handlers=bpy.app.handlers.depsgraph_update_post, ids=(bpy.types.Scene, bpy.types.Image))),
             ),

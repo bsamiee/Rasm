@@ -5,6 +5,7 @@ from functools import partial
 from types import ModuleType
 
 import bpy
+from expression import Some
 import pytest
 
 from rasm.blender.render.compositor.layers import LayerStack
@@ -33,7 +34,7 @@ def test_layer_stacks_reconciled(benchmark: BenchmarkFixture, installed: Callabl
     tree = settled(stacks.made(camera_scene, bpy.context))
 
     def rebuilt(stack: LayerStack, /) -> None:
-        settled(stacks.rebuilt(camera_scene, tree, stack, bpy.context))
+        settled(stacks.reconciled(camera_scene, tree, bpy.context, record=Some(stack)))
 
     before = model.LayerStack(tuple(model.StackLayer(f"layer_{index:02d}", f"Grade Layer {index:02d}", model.Adjustment(), effects) for index in range(layers)))
     *head, last = before.layers

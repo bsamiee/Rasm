@@ -1,8 +1,11 @@
 """Extension registration refusal rollback, PropertyGroup topo-sort, Resource renewal, typed Handlers, CliCommand, Identity naming, Telemetry, and Scheduler."""
 
 from base64 import b64encode
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
+from functools import partial
+from itertools import repeat
 import logging
 from pathlib import Path
 from types import ModuleType
@@ -102,28 +105,18 @@ class _Payload(msgspec.Struct, frozen=True, kw_only=True):
     label: str
 
 
-class _StepQueue(WorkStep):
-    """Multi-step work item verifying synchronous background draining."""
-
-    __slots__ = ("log", "remaining")
-
-    def __init__(self, remaining: int, log: list[int]) -> None:
-        self.remaining = remaining
-        self.log = log
+@dataclass(frozen=True, slots=True)
+class _Work(WorkStep):
+    steps: Iterator[Callable[[], None]]
 
     @override
-    def advanced(self) -> Outcome[Option["_StepQueue"]]:
-        """Records remaining count and yields next step until zero."""
-        self.log.append(self.remaining)
-        return Ok(Some(_StepQueue(self.remaining - 1, self.log))) if self.remaining > 1 else Ok(NOTHING)
-
-
-class _StalledWork(WorkStep):
-    """Work item that never completes, verifying bounded background `HostReason.LOCKED` refusal."""
-
-    @override
-    def advanced(self) -> Outcome[Option["_StalledWork"]]:
-        return Ok(Some(self))
+    def advanced(self) -> Outcome[Option["_Work"]]:
+        match next(self.steps, None):
+            case None:
+                return Ok(NOTHING)
+            case step:
+                step()
+                return Ok(Some(_Work(self.steps)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -317,10 +310,11 @@ def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_p
     with ExitStack() as cleanup:
         cleanup.callback(telemetry.logger.removeHandler, capture)
         steps: list[int] = []
-        settled(scheduler.waiting(_StepQueue(3, steps)))
-        assert steps == [3, 2, 1]
+        expected = (3, 2, 1)
+        settled(scheduler.waiting(_Work(partial(steps.append, value) for value in expected)))
+        assert tuple(steps) == expected
 
-        refused(scheduler.waiting(_StalledWork()), HostReason.LOCKED)
+        refused(scheduler.waiting(_Work(repeat(lambda: None))), HostReason.LOCKED)
 
         fault = Fault.of(Reason.INVALID, "probe", "bad input")
         assert telemetry.spanned("probe.fail", lambda: Error(fault)) == Error(fault)

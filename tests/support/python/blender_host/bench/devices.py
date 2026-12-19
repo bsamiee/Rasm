@@ -8,7 +8,6 @@ import sys
 from typing import get_protocol_members, Protocol, runtime_checkable, TypeIs
 
 import bpy
-from expression.collections import seq
 
 from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.paths import RnaPath
@@ -136,41 +135,40 @@ def _configure_gpu(restore: ExitStack, backend: ComputeBackend, /) -> bool:
     match _cycles_devices():
         case cprefs, native if any(supported == kind for supported, *_ in cprefs.get_device_types(bpy.context)):
             discovered = native.available_devices(kind)
-            match frozenset(device.id for device in _eligible_devices(backend, discovered)):
-                case selected if selected:
-                    _apply_gpu(restore, cprefs, backend, discovered, selected)
-                    return True
-                case _:
-                    return False
         case _:
             return False
+    selected = frozenset(device.id for device in _eligible_devices(backend, discovered))
+    if not selected:
+        return False
 
-
-def _apply_gpu(restore: ExitStack, cprefs: _CyclesPreferences, backend: ComputeBackend, discovered: Sequence[_DeviceInfo], selected: frozenset[str], /) -> None:
-    kind = backend.device_type
     related = (kind, ComputeBackend.CPU.value)
-    devices = cprefs.devices
-    entry_count = len(devices)
-    before = {(device.type, device.id): (device.name, device.use) for device in devices if device.type in related}
+    touched = tuple(device for device in discovered if device.type in related)
 
-    def restore_entry(device: _DeviceSetting, /) -> None:
-        match before.get((device.type, device.id)):
-            case name, use if (device.name, device.use) != (name, use):
-                device.name, device.use = name, use
-            case _:
-                pass
+    def key(device: _DeviceInfo | _DeviceSetting, /) -> tuple[str, str]:
+        return device.type, device.id
+
+    previous = {key(device): (device.name, device.use) for device in cprefs.devices if device.type in related}
+    created = set(map(key, touched)) - previous.keys()
 
     def restore_devices() -> None:
-        seq.iter(devices.remove)(range(len(devices) - 1, entry_count - 1, -1))
-        seq.iter(restore_entry)(device for device in devices if device.type in related)
-
-    def select(device: _DeviceSetting, /) -> None:
-        device.use = device.type == kind and device.id in selected
+        devices = cprefs.devices
+        for index in range(len(devices) - 1, -1, -1):
+            device = devices[index]
+            identifier = key(device)
+            match previous.get(identifier):
+                case name, use if (device.name, device.use) != (name, use):
+                    device.name, device.use = name, use
+                case None if identifier in created:
+                    devices.remove(index)
+                case _:
+                    pass
 
     restore.callback(setattr, cprefs, "compute_device_type", cprefs.compute_device_type)
     restore.callback(restore_devices)
-    cprefs.update_device_entries(tuple(device for device in discovered if device.type in related))
-    seq.iter(select)(device for device in cprefs.devices if device.type in related)
+    cprefs.update_device_entries(touched)
+    for device in cprefs.devices:
+        if device.type in related:
+            device.use = device.type == kind and device.id in selected
     match backend:
         case ComputeBackend.METAL | ComputeBackend.METAL_RT:
             ray_tracing = backend is ComputeBackend.METAL_RT
@@ -185,11 +183,10 @@ def _apply_gpu(restore: ExitStack, cprefs: _CyclesPreferences, backend: ComputeB
         case _:
             pass
     cprefs.compute_device_type = kind
-    match cprefs.get_num_gpu_devices():
-        case active if active != len(selected):
-            raise RuntimeError(f"Cycles selected {active} of {len(selected)} expected {backend} devices")
-        case _:
-            pass
+    active = cprefs.get_num_gpu_devices()
+    if active != len(selected):
+        raise RuntimeError(f"Cycles selected {active} of {len(selected)} expected {backend} devices")
+    return True
 
 
 @contextmanager

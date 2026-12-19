@@ -67,7 +67,11 @@ def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float
     match child.stdin:
         case pipe if pipe is not None and not pipe.closed:
             catch(pipe.close, exception=OSError)()
-    return ended(force=False) or ended(force=True)
+    if not ended(force=False):
+        return ended(force=True)
+    if owned:
+        signal_group(child.pid, force=True)
+    return True
 
 
 def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:

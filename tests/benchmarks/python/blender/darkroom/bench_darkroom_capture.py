@@ -1,19 +1,19 @@
 """Darkroom studio capture on a Cycles GPU, separating a scene's first render from steady capture."""
 
 from collections.abc import Callable
-from pathlib import Path
 from time import perf_counter_ns
 from typing import Literal
 
 import bpy
 import gpu
 import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender_host.bench.devices import available_backends, configure_cycles_device, resolve_backend
 from rasm.blender_host.bench.scenes import build_architectural_studio
-from rasm.blender_host.pixels import assert_non_black, read_exr
+from rasm.blender_host.pixels import assert_non_black
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
@@ -36,7 +36,7 @@ def test_cycles_capture(
     benchmark: BenchmarkFixture,
     request: pytest.FixtureRequest,
     camera_scene: bpy.types.Scene,
-    blender_artifacts: Path,
+    capture_exr: Callable[[], NDArray[numpy.float32]],
     studio_grade: Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]],
     render_studio: Callable[[], frozenset[str]],
     complexity: Literal["easy", "hard"],
@@ -52,7 +52,6 @@ def test_cycles_capture(
     gpu.init()
     assert gpu.platform.backend_type_get() == graphics.name
     width, height = resolution
-    output = blender_artifacts / f"studio_{complexity}_{width}x{height}_{samples}.exr"
     with configure_cycles_device(camera_scene, backend) as configured:
         assert configured, f"Cycles could not configure {backend} for the {graphics} graphics profile"
         build_architectural_studio(camera_scene, complexity=complexity)
@@ -66,8 +65,7 @@ def test_cycles_capture(
         first_frame = perf_counter_ns() - started
         assert first_result == {"FINISHED"}
         assert benchmark.pedantic(render_studio, rounds=3) == {"FINISHED"}
-        next(image for image in bpy.data.images if image.type == "RENDER_RESULT").save_render(str(output), scene=camera_scene)
-    pixels = read_exr(output)
+        pixels = capture_exr()
     assert pixels.shape[:2] == (height, width)
     assert_non_black(pixels, label=f"cycles-{complexity}")
     low, high = numpy.quantile(pixels[..., :3], (0.1, 0.9), axis=(0, 1))

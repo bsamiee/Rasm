@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from itertools import accumulate, groupby, islice, takewhile
+from itertools import accumulate, groupby, islice
 from types import MappingProxyType
 from typing import ClassVar, Literal, Self, TYPE_CHECKING
 
@@ -104,10 +104,12 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     vector: ClassVar[EnginePass] = EnginePass(name="Vector", chanid="XYZW")
     uv: ClassVar[EnginePass] = EnginePass(name="UV", chanid="UVA")
     key: Key
-    render: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Iterable[Outcome[Tile]]]
+    render: Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph], Iterable[Outcome[Tile]]]
     flags: Mapping[bpy.types.BoolProperty, bool] = MappingProxyType({})
     passes: tuple[EnginePass, ...] = ()
     pass_builder: Option[Callable[[bpy.types.Scene, bpy.types.ViewLayer], tuple[EnginePass, ...]]] = NOTHING
+    update: Option[Callable[[bpy.types.RenderEngine, bpy.types.BlendData | None, bpy.types.Depsgraph | None], Outcome[None]]] = NOTHING
+    render_frame_finish: Option[Callable[[bpy.types.RenderEngine], Outcome[None]]] = NOTHING
     view_update: Option[Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]]] = NOTHING
     view_draw: Option[Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]]] = NOTHING
     bake: Option[Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph, bpy.types.Object, "rna_enums.BakePassTypeItems", int, int, int], Outcome[None]]] = NOTHING
@@ -167,7 +169,8 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
                     return progress.bind(lambda prior: answer.bind(wrote).map(lambda covered: reported(prior + covered)))
 
-                totals: Iterable[Outcome[int]] = accumulate(takewhile(lambda _: not engine.test_break(), tiles), advanced, initial=Ok(0))
+                pending = (tile for _, tile in zip(iter(engine.test_break, True), tiles, strict=False))
+                totals: Iterable[Outcome[int]] = accumulate(pending, advanced, initial=Ok(0))
                 faults = next((outcome.error for outcome in totals if isinstance(outcome, Error)), ())
                 seq.iter(lambda stamp: final.stamp_data_add_field(stamp[0], stamp[1]))(stamps.items())
                 return faults
@@ -183,14 +186,18 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
             ))
 
         def render(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph) -> None:
-            """Writes body tiles into the render depsgraph's view layer, reporting each fault at ERROR level."""
-            scene, layer = depsgraph.scene, depsgraph.view_layer
-            failed = (
-                write_tiles(engine, layer.name, self.render(scene, layer))
-                if isinstance(scene, bpy.types.Scene) and isinstance(layer, bpy.types.ViewLayer)
-                else Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.ViewLayer)
-            )
-            seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(rendered(failed))
+            layer = depsgraph.view_layer
+            failed = write_tiles(engine, layer.name, self.render(engine, depsgraph)) if layer is not None else Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.ViewLayer)
+            report(engine, failed)
+
+        def report(engine: bpy.types.RenderEngine, faults: tuple[Fault, ...]) -> None:
+            seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(rendered(faults))
+
+        def update(engine: bpy.types.RenderEngine, data: bpy.types.BlendData | None, depsgraph: bpy.types.Depsgraph | None) -> None:
+            seq.iter(lambda body: report(engine, body(engine, data, depsgraph).swap().default_value(())))(self.update.to_list())
+
+        def render_frame_finish(engine: bpy.types.RenderEngine) -> None:
+            seq.iter(lambda body: report(engine, body(engine).swap().default_value(())))(self.render_frame_finish.to_list())
 
         def view_update(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Runs viewport update, logging faults."""
@@ -204,22 +211,24 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
                 seq.iter(lambda body: identity.telemetry.faulted(body(engine, context, depsgraph)))(self.view_draw.to_list())
 
         def bake(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, target: bpy.types.Object, pass_type: "rna_enums.BakePassTypeItems", pass_filter: int, width: int, height: int) -> None:
-            """Runs native bake body and reports its faults."""
-            seq.iter(
-                lambda body: seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(body(engine, depsgraph, target, pass_type, pass_filter, width, height).swap().map(rendered).default_value(()))
-            )(self.bake.to_list())
+            seq.iter(lambda body: report(engine, body(engine, depsgraph, target, pass_type, pass_filter, width, height).swap().default_value(())))(self.bake.to_list())
 
         name = identity.name(bpy.types.RenderEngine, self.key)
+        callbacks = (
+            (True, render),
+            (True, update_render_passes),
+            (self.update.is_some(), update),
+            (self.render_frame_finish.is_some(), render_frame_finish),
+            (self.view_update.is_some(), view_update),
+            (self.view_draw.is_some(), view_draw),
+            (self.bake.is_some(), bake),
+        )
         namespace: dict[str, object] = {
             "__module__": identity.package,
             "bl_idname": name,
             "bl_label": label(self.key),
             **{prop.identifier: value for prop, value in self.flags.items()},
-            "update_render_passes": update_render_passes,
-            "render": render,
-            **({"view_update": view_update} if self.view_update.is_some() else {}),
-            **({"view_draw": view_draw} if self.view_draw.is_some() else {}),
-            **({"bake": bake} if self.bake.is_some() else {}),
+            **{callback.__name__: callback for enabled, callback in callbacks if enabled},
         }
         return type(name, (bpy.types.RenderEngine,), namespace)
 
@@ -233,12 +242,16 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
         def passes(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> tuple[EnginePass, ...]:
             return tuple({held.name: held for tile in tiles(scene, layer).to_option().default_value(()) for held, _ in tile.planes if held.name != cls.combined.name}.values())
 
-        def render(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[Outcome[Tile]]:
-            match tiles(scene, layer):
-                case Ok(held):
-                    return map(Ok, held)
-                case Error(faults):
-                    return (Error(faults),)
+        def render(_engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph) -> Iterable[Outcome[Tile]]:
+            match depsgraph.scene, depsgraph.view_layer:
+                case bpy.types.Scene() as scene, bpy.types.ViewLayer() as layer:
+                    match tiles(scene, layer):
+                        case Ok(ok=held):
+                            return map(Ok, held)
+                        case Error(error=faults):
+                            return (Error(faults),)
+                case _:
+                    return (Error(Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.Scene)),)
 
         replay = cls(key=key, render=render, pass_builder=Some(passes)).built(identity)
         with ExitStack() as scope:

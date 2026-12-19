@@ -11,10 +11,10 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.ndimage import gaussian_filter, map_coordinates, sobel
 
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.fields import Count, Finite
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Count, Finite, Frozen
 
-from ..files.buffers import checked, Frozen, pixels
+from ..files.buffers import checked, pixels
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -197,11 +197,11 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
         )
         st = OpenImageIO.ImageBuf(numpy.ascontiguousarray((self.plane[..., :3] * size + margin) / (size + 2.0 * margin), dtype=numpy.float32))
         roi = OpenImageIO.ROI(0, self.plane.shape[1], 0, self.plane.shape[0], 0, 1, 0, channels)
-        return joined(
-            lambda warped, weights: checked(OpenImageIO.ImageBufAlgo.mul(warped, weights)),
-            checked(OpenImageIO.ImageBufAlgo.st_warp(source, st, filtername, filterwidth, flip_t=True, roi=roi)),
-            checked(OpenImageIO.ImageBufAlgo.channels(st, (2,) * channels)),
-        ).bind(pixels)
+        return (
+            checked(OpenImageIO.ImageBufAlgo.st_warp(source, st, filtername, filterwidth, flip_t=True, roi=roi))
+            .bind(pixels)
+            .map(lambda warped: numpy.multiply(warped, self.plane[..., 2:3], out=warped))
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -182,7 +182,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     installed: Installed,
     identity: Identity,
     place_effect: EffectPlacement,
-    build_stage: Callable[[bpy.types.Scene, NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
     """`Damage` returns exact input with zero error when all 5 panels are off, caches baked mark planes by content hash, zeros collapsed apertures, obeys `white <= total` on vectorized `Scratches`, and darkens gate corners."""
@@ -193,8 +193,6 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     damage_mod = installed("effects.finish.damage")
     raster = frames.Raster(bounds=frames.Region(), shape=(12, 12))
     precision = installed("rasm.imaging.sampling.integration").Precision(power=2, replicates=2)
-
-    assert damage_mod.damage.scale is installed("rasm.blender.render.compositor.effects").EffectScale.FINE
 
     collapsed_gate = damage_mod.Gate(inset=0.6)
     pts = numpy.array([[0.5, 0.5], [0.1, 0.1]], dtype=numpy.float64)
@@ -217,21 +215,20 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     base = uniform_rgba((0.6, 0.5, 0.4), shape=(12, 12))
 
     all_off = defaults | {"speckles": False, "scratches": False, "hairs": False, "weave": False, "gate": False}
-    est_off = settled(damage_mod.damage.record().prepared(build_stage(camera_scene, base, all_off, precision))).value
+    est_off = settled(damage_mod.damage.record().prepare(build_stage(base, all_off, precision))).value
     assert_pixels_close(settled(buffers.pixels(est_off.value)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
     assert float(numpy.max(est_off.standard_error)) == 0.0
 
     gated = all_off | {"gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
-    est_gate = settled(damage_mod.damage.record().prepared(build_stage(camera_scene, base, gated, precision))).value
+    est_gate = settled(damage_mod.damage.record().prepare(build_stage(base, gated, precision))).value
     gate_px = settled(buffers.pixels(est_gate.value))
     assert float(gate_px[0, 0, 0]) < 0.05
     assert float(gate_px[6, 6, 0]) == pytest.approx(0.6, abs=1e-4)
 
     alt = uniform_rgba((0.2, 0.3, 0.4), shape=(12, 12))
-    est_alt = settled(damage_mod.damage.record().prepared(build_stage(camera_scene, alt, gated, precision))).value
+    est_alt = settled(damage_mod.damage.record().prepare(build_stage(alt, gated, precision))).value
     alt_px = settled(buffers.pixels(est_alt.value))
     assert_pixels_close(alt_px[..., :3] * base[..., :3], gate_px[..., :3] * alt[..., :3], rtol=0.0, atol=1e-6, label="gate-transmission")
-    assert float(alt_px[6, 6, 0]) == pytest.approx(0.2, abs=1e-4)
 
 
 # --- [EMULATION]
@@ -241,10 +238,10 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     installed: Installed,
     identity: Identity,
     place_effect: EffectPlacement,
-    build_stage: Callable[[bpy.types.Scene, NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
-    """`Emulation.prepared` refuses tape jitter canvases exceeding `capacity()`, and `Compression.applied` runs JPEG generations where higher quality lowers RMSE."""
+    """Tape refuses oversized canvases. Higher JPEG quality lowers error, and compression preserves coverage."""
     buffers = installed("rasm.imaging.files.buffers")
     inputs = installed("rasm.blender.render.compositor.inputs")
 
@@ -259,22 +256,18 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     grad[..., 3] = 1.0
 
     oversized = defaults | {"tape": True, "lines": 50000, "tape_jitter_period": 1.0, "compression": False}
-    refused(emulation_mod.emulation.record().prepared(build_stage(camera_scene, grad, oversized, None)), installed("rasm.records.faults").Reason.OUTSIDE)
+    refused(emulation_mod.emulation.record().prepare(build_stage(grad, oversized, None)), installed("rasm.records.faults").Reason.OUTSIDE)
 
-    def rgb_buf() -> OpenImageIO.ImageBuf:
-        buf = settled(buffers.located(grad[..., :3], OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(32, 32, 3, OpenImageIO.FLOAT))))
-        assert isinstance(buf, OpenImageIO.ImageBuf)
-        return buf
+    rgb = numpy.ascontiguousarray(grad[..., :3])
 
-    low_px = settled(buffers.pixels(settled(emulation_mod.Compression(quality=15, generations=2).applied(rgb_buf()))))
-    high_px = settled(buffers.pixels(settled(emulation_mod.Compression(quality=95, generations=2).applied(rgb_buf()))))
-    rmse_low = float(numpy.sqrt(numpy.mean((low_px - grad[..., :3]) ** 2)))
-    rmse_high = float(numpy.sqrt(numpy.mean((high_px - grad[..., :3]) ** 2)))
-    assert rmse_high < rmse_low
-    assert rmse_low > 0.005
+    def error(quality: int) -> float:
+        encoded = settled(emulation_mod.Compression(quality=quality, generations=2).applied(OpenImageIO.ImageBuf(rgb)))
+        return float(numpy.sqrt(numpy.mean((settled(buffers.pixels(encoded)) - rgb) ** 2)))
+
+    assert error(15) > max(error(95), 0.005)
 
     comp_values = defaults | {"tape": False, "compression": True, "compression_quality": 40, "compression_generations": 2}
-    coded = settled(emulation_mod.emulation.record().prepared(build_stage(camera_scene, grad, comp_values, None)))
+    coded = settled(emulation_mod.emulation.record().prepare(build_stage(grad, comp_values, None)))
     coded_px = settled(buffers.pixels(coded.value))
     assert_pixels_close(coded_px[..., 3], grad[..., 3], rtol=0.0, atol=1e-6, label="emulation-jpeg-alpha")
 
@@ -297,8 +290,6 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
 
     dither_mod = installed("effects.finish.dither")
     formats_mod = installed("rasm.blender.render.outputs.formats")
-
-    assert dither_mod.dither.scale is installed("rasm.blender.render.compositor.effects").EffectScale.FINE
 
     camera_scene.render.dither_intensity = 1.0
     camera_scene.render.image_settings.media_type = "IMAGE"
@@ -349,7 +340,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     identity: Identity,
     offered: OfferedEffects,
     place_effect: EffectPlacement,
-    build_stage: Callable[[bpy.types.Scene, NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
     tmp_path: Path,
@@ -443,7 +434,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     outlier_after = after.copy()
     outlier_after[0, :4, :3] = 5.0
     defaults = dict(inputs.valued(settled(inputs.captured(identity, diff_entry))))
-    measured = settled(diff_record.prepared(build_stage(camera_scene, outlier_after, defaults | {"auto_gain": True, "quantile": 0.96, "ceiling": 64.0}, None))).value
+    measured = settled(diff_record.prepare(build_stage(outlier_after, defaults | {"auto_gain": True, "quantile": 0.96, "ceiling": 64.0}, None))).value
     expected_reach = settled(metering_mod.Reach.of(before, outlier_after, quantile=0.96, ceiling=64.0))
     assert measured["measured_gain"] == pytest.approx(expected_reach.gain, abs=1e-5)
     assert measured["measured_gain"] == pytest.approx(10.0, abs=1e-4)

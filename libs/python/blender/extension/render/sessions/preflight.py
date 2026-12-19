@@ -32,7 +32,7 @@ from ...ui.layout.rows import OperatorButton
 from ...ui.layout.sections import Section
 from ..layers.passes import used
 from ..outputs.formats import validate_hdr_video
-from ..outputs.framing import capacity, Framing
+from ..outputs.framing import capacity, Framing, RenderRegion
 from ..outputs.paths import OutputPath, Pathed
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -130,8 +130,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def opened(block: bpy.types.ID) -> Outcome[Answer]:
             match block if isinstance(block, bpy.types.Library) else block.library:
                 case bpy.types.Library() as library:
-                    path = bpy.path.abspath(library.filepath, library=library.parent)
-                    return spawned((bpy.app.binary_path, path), detached=True).map(partial(reaped, Done()))
+                    return spawned((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(partial(reaped, Done()))
                 case None:
                     return Error(Fault.of(Reason.ABSENT, block, member="library"))
 
@@ -162,17 +161,21 @@ def preflight_ocio() -> Outcome[None]:
     return accumulated(Error(Fault.of(RenderReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
 
 
-def preflight_scene(scene: bpy.types.Scene, *, require_lock_interface: bool = False) -> Outcome[None]:
+def preflight_scene(scene: bpy.types.Scene, *, framing: Framing | None = None, require_lock_interface: bool = False) -> Outcome[None]:
     """Runs Blender 5.4 render preflight checks: OCIO health, HDR video codec/depth, GPU compositor texture cap, and interface lock."""
-    framing = Framing.of(scene.render)
     has_effects = scene.render.use_compositing and any(entry.enable_for_render for entry in scene.compositor_effects)
     lock_check: Outcome[None] = (
         Error(Fault.of(Reason.UNMET, scene.render, member="use_lock_interface required when mutating SceneCompositorEffect during render"))
         if require_lock_interface and has_effects and not scene.render.use_lock_interface
         else Ok(None)
     )
-    canvas_check: Outcome[None] = capacity(scene, framing.pixels()) if scene.render.use_compositing else Ok(None)
-    return accumulated((preflight_ocio(), validate_hdr_video(scene), canvas_check, lock_check)).map(lambda _: None)
+
+    def canvas(formed: tuple[Framing, tuple[int, int]]) -> Outcome[None]:
+        framed, pixels = formed
+        size = framed.size if isinstance(framed.extent, RenderRegion) and not framed.extent.crop else pixels
+        return capacity(scene, size) if scene.render.use_compositing else Ok(None)
+
+    return accumulated((preflight_ocio(), validate_hdr_video(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas), lock_check)).map(lambda _: None)
 
 
 def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:
@@ -196,6 +199,10 @@ def active_id(context: bpy.types.Context) -> Outcome[bpy.types.ID]:
     return catch(lambda: context.id, exception=AttributeError)().map_error(absent).bind(lambda value: option.of_optional(value).to_result_with(absent))
 
 
+def absolute_path(owner: bpy.types.ID, path: str, /) -> Path:
+    return Path(bpy.path.abspath(path, library=owner.parent if isinstance(owner, bpy.types.Library) else owner.library)).absolute()
+
+
 def file_audit() -> Outcome[None]:
     """Accumulates missing files, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
 
@@ -203,17 +210,15 @@ def file_audit() -> Outcome[None]:
         """Returns absent fault naming owner and key."""
         return Error(Fault.of(Reason.ABSENT, owner, member=key))
 
-    lost: list[Outcome[None]] = []
+    paths: dict[tuple[bpy.types.ID, Path], None] = {}
 
     def visited(owner: bpy.types.ID, path: str, _: bpy.types.BlendDataPathMeta) -> None:
-        library = owner.parent if isinstance(owner, bpy.types.Library) else owner.library
-        absolute = Path(bpy.path.abspath(path, library=library)).absolute()
-        lost.extend(absent(owner, str(missing)) for missing in (absolute,) if not missing.exists())
+        paths[owner, absolute_path(owner, path)] = None
 
     bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES", "EXPAND_CACHES"})
     nodes = tuple(node for tree in (*(tree for block in bpy.data.all_ids for tree in embedded_tree(block).to_list()), *bpy.data.node_groups) for node in tree.nodes)
     return accumulated((
-        *lost,
+        *(absent(owner, str(path)) for owner, path in paths if not path.exists()),
         *(absent(item, str(index)) for item in bpy.data.objects for index, slot in enumerate(item.material_slots) if slot.material is None),
         *(
             absent(node, "node_tree")

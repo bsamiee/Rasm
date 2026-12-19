@@ -47,6 +47,7 @@ CHROME_STATE: Final = Resource[dict[AreaRef, dict[RnaPath, Value]]](made=lambda 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Restore = Callable[[], Outcome[None]]
+type Original = tuple[Restore, bool]
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -169,7 +170,7 @@ void main() {
 # --- [COMMANDS] -------------------------------------------------------------------------
 
 
-def begin_original(context: bpy.types.Context, _travel: Travel) -> Outcome[Restore]:
+def begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[Original]:
     """Temporarily shows the layer render or neutralizes a static image's view, returning its inverse operation."""
 
     def entered(at: Located, space: bpy.types.SpaceImageEditor) -> Outcome[Restore]:
@@ -179,9 +180,9 @@ def begin_original(context: bpy.types.Context, _travel: Travel) -> Outcome[Resto
             at.area.tag_redraw()
             return release
 
-        def restore_stage(stage: "rna_enums.SpaceImageRenderStageItems") -> Outcome[None]:
+        def restore_stage(stage: "rna_enums.SpaceImageRenderStageItems", address: int) -> Outcome[None]:
             def reapply(live: Located) -> Outcome[None]:
-                match live.area.spaces.active:
+                match next((candidate for candidate in live.area.spaces if candidate.as_pointer() == address), None):
                     case bpy.types.SpaceImageEditor() as editor:
                         return written(editor, ("render_stage",), stage).map(lambda _: live.area.tag_redraw())
                     case _:
@@ -194,7 +195,7 @@ def begin_original(context: bpy.types.Context, _travel: Travel) -> Outcome[Resto
 
         match space.is_render_viewer or space.has_render_stages, space.image:
             case True, _ if not space.is_property_readonly("render_stage"):
-                restore = partial(restore_stage, space.render_stage)
+                restore = partial(restore_stage, space.render_stage, space.as_pointer())
                 return written(space, ("render_stage",), "LAYERS").map(lambda _: redrawn(restore))
             case _, None:
                 return Error(Fault.of(Reason.ABSENT, space, member="image"))
@@ -205,23 +206,23 @@ def begin_original(context: bpy.types.Context, _travel: Travel) -> Outcome[Resto
                     )
                 )
 
-    return joined(entered, Located.current(context), rooted(bpy.types.SpaceImageEditor, context))
+    return joined(entered, Located.current(context), rooted(bpy.types.SpaceImageEditor, context)).map(lambda restore: (restore, travel.type == "BACK_SLASH"))
 
 
-def handle_original(_context: bpy.types.Context, restore: Restore, event: bpy.types.Event) -> Outcome[tuple[Restore, "rna_enums.OperatorReturnItems"]]:
-    """Finishes on the invoking key release or cancels on deactivation."""
-    match event.type, event.value:
-        case "BACK_SLASH", "RELEASE":
-            return Ok((restore, "FINISHED"))
-        case ("ESC" | "RIGHTMOUSE", "PRESS") | ("WINDOW_DEACTIVATE", _):
-            return Ok((restore, "CANCELLED"))
+def handle_original(_context: bpy.types.Context, state: Original, event: bpy.types.Event) -> Outcome[tuple[Original, "rna_enums.OperatorReturnItems"]]:
+    """Ends a keyboard hold on release and a button preview on the next click."""
+    match state[1], event.type, event.value:
+        case (True, "BACK_SLASH", "RELEASE") | (False, "LEFTMOUSE" | "RET", "PRESS"):
+            return Ok((state, "FINISHED"))
+        case (_, "ESC" | "RIGHTMOUSE", "PRESS") | (_, "WINDOW_DEACTIVATE", _):
+            return Ok((state, "CANCELLED"))
         case _:
-            return Ok((restore, "RUNNING_MODAL"))
+            return Ok((state, "PASS_THROUGH"))
 
 
-@Operator.of(Empty, condition=Some(IMAGE_SPACE), options=frozenset(), invoke=Some(Modal(begin=begin_original, event=Some(handle_original), release=Some(lambda restore: restore()))))
+@Operator.of(Empty, condition=Some(IMAGE_SPACE), options=frozenset(), invoke=Some(Modal(begin=begin_original, event=Some(handle_original), release=Some(lambda state: state[0]()))))
 def hold_original(_call: Call[Empty]) -> Outcome[Answer]:
-    """Hold backslash to view the source render layer or the neutral static image."""
+    """Preview the original until you click again, or hold Backslash."""
     return Ok(Done())
 
 

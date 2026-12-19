@@ -610,10 +610,11 @@ def child_program(tmp_path: Path) -> Callable[[str], str]:
 def test_runner_preserves_process_status_and_diagnoses_invalid_verdict(tmp_path: Path, child_program: Callable[[str], str]) -> None:
     """Retains a torn verdict and the crashing host's exit status."""
     binary = child_program("""
+from ast import literal_eval
 import sys
 from pathlib import Path
 
-verdict = Path(sys.argv[sys.argv.index('--verdict') + 1])
+verdict = Path(literal_eval(sys.argv[sys.argv.index('--') + 1])['artifacts']) / 'session-exit.json'
 verdict.write_text('{"exit_code":', encoding='utf-8')
 print('host aborted during verdict write', flush=True)
 sys.exit(23)
@@ -632,13 +633,14 @@ sys.exit(23)
 def test_runner_requests_both_native_log_categories_for_cycles_metrics(tmp_path: Path, child_program: Callable[[str], str]) -> None:
     """Blender gets the render boundary and timing categories before bootstrap arguments."""
     binary = child_program("""
+from ast import literal_eval
 import sys
 from pathlib import Path
 
 native_args = sys.argv[1:sys.argv.index('--')]
 categories = native_args[native_args.index('--log') + 1]
 print(categories)
-verdict = Path(sys.argv[sys.argv.index('--verdict') + 1])
+verdict = Path(literal_eval(sys.argv[sys.argv.index('--') + 1])['artifacts']) / 'session-exit.json'
 verdict.write_text('{"exit_code":0,"duration_seconds":0.0,"ru_maxrss_bytes":0,"blender_version":"child","blender_build_hash":"child"}', encoding='utf-8')
 """)
     artifacts = tmp_path / "evidence"
@@ -678,6 +680,7 @@ def test_runner_releases_orphans_and_preserves_host_evidence(tmp_path: Path, chi
     """Releases an orphaned child's handle after timeout or host exit and preserves diagnostics."""
     binary = child_program(
         """
+from ast import literal_eval
 from fcntl import flock, LOCK_EX
 import os
 from pathlib import Path
@@ -686,7 +689,7 @@ from time import sleep
 
 profile = Path(os.environ['BLENDER_USER_RESOURCES'])
 (profile / 'host.log').write_text('{"severity_number": 17, "body": "stuck"}\\n', encoding='utf-8')
-lease = Path(sys.argv[sys.argv.index('--artifacts') + 1]) / 'worker.lease'
+lease = Path(literal_eval(sys.argv[sys.argv.index('--') + 1])['artifacts']) / 'worker.lease'
 ready_read, ready_write = os.pipe()
 intermediate = os.fork()
 if intermediate == 0:
@@ -848,7 +851,7 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
     assert result.verdict.origins.verified_members == 2
     assert result.verdict.origins.archive_sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
     assert not (tmp_path / "unused-profile").exists()
-    assert "handlers.load_post: +2 leaked" in log
+    assert "handlers.load_post: +2 leaked" in log, log
     assert "handlers.render_pre: +0 leaked, -1 removed" in log
     assert "runtime scenes leaked: ('LeakedRuntime',)" in log
     assert "session handler lost" not in log

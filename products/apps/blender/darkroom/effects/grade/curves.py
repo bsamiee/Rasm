@@ -159,8 +159,7 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
             return Expr(
                 kind=bpy.types.CompositorNodeCurveRGB,
                 inputs=(("Image", image), ("Fac", 1.0), ("Black Level", (0.0, 0.0, 0.0, 1.0)), ("White Level", (1.0, 1.0, 1.0, 1.0))),
-                members={("mapping", "tone"): "STANDARD"},
-                content=Some(CurvePoints(maps=maps, clip=Some((low, low, high, high)))),
+                content=Some(CurvePoints(maps=maps, clip=Some((low, low, high, high)), tone="STANDARD")),
                 socket="Image",
                 socket_type=bpy.types.NodeSocketColor,
             ).keyed(key)
@@ -177,23 +176,28 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
 class HueCurves(CurveGrade, frozen=True, kw_only=True):
     """Maps hue, saturation, and luma through OCIO's scene-linear HSY grade."""
 
-    hue_hue: ClassVar[Curve] = Curve(
-        key="hue_hue",
-        inputs=(0.0, 1.0),
-        outputs=(-1.0, 2.0),
-        knots=8,
-        node=bpy.types.CompositorNodeHueCorrect,
-        axes=CurveAxes(slope=-1.0, offset=0.5),
-        view=Some((0.0, 0.0, 1.0, 1.0)),
-        hue=PyOpenColorIO.HUE_HUE,
+    rows: ClassVar[tuple[Curve, ...]] = tuple(
+        Curve(
+            key=kind.name.lower(),
+            inputs=inputs,
+            outputs=outputs,
+            knots=8,
+            node=bpy.types.ShaderNodeFloatCurve if axes is None else bpy.types.CompositorNodeHueCorrect,
+            axes=CurveAxes() if axes is None else axes,
+            view=Some((0.0, 0.0, 1.0, 1.0)) if kind == PyOpenColorIO.HUE_HUE else NOTHING,
+            hue=kind,
+        )
+        for kind, inputs, outputs, axes in (
+            (PyOpenColorIO.HUE_HUE, (0.0, 1.0), (-1.0, 2.0), CurveAxes(slope=-1.0, offset=0.5)),
+            (PyOpenColorIO.HUE_SAT, (0.0, 1.0), (0.0, 2.0), CurveAxes(scale=0.5)),
+            (PyOpenColorIO.HUE_LUM, (0.0, 1.0), (0.0, 2.0), CurveAxes(scale=0.5)),
+            (PyOpenColorIO.LUM_SAT, STOPS, (0.0, 2.0), None),
+            (PyOpenColorIO.SAT_SAT, (0.0, 2.5), (0.0, 2.5), None),
+            (PyOpenColorIO.LUM_LUM, STOPS, STOPS, None),
+            (PyOpenColorIO.SAT_LUM, (0.0, 2.5), (0.0, 2.0), None),
+        )
     )
-    hue_sat: ClassVar[Curve] = Curve(key="hue_sat", inputs=(0.0, 1.0), outputs=(0.0, 2.0), knots=8, node=bpy.types.CompositorNodeHueCorrect, axes=CurveAxes(scale=0.5), hue=PyOpenColorIO.HUE_SAT)
-    hue_lum: ClassVar[Curve] = Curve(key="hue_lum", inputs=(0.0, 1.0), outputs=(0.0, 2.0), knots=8, node=bpy.types.CompositorNodeHueCorrect, axes=CurveAxes(scale=0.5), hue=PyOpenColorIO.HUE_LUM)
-    lum_sat: ClassVar[Curve] = Curve(key="lum_sat", inputs=STOPS, outputs=(0.0, 2.0), knots=8, hue=PyOpenColorIO.LUM_SAT)
-    sat_sat: ClassVar[Curve] = Curve(key="sat_sat", inputs=(0.0, 2.5), outputs=(0.0, 2.5), knots=8, hue=PyOpenColorIO.SAT_SAT)
-    lum_lum: ClassVar[Curve] = Curve(key="lum_lum", inputs=STOPS, outputs=STOPS, knots=8, hue=PyOpenColorIO.LUM_LUM)
-    sat_lum: ClassVar[Curve] = Curve(key="sat_lum", inputs=(0.0, 2.5), outputs=(0.0, 2.0), knots=8, hue=PyOpenColorIO.SAT_LUM)
-    rows: ClassVar[tuple[Curve, ...]] = (hue_hue, hue_sat, hue_lum, lum_sat, sat_sat, lum_lum, sat_lum)
+    hue_hue, hue_sat, hue_lum, lum_sat, sat_sat, lum_lum, sat_lum = rows
     curves: tuple[Knots, ...] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_HUE, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
 
     @property

@@ -1,5 +1,6 @@
 """Displacement fields composed into one warp in the compositor and sampled with anisotropic filtering: twirl, waves, turbulence, sphere, luminance, bubbles, image maps, glass, and raindrops, heights blurred and differentiated one pixel each way."""
 
+from collections.abc import Mapping
 from enum import auto, Enum
 from functools import partial, reduce
 from math import pi, tau
@@ -18,7 +19,7 @@ from rasm.blender.nodes.images import Loaded
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, where, xyz
+from rasm.blender.nodes.terms import Expr, math, mixed, repeat_zone, Scalar, switched, Term, vector, where, xyz
 from rasm.blender.nodes.textures import Noise
 from rasm.blender.render.compositor.color_ops import with_alpha
 from rasm.blender.render.compositor.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
@@ -171,25 +172,22 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
         envelope = math("MAXIMUM", 1.0 - travel / wave(FRONT_REACH), 0.0)
         shift = wave(PHASE) / tau - clocked(shell.input, WAVE.panel(WAVE_CLOCK.key))
 
-        def crest(index: int) -> tuple[Expr, Expr, Expr, Expr]:
-            draw = hashed(wave(SEED), float(stream(WAVE.key)), 0.0, float(index))
+        def crest(index: Expr, state: Mapping[str, Expr]) -> Mapping[str, Term]:
+            draw = hashed(wave(SEED), float(stream(WAVE.key)), 0.0, index)
             wavelength = wave(WAVELENGTH) * (1.0 - varied(WAVELENGTH_VARIATION) * draw["Red"])
             amplitude = wave(AMPLITUDE) * (1.0 - varied(AMPLITUDE_VARIATION) * draw["Green"]) / float(count)
             heading = wave(DIRECTION) + wave(SPREAD) * ((index - (count - 1.0) / 2.0) / max(count - 1, 1))
             along = xyz(math("COSINE", heading), math("SINE", heading))
             phase = shift + (draw["Blue"] if count > 1 else 0.0)
             linear = vector("DOT_PRODUCT", frame.point - frame.extent * 0.5, along) / wavelength + phase
-            return linear, travel / wavelength + phase, amplitude, xyz(-along["Y"], along["X"])
+            straight, round_ = profiled(wave, (linear, travel / wavelength + phase))
+            normal = xyz(-along["Y"], along["X"])
+            return {"Linear": state["Linear"] + vector("SCALE", normal, amplitude * (straight * 2.0 - 1.0)), "Circular": state["Circular"] + amplitude * (round_ * 2.0 - 1.0) * envelope}
 
-        crests = tuple(map(crest, range(count)))
-        first, *rest = (cycles for linear, radial, _, _ in crests for cycles in (linear, radial))
-        profiles = profiled(wave, (first, *rest))
-        swings = tuple(
-            (amplitude * (straight * 2.0 - 1.0), amplitude * (round_ * 2.0 - 1.0) * envelope, normal) for straight, round_, (_, _, amplitude, normal) in zip(profiles[::2], profiles[1::2], crests)
-        )
-        rounds = reduce(add, (round_ for _, round_, _ in swings))
+        crests = repeat_zone(count, (("Linear", bpy.types.NodeSocketVector, (0.0, 0.0, 0.0)), ("Circular", bpy.types.NodeSocketFloat, 0.0)), crest)
+        rounds = crests["Circular"]
         fronts = {
-            Front.LINEAR: reduce(add, (vector("SCALE", normal, straight) for straight, _, normal in swings)),
+            Front.LINEAR: crests["Linear"],
             Front.RADIAL: vector("SCALE", spoke, rounds),
             Front.ZIGZAG: vector("SCALE", tangent, rounds),
             Front.POND: vector("SCALE", (spoke + tangent) * 0.5**0.5, rounds),

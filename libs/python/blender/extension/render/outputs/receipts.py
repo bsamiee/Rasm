@@ -16,7 +16,7 @@ from rasm.records.faults import accumulated, Outcome
 from rasm.rendering.outputs import Output
 
 from .formats import OutputFormat, storage_depth
-from .paths import frame_file, frame_views, image_path, view_path
+from .paths import frame_file, frame_views, image_path, path_suffix
 
 
 class Written(msgspec.Struct, frozen=True, kw_only=True):
@@ -61,10 +61,7 @@ def still_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
     """Reads native still-write paths under the actual format and configured camera views."""
     render = scene.render
     return image_path(scene, render.filepath, render.file_extension, NOTHING, use_extension=render.use_file_extension).map(
-        lambda text: Written.scene(scene, tuple((Path(view_path(scene, text, view)), view.map(lambda held: held.name)) for view in frame_views(render)))
+        lambda text: Written.scene(
+            scene, tuple((Path(view.map(lambda camera: path_suffix(text, camera.file_suffix)).default_value(text)), view.map(lambda camera: camera.name)) for view in frame_views(render))
+        )
     )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Written", "animation_files", "still_files"]

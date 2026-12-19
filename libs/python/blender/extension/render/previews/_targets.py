@@ -135,7 +135,7 @@ def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settin
             tuple(
                 socket
                 for socket in node.outputs
-                if socket.enabled and not socket.hide and (socket.type == "GEOMETRY" or (isinstance(node, bpy.types.ShaderNode) and socket.type in {"RGBA", "VECTOR", "VALUE"}))
+                if socket.enabled and not socket.hide and (socket.type == "GEOMETRY" or (isinstance(node, bpy.types.ShaderNode) and socket.type in VALUED_SOCKETS | {"RGBA", "VECTOR"}))
             )
             if isinstance(node.id_data, bpy.types.GeometryNodeTree)
             else ()
@@ -188,4 +188,4 @@ def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node,
 SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SETTING", "Editor", "PreviewScope", "PreviewTarget", "RenderKind", "enclosing", "targets"]
+__all__ = ["SETTING", "Editor", "PreviewScope", "PreviewTarget", "RenderKind", "targets"]

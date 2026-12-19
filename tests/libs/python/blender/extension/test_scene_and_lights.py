@@ -9,7 +9,7 @@ from rasm.blender.data.rna.descriptors import written
 from rasm.blender.scene.cameras import camera_type, framed, widened
 from rasm.blender.scene.collections import active_editable, created, deleted, duplicated, grouped, instanced, ungrouped
 from rasm.blender.scene.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
-from rasm.blender.scene.lights.lists import light_bulk, light_solo, light_unsolo, Solo
+from rasm.blender.scene.lights.lists import light_bulk, light_solo, light_unsolo
 from rasm.blender.scene.lights.sun import sun_place, sun_remove, SunSetup
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
@@ -98,9 +98,8 @@ def test_cameras_widened_and_framed(scene: bpy.types.Scene) -> None:
 
 def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`light_solo`/`light_unsolo` restore prior visibility, `light_bulk` scales power, `light_split`/`light_unsplit` manage per-lobe children, and `sun_place`/`sun_remove` key a multi-frame study."""
-    solo_att = Attachment(key="solo", form=Solo, owner=bpy.types.Object)
     sun_att = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene)
-    active = registered((solo_att, sun_att, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
+    active = registered((sun_att, light_solo, light_unsolo, light_bulk, light_groups_assign, light_split, light_split_toggle, light_unsplit, sun_place, sun_remove))
 
     settled(written(scene.render, ("engine",), "CYCLES"))
     l1_data = bpy.data.lights.new("KeyLight", "AREA")
@@ -119,9 +118,9 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     view_layer.objects.active = l1
     l1.select_set(state=True)
 
-    settled(call_op(active, light_solo.key, {}))
+    settled(call_op(active, light_solo.key))
     assert (l1.hide_render, l2.hide_render, l2.hide_viewport) == (False, True, True)
-    settled(call_op(active, light_unsolo.key, {}))
+    settled(call_op(active, light_unsolo.key))
     assert (l2.hide_render, l2.hide_viewport) == (True, False)
 
     settled(call_op(active, light_bulk.key, {"factor": 2.0, "use_temperature": True, "temperature": 5500.0}))
@@ -130,19 +129,19 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     assert l1_data.temperature == pytest.approx(5500.0)
 
     settled(call_op(active, light_groups_assign.key, {"lights": "PerEmitter"}))
-    assert l1.lightgroup == "KeyLight"
+    assert l1.lightgroup == l1.name
 
     settled(call_op(active, light_split.key, {"lobes": {"visible_diffuse", "visible_glossy"}}))
     assert l1.hide_render
     children = [obj for obj in scene.objects if obj.parent == l1]
     assert {child.lightgroup for child in children} == {"KeyLight_diffuse visibility", "KeyLight_glossy visibility"}
 
-    settled(call_op(active, light_split_toggle.key, {}))
+    settled(call_op(active, light_split_toggle.key))
     assert l1.hide_get(view_layer=view_layer)
     assert not any(child.hide_get(view_layer=view_layer) for child in children)
     l1.hide_set(state=False, view_layer=view_layer)
     l1.select_set(state=True)
-    settled(call_op(active, light_unsplit.key, {}))
+    settled(call_op(active, light_unsplit.key))
     assert not scene.objects[l1.name].hide_render
     assert not any(obj.parent == l1 for obj in scene.objects)
 
@@ -152,10 +151,10 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     sun_cfg.timing = "DAY"
     sun_cfg.frames = 3
     sun_cfg.minutes = 60
-    settled(call_op(active, sun_place.key, {}))
+    settled(call_op(active, sun_place.key))
     assert scene.frame_end == scene.frame_start + 2
     sun_objs = [obj for obj in scene.objects if isinstance(obj.data, bpy.types.SunLight)]
     assert len(sun_objs) == 1
     assert sun_objs[0].animation_data is not None
-    settled(call_op(active, sun_remove.key, {}))
+    settled(call_op(active, sun_remove.key))
     assert not any(isinstance(obj.data, bpy.types.SunLight) for obj in scene.objects)

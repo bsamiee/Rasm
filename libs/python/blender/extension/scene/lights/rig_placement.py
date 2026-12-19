@@ -6,7 +6,7 @@ from typing import Annotated
 import bpy
 from bpy_extras.io_utils import axis_conversion
 from expression import Error, Ok, option
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import Positive
@@ -54,9 +54,17 @@ class RigSetup(bpy.types.PropertyGroup):
 
 
 def rig_frame(
-    scene: bpy.types.Scene, layer: bpy.types.ViewLayer, context: bpy.types.Context, target: bpy.types.Object, members: tuple[bpy.types.Object, ...], setup: RigSetup, /
+    scene: bpy.types.Scene,
+    layer: bpy.types.ViewLayer,
+    context: bpy.types.Context,
+    target: bpy.types.Object,
+    members: tuple[bpy.types.Object, ...],
+    setup: RigSetup,
+    /,
+    *,
+    view: Quaternion | None = None,
 ) -> Outcome[tuple[Matrix, float]]:
-    """Resolves rig center, orientation, and size from evaluated world bounds."""
+    """Resolves center and size from evaluated bounds with optional caller-supplied viewport orientation."""
 
     def centered(low: Vector, high: Vector, evaluated: bpy.types.Object, /) -> Outcome[Vector]:
         match RigFocus[setup.focus]:
@@ -91,6 +99,10 @@ def rig_frame(
                     .map(lambda camera: camera.evaluated_get(depsgraph).matrix_world.to_quaternion().to_matrix())
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
                 )
+            case RigAxes.VIEW if view is not None:
+                return Ok(view.to_matrix())
+            case RigAxes.VIEW if context.view_layer == layer and isinstance(context.region_data, bpy.types.RegionView3D):
+                return Ok(context.region_data.view_rotation.to_matrix())
             case RigAxes.VIEW:
                 return (
                     rooted(bpy.types.WindowManager, context)

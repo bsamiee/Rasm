@@ -212,21 +212,20 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
         match engine:
             case "BLENDER_EEVEE":
                 return flag("eevee").map(lambda held: request(cls, EEVEE, (held,)))
-            case "CYCLES" | None:
-                extra = (flag("cycles", "denoising_store_motion_passes"),) if motion else ()
-                cycles = flag("cycles")
-                match engine:
-                    case "CYCLES":
-                        return accumulated((cycles, *extra)).map(lambda flags: request(cls, CYCLES, flags))
-                    case _:
-                        eevee = flag("eevee")
-                        resolved = tuple(flag for result in (eevee, cycles, *extra) for flag in result.to_option().to_list())
-                        accepted = tuple(name for name, result in (("CYCLES", cycles), ("BLENDER_EEVEE", eevee)) if result.is_ok())
-                        return (
-                            Ok(request(cls, Setting(descriptor=ENGINE, accepted=accepted), resolved)) if resolved else paired(eevee, cycles).map(lambda flags: request(cls, DENOISING_ENGINES, flags))
-                        )
+            case "CYCLES":
+                return accumulated((flag("cycles"), *((flag("cycles", "denoising_store_motion_passes"),) if motion else ()))).map(lambda flags: request(cls, CYCLES, flags))
+            case None:
+                inventory = (("CYCLES", flag("cycles")), ("BLENDER_EEVEE", flag("eevee")))
+                accepted = tuple(name for name, found in inventory if found.is_ok())
+                flags = tuple(held for _, found in inventory for held in found.to_option().to_list())
+                extra = flag("cycles", "denoising_store_motion_passes").to_option().to_list() if motion and "CYCLES" in accepted else ()
+                return (
+                    Ok(request(cls, Setting(descriptor=ENGINE, accepted=accepted), (*flags, *extra)))
+                    if accepted
+                    else accumulated(found for _, found in inventory).map(lambda resolved: request(cls, DENOISING_ENGINES, resolved))
+                )
             case unsupported:
-                return Error(Fault.of(Reason.OUTSIDE, "denoising render engine", unsupported, member="CYCLES, BLENDER_EEVEE"))
+                return Error(Fault.of(Reason.OUTSIDE, "denoising render engine", unsupported, member=", ".join(str(name) for name in DENOISING_ENGINES.accepted)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -255,8 +254,8 @@ def render_layers[T](
     def observed(requested: tuple[bpy.types.ViewLayer, ...]) -> Outcome[dict[str, T]]:
         if not requested:
             return Ok({})
-        requested[0].update_render_passes()
         with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+            requested[0].update_render_passes()
 
             @functools.cache
             def temporary() -> Outcome[bpy.types.CompositorNodeRLayers]:
@@ -418,30 +417,3 @@ def synced(scene: bpy.types.Scene, identity: Identity) -> Outcome[None]:
         )
         for layer in used(scene)
     ).map(lambda _: None)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "EMISSION",
-    "ENVIRONMENT",
-    "OCCLUSION",
-    "CryptomatteKind",
-    "Derived",
-    "Family",
-    "LightSlot",
-    "PassFlags",
-    "PassRequest",
-    "assign_use",
-    "denoising_guides",
-    "enabled_outputs",
-    "layer_listing",
-    "layer_of",
-    "render_layers",
-    "required",
-    "solo_uses",
-    "soloed",
-    "spread",
-    "synced",
-    "used",
-]

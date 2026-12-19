@@ -1,13 +1,14 @@
 """Render plans, temporal follow-up jobs, and queue observations."""
 
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 import copy
 import datetime
 from enum import auto, Enum
 from functools import cached_property, partial
 from itertools import chain, product
 from pathlib import Path
+from shutil import rmtree
 import subprocess
 import threading
 from types import MappingProxyType
@@ -15,7 +16,6 @@ from typing import Annotated, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -23,13 +23,13 @@ from numpy.typing import NDArray
 import portalocker
 
 from rasm.imaging.analysis.temporal import TemporalFrame
-from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.stores import content_hash, RecordFile, removed
 from rasm.rendering.batch.control import leased
 from rasm.rendering.batch.host import HostCommands, RunCommand, RunFile
 from rasm.rendering.batch.notices import Endpoint, Listener, Notice, published
 from rasm.rendering.batch.processes import terminate_child
-from rasm.rendering.batch.queue import Ending, FixedCamera, Frames, JobCamera, MarkedCamera, Marker, observed, Progress, RenderQueue
+from rasm.rendering.batch.queue import FixedCamera, Frames, JobCamera, Liveness, MarkedCamera, Marker, observed, Progress, RenderQueue
 from rasm.rendering.batch.supervision import LocalMachine, Run
 from rasm.rendering.batch.targets import JobFile, Renderon, Target
 from rasm.rendering.outputs import NumberKey, OutputName, TextKey
@@ -131,7 +131,11 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def capture(self) -> Option[Path]:
         """Location of the captured file beside the authored blend."""
-        return option.of_optional(self.source).map(lambda source: Path(source).with_name(f".{self.plan}") / Path(source).name)
+        return option.of_optional(self.source).map(lambda source: Path(source).absolute().with_name(f".{self.plan}") / Path(source).name)
+
+    def staging(self, source: Path, /) -> Path:
+        """Job snapshots staged at the same depth as their published locations."""
+        return source.absolute().parent / "snapshots" / f".{self.plan}"
 
     def released(self) -> Outcome[None]:
         """Removes the captured blend and its temporary directory."""
@@ -143,7 +147,18 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
                 case Error(error):
                     return Error(Fault.of(Reason.UNWRITABLE, directory, error))
 
-        return self.capture.map(lambda file: removed(file).bind(lambda _: release(file.parent))).default_value(Ok(None))
+        def discarded(source: str) -> Outcome[None]:
+            stage = self.staging(Path(source))
+            return (
+                catch(rmtree, exception=OSError)(stage, ignore_errors=False)
+                .map_error(partial(Fault.of, Reason.UNWRITABLE, stage))
+                .or_else_with(lambda faults: Ok(None) if isinstance(faults[0].cause, FileNotFoundError) else Error(faults))
+            )
+
+        return accumulated((
+            self.capture.map(lambda file: removed(file).bind(lambda _: release(file.parent))).default_value(Ok(None)),
+            option.of_optional(self.source).map(discarded).default_value(Ok(None)),
+        )).map(lambda _: None)
 
 
 class Sent(msgspec.Struct, frozen=True, kw_only=True):
@@ -212,7 +227,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
             case Renderon.__name__:
                 return Renderon(executable=self.executable or None, blender=self.blender)
             case JobFile.__name__:
-                return JobFile(folder=self.folder or None, command=self.command or None)
+                return JobFile(folder=bpy.path.abspath(self.folder) or None, command=bpy.path.abspath(self.command) or None)
             case _:
                 return LocalMachine(retries=self.retries, sampled=self.sampled)
 
@@ -240,19 +255,19 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
     active: bool = False
     refused: tuple[str, ...] = ()
 
-    def unrecorded(self, exited: Option[int], /) -> Option[Faults]:
-        """Fault of a `prepare` that exited before writing its sent or refused record, its exit read before this observation."""
-        return exited.filter(lambda _: self.sent.is_none() and not self.refused).map(lambda code: Fault.of(Reason.FAILED, RunCommand.PREPARE, (code, (RunFile.SENT, RunFile.REFUSED))))
-
-
-class LocalRun(msgspec.Struct, frozen=True, kw_only=True):
-    """Observed local supervisor, progress record, and last heartbeat."""
-
-    command: Run
-    queue: RenderQueue
-    progress: Progress
-    beat: datetime.datetime
-    active: bool
+    def next(self, stale: datetime.timedelta, now: datetime.datetime, /) -> bool:
+        """Whether another observation can discover work or a final receipt."""
+        match self.sent, self.progress:
+            case _, _ if self.refused:
+                return False
+            case Some(Sent(target=LocalMachine())), Some((progress, beat)):
+                return self.active or progress.phase(beat, now, stale, owned=False) is Liveness.ACTIVE
+            case Some(Sent(target=Renderon())), _:
+                return False
+            case Some(Sent(target=JobFile())), Some((progress, _)):
+                return progress.ending is None
+            case _:
+                return True
 
 
 # --- [CODECS] ---------------------------------------------------------------------------
@@ -375,68 +390,75 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
 class QueueState:
     """Last queue observation, its native timer, and the preparation process with guaranteed cleanup on exit/cancel."""
 
-    __slots__ = ("capture", "identity", "observed", "preparing", "watching")
-
     def __init__(self, identity: Identity) -> None:
-        """Holds no observation, timer, or process."""
         self.identity = identity
+        self.host = HostCommands(
+            binary=bpy.app.binary_path, folder=str(identity.folder / "runs"), commands={command: identity.identifier(command) for command in RunCommand}, logs=identity.telemetry.handler
+        )
         self.observed: Option[Observed] = NOTHING
-        self.watching: Option[Callable[[], float | None]] = NOTHING
-        self.preparing: Option[tuple[str, subprocess.Popen[bytes]]] = NOTHING
-        self.capture: Option[PrepareArguments] = NOTHING
+        self.watching: Callable[[], float | None] | None = None
+        self.preparing: tuple[PrepareArguments, subprocess.Popen[bytes]] | None = None
 
-    def started(self, arguments: PrepareArguments, process: subprocess.Popen[bytes]) -> subprocess.Popen[bytes]:
-        """Holds the dispatched plan key with its native preparation process, reaping any prior unfinished preparation child."""
-        self.terminate_preparing()
-        self.preparing = Some((arguments.plan, process))
-        self.capture = Some(arguments)
-        return process
+    def started(self, arguments: PrepareArguments, process: subprocess.Popen[bytes]) -> None:
+        self.preparing = arguments, process
 
-    def terminate_preparing(self) -> bool:
-        """Terminates and reaps any active background preparation child, returning True when a live process was stopped."""
-        preparing, self.preparing = self.preparing, NOTHING
-        stopped = preparing.filter(lambda held: held[1].poll() is None).map(lambda held: terminate_child(held[1], owned=True))
-        self.released_capture()
-        return stopped.default_value(value=False)
+    def cancel(self) -> Outcome[Option[Refused]]:
+        match self.preparing:
+            case arguments, process:
+                running = process.poll() is None
+                if running and not terminate_child(process, owned=True):
+                    return Error(Fault.of(Reason.FAILED, RunCommand.PREPARE, process.pid, member="process still running"))
+                self.preparing = None
+                self.identity.telemetry.faulted(arguments.released())
+                if not running:
+                    return Ok(NOTHING)
 
-    def released_capture(self) -> None:
-        """Removes consumed preparation input."""
-        seq.iter(lambda capture: self.identity.telemetry.faulted(capture.released()))(self.capture.to_list())
-        self.capture = NOTHING
+                def recorded(sent: Option[Sent]) -> Outcome[Option[Refused]]:
+                    match sent:
+                        case Some():
+                            return Ok(NOTHING)
+                        case _:
+                            return self.refused(arguments.plan, Refused(messages=("Preparation stopped",))).map(Some)
+
+                return RecordFile(path=self.host.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER).found().bind(recorded)
+            case None:
+                return Ok(NOTHING)
+
+    def refused(self, plan: str, refusal: Refused, /) -> Outcome[Refused]:
+        return RecordFile(path=self.host.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).written(refusal).map(lambda _: refusal)
 
     def exited(self) -> Option[tuple[str, int]]:
-        """Plan key and native preparation exit status once its process ends."""
-        exited = self.preparing.bind(lambda held: option.of_optional(held[1].poll()).map(lambda code: (held[0], code)))
-        match exited:
-            case Some():
-                self.released_capture()
-                self.preparing = NOTHING
+        match self.preparing:
+            case arguments, process if (code := process.poll()) is not None:
+                self.preparing = None
+                self.identity.telemetry.faulted(arguments.released())
+                return Some((arguments.plan, code))
             case _:
-                pass
-        return exited
+                return NOTHING
+
+    def close(self) -> Outcome[None]:
+        cancelled = self.cancel()
+        match self.watching:
+            case tick if tick is not None and bpy.app.timers.is_registered(tick):
+                bpy.app.timers.unregister(tick)
+        self.watching = None
+        return cancelled.map(lambda _: None)
 
     @classmethod
     @contextmanager
     def held(cls, identity: Identity) -> Generator[Self]:
-        """Yields fresh state, stopping its observation timer and reaping any active preparation process at scope exit."""
         state = cls(identity)
-        with ExitStack() as scope:
-            scope.callback(state.terminate_preparing)
-            scope.callback(state.unwatched)
+        try:
             yield state
+        finally:
+            identity.telemetry.faulted(state.close())
 
     def watched(self, tick: Callable[[], float | None]) -> None:
-        """Starts the observation timer unless one runs, the timer stopping itself once nothing is pending."""
-        match self.watching.filter(bpy.app.timers.is_registered):
-            case Some():
+        match self.watching:
+            case held if held is not None and bpy.app.timers.is_registered(held):
                 return
-            case _:
-                self.watching = Some(tick)
-                bpy.app.timers.register(tick, first_interval=1.0, persistent=True)
-
-    def unwatched(self) -> None:
-        """Stops the observation timer while the host holds it."""
-        seq.iter(bpy.app.timers.unregister)(self.watching.filter(bpy.app.timers.is_registered).to_list())
+        self.watching = tick
+        bpy.app.timers.register(tick, first_interval=1.0, persistent=True)
 
 
 QUEUES: Final = Resource[QueueState](made=QueueState.held)
@@ -460,13 +482,6 @@ class Dispatcher(msgspec.Struct, frozen=True):
     temporal: Option[Temporal] = NOTHING
 
     # --- [ACCESS]
-
-    @property
-    def host(self) -> HostCommands:
-        """Run commands of the running binary over the extension's `runs` folder, each run log written under the extension's log settings by the program this process records as."""
-        return HostCommands(
-            binary=bpy.app.binary_path, folder=str(self.identity.folder / "runs"), commands={command: self.identity.identifier(command) for command in RunCommand}, logs=self.identity.telemetry.handler
-        )
 
     @staticmethod
     def connected() -> Outcome[None]:
@@ -518,77 +533,68 @@ class Dispatcher(msgspec.Struct, frozen=True):
     # --- [OBSERVATION]
 
     def observation(self, context: bpy.types.Context) -> Outcome[Option[Observed]]:
-        """Reads sent record and local progress, `Nothing` sent before `prepare` writes it."""
+        """Reads the selected plan's submission and persisted frame receipts."""
+        host = self.state.host
 
-        def local(run: Run) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
-            return observed(self.host.path(run.stem, RunFile.PROGRESS)).map(lambda progress: (progress.filter(lambda pair: pair[0].queue.hex() == run.stem), self.host.active(run.stem)))
+        def progress(sent: Sent) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
+            match sent.target, sent.issued:
+                case JobFile(), (file,):
+                    path = Path(file).with_suffix(RunFile.PROGRESS)
+                    return observed(path).map(lambda found: (found.filter(lambda pair: pair[0].queue.hex() == Path(file).stem), False))
+                case _:
+                    return (
+                        sent
+                        .local(host)
+                        .map(lambda run: observed(host.progress(run.stem).path).map(lambda found: (found.filter(lambda pair: pair[0].queue.hex() == run.stem), host.active(run.stem))))
+                        .default_value(Ok((NOTHING, False)))
+                    )
 
         def read(plan: str) -> Outcome[Observed]:
-            found: Outcome[Option[Sent]] = RecordFile(path=self.host.path(plan, RunFile.SENT), decoder=SENT_DECODER).found()
-            refused: Outcome[Option[Refused]] = RecordFile(path=self.host.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found()
             return joined(
-                lambda sent_record, refused_record: (
-                    sent_record
-                    .bind(lambda record: record.local(self.host))
-                    .map(local)
+                lambda sent, refused: (
+                    sent
+                    .map(progress)
                     .default_value(Ok((NOTHING, False)))
-                    .map(lambda held: Observed(plan=plan, sent=sent_record, progress=held[0], active=held[1], refused=refused_record.map(lambda item: item.messages).default_value(())))
+                    .map(lambda held: Observed(plan=plan, sent=sent, progress=held[0], active=held[1], refused=refused.map(lambda item: item.messages).default_value(())))
                 ),
-                found,
-                refused,
+                RecordFile(path=host.path(plan, RunFile.SENT), decoder=SENT_DECODER).found(),
+                RecordFile(path=host.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found(),
             )
 
         return rooted(bpy.types.WindowManager, context).bind(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: read(plan).map(Some)).default_value(Ok(NOTHING)))
 
-    def local_run(self, context: bpy.types.Context) -> Outcome[LocalRun]:
-        """Reads the current local run, absent fault without local progress."""
-
-        def local(held: Observed, sent: Sent) -> Option[LocalRun]:
-            return sent.local(self.host).bind(lambda run: held.progress.map(lambda pair: LocalRun(command=run, queue=sent.queue, progress=pair[0], beat=pair[1], active=held.active)))
-
+    def local_run(self, context: bpy.types.Context) -> Outcome[tuple[Run, RenderQueue, Progress, datetime.datetime, bool]]:
+        """Reads the current local supervisor and its latest receipt."""
         return self.observation(context).bind(
-            lambda found: found.bind(lambda held: held.sent.bind(partial(local, held))).to_result_with(lambda: Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS))
+            lambda found: next(
+                (
+                    Ok((run, sent.queue, progress, beat, held.active))
+                    for held in found.to_list()
+                    for sent in held.sent.to_list()
+                    for run in sent.local(self.state.host).to_list()
+                    for progress, beat in held.progress.to_list()
+                ),
+                Error(Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS)),
+            )
         )
 
     def ticked(self) -> Outcome[bool]:
-        """Refreshes progress, clears successful run files, logs recorded preparation refusals, and reports recordless preparation exits, answering whether a run remains pending."""
-        state = self.state
-        exited = state.exited()
+        """Observes the current plan and records process exits that produced no receipt."""
+        exited = self.state.exited()
 
-        def acted(fresh: Option[Observed]) -> Outcome[bool]:
-            prior = state.observed
-            crashed = fresh.bind(lambda now: exited.filter(lambda held: held[0] == now.plan).bind(lambda held: now.unrecorded(Some(held[1]))))
-            current = fresh.map(
-                lambda now: msgspec.structs.replace(
-                    now,
-                    progress=now.progress.or_else_with(
-                        lambda: prior.bind(lambda last: last.progress).filter(
-                            lambda pair: now.sent.bind(lambda sent: sent.local(self.host)).filter(lambda run: run.stem == pair[0].queue.hex()).is_some()
-                        )
-                    ),
-                    refused=crashed.map(lambda faults: tuple(fault.message for fault in faults)).default_value(now.refused),
-                )
-            )
-            state.observed = current
-            seq.iter(self.identity.telemetry.logged)(Fault.of(HostReason.REFUSED, RunCommand.PREPARE, " ".join(messages)) for messages in fresh.map(lambda now: now.refused).filter(bool).to_list())
-            ended = current.bind(lambda held: held.progress).bind(lambda pair: option.of_optional(pair[0].ending))
-            pending = (
-                current
-                .filter(lambda held: not held.refused)
-                .map(lambda held: held.sent.map(lambda sent: isinstance(sent.target, LocalMachine) and (held.active or ended.is_none())).default_value(value=True))
-                .default_value(value=False)
-            )
-            return paired(
-                fresh
-                .filter(lambda now: not now.active)
-                .filter(lambda now: now.progress.filter(lambda pair: pair[0].ending is Ending.SUCCEEDED).is_some())
-                .bind(lambda now: now.sent.bind(lambda sent: sent.local(self.host)))
-                .map(lambda run: self.host.clear(run.stem))
-                .default_value(Ok(None)),
-                crashed.map(Error).default_value(Ok(None)),
-            ).map(lambda _: pending)
+        def refreshed(fresh: Option[Observed], preferences: QueuePreferences) -> Outcome[bool]:
+            state = self.state
+            match fresh, exited:
+                case Some(held), Some((plan, code)) if held.plan == plan and held.sent.is_none() and not held.refused:
+                    fault = Fault.of(Reason.FAILED, RunCommand.PREPARE, code, member="process exited before recording a result")[0]
+                    state.observed = Some(msgspec.structs.replace(held, refused=(fault.message,)))
+                    return state.refused(plan, Refused(messages=(fault.message,))).map(lambda _: False)
+                case _:
+                    state.observed = fresh
+                    now = datetime.datetime.now(datetime.UTC)
+                    return Ok(fresh.map(lambda held: held.next(preferences.stale, now)).default_value(value=False))
 
-        return self.observation(bpy.context).bind(acted)
+        return joined(refreshed, self.observation(bpy.context), self.preference.read(self.identity))
 
     def tick(self) -> float | None:
         """Host timer body refreshing the observation each second, stopping once no dispatched run is pending."""
@@ -629,14 +635,11 @@ def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> O
             fixed = keys - {TextKey.DATE}
             layers = tuple(layer.name for layer in used(scene)) if scope.layer is None else (scope.layer,)
             varied = (tuple((key, name) for name in names) for key, names in ((TextKey.CAMERA, cameras_of(scope.camera)), (TextKey.LAYER, layers)) if names and key in keys)
-            floors = {
-                content_hash(OutputName, path.name, tuple(sorted((key, value) for key, value in fields.texts.items() if key in fixed))).hex(): copy.replace(path, fields=fields).next_version(scene)
-                for row in product(*varied)
-                for fields in (copy.replace(path.fields, texts={**path.fields.texts, **dict(row)}),)
-            }
+            selections = tuple(copy.replace(path.fields, texts={**path.fields.texts, **dict(row)}) for row in product(*varied))
+            ledger_keys = tuple(content_hash(OutputName, path.name, tuple(sorted((key, value) for key, value in fields.texts.items() if key in fixed))).hex() for fields in selections)
             floor = scope.version if scope.version is not None else path.fields.numbers.get(NumberKey.VERSION, 1)
-            version = max(floor, *floors.values(), *(found.next.get(key, 1) for key in floors))
-            return ledger.written(VersionReservations(next={**found.next, **dict.fromkeys(floors, version + 1 + bool(scope.raw_frames))})).map(lambda _: Some(version))
+            version = max(floor, path.next_version(scene, selections=selections), *(found.next.get(key, 1) for key in ledger_keys))
+            return ledger.written(VersionReservations(next={**found.next, **dict.fromkeys(ledger_keys, version + 1 + bool(scope.raw_frames))})).map(lambda _: Some(version))
 
         match NumberKey.VERSION in keys, scope.raw_frames:
             case True, _:
@@ -702,7 +705,6 @@ __all__ = [
     "FollowUp",
     "FollowUpSettings",
     "JobScope",
-    "LocalRun",
     "Observed",
     "Plan",
     "PrepareArguments",

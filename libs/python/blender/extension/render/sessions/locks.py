@@ -6,10 +6,9 @@ from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-from typing_extensions import TypeForm
 
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import label
@@ -19,12 +18,12 @@ from ...commands.placements import Placement
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.paths import parsed_path, rna, RnaPath, Struct
-from ...nodes.addressing import interface_sockets
+from ...nodes.addressing import InterfaceKeys
 from ...settings.storage import Stored
 from ...ui.layout.rows import ConditionalRow, Layout, operator_button, RowContent, RowDraw
 from ..compositor.color_ops import COLOR_INPUT
 from ..compositor.entries import Enabled
-from ..compositor.inputs import keyed
+from ..compositor.inputs import input_sockets
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -63,7 +62,7 @@ class Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Per-scene locks of one key kind with their toggle command and button."""
 
     key: Key
-    form: TypeForm[Locks[K]]
+    decoder: msgspec.msgpack.Decoder[Locks[K]]
     text: Callable[[K], str]
     parsed: Callable[[str], Outcome[K]]
 
@@ -79,7 +78,7 @@ class Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def stored(self, identity: Identity) -> Stored[Locks[K]]:
         """Binds the per-scene lock store."""
-        return Stored.keyed(identity, self.key, msgspec.msgpack.Decoder(self.form))
+        return Stored.keyed(identity, self.key, self.decoder)
 
     def read(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[Locks[K]]:
         """Reads a scene's locks, none before the first lock."""
@@ -96,8 +95,9 @@ class Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def toggles(self, identity: Identity) -> Toggle[K]:
         """Binds the lock store once into the draw of any key's locked or unlocked toggle on the drawn holder."""
+        name, store = identity.identifier(self.owner), self.stored(identity)
 
-        def toggle(name: str, store: Stored[Locks[K]], key: K, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
+        def toggle(key: K, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
             request = Placement(self.operator, {"key": self.text(key)})
 
             def shown_button(scene: bpy.types.Scene, held: str) -> None:
@@ -110,7 +110,7 @@ class Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
             layout.context_pointer_set(name, holder)
             seq.iter(lambda draw: draw())(partial(shown_button, *found) for found in held_owner(holder).to_list())
 
-        return partial(toggle, identity.identifier(self.owner), self.stored(identity))
+        return toggle
 
     def drawn(self, key: K, identity: Identity) -> Outcome[RowDraw]:
         """Draws the toggle of a key's lock on the drawn holder."""
@@ -144,11 +144,10 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
                 case _:
                     return item.name
 
-        def listed(entry: bpy.types.SceneCompositorEffect, group: bpy.types.NodeTree, sockets: Mapping[Key, str]) -> None:
-            live = {item.identifier: item for item in interface_sockets(group)}
+        def listed(entry: bpy.types.SceneCompositorEffect, sockets: Mapping[Key, bpy.types.NodeTreeInterfaceSocket]) -> None:
             lockable = (
                 *((enabled.descriptor.prop.name, enabled.value) for enabled in Enabled),
-                *((named(item), key) for key, identifier in sockets.items() if key != COLOR_INPUT.key for item in option.of_optional(live.get(identifier)).to_list() if not item.hide_in_modifier),
+                *((named(item), key) for key, item in sockets.items() if key != COLOR_INPUT.key and not item.hide_in_modifier),
             )
             header, body = layout.panel(f"{entry.name}_{ENTRY_LOCKS.key}", default_closed=True)
             header.label(text=label(ENTRY_LOCKS.key))
@@ -167,7 +166,7 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
 
         match holder:
             case bpy.types.SceneCompositorEffect() as entry:
-                identity.telemetry.faulted(keyed(identity, entry).map(lambda pair: listed(entry, *pair)))
+                identity.telemetry.faulted(InterfaceKeys.of_owner(entry, identity).map(input_sockets).map(partial(listed, entry)))
             case _:
                 pass
 
@@ -193,8 +192,8 @@ def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-SETTING_LOCKS: Final = Locking[RnaPath](key="render_setup_locks", form=Locks[RnaPath], text=rna, parsed=parsed_path)
-ENTRY_LOCKS: Final = Locking[Key](key="entry_locks", form=Locks[Key], text=str, parsed=Ok)
+SETTING_LOCKS: Final = Locking[RnaPath](key="render_setup_locks", decoder=msgspec.msgpack.Decoder(Locks[RnaPath]), text=rna, parsed=parsed_path)
+ENTRY_LOCKS: Final = Locking[Key](key="entry_locks", decoder=msgspec.msgpack.Decoder(Locks[Key]), text=str, parsed=Ok)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

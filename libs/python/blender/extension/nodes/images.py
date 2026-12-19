@@ -1,6 +1,7 @@
 """Color-managed image content attached to native Blender nodes."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import override
@@ -19,7 +20,7 @@ from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.stores import content_hash, ContentHash
 
 from ..data.ids.images import filled, loaded, Tag
-from ..data.ids.ownership import kept_block, Mark, Ownership
+from ..data.ids.ownership import Mark, Ownership, retained
 from ..data.lifecycle.identity import Identity
 from ..data.rna.descriptors import differing, Value, written
 from ..data.rna.paths import RnaPath, struct_at
@@ -41,10 +42,14 @@ class ImageFrames(msgspec.Struct, frozen=True, kw_only=True):
         return {(name,): value for name, value in msgspec.structs.asdict(self).items()}
 
 
-def image_tag(tag: Tag) -> Outcome[Tag]:
+def image_tag(tag: Tag, config: PyOpenColorIO.Config | None = None) -> Outcome[Tag]:
     """Resolves OCIO roles, aliases and interop identifiers to the canonical name Blender stores on an image."""
     return tag.space.map(
-        lambda name: called(PyOpenColorIO.GetCurrentConfig, name).bind(lambda config: color_space(config, name)).map(lambda space: msgspec.structs.replace(tag, space=Some(space.getName())))
+        lambda name: (
+            (Ok(config) if config is not None else called(PyOpenColorIO.GetCurrentConfig, name))
+            .bind(lambda current: color_space(current, name))
+            .map(lambda space: msgspec.structs.replace(tag, space=Some(space.getName())))
+        )
     ).default_value(Ok(tag))
 
 
@@ -67,7 +72,7 @@ class Loaded(Content, frozen=True, kw_only=True):
         ).map(all)
 
     @override
-    def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
+    def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         return (
             image_tag(self.tag)
             .bind(partial(loaded, str(self.path)))
@@ -85,9 +90,9 @@ class Generated(Content, frozen=True, kw_only=True, eq=False):
     plane: Callable[[], Outcome[Option[NDArray[numpy.float32]]]]
     tag: Tag = Tag()
 
-    def made(self, identity: Identity, *, of: Option[bpy.types.ID] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
+    def made(self, identity: Identity, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
         """Reuses the equal-content image before reading the plane, else packs the plane into a new image."""
-        return self.context_hash().bind(lambda digest: self.made_with(identity, digest, of))
+        return self._context().bind(lambda context: self._make(identity, *context, of, scope))
 
     @property
     @override
@@ -97,44 +102,48 @@ class Generated(Content, frozen=True, kw_only=True, eq=False):
 
     @override
     def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
-        return self.context_hash().map(
-            lambda digest: (
+        return self._context().map(
+            lambda context: (
                 struct_at(live, ("image",), bpy.types.Image)
-                .map(lambda image: Mark.read(identity, image) == Some(Mark(key=self.ownership.key, content=Some(digest))))
-                .default_with(lambda: Mark.read(identity, live).map(lambda mark: mark.content == Some(digest)).default_value(value=False))
+                .map(lambda image: Mark.read(identity, image) == Some(Mark(key=self.ownership.key, content=Some(context[1]))))
+                .default_with(lambda: Mark.read(identity, live).map(lambda mark: mark.content == Some(context[1])).default_value(value=False))
             )
         )
 
     @override
-    def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
-        return self.context_hash().bind(
-            lambda digest: self.made_with(identity, digest, NOTHING).bind(
-                lambda image: written(live, ("image",), image.to_optional()).bind(lambda _: stamped_mark(identity, live, Some(digest) if image.is_none() else NOTHING))
+    def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+        with ExitStack() as rollback:
+            result = self._context().bind(
+                lambda context: self._make(identity, *context, NOTHING, Some(rollback)).bind(
+                    lambda image: written(live, ("image",), image.to_optional()).bind(lambda _: stamped_mark(identity, live, Some(context[1]) if image.is_none() else NOTHING))
+                )
             )
+            return retained(result, rollback, scope)
+
+    def _context(self) -> Outcome[tuple[PyOpenColorIO.Config, ContentHash]]:
+        return called(PyOpenColorIO.GetCurrentConfig, self.name).bind(
+            lambda config: called(config.getCacheID, self.name).map(lambda cache: (config, content_hash(type(self), self.digest_form, cache)))
         )
 
-    def context_hash(self) -> Outcome[ContentHash]:
-        """Captures the native configuration and hashes its identity with requested content and reading."""
-        return called(PyOpenColorIO.GetCurrentConfig, self.name).bind(lambda config: called(config.getCacheID, self.name).map(lambda cache: content_hash(type(self), self.digest_form, cache)))
-
-    def made_with(self, identity: Identity, content: ContentHash, of: Option[bpy.types.ID]) -> Outcome[Option[bpy.types.Image]]:
-        """Reuses or packs pixels under one captured configuration and content identity."""
-
-        def built(values: NDArray[numpy.float32]) -> Outcome[bpy.types.Image]:
+    def _make(self, identity: Identity, config: PyOpenColorIO.Config, content: ContentHash, of: Option[bpy.types.ID], scope: Option[ExitStack], /) -> Outcome[Option[bpy.types.Image]]:
+        def owned_image(values: NDArray[numpy.float32]) -> Outcome[Option[bpy.types.Image]]:
             height, width, channels = values.shape
-            return kept_block(
-                catch(bpy.data.images.new, exception=RuntimeError)(self.name, width, height, alpha=channels == 4, float_buffer=True).map_error(partial(Fault.of, HostReason.REFUSED, self.name)),
-                lambda image: (
-                    image_tag(self.tag)
+
+            def packed(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
+                return (
+                    image_tag(self.tag, config)
                     .bind(lambda tag: tag.applied(image))
                     .bind(lambda _: filled(image, values))
                     .bind(lambda _: catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, image)))
                     .map(lambda _: image)
-                ),
-            )
+                )
 
-        def owned_image(values: NDArray[numpy.float32]) -> Outcome[Option[bpy.types.Image]]:
-            return built(values).bind(lambda image: self.ownership.owned(identity, image, of=of, content=Some(content))).map(Some)
+            return (
+                catch(bpy.data.images.new, exception=RuntimeError)(self.name, width, height, alpha=channels == 4, float_buffer=True)
+                .map_error(partial(Fault.of, HostReason.REFUSED, self.name))
+                .bind(lambda image: self.ownership.owned(identity, image, of=of, content=Some(content), filled=packed, scope=scope))
+                .map(Some)
+            )
 
         return (
             self.ownership

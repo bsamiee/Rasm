@@ -1,6 +1,5 @@
 """Whole-frame scatter of scene light: bloom lighting lens dirt with an Image Editor radius ring, veiling glare and starburst diffraction through native FFT kernels, highlight ghosts, and film halation."""
 
-from collections.abc import Callable
 from functools import partial
 from math import cos, hypot, sin, tau
 from typing import Annotated, ClassVar, Final, override
@@ -17,6 +16,7 @@ import scipy
 from rasm.blender.commands.modal import Travel
 from rasm.blender.data.ids.images import Tag
 from rasm.blender.data.ids.ownership import Ownership, Saved
+from rasm.blender.data.ids.references import Handle
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.lifecycle.registration import Acquisitions
 from rasm.blender.data.rna.conditions import Setting
@@ -124,11 +124,10 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
             shell.rasters.map(lambda rasters: switched(shell.input(APERTURE), veil, convolved(veil, pupil_kernel(KERNELS, "Spectral Pupil", self.pupil, shell.config, rasters)))).default_value(veil)
         )
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
         """Builds the pupil from the evaluated input geometry without rewriting its pixels."""
-        return lambda stage: Ok(Some(stage.rasters))
+        return Ok(Some(stage.rasters))
 
 
 class StarGlare(CompositorRecord, frozen=True, kw_only=True):
@@ -144,25 +143,15 @@ class StarGlare(CompositorRecord, frozen=True, kw_only=True):
             kernel = pupil_kernel(STAR_KERNELS, "Star Diffraction Kernel", self.pupil, shell.config, rasters)
             kernel_image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(STAR_KERNELS.key)
             strength = shell.input(STAR_STRENGTH) * math("POWER", 2.0, shell.input(STAR_RECOVERY))
-            stars = filters.glare(
-                shell.color,
-                "Kernel",
-                inputs={
-                    **{stock.input: shell.input(STAR_HIGHLIGHTS, socket) for socket in HIGHLIGHTS.inputs for stock in socket.stock.to_list()},
-                    "Strength": strength,
-                    "Kernel Data Type": "Color",
-                    "Color Kernel": kernel_image,
-                },
-            ).keyed("star_glare")
+            stars = filters.glare(shell.color, "Kernel", inputs={**shell.stock(STAR_HIGHLIGHTS), "Strength": strength, "Kernel Data Type": "Color", "Color Kernel": kernel_image}).keyed("star_glare")
             return mixed(1.0, shell.color, stars, blend="ADD")
 
         return Ok(shell.rasters.map(built).default_value(shell.color))
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
         """Builds the spectral diffraction pupil from the evaluated input geometry without rewriting its pixels."""
-        return lambda stage: Ok(Some(stage.rasters))
+        return Ok(Some(stage.rasters))
 
 
 class Ghosts(CompositorRecord, frozen=True, kw_only=True):
@@ -171,15 +160,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Adds recursive highlight ghosts to scene light."""
-        reflected = filters.glare(
-            shell.color,
-            "Ghosts",
-            inputs={
-                **{stock.input: shell.input(GHOST_HIGHLIGHTS, socket) for socket in HIGHLIGHTS.inputs for stock in socket.stock.to_list()},
-                "Strength": shell.input(STRENGTH),
-                **{stock.input: shell.input(socket) for socket in ghosts.interface.inputs for stock in socket.stock.to_list()},
-            },
-        ).keyed("ghosts")
+        reflected = filters.glare(shell.color, "Ghosts", inputs={**shell.stock(GHOST_HIGHLIGHTS, ghosts.interface), "Strength": shell.input(STRENGTH)}).keyed("ghosts")
         return Ok(mixed(1.0, shell.color, reflected, blend="ADD"))
 
 
@@ -214,18 +195,15 @@ def pupil_kernel(ownership: Ownership[bpy.types.Image], name: str, pupil: Pupil,
 # --- [GIZMO]
 
 
-def active_bloom(identity: Identity, scene: bpy.types.Scene) -> Option[bpy.types.SceneCompositorEffect]:
-    """Returns the active owned Bloom entry on `scene`, if one is active."""
-    return option.of_optional(next((entry for entry in bloom.entries(identity, scene) if entry.is_active), None))
-
-
 def read_bloom_ring(identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.SceneCompositorEffect, float, Rect]]]:
     """Reads the active Bloom entry's size and the displayed Image Editor frame rectangle."""
     match root_in(bpy.types.Scene, context), root_in(bpy.types.Region, context):
         case Some(scene), Some(region):
             frame = framed(region)
             return (
-                active_bloom(identity, scene)
+                option
+                .of_optional(scene.compositor_effects.active)
+                .bind(lambda active: bloom.named(identity, scene, active.name).to_option())
                 .map(lambda entry: entry_value(identity, entry, SIZE).bind(lambda raw: typed(float, SIZE.key, raw)).map(lambda size: Some((entry, size, frame))))
                 .default_value(Ok(NOTHING))
                 if frame.width > 0.0 and frame.height > 0.0
@@ -248,11 +226,15 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
     def bound(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, initial: float, frame: Rect) -> Drag:
         center_x, center_y = frame.center
         extent = max(frame.width, frame.height)
+        owner, name, address = Handle.of(scene), entry.name, entry.as_pointer()
 
         def write(value: float) -> Outcome[None]:
             return (
-                option
-                .of_optional(next((live for live in bloom.entries(identity, scene) if live == entry), None))
+                owner
+                .resolve()
+                .bind(lambda live: bloom.named(identity, live, name))
+                .to_option()
+                .filter(lambda live: live.as_pointer() == address)
                 .map(lambda live: entered(identity, live, {SIZE.key: value}).map(lambda _: None))
                 .default_value(Ok(None))
             )

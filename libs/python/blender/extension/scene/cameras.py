@@ -1,9 +1,10 @@
 """Camera fitting, linear projection, render-view camera lookup, and camera requirements."""
 
+from collections.abc import Iterable
 from contextlib import ExitStack
 from functools import partial
 import math
-from typing import Final, Literal, Self
+from typing import Literal, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Result, Some
@@ -24,10 +25,6 @@ from ..data.rna.restoration import BeforeAfter
 from ..data.rna.snapshots import Snapshot
 from ..errors import HostReason
 from ..settings.recovery import Recovery
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-PRIORS: Final = "camera_prior"
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -296,51 +293,42 @@ def camera_type(*accepted: str) -> Setting:
 
 def required(values: Snapshot, scene: bpy.types.Scene, identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Applies requirements to render cameras, recording earliest prior and final values."""
-    recovery = Recovery.before_after(identity, PRIORS)
-
-    def required_on(cameras: tuple[bpy.types.Camera, ...]) -> Outcome[None]:
-        with ExitStack() as rollback:
-
-            def applied(camera: bpy.types.Camera) -> Outcome[None]:
-                def written(previous: Snapshot, receipt: Option[BeforeAfter]) -> Outcome[None]:
-                    rollback.callback(lambda: identity.telemetry.faulted(previous.apply(camera).outcome))
-                    rollback.callback(
-                        lambda: identity.telemetry.faulted(receipt.map(lambda record: recovery.stored.write(camera, record)).default_with(lambda: recovery.stored.removed(camera).map(lambda _: None)))
-                    )
-                    return recovery.recorded(camera, ((camera, values),), lambda ends: ends).map(lambda _: None)
-
-                return joined(written, Snapshot.capture(camera, Some(values.selection(camera)), inactive=True), recovery.stored.read(camera))
-
-            return retained(accumulated(map(applied, cameras)).map(lambda _: None), rollback, scope)
-
-    return render_cameras(scene).bind(required_on) if values.tree.rows else Ok(None)
+    return render_cameras(scene).bind(lambda cameras: _recovered(cameras, identity, scope, values)) if values.tree.rows else Ok(None)
 
 
 def released(identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Restores prior camera values unless later edits changed them."""
-    recovery = Recovery.before_after(identity, PRIORS)
+    return _recovered(bpy.data.cameras, identity, scope)
+
+
+def _recovered(cameras: Iterable[bpy.types.Camera], identity: Identity, scope: Option[ExitStack], values: Snapshot | None = None) -> Outcome[None]:
+    recovery = Recovery.before_after(identity, "camera_prior")
     with ExitStack() as rollback:
 
-        def restore(camera: bpy.types.Camera) -> Outcome[None]:
-            def backed(receipt: BeforeAfter) -> Outcome[None]:
-                selection = tuple(
+        def edited(camera: bpy.types.Camera, prior: Option[BeforeAfter]) -> Outcome[None]:
+            selection = (
+                values.selection(camera)
+                if values is not None
+                else tuple(
                     descriptor
+                    for receipt in prior.to_list()
                     for _, owner in receipt.before.rows
                     for name, ((root, path), _) in owner.rows
                     if root == camera
                     for descriptor in Descriptor.resolve(camera, (*path, *name), bpy.types.Property).to_option().to_list()
                 )
+            )
 
-                def reverted(previous: Snapshot) -> Outcome[None]:
-                    rollback.callback(lambda: identity.telemetry.faulted(previous.apply(camera).outcome))
-                    rollback.callback(lambda: identity.telemetry.faulted(recovery.stored.write(camera, receipt)))
-                    return receipt.restored().bind(lambda _: recovery.stored.removed(camera)).map(lambda _: None)
+            def applied(previous: Snapshot) -> Outcome[None]:
+                rollback.callback(lambda: identity.telemetry.faulted(previous.apply(camera).outcome))
+                rollback.callback(
+                    lambda: identity.telemetry.faulted(prior.map(lambda receipt: recovery.stored.write(camera, receipt)).default_with(lambda: recovery.stored.removed(camera).map(lambda _: None)))
+                )
+                return recovery.recorded(camera, ((camera, values),), lambda ends: ends).map(lambda _: None) if values is not None else recovery.reverted(camera).map(lambda _: None)
 
-                return Snapshot.capture(camera, Some(selection), inactive=True).bind(reverted)
+            return Snapshot.capture(camera, Some(selection), inactive=True).bind(applied) if values is not None or prior.is_some() else Ok(None)
 
-            return recovery.stored.read(camera).bind(lambda held: held.map(backed).default_value(Ok(None)))
-
-        return retained(accumulated(map(restore, bpy.data.cameras)).map(lambda _: None), rollback, scope)
+        return retained(accumulated(recovery.stored.read(camera).bind(lambda prior: edited(camera, prior)) for camera in cameras).map(lambda _: None), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

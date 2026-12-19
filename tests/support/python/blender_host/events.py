@@ -1,19 +1,22 @@
 """Blender event-loop integration for timer-driven test generators."""
 
 from collections.abc import Callable, Generator
-from dataclasses import dataclass
 from itertools import repeat
 from time import monotonic
 
 import bpy
 import pytest
 
+# --- [SERVICES] -------------------------------------------------------------------------
 
-@dataclass(frozen=True, slots=True)
+
 class UiPump:
     """Timer-driven event pump for `@pytest.mark.blender_ui` generator tests inside Blender's main loop."""
 
-    window: bpy.types.Window
+    @property
+    def window(self) -> bpy.types.Window:
+        """Read the window in the current Blender event."""
+        return active_window()
 
     @staticmethod
     def step(count: int = 1, /, *, interval: float = 0.0) -> Generator[float]:
@@ -55,4 +58,20 @@ class UiPump:
         yield from self.until(lambda: not bpy.app.is_job_running("SHADER_COMPILATION"), timeout=timeout, interval=interval, describe=lambda: "SHADER_COMPILATION still active")
 
 
-__all__ = ["UiPump"]
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def active_window() -> bpy.types.Window:
+    """Resolve the window from the current Blender context and its manager."""
+    match bpy.context.window, bpy.context.window_manager:
+        case bpy.types.Window() as window, _:
+            return window
+        case _, manager if manager is not None and manager.windows:
+            return manager.windows[0]
+        case _:
+            raise RuntimeError("Blender has no live UI window")
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["UiPump", "active_window"]

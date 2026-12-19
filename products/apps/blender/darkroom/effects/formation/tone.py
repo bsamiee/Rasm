@@ -171,14 +171,10 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
 
         return rendering_basis(shell.config, self.space).bind(body)
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            """Reads the selected curve's scene white from the entering image while its manual white is off."""
-            return white_panel(stage.values).bind(lambda found: found.map(lambda panel: read_white(stage, (panel,), Ok)).default_value(Ok(NOTHING)))
-
-        return prepared
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        """Reads the selected curve's scene white from the entering image while its manual white is off."""
+        return white_panel(stage.values).bind(lambda found: found.map(lambda panel: read_white(stage, (panel,), Ok)).default_value(Ok(NOTHING)))
 
 
 class Hable(CompositorRecord, frozen=True, kw_only=True):
@@ -224,14 +220,10 @@ class Hable(CompositorRecord, frozen=True, kw_only=True):
         lifted = nonnegative(shell.color)
         return Ok(xyz(*(response(lifted[axis]) for axis in AXES)))
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            """Reads the Hable scene white from the entering image while its manual white is off, refusing a white holding no contrast."""
-            return read_white(stage, (), partial(contrasted, stage.values))
-
-        return prepared
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        """Reads the Hable scene white from the entering image while its manual white is off, refusing a white holding no contrast."""
+        return read_white(stage, (), partial(contrasted, stage.values))
 
 
 class Neutral(CompositorRecord, frozen=True, kw_only=True):
@@ -257,7 +249,7 @@ class Photoreceptor(CompositorRecord, frozen=True, kw_only=True):
         return Ok(
             Expr(
                 kind=bpy.types.CompositorNodeTonemap,
-                inputs=(("Image", shell.color), ("Type", "R/D Photoreceptor"), *((stock.input, shell.input(socket)) for socket in ADAPTATION for stock in socket.stock.to_list())),
+                inputs=(("Image", shell.color), ("Type", "R/D Photoreceptor"), *shell.stock(*ADAPTATION).items()),
                 socket="Image",
                 socket_type=bpy.types.NodeSocketColor,
             )

@@ -114,7 +114,7 @@ def test_handler_formatted(
         scope.callback(provider.shutdown)
         span = scope.enter_context(provider.get_tracer("bench").start_as_current_span("bench-entry"))
         benchmark(entered)
-        costs = {**counted(entered, calls=1024), **traced(entered)}
+        costs = counted(entered, calls=1024) | traced(entered)
         isolated_telemetry()[:] = [checked]
         log.info("Frame rendered", **fields)
     line = msgspec.json.decode(stream.getvalue(), type=_Line)
@@ -136,8 +136,9 @@ def test_relayed(benchmark: BenchmarkFixture, handlers: tuple[logging.Handler, l
     def relay(handler: logging.Handler, /) -> tuple[str, ...]:
         return tuple(relayed(output, handler, "bench.child"))
 
+    run = partial(relay, timed)
     yielded = benchmark(relay, timed)
-    costs = {**counted(partial(relay, timed), calls=8), **traced(partial(relay, timed))}
+    costs = counted(run, calls=8) | traced(run)
     assert yielded == relay(checked) == expected
     assert tuple((line.body, line.severity_text, line.scope) for line in msgspec.json.Decoder(_Line).decode_lines(stream.getvalue())) == tuple((text, "INFO", "bench.child") for text in expected)
     benchmark.extra_info |= {"digest": digest_bytes("\n".join(yielded).encode()), **costs}

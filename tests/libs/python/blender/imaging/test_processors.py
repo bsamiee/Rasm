@@ -155,7 +155,7 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
 
 
 def test_working_space_interop_id_and_display_view_white_balance_and_curve_lut(ocio_config: PyOpenColorIO.Config) -> None:
-    """WorkingSpace resolves by OCIO 2.5 interop_id first; DisplayView applies curve_lut and Bradford white balance before exposure."""
+    """WorkingSpace resolves by OCIO 2.5 interop_id first; DisplayView applies curves and Bradford white balance before exposure."""
     aces = WorkingSpace(name="NonExistentAlias", interop_id="lin_ap1_scene")
     assert settled(aces.resolved(ocio_config)).getName() == "ACEScg"
     numpy.testing.assert_allclose(settled(luma(ocio_config, aces)), [0.26767218, 0.67433999, 0.05798783], atol=5e-4)
@@ -184,11 +184,10 @@ def test_working_space_interop_id_and_display_view_white_balance_and_curve_lut(o
     view_agx_ident = DisplayView(display="sRGB - Display", view="ACES 2.0 - SDR 100 nits (Rec.709)", curve_lut=identity_lut)
     numpy.testing.assert_allclose(settled(view_agx_ident.form(ocio_config, hdr_ramp, working=aces)), settled(view_agx.form(ocio_config, hdr_ramp, working=aces)), atol=1e-5)
 
-    # Exposure applies BEFORE curve_lut (matching Blender 5.4 order)
     quad_lut = numpy.linspace(0.0, 1.0, 257, dtype=numpy.float32) ** numpy.float32(2.0)
-    exposed_then_curved = DisplayView(display="sRGB - Display", view="Un-tone-mapped", exposure=1.0, curve_lut=quad_lut)
-    just_curved = DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=quad_lut)
-    numpy.testing.assert_allclose(settled(exposed_then_curved.form(ocio_config, plane, working=aces)), settled(just_curved.form(ocio_config, plane * 2.0, working=aces)), atol=1e-4)
+    curved_then_exposed = DisplayView(display="sRGB - Display", view="Un-tone-mapped", exposure=1.0, curve_lut=quad_lut)
+    twice_curve = DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=2.0 * quad_lut)
+    numpy.testing.assert_allclose(settled(curved_then_exposed.form(ocio_config, plane, working=aces)), settled(twice_curve.form(ocio_config, plane, working=aces)), atol=1e-4)
 
     bad_lut = DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=numpy.array([0.0], dtype=numpy.float32))
     assert len(refused(bad_lut.processor(ocio_config, working=aces), ImagingReason.SHAPE_MISMATCH)) == 1

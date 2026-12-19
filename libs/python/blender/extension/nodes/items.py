@@ -2,6 +2,7 @@
 
 from collections import defaultdict, deque
 from collections.abc import Callable, Hashable, Iterable, Mapping
+from contextlib import ExitStack
 from enum import Enum
 from functools import partial
 import inspect
@@ -9,7 +10,7 @@ from itertools import chain, islice
 from typing import ClassVar, get_args, override, Self, TypeAliasType
 
 import bpy
-from expression import Error, Ok, Option, option, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, try_downcast
 from expression.collections import seq
 import msgspec.structs
 
@@ -92,7 +93,7 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
         return menu_switch(live).map(matched)
 
     @override
-    def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
+    def write(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
         def written_switch(switch: bpy.types.GeometryNodeMenuSwitch) -> Outcome[None]:
             bindings, inventory, inputs, outputs = self.bound(switch, identity)
             matched = matched_items(((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), (item.name for item in self.items))
@@ -158,27 +159,6 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
         )
         first = dict(reversed(rows))
         return {name: first[name] for name, _ in rows}
-
-    @override
-    def positions(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[bool, Mapping[int, str]]:
-        match live:
-            case bpy.types.GeometryNodeMenuSwitch() as switch:
-                bindings, inventory, inputs, outputs = self.bound(switch, identity)
-            case _:
-                return {False: dict[int, str](), True: dict[int, str]()}
-        matched = matched_items(((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), (item.name for item in self.items))
-        return {
-            output: {
-                index: identifier
-                for index, identifier in enumerate((
-                    sockets[0].identifier,
-                    *matched,
-                    *(socket.identifier for socket in islice(sockets, 1, None) if socket.identifier not in inventory and socket.enabled),
-                ))
-                if identifier is not None
-            }
-            for output, sockets in ((False, inputs), (True, outputs))
-        }
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------

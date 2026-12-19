@@ -4,14 +4,13 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial, reduce
 from itertools import chain, starmap, takewhile
-from typing import Self, TypeIs
+from typing import TypeIs
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
-import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import reached
@@ -25,25 +24,6 @@ from ..errors import HostReason
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Member = bpy.types.Object | bpy.types.Collection
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class CollectionOrder(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 Outliner ordering indices for a collection entry (`CollectionObject` or `CollectionChild`)."""
-
-    sort_index: int
-    parented_sort_index: Option[int] = NOTHING
-
-    @classmethod
-    def of(cls, entry: bpy.types.CollectionObject | bpy.types.CollectionChild, /) -> Self:
-        """Reads `sort_index` and, for `CollectionObject`, `parented_sort_index`."""
-        match entry:
-            case bpy.types.CollectionObject():
-                return cls(sort_index=entry.sort_index, parented_sort_index=Some(entry.parented_sort_index))
-            case _:
-                return cls(sort_index=entry.sort_index)
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -68,35 +48,32 @@ def collection_entries(collection: bpy.types.Collection) -> dict[Member, bpy.typ
     return dict[Member, bpy.types.CollectionObject | bpy.types.CollectionChild](chain(zip(collection.children, collection.collection_children), zip(collection.objects, collection.collection_objects)))
 
 
-def order_of(collection: bpy.types.Collection, /) -> dict[Member, CollectionOrder]:
-    """Returns Blender 5.4 Outliner `sort_index` and `parented_sort_index` metadata for every member of `collection`."""
-    return {member: CollectionOrder.of(entry) for member, entry in collection_entries(collection).items()}
+def order_of(collection: bpy.types.Collection, /, *, parented: bool = False) -> dict[Member, int]:
+    """Reads native Outliner indices, or the parented indices of object entries."""
+    return {
+        member: entry.parented_sort_index if parented and isinstance(entry, bpy.types.CollectionObject) else entry.sort_index
+        for member, entry in collection_entries(collection).items()
+        if not parented or isinstance(entry, bpy.types.CollectionObject)
+    }
 
 
-def reordered(collection: bpy.types.Collection, order: Mapping[Member, CollectionOrder], /) -> Outcome[None]:
-    """Writes `sort_index` (and `parented_sort_index` on `CollectionObject`) for each specified collection member."""
+def reordered(collection: bpy.types.Collection, order: Mapping[Member, int], /, *, parented: Mapping[bpy.types.Object, int] | None = None) -> Outcome[None]:
+    """Writes native Outliner indices and optionally object indices within parents."""
     entries = collection_entries(collection)
+    writes = (*((member, "sort_index", index) for member, index in order.items()), *((member, "parented_sort_index", index) for member, index in (parented or {}).items()))
 
-    def applied(rows: tuple[tuple[bpy.types.CollectionObject | bpy.types.CollectionChild, CollectionOrder], ...]) -> Outcome[None]:
+    def apply(rows: tuple[tuple[bpy.types.CollectionObject | bpy.types.CollectionChild, str, int], ...]) -> Outcome[None]:
         with ExitStack() as rollback:
-            writes = (
-                (entry, name, value, prior)
-                for entry, target in rows
-                for name, value, prior in (
-                    ("sort_index", target.sort_index, entry.sort_index),
-                    *(("parented_sort_index", index, entry.parented_sort_index) for index in target.parented_sort_index.to_list() if isinstance(entry, bpy.types.CollectionObject)),
-                )
-                if value != prior
-            )
 
-            def apply(entry: bpy.types.CollectionObject | bpy.types.CollectionChild, name: str, value: int, prior: int) -> Outcome[None]:
-                return written(entry, (name,), value).map(lambda _: rollback.callback(setattr, entry, name, prior)).map(lambda _: None)
+            def write(entry: bpy.types.CollectionObject | bpy.types.CollectionChild, name: str, index: int) -> Outcome[None]:
+                return written(entry, (name,), index).map(lambda former: former.map(lambda previous: rollback.callback(setattr, entry, name, previous))).map(lambda _: None)
 
-            return retained(reduce(lambda done, row: done.bind(lambda _: apply(*row)), writes, Ok(None)), rollback)
+            return retained(reduce(lambda done, row: done.bind(lambda _: write(*row)), rows, Ok(None)), rollback)
 
     return accumulated(
-        option.of_optional(entries.get(member)).to_result_with(lambda: Fault.of(Reason.ABSENT, collection, member=member.name)).map(lambda entry: (entry, target)) for member, target in order.items()
-    ).bind(applied)
+        option.of_optional(entries.get(member)).to_result_with(lambda: Fault.of(Reason.ABSENT, collection, member=member.name)).map(lambda entry: (entry, name, index))
+        for member, name, index in writes
+    ).bind(apply)
 
 
 def relinked(collection: bpy.types.Collection, members: tuple[Member, ...], *, linked: bool, scope: Option[ExitStack] = NOTHING) -> Outcome[tuple[Member, ...]]:
@@ -280,7 +257,7 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                 members = tuple(member for item in ordered for member in ((item, made) if item == collection else (item,)))
 
                 def ordered_after(entries: dict[Member, bpy.types.CollectionObject | bpy.types.CollectionChild]) -> Outcome[bpy.types.Collection]:
-                    updates = {item: CollectionOrder(sort_index=index) for index, item in enumerate(members) if entries[item].sort_index != index}
+                    updates = {item: index for index, item in enumerate(members) if entries[item].sort_index != index}
                     return placement.apply(entries[made]).outcome.bind(lambda _: reordered(parent, updates)).map(lambda _: made)
 
                 return relinked(parent, (made,), linked=True).map(lambda _: collection_entries(parent)).bind(ordered_after)
@@ -345,4 +322,4 @@ def parented(collection: bpy.types.Collection, parent: Option[bpy.types.Collecti
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CollectionOrder", "active_editable", "cloned", "created", "deleted", "duplicated", "grouped", "instanced", "order_of", "relinked", "reordered", "ungrouped", "walked"]
+__all__ = ["active_editable", "cloned", "created", "deleted", "duplicated", "grouped", "instanced", "order_of", "relinked", "reordered", "ungrouped", "walked"]

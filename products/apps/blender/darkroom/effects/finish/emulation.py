@@ -1,6 +1,5 @@
 """Video path emulation: JPEG coding, digital corruption, tape playback, and analog reception in BT.601 luma and color difference, shown on a picture tube with vertical roll, power-off collapse, screen-glass glow, beam scanlines, phosphor masks, and glass curvature."""
 
-from collections.abc import Callable
 from functools import partial
 from itertools import product
 from types import MappingProxyType
@@ -169,10 +168,10 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
         def drawn(socket: Socket, lattice: Scalar | tuple[float, ...]) -> Expr:
             return white(vector("ADD", lattice, origin(seed, stream(Emulation, socket.key))))
 
-        def normals(socket: Socket, lattice: Scalar) -> tuple[Expr, Expr, Expr, Expr]:
+        def normals(socket: Socket, lattice: Scalar) -> tuple[Expr, Expr]:
             axes = vector("ADD", lattice, origin(seed, stream(Emulation, socket.key)))
-            first, second, third, fourth = (white(xyz(axes["X"], axes["Y"], index)) for index in range(4))
-            return (*gaussian(first, second, EXPRESSIONS), *gaussian(third, fourth, EXPRESSIONS))
+            first, second = (white(xyz(axes["X"], axes["Y"], index)) for index in range(2))
+            return gaussian(first, second, EXPRESSIONS)
 
         def corrupted(image: Expr) -> Expr:
             cells = drawn(COVERAGE, vector("FLOOR", vector("DIVIDE", frame.point, xyz(corrupting(CELL_WIDTH), corrupting(CELL_HEIGHT), 1.0))))
@@ -265,28 +264,27 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
         fill = 1.0 - geometry["X"]
         triads = held(DISPLAY, PHOSPHORS, TRIADS)
         rows_per_frame = triads / aspect
-        reach = {"x": (x * triads, half_x * triads, geometry["Z"]), "y": (y * rows_per_frame, half_y * rows_per_frame, geometry["Y"])}
-        ends = {
-            (axis, parity, sign): math("MULTIPLY_ADD", half, sign, math("MULTIPLY_ADD", stagger, parity, center))
-            for axis, (center, half, stagger) in reach.items()
-            for parity in range(2)
-            for sign in (-1.0, 1.0)
-        }
+        horizontal = x * triads, half_x * triads, geometry["Z"]
+        vertical = y * rows_per_frame, half_y * rows_per_frame, geometry["Y"]
 
-        def primitive(at: Expr, gain: Scalar, start: Scalar, span: Scalar) -> Expr:
-            whole = math("FLOOR", at / 2.0)
-            return math("MULTIPLY_ADD", whole, gain, math("MINIMUM", math("MAXIMUM", math("MULTIPLY_ADD", whole, -2.0, at) - start, 0.0), span))
+        def covered(axis: tuple[Expr, Expr, Expr], parity: int, start: float, span: Scalar) -> Expr:
+            center, half, stagger = axis
+            shifted = math("MULTIPLY_ADD", stagger, parity, center)
 
-        def covered(axis: str, parity: int, gain: Scalar, start: Scalar, span: Scalar) -> Expr:
-            return primitive(ends[axis, parity, 1.0], gain, start, span) - primitive(ends[axis, parity, -1.0], gain, start, span)
+            def primitive(sign: float) -> Expr:
+                at = math("MULTIPLY_ADD", half, sign, shifted)
+                whole = math("FLOOR", at / 2.0)
+                return math("MULTIPLY_ADD", whole, span, math("MINIMUM", math("MAXIMUM", math("MULTIPLY_ADD", whole, -2.0, at) - start, 0.0), span))
 
-        matrix = {(row, column): covered("y", column, fill, float(row), fill) for row, column in product(range(2), repeat=2)}
-        area = reach["y"][1] * 2.0 * (reach["x"][1] * 2.0)
+            return primitive(1.0) - primitive(-1.0)
+
+        apertures = tuple((row, column, covered(vertical, column, float(row), fill)) for row, column in product(range(2), repeat=2))
+        area = vertical[1] * 2.0 * (horizontal[1] * 2.0)
         mask = held(DISPLAY, PHOSPHORS, MASKING)
 
         def gained(index: int) -> Expr:
-            lit = {(row, column): covered("x", row, 1.0 / 3.0, column + index / 3.0, 1.0 / 3.0) * cell for (row, column), cell in matrix.items()}
-            integral = lit[0, 0] + lit[0, 1] + (lit[1, 0] + lit[1, 1])
+            a, b, c, d = (covered(horizontal, row, column + index / 3.0, 1.0 / 3.0) * cell for row, column, cell in apertures)
+            integral = (a + b) + (c + d)
             return math("MULTIPLY_ADD", integral / area / fill * 3.0, mask, 1.0 - mask)
 
         masked = switched(held(DISPLAY, PHOSPHORS), scanned, vector("MULTIPLY", scanned, rgba(gained(0), gained(1), gained(2))))
@@ -302,45 +300,39 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
         )
         return Ok(switched(held(DISPLAY), image, extended(masked, lens, Border.BLACK, clipped=True)))
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """Codes the captured image before graph evaluation."""
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        """Accepts the tape canvases of the captured raster and codes the captured display image before the graph.
 
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            """Accepts the tape canvases of the captured raster and codes the captured display image before the graph.
+        Args:
+            stage: Captured display image, entry values, camera frame, and scene.
 
-            Args:
-                stage: Captured display image, entry values, camera frame, and scene.
+        Returns:
+            Coded image while compression is on, else Nothing, or the faults of the entry values, canvas sizes, and coding.
+        """
+        values, source = stage.values, stage.image
 
-            Returns:
-                Coded image while compression is on, else Nothing, or the faults of the entry values, canvas sizes, and coding.
-            """
-            values, source = stage.values, stage.image
+        def fitted(lines: int, period: float) -> Outcome[None]:
+            data, camera = stage.rasters
+            pitch = data.step[1]
+            extent = camera.bounds.top - camera.bounds.bottom
+            lower, upper, count, smoothing = (
+                numpy.asarray(item, dtype=numpy.float64)
+                for item in ((data.bounds.bottom + pitch / 2 - camera.bounds.bottom) / extent, (data.bounds.top - pitch / 2 - camera.bounds.bottom) / extent, lines, period)
+            )
+            _, _, rows, taps = canvases(lower, upper, count, smoothing, numpy)
+            return accumulated(capacity(stage.scene, (1, int(size))) for size in (taps, rows)).map(lambda _: None)
 
-            def fitted(lines: int, period: float) -> Outcome[None]:
-                data, camera = stage.rasters
-                pitch = data.step[1]
-                extent = camera.bounds.top - camera.bounds.bottom
-                lower, upper, count, smoothing = (
-                    numpy.asarray(item, dtype=numpy.float64)
-                    for item in ((data.bounds.bottom + pitch / 2 - camera.bounds.bottom) / extent, (data.bounds.top - pitch / 2 - camera.bounds.bottom) / extent, lines, period)
-                )
-                _, _, rows, taps = canvases(lower, upper, count, smoothing, numpy)
-                return accumulated(capacity(stage.scene, (1, int(size))) for size in (taps, rows)).map(lambda _: None)
+        def coded(compression: Compression) -> Outcome[OpenImageIO.ImageBuf]:
+            def straight(plane: NDArray[numpy.float32]) -> Outcome[OpenImageIO.ImageBuf]:
+                alpha = plane[..., 3:]
+                return located(plane[..., :3], source).bind(compression.applied).bind(pixels).bind(lambda rgb: located(associated(numpy.concatenate((rgb, alpha), axis=-1)), source))
 
-            def coded(compression: Compression) -> Outcome[OpenImageIO.ImageBuf]:
-                def straight(plane: NDArray[numpy.float32]) -> Outcome[OpenImageIO.ImageBuf]:
-                    alpha = plane[..., 3:]
-                    return located(plane[..., :3], source).bind(compression.applied).bind(pixels).bind(lambda rgb: located(associated(numpy.concatenate((rgb, alpha), axis=-1)), source))
+            return pixels(source).map(unassociated).bind(straight)
 
-                return pixels(source).map(unassociated).bind(straight)
-
-            taped = toggled(values, lambda: joined(fitted, value(values, int, LINES), value(values, float, TAPE, JITTER_PERIOD)), TAPE)
-            compressed = toggled(values, lambda: decoded(Compression(), values, COMPRESSION.key).bind(coded), COMPRESSION)
-            return combined(lambda _taped, compressed: compressed, taped, compressed)
-
-        return prepared
+        taped = toggled(values, lambda: joined(fitted, value(values, int, LINES), value(values, float, TAPE, JITTER_PERIOD)), TAPE)
+        compressed = toggled(values, lambda: decoded(Compression(), values, COMPRESSION.key).bind(coded), COMPRESSION)
+        return combined(lambda _taped, compressed: compressed, taped, compressed)
 
     requested = staticmethod(precise)
 

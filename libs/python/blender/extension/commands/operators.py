@@ -22,7 +22,7 @@ from ..data.rna.conditions import Condition, polled
 from ..data.rna.descriptors import Value
 from ..data.rna.properties import annotated, Callbacks, declaring, hosted_annotations, rebound
 from ..data.rna.snapshots import Applied, assigned
-from ..errors import rendered
+from ..errors import HostReason, rendered
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -292,6 +292,11 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         return {outcome}
 
     @staticmethod
+    def reported(operator: bpy.types.Operator, result: Outcome[set["rna_enums.OperatorReturnItems"]], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Returns native flags and reports faults as a canceled operation."""
+        return result.default_with(lambda faults: Body.noted(operator, rendered(faults), "CANCELLED"))
+
+    @staticmethod
     def finished(operator: bpy.types.Operator, result: Outcome[Answer], /) -> set["rna_enums.OperatorReturnItems"]:
         """Reports body result as notes and skipped faults with FINISHED, a reason with CANCELLED, or rendered faults with CANCELLED."""
         match result.merge():
@@ -316,9 +321,16 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         """Runs the command over the paths a browser chose and reports its result, unmet fault when no path was chosen."""
         return self.finished(operator, Ok(paths).filter_with(bool, lambda _: Fault.of(Reason.UNMET, self.command.title, member="chosen file")).bind(partial(self.performed, operator, context)))
 
-    def available(self, operator: bpy.types.Operator, context: bpy.types.Context, /) -> Outcome[None]:
-        """Re-evaluates the live availability condition after a browser hands back control."""
-        return self.command.condition.filter(lambda _: operator.options.is_invoke).map(lambda condition: condition.check(context)).default_value(Ok(None))
+    def browsing[O: bpy.types.Operator](
+        self, chosen: Callable[[O, bpy.types.Context], Outcome[set["rna_enums.OperatorReturnItems"]]], /
+    ) -> Callable[[O, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
+        """Checks the originating condition after the browser hands control back."""
+
+        def execute(operator: O, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
+            available = self.command.condition.filter(lambda _: operator.options.is_invoke).map(lambda condition: condition.check(context)).default_value(Ok(None))
+            return self.reported(operator, available.bind(lambda _: chosen(operator, context)))
+
+        return execute
 
     @property
     def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
@@ -353,17 +365,28 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     # --- [INVOCATION]
 
     def invoking[O: bpy.types.Operator](
-        self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[set["rna_enums.OperatorReturnItems"]]], /
-    ) -> Callable[[O, bpy.types.Context, bpy.types.Event], set["rna_enums.OperatorReturnItems"]]:
+        self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Iterable[str] | None]], /
+    ) -> Callable[[O, bpy.types.Context, bpy.types.Event], set[str]]:
         """Returns invoke writing seed values into unset properties, then opening the form."""
 
-        def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
+        def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
             def seeded(seed: Callable[[T, bpy.types.Event, Identity], Mapping[str, Value]]) -> Outcome[None]:
                 properties = self.properties(operator)
                 return assigned(properties, {(name,): value for name, value in seed(properties, event, self.identity).items() if not properties.is_property_set(name)})
 
+            def opened(_: None) -> Outcome[Iterable[str] | None]:
+                try:
+                    return opening(operator, context, event)
+                except (RuntimeError, TypeError) as error:
+                    return Error(Fault.of(HostReason.REFUSED, operator.bl_idname, error))
+
             return (
-                self.command.seed.map(seeded).default_value(Ok(None)).bind(lambda _: opening(operator, context, event)).default_with(lambda faults: self.noted(operator, rendered(faults), "CANCELLED"))
+                self.command.seed
+                .map(seeded)
+                .default_value(Ok(None))
+                .bind(opened)
+                .map(lambda answer: {"INTERFACE"} if answer is None else set(answer))
+                .default_with(lambda faults: set(self.noted(operator, rendered(faults), "CANCELLED")))
             )
 
         return invoke

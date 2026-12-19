@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, Option
+from expression import NOTHING, Option
 from expression.collections import seq
 
 from rasm.records.faults import Outcome
@@ -74,23 +74,6 @@ class TextBox(ConditionalRow, frozen=True, kw_only=True):
                 layout.textbox(owner, prop_name, text=title, initial_visible_lines=self.initial_visible_lines, placeholder=self.placeholder)
 
 
-class MarkdownLabel(ConditionalRow, frozen=True, kw_only=True):
-    """Blender 5.4 `UILayout.label_markdown` for rich inline help and status formatting."""
-
-    text: str | Callable[[bpy.types.Context], str]
-    text_ctxt: str = ""
-    translate: bool = True
-
-    def drawn(self, _identity: Identity, /) -> Outcome[RowDraw]:
-        """Returns the markdown label draw."""
-        return Ok(self.shown)
-
-    def shown(self, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-        """Draws formatted markdown text."""
-        content = self.text if isinstance(self.text, str) else self.text(context)
-        layout.label_markdown(text=content, text_ctxt=self.text_ctxt, translate=self.translate)
-
-
 class Link(Iconed, frozen=True, kw_only=True):
     """Blender 5.4 `UILayout.link` clickable URL row."""
 
@@ -114,4 +97,4 @@ class Link(Iconed, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Label", "Link", "MarkdownLabel", "TextBox"]
+__all__ = ["Label", "Link", "TextBox"]

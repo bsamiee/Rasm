@@ -375,8 +375,3 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
                 body=lambda: self.bound(identity).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None)),
             ),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["RESOLUTION", "Extents", "FrameSize", "Framed", "Framing", "Overscan", "RenderRegion", "Whole", "camera_border", "capacity", "gpu_texture_limit", "selection_border"]

@@ -1,5 +1,7 @@
 """Text Naskh and Persian probe faces, contextual forms, lam-alef ligature, and shaping corpora for the typography benchmarks."""
 
+from functools import partial
+
 import msgspec
 import pytest
 
@@ -10,7 +12,7 @@ from rasm.typography.builds import constructed, Construction
 from rasm.typography.faces.declaration import Face, TextNaskh
 from rasm.typography.faces.joining import Joining, Joinings
 from rasm.typography.shaping.corpus import Corpus
-from rasm.typography.shaping.runs import Binary
+from rasm.typography.shaping.runs import Binary, Shaped
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -26,10 +28,17 @@ def face() -> Face:
 
 
 @pytest.fixture(scope="session")
-def naskh(pytestconfig: pytest.Config) -> tuple[bytes, Corpus]:
-    """Returns Bawwab Regular's original binary and the Perso-Arabic shaping corpus."""
+def naskh(pytestconfig: pytest.Config) -> tuple[Binary, Corpus]:
+    """Open Bawwab Regular and the Perso-Arabic shaping corpus once per session."""
     folder = pytestconfig.rootpath / "assets/fonts/perso-arabic"
-    return (folder / "naskh/Bawwab/Bawwab-Regular.ttf").read_bytes(), settled(RecordFile(path=folder / "corpus.toml", decoder=msgspec.json.Decoder(Corpus)).read())
+    return Binary(data=(folder / "naskh/Bawwab/Bawwab-Regular.ttf").read_bytes()), settled(RecordFile(path=folder / "corpus.toml", decoder=msgspec.json.Decoder(Corpus)).read())
+
+
+@pytest.fixture(scope="session")
+def naskh_runs(naskh: tuple[Binary, Corpus]) -> tuple[Shaped, ...]:
+    """Shape each Persian corpus line before outline workloads start."""
+    binary, corpus = naskh
+    return tuple(map(partial(binary.shaped, language="fa"), corpus.lines))
 
 
 @pytest.fixture(scope="session")

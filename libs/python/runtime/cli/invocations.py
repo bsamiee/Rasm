@@ -10,7 +10,6 @@ from typing import Never, TextIO
 
 lazy from cyclopts import App
 lazy from expression import Error, Ok
-lazy from expression.collections import seq
 lazy from opentelemetry import trace
 lazy from opentelemetry.configuration import ConfigurationError
 lazy from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
@@ -18,7 +17,7 @@ lazy from opentelemetry.trace import Span, StatusCode
 lazy from structlog.stdlib import BoundLogger, get_logger
 
 lazy from rasm.cli.results import exited
-lazy from rasm.cli.settings import DEFAULTS, Folder, Settings
+lazy from rasm.cli.settings import Folder, Settings
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.telemetry.process import instrumented
 lazy from rasm.telemetry.settings import LogSettings
@@ -46,7 +45,8 @@ class Invocation:
         status = exited(result)
         match result:
             case Error((first, *_) as faults):
-                seq.iter(lambda fault: self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause))(faults)
+                for fault in faults:
+                    self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause)
                 self.span.set_status(StatusCode.ERROR, first.message)
                 self.span.set_attribute(ERROR_TYPE, first.reason.name)
             case _:
@@ -61,17 +61,21 @@ class Invocation:
         """
         self.log.debug("Command started")
         command, bound, ignored = self.app.parse_args(self.tokens)
-        supplied = {name: dependencies[name] for name in ignored.keys() & dependencies.keys()}
+        supplied = {name: value for name, value in dependencies.items() if name in ignored}
         folders = {kind.value: self.folder(kind) for kind in Folder if ignored.get(kind) is Path and kind not in supplied}
-        result = command(*bound.args, **bound.kwargs, **(folders | supplied))
-        self.ended(await result if inspect.isawaitable(result) and not isinstance(result, Ok | Error) else result)
+        injected = folders | supplied
+        bound.arguments.update(injected)
+        if any(bound.signature.parameters[name].kind is inspect.Parameter.POSITIONAL_ONLY for name in injected):
+            bound.apply_defaults()
+        result = command(*bound.args, **bound.kwargs)
+        self.ended(await result if not isinstance(result, Ok | Error) and inspect.isawaitable(result) else result)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @contextmanager
-def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generator[Invocation]:
+def invoked(app: App, tokens: tuple[str, ...], settings: Settings | None = None, /) -> Generator[Invocation]:
     """Instrument one command line under the app name and its selected command chain.
 
     Use `Invocation.run` to dispatch the command, or pass a result directly to `Invocation.ended`. Log output defaults to the tool's rotated log file.
@@ -84,25 +88,24 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generat
     tool, module = app.name[0], inspect.getmodule(app.meta.default_command)
     spec = module.__spec__ if module else None
     scopes = (tool, spec.parent) if spec and spec.parent and spec.parent != tool else (tool,)
-    sinks: frozendict[str, Callable[[], Path | TextIO]] = frozendict(file=lambda: settings.folder(Folder.LOG, tool), stderr=lambda: sys.stderr)
-    target = sinks.get(settings.log_target)
-    unrecognized = (("target", settings.log_target, " ".join(sinks)),) if target is None else ()
     with ExitStack() as stack:
         try:
-            sink = (target or sinks[DEFAULTS.log_target])()
+            held = settings if settings is not None else Settings()
+            sinks: frozendict[str, Callable[[], Path | TextIO]] = frozendict(file=lambda: held.folder(Folder.LOG, tool), stderr=lambda: sys.stderr)
+            target = sinks.get(held.log_target)
+            sink = (target or next(iter(sinks.values())))()
             version = app.version if isinstance(app.version, str) else ""
-            reload = stack.enter_context(instrumented(sink, service=tool, version=version, settings=settings.log, scopes=scopes))
+            reload = stack.enter_context(instrumented(sink, service=tool, version=version, settings=held.log, scopes=scopes))
         except (ConfigurationError, OSError, RuntimeError, ValueError) as error:
             reason = Reason.UNWRITABLE if isinstance(error, OSError) else Reason.INVALID
             sys.exit(exited(Error(Fault.of(reason, tool, error))))
         warning = get_logger(__name__).warning
         prefix = f"{tool.replace('-', '_').upper()}_LOG_"
 
-        def rejected(setting: tuple[str, str, str], /) -> None:
-            name, value, accepted = setting
+        unrecognized = (("target", held.log_target, " ".join(sinks)),) if target is None else ()
+        for name, value, accepted in (*unrecognized, *held.log.unrecognized):
             warning("Setting unrecognized", variable=f"{prefix}{name.upper()}", value=value, accepted=accepted)
 
-        seq.iter(rejected)((*unrecognized, *settings.log.unrecognized))
         commands, _, _ = app.parse_commands(tokens)
         span = stack.enter_context(trace.get_tracer(tool).start_as_current_span(" ".join((tool, *commands))))
-        yield Invocation(app=app, tokens=tokens, settings=settings, log=get_logger(tool), reload=reload, span=span)
+        yield Invocation(app=app, tokens=tokens, settings=held, log=get_logger(tool), reload=reload, span=span)

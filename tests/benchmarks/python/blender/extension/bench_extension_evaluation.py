@@ -30,11 +30,6 @@ def _translations(copied: tuple[Instance, ...], /) -> tuple[tuple[int, tuple[flo
     return tuple(sorted((instance.source.session_uid, tuple(row[3] for row in instance.matrix[:3])) for instance in copied))
 
 
-def _located(objects: tuple[bpy.types.Object, ...], /) -> tuple[tuple[int, tuple[float, ...]], ...]:
-    """Returns each original object's identity and transform."""
-    return tuple(sorted((obj.session_uid, obj.location[:]) for obj in objects))
-
-
 def _vertices(target: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /) -> int:
     """Counts the evaluated mesh's vertices inside its scope."""
     with meshed(target, depsgraph) as held:
@@ -65,7 +60,7 @@ def test_instances(benchmark: BenchmarkFixture, scene: bpy.types.Scene, field: t
     before = datablock_counts()
     copy = partial(instances, depsgraph)
 
-    assert _translations(benchmark(copy)) == _located(field)
+    assert _translations(benchmark(copy)) == tuple(sorted((obj.session_uid, obj.location[:]) for obj in field))
     assert datablock_counts() == before
     benchmark.extra_info |= {"digest": digest_scene_geometry(scene), **counted(copy, calls=8)}
 
@@ -119,26 +114,28 @@ def test_modifier_evaluated(benchmark: BenchmarkFixture, scene: bpy.types.Scene,
 
     modifier = target.modifiers.new("Subdivision", "NODES")
     assert isinstance(modifier, bpy.types.NodesModifier)
-    modifier.node_group = tree
+    source = tree.copy() if first else tree
+    assert isinstance(source, bpy.types.GeometryNodeTree)
+    modifier.node_group = source
     modifier.show_viewport = not first
     view_layer.update()
 
     def first_evaluation() -> None:
-        modifier.show_viewport = False
         previous = modifier.node_group
+        modifier.show_viewport = False
         copied = tree.copy()
         assert isinstance(copied, bpy.types.GeometryNodeTree)
         modifier.node_group = copied
-        match previous:
-            case bpy.types.GeometryNodeTree() if previous != tree:
-                bpy.data.node_groups.remove(previous)
-            case _:
-                pass
+        assert previous is not None
+        bpy.data.node_groups.remove(previous)
         view_layer.update()
         modifier.show_viewport = True
-        target.update_tag(refresh={"DATA"})
 
-    benchmark.pedantic(view_layer.update, setup=first_evaluation if first else lambda: target.update_tag(refresh={"DATA"}), rounds=15, warmup_rounds=1)
+    def dirty_evaluation() -> None:
+        base.vertices[0].co.z = -base.vertices[0].co.z
+        base.update()
+
+    benchmark.pedantic(view_layer.update, setup=first_evaluation if first else dirty_evaluation, rounds=15, warmup_rounds=1)
     evaluated = target.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
     assert isinstance(evaluated, bpy.types.Mesh)
     assert len(evaluated.polygons) == len(base.polygons) * 3 * 4 ** (level.default_value - 1)

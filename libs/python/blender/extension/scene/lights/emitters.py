@@ -1,9 +1,10 @@
 """Emitter discovery through active Cycles output and nested shader trees."""
 
 from collections.abc import Iterable
+from typing import Literal
 
 import bpy
-from expression import option
+from expression import option, try_downcast
 
 from rasm.records.trees import reached
 
@@ -13,9 +14,9 @@ from ...nodes.trees import active_output, feeds, nested
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def strengths(material: bpy.types.Material) -> tuple[tuple[bpy.types.NodeSocketFloat, bool], ...]:
-    """Returns linked or positive Emission and Principled BSDF strength sockets reaching active Cycles output, each with whether a valid unmuted link feeds it."""
-    roots = option.of_optional(material.node_tree).to_list()
+def strengths(material: bpy.types.Material, /, *, target: Literal["ALL", "EEVEE", "CYCLES"] = "CYCLES") -> tuple[tuple[bpy.types.NodeSocketFloat, bool], ...]:
+    """Returns active surface and volume strength sockets, indicating which have an incoming link."""
+    roots = option.of_optional(try_downcast(bpy.types.ShaderNodeTree, material.node_tree)).to_list()
     fed = feeds(nested(roots))
 
     def expanded(
@@ -34,27 +35,39 @@ def strengths(material: bpy.types.Material) -> tuple[tuple[bpy.types.NodeSocketF
             case _:
                 return ((node, inner, path) for inner in node.inputs if inner.enabled and not inner.is_unavailable)
 
-    def emitted(node: bpy.types.Node, /) -> tuple[str, ...]:
+    def emitted(node: bpy.types.Node, /) -> Iterable[bpy.types.NodeSocketFloat]:
+        def colored(name: str | None) -> bool:
+            tint = option.of_optional(name).bind(lambda key: socket_at(node.inputs, key).to_option())
+            return all(not isinstance(socket, bpy.types.NodeSocketColor) or socket in fed or any(socket.default_value[:3]) for socket in tint.to_list())
+
+        names: tuple[tuple[str, str | None], ...]
         match node:
             case bpy.types.ShaderNodeEmission():
-                return ("Strength",)
+                names = (("Strength", "Color"),)
             case bpy.types.ShaderNodeBsdfPrincipled():
-                return ("Emission Strength",)
+                names = (("Emission Strength", "Emission Color"),)
+            case bpy.types.ShaderNodeVolumePrincipled():
+                names = (("Emission Strength", "Emission Color"), ("Blackbody Intensity", None))
             case _:
-                return ()
+                names = ()
+        return (
+            strength
+            for name, color in names
+            for strength in socket_at(node.inputs, name).to_option().to_list()
+            if isinstance(strength, bpy.types.NodeSocketFloat) and (strength in fed or strength.default_value > 0.0) and colored(color)
+        )
 
     states = reached(
-        ((output, socket, ()) for tree in roots for output in option.of_optional(tree.get_output_node("CYCLES")).to_list() for socket in output.inputs if socket.enabled and not socket.is_unavailable),
+        (
+            (output, socket, ())
+            for tree in roots
+            for output in option.of_optional(tree.get_output_node(target)).to_list()
+            for socket in output.inputs
+            if socket.identifier in {"Surface", "Volume"} and socket.enabled and not socket.is_unavailable
+        ),
         expanded,
     )
-    found = dict.fromkeys(
-        strength
-        for node, socket, _ in states
-        if socket.is_output and not node.mute
-        for identifier in emitted(node)
-        for strength in socket_at(node.inputs, identifier).to_option().to_list()
-        if isinstance(strength, bpy.types.NodeSocketFloat) and (strength in fed or strength.default_value > 0.0)
-    )
+    found = dict.fromkeys(strength for node, socket, _ in states if socket.is_output and not node.mute for strength in emitted(node))
     return tuple((strength, strength in fed) for strength in found)
 
 

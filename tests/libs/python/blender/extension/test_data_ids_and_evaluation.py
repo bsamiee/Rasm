@@ -17,29 +17,29 @@ from rasm.blender.data.rna.descriptors import written
 from rasm.blender.errors import HostReason
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import digest_scene_geometry
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _cube_object(scene: bpy.types.Scene, name: str = "UnitCube") -> bpy.types.Object:
-    mesh = bpy.data.meshes.new(name)
+@pytest.fixture
+def cube(scene: bpy.types.Scene) -> tuple[bpy.types.Object, bpy.types.Mesh]:
+    """Link a cube and return its original mesh for edit and evaluation cases."""
+    mesh = bpy.data.meshes.new("UnitCube")
     verts = [(x, y, z) for x in (-1.0, 1.0) for y in (-1.0, 1.0) for z in (-1.0, 1.0)]
     faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     mesh.from_pydata(verts, [], faces)
     mesh.update()
-    obj = bpy.data.objects.new(name, mesh)
+    obj = bpy.data.objects.new(mesh.name, mesh)
     scene.collection.objects.link(obj)
-    return obj
+    return obj, mesh
 
 
-def test_scene_geometry_digest_tracks_mesh_binding(scene: bpy.types.Scene) -> None:
+def test_scene_geometry_digest_tracks_mesh_binding(scene: bpy.types.Scene, cube: tuple[bpy.types.Object, bpy.types.Mesh]) -> None:
     """Replacing one instance's mesh with a geometrically identical copy changes the fingerprint."""
-    cube = _cube_object(scene)
-    mesh = cube.data
-    assert isinstance(mesh, bpy.types.Mesh)
+    _, mesh = cube
     instance = bpy.data.objects.new("Instance", mesh)
     scene.collection.objects.link(instance)
     shared = digest_scene_geometry(scene)
@@ -51,18 +51,18 @@ def test_scene_geometry_digest_tracks_mesh_binding(scene: bpy.types.Scene) -> No
     assert digest_scene_geometry(scene) == shared
 
 
-def test_scene_geometry_digest_tracks_parent_and_placement(scene: bpy.types.Scene) -> None:
+def test_scene_geometry_digest_tracks_parent_and_placement(scene: bpy.types.Scene, cube: tuple[bpy.types.Object, bpy.types.Mesh]) -> None:
     """Parenting and a parent-relative offset both register before dependency graph evaluation."""
-    cube = _cube_object(scene)
+    obj, _ = cube
     pivot = bpy.data.objects.new("Pivot", None)
     scene.collection.objects.link(pivot)
     unparented = digest_scene_geometry(scene)
 
-    cube.parent = pivot
+    obj.parent = pivot
     parented = digest_scene_geometry(scene)
     assert parented != unparented
 
-    cube.matrix_parent_inverse = Matrix.Translation((2**-22, 0.0, 0.0))
+    obj.matrix_parent_inverse = Matrix.Translation((2**-22, 0.0, 0.0))
     assert digest_scene_geometry(scene) != parented
 
 
@@ -83,11 +83,9 @@ def test_scene_geometry_digest_tracks_loose_edges(scene: bpy.types.Scene) -> Non
     assert digest_scene_geometry(scene) == original
 
 
-def test_scene_geometry_digest_tracks_face_winding(scene: bpy.types.Scene) -> None:
+def test_scene_geometry_digest_tracks_face_winding(scene: bpy.types.Scene, cube: tuple[bpy.types.Object, bpy.types.Mesh]) -> None:
     """Flipping face winding changes the scene geometry digest and flipping back restores it."""
-    cube = _cube_object(scene)
-    mesh = cube.data
-    assert isinstance(mesh, bpy.types.Mesh)
+    _, mesh = cube
     original = digest_scene_geometry(scene)
 
     mesh.polygons[0].flip()
@@ -97,37 +95,37 @@ def test_scene_geometry_digest_tracks_face_winding(scene: bpy.types.Scene) -> No
     assert digest_scene_geometry(scene) == original
 
 
-def test_scene_geometry_digest_tracks_object_visibility(scene: bpy.types.Scene) -> None:
+def test_scene_geometry_digest_tracks_object_visibility(scene: bpy.types.Scene, cube: tuple[bpy.types.Object, bpy.types.Mesh]) -> None:
     """Render and viewport visibility each change the digest while viewport selection lock does not."""
-    cube = _cube_object(scene)
+    obj, _ = cube
     visible = digest_scene_geometry(scene)
 
-    cube.hide_render = True
+    obj.hide_render = True
     render_hidden = digest_scene_geometry(scene)
-    cube.hide_render = False
+    obj.hide_render = False
 
-    cube.hide_viewport = True
+    obj.hide_viewport = True
     viewport_hidden = digest_scene_geometry(scene)
     assert len({visible, render_hidden, viewport_hidden}) == 3
 
-    cube.hide_viewport = False
-    cube.hide_select = True
+    obj.hide_viewport = False
+    obj.hide_select = True
     assert digest_scene_geometry(scene) == visible
 
 
-def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.Scene) -> None:
+def test_handle_survives_undo_and_resolves_embedded_node_trees(cube: tuple[bpy.types.Object, bpy.types.Mesh]) -> None:
     """`Handle` resolves across `ed.undo()` and unrelated deletions, tracks embedded `NodeTree` via its holder's `session_uid`, and expires after removal."""
-    cube = _cube_object(scene)
+    obj, _ = cube
     mat = bpy.data.materials.new("ProbeMat")
     assert mat.node_tree is not None
     tree_handle = Handle.of(mat.node_tree)
-    cube_handle = Handle.of(cube)
+    cube_handle = Handle.of(obj)
 
     assert holder(mat.node_tree) == Some(mat)
     assert settled(tree_handle.resolve()) == mat.node_tree
 
     assert bpy.ops.ed.undo_push(message="Before move") == {"FINISHED"}
-    cube.location.x = 7.0
+    obj.location.x = 7.0
     assert bpy.ops.ed.undo_push(message="Moved") == {"FINISHED"}
     assert bpy.ops.ed.undo() == {"FINISHED"}
 
@@ -143,7 +141,7 @@ def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.
     refused(tree_handle.resolve(), Reason.ABSENT)
 
 
-def test_idname_distinguishes_local_and_linked_blocks(tmp_path: Path) -> None:
+def test_idname_distinguishes_local_and_linked_blocks(blend_file: BlendFile) -> None:
     """`IdName.resolve` separates local `(name, None)` from linked `(name, filepath)` and returns `NOTHING` on wrong kind or missing name."""
     local = bpy.data.worlds.new("SharedName")
     local_id = IdName.of(local)
@@ -152,24 +150,24 @@ def test_idname_distinguishes_local_and_linked_blocks(tmp_path: Path) -> None:
     assert local_id.resolve(bpy.types.Mesh) == NOTHING
     assert IdName(name="Missing").resolve(bpy.types.World) == NOTHING
 
-    blend = tmp_path / "idname_lib.blend"
     local.use_fake_user = True
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
+    blend_file.save()
 
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-    fresh_local = bpy.data.worlds.new("SharedName")
-    assert bpy.ops.wm.link(directory=f"{blend}/World/", filename="SharedName") == {"FINISHED"}
-    linked = bpy.data.worlds["SharedName", str(blend)]
+    fresh_local = bpy.data.worlds.new(local_id.name)
+    assert bpy.ops.wm.link(directory=f"{blend_file.path}/World/", filename=local_id.name) == {"FINISHED"}
+    linked = bpy.data.worlds[local_id.name, str(blend_file.path)]
 
-    assert IdName.of(fresh_local).resolve(bpy.types.World) == Some(fresh_local)
+    assert local_id.resolve(bpy.types.World) == Some(fresh_local)
     assert IdName.of(linked).resolve(bpy.types.World) == Some(linked)
-    assert IdName.of(fresh_local) != IdName.of(linked)
+    assert local_id != IdName.of(linked)
 
 
-def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(registered: Registered, scene: bpy.types.Scene) -> None:
+def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(registered: Registered, scene: bpy.types.Scene, cube: tuple[bpy.types.Object, bpy.types.Mesh]) -> None:
     """`meshed` clears temporary meshes even when the body raises, `instances` copies original sources/matrices, `hit` raycasts and finds closest points, and `Update.of` captures depsgraph flags."""
-    cube = _cube_object(scene)
-    cube.location = (3.0, -2.0, 5.0)
+    obj, _ = cube
+    location = (3.0, -2.0, 5.0)
+    obj.location = location
     empty = bpy.data.objects.new("ProbeEmpty", None)
     scene.collection.objects.link(empty)
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -177,7 +175,7 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
     captured: list[bpy.types.Mesh] = []
 
     def abort_in_meshed() -> None:
-        with meshed(cube, depsgraph) as held:
+        with meshed(obj, depsgraph) as held:
             captured.append(settled(held))
             assert len(captured[0].vertices) == 8
             raise RuntimeError("abort inside meshed")
@@ -190,31 +188,27 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
     with meshed(empty, depsgraph) as empty_mesh:
         refused(empty_mesh, HostReason.REFUSED)
 
-    copied = instances(depsgraph)
-    cube_instances = tuple(item for item in copied if item.source == cube)
-    (instance,) = cube_instances
-    assert tuple(row[3] for row in instance.matrix[:3]) == pytest.approx((3.0, -2.0, 5.0))
+    (instance,) = (item for item in instances(depsgraph) if item.source == obj)
+    assert tuple(row[3] for row in instance.matrix[:3]) == pytest.approx(location)
 
-    ray_hit = settled(hit(cube, depsgraph, Vector((0.0, 0.0, 5.0)), 10.0, Some(Vector((0.0, 0.0, -1.0)))))
-    assert ray_hit.is_some()
-    assert ray_hit.value.location == pytest.approx((0.0, 0.0, 1.0))
-    assert ray_hit.value.normal == pytest.approx((0.0, 0.0, 1.0))
+    ray_hit = settled(hit(obj, depsgraph, Vector((0.0, 0.0, 5.0)), 10.0, Some(Vector((0.0, 0.0, -1.0))))).value
+    assert ray_hit.location == pytest.approx((0.0, 0.0, 1.0))
+    assert ray_hit.normal == pytest.approx((0.0, 0.0, 1.0))
 
-    ray_miss = settled(hit(cube, depsgraph, Vector((0.0, 0.0, 5.0)), 10.0, Some(Vector((0.0, 0.0, 1.0)))))
+    ray_miss = settled(hit(obj, depsgraph, Vector((0.0, 0.0, 5.0)), 10.0, Some(Vector((0.0, 0.0, 1.0)))))
     assert ray_miss == NOTHING
 
-    nearest = settled(hit(cube, depsgraph, Vector((4.0, 0.0, 0.0)), 10.0))
-    assert nearest.is_some()
-    assert nearest.value.location == pytest.approx((1.0, 0.0, 0.0))
+    nearest = settled(hit(obj, depsgraph, Vector((4.0, 0.0, 0.0)), 10.0)).value
+    assert nearest.location == pytest.approx((1.0, 0.0, 0.0))
 
     seen_updates: list[Update] = []
 
     def _capture(_scene: bpy.types.Scene, dg: bpy.types.Depsgraph) -> Ok[None]:
-        seen_updates.extend(entry for item in dg.updates for entry in Update.of(item).to_list() if entry.handle == Handle.of(cube))
+        seen_updates.extend(entry for item in dg.updates for entry in Update.of(item).to_list() if entry.handle == Handle.of(obj))
         return Ok(None)
 
     registered((DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=_capture),))
-    cube.location.z = 9.0
+    obj.location.z = 9.0
     depsgraph.update()
     assert any(Change.TRANSFORM in entry.changes for entry in seen_updates)
 

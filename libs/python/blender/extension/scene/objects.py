@@ -102,15 +102,16 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
         """Resolves state handles once, returning per-object reconcile writing placement in parent frame."""
         framed = self.placement.map(
             lambda matrix: Snapshot.of(
-                bpy.types.Object, {("matrix_parent_inverse",): tuple(numpy.eye(4).ravel().tolist()), ("matrix_basis",): tuple(numpy.asarray(matrix, numpy.float64).T.ravel().tolist())}
+                bpy.types.Object,
+                {
+                    ("matrix_parent_inverse",): tuple(component for row in Matrix.Identity(4) for component in row),
+                    ("matrix_basis",): tuple(component for row in matrix.transposed() for component in row),
+                },
             )
         )
 
         def live[T: bpy.types.ID](handle: Option[Handle[T] | None]) -> Outcome[Option[T | None]]:
-            def resolved(held: Handle[T] | None) -> Outcome[Option[T | None]]:
-                return Ok(Some(None)) if held is None else held.resolve().map(Some)
-
-            return handle.map(resolved).default_value(Ok(NOTHING))
+            return handle.map(lambda held: Ok(Some(None)) if held is None else held.resolve().map(Some)).default_value(Ok(NOTHING))
 
         def each(found: tuple[Option[bpy.types.ID | None], Option[bpy.types.Object | None]], item: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[Applied]:
             def applied(_: None) -> Outcome[Applied]:
@@ -226,6 +227,8 @@ def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgr
         match item.data:
             case bpy.types.Mesh(vertices=points) | bpy.types.PointCloud(points=points) | bpy.types.Curves(points=points) | bpy.types.Lattice(points=points) | bpy.types.Armature(bones=points):
                 has_points = bool(len(points))
+            case bpy.types.Curve(splines=splines):
+                has_points = any(len(spline.points) or len(spline.bezier_points) for spline in splines)
             case _:
                 has_points = False
         return ((box, numpy.array(matrix, dtype=numpy.float64)),) if box.any() or has_points else ()
@@ -384,7 +387,7 @@ def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: NDArra
     mesh.vertices.foreach_get("co", live)
     mesh.loops.foreach_get("vertex_index", loops)
     mesh.polygons.foreach_get("loop_start", starts)
-    offsets = numpy.arange(0, faces.size, faces.shape[1], dtype=numpy.int32)
+    offsets = numpy.arange(len(faces), dtype=numpy.int32) * faces.shape[1]
     current = numpy.array_equal(live.view(numpy.uint32), vertices.ravel().view(numpy.uint32)) and numpy.array_equal(loops, faces.ravel()) and numpy.array_equal(starts, offsets)
 
     @catch(exception=RuntimeError)

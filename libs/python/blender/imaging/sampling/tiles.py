@@ -24,7 +24,7 @@ from rasm.records.stores import content_hash, ContentHash
 
 from ..color.colorimetry import spectral_samples
 from ..color.processors import matching, WorkingSpace
-from ..files.buffers import Depth, pixels
+from ..files.buffers import Depth, native_blue_noise, pixels
 from ..geometry.frames import Raster
 from ..geometry.lenses import Aperture
 
@@ -178,17 +178,9 @@ def uniforms(keys: NDArray[numpy.int64], stream: int, count: int, *, seed: int =
 # --- [TILES]
 
 
-@functools.lru_cache(maxsize=4)
-def cached_bluenoise() -> NDArray[numpy.float32]:
-    """Returns a cached read-only `(256, 256, 4)` float32 uniform blue-noise tile from OpenImageIO."""
-    tile = numpy.asarray(OpenImageIO.ImageBufAlgo.bluenoise_image().get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)
-    tile.setflags(write=False)
-    return tile
-
-
 def blue_noise_tile(channels: int = 4) -> NDArray[numpy.float32]:
     """Returns a read-only `(256, 256, channels)` float32 uniform blue-noise tile backed by OpenImageIO."""
-    base = cached_bluenoise()
+    base = native_blue_noise()
     if channels == base.shape[2]:
         return base
     sliced = numpy.ascontiguousarray(base[..., :channels], dtype=numpy.float32)
