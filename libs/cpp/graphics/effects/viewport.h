@@ -69,7 +69,10 @@ typedef struct shader_xray {
 typedef struct shader_glass_layers {
     shader_view_camera camera;
     simd_float4 tint;
-    simd_float4 bias;
+    float depth_bias;
+    float tail_depth_falloff;
+    float tail_opacity;
+    float reserved;
 } shader_glass_layers;
 
 typedef struct shader_splat_view {

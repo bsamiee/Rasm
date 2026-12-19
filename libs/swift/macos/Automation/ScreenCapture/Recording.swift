@@ -91,10 +91,11 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     // --- [TYPES]
 
     struct Sample: Sendable {
-        let image: CIImage
+        let frame: StreamedWindowFrame
         let at: Date
-        let bounds: CGRect
         var changed: CGRect
+
+        var bounds: CGRect { frame.bounds }
     }
 
     struct Arrival: Sendable {
@@ -109,6 +110,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
 
     private struct State: Sendable {
         var arrival: Arrival?
+        var lastSampleAt: Date?
         var markers: [Recording.KeyFrame.Marker] = []
         var phase = Phase.capturing
     }
@@ -121,8 +123,11 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     private let stopped = AsyncStream<AutomationError>.makeStream(bufferingPolicy: .bufferingOldest(1))
     private let state = Mutex(State())
     private let receiver: StreamedWindowFrame.Receiver
+    private let anchor = (date: Date.now, time: CMClock.hostTimeClock.time)
 
     var arrivals: some AsyncSequence<Arrival, Never> { updates.stream.compactMap { [self] _ in state.withLock { held in held.arrival.take() } } }
+
+    var time: Date { date(of: CMClock.hostTimeClock.time) }
 
     var failure: AutomationError? {
         state.withLock { held in
@@ -210,19 +215,26 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     }
 
     private func publish(_ frame: StreamedWindowFrame) {
-        let elapsed = frame.info?.displayTime.map { displayed in (CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed)).seconds } ?? 0
-        let at = Date(timeIntervalSinceNow: elapsed.isFinite ? -elapsed : 0)
+        let displayed = frame.info?.displayTime.map(CMClock.convertSystemUnitsToHostTime)
+        let observed = date(of: displayed ?? CMClock.hostTimeClock.time)
         let dirty = frame.dirtyBounds ?? frame.bounds
         state.withLock { held in
             switch held.phase {
             case .capturing:
                 let previous = held.arrival?.sample
-                let changed = dirty.union(previous?.changed ?? .null)
-                held.arrival = Arrival(sample: Sample(image: frame.image, at: at, bounds: frame.bounds, changed: changed), settled: held.arrival?.settled ?? false)
+                let changed = previous.map { sample in sample.bounds == frame.bounds ? dirty.union(sample.changed) : frame.bounds } ?? dirty
+                let at = max(observed, held.lastSampleAt ?? observed)
+                held.lastSampleAt = at
+                held.arrival = Arrival(sample: Sample(frame: frame, at: at, changed: changed), settled: held.arrival?.settled ?? false)
                 updates.continuation.yield(())
             case .ended: ()
             }
         }
+    }
+
+    private func date(of time: CMTime) -> Date {
+        let elapsed = (time - anchor.time).seconds
+        return anchor.date.addingTimeInterval(elapsed.isFinite ? elapsed : 0)
     }
 }
 
@@ -235,8 +247,9 @@ private struct RecordedFrame: Sendable {
     let changed: CGRect?
 
     init(_ sample: CaptureStreamDelegate.Sample) throws(AutomationError) {
-        let space = sample.image.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
-        switch CapturePlan.imageContext.createCGImage(sample.image, from: sample.image.extent, format: .RGBA8, colorSpace: space, deferred: false) {
+        let raster = sample.frame.image
+        let space = raster.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
+        switch CapturePlan.imageContext.createCGImage(raster, from: raster.extent, format: .RGBA8, colorSpace: space, deferred: false) {
         case let image?:
             self.image = image
             at = sample.at
@@ -260,7 +273,7 @@ private struct Selection: Sendable {
     mutating func take(_ arrival: CaptureStreamDelegate.Arrival) throws(AutomationError) {
         switch arrival.sample {
         case var sample?:
-            sample.changed = sample.changed.union(pending?.changed ?? .null).intersection(sample.bounds)
+            sample.changed = pending.map { previous in previous.bounds == sample.bounds ? sample.changed.union(previous.changed).intersection(sample.bounds) : sample.bounds } ?? sample.changed
             pending = sample
         case nil: ()
         }
@@ -283,7 +296,7 @@ private struct Selection: Sendable {
                 } ?? kept.startIndex
             let previous = kept.remove(at: index)
             let next = kept[index]
-            let dirty = (previous.changed ?? .null).union(next.changed ?? .null).intersection(next.bounds)
+            let dirty = previous.bounds == next.bounds ? (previous.changed ?? .null).union(next.changed ?? .null).intersection(next.bounds) : next.bounds
             kept[index] = RecordedFrame(image: next.image, at: next.at, bounds: next.bounds, changed: dirty.isEmpty ? nil : dirty)
         }
     }
@@ -342,7 +355,11 @@ extension ApplicationSession {
                             case (_, true, false, .some, _): throw .init(.spansDisplays)
                             }
                         let shown = scope.bounds(for: nil)
-                        let size = fittedPixelSize(for: shown, at: CGFloat(filter.pointPixelScale), longestSide: options.longestSide?.rawValue)
+                        let size =
+                            switch fittedPixelSize(for: shown, at: CGFloat(filter.pointPixelScale), longestSide: options.longestSide?.rawValue) {
+                            case let size?: size
+                            case nil: throw AutomationError(CGError.illegalArgument)
+                            }
                         let configuration = SCStreamConfiguration()
                         configuration.width = size.width
                         configuration.height = size.height
@@ -393,7 +410,7 @@ extension ApplicationSession {
                                     }
                                     try AutomationError.checkCancellation()
                                     let outcome = await Result { () async throws(AutomationError) -> Value in
-                                        try await run { [weak receiver = output] index in receiver?.mark(.step(index: index, at: .now)) }
+                                        try await run { [weak receiver = output] index in receiver.map { output in output.mark(.step(index: index, at: output.time)) } }
                                     }
                                     ran.withLock { held in held = outcome }
                                     output.finishFrames()

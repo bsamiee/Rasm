@@ -13,6 +13,9 @@ public sealed record Scatter(
     [Range(0d, 1d)]
     public Varying<float> Density { get; init; } = 0.35f;
 
+    [Description("Upper estimate of the number of elements across the frame before masks and fading")]
+    public Option<int> ExpectedCount { get; init; }
+
     [Description("Stops of light each element gains")]
     public Varying<float> Brightness { get; init; } = 0f;
 
@@ -39,7 +42,15 @@ public sealed record Scatter(
 
     public int Seed { get; init; }
 
-    public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f;
+    public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f || ExpectedCount.Exists(static count => count <= 0);
+
+    internal Varying<float> DensityAt(PixelExtent extent)
+        => ExpectedCount.Map(count => {
+            double levels = (1d - double.ScaleB(1d, -2 * Levels)) / (1d - 0.25d);
+            double pitch = Spacing;
+            double occupancy = int.Max(0, count) * pitch * pitch / (extent.Across(1f) * levels);
+            return Density.Map(value => float.Min(value, (float)occupancy));
+        }).IfNone(Density);
 
     public EffectNeeds Needs => EffectNeeds.FromLeaves(this);
 

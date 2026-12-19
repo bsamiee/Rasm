@@ -302,7 +302,9 @@ internal sealed class CommandScope {
 
     private IO<Unit> Stitched(Seq<KernelDispatch> steps, MPSImage source, MPSImage destination) {
         Seq<string> functions = steps.Map(static step => step.Function).Strict();
-        KernelDispatch dispatch = Parameters.NoArguments.Record(steps.Map(static step => step.Parameters)).Called(string.Join(' ', functions));
+        KernelDispatch dispatch = Parameters.NoArguments.Record(steps.Map(static step => step.Parameters)).Called(string.Join(' ', functions)) with {
+            WorkUnits = steps.Sum(static step => step.WorkUnits),
+        };
         return Encoder.Pipelines.Run(functions).Bind(pipeline => Dispatched(pipeline.Value, dispatch, destination, [source])).Bracket();
     }
 
@@ -346,7 +348,8 @@ internal sealed class CommandScope {
         return dispatch.Tile.Match(
             Some: tile => {
                 MTLSize grid = new(((nint)width - 1) / dispatch.Block.Width + 1, ((nint)height - 1) / dispatch.Block.Height + 1, 1);
-                return Seq((Arr<byte>.Empty, grid, tile, dispatch.WorkUnits));
+                long threadsLaunched = (long)grid.Width * grid.Height * tile.Width * tile.Height;
+                return Seq((Arr<byte>.Empty, grid, tile, long.Max(threadsLaunched, dispatch.WorkUnits)));
             },
             None: () =>
                 from covered in codedExtent.Match(
@@ -354,7 +357,8 @@ internal sealed class CommandScope {
                         Work: CodecWork(extent, width, height, dispatch.WorkUnits, threads), Width: PaddedLength(width, threads.Width),
                             Height: PaddedLength(height, threads.Height))),
                     None: () => (Work: dispatch.WorkUnits, Width: width, Height: height))
-                from regions in CommandStream.Regions(covered.Width, covered.Height, covered.Work, threads)
+                let alignment = dispatch.SupportsRegions ? threads : new MTLSize((nint)covered.Width, (nint)covered.Height, 1)
+                from regions in CommandStream.Regions(covered.Width, covered.Height, covered.Work, alignment)
                 select regions.Map(region => (
                     Bound: Parameters.Of(new metal_grid_origin { x = (uint)region.Origin.X, y = (uint)region.Origin.Y }).Bytes,
                     Grid: new MTLSize(nint.Min(region.Size.Width, (nint)width - region.Origin.X), nint.Min(region.Size.Height, (nint)height - region.Origin.Y), 1),

@@ -214,24 +214,26 @@ internal import os
         case let model? where canActivate(model):
             models(model.provider).filter { other in other !== model && other.running?.kind == .activate }.forEach { other in other.running?.task.cancel() }
             launch(.activate, id: id, provider: model.provider, model: model) { [self] token in
-                await readUsage(model, token: token)
-                switch model.signIn {
-                case nil where !Task.isCancelled:
+                switch await readUsage(model, token: token) {
+                case let store? where model.signIn == nil:
                     await withUrgentTurn(model.provider, for: model) { turn in
-                        do throws(AccountError) {
-                            try AccountError.catching { try Task.checkCancellation() }
-                            try await relaunching(turn) { () async throws(AccountError) in
-                                do throws(AccountError) { try await self.switchLocked(to: model, turn: turn) } catch where error.cause.reason.is(\.activeAccountChanged) {
-                                    await self.readActiveLocked(turn)
-                                    try await self.switchLocked(to: model, turn: turn)
+                        switch (model.running?.token, model.loginStore) {
+                        case (token, store) where model.signIn == nil && accounts[id: id] === model && !Task.isCancelled:
+                            do throws(AccountError) {
+                                try await relaunching(turn) { () async throws(AccountError) in
+                                    do throws(AccountError) { try await self.switchLocked(to: model, turn: turn) } catch where error.cause.reason.is(\.activeAccountChanged) {
+                                        await self.readActiveLocked(turn)
+                                        try await self.switchLocked(to: model, turn: turn)
+                                    }
                                 }
+                            } catch {
+                                record(error, of: .activate, for: model)
+                                await withTaskCancellationShield { await readActiveLocked(turn) }
                             }
-                        } catch {
-                            record(error, of: .activate, for: model)
-                            await withTaskCancellationShield { await readActiveLocked(turn) }
+                        default: ()
                         }
                     }
-                case .some, nil: break
+                default: break
                 }
             }
         default: break
@@ -489,12 +491,12 @@ internal import os
     private func launchUsage(_ model: AccountModel) {
         switch lifecycle {
         case .ready where accounts[id: model.id] === model && model.acceptsOperation && !unreadProviders.contains(model.provider):
-            launch(.refresh, id: model.id, provider: model.provider, model: model) { [self] token in await readUsage(model, token: token) }
+            launch(.refresh, id: model.id, provider: model.provider, model: model) { [self] token in _ = await readUsage(model, token: token) }
         default: break
         }
     }
 
-    private func readUsage(_ model: AccountModel, token: UUID) async {
+    private func readUsage(_ model: AccountModel, token: UUID) async -> LoginStore? {
         let provider = model.provider
         let prepared = await withTurn(provider) { turn in
             let store = model.loginStore
@@ -503,11 +505,14 @@ internal import os
         switch prepared {
         case (let store, let request)?:
             let result = await Result { () async throws(AccountError) in try await request.get()() }
-            switch model.running?.token {
-            case token where model.loginStore == store && accounts[id: model.id] === model && !Task.isCancelled: await applyUsage(result, to: model)
-            default: break
+            func current() -> LoginStore? { model.running?.token == token && model.loginStore == store && accounts[id: model.id] === model && !Task.isCancelled ? store : nil }
+            switch current() {
+            case .some:
+                await applyUsage(result, to: model)
+                return current()
+            case nil: return nil
             }
-        case nil: break
+        case nil: return nil
         }
     }
 

@@ -4,6 +4,7 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 #include "visualization/visualization.h"
 
@@ -12,27 +13,6 @@
 constexpr constant float sqrt_three = 1.7320508075688772F;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Series_extent {
-    float low;
-    float high;
-    float energy;
-    uint hits;
-
-    auto with(const float4 values, const bool4 active) const -> Series_extent {
-        const bool4 finite = active && metal::isfinite(values);
-        const float4 lows = metal::select(float4(INFINITY), values, finite);
-        const float4 highs = metal::select(float4(-INFINITY), values, finite);
-        const float4 kept = metal::select(float4(0.0F), values, finite);
-        const uint4 counted = uint4(finite);
-        return {
-            metal::min(low, metal::min(metal::min3(lows.x, lows.y, lows.z), lows.w)),
-            metal::max(high, metal::max(metal::max3(highs.x, highs.y, highs.z), highs.w)),
-            energy + metal::dot(kept, kept),
-            hits + counted.x + counted.y + counted.z + counted.w
-        };
-    }
-};
 
 struct Scatter_vertex {
     float4 position [[position]];
@@ -67,37 +47,55 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     return metal::all(cell >= 0.0F) && metal::all(cell < 0x1p32F) ? index() : ~0U;
 }
 
+static inline auto heat_position(const float2 point) -> float2 { return point; }
+
+static inline auto heat_position(const shader_scatter_mark mark) -> float2 { return mark.location; }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] auto chart_reduce(const device float* const values [[buffer(0)]],
-    device float4* const columns [[buffer(1)]],
-    const constant uint4& size [[buffer(2)]],
+[[kernel]] auto chart_reduce(const device float* const input [[buffer(0)]],
+    device shader_series_column* const columns [[buffer(1)]],
+    const constant shader_series_reduction& plan [[buffer(2)]],
     const uint group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]],
     const uint width [[threads_per_simdgroup]]) -> void {
-    const uint count = size.x;
-    const uint column_count = size.y;
-    const uint lo = size.z + (size.w > 0U ? group * size.w : uint(ulong(group) * ulong(count) / ulong(column_count)));
-    const uint hi = size.z + (size.w > 0U ? uint(metal::min(ulong(group + 1U) * ulong(size.w), ulong(count))) : uint(ulong(group + 1U) * ulong(count) / ulong(column_count)));
-    const uint first = metal::min(lo, size.z + count - 1U);
-    const uint end = metal::max(first + 1U, hi);
-    const uint whole = first + ((end - first) & ~3U);
-    const uint rest = whole + lane;
-    const auto finish = [&](const Series_extent held) {
-        const auto reduced = held.with(float4(rest < end ? values[rest] : 0.0F), bool4(rest < end, false, false, false));
-        return float4(reduced.low, reduced.high, reduced.energy, as_type<float>(reduced.hits));
+#pragma METAL fp math_mode(safe)
+    const ulong2 edges = ulong(group) + ulong2(0UL, 1UL);
+    const uint2 selected = plan.samples;
+    const uint count = selected.y - selected.x;
+    const uint block = plan.bucket_size;
+    const ulong2 bounds = block > 0U ? (selected.x / block + edges) * block : selected.x + edges * count / plan.columns;
+    const uint first = uint(metal::max(ulong(selected.x), bounds.x));
+    const uint length = uint(metal::min(ulong(selected.y), bounds.y)) - first;
+    const device float* const values = input + first;
+    constexpr uint packet = sizeof(float4) / sizeof(float);
+    const float ceiling = metal::precise::sqrt(float(length));
+    const auto accumulate = [&](const float4 held, const uint4 indices) {
+        const uint4 bounded = metal::min(indices, length - 1U);
+        const float4 samples(values[bounded.x], values[bounded.y], values[bounded.z], values[bounded.w]);
+        const bool4 finite = (indices < length) && metal::isfinite(samples);
+        const float4 lows = metal::select(float4(INFINITY), samples, finite);
+        const float4 highs = metal::select(float4(-INFINITY), samples, finite);
+        const float4 kept = plan.peak > 0.0F ? metal::min(metal::abs(metal::select(float4(0.0F), samples, finite) / plan.peak), ceiling) : float4(0.0F);
+        const uint4 hits = metal::select(uint4(0U), uint4(1U), finite);
+        return float4(metal::min(held.x, metal::min(metal::min3(lows.x, lows.y, lows.z), lows.w)),
+            metal::max(held.y, metal::max(metal::max3(highs.x, highs.y, highs.z), highs.w)),
+            held.z + metal::dot(kept, kept),
+            as_type<float>(as_type<uint>(held.w) + hits.x + hits.y + hits.z + hits.w));
     };
-    const auto fold = [&](const auto& self, const uint index, const Series_extent held) -> float4 {
-        return index < whole ? self(self, index + 4U * width, held.with(float4(values[index], values[index + 1U], values[index + 2U], values[index + 3U]), bool4(true))) : finish(held);
+    const auto fold = [&](const auto& self, const uint index, const float4 held) -> float4 {
+        const uint4 slots = index + uint4(0U, 1U, 2U, 3U);
+        return index < length ? self(self, index + metal::min(packet * width, length - index), accumulate(held, slots)) : held;
     };
-    const float4 reduced = fold(fold, first + 4U * lane, {INFINITY, -INFINITY, 0.0F, 0U});
-    const float minimum = metal::simd_min(reduced.x);
-    const float maximum = metal::simd_max(reduced.y);
+    const auto reduced = fold(fold, packet * lane, float4(INFINITY, -INFINITY, 0.0F, 0.0F));
+    const float2 extent = float2(metal::simd_min(reduced.x), metal::simd_max(reduced.y));
     const float energy = metal::simd_sum(reduced.z);
     const uint hits = metal::simd_sum(as_type<uint>(reduced.w));
-    const uint part = 2U * group + lane;
-    const float4 entry = lane == 0U ? float4(minimum, maximum, energy / metal::max(1.0F, float(hits)), float(hits)) : float4(values[first], values[end - 1U], float(end - first), 0.0F);
-    static_cast<void>(lane < 2U ? (columns[part] = entry) : entry);
+    const auto publish = [&]() {
+        columns[group] = {float2(values[0], values[length - 1U]), extent, metal::saturate(energy / metal::max(1.0F, float(hits))), hits, length};
+        return true;
+    };
+    static_cast<void>(metal::simd_is_first() && publish());
 }
 
 [[vertex]] auto chart_fullscreen(const uint index [[vertex_id]]) -> Visualization_vertex {
@@ -106,25 +104,25 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
 }
 
 [[fragment]] auto series_line(const Visualization_vertex input [[stage_in]],
-    const device float4* const columns [[buffer(0)]],
+    const device shader_series_column* const columns [[buffer(0)]],
     const constant shader_series_style& config [[buffer(1)]],
     const constant float4* const ramp [[buffer(2)]],
     const constant uint2& counts [[buffer(3)]]) -> float4 {
+#pragma METAL fp math_mode(safe)
     const float4 viewport = config.viewport;
     const float4 style = config.style;
     const float4 line = config.line;
     const float2 at = input.position.xy;
     const float pitch = viewport.x / float(counts.x);
     const int center = metal::min(int(at.x / pitch), int(counts.x) - 1);
-    const int reach = metal::min(int(counts.x), int(metal::ceil((style.x + 1.0F) / pitch)) + 1);
+    const int reach = int(metal::min(float(counts.x), metal::ceil((style.x + 1.0F) / pitch) + 1.0F));
     const auto project = [&](const auto v) { return viewport.y * (1.0F - (v - viewport.z) / viewport.w); };
     const uint last = uint(metal::min(center + reach + 1, int(counts.x)));
     const auto nearest = [&](const auto& self, const uint column, const float2 endpoints, const float closest) -> float {
         const auto measured = [&]() __attribute__((always_inline)) {
-            const float4 summary = columns[2U * column];
-            const float4 ends = columns[2U * column + 1U];
-            const float2 next = column + 1U < counts.x ? columns[2U * column + 3U].xy : float2(NAN);
-            const float4 heights = at.y - project(float4(endpoints, summary.xy));
+            const shader_series_column summary = columns[column];
+            const float2 next = column + 1U < counts.x ? columns[column + 1U].endpoints : float2(NAN);
+            const float4 heights = at.y - project(float4(endpoints, summary.extent));
             const float across = at.x - (float(column) + 0.5F) * pitch;
             const auto isolated = [&]() {
                 const float2 points = metal::select(float2(INFINITY), heights.xy * heights.xy, metal::isfinite(endpoints));
@@ -134,7 +132,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
                 const float outside = metal::max3(0.0F, heights.z, -heights.w);
                 return outside * outside;
             };
-            const float envelope = summary.w == ends.z ? spanned() : summary.w > 0.0F ? isolated() : INFINITY;
+            const float envelope = summary.finite_count == summary.sample_count ? spanned() : summary.finite_count > 0U ? isolated() : INFINITY;
             const float joined = metal::isfinite(endpoints.y) && metal::isfinite(next.x)
                                      ? metal::length_squared(segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, project(next.x) - project(endpoints.y))))
                                      : INFINITY;
@@ -143,11 +141,11 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
         return column < last ? measured() : closest;
     };
     const uint opening = uint(metal::max(center - reach, 0));
-    const float distance = metal::fast::sqrt(nearest(nearest, opening, columns[2U * opening + 1U].xy, INFINITY));
+    const float distance = metal::fast::sqrt(nearest(nearest, opening, columns[opening].endpoints, INFINITY));
     const uint left = uint(metal::clamp(int(metal::floor(at.x / pitch - 0.5F)), 0, int(counts.x) - 1));
     const uint right = metal::min(left + 1U, counts.x - 1U);
-    const float low = columns[2U * left + 1U].y;
-    const float high = columns[2U * right + 1U].x;
+    const float low = columns[left].endpoints.y;
+    const float high = columns[right].endpoints.x;
     const float top = project(metal::mix(low, high, metal::saturate(at.x / pitch - float(left) - 0.5F)));
     const float bottom = project(style.y);
     const float filling = metal::isfinite(low) && metal::isfinite(high) ? sdf_aa_fill(metal::max(metal::min(top, bottom) - at.y, at.y - metal::max(top, bottom)), 1.0F) : 0.0F;
@@ -156,7 +154,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
 }
 
 [[fragment]] auto waveform_strip(const Visualization_vertex input [[stage_in]],
-    const device float4* const columns [[buffer(0)]],
+    const device shader_series_column* const columns [[buffer(0)]],
     const constant shader_waveform_style& config [[buffer(1)]],
     const constant uint& count [[buffer(2)]]) -> float4 {
     const float4 viewport = config.viewport;
@@ -164,16 +162,17 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float pitch = viewport.x / float(count);
     const float2 at = input.position.xy;
     const uint index = metal::min(uint(at.x / pitch), count - 1U);
-    const float4 bar_levels = columns[2U * index];
+    const shader_series_column bar = columns[index];
+    const float3 bar_levels = float3(bar.extent, bar.mean_square);
     const auto interpolate = [&]() {
         const float column = at.x / pitch - 0.5F;
         const uint left = uint(metal::clamp(metal::floor(column), 0.0F, float(count - 1U)));
         const uint right = metal::min(left + 1U, count - 1U);
-        const float4 a = columns[2U * left];
-        const float4 b = columns[2U * right];
-        return a.w > 0.0F && b.w > 0.0F ? metal::mix(a, b, metal::saturate(column - float(left))) : bar_levels;
+        const shader_series_column a = columns[left];
+        const shader_series_column b = columns[right];
+        return a.finite_count > 0U && b.finite_count > 0U ? metal::mix(float3(a.extent, a.mean_square), float3(b.extent, b.mean_square), metal::saturate(column - float(left))) : bar_levels;
     };
-    const float4 level = viewport.w > 0.0F ? interpolate() : bar_levels;
+    const float3 level = viewport.w > 0.0F ? interpolate() : bar_levels;
     const auto shade = [&]() {
         const float2 span = (0.5F - metal::clamp(float2(level.y, level.x) / viewport.z, -1.0F, 1.0F) * 0.5F) * viewport.y;
         const float width = metal::max(metal::min(pitch - settings.y, settings.z), 0.5F);
@@ -182,22 +181,26 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
         const float2 point = at - float2(center, (span.x + span.y) * 0.5F);
         const float edge = viewport.w > 0.0F ? metal::abs(point.y) - half_size.y : sdf_rounded_box(point, half_size, metal::min(half_size.x, half_size.y));
         const float peaks = sdf_aa_fill(edge, 1.0F);
-        const float rms = metal::clamp(metal::fast::sqrt(level.z) / viewport.z, 0.0F, 1.0F);
+        const float rms = metal::fast::sqrt(level.z);
         const float loudness = sdf_aa_fill(metal::abs(at.y - viewport.y * 0.5F) - rms * viewport.y * 0.5F, 1.0F);
         const float4 tint = at.x <= viewport.x * settings.x ? config.played : config.remaining;
         return premultiply(tint, peaks * metal::mix(1.0F - settings.w, 1.0F, loudness));
     };
-    return level.w > 0.0F ? shade() : float4(0.0F);
+    return bar.finite_count > 0U ? shade() : float4(0.0F);
 }
 
-[[kernel]] auto density_accumulate(const device float2* const points [[buffer(0)]],
+template <typename Point>
+[[kernel]] auto accumulate_density(const device Point* const points [[buffer(0)]],
     device metal::atomic_uint* const bins [[buffer(1)]],
     const constant float4& grid [[buffer(2)]],
     const constant uint2& extent [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) -> void {
-    const uint bin = heat_index(heat_cell((points[index] - grid.xy) / grid.z, grid.w > 0.0F), extent);
+    const uint bin = heat_index(heat_cell((heat_position(points[index]) - grid.xy) / grid.z, grid.w > 0.0F), extent);
     static_cast<void>(bin != ~0U ? metal::atomic_fetch_add_explicit(&bins[bin], 1U, metal::memory_order_relaxed) : 0U);
 }
+
+INSTANTIATE_KERNEL("density_accumulate", accumulate_density, float2);
+INSTANTIATE_KERNEL("density_accumulate_marks", accumulate_density, shader_scatter_mark);
 
 [[kernel]] auto density_resolve(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const device uint* const bins [[buffer(0)]],
@@ -229,8 +232,8 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
                 const float2 p = metal::abs(local - (cell + 0.5F));
                 const float half_side = 0.5F * metal::mix(1.0F, metal::fast::sqrt(metal::saturate(level)), style.z);
                 const float2 size = metal::max(float2(half_side - style.y * 0.5F), float2(0.0F));
-                const float radius = style.y > 0.0F || style.z > 0.0F ? metal::min(size.x, size.y) * 0.14F : 0.0F;
-                return style.y > 0.0F || style.z > 0.0F ? sdf_aa_fill(sdf_rounded_box(p, size, radius) * grid.z, metal::max(metal::fast::length(pixel), FLT_MIN)) : 1.0F;
+                const float radius = metal::min(size.x, size.y) * style.w;
+                return style.y > 0.0F || style.z > 0.0F || style.w > 0.0F ? sdf_aa_fill(sdf_rounded_box(p, size, radius) * grid.z, metal::max(metal::fast::length(pixel), FLT_MIN)) : 1.0F;
             };
             return premultiply(visualization_ramp(ramp, counts.z, level), hexagonal ? hex_coverage() : rect_coverage());
         };

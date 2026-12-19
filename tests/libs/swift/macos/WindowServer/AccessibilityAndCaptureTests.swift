@@ -19,8 +19,8 @@ internal import Testing
 // --- [DOUBLES] -------------------------------------------------------------------------
 
 extension ProcessAXWorker {
-    fileprivate func outcome<Value: Sendable>(_ operation: @escaping @Sendable () throws(WindowServerError) -> Value) async -> Result<Value, WindowServerError> {
-        await Result { () async throws(WindowServerError) in try await perform(operation: operation) }
+    fileprivate func outcome<Value: Sendable>(priority: AXCallPriority = .medium, _ operation: @escaping @Sendable () throws(WindowServerError) -> Value) async -> Result<Value, WindowServerError> {
+        await Result { () async throws(WindowServerError) in try await perform(priority: priority, operation: operation) }
     }
 }
 
@@ -404,7 +404,7 @@ struct AccessibilityAndCaptureTests {
         let release = DispatchSemaphore(value: 0)
         let blocked = (0..<limit).map { index in
             Task {
-                await worker.outcome {
+                await worker.outcome(priority: .low) {
                     state.withLock { current in
                         current.active += 1
                         current.peak = max(current.peak, current.active)

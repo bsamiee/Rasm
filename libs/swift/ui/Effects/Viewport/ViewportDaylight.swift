@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Darwin
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
@@ -9,10 +10,12 @@ internal import simd
 public struct ViewportAcceleration: Sendable {
     public let structure: any MTLAccelerationStructure
     public let dependencies: [any MTLAllocation]
+    public let includesCurves: Bool
 
-    public init(instance structure: any MTLAccelerationStructure, dependencies: [any MTLAllocation]) {
+    public init(instance structure: any MTLAccelerationStructure, dependencies: [any MTLAllocation], includesCurves: Bool = false) {
         self.structure = structure
         self.dependencies = dependencies
+        self.includesCurves = includesCurves
     }
 }
 
@@ -43,7 +46,10 @@ public struct ViewportDaylight: Sendable {
             self.mask = mask
         }
 
-        fileprivate func uniforms(sequence: UInt32) -> SIMD4<Float> { SIMD4(max(0, normalBias), max(1e-6, maximumDistance), Float(bitPattern: UInt32(mask)), Float(bitPattern: sequence)) }
+        fileprivate func uniforms(sequence: UInt32, scene: ViewportAcceleration) -> SIMD4<Float> {
+            let rayMask = UInt32(mask) | (UInt32(scene.includesCurves ? 1 : 0) << UInt8.bitWidth)
+            return SIMD4(max(0, normalBias), max(1e-6, maximumDistance), Float(bitPattern: rayMask), Float(bitPattern: sequence))
+        }
     }
 
     private let sun: any MTLComputePipelineState
@@ -66,7 +72,7 @@ public struct ViewportDaylight: Sendable {
     ) throws(RenderingError) {
         let axis = try viewportDirection(direction)
         let vertical = try viewportDirection(up)
-        let settings = SunShadowRecord(sun: SIMD4(axis, cos(min(max(0, angularRadius), .pi / 2))), tracing: options.uniforms(sequence: sequence), up: SIMD4(vertical, 0))
+        let settings = SunShadowRecord(sun: SIMD4(axis, cos(min(max(0, angularRadius), .pi / 2))), tracing: options.uniforms(sequence: sequence, scene: scene), up: SIMD4(vertical, 0))
         try graph.encode(viewportComputePass(sun, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, acceleration: scene), label: "viewport_sun_shadow")
     }
 
@@ -90,7 +96,7 @@ public struct ViewportDaylight: Sendable {
         }
         let positions = weighted.compactMap(\.self)
         try RenderingError.require(positions.count <= Int(UInt32.max), .capacity(positions.count, limit: Int(UInt32.max)))
-        let settings = SunlightRecord(tracing: options.uniforms(sequence: 0), count: UInt32(positions.count))
+        let settings = SunlightRecord(tracing: options.uniforms(sequence: 0, scene: scene), count: UInt32(positions.count))
         try graph.encode(
             viewportComputePass(
                 stage, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene,
@@ -109,7 +115,7 @@ public struct ViewportDaylight: Sendable {
         let stage = sky[(previous == nil ? 0 : 2) + (weighted ? 1 : 0)]
         try checkAccumulation(target, previous: previous, format: .rg32Float)
         let vertical = try viewportDirection(up)
-        let settings = SkyExposureRecord(sky: SIMD4(vertical, contrast), tracing: options.uniforms(sequence: firstSample), sampling: SIMD4(Float(min(max(1, rays), 64)), 0, 0, 0))
+        let settings = SkyExposureRecord(sky: SIMD4(vertical, contrast), tracing: options.uniforms(sequence: firstSample, scene: scene), sampling: SIMD4(Float(min(max(1, rays), 64)), 0, 0, 0))
         try graph.encode(
             viewportComputePass(
                 stage, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
@@ -140,10 +146,8 @@ public struct ViewportDaylight: Sendable {
     }
 
     private static func accumulators(_ entry: String, using library: PipelineLibrary) async throws(RenderingError) -> [any MTLComputePipelineState] {
-        let first = try await library.computePipeline(functionName: entry, constantValues: [0: .bool(false), 1: .bool(false)], reflection: PipelineLibrary.bindingReflection)
-        let weighted = try await library.computePipeline(functionName: entry, constantValues: [0: .bool(false), 1: .bool(true)], reflection: PipelineLibrary.bindingReflection)
-        let accumulated = try await library.computePipeline(functionName: entry, constantValues: [0: .bool(true), 1: .bool(false)], reflection: PipelineLibrary.bindingReflection)
-        let both = try await library.computePipeline(functionName: entry, constantValues: [0: .bool(true), 1: .bool(true)], reflection: PipelineLibrary.bindingReflection)
-        return [first, weighted, accumulated, both]
+        try await (0..<4).concurrentMap { index async throws(RenderingError) in
+            try await library.computePipeline(functionName: entry, constantValues: [0: .bool(index >= 2), 1: .bool(!index.isMultiple(of: 2))], reflection: PipelineLibrary.bindingReflection)
+        }
     }
 }

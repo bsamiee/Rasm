@@ -10,11 +10,8 @@ public struct SpatialCellIndex: Sendable {
     public let size: SIMD2<UInt32>
     public let count: Int
 
-    internal static let pipelines: [EffectLibrary.Pipeline] = ["cell_sort_count", "cell_sort_reduce", "cell_sort_scan", "cell_sort_scatter"].map { .compute($0) }
-    private static let blockLanes = 32
-    private static let blockLength = 4 * blockLanes
-
-    private static func blockCount(covering entries: Int) -> Int { (entries - 1) / blockLength + 1 }
+    private static let kernels = (count: "cell_sort_count", reduce: "cell_sort_reduce", scan: "cell_sort_scan", scatter: "cell_sort_scatter")
+    internal static let pipelines: [EffectLibrary.Pipeline] = [kernels.count, kernels.reduce, kernels.scan, kernels.scatter].map { .compute($0) }
 
     // --- [ENCODING]
 
@@ -27,25 +24,31 @@ public struct SpatialCellIndex: Sendable {
         try RenderingError.require(cellSize.isFinite && cellSize > 0 && product > 0 && count > 0 && count <= min(maximum, points.length / MemoryLayout<SIMD2<Float>>.stride), .parameters)
         let session = session ?? ComputeEffectSession(device: points.device)
         let (levels, slots, indices) = try session.resources(of: Self.self, for: (product, count), in: graph) { allocator throws(RenderingError) in
-            let blocks = Array(sequence(first: blockCount(covering: Int(product) + 1)) { lower in lower > 1 ? blockCount(covering: lower) : nil })
-            let levels = try blocks.map { blocks throws(RenderingError) in (blocks: blocks, sums: try allocator.buffer(of: UInt32.self, count: blocks * blockLength, label: "Cells.Offsets")) }
+            let reduce = try EffectLibrary.computePipeline(kernels.reduce, device: points.device)
+            let scan = try EffectLibrary.computePipeline(kernels.scan, device: points.device)
+            let blockLanes = min(reduce.threadExecutionWidth, scan.threadExecutionWidth)
+            let blockLength = SIMD4<UInt32>.scalarCount * blockLanes
+            func blockCount(covering entries: Int) -> Int { (entries - 1) / blockLength + 1 }
+            let group = MTLSize(width: blockLanes, height: 1, depth: 1)
+            let levels = try sequence(first: Int(product) + 1) { entries in entries > blockLength ? blockCount(covering: entries) : nil }.map { entries throws(RenderingError) in
+                let blocks = blockCount(covering: entries)
+                let grid = Pass.Grid.threadgroups(MTLSize(width: blocks, height: 1, depth: 1), threadsPerThreadgroup: group)
+                return (grid: grid, entries: entries, sums: try allocator.buffer(of: UInt32.self, count: blocks * blockLength, label: "Cells.Offsets"))
+            }
             return (levels, try allocator.buffer(of: SIMD2<UInt32>.self, count: count, label: "Cells.Slots"), try allocator.buffer(of: UInt32.self, count: count, label: "Cells.Indices"))
         }
         let offsets = levels[0].sums
         let pointGrid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
-        let clear = Pass.fill(offsets, range: 0..<offsets.length, value: 0)
-        let tally = EffectLibrary.pass("cell_sort_count", buffers: [.buffer(points), .buffer(offsets), .buffer(slots), .value(cellSize), .value(size)], grid: pointGrid)
-        let reductions = levels.adjacentPairs().map { lower, upper in
-            EffectLibrary.pass("cell_sort_reduce", buffers: [.buffer(lower.sums), .buffer(upper.sums)], grid: .threads(MTLSize(width: lower.blocks, height: 1, depth: 1)))
+        let clear = levels.enumerated().compactMap { index, level in
+            let start = index == 0 ? 0 : level.entries * MemoryLayout<UInt32>.stride
+            return start < level.sums.length ? Pass.fill(level.sums, range: start..<level.sums.length, value: 0) : nil
         }
+        let tally = EffectLibrary.pass(kernels.count, buffers: [.buffer(points), .buffer(offsets), .buffer(slots), .value(cellSize), .value(size)], grid: pointGrid)
+        let reductions = levels.adjacentPairs().map { lower, upper in EffectLibrary.pass(kernels.reduce, buffers: [.buffer(lower.sums), .buffer(upper.sums)], grid: lower.grid) }
         let carries = levels.dropFirst().map { level in Pass.Argument.buffer(level.sums) } + [.value(UInt32.zero)]
-        let scans = zip(levels, carries).reversed().map { level, carry in
-            EffectLibrary.pass(
-                "cell_sort_scan", buffers: [.buffer(level.sums), carry],
-                grid: .threads(MTLSize(width: level.blocks * blockLanes, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: blockLanes, height: 1, depth: 1)))
-        }
-        let scatter = EffectLibrary.pass("cell_sort_scatter", buffers: [.buffer(offsets), .buffer(slots), .buffer(indices)], grid: pointGrid)
-        try EffectLibrary.encode([clear, tally] + reductions + scans + [scatter], into: &graph)
+        let scans = zip(levels, carries).reversed().map { level, carry in EffectLibrary.pass(kernels.scan, buffers: [.buffer(level.sums), carry], grid: level.grid) }
+        let scatter = EffectLibrary.pass(kernels.scatter, buffers: [.buffer(offsets), .buffer(slots), .buffer(indices)], grid: pointGrid)
+        try EffectLibrary.encode(clear + [tally] + reductions + scans + [scatter], into: &graph)
         return Self(offsets: offsets, indices: indices, size: size, count: count)
     }
 }

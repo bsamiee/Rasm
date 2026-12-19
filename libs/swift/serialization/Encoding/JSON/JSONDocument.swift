@@ -110,7 +110,7 @@ private final class DocumentDecoder<Known: Codable & Sendable>: Decoder {
     let base: any Decoder
     let fields: KeyedDecodingContainer<StringCodingKey>
     let keys: JSONDocument<Known>.Keys
-    private var shape = DocumentShape.unwritten
+    private var openedFields = false
 
     var codingPath: [any CodingKey] { base.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
@@ -122,7 +122,7 @@ private final class DocumentDecoder<Known: Codable & Sendable>: Decoder {
     }
 
     func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedDecodingContainer<Key> {
-        shape.openKeyedContainer()
+        openedFields = true
         return KeyedDecodingContainer(DocumentDecodingFields<Key, Known>(base: fields, keys: keys))
     }
 
@@ -131,9 +131,9 @@ private final class DocumentDecoder<Known: Codable & Sendable>: Decoder {
     func singleValueContainer() throws(DecodingError) -> any SingleValueDecodingContainer { throw shapeMismatch() }
 
     func validated(_ model: Known) throws(DecodingError) -> Known {
-        switch shape {
-        case .keyed: model
-        case .unwritten, .incompatible: throw shapeMismatch()
+        switch openedFields {
+        case true: model
+        case false: throw shapeMismatch()
         }
     }
 

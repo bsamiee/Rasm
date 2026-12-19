@@ -1,7 +1,9 @@
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 public import CoreGraphics
 internal import Dispatch
 internal import Encoding
@@ -247,14 +249,17 @@ extension InputRoute {
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let failure = { @Sendable (reason: AutomationError.Reason) in AutomationError(reason) }
         let (source, timeline, dwell) = (input.source, input.events, input.dwellAfterLastEvent)
-        let clear = { (transition: Input.Transition?) throws(AutomationError) in
+        func conflict(_ transition: Input.Transition?) -> AutomationError? {
             switch transition {
             case .press(.button(let button, _)) where Self.buttons.contains(where: connection.holdsHardwareButton) || (!Self.buttons.contains(button) && connection.holdsHardwareButton(button)):
-                throw failure(.hardwareButtonHeld)
-            case .press, .update, .release, nil: ()
+                failure(.hardwareButtonHeld)
+            case .press, .update, .release, nil: nil
             }
         }
-        _ = try timeline.map { sample throws(AutomationError) in try clear(sample.transition) }
+        switch timeline.firstNonNil({ conflict($0.transition) }) {
+        case let error?: throw error
+        case nil: ()
+        }
         let sourceState = source.sourceStateID
         let stateID = Int64(sourceState.rawValue)
         let capacity = timeline.count * 2 + 1
@@ -297,18 +302,20 @@ extension InputRoute {
             () async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, extra: [AutomationError?]) in
             var delivery = DeliveryState(start: clock.now)
             do throws(AutomationError) {
-                for (index, sample) in timeline.indexed() {
+                try await timeline.indexed().async.forEach { index, sample async throws(AutomationError) in
                     try await Self.pace(clock, until: delivery.start.advanced(by: sample.offset))
                     try AutomationError.checkCancellation()
-                    var start = delivery.start
                     switch keyboard {
                     case .some(index):
                         try await beforeKeyboard()
                         try AutomationError.checkCancellation()
-                        start = clock.now.advanced(by: .zero - sample.offset)
+                        delivery.start = clock.now.advanced(by: .zero - sample.offset)
                     case .some, nil: ()
                     }
-                    try clear(sample.transition)
+                    switch conflict(sample.transition) {
+                    case let error?: throw error
+                    case nil: ()
+                    }
                     let leadEvent = index == pointed ? lead : nil
                     switch leadEvent {
                     case let lead?:
@@ -325,9 +332,9 @@ extension InputRoute {
                         onReleased(control)
                     case .update, nil: ()
                     }
-                    delivery.start = start
                     delivery.sent += 1
                 }
+                try AutomationError.checkCancellation()
                 try await Self.pace(clock, until: clock.now.advanced(by: dwell))
             } catch { delivery.stopped = error }
             let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)

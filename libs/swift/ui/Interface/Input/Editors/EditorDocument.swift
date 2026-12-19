@@ -112,11 +112,10 @@ struct EditorDocumentDelta {
     }
 
     func commit(
-        _ content: Content, selection: EditorSession.Position, in session: EditorSession, at revision: Int, version expectedVersion: EditorDocumentVersion? = nil, transactionID: UUID? = nil,
-        actionName: String? = nil, edit: EditorSourceEdit? = nil, attributedRanges: [NSRange] = []
+        _ content: Content, selection: EditorSession.Position, in session: EditorSession, at expectedVersion: EditorDocumentVersion, transactionID: UUID? = nil, actionName: String? = nil,
+        edit: EditorSourceEdit? = nil, attributedRanges: [NSRange] = []
     ) {
-        let lineageMatches = expectedVersion.map { $0 == version } ?? true
-        switch (self.revision == revision && lineageMatches, edit, attributedRanges.isEmpty) {
+        switch (version == expectedVersion, edit, attributedRanges.isEmpty) {
         case (true, let explicit?, _) where !explicit.isEmpty && !self.content.isAttributed && !content.isAttributed:
             restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: explicit, attributedRanges: attributedRanges)
         case (true, _, false) where self.content.isAttributed && content.isAttributed:
@@ -217,8 +216,6 @@ struct EditorDocumentDelta {
     struct Presentation: Equatable {
         let version: EditorDocumentVersion
         let position: Position
-
-        var revision: Int { version.revision }
     }
 
     // --- [STATE]
@@ -248,9 +245,9 @@ struct EditorDocumentDelta {
 
     func unfold(_ range: Range<Int>) { position.folds = folds.subtracting([range]) }
 
-    func replace(_ edit: EditorSourceEdit, at revision: Int, selectionStart: EditorSourceEdit.InsertionAffinity, actionName: String) -> EditorDocument.Content? {
-        switch document.revision {
-        case revision where !document.hasActiveInput:
+    func replace(_ edit: EditorSourceEdit, at version: EditorDocumentVersion, selectionStart: EditorSourceEdit.InsertionAffinity, actionName: String) -> EditorDocument.Content? {
+        switch document.version {
+        case version where !document.hasActiveInput:
             let content = edit.applying(to: document.content)
             let text = content.string
             let updatedIndex: CodeLineIndex? =
@@ -262,7 +259,7 @@ struct EditorDocumentDelta {
                     return next
                 }()
             let selection = position.translating(edit, in: text, lineIndex: updatedIndex, selectionStart: selectionStart)
-            document.commit(content, selection: selection, in: self, at: revision, version: document.version, actionName: actionName, edit: edit)
+            document.commit(content, selection: selection, in: self, at: version, actionName: actionName, edit: edit)
             return content
         default: return nil
         }
@@ -297,8 +294,8 @@ struct EditorDocumentDelta {
             case .moveLinesUp, .moveLinesDown:
                 let changed = lines.moving(lines.covering(selectedRanges), down: command == .moveLinesDown, in: text, selections: selectedRanges, folds: folds)
                 document.commit(
-                    .source(changed.text), selection: Position(selections: changed.selections, folds: changed.folds, affinity: position.affinity), in: self, at: document.revision,
-                    version: document.version, actionName: String(localized: "Move Lines", bundle: .module), edit: changed.edit)
+                    .source(changed.text), selection: Position(selections: changed.selections, folds: changed.folds, affinity: position.affinity), in: self, at: document.version,
+                    actionName: String(localized: "Move Lines", bundle: .module), edit: changed.edit)
             case .indentLines, .outdentLines:
                 let source = text as NSString
                 let width = max(1, tabWidth)
@@ -315,7 +312,7 @@ struct EditorDocumentDelta {
                 let edit = EditorSourceEdit(replacements)
                 let selection = Position(selections: selectedRanges.map(edit.translate), folds: edit.translate(folds, affinity: .before), affinity: position.affinity)
                 let actionName = command == .indentLines ? String(localized: "Indent Lines", bundle: .module) : String(localized: "Outdent Lines", bundle: .module)
-                document.commit(.source(edit.applying(to: text)), selection: selection, in: self, at: document.revision, version: document.version, actionName: actionName, edit: edit)
+                document.commit(.source(edit.applying(to: text)), selection: selection, in: self, at: document.version, actionName: actionName, edit: edit)
             }
         }
     }
@@ -373,59 +370,28 @@ struct EditorSourceEdit {
     func shiftedUntouchedRange(_ range: NSRange, documentLength: Int) -> NSRange? {
         let index = changes.partitioningIndex { change in change.replacement.range.upperBound > range.location }
         let overlaps = index < changes.count && changes[index].replacement.range.location < range.upperBound
-        switch overlaps {
-        case true: return nil
-        case false:
-            let shift = changes.prefix(index).last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0
-            let next = NSRange(location: range.location + shift, length: range.length)
-            return next.location >= 0 && next.upperBound <= documentLength ? next : nil
-        }
+        let shift = changes.prefix(index).last.map { change in change.inserted.upperBound - change.replacement.range.upperBound } ?? 0
+        let next = NSRange(location: range.location + shift, length: range.length)
+        return !overlaps && next.location >= 0 && next.upperBound <= documentLength ? next : nil
     }
 
     @MainActor func applyingIncrementally(to storage: NSTextStorage, attributed: AttributedString?, attributedRanges: [NSRange]) -> Bool {
-        switch (changes.isEmpty, attributed) {
-        case (false, let attributed?):
-            let valid = changes.allSatisfy { change in change.replacement.range.location >= 0 && change.replacement.range.upperBound <= storage.length }
-            switch valid {
-            case true:
-                changes.reversed().forEach { change in
-                    let replacement = Range(change.inserted, in: attributed).map { AttributedString(attributed[$0]) }
-                    let slice = replacement.map { NSAttributedString($0) } ?? NSAttributedString(string: change.replacement.text)
-                    storage.replaceCharacters(in: change.replacement.range, with: slice)
+        let ranges = changes.isEmpty ? attributedRanges : changes.map(\.replacement.range)
+        let valid = !ranges.isEmpty && ranges.allSatisfy { $0.location >= 0 && $0.upperBound <= storage.length }
+        let richText = attributed.map { NSAttributedString($0) }
+        switch (changes.first, richText) {
+        case (.some, _) where valid && richText.map({ text in changes.allSatisfy { $0.inserted.location >= 0 && $0.inserted.upperBound <= text.length } }) != false:
+            changes.reversed().forEach { change in
+                switch richText {
+                case let text?: storage.replaceCharacters(in: change.replacement.range, with: text.attributedSubstring(from: change.inserted))
+                case nil: storage.replaceCharacters(in: change.replacement.range, with: change.replacement.text)
                 }
-                return true
-            case false: return false
             }
-        case (false, nil):
-            let valid = changes.allSatisfy { change in change.replacement.range.location >= 0 && change.replacement.range.upperBound <= storage.length }
-            switch valid {
-            case true:
-                changes.reversed().forEach { change in storage.replaceCharacters(in: change.replacement.range, with: change.replacement.text) }
-                return true
-            case false: return false
-            }
-        case (true, let attributed?) where !attributedRanges.isEmpty:
-            let valid = attributedRanges.allSatisfy { range in range.location >= 0 && range.upperBound <= storage.length }
-            switch valid {
-            case true:
-                attributedRanges.filter { $0.length > 0 }.forEach { range in
-                    switch Range(range, in: attributed) {
-                    case let slice?:
-                        attributed[slice].runs.forEach { run in
-                            let subrange = NSRange(run.range, in: attributed)
-                            let local = NSAttributedString(AttributedString(attributed[run.range]))
-                            switch local.length > 0 && subrange.upperBound <= storage.length {
-                            case true: storage.setAttributes(unsafe local.attributes(at: 0, effectiveRange: nil), range: subrange)
-                            case false: break
-                            }
-                        }
-                    case nil: break
-                    }
-                }
-                return true
-            case false: return false
-            }
-        case (true, _): return false
+            return true
+        case (nil, let text?) where valid && ranges.allSatisfy({ $0.upperBound <= text.length }):
+            ranges.forEach { range in unsafe text.enumerateAttributes(in: range) { attributes, subrange, _ in storage.setAttributes(attributes, range: subrange) } }
+            return true
+        default: return false
         }
     }
 

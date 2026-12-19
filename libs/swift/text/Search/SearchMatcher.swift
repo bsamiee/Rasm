@@ -42,11 +42,6 @@ public struct SearchMatcher: Sendable {
         public let subtitle: [Range<String.Index>]
     }
 
-    private enum CharacterKind {
-        case whitespace
-        case content
-    }
-
     private struct Ranked<Entry>: Comparable {
         let entry: Entry
         let score: Double
@@ -294,11 +289,10 @@ public struct SearchMatcher: Sendable {
                 let range = start..<source.index(after: start)
                 return source[range].folding(options: folding, locale: locale).lazy.map { (character: $0, source: range) }
             }.reduce(into: (text: Text(origins: highlighting ? [] : nil), offset: 0, whitespace: String.Index?.none)) { state, unit in
-                let kind: CharacterKind = unit.character.isWhitespace ? .whitespace : .content
-                switch (kind, state.whitespace) {
-                case (.whitespace, nil) where state.offset > 0: state.whitespace = unit.source.lowerBound
-                case (.whitespace, _): ()
-                case (.content, let pending):
+                switch (unit.character.isWhitespace, state.whitespace) {
+                case (true, nil) where state.offset > 0: state.whitespace = unit.source.lowerBound
+                case (true, _): ()
+                case (false, let pending):
                     switch pending {
                     case let start?:
                         state.text.value.append(" ")

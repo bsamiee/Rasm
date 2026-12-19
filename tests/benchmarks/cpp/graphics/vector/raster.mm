@@ -176,8 +176,9 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t tile_size, std::
                     return {
                         Dispatch{
                             .entry = "vector_tile_bins",
+                            .grid = MTLSizeMake(opening.tiles.x, opening.tiles.y, 1U),
                             .buffers = {{.index = 0, .buffer = uniforms}, {.index = 1, .buffer = ranges}, {.index = 2, .buffer = bins}, {.index = 3, .buffer = indices}},
-                            .threadgroups = MTLSizeMake(opening.tiles.x, opening.tiles.y, 1U),
+                            .simd_rows = true,
                             .pass_label = "tile_bins"
                         },
                         Dispatch{

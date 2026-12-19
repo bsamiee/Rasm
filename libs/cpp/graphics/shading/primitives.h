@@ -225,8 +225,6 @@ static inline auto transform(const metal_packed_float3x2 matrix) -> metal::float
 
 static inline auto transform(const metal_packed_float3x3 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix.c0), float3(matrix.c1), float3(matrix.c2)); }
 
-static inline auto grid_position(const uint2 within, const metal_grid_origin origin) -> uint2 { return within + uint2(origin.x, origin.y); }
-
 static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return float2(position) + 0.5F - extent / 2.0F; }
 
 static inline auto device_point(const uint2 position, const float2 extent) -> float2 { return pixel_offset(position, extent) * (float2(2.0F, -2.0F) / extent); }

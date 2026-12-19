@@ -132,7 +132,7 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         seed: UInt32 = 0, bandContrast: Float = 0.24, bevel: Float = 0.15)
     case layeredRidges(
         layers: Int = 7, roughness: Float = 0.52, haze: Float = 1.9, frequency: Float = 1.65, sunHeight: Float = 0.55, drift: Float = 0.025, sky: Color = .blue.opacity(0.8), terrain: Color = .indigo,
-        seed: UInt32 = 0, horizon: Float = 0.83, skyRise: Float = 0.39, relief: Float = 0.22, parallax: Float = 2.7, shade: Float = 0.48)
+        seed: UInt32 = 0, horizon: Float = 0.83, skyRise: Float = 0.39, relief: Float = 0.22, parallax: Float = 2.7, shade: Float = 0.48, crestWidth: Float = 0.012, crestGain: Float = 0.22)
 
     public var drivers: EffectDriver {
         switch self {
@@ -142,7 +142,7 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         case .threads(_, _, _, let speed, _, _, _, _, _, _, _, _, _, _, _) where speed != 0: .clock
         case .hexPulse(_, let events, let pointer, _, _, _, _, _, _, _): EffectDriver(events.isEmpty ? [] : [.clock]).union(pointer > 0 ? .hover : [])
         case .truchet(_, _, _, let speed, _, _, _, _, _, _, _, _) where speed != 0: .clock
-        case .layeredRidges(_, _, _, _, _, let drift, _, _, _, _, _, _, _, _) where drift != 0: .clock
+        case .layeredRidges(_, _, _, _, _, let drift, _, _, _, _, _, _, _, _, _, _) where drift != 0: .clock
         case .colorField, .girih, .studio, .aurora, .silk, .threads, .truchet, .layeredRidges: []
         }
     }
@@ -155,7 +155,7 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
             [ground, upper, lower]
         case .studio(_, _, _, _, _, let first, let second, _, _, _, _), .silk(_, _, _, _, _, _, let first, let second, _, _, _, _, _, _, _, _),
             .hexPulse(_, _, _, _, _, _, _, let first, let second, _), .truchet(_, _, _, _, _, let first, let second, _, _, _, _, _),
-            .layeredRidges(_, _, _, _, _, _, let first, let second, _, _, _, _, _, _):
+            .layeredRidges(_, _, _, _, _, _, let first, let second, _, _, _, _, _, _, _, _):
             [first, second]
         }
     }
@@ -260,10 +260,13 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
                 ground: color(ground), path: color(path), cell: max(cell, 1), width: min(max(width, 0), 0.3), phase: phase - turned(speed), bands: Float(bands), crossings: unit(crossings),
                 gap: min(max(gap, 0), 0.25), seed: seed, contrast: min(max(contrast, 0), 0.5), bevel: max(bevel, 0))
             return EffectDraw(function, record)
-        case .layeredRidges(let layers, let roughness, let haze, let frequency, let sun, let drift, let sky, let terrain, let seed, let horizon, let rise, let relief, let parallax, let shade):
+        case .layeredRidges(
+            let layers, let roughness, let haze, let frequency, let sun, let drift, let sky, let terrain, let seed, let horizon, let rise, let relief, let parallax, let shade, let crestWidth,
+            let crestGain):
             let record = RidgesRecord(
                 sky: color(sky), terrain: color(terrain), roughness: unit(roughness), haze: max(haze, 0), frequency: max(frequency, least), sun: max(sun, 0), travel: turned(drift),
-                layers: UInt32(min(max(layers, 1), 16)), seed: seed, horizon: horizon, rise: rise, relief: max(relief, 0), parallax: max(parallax, 0), shade: unit(shade))
+                layers: UInt32(min(max(layers, 1), 16)), seed: seed, horizon: horizon, rise: rise, relief: max(relief, 0), parallax: max(parallax, 0), shade: unit(shade),
+                crest_width: max(crestWidth, 0), crest_gain: max(crestGain, 0))
             return EffectDraw(function, record)
         }
     }

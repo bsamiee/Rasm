@@ -11,34 +11,16 @@ private struct CacheEntry<Value> {
 extension CacheEntry: Sendable where Value: Sendable {}
 
 public struct BoundedCache<Key: Hashable, Value> {
-    // --- [CONFIGURATION]
-
-    public struct Policy: Sendable {
-        public let capacity: Int
-        public let costLimit: Int?
-        public let entry: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))?
-
-        public init(capacity: Int, costLimit: Int? = nil, entry: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))? = nil) {
-            self.capacity = max(1, capacity)
-            self.costLimit = costLimit.map { max(0, $0) }
-            self.entry = entry
-        }
-    }
-
     // --- [LIMITS]
 
     public let capacity: Int
     public let costLimit: Int?
     private let entryPolicy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))?
 
-    public init(policy: Policy) {
-        capacity = policy.capacity
-        costLimit = policy.costLimit
-        entryPolicy = policy.entry
-    }
-
     public init(capacity: Int, costLimit: Int? = nil, entryPolicy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))? = nil) {
-        self.init(policy: Policy(capacity: capacity, costLimit: costLimit, entry: entryPolicy))
+        self.capacity = max(1, capacity)
+        self.costLimit = costLimit.map { max(0, $0) }
+        self.entryPolicy = entryPolicy
     }
 
     // --- [LOOKUPS]
@@ -58,20 +40,31 @@ public struct BoundedCache<Key: Hashable, Value> {
         }
     }
 
-    public mutating func touch(_ key: Key) -> Value? {
-        entries.index(forKey: key).map { index in
-            entries.moveSubrange(index...index, to: entries.count)
-            return entries.values[entries.count - 1].value
+    public mutating func touch(_ key: Key, updating update: ((Value) -> Value)? = nil) -> Value? {
+        entries.index(forKey: key).flatMap { index in
+            let previous = entries.values[index]
+            let replacement = update.map { entry($0(previous.value), forKey: key) }
+            _ = replacement.map { revised in
+                entries.values[index] = revised
+                totalCost = totalCost - previous.cost + revised.cost
+            }
+            markRecent(index)
+            switch replacement {
+            case let revised? where revised.cost > previous.cost || (previous.pinned && !revised.pinned):
+                _ = evictOverflow(afterInserting: key)
+                return entries[key]?.value
+            case let revised?: return revised.value
+            case nil: return previous.value
+            }
         }
     }
 
     // --- [MUTATIONS]
 
     @discardableResult public mutating func insert(_ value: Value, forKey key: Key) -> [(key: Key, value: Value)] {
-        let policy = entryPolicy?(key, value) ?? (cost: 1, pinned: false)
-        let entry = CacheEntry(value: value, cost: UInt128(clamping: policy.cost), pinned: policy.pinned)
+        let entry = entry(value, forKey: key)
         let (previous, index) = entries.updateValue(entry, forKey: key, insertingAt: entries.count)
-        entries.moveSubrange(index...index, to: entries.count)
+        markRecent(index)
         totalCost = totalCost - (previous?.cost ?? .zero) + entry.cost
         return evictOverflow(afterInserting: key)
     }
@@ -93,6 +86,18 @@ public struct BoundedCache<Key: Hashable, Value> {
     }
 
     // --- [EVICTION]
+
+    private func entry(_ value: Value, forKey key: Key) -> CacheEntry<Value> {
+        let policy = entryPolicy?(key, value) ?? (cost: 1, pinned: false)
+        return CacheEntry(value: value, cost: UInt128(clamping: policy.cost), pinned: policy.pinned)
+    }
+
+    private mutating func markRecent(_ index: Int) {
+        switch index {
+        case (entries.count - 1): ()
+        default: entries.moveSubrange(index...index, to: entries.count)
+        }
+    }
 
     private mutating func evictOverflow(afterInserting key: Key) -> [(key: Key, value: Value)] {
         let excessCount = max(0, entries.count - capacity)
@@ -123,10 +128,7 @@ public struct BoundedCache<Key: Hashable, Value> {
     private mutating func evict(_ victims: [OrderedDictionary<Key, CacheEntry<Value>>.Element]) -> [(key: Key, value: Value)] {
         switch victims.first {
         case nil: return []
-        case let only? where victims.count == 1:
-            entries.removeValue(forKey: only.key)
-            totalCost -= only.value.cost
-            return [(only.key, only.value.value)]
+        case let only? where victims.count == 1: return removeValue(forKey: only.key).map { [(only.key, $0)] } ?? []
         case .some:
             let keys = Set(victims.map(\.key))
             entries.removeAll { key, _ in keys.contains(key) }

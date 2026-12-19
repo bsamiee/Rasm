@@ -146,16 +146,6 @@ public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Send
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension LocalizedStringResource {
-    func resolved(in locale: Locale) -> String {
-        var resource = self
-        resource.locale = locale
-        return String(localized: resource)
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
@@ -418,8 +408,8 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                             return true
                         case .closed, .returningFocus: return false
                         }
-                    }, onMoveUp: { modifiers in stepHighlight(offset: -1, modifiers: modifiers, query: draft ?? "", opens: true) },
-                    onMoveDown: { modifiers in stepHighlight(offset: 1, modifiers: modifiers, query: draft ?? "", opens: true) }, onDeleteWhenEmpty: { text.wrappedValue.isEmpty && removeLastToken() })
+                    }, onMove: { steps, modifiers in stepHighlight(offset: steps, modifiers: modifiers, query: draft ?? "", opens: true) },
+                    onDeleteWhenEmpty: { text.wrappedValue.isEmpty && removeLastToken() })
             ).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
                 list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: theme.panels.popoverMinWidth).padding(theme.spacing.xs)
             }
@@ -511,8 +501,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                             return true
                         case false: return false
                         }
-                    }, onMoveUp: { modifiers in stepHighlight(offset: -1, modifiers: modifiers, query: query.wrappedValue, opens: false) },
-                    onMoveDown: { modifiers in stepHighlight(offset: 1, modifiers: modifiers, query: query.wrappedValue, opens: false) },
+                    }, onMove: { steps, modifiers in stepHighlight(offset: steps, modifiers: modifiers, query: query.wrappedValue, opens: false) },
                     onDeleteWhenEmpty: { query.wrappedValue.isEmpty && removeLastToken() })) : nil
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {

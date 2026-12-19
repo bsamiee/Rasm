@@ -38,3 +38,12 @@ extension CGRect {
         return CGRect(x: alignedMinX, y: alignedMinY, width: max(0, alignedMaxX - alignedMinX), height: max(0, alignedMaxY - alignedMinY))
     }
 }
+
+extension CGAffineTransform {
+    package static func quartzToAppKit(quartz: CGRect, appKit: CGRect) -> Self { Self(a: 1, b: 0, c: 0, d: -1, tx: appKit.minX - quartz.minX, ty: quartz.minY + appKit.maxY) }
+
+    package static var quartzToAppKit: Self {
+        let main = CGDisplayBounds(CGMainDisplayID())
+        return quartzToAppKit(quartz: main, appKit: CGRect(origin: .zero, size: main.size))
+    }
+}

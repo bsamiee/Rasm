@@ -6,10 +6,6 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Veil_light : uint { sampled, mapped };
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Merge_field {
@@ -161,7 +157,7 @@ struct Pointer_light {
     }
 };
 
-template <Veil_light Light>
+template <bool Mapped>
 struct Contrast_veil {
     shader_contrast_veil record;
 
@@ -177,7 +173,7 @@ struct Contrast_veil {
             const auto around = [&](const auto... offset) { return (... + straight_luma(at.site.linear(at.clamped(at.site.position + offset)))) / float(sizeof...(offset)); };
             return record.blur > 0.0F && record.center < 1.0F ? metal::mix(around(-blur, blur, -blur.yx, blur.yx), middle, record.center) : middle;
         };
-        return Light == Veil_light::mapped ? mapped() : sampled();
+        return Mapped ? mapped() : sampled();
     }
 
     auto veiled(const Site at, const half4 current, const float luminance) const -> half4 {
@@ -280,7 +276,7 @@ struct Pixel_loupe {
             const half4 color = at.layer.sample(site.bounds.xy + metal::clamp((cell + 0.5F) * pixel, low, site.bounds.zw - low));
             const float2 fraction = grid - cell;
             const float2 edge = metal::min(fraction, 1.0F - fraction) * (pixel * record.zoom);
-            const float line = (1.0F - metal::smoothstep(0.0F, pixel, metal::min(edge.x, edge.y))) * metal::smoothstep(5.0F, 7.0F, pixel * record.zoom);
+            const float line = (1.0F - metal::smoothstep(0.0F, pixel, metal::min(edge.x, edge.y))) * metal::smoothstep(5.0F, 7.0F, record.zoom);
             const bool marked = metal::all(cell == metal::floor(record.center / pixel) + record.marked);
             const float4 inside = over(premultiply(marked ? record.mark : record.grid, line), site.linear(color));
             return site.shown(metal::mix(site.linear(current), inside, coverage));
@@ -377,35 +373,19 @@ struct Scan_reveal {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("control_merge", color_effect, Control_merge);
-INSTANTIATE_EFFECT("content_merge", layer_effect, Content_merge);
-INSTANTIATE_EFFECT("pointer_light", color_effect, Pointer_light);
-INSTANTIATE_EFFECT("contrast_veil", layer_effect, Contrast_veil<Veil_light::sampled>);
-INSTANTIATE_EFFECT("mapped_contrast_veil", layer_effect, Contrast_veil<Veil_light::mapped>);
-INSTANTIATE_EFFECT("spotlight", color_effect, Spotlight<Site>);
-INSTANTIATE_EFFECT("layer_spotlight", layer_effect, Spotlight<Layer_site>);
-INSTANTIATE_EFFECT("selection_ants", color_effect, Selection_ants);
-INSTANTIATE_EFFECT("voice_orb", color_effect, Voice_orb);
-INSTANTIATE_EFFECT("pixel_loupe", layer_effect, Pixel_loupe);
-INSTANTIATE_EFFECT("liquid_level", color_effect, Liquid_level);
-INSTANTIATE_EFFECT("hold_fill", color_effect, Hold_fill);
-INSTANTIATE_EFFECT("scan_reveal", color_effect, Scan_reveal);
-
-// --- [TEXTURES]
-
-INSTANTIATE_KERNEL("image_control_merge", image_effect, Control_merge);
-INSTANTIATE_KERNEL("image_content_merge", image_effect, Content_merge);
-INSTANTIATE_KERNEL("image_pointer_light", image_effect, Pointer_light);
-INSTANTIATE_KERNEL("image_contrast_veil", image_effect, Contrast_veil<Veil_light::sampled>);
-INSTANTIATE_KERNEL("image_mapped_contrast_veil", image_effect, Contrast_veil<Veil_light::mapped>);
-INSTANTIATE_KERNEL("image_spotlight", image_effect, Spotlight<Site>);
-INSTANTIATE_KERNEL("image_layer_spotlight", image_effect, Spotlight<Layer_site>);
-INSTANTIATE_KERNEL("image_selection_ants", image_effect, Selection_ants);
-INSTANTIATE_KERNEL("image_voice_orb", image_effect, Voice_orb);
-INSTANTIATE_KERNEL("image_pixel_loupe", image_effect, Pixel_loupe);
-INSTANTIATE_KERNEL("image_liquid_level", image_effect, Liquid_level);
-INSTANTIATE_KERNEL("image_hold_fill", image_effect, Hold_fill);
-INSTANTIATE_KERNEL("image_scan_reveal", image_effect, Scan_reveal);
+INSTANTIATE_IMAGE_EFFECT("control_merge", color_effect, Control_merge);
+INSTANTIATE_IMAGE_EFFECT("content_merge", layer_effect, Content_merge);
+INSTANTIATE_IMAGE_EFFECT("pointer_light", color_effect, Pointer_light);
+INSTANTIATE_IMAGE_EFFECT("contrast_veil", layer_effect, Contrast_veil<false>);
+INSTANTIATE_IMAGE_EFFECT("mapped_contrast_veil", layer_effect, Contrast_veil<true>);
+INSTANTIATE_IMAGE_EFFECT("spotlight", color_effect, Spotlight<Site>);
+INSTANTIATE_IMAGE_EFFECT("layer_spotlight", layer_effect, Spotlight<Layer_site>);
+INSTANTIATE_IMAGE_EFFECT("selection_ants", color_effect, Selection_ants);
+INSTANTIATE_IMAGE_EFFECT("voice_orb", color_effect, Voice_orb);
+INSTANTIATE_IMAGE_EFFECT("pixel_loupe", layer_effect, Pixel_loupe);
+INSTANTIATE_IMAGE_EFFECT("liquid_level", color_effect, Liquid_level);
+INSTANTIATE_IMAGE_EFFECT("hold_fill", color_effect, Hold_fill);
+INSTANTIATE_IMAGE_EFFECT("scan_reveal", color_effect, Scan_reveal);
 
 [[kernel]] void selection_ants_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> distance [[texture(1)]],
@@ -415,8 +395,9 @@ INSTANTIATE_KERNEL("image_scan_reveal", image_effect, Scan_reveal);
     const uint2 pixel [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const Selection_ants selection = ants;
-    const float2 uv = (float2(pixel) + 0.5F) / float2(output.get_width(), output.get_height());
+    const float2 center = float2(pixel) + 0.5F;
+    const float2 uv = center / float2(output.get_width(), output.get_height());
     const float4 backdrop = metal::is_null_texture(source) ? float4(0.0F) : display_decoded_premultiplied(source.sample(linear, uv), frame.encoding);
-    const float4 edge = selection.edge((float2(pixel) + 0.5F) * frame.pixel, distance.sample(linear, uv).r, frame.pixel);
+    const float4 edge = selection.edge(center * frame.pixel, distance.sample(linear, uv).r, frame.pixel);
     output.write(display_encoded_premultiplied(over(edge, backdrop), frame.encoding), pixel);
 }

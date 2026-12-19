@@ -75,6 +75,7 @@ typedef struct shader_color_blend {
 typedef struct shader_gradient_grade {
     float amount;
     uint32_t stops;
+    simd_float2 lightness;
 } shader_gradient_grade;
 
 typedef struct shader_rgb_curves {
@@ -101,6 +102,8 @@ typedef struct shader_chroma_key {
     float softness;
     simd_float2 chroma;
     float spill;
+    float spill_width;
+    float spill_softness;
 } shader_chroma_key;
 
 typedef struct shader_vignette {
@@ -115,7 +118,31 @@ typedef struct shader_matte {
     float threshold;
     float softness;
     uint32_t has_background;
+    float contour_radius;
 } shader_matte;
+
+typedef struct shader_tone_hidden_row {
+    packed_float3 color;
+    packed_float3 position;
+    float bias;
+} shader_tone_hidden_row;
+
+typedef struct shader_tone_output_row {
+    packed_float4 first;
+    packed_float4 second;
+    float bias;
+} shader_tone_output_row;
+
+typedef struct shader_learned_tone_model {
+    shader_tone_hidden_row hidden[8];
+    shader_tone_output_row gain[3];
+    shader_tone_output_row offset[3];
+} shader_learned_tone_model;
+
+typedef struct shader_learned_tone_grade {
+    float strength;
+    packed_float2 gain_stops;
+} shader_learned_tone_grade;
 
 static_assert(sizeof(shader_gamut_grade) == 32U && alignof(shader_gamut_grade) == 16U);
 static_assert(sizeof(shader_primary_grade) == 64U && alignof(shader_primary_grade) == 16U);
@@ -124,10 +151,14 @@ static_assert(sizeof(shader_tone_shape) == 16U && alignof(shader_tone_shape) == 
 static_assert(sizeof(shader_tone_map) == 20U && alignof(shader_tone_map) == 4U);
 static_assert(sizeof(shader_clarity) == 32U && alignof(shader_clarity) == 16U);
 static_assert(sizeof(shader_color_blend) == 8U && alignof(shader_color_blend) == 4U);
-static_assert(sizeof(shader_gradient_grade) == 8U && alignof(shader_gradient_grade) == 4U);
+static_assert(sizeof(shader_gradient_grade) == 16U && alignof(shader_gradient_grade) == 8U);
 static_assert(sizeof(shader_rgb_curves) == 32U && alignof(shader_rgb_curves) == 16U);
 static_assert(sizeof(shader_cube_grade) == 36U && alignof(shader_cube_grade) == 4U);
 static_assert(sizeof(shader_color_matrix) == 48U && alignof(shader_color_matrix) == 16U);
-static_assert(sizeof(shader_chroma_key) == 24U && alignof(shader_chroma_key) == 8U);
+static_assert(sizeof(shader_chroma_key) == 32U && alignof(shader_chroma_key) == 8U);
 static_assert(sizeof(shader_vignette) == 24U && alignof(shader_vignette) == 4U);
-static_assert(sizeof(shader_matte) == 12U && alignof(shader_matte) == 4U);
+static_assert(sizeof(shader_matte) == 16U && alignof(shader_matte) == 4U);
+static_assert(sizeof(shader_tone_hidden_row) == 7U * sizeof(float) && alignof(shader_tone_hidden_row) == alignof(float));
+static_assert(sizeof(shader_tone_output_row) == 9U * sizeof(float) && alignof(shader_tone_output_row) == alignof(float));
+static_assert(sizeof(shader_learned_tone_model) == 110U * sizeof(float) && alignof(shader_learned_tone_model) == alignof(float));
+static_assert(sizeof(shader_learned_tone_grade) == 12U && alignof(shader_learned_tone_grade) == alignof(float));

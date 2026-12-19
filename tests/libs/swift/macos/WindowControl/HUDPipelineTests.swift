@@ -45,7 +45,7 @@ extension HUDPipelineRegistry.Entry {
             try vertex.expectBuffer(TilingGuideInstance.self, at: 1, fields: fields)
             try fragment.expectBuffer(TilingGuideInstance.self, at: 1, fields: fields)
         case .focusBorder:
-            let fields: [PartialKeyPath<FocusBorderUniforms>] = [\.viewport, \.time, \.hdrBoost, \.railWidth, \.sheenWidth, \.style, \.flags, \.phase, \.rampCount, \.dash]
+            let fields: [PartialKeyPath<FocusBorderUniforms>] = [\.viewport, \.time, \.hdrBoost, \.railWidth, \.sheenWidth, \.style, \.flags, \.phase, \.rampCount, \.dash, \.glowExtentMultiplier]
             try vertex.expectBuffer(FocusBorderUniforms.self, at: 0, fields: fields)
             try fragment.expectBuffer(FocusBorderUniforms.self, at: 0, fields: fields)
             try vertex.expectBuffer(FocusBorderInstance.self, at: 1)

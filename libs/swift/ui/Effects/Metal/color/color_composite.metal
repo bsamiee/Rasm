@@ -251,7 +251,8 @@ struct Gradient_grade {
         const device float4* const ramp = at.items<float4>();
         const device float* const stops = reinterpret_cast<const device float*>(ramp + record.stops);
         return graded(at, false, [&](const float3 rgb) {
-            return ramp_mapped(rgb, rec709_luma_weights, [&](const float position) {
+            return ramp_mapped(rgb, rec709_luma_weights, [&](const float lightness) {
+                const float position = (lightness - record.lightness.x) / (record.lightness.y - record.lightness.x);
                 const uint index = partition_point(0U, record.stops, [&](const uint i) { return stops[i] <= position; });
                 const auto interpolated = [&] {
                     const float left = stops[index - 1U];
@@ -268,21 +269,28 @@ struct Chroma_key {
     shader_chroma_key record;
 
     auto operator()(const Site at) const -> half4 {
-        const float4 source = unpremultiply(float4(at.color));
-        const float3 rgb = display_decoded(source.rgb, at.encoding);
-        const float3 screen = display_decoded(at.straight(0U).rgb, at.encoding);
-        const Grading_style_parameters style = linear_hsy_style();
-        const float3 hsy = to_hsy(rgb, rec709_luma_weights, style);
-        const float screen_hue = to_hsy(screen, rec709_luma_weights, style).x;
-        const auto window = hue_window(screen_hue, record.tolerance, record.softness, style);
-        const float chroma = smooth_edge(record.chroma.x, record.chroma.y, hsy.y);
-        const float keyed = hue_weight(hsy, window) * chroma;
-        const auto spill_window = hue_window(screen_hue, record.tolerance + record.softness + 0.08F, record.softness + 0.12F, style);
-        const float spill = record.spill * hue_weight(hsy, spill_window) * chroma;
-        const float3 axis = safe_normalize(screen - rec709_luma(screen));
-        const float along = metal::max(0.0F, metal::dot(rgb - hsy.z, axis));
-        const float3 cleaned = metal::max(rgb - spill * along * axis, metal::min(rgb, 0.0F));
-        return half4(premultiply(float4(display_encoded(cleaned, at.encoding), (1.0F - keyed) * source.a)));
+        const float4 key = at.straight(0U);
+        const float3 screen = display_decoded(key.rgb, at.encoding);
+        const float3 neutral = screen - rec709_luma(screen);
+        const float extent = metal::max3(metal::abs(screen.r), metal::abs(screen.g), metal::abs(screen.b));
+        const auto removed = [&]() __attribute__((always_inline)) {
+            const float4 source = unpremultiply(float4(at.color));
+            const float3 rgb = display_decoded(source.rgb, at.encoding);
+            const Grading_style_parameters style = linear_hsy_style();
+            const float3 hsy = to_hsy(rgb, rec709_luma_weights, style);
+            const float hue = to_hsy(screen, rec709_luma_weights, style).x;
+            const float chroma = smooth_edge(record.chroma.x, record.chroma.y, hsy.y) * metal::saturate(key.a);
+            const float keyed = chroma * hue_weight(hsy, hue_window(hue, record.tolerance, record.softness, style));
+            const auto cleaned = [&]() __attribute__((always_inline)) {
+                const auto window = hue_window(hue, record.tolerance + record.softness + record.spill_width, record.softness + record.spill_softness, style);
+                const float spill = record.spill * chroma * hue_weight(hsy, window);
+                const float3 axis = safe_normalize(neutral);
+                const float along = metal::max(0.0F, metal::dot(rgb - hsy.z, axis));
+                return metal::max(rgb - spill * along * axis, metal::min(rgb, 0.0F));
+            };
+            return half4(premultiply(float4(display_encoded(record.spill > 0.0F ? cleaned() : rgb, at.encoding), (1.0F - keyed) * source.a)));
+        };
+        return key.a > 0.0F && at.color.a > 0.0H && metal::fast::length(neutral) > 8.0F * FLT_EPSILON * extent ? removed() : at.color;
     }
 };
 
@@ -305,7 +313,7 @@ struct Threshold_matte {
     shader_matte record;
 
     auto operator()(const Site at) const -> half4 {
-        const half coverage = half(metal::smoothstep(record.threshold - record.softness, record.threshold + record.softness, float(straight_luma(at.color))));
+        const half coverage = half(smooth_edge(record.threshold - record.softness, record.threshold + record.softness, float(straight_luma(at.color))));
         return metal::mix(clamp_premultiplied(at.colors[1]), clamp_premultiplied(at.colors[0]), coverage) * at.color.a;
     }
 };
@@ -314,19 +322,20 @@ struct Contour_matte {
     shader_matte record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const float step = at.site.pixel;
-        const auto luma = [&](const float x, const float y) __attribute__((always_inline)) { return float(straight_luma(at.clamped(at.site.position + float2(x, y) * step))); };
-        const float top_left = luma(-1.0F, -1.0F);
-        const float top = luma(0.0F, -1.0F);
-        const float top_right = luma(1.0F, -1.0F);
-        const float left = luma(-1.0F, 0.0F);
-        const float right = luma(1.0F, 0.0F);
-        const float bottom_left = luma(-1.0F, 1.0F);
-        const float bottom = luma(0.0F, 1.0F);
-        const float bottom_right = luma(1.0F, 1.0F);
-        const float gx = (3.0F * (top_right - top_left) + 10.0F * (right - left) + 3.0F * (bottom_right - bottom_left)) * (1.0F / 16.0F);
-        const float gy = (3.0F * (bottom_left - top_left) + 10.0F * (bottom - top) + 3.0F * (bottom_right - top_right)) * (1.0F / 16.0F);
-        const half coverage = half(metal::smoothstep(record.threshold - record.softness, record.threshold + record.softness, metal::fast::length(float2(gx, gy))));
+        const auto scharr = [&]() __attribute__((always_inline)) {
+            const float step = at.site.pixel * record.contour_radius;
+            const auto luma = [&](const float2 point) __attribute__((always_inline)) { return straight_luma(float4(at.clamped(point))); };
+            const auto span = [&](const float2 axis) __attribute__((always_inline)) {
+                const float2 tap = step * axis;
+                return luma(at.site.position + tap) - luma(at.site.position - tap);
+            };
+            const float2 direct(span(float2(1.0F, 0.0F)), span(float2(0.0F, 1.0F)));
+            const float down = span(float2(1.0F, 1.0F));
+            const float up = span(float2(1.0F, -1.0F));
+            return metal::fast::length(10.0F * direct + 3.0F * float2(down + up, down - up)) * (1.0F / 16.0F);
+        };
+        const float edge = record.contour_radius > 0.0F ? scharr() : 0.0F;
+        const half coverage = half(smooth_edge(record.threshold - record.softness, record.threshold + record.softness, edge));
         const half4 ink = clamp_premultiplied(at.site.colors[0]);
         return record.has_background != 0U ? metal::mix(clamp_premultiplied(at.site.colors[1]), ink, coverage) * at.center().a : ink * coverage;
     }

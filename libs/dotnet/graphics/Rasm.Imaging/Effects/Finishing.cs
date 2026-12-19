@@ -19,7 +19,7 @@ public closed record Finishing : ProceduralField {
     public sealed record Antialiasing(PixelPass Picture, Option<PixelPass> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : Finishing;
     public sealed record EncodeGain(PixelPass Standard, PixelPass Alternate, GainMap Map, Gamut Gamut) : Finishing;
     public sealed record DecodeGain(PixelPass Standard, PixelPass Gain, GainMap Map, float Weight) : Finishing;
-    public sealed record Leak(Vector3 Color, float Angle, float Time, float Strength, uint Seed) : Finishing;
+    public sealed record Leak(LightLeak Settings, Vector3 Color, float Time, float Exposure) : Finishing;
     public sealed record Engraving(PixelPass Picture, PixelPass Palette, Option<(EngravingRelief Kind, PixelPass Picture)> Relief,
         Vector2 Angles, float Spacing, float Bend) : Finishing;
 }
@@ -137,17 +137,21 @@ public sealed record LightLeak([property: Range(0d, double.PositiveInfinity)] fl
     public uint Seed { get; init; }
     [Range(0f, 1f)] public Option<float> Progress { get; init; }
 
-    public EffectNeeds Needs => Clock.Needs;
+    [Range(0d, double.PositiveInfinity)] public float Falloff { get; init; } = 1f;
+    [Range(0d, double.PositiveInfinity)] public float Spread { get; init; } = 1f;
+    [Range(0d, double.PositiveInfinity)] public float Drift { get; init; } = 0.2f;
+    public byte Lobes { get; init; } = 3;
+
+    public EffectNeeds Needs => Strength > 0f && Lobes > 0 && Drift > 0f && Spread > 0f ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from valid in Fault.Unless(Strength is >= 0f and < float.PositiveInfinity && Progress.ForAll(static at => at is >= 0f and <= 1f),
-               ImagingReason.Range, (Strength, Progress))
+        => from valid in Fault.Unless(Strength is >= 0f and < float.PositiveInfinity && Progress.ForAll(static at => at is >= 0f and <= 1f)
+                   && Falloff is >= 0f and < float.PositiveInfinity && Spread is >= 0f and < float.PositiveInfinity && Drift is >= 0f and < float.PositiveInfinity,
+               ImagingReason.Range, (Strength, Progress, Falloff, Spread, Drift))
            let exposure = Strength * Progress.Map(static at => at is > 0f and < 1f ? float.SinPi(at) : 0f).IfNone(1f)
-           let light = context.Working.Linear(Color).AsVector3()
-           select exposure is 0f
+           select exposure is 0f || Lobes is 0
                ? Option<EffectResult>.None
-               : Some(context.Layer(new Finishing.Leak(
-                   light, (float)double.Ieee754Remainder(Angle.Radians.ToDouble(), double.Tau), (float)Clock.At(context).Held.TotalSeconds, exposure, Seed)));
+               : Some(context.Layer(new Finishing.Leak(this, context.Working.Linear(Color).AsVector3(), (float)Clock.At(context).Held.TotalSeconds, exposure)));
 }
 
 [SmartEnum]

@@ -28,7 +28,7 @@ typedef struct Render_shadow {
     uint32_t steps;
     uint32_t samples;
     uint32_t has_normals;
-    uint32_t reserved;
+    uint32_t seed;
 } Render_shadow;
 
 static_assert(sizeof(Render_occlusion) == 184U && alignof(Render_occlusion) == 4U);

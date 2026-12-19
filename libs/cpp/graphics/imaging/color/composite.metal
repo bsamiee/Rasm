@@ -1,8 +1,8 @@
 #include "graphics/imaging/color/composite.h"
+#include "graphics/imaging/grid.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -12,19 +12,22 @@ namespace {
 // --- [MASKS]
 
 auto keyed(const Mask_parameters mask, const float4 stored) -> float {
-    const float3 straight = unpremultiply_translucent(stored).rgb;
-    const auto level = [&] { return metal::dot(float3(mask.luminance), straight); };
+    const auto straight = [&] { return unpremultiply_translucent(stored).rgb; };
     switch (mask.key) {
     case mask_key_code_alpha:
         return metal::saturate(stored.a);
-    case mask_key_code_lightness:
-        return metal::saturate(level() * stored.a);
+    case mask_key_code_lightness: {
+        const float scale = stored.a > 0.0F && stored.a < 1.0F ? 1.0F : stored.a;
+        return metal::saturate(metal::dot(float3(mask.luminance), stored.rgb) * scale);
+    }
     case mask_key_code_luminance: {
-        const float value = level();
+        const float value = metal::dot(float3(mask.luminance), straight());
         return float(stored.a > 0.0F && value >= mask.levels.x && value <= mask.levels.y);
     }
-    case mask_key_code_clipping:
-        return float(stored.a > 0.0F && metal::any(straight < mask.levels.x || straight >= mask.levels.y));
+    case mask_key_code_clipping: {
+        const float3 signal = straight();
+        return float(stored.a > 0.0F && metal::any(signal < mask.levels.x || signal >= mask.levels.y));
+    }
     }
 }
 
@@ -67,10 +70,9 @@ auto preserves_emission(const Pixel_alpha_composition_mode_code alpha) -> bool {
     metal::texture2d<float, metal::access::read> backdrop [[texture(1)]],
     metal::texture2d<float, metal::access::read> layer [[texture(2)]],
     const device uchar* steps [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
+    constant metal_grid_origin& origin [[buffer(1)]]) {
     const Composited_parameters parameters = *reinterpret_cast<const device Composited_parameters*>(steps);
-    const uint2 position = grid_position(within, origin);
+    const uint2 position = grid_position(origin);
     const float4 under = backdrop.read(position);
     const float4 over = texel(layer, int2(position), metal_wrap_mode_code_black, metal_wrap_mode_code_black);
     const bool emission = parameters.mode == blending_mode_code_add && parameters.alpha == pixel_alpha_composition_mode_code_src_atop;

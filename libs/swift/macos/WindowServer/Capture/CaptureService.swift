@@ -1,10 +1,9 @@
 internal import CasePathsCore
 package import Concurrency
 package import CoreGraphics
-@unsafe @preconcurrency package import CoreImage
+@unsafe @preconcurrency internal import CoreImage
 internal import CoreImage.CIFilterBuiltins
 package import CoreMedia
-internal import CoreVideo
 internal import Desktop
 internal import Encoding
 internal import Foundation
@@ -14,7 +13,6 @@ internal import MacOSSPI
 package import Rendering
 @unsafe @preconcurrency package import ScreenCaptureKit
 internal import Synchronization
-internal import VideoToolbox
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,39 +37,6 @@ private let transientCaching: UInt32 = 2
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct ScreenFrameInfo: Sendable {
-    package let status: SCFrameStatus
-    package let screenRect: CGRect?
-    package let contentRect: CGRect?
-    package let scaleFactor: CGFloat?
-    package let contentScale: CGFloat?
-    package let displayTime: UInt64?
-    package let dirtyRects: [CGRect]
-
-    package init?(_ sample: CMSampleBuffer) {
-        let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
-        switch (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:)) {
-        case let status?: self.status = status
-        case nil: return nil
-        }
-        screenRect = Self.rect(info?[.screenRect])
-        contentRect = Self.rect(info?[.contentRect])
-        scaleFactor = (info?[.scaleFactor] as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        contentScale = (info?[.contentScale] as? CGFloat).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        displayTime = info?[.displayTime] as? UInt64
-        dirtyRects = (info?[.dirtyRects] as? [Any] ?? []).compactMap(Self.rect)
-    }
-
-    private static func rect(_ value: Any?) -> CGRect? {
-        switch value {
-        case let rect as CGRect: rect.isFiniteNonEmpty ? rect : nil
-        case let value as NSValue: value.rectValue.isFiniteNonEmpty ? value.rectValue : nil
-        case let fields as [String: Any]: CGRect(dictionaryRepresentation: fields as CFDictionary).flatMap { $0.isFiniteNonEmpty ? $0 : nil }
-        default: nil
-        }
-    }
-}
-
 package struct CapturedWindowFrame: Sendable {
     package let windowID: CGWindowID
     package let image: CGImage
@@ -81,122 +46,6 @@ package struct CapturedWindowFrame: Sendable {
 
     package init(windowID: CGWindowID, image: CGImage, bounds: CGRect, children: [CGWindowID] = [], surface: IOSurfaceRef? = nil) {
         (self.windowID, self.image, self.bounds, self.children, self.surface) = (windowID, image, bounds, children, surface)
-    }
-}
-
-package struct StreamedWindowFrame: Sendable {
-    // --- [TYPES]
-
-    package enum Scope: Sendable {
-        case window(CGWindowID, initialBounds: CGRect)
-        case region(CGRect)
-
-        package func bounds(for info: ScreenFrameInfo?) -> CGRect {
-            switch self {
-            case .window(_, let initialBounds): info?.screenRect ?? initialBounds
-            case .region(let bounds): bounds
-            }
-        }
-    }
-
-    // --- [STATE]
-
-    package let scope: Scope
-    package let info: ScreenFrameInfo?
-    package let surface: IOSurfaceRef?
-    private let raster: CIImage
-
-    package var bounds: CGRect { scope.bounds(for: info) }
-
-    private var contentPixels: CGRect {
-        let density = info?.scaleFactor ?? 1
-        let region = info?.contentRect?.applying(CGAffineTransform(scaleX: density, y: density)).integral.intersection(raster.extent)
-        return region.flatMap { $0.isFiniteNonEmpty ? $0 : nil } ?? raster.extent
-    }
-
-    package var image: CIImage {
-        let content = contentPixels
-        let crop = CGRect(x: content.minX, y: raster.extent.maxY - content.maxY, width: content.width, height: content.height)
-        return crop == raster.extent ? raster : raster.cropped(to: crop)
-    }
-
-    package var dirtyBounds: CGRect? {
-        let region = bounds
-        let content = contentPixels
-        let placing = CGAffineTransform(translationX: region.minX, y: region.minY).scaledBy(x: region.width / content.width, y: region.height / content.height).translatedBy(
-            x: -content.minX, y: -content.minY)
-        let dirty = (info?.dirtyRects ?? []).map { $0.applying(placing).intersection(region) }.reduce(CGRect.null) { joint, rect in joint.union(rect) }
-        return dirty.isFiniteNonEmpty ? dirty : nil
-    }
-
-    // --- [INITIALIZATION]
-
-    package init(windowID: CGWindowID, bounds: CGRect, surface: IOSurfaceRef) {
-        (scope, info, self.surface, raster) = (.window(windowID, initialBounds: bounds), nil, surface, CIImage(ioSurface: surface))
-    }
-
-    private init(scope: Scope, info: ScreenFrameInfo, pixels: CVReadOnlyPixelBuffer) {
-        self.scope = scope
-        self.info = info
-        (surface, raster) = pixels.withUnsafeBuffer { buffer in (unsafe CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue(), CIImage(cvPixelBuffer: buffer)) }
-    }
-
-    // --- [STREAM]
-
-    package final class Receiver: Sendable {
-        private let scope: Scope
-        private let storage = Mutex<(session: VTPixelTransferSession?, pool: CVMutablePixelBuffer.Pool?)>((nil, nil))
-
-        package init(scope: Scope) { self.scope = scope }
-
-        deinit {
-            storage.withLock { held in
-                switch held.session {
-                case let session?: VTPixelTransferSessionInvalidate(session)
-                case nil: ()
-                }
-            }
-        }
-
-        package func frame(_ sample: CMSampleBuffer, info: ScreenFrameInfo) throws(WindowServerError) -> StreamedWindowFrame {
-            let source =
-                switch sample.isValid && sample.dataReadiness == .ready ? sample.imageBuffer : nil {
-                case let buffer?: buffer
-                case nil: throw WindowServerError(.absent)
-                }
-            try WindowServerError.check(scope.bounds(for: info).isFiniteNonEmpty ? .success : .illegalArgument)
-            let size = CVImageSize(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source))
-            let format = CVPixelFormatType(rawValue: CVPixelBufferGetPixelFormatType(source))
-            let pixels = try WindowServerError.catching {
-                try storage.withLock { held in
-                    let status = unsafe held.session == nil ? VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &held.session) : noErr
-                    let transfer =
-                        switch (status, held.session) {
-                        case (noErr, let session?): session
-                        default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-                        }
-                    let pool: CVMutablePixelBuffer.Pool
-                    switch held.pool {
-                    case let current? where current.pixelBufferAttributes.size == size && current.pixelBufferAttributes.pixelFormatType == format: pool = current
-                    default:
-                        var attributes = CVPixelBufferCreationAttributes(pixelFormatType: format, size: size, compatibility: .metalTexture)
-                        attributes.backing = .ioSurface
-                        pool = try CVMutablePixelBuffer.Pool(pixelBufferAttributes: attributes)
-                        held.pool = pool
-                    }
-                    let destination = try pool.makeMutablePixelBuffer()
-                    try destination.withUnsafeBuffer { target in
-                        let copied = VTPixelTransferSessionTransferImage(transfer, from: source, to: target)
-                        switch copied {
-                        case noErr: CVBufferCopyAttachments(source, .shouldNotPropagate).map { CVBufferSetAttachments(target, $0, .shouldNotPropagate) }
-                        default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(copied))
-                        }
-                    }
-                    return CVReadOnlyPixelBuffer(destination)
-                }
-            }
-            return StreamedWindowFrame(scope: scope, info: info, pixels: pixels)
-        }
     }
 }
 
@@ -252,7 +101,11 @@ struct Shot: Sendable {
 
     func capture(_ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, density: CGFloat? = nil, fallbackDisplays: [SCDisplay] = []) async throws(WindowServerError) -> CGImage {
         try WindowServerError.check(frame.isFiniteNonEmpty && regions.allSatisfy { frame.contains($0.frame) } ? .success : .illegalArgument)
-        let fitted = fittedPixelSize(for: frame, at: density ?? scale ?? CGFloat(regions.map(\.filter.pointPixelScale).max() ?? 1), longestSide: longestSide)
+        let fitted =
+            switch fittedPixelSize(for: frame, at: density ?? scale ?? CGFloat(regions.lazy.map(\.filter.pointPixelScale).max() ?? 1), longestSide: longestSide) {
+            case let size?: size
+            case nil: throw WindowServerError(.illegalArgument)
+            }
         let shots: [(image: CGImage, frame: CGRect)] =
             switch (regions.first, regions.count) {
             case (let first?, 1): [(try await capture(first.filter, region: first.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays), first.frame)]
@@ -278,8 +131,9 @@ struct Shot: Sendable {
     }
 
     func capture(screen region: CGRect, at density: CGFloat) async throws(WindowServerError) -> CGImage {
-        let size = fittedPixelSize(for: region, at: scale ?? density, longestSide: longestSide)
-        return try await capture(size: size) { config in try await SCScreenshotManager.captureScreenshot(rect: region, configuration: config) }
+        try await capture(size: fittedPixelSize(for: region, at: scale ?? density, longestSide: longestSide)) { config in
+            try await SCScreenshotManager.captureScreenshot(rect: region, configuration: config)
+        }
     }
 
     private func capture(_ filter: SCContentFilter, region: CGRect, density: CGFloat, fallbackDisplays: [SCDisplay]) async throws(WindowServerError) -> CGImage {
@@ -323,15 +177,20 @@ struct Shot: Sendable {
     }
 
     private func capture(
-        size: (width: Int, height: Int, scale: CGFloat), _ acquire: (SCScreenshotConfiguration) async throws(any Error) -> SCScreenshotOutput
+        size: (width: Int, height: Int, scale: CGFloat)?, _ acquire: (SCScreenshotConfiguration) async throws(any Error) -> SCScreenshotOutput
     ) async throws(WindowServerError) -> CGImage {
+        let (width, height) =
+            switch size {
+            case let size?: (size.width, size.height)
+            case nil: throw WindowServerError(.illegalArgument)
+            }
         let configuration = SCScreenshotConfiguration()
         configuration.showsCursor = false
         configuration.ignoreShadows = ignoreShadows
         configuration.includeChildWindows = includeChildWindows
         configuration.dynamicRange = dynamicRange
-        configuration.width = size.width
-        configuration.height = size.height
+        configuration.width = width
+        configuration.height = height
         let output = try await WindowServerError.catching {
             try Task.checkCancellation()
             let output = await Result { try await acquire(configuration) }
@@ -584,15 +443,13 @@ package struct CaptureService: Sendable {
             case nil: throw .init(.absent)
             }
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        let configuration =
-            configured
-            ?? {
-                let configuration = SCStreamConfiguration()
-                let dimensions = fittedPixelSize(for: filter.contentRect, at: CGFloat(filter.pointPixelScale), longestSide: nil)
-                configuration.width = dimensions.width
-                configuration.height = dimensions.height
-                return configuration
-            }()
+        let configuration = configured ?? SCStreamConfiguration()
+        let dimensions = configured == nil ? fittedPixelSize(for: filter.contentRect, at: CGFloat(filter.pointPixelScale), longestSide: nil) : nil
+        switch (configured, dimensions) {
+        case (nil, let size?): (configuration.width, configuration.height) = (size.width, size.height)
+        case (nil, nil): throw WindowServerError(.illegalArgument)
+        case (.some, _): ()
+        }
         let types: [SCStreamOutputType] = [.screen] + (configuration.capturesAudio ? [.audio] : []) + (configuration.captureMicrophone ? [.microphone] : [])
         try WindowServerError.check(types.count == 1 || sound != nil ? .success : .illegalArgument)
         try WindowServerError.catching(Task.checkCancellation)
@@ -637,9 +494,9 @@ package struct CaptureService: Sendable {
     }
 
     package func makeTexture(from frame: StreamedWindowFrame, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
-        switch (frame.info, frame.surface) {
-        case (nil, let surface?): try texture(of: surface, pixelFormat: pixelFormat)
-        default: try await texture(of: frame.image, pixelFormat: pixelFormat)
+        switch frame.info == nil ? frame.surface : nil {
+        case let surface?: try texture(of: surface, pixelFormat: pixelFormat)
+        case nil: try await texture(of: frame.image, pixelFormat: pixelFormat)
         }
     }
 
@@ -712,7 +569,11 @@ package struct CaptureService: Sendable {
             }
         let rootFrame = family.first?.bounds ?? bounds
         let backingScale = rootFrame.width > 0 ? CGFloat(root.width) / rootFrame.width : 1
-        let fitted = fittedPixelSize(for: viewport, at: shot.scale ?? backingScale, longestSide: shot.longestSide)
+        let fitted =
+            switch fittedPixelSize(for: viewport, at: shot.scale ?? backingScale, longestSide: shot.longestSide) {
+            case let size?: size
+            case nil: throw WindowServerError(.illegalArgument)
+            }
         let images = Dictionary(shots.dropFirst().map { ($0.id, $0.image) }, uniquingKeysWith: { first, _ in first })
         let layers = [(image: root, frame: rootFrame)] + family.dropFirst().reversed().compactMap { window in images[window.id].map { (image: $0, frame: window.bounds) } }
         let composed: CGImage =
@@ -730,11 +591,14 @@ package struct CaptureService: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-package func fittedPixelSize(for frame: CGRect, at scale: CGFloat, longestSide: Int?) -> (width: Int, height: Int, scale: CGFloat) {
+package func fittedPixelSize(for frame: CGRect, at scale: CGFloat, longestSide: Int?) -> (width: Int, height: Int, scale: CGFloat)? {
     let density = scale.isFinite && scale > 0 ? scale : 1
     let longest = max(frame.width, frame.height)
     let fitted = min(density, longestSide.flatMap { limit in limit > 0 && longest > 0 && longest.isFinite ? CGFloat(limit) / longest : nil } ?? density)
-    return (max(1, Int(exactly: (frame.width * fitted).rounded()) ?? 0), max(1, Int(exactly: (frame.height * fitted).rounded()) ?? 0), fitted)
+    return switch (frame.isFiniteNonEmpty, Int(exactly: (frame.width * fitted).rounded()), Int(exactly: (frame.height * fitted).rounded())) {
+    case (true, let width?, let height?): (max(1, width), max(1, height), fitted)
+    default: nil
+    }
 }
 
 private func maximumAlpha(of image: CGImage, using context: CIContext) -> Float {
@@ -758,9 +622,9 @@ private func screenRegions(of frame: CGRect, on displays: [SCDisplay], filter: (
 
 private func composite(_ layers: [(image: CGImage, frame: CGRect)], in frame: CGRect, scale: CGFloat) -> CGImage? {
     let size = fittedPixelSize(for: frame, at: scale, longestSide: nil)
-    switch (layers.first, layers.count) {
-    case (let only?, 1) where only.frame == frame && only.image.width == size.width && only.image.height == size.height: return only.image
-    case (let base?, _):
+    switch (layers.first, layers.count, size) {
+    case (let only?, 1, let size?) where only.frame == frame && only.image.width == size.width && only.image.height == size.height: return only.image
+    case (let base?, _, let size?):
         let place = CGAffineTransform(scaleX: CGFloat(size.width) / frame.width, y: CGFloat(size.height) / frame.height)
         let floating = layers.contains { layer in layer.image.bitsPerComponent > 8 || layer.image.colorSpace.map(CGColorSpaceUsesExtendedRange) == true }
         let wide = layers.contains { layer in layer.image.colorSpace?.isWideGamutRGB == true }
@@ -781,6 +645,6 @@ private func composite(_ layers: [(image: CGImage, frame: CGRect)], in frame: CG
                 }
                 return canvas.makeImage()
             }
-    case (nil, _): return nil
+    default: return nil
     }
 }

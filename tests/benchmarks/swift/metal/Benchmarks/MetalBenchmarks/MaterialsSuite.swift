@@ -1,4 +1,5 @@
 internal import Effects
+@unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
 internal import simd
@@ -95,29 +96,26 @@ internal enum MaterialsSuite {
             worldMaps.forEach { name, map in
                 registerMetalWorkload("WorldTexture.encode", tags: ["map": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
-                    let positionsA = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                    let positionsB = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
-                    let normalsA = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                    let normalsB = try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                    let positions = try (0...1).map { frame throws(RenderingError) in
+                        try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame)
+                    }
+                    let normals = try (0...1).map { frame throws(RenderingError) in try worldNormalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame) }
                     let ids = try objectIDTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                     let tile = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
                     let texture = WorldTexture(tileSize: 0.5, rotation: .degrees(15), variation: 0.8)
-                    return WorkloadDescriptor(
-                        label: "Materials.worldTexture", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, ids, tile]
-                    ) { frame, graph throws(RenderingError) in
-                        try texture.encode(
-                            image: tile, as: map, positions: frame == 0 ? positionsA : positionsB, normals: frame == 0 ? normalsA : normalsB, objectIDs: ids, to: surfaces.output, into: &graph)
+                    return WorkloadDescriptor(label: "Materials.worldTexture", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + positions + normals + [ids, tile]) {
+                        frame, graph throws(RenderingError) in
+                        try texture.encode(image: tile, as: map, positions: positions[frame], normals: normals[frame], objectIDs: ids, to: surfaces.output, into: &graph)
                     }
                 }
             }
 
             registerMetalWorkload("MaterialEffect.projected", tags: ["pattern": stone.name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let positionsA = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                let positionsB = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                let positions = try (0...1).map { frame throws(RenderingError) in try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: frame) }
                 let material = MaterialEffect(pattern: stone.pattern, lighting: lighting, seed: 1)
-                return WorkloadDescriptor(label: "Materials.projected", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positionsA, positionsB]) {
-                    frame, graph throws(RenderingError) in try material.encode(to: surfaces.output, into: &graph, positions: frame == 0 ? positionsA : positionsB)
+                return WorkloadDescriptor(label: "Materials.projected", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + positions) { frame, graph throws(RenderingError) in
+                    try material.encode(to: surfaces.output, into: &graph, positions: positions[frame])
                 }
             }
         }

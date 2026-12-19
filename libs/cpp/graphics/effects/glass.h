@@ -16,11 +16,17 @@ typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shad
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct __attribute__((aligned(16))) shader_glass_lighting {
+    simd_float2 edge;
+    float roughness;
+    uint32_t count;
+} shader_glass_lighting;
+
 // --- [SURFACES]
 
 typedef struct shader_clear_glass {
     simd_float4 radii;
-    simd_float4 reflection;
+    shader_glass_lighting lighting;
     simd_float4 transmission;
     metal_optical_material material;
     uint32_t continuous;
@@ -35,7 +41,7 @@ typedef struct shader_clear_glass {
 } shader_clear_glass;
 
 typedef struct shader_liquid_lens {
-    simd_float4 reflection;
+    shader_glass_lighting lighting;
     simd_float4 transmission;
     simd_float2 center;
     simd_float2 band;
@@ -67,7 +73,7 @@ typedef struct shader_glass_relief {
 } shader_glass_relief;
 
 typedef struct shader_fluted_glass {
-    simd_float4 reflection;
+    shader_glass_lighting lighting;
     simd_float2 across;
     simd_float2 contrast;
     simd_float2 reflectance;
@@ -88,7 +94,7 @@ typedef struct shader_fluted_glass {
 // --- [LIQUIDS]
 
 typedef struct shader_organic_glass {
-    simd_float4 reflection;
+    shader_glass_lighting lighting;
     simd_float2 center;
     float footprint;
     float corner;
@@ -99,7 +105,7 @@ typedef struct shader_organic_glass {
 } shader_organic_glass;
 
 typedef struct shader_liquid_drops {
-    simd_float4 reflection;
+    shader_glass_lighting lighting;
     shader_varying density;
     simd_float2 phase;
     uint32_t count;
@@ -112,7 +118,7 @@ typedef struct shader_liquid_drops {
 
 typedef struct shader_glass_drops {
     shader_scatter drops;
-    simd_float4 reflection;
+    shader_glass_lighting lighting;
     float depth;
     float index;
     float softness;
@@ -120,7 +126,7 @@ typedef struct shader_glass_drops {
 } shader_glass_drops;
 
 typedef struct shader_jelly {
-    simd_float4 reflection;
+    shader_glass_lighting lighting;
     simd_float2 phase;
     float frequency;
     float swell;
@@ -137,6 +143,8 @@ typedef struct shader_caustics {
     simd_float4 phase;
     simd_float4 distance;
     float focusing;
+    float turbulence;
+    float dispersion;
 } shader_caustics;
 
 static_assert(sizeof(shader_clear_glass) == 96U && alignof(shader_clear_glass) == 16U);

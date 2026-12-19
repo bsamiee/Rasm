@@ -43,14 +43,11 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
     func body(content: Content) -> some View {
         let indicatorWidth = theme.controls.focusRingWidth(for: colorSchemeContrast)
         content.contentShape(.interaction, .rect).dropDestination(for: ListDragItem<Item.ID>.self) { _, session in
-            switch placement(in: session) {
-            case let drop?: _ = move(drop.sources, drop.destination)
-            case nil: break
-            }
+            _ = placement(in: session).map { move($0.sources, $0.destination) }
             targeted = nil
-        }.dropConfiguration { session in DropConfiguration(operation: placement(in: session) == nil ? .forbidden : .move) }.onDropSessionUpdated { session in
+        }.dropConfiguration { session in DropConfiguration(operation: admittedZone(in: session) == nil ? .forbidden : .move) }.onDropSessionUpdated { session in
             switch session.phase {
-            case .entering, .active: targeted = placement(in: session)?.zone
+            case .entering, .active: targeted = admittedZone(in: session)
             default: targeted = nil
             }
         }.overlay {
@@ -62,6 +59,10 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
             case nil: EmptyView()
             }
         }
+    }
+
+    private func admittedZone(in session: DropSession) -> Zone? {
+        placement(in: session).flatMap { drop in hierarchy.moving(drop.sources, to: drop.destination, allows: allows).map { _ in drop.zone } }
     }
 
     private func placement(in session: DropSession) -> (sources: [Item.ID], destination: ReorderDifference<Item.ID, Item.ID?>.Destination, zone: Zone)? {
@@ -87,6 +88,6 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
             case (let row?, .below): hierarchy.destination(after: row, excluding: Set(proposed))
             }
         let scoped = !proposed.isEmpty && proposed.count == payload.count && session.size.height.isFinite && session.size.height > 0 && fraction.isFinite
-        return scoped && hierarchy.moving(proposed, to: destination, allows: allows) != nil ? (proposed, destination, zone) : nil
+        return scoped ? (proposed, destination, zone) : nil
     }
 }

@@ -6,76 +6,21 @@ internal import Foundation
 internal import Subprocess
 internal import System
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-private protocol MetalSetting: RawRepresentable<String> {
-    static var name: String { get }
-    var arguments: [String] { get }
-}
-
-extension MetalSetting { static func arguments(in environment: [String: String]) -> [String] { environment[name].flatMap(Self.init(rawValue:))?.arguments ?? [] } }
-
-private enum MathMode: String, MetalSetting {
-    case relaxed = "RELAXED"
-    case safe = "SAFE"
-    case fast = "FAST"
-
-    static let name = "MTL_MATH_MODE"
-    var arguments: [String] { ["-fmetal-math-mode=\(rawValue.lowercased())"] }
-}
-
-private enum FunctionPrecision: String, MetalSetting {
-    case precise = "PRECISE"
-    case fast = "FAST"
-
-    static let name = "MTL_MATH_FP32_FUNCTIONS"
-    var arguments: [String] { ["-fmetal-math-fp32-functions=\(rawValue.lowercased())"] }
-}
-
-private enum DebugInformation: String, MetalSetting {
-    case lineTables = "YES"
-    case sources = "INCLUDE_SOURCE"
-
-    static let name = "MTL_ENABLE_DEBUG_INFO"
-
-    var arguments: [String] {
-        switch self {
-        case .lineTables: ["-gline-tables-only"]
-        case .sources: ["-gline-tables-only", "-frecord-sources"]
-        }
-    }
-}
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 private enum CompilerError: LocalizedError {
-    case file(CocoaError)
-    case system(Errno)
-    case tool(SubprocessError)
-    case manifest(EncodingError)
+    case underlying(any Error)
     case modifiedInputs([String])
 
     var errorDescription: String? {
         switch self {
-        case .file(let error): error.localizedDescription
-        case .system(let error): error.description
-        case .tool(let error): error.localizedDescription
-        case .manifest(let error): error.localizedDescription
+        case .underlying(let error as Errno): error.description
+        case .underlying(let error): error.localizedDescription
         case .modifiedInputs(let paths): "Metal inputs changed during compilation: \(paths.joined(separator: ", "))"
         }
     }
 
-    static func classifying(_ error: any Error) -> Self {
-        switch error {
-        case let failure as CocoaError: .file(failure)
-        case let failure as Errno: .system(failure)
-        case let failure as SubprocessError: .tool(failure)
-        case let failure as EncodingError: .manifest(failure)
-        default: .file(CocoaError(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error]))
-        }
-    }
-
-    static func catching<Value>(_ body: () throws(any Error) -> Value) throws(Self) -> Value { do { return try body() } catch { throw classifying(error) } }
+    static func catching<Value>(_ body: () throws(any Error) -> Value) throws(Self) -> Value { try Result(catching: body).mapError(Self.underlying).get() }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -84,6 +29,8 @@ private struct Library: Codable, Equatable, Sendable {
     struct Object: Codable, Equatable, Sendable {
         let id: UUID
         let headers: Set<String>
+
+        func file(in directory: URL) -> URL { directory.appending(component: id.uuidString).appendingPathExtension("air") }
     }
 
     let driver: Data
@@ -91,6 +38,8 @@ private struct Library: Codable, Equatable, Sendable {
     let inputs: [String: Data]
     let headers: Set<String>
     let objects: [String: Object]
+    let linkInputs: [UUID]
+    let linkOptions: [String]
     let output: Data
 }
 
@@ -104,11 +53,7 @@ private struct Library: Codable, Equatable, Sendable {
     let sources: [String]
     let headers: [String]
 
-    private static let developerDirectory = ProcessInfo.processInfo.environment["DEVELOPER_DIR"].flatMap { directory in URL(filePath: directory).pathExtension == "xctoolchain" ? nil : directory }
-
     private var cache: URL { output.deletingLastPathComponent().appending(component: "Objects", directoryHint: .isDirectory) }
-
-    private func file(_ id: UUID, in directory: URL) -> URL { directory.appending(component: id.uuidString).appendingPathExtension("air") }
 
     static func main() async {
         let parts = CommandLine.arguments.dropFirst().split(separator: "--", maxSplits: 3, omittingEmptySubsequences: false)
@@ -130,148 +75,153 @@ private struct Library: Codable, Equatable, Sendable {
     private func build() async throws(CompilerError) -> Bool {
         let manager = FileManager.default
         try CompilerError.catching { try manager.createDirectory(at: cache, withIntermediateDirectories: true) }
-        let lockFile = cache.appending(component: "Library.lock").path(percentEncoded: false)
-        let lock = try CompilerError.catching { try FileDescriptor.open(FilePath(lockFile), .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite) }
+        let lock = try CompilerError.catching {
+            try FileDescriptor.open(FilePath(cache.appending(component: "Library.lock").path(percentEncoded: false)), .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)
+        }
         defer { _ = try? lock.close() }
-        do throws(Errno) { try await lock.lock(.exclusive) } catch { throw .system(error) }
+        do throws(Errno) { try await lock.lock(.exclusive) } catch { throw .underlying(error) }
+
         let manifest = cache.appending(component: "Library.plist")
-        let previous: Library? =
-            switch manager.fileExists(atPath: manifest.path(percentEncoded: false)) {
-            case false: nil
-            case true:
-                switch Result(catching: { try PropertyListDecoder().decode(Library.self, from: Data(contentsOf: manifest)) }) {
-                case .success(let decoded): decoded
-                case .failure: nil
-                }
-            }
+        let previous = try? PropertyListDecoder().decode(Library.self, from: Data(contentsOf: manifest))
+        let driver = try digest(Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0]))
+        let environment = ProcessInfo.processInfo.environment
+        let developerDirectory = environment["DEVELOPER_DIR"].flatMap { directory in URL(filePath: directory).pathExtension == "xctoolchain" ? nil : directory }
+        let toolEnvironment = Environment.inherit.updating(["SDKROOT": nil, "TOOLCHAINS": nil, "DEVELOPER_DIR": developerDirectory])
+        let probes = try await [["metal", "--version"], ["--show-sdk-build-version"], ["metal", "-print-resource-dir"]].concurrentMap { arguments async throws(CompilerError) in
+            try await invoke(arguments, environment: toolEnvironment)
+        }
+        try emit(probes.map(\.diagnostics).joined())
+        switch (probes[0].output, probes[1].output, probes[2].output?.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        case (let version?, let sdk?, let resources?) where !resources.isEmpty:
+            let search = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET"].compactMap { key in environment[key].map { "\(key)=\($0)" } }
+            let toolchain = [version, sdk, resources, directory.path(percentEncoded: false)] + search + (developerDirectory.map { ["DEVELOPER_DIR=\($0)"] } ?? [])
+            let debugInformation = environment["MTL_ENABLE_DEBUG_INFO"]
+            let recordSources = debugInformation == "INCLUDE_SOURCE" ? ["-frecord-sources"] : []
+            let debug = debugInformation == "YES" || !recordSources.isEmpty ? ["-gline-tables-only"] + recordSources : []
+            let math = [
+                (setting: "MTL_MATH_MODE", flag: "-fmetal-math-mode", values: ["RELAXED", "SAFE", "FAST"]),
+                (setting: "MTL_MATH_FP32_FUNCTIONS", flag: "-fmetal-math-fp32-functions", values: ["PRECISE", "FAST"])
+            ].compactMap { option in environment[option.setting].flatMap { option.values.contains($0) ? "\(option.flag)=\($0.lowercased())" : nil } }
+            let compile = options + math + debug
+            return try await assemble(
+                from: previous, driver: driver, invocation: toolchain + ["--"] + compile + ["--"] + configuration, resources: URL(filePath: resources).standardizedFileURL.path(percentEncoded: false),
+                compiling: compile, linking: options + recordSources, environment: toolEnvironment, manifest: manifest)
+        default: return false
+        }
+    }
+
+    private func assemble(
+        from previous: Library?, driver: Data, invocation: [String], resources: String, compiling compile: [String], linking link: [String], environment: Environment, manifest: URL
+    ) async throws(CompilerError) -> Bool {
+        let manager = FileManager.default
         let declared = Set(configuration + sources)
         let tracked = Set(sources.flatMap { previous?.objects[$0]?.headers ?? [] })
-        let paths = declared.union(tracked.filter(manager.fileExists(atPath:)))
-        let inputs = try fingerprints(paths)
-        let driver = try digest(Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0]))
-        let tools = try await [["metal", "--version"], ["--show-sdk-build-version"], ["metal", "-print-resource-dir"]].concurrentMap { arguments async throws(CompilerError) in
-            try await invoke(arguments)
-        }
-        try emit(tools.map(\.diagnostics).joined())
-        return switch (tools[0].output, tools[1].output, tools[2].output?.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case (let version?, let build?, let root?) where !root.isEmpty:
-            try await compileAndLink(
-                manager: manager, manifest: manifest, previous: previous, declared: declared, paths: paths, inputs: inputs, driver: driver, version: version, build: build, root: root)
-        default: false
-        }
-    }
-
-    private func compileAndLink(
-        manager: FileManager, manifest: URL, previous: Library?, declared: Set<String>, paths: Set<String>, inputs: [String: Data], driver: Data, version: String, build: String, root: String
-    ) async throws(CompilerError) -> Bool {
-        let environment = ProcessInfo.processInfo.environment
-        let search = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET"].map { environment[$0] ?? "" } + [Self.developerDirectory ?? ""]
-        let settings: [any MetalSetting.Type] = [MathMode.self, FunctionPrecision.self, DebugInformation.self]
-        let compile = options + settings.flatMap { $0.arguments(in: environment) }
-        let invocation = [version, build, root, directory.path(percentEncoded: false)] + search + compile + configuration
+        let inputs = try fingerprints(declared.union(tracked.filter(manager.fileExists(atPath:))))
         let prior = previous?.inputs ?? [:]
-        let changed = paths.union(prior.keys).filter { inputs[$0] != prior[$0] }
+        let changed = Set(inputs.keys).union(prior.keys).filter { inputs[$0] != prior[$0] }
         let reusable = driver == previous?.driver && invocation == previous?.invocation && changed.isDisjoint(with: configuration) ? previous?.objects ?? [:] : [:]
         let declaredHeaders = Set(headers)
-        let added = !declaredHeaders.isSubset(of: previous?.headers ?? [])
-        let candidates = sources.filter { reusable[$0] != nil && !changed.contains($0) }
-        let unchanged: Set<String> =
-            switch (added, candidates.isEmpty) {
-            case (true, false):
-                try await { () async throws(CompilerError) in
-                    let report = try await invoke(["metal"] + compile + ["-M", "-MG", "-MP", "-MT", "shader"] + candidates)
-                    let entries = report.output?.split(separator: /(?m)^shader:/).map { dependencies($0, excluding: root) } ?? []
-                    let matches = zip(candidates, entries).compactMap { source, headers in reusable[source]?.headers == headers ? source : nil }
-                    return entries.count == candidates.count ? Set(matches) : []
-                }()
-            default: Set(candidates)
-            }
+        let candidates = sources.filter { source in
+            reusable[source].map { object in !changed.contains(source) && changed.isDisjoint(with: object.headers) && manager.fileExists(atPath: object.file(in: cache).path(percentEncoded: false)) }
+                ?? false
+        }
+        let dependencyOptions = ["-MP", "-MT", "shader"]
+        let unchanged: Set<String>
+        switch (declaredHeaders.isSubset(of: previous?.headers ?? []), candidates.isEmpty) {
+        case (false, false):
+            let report = try await invoke(["metal"] + compile + ["-M", "-MG"] + dependencyOptions + candidates, environment: environment)
+            try emit(report.diagnostics)
+            let entries = report.output?.split(separator: /(?m)^shader:/).map { dependencies($0, excluding: resources) } ?? []
+            let matching = zip(candidates, entries).compactMap { source, headers in reusable[source]?.headers == headers ? source : nil }
+            unchanged = entries.count == candidates.count ? Set(matching) : []
+        default: unchanged = Set(candidates)
+        }
+
+        let existing = manager.fileExists(atPath: output.path(percentEncoded: false)) ? try digest(output) : nil
+        switch previous {
+        case let state?
+        where unchanged.count == sources.count && state.headers == declaredHeaders && state.linkOptions == link && state.output == existing
+            && state.linkInputs == sources.compactMap({ reusable[$0]?.id }):
+            return true
+        default: ()
+        }
+
         let pending = cache.appending(component: UUID().uuidString, directoryHint: .isDirectory)
         try CompilerError.catching { try manager.createDirectory(at: pending, withIntermediateDirectories: false) }
-        defer { _ = Result { try manager.removeItem(at: pending) } }
-        let objects = try await sources.concurrentMap { source async throws(CompilerError) -> (object: Library.Object?, diagnostics: String) in
-            switch reusable[source] {
-            case let object?
-            where unchanged.contains(source) && changed.isDisjoint(with: object.headers) && FileManager.default.fileExists(atPath: file(object.id, in: cache).path(percentEncoded: false)): (object, "")
-            default:
-                try await { () async throws(CompilerError) in
-                    let id = UUID()
-                    let arguments = ["metal"] + compile + ["-c", source, "-o", file(id, in: pending).path(percentEncoded: false), "-MD", "-MP", "-MT", "shader", "-MF", "-"]
-                    let result = try await invoke(arguments)
-                    return (result.output.map { Library.Object(id: id, headers: dependencies($0[...], excluding: root)) }, result.diagnostics)
-                }()
-            }
+        defer { _ = try? manager.removeItem(at: pending) }
+        let pendingSources = sources.filter { !unchanged.contains($0) }
+        let objects = try await pendingSources.concurrentMap { source async throws(CompilerError) -> (object: Library.Object?, diagnostics: String) in
+            let id = UUID()
+            let file = pending.appending(component: id.uuidString).appendingPathExtension("air")
+            let arguments = ["metal"] + compile + ["-c", source, "-o", file.path(percentEncoded: false), "-MD", "-MF", "-"] + dependencyOptions
+            let result = try await invoke(arguments, environment: environment)
+            return (result.output.map { Library.Object(id: id, headers: dependencies($0[...], excluding: resources)) }, result.diagnostics)
         }
         try emit(objects.map(\.diagnostics).joined())
-        let compiled = objects.compactMap(\.object)
-        return switch compiled.count == sources.count {
-        case false: false
-        case true:
-            try await finalize(
-                manager: manager, manifest: manifest, pending: pending, previous: previous, declared: declared, headers: declaredHeaders, inputs: inputs, driver: driver, invocation: invocation,
-                reusable: reusable, compiled: compiled)
+        let rebuilt = objects.compactMap(\.object)
+        switch rebuilt.count {
+        case pendingSources.count: ()
+        default: return false
         }
-    }
 
-    private func finalize(
-        manager: FileManager, manifest: URL, pending: URL, previous: Library?, declared: Set<String>, headers: Set<String>, inputs: [String: Data], driver: Data, invocation: [String],
-        reusable: [String: Library.Object], compiled: [Library.Object]
-    ) async throws(CompilerError) -> Bool {
-        let members = Dictionary(uniqueKeysWithValues: zip(sources, compiled))
+        let cached = reusable.filter { unchanged.contains($0.key) }
+        let members = cached.merging(zip(pendingSources, rebuilt)) { _, new in new }
+        let compiled = sources.compactMap { members[$0] }
         let dependenciesToHash = Set(compiled.flatMap(\.headers)).union(declared)
         let captured = previous?.objects == members ? inputs.filter { dependenciesToHash.contains($0.key) } : try fingerprints(dependenciesToHash)
         switch dependenciesToHash.filter({ path in inputs[path].map { $0 != captured[path] } ?? false }).sorted() {
         case []: ()
         case let changed: throw .modifiedInputs(changed)
         }
-        let existingOutput = manager.fileExists(atPath: output.path(percentEncoded: false)) ? try digest(output) : nil
-        let signature: Data? =
-            switch previous {
-            case let state? where members == state.objects && existingOutput == state.output: state.output
-            default: try await linkLibrary(manager: manager, pending: pending, reusable: reusable, compiled: compiled)
+        let linkInputs = compiled.map(\.id)
+        let signature: Data
+        switch previous {
+        case let state? where state.linkInputs == linkInputs && state.linkOptions == link && state.output == existing: signature = state.output
+        default:
+            let binaries = zip(sources, compiled).map { source, object in object.file(in: reusable[source]?.id == object.id ? cache : pending) }
+            let target = pending.appending(component: output.lastPathComponent)
+            let linked = try await invoke(["metal"] + link + binaries.map { $0.path(percentEncoded: false) } + ["-o", target.path(percentEncoded: false)], environment: environment)
+            try emit(linked.diagnostics)
+            switch linked.output {
+            case .some:
+                signature = try CompilerError.catching {
+                    let library = try Data(contentsOf: target, options: .mappedIfSafe)
+                    try binaries.filter { $0.deletingLastPathComponent() == pending }.forEach { try manager.moveItem(at: $0, to: cache.appending(component: $0.lastPathComponent)) }
+                    try library.write(to: output, options: .atomic)
+                    return Data(SHA256.hash(data: library))
+                }
+            case nil: return false
             }
-        return switch signature {
-        case nil: false
-        case let signature?:
-            try { () throws(CompilerError) in
-                let state = Library(driver: driver, invocation: invocation, inputs: captured, headers: headers, objects: members, output: signature)
-                switch previous == state {
-                case true: ()
-                case false: try CompilerError.catching { try PropertyListEncoder().encode(state).write(to: manifest, options: .atomic) }
-                }
-                let used = Set(compiled.map { file($0.id, in: cache).lastPathComponent })
-                try CompilerError.catching {
-                    try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).filter { $0.pathExtension == "air" && !used.contains($0.lastPathComponent) }.forEach(
-                        manager.removeItem(at:))
-                }
-                return true
-            }()
         }
-    }
-
-    private func linkLibrary(manager: FileManager, pending: URL, reusable: [String: Library.Object], compiled: [Library.Object]) async throws(CompilerError) -> Data? {
-        let binaries = zip(sources, compiled).map { source, object in file(object.id, in: reusable[source]?.id == object.id ? cache : pending) }
-        let target = pending.appending(component: output.lastPathComponent)
-        let linked = try await invoke(["metal"] + options + binaries.map { $0.path(percentEncoded: false) } + ["-o", target.path(percentEncoded: false)])
-        try emit(linked.diagnostics)
-        return switch linked.output {
-        case nil: nil
-        case .some:
+        let state = Library(driver: driver, invocation: invocation, inputs: captured, headers: declaredHeaders, objects: members, linkInputs: linkInputs, linkOptions: link, output: signature)
+        switch previous == state {
+        case true: ()
+        case false:
             try CompilerError.catching {
-                let library = try Data(contentsOf: target, options: .mappedIfSafe)
-                try binaries.filter { $0.deletingLastPathComponent() == pending }.forEach { try manager.moveItem(at: $0, to: cache.appending(component: $0.lastPathComponent)) }
-                try library.write(to: output, options: .atomic)
-                return Data(SHA256.hash(data: library))
+                try PropertyListEncoder().encode(state).write(to: manifest, options: .atomic)
+                let used = Set(compiled.map { $0.file(in: cache).lastPathComponent })
+                try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).filter { $0.pathExtension == "air" && !used.contains($0.lastPathComponent) }.forEach(
+                    manager.removeItem(at:))
             }
         }
+        return true
     }
 
     private func dependencies(_ report: Substring, excluding resources: String) -> Set<String> {
-        Set(
-            report.split(separator: "\n\n").dropFirst().compactMap { rule -> String? in
-                let path = rule.trimmingCharacters(in: .newlines).dropLast().replacing(/\\([ #\t])|\$\$/) { match in String(match.output.1 ?? "$") }
-                return path.hasPrefix(resources + "/") ? nil : URL(filePath: String(path), relativeTo: directory).absoluteURL.standardizedFileURL.path(percentEncoded: false)
-            })
+        let escapedPath = /(\\*)\\([ \t])|\\(#)|\$\$/
+        let resourcePrefix = resources + "/"
+        let rules = report.split(separator: "\n\n").dropFirst()
+        let dependencies = rules.compactMap { rule -> String? in
+            let target = rule.trimmingCharacters(in: .newlines).dropLast()
+            let path = target.replacing(escapedPath) { match -> String in
+                let preceding = (match.output.1?.count ?? 0) / 2
+                let literal: Substring = match.output.2 ?? match.output.3 ?? "$"
+                return String(repeating: "\\", count: preceding) + String(literal)
+            }
+            let absolute = URL(filePath: String(path), relativeTo: directory).absoluteURL.standardizedFileURL.path(percentEncoded: false)
+            return absolute.hasPrefix(resourcePrefix) ? nil : absolute
+        }
+        return Set(dependencies)
     }
 
     private func fingerprints(_ paths: Set<String>) throws(CompilerError) -> [String: Data] {
@@ -282,12 +232,12 @@ private struct Library: Codable, Equatable, Sendable {
 
     private func emit(_ diagnostics: String) throws(CompilerError) { try CompilerError.catching { try FileHandle.standardError.write(contentsOf: Data(diagnostics.utf8)) } }
 
-    private func invoke(_ arguments: [String]) async throws(CompilerError) -> (output: String?, diagnostics: String) {
+    private func invoke(_ arguments: [String], environment: Environment) async throws(CompilerError) -> (output: String?, diagnostics: String) {
         let result = try await Result { () async throws(any Error) in
             try await Subprocess.run(
-                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: .inherit.updating(["SDKROOT": nil, "TOOLCHAINS": nil, "DEVELOPER_DIR": Self.developerDirectory]),
-                workingDirectory: .init(directory.path(percentEncoded: false)), output: .string(limit: .max), error: .string(limit: .max))
-        }.mapError(CompilerError.classifying).get()
+                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), environment: environment, workingDirectory: .init(directory.path(percentEncoded: false)),
+                output: .string(limit: .max), error: .string(limit: .max))
+        }.mapError(CompilerError.underlying).get()
         return (result.terminationStatus.isSuccess ? result.standardOutput : nil, result.standardError)
     }
 }

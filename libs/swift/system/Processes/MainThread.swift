@@ -22,11 +22,15 @@ public struct MainThread: Sendable {
 }
 
 extension MainThread {
-    public init(of instance: ProcessInstance) throws(Errno) {
+    public init(of instance: ProcessInstance, threadID: UInt64? = nil) throws(Errno) {
         let (process, id, thread) = try instance.read { () throws(Errno) -> (proc_bsdinfo, UInt64, proc_threadinfo) in
             let process = try information(of: instance.pid, PROC_PIDTBSDINFO, as: proc_bsdinfo.self)
-            let id = try information(of: instance.pid, PROC_PIDLISTTHREADS, as: UInt64.self)
-            let thread = try information(of: instance.pid, PROC_PIDTHREADINFO, as: proc_threadinfo.self, argument: id)
+            let (id, flavor) =
+                switch threadID {
+                case let explicit?: (explicit, PROC_PIDTHREADID64INFO)
+                case nil: (try information(of: instance.pid, PROC_PIDLISTTHREADS, as: UInt64.self), PROC_PIDTHREADINFO)
+                }
+            let thread = try information(of: instance.pid, flavor, as: proc_threadinfo.self, argument: id)
             return (process, id, thread)
         }
         self.init(process, thread, at: .now, id: id)

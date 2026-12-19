@@ -29,13 +29,6 @@ typedef struct shader_gain_map {
     float weight;
 } shader_gain_map;
 
-typedef struct shader_light_leak {
-    float angle;
-    float time;
-    float exposure;
-    uint32_t seed;
-} shader_light_leak;
-
 typedef struct shader_deband {
     float radius;
     float threshold;
@@ -124,6 +117,7 @@ typedef struct shader_image_hatch {
     float angle;
     uint32_t seed;
     uint32_t layers;
+    float orientation_strength;
 } shader_image_hatch;
 
 typedef struct shader_hatch_layer {
@@ -145,20 +139,25 @@ typedef struct shader_ink_plate {
 } shader_ink_plate;
 
 typedef struct shader_spot_ink {
-    shader_ink_plate plates[shader_ink_plate_capacity];
     simd_float3 paper;
     float grain;
+    float grain_frequency;
+    float ink_limit;
+    float regularization;
     uint32_t seed;
     uint32_t count;
+    uint32_t iterations;
 } shader_spot_ink;
 
 typedef struct shader_watercolor {
+    simd_float2 edge_range;
     float edge_darkening;
     float bleed;
     float granulation;
     float bloom;
     float scale;
     float paper_repeat;
+    float paper_angle;
     uint32_t seed;
 } shader_watercolor;
 
@@ -171,6 +170,10 @@ typedef struct shader_stipple {
     simd_uint2 grid;
     simd_float2 radius;
     uint32_t seed;
+    float jitter;
+    float relaxation;
+    float density_power;
+    float faint_dot_threshold;
 } shader_stipple;
 
 typedef struct shader_color_match {
@@ -178,10 +181,10 @@ typedef struct shader_color_match {
     uint32_t bins;
     uint32_t round;
     uint32_t seed;
+    float adaptation;
 } shader_color_match;
 
 static_assert(sizeof(shader_gain_map) == 96U && alignof(shader_gain_map) == 16U);
-static_assert(sizeof(shader_light_leak) == 16U && alignof(shader_light_leak) == 4U);
 static_assert(sizeof(shader_deband) == 12U && alignof(shader_deband) == 4U);
 static_assert(sizeof(shader_edge_antialias) == 8U && alignof(shader_edge_antialias) == 4U);
 static_assert(sizeof(shader_engraving) == 16U && alignof(shader_engraving) == 8U);
@@ -196,7 +199,7 @@ static_assert(sizeof(shader_ink_contours) == 48U && alignof(shader_ink_contours)
 static_assert(sizeof(shader_image_hatch) == 48U && alignof(shader_image_hatch) == 16U);
 static_assert(sizeof(shader_hatch_layer) == 28U && alignof(shader_hatch_layer) == 4U);
 static_assert(sizeof(shader_ink_plate) == 48U && alignof(shader_ink_plate) == 16U);
-static_assert(sizeof(shader_spot_ink) == 224U && alignof(shader_spot_ink) == 16U);
-static_assert(sizeof(shader_watercolor) == 28U && alignof(shader_watercolor) == 4U);
-static_assert(sizeof(shader_stipple) == 64U && alignof(shader_stipple) == 16U);
+static_assert(sizeof(shader_spot_ink) == 48U && alignof(shader_spot_ink) == 16U);
+static_assert(sizeof(shader_watercolor) == 40U && alignof(shader_watercolor) == 8U);
+static_assert(sizeof(shader_stipple) == 80U && alignof(shader_stipple) == 16U);
 static_assert(sizeof(shader_color_match) == 24U && alignof(shader_color_match) == 8U);

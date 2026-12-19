@@ -8,6 +8,7 @@ internal import Interface
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
+internal import os
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -176,66 +177,69 @@ public enum OpticsEffect: DrawnEffect {
         _ source: any MTLTexture, into destination: any MTLTexture, radius: CGFloat, aperture: Aperture, threshold: Float, intensity: Float, spectralSpread: Double, core: Double, displayP3: Bool,
         session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
-        switch (radius >= 1, intensity > 0) {
+        switch (radius.isFinite && radius >= 1, intensity > 0) {
         case (true, true):
-            let tile = 256
-            let lines = 2
-            let halfPSF = min(max(Int(ceil(radius)), 1), 63)
+            let tile = Int(shader_diffraction_tile_size)
+            let lines = Int(shader_diffraction_lines_per_group)
+            let halfPSF = Int(min(ceil(radius), CGFloat(tile / 4 - 1)))
             let psfSide = 2 * halfPSF + 1
             let step = tile - 2 * halfPSF
-            let tilesX = (source.width + step - 1) / step
-            let tilesY = (source.height + step - 1) / step
-            let group = MTLSize(width: tile / 16, height: lines, depth: 1)
+            let tilesX = 1 + (source.width - 1) / step
+            let tilesY = 1 + (source.height - 1) / step
+            let group = MTLSize(width: tile / Int(shader_diffraction_samples_per_lane), height: lines, depth: 1)
+            func grid(rows: Int, slices: Int = 1) -> Pass.Grid { .threadgroups(MTLSize(width: 1, height: 1 + (rows - 1) / lines, depth: slices), threadsPerThreadgroup: group) }
 
-            var psfPasses: [Pass] = []
             let spectrum = try session.resources(of: DiffractionRecord.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) {
                 allocator throws(RenderingError) in
-                let spectrum = try allocator.texture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Spectrum", slices: 2)
-                let device = session.device
-                let pupil = try session.makeTexture(width: tile, height: tile, pixelFormat: .r32Float, label: "Diffraction.Pupil")
-                let pupilRows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rg32Float, label: "Diffraction.PupilRows")
-                let energy = try session.makeTexture(width: tile / 2 + 1, height: tile, pixelFormat: .r32Float, label: "Diffraction.Energy")
-                let psfSpatial = try session.makeTexture(width: psfSide, height: psfSide, pixelFormat: .rgba32Float, label: "Diffraction.Spatial")
-                let psfRows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.PSFRows", slices: 2)
-                let quadrature = try ImageColorTable(Self.gaussLegendre16, on: device)
-                let matching = try ImageColorTable(Self.cieMatching(scale: 1.22 * aperture.circumradius / core, spectralSpread: spectralSpread, displayP3: displayP3), on: device)
-                let aperturePass = try ImagePointSpread.aperture(iris: aperture.record, quadrature: quadrature).pass(into: pupil)
-                let pupilRowPass = EffectLibrary.pass(
-                    "diffraction_pupil_rows", textures: [pupilRows, pupil], grid: .threads(MTLSize(width: tile / 16, height: tile, depth: 1), threadsPerThreadgroup: group))
-                let pupilEnergyPass = EffectLibrary.pass(
-                    "diffraction_pupil_energy", textures: [energy, pupilRows],
-                    grid: .threads(MTLSize(width: tile / 16, height: ((tile / 2 + 1 + lines - 1) / lines) * lines, depth: 1), threadsPerThreadgroup: group))
-                let spectralPSF = try ImageDiffraction(matching: matching, spread: SpreadBlock(width: Int32(psfSide), height: Int32(psfSide), left: 0, top: 0)).passes(
-                    spectrum: energy, into: psfSpatial)
-                let psfRowPass = EffectLibrary.pass(
-                    "diffraction_psf_rows", textures: [psfRows, psfSpatial], grid: .threads(MTLSize(width: tile / 16, height: tile, depth: 2), threadsPerThreadgroup: group))
-                let psfColPass = EffectLibrary.pass(
-                    "diffraction_psf_columns", textures: [spectrum, psfRows], grid: .threads(MTLSize(width: tile / 16, height: tile, depth: 2), threadsPerThreadgroup: group))
-                psfPasses = [aperturePass, pupilRowPass, pupilEnergyPass] + spectralPSF + [psfRowPass, psfColPass]
-                return spectrum
+                let texture = try allocator.texture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Spectrum", slices: 2)
+                return (texture: texture, submitted: OSAllocatedUnfairLock(initialState: false))
             }
-            graph.residency.retain(spectrum)
+            graph.residency.retain(spectrum.texture)
+            switch spectrum.submitted.withLock({ $0 }) {
+            case true: ()
+            case false:
+                let markSubmitted: @Sendable () -> Void = { spectrum.submitted.withLock { $0 = true } }
+                try graph.prepare(spectrum.texture, onSubmission: markSubmitted) { graph throws(RenderingError) in
+                    let device = session.device
+                    let pupil = try session.makeTexture(width: tile, height: tile, pixelFormat: .r32Float, label: "Diffraction.Pupil")
+                    let pupilRows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rg32Float, label: "Diffraction.PupilRows")
+                    let energy = try session.makeTexture(width: tile / 2 + 1, height: tile, pixelFormat: .r32Float, label: "Diffraction.Energy")
+                    let psfSpatial = try session.makeTexture(width: psfSide, height: psfSide, pixelFormat: .rgba32Float, label: "Diffraction.Spatial")
+                    let psfRows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.PSFRows", slices: 2)
+                    let quadrature = try ImageColorTable(Self.gaussLegendre16, on: device)
+                    let matching = try ImageColorTable(Self.cieMatching(scale: 1.22 * aperture.circumradius / core, spectralSpread: spectralSpread, displayP3: displayP3), on: device)
+                    let aperturePass = try ImagePointSpread.aperture(iris: aperture.record, quadrature: quadrature).pass(into: pupil)
+                    let pupilRowPass = EffectLibrary.pass("diffraction_pupil_rows", textures: [pupilRows, pupil], grid: grid(rows: tile))
+                    let pupilEnergyPass = EffectLibrary.pass("diffraction_pupil_energy", textures: [energy, pupilRows], grid: grid(rows: energy.width))
+                    let spectralPSF = try ImageDiffraction(matching: matching, spread: SpreadBlock(width: Int32(psfSide), height: Int32(psfSide), left: 0, top: 0)).passes(
+                        spectrum: energy, into: psfSpatial)
+                    let psfRowPass = EffectLibrary.pass("diffraction_psf_rows", textures: [psfRows, psfSpatial], grid: grid(rows: tile, slices: psfRows.arrayLength))
+                    let psfColPass = EffectLibrary.pass("diffraction_psf_columns", textures: [spectrum.texture, psfRows], grid: grid(rows: tile, slices: spectrum.texture.arrayLength))
+                    try EffectLibrary.encode([aperturePass, pupilRowPass, pupilEnergyPass] + spectralPSF + [psfRowPass, psfColPass], into: &graph)
+                }
+            }
 
-            let atlas = try session.resources(of: OpticsFunction.self, for: (tilesX * tile, tilesY * tile), in: graph) { allocator throws(RenderingError) in
-                let forward = try allocator.texture(width: tilesX * tile, height: tilesY * tile, pixelFormat: .rgba16Float, label: "Diffraction.Forward", slices: 2)
-                let inverse = try allocator.texture(width: tilesX * tile, height: tilesY * tile, pixelFormat: .rgba16Float, label: "Diffraction.Inverse", slices: 2)
+            let count = tilesX * tilesY
+            let capacity = min(count, session.device.maximumTexture2DExtent / tile)
+            let atlas = try session.resources(of: OpticsFunction.self, for: capacity, in: graph) { allocator throws(RenderingError) in
+                let forward = try allocator.texture(width: capacity * tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Forward", slices: 2)
+                let inverse = try allocator.texture(width: capacity * tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Inverse", slices: 2)
                 return (forward: forward, inverse: inverse)
             }
             graph.residency.retain(atlas.forward)
             graph.residency.retain(atlas.inverse)
-
-            let layout = SIMD4(UInt32(tilesX), UInt32(tilesY), UInt32(halfPSF), UInt32(step))
-            let optics = SIMD4(threshold, intensity, 0, 0)
-            let rowPass = EffectLibrary.pass(
-                "diffraction_image_rows", textures: [atlas.forward, source], buffers: [.value(layout), .value(optics)],
-                grid: .threadgroups(MTLSize(width: tilesX, height: tilesY * (tile / lines), depth: 2), threadsPerThreadgroup: group))
-            let colPass = EffectLibrary.pass(
-                "diffraction_convolve_columns", textures: [atlas.inverse, atlas.forward, spectrum],
-                grid: .threadgroups(MTLSize(width: tilesX * (tile / lines), height: tilesY, depth: 2), threadsPerThreadgroup: group))
-            let finishPass = EffectLibrary.pass(
-                "diffraction_image_finish", textures: [destination, source, atlas.inverse], buffers: [.value(layout), .value(optics)],
-                grid: .threadgroups(MTLSize(width: tilesX, height: tilesY * ((step + lines - 1) / lines), depth: 1), threadsPerThreadgroup: group))
-            return psfPasses + [rowPass, colPass, finishPass]
+            return stride(from: 0, to: count, by: capacity).flatMap { first -> [Pass] in
+                let width = min(capacity, count - first)
+                let layout = DiffractionTileRecord(first: UInt32(first), support: UInt32(halfPSF), threshold: threshold, intensity: intensity)
+                let rows = MTLSize(width: width, height: tile / lines, depth: atlas.forward.arrayLength)
+                let columns = MTLSize(width: width * (tile / lines), height: 1, depth: atlas.inverse.arrayLength)
+                let output = MTLSize(width: width, height: 1 + (step - 1) / lines, depth: 1)
+                return [
+                    EffectLibrary.pass("diffraction_image_rows", textures: [atlas.forward, source], buffers: [.value(layout)], grid: .threadgroups(rows, threadsPerThreadgroup: group)),
+                    EffectLibrary.pass("diffraction_convolve_columns", textures: [atlas.inverse, atlas.forward, spectrum.texture], grid: .threadgroups(columns, threadsPerThreadgroup: group)),
+                    EffectLibrary.pass("diffraction_image_finish", textures: [destination, source, atlas.inverse], buffers: [.value(layout)], grid: .threadgroups(output, threadsPerThreadgroup: group))
+                ]
+            }
         default: return [Pass.copy(from: source, to: destination)]
         }
     }
@@ -335,7 +339,7 @@ public enum OpticsEffect: DrawnEffect {
             let record = BokehBlurRecord(
                 radius: circleOfConfusion.record(at: context.time, scale: budget.sampleScale * shortSide), iris: iris, fringe: Float(min(max(fringe, -0.5), 0.5)),
                 highlights: Float(max(0, highlightBoost)), taps: Float(budget.maxBlurTaps + 5), catEye: Float(min(max(0, catEye), 1)), swirl: Float(swirl.radians))
-            return EffectDraw(OpticsFunction.bokeh, record, image: circleOfConfusion.follows?.picture?.image, reach: Self.square(abs(record.radius.value) / min(1, iris.squeeze)))
+            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture?.image], reach: Self.square(abs(record.radius.value) / min(1, iris.squeeze)))
         case .velocityMotionBlur(let source, let shutter, let taper):
             let velocity: SIMD2<Float> =
                 switch source {
@@ -349,7 +353,7 @@ public enum OpticsEffect: DrawnEffect {
             let record = KuwaharaRecord(
                 radius: radius.record(at: context.time, scale: budget.sampleScale * shortSide), sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)))
             let support = abs(record.radius.value) * (1 + record.eccentricity)
-            return EffectDraw(OpticsFunction.kuwahara, record, image: radius.follows?.picture?.image, reach: Self.square(max(support, 1.5)))
+            return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.follows?.picture?.image], reach: Self.square(max(support, 1.5)))
         case .adaptiveSharpen(let strength, let radius, let contrast):
             let luminance = PerceptualColor.rec709LuminanceWeightsFloat
             let record = AdaptiveSharpenParameters(

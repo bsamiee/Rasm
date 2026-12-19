@@ -58,6 +58,9 @@ typedef struct shader_surface_finish {
     uint32_t lights;
     uint32_t seed;
     float time;
+    float dielectric_f0;
+    float relief_strength;
+    float projected_scale;
 } shader_surface_finish;
 
 // --- [PATTERNS]
@@ -248,6 +251,9 @@ typedef struct shader_world_texture {
     float rotation;
     float variation;
     uint32_t seed;
+    float rotation_variation;
+    float blend_exponent;
+    float normal_strength;
 } shader_world_texture;
 
 static_assert(sizeof(shader_material_channels) == 4U && alignof(shader_material_channels) == 4U);

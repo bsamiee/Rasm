@@ -49,14 +49,18 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         case rise(distance: Float)
         case blur(radius: Float)
         case ink(grain: Float, softness: Float = 0.16)
+        case combined(rise: Float = 0, blur: Float = 0, grain: Float = 0, softness: Float = 0.16)
 
         internal var controls: (rise: Float, blur: Float, grain: Float, softness: Float) {
-            switch self {
-            case .fade: (0, 0, 0, 0)
-            case .rise(let distance): (distance.isFinite ? distance : 0, 0, 0, 0)
-            case .blur(let radius): (0, radius.isFinite ? max(radius, 0) : 0, 0, 0)
-            case .ink(let grain, let softness): (0, 0, grain.isFinite ? max(grain, Float.leastNormalMagnitude) : Float.leastNormalMagnitude, RasterVisualization.unit(softness))
-            }
+            let (rise, blur, grain, softness): (Float, Float, Float, Float) =
+                switch self {
+                case .fade: (0, 0, 0, 0)
+                case .rise(let distance): (distance, 0, 0, 0)
+                case .blur(let radius): (0, radius, 0, 0)
+                case .ink(let grain, let softness): (0, 0, max(grain, Float.leastNormalMagnitude), softness)
+                case .combined(let rise, let blur, let grain, let softness): (rise, blur, grain, softness)
+                }
+            return (rise.isFinite ? rise : 0, blur.isFinite ? max(0, blur) : 0, grain.isFinite ? max(0, grain) : 0, RasterVisualization.unit(softness))
         }
     }
 
@@ -126,17 +130,14 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
                 switch phase {
                 case 0: ()
                 case 1: slices.forEach { context.draw($0.slice) }
-                case _ where blur > 0 || grain > 0:
-                    var group = context
-                    let radius = CGFloat(blur * (1 - phase))
-                    let shader = Self.groupShader(phase: phase, radius: Float(radius), grain: grain > 0 ? max(grain, pixel) : 0, vertical: vertical, softness: softness)
-                    group.addFilter(.layerShader(shader, maxSampleOffset: vertical ? CGSize(width: radius, height: 0) : CGSize(width: 0, height: radius)))
-                    group.drawLayer { layer in slices.forEach { layer.draw($0.slice) } }
                 default:
                     var group = context
                     let distance = CGFloat(rise * (1 - phase))
-                    group.opacity *= Double(phase)
+                    let radius = CGFloat(blur * (1 - phase))
+                    let shader = blur > 0 || grain > 0 ? Self.groupShader(phase: phase, radius: Float(radius), grain: grain > 0 ? max(grain, pixel) : 0, vertical: vertical, softness: softness) : nil
                     group.translateBy(x: vertical ? distance : 0, y: vertical ? 0 : distance)
+                    group.opacity *= shader == nil ? Double(phase) : 1
+                    shader.map { effect in group.addFilter(.layerShader(effect, maxSampleOffset: vertical ? CGSize(width: radius, height: 0) : CGSize(width: 0, height: radius))) }
                     group.drawLayer { layer in slices.forEach { layer.draw($0.slice, options: rise == 0 ? [] : .disablesSubpixelQuantization) } }
                 }
             }

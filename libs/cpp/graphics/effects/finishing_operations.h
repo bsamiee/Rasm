@@ -5,6 +5,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/optics.h"
 #include "graphics/shading/primitives.h"
 
 namespace finishing {
@@ -35,19 +36,19 @@ static inline auto gain_applied(const float4 standard, const float3 gain, const 
 
 // --- [LIGHT_LEAK]
 
-template <typename Leak>
-static inline auto light_leak(const float2 uv, const float aspect, const Leak record) -> float {
+static inline auto light_leak(const float2 uv, const float aspect, const metal_light_leak_parameters record) -> float {
     const float2 turn = bearing(record.angle);
     const float2 point = ((uv - 0.5F) * float2(aspect, 1.0F)) * rotation(turn);
     const float2 support = metal::abs(turn) * float2(aspect, 1.0F) * 0.5F;
     const float from_edge = (point.x + support.x + support.y) / metal::max(2.0F * (support.x + support.y), FLT_MIN);
     const auto lobe = [&](const uint index) {
         const float3 style = unit_draws(pcg(uint3(record.seed, index, 0U)));
-        const float drift = 0.2F * metal::fast::sin(record.time * metal::mix(0.2F, 0.6F, style.z) + style.x * math_tau);
-        const float2 delta(from_edge * metal::mix(3.0F, 9.0F, style.y), (point.y - (style.x - 0.5F) - drift) * metal::mix(0.8F, 3.0F, style.z));
+        const float oscillation = record.drift * metal::fast::sin(record.time * metal::mix(0.2F, 0.6F, style.z) + style.x * math_tau);
+        const float2 delta(record.falloff * from_edge * metal::mix(3.0F, 9.0F, style.y), record.spread * (point.y - (style.x - 0.5F) - oscillation) * metal::mix(0.8F, 3.0F, style.z));
         return metal::fast::exp(-metal::length_squared(delta)) * metal::mix(0.25F, 0.75F, style.x);
     };
-    return metal::max(0.0F, lobe(0U) + lobe(1U) + lobe(2U)) * record.exposure;
+    const auto add = [&](const uint index, const float held) { return held + lobe(index); };
+    return record.exposure > 0.0F ? fold(0U, record.lobes, 1U, 0.0F, add) * record.exposure : 0.0F;
 }
 
 // --- [DEBAND]
@@ -65,10 +66,13 @@ static inline auto deband(const Tap tap, const float2 position, const int2 pixel
         const bool compatible = metal::abs(neighbor.a - center.a) <= 1e-4F && metal::max3(difference.r, difference.g, difference.b) <= record.threshold;
         return float4(light, float(compatible));
     };
-    const float4 sum = probe(0U) + probe(1U) + probe(2U) + probe(3U);
-    const float3 averaged = record.radius > 0.0F && sum.w == 4.0F ? 0.25F * sum.rgb : base;
+    const auto averaged = [&] {
+        const float4 sum = probe(0U) + probe(1U) + probe(2U) + probe(3U);
+        return sum.w == 4.0F ? 0.25F * sum.rgb : base;
+    };
     const float grain = float(dither_8bit_offset(float2(pixel))) * record.dither;
-    const float3 perturbed = metal::clamp(averaged + grain, metal::min(averaged, 0.0F), metal::max(averaged, 1.0F));
+    const float3 held = record.radius > 0.0F ? averaged() : base;
+    const float3 perturbed = metal::clamp(held + grain, metal::min(held, 0.0F), metal::max(held, 1.0F));
     return premultiply(float4(perturbed, center.a));
 }
 

@@ -57,7 +57,7 @@ private struct SettingsSelection: Equatable {
     let catalog: [SettingsPane.ID]
     let requested: SettingsPane.ID?
     let active: SettingsPane.ID?
-    let address: [UUID]?
+    let address: [UUID]
     let activeTargets: Set<String>
 }
 
@@ -145,8 +145,8 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
             let panes = entries.values.map(\.pane)
             let groups = Dictionary(uniqueKeysWithValues: entries.map { id, entry in (id, entry.section) })
             let selectionState = SettingsSelection(
-                catalog: Array(catalog), requested: requestedID, active: activeID, address: routes.context(for: routes.entries.last)?.address,
-                activeTargets: Set(activeID.flatMap { entries[$0]?.pane.searchEntries.map(\.id) } ?? []))
+                catalog: Array(catalog), requested: requestedID, active: activeID, address: routes.pathAddress, activeTargets: Set(activeID.flatMap { entries[$0]?.pane.searchEntries.map(\.id) } ?? [])
+            )
 
             NavigationSplitView {
                 sidebar(panes, sections: groups, activeID: activeID).navigationSplitViewColumnWidth(sidebarWidth)
@@ -174,9 +174,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                 }
                 let activePane = routes.plan.path.last(where: catalog.contains) ?? root
                 switch reveal?.target {
-                case let target?
-                where activePane != target.pane || routes.context(for: routes.entries.last)?.address != target.address
-                    || entries[target.pane]?.pane.searchEntries.contains(where: { $0.id == target.row }) != true:
+                case let target? where activePane != target.pane || routes.pathAddress != target.address || entries[target.pane]?.pane.searchEntries.contains(where: { $0.id == target.row }) != true:
                     reveal.take()?.isPending = false
                 default: break
                 }
@@ -206,8 +204,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
         switch accepted {
         case let destination?:
             reveal?.isPending = false
-            let address = routes.context(for: routes.entries.last)?.address
-            reveal = destination.row.flatMap { row in address.map { SettingsReveal(target: SettingsScrollID(address: $0, pane: destination.pane, row: row)) } }
+            reveal = destination.row.map { row in SettingsReveal(target: SettingsScrollID(address: routes.pathAddress, pane: destination.pane, row: row)) }
         case nil: break
         }
     }
@@ -219,7 +216,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
         let matches =
             matcher.isEmpty
             ? results.filter { result in result.row == nil }
-            : matcher.ranked(results) { result in SearchableCandidate(title: localized(result.title), keywords: result.keywords, subtitle: result.subtitle.map(localized)) }
+            : matcher.ranked(results) { result in SearchableCandidate(title: result.title.resolved(in: locale), keywords: result.keywords, subtitle: result.subtitle?.resolved(in: locale)) }
         let resultSections = matcher.isEmpty ? Dictionary(uniqueKeysWithValues: matches.compactMap { result in sections[result.id.pane].map { (result.id, $0) } }) : [:]
         let visible = OrderedDictionary(grouping: matches) { result in resultSections[result.id]?.id }.values.flatMap(\.self)
         let ids = visible.map(\.id)
@@ -257,11 +254,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
             SelectableList(
                 results, selection: .activation(selected: Set(current.map { [$0] } ?? [])), selectionKey: \.id, visibleItems: visible, highlightedID: $highlighted, sectionsByItem: resultSections,
                 onActivate: { result in visit(result.id, from: activeID) }
-            ) { result, isSelected, isHighlighted in
-                CollectionRow(Text(result.title), subtitle: result.subtitle.map { Text($0) }, isSelected: isSelected, isHighlighted: isHighlighted) {
-                    Image(systemName: result.pane.systemImage).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
-                }
-            }
+            ) { result, isSelected, isHighlighted in resultRow(result, selected: isSelected, highlighted: isHighlighted) }
         }.onKeyPress(.escape) {
             switch query {
             case "": return .ignored
@@ -274,10 +267,12 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
         }
     }
 
-    private func localized(_ resource: LocalizedStringResource) -> String {
-        var resource = resource
-        resource.locale = locale
-        return String(localized: resource)
+    private func resultRow(_ result: SettingsResult, selected: Bool, highlighted: Bool) -> some View {
+        let label = Text(result.title)
+        let subtitle = result.subtitle.map { Text($0) }
+        return CollectionRow(label, subtitle: subtitle, isSelected: selected, isHighlighted: highlighted) {
+            Image(systemName: result.pane.systemImage).foregroundStyle(selected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
+        }
     }
 }
 
@@ -402,17 +397,13 @@ private struct SettingsRevealAnchor: NSViewRepresentable {
         }
 
         private func revealInViewport() -> Bool {
-            let sources = sequence(first: self as NSView) { $0.enclosingScrollView }
-            return sources.allSatisfy { source in
+            sequence(first: self as NSView, next: \.enclosingScrollView).forEach { source in
                 switch (source.enclosingScrollView, source === self || visibleRect.isEmpty) {
-                case (let owner?, true):
-                    let region = source.convert(bounds, from: self).intersection(source.bounds)
-                    _ = source.scrollToVisible(region)
-                    let clip = owner.contentView
-                    return clip.bounds.intersects(clip.convert(region, from: source))
-                default: return true
+                case (.some, true): _ = source.scrollToVisible(source.convert(bounds, from: self).intersection(source.bounds))
+                default: break
                 }
-            } && !visibleRect.isEmpty
+            }
+            return !visibleRect.isEmpty
         }
     }
 }

@@ -1,3 +1,4 @@
+internal import CoreGraphics
 public import Foundation
 public import ImageIO
 public import Vision
@@ -18,31 +19,15 @@ public enum MinimumTextHeight: Hashable, Sendable {
     }
 }
 
-public enum TextRecognitionLevel: String, Codable, Hashable, Sendable {
-    case accurate = "Accurate"
-    case fast = "Fast"
-
-    var visionLevel: RecognizeTextRequest.RecognitionLevel {
-        switch self {
-        case .accurate: .accurate
-        case .fast: .fast
-        }
-    }
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct RecognitionRegion: Decodable, Equatable, Sendable {
-    public let x: Double
-    public let y: Double
-    public let width: Double
-    public let height: Double
+private struct RecognitionRegion: Decodable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
 
-    public var isValidUnitSquare: Bool { x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1 }
-
-    public var normalizedRect: NormalizedRect { NormalizedRect(x: x, y: 1 - y - height, width: width, height: height) }
-
-    public init(x: Double, y: Double, width: Double, height: Double) { (self.x, self.y, self.width, self.height) = (x, y, width, height) }
+    var normalizedRect: NormalizedRect? { CGRect(x: x, y: y, width: width, height: height).isRecognitionRegion ? NormalizedRect(x: x, y: 1 - (y + height), width: width, height: height) : nil }
 }
 
 public struct RecognitionOptions<Parameters: Sendable>: Sendable {
@@ -58,13 +43,9 @@ public struct RecognitionOptions<Parameters: Sendable>: Sendable {
         parameters: Parameters, languages: [Locale.Language] = [], words: [String] = [], automaticallyDetectsLanguage: Bool? = nil, usesLanguageCorrection: Bool? = nil,
         regionOfInterest: NormalizedRect? = nil, orientation: CGImagePropertyOrientation? = nil
     ) {
-        self.languages = languages
-        self.words = words
-        self.automaticallyDetectsLanguage = automaticallyDetectsLanguage
-        self.usesLanguageCorrection = usesLanguageCorrection
-        self.regionOfInterest = regionOfInterest
-        self.orientation = orientation
-        self.parameters = parameters
+        (self.parameters, self.languages, self.words, self.automaticallyDetectsLanguage, self.usesLanguageCorrection, self.regionOfInterest, self.orientation) = (
+            parameters, languages, words, automaticallyDetectsLanguage, usesLanguageCorrection, regionOfInterest, orientation
+        )
     }
 }
 
@@ -85,10 +66,10 @@ extension RecognitionOptions: Decodable where Parameters: Decodable {
         automaticallyDetectsLanguage = try fields.decodeField(forKey: .automaticallyDetectsLanguage)
         usesLanguageCorrection = try fields.decodeField(forKey: .usesLanguageCorrection)
         regionOfInterest =
-            switch try fields.decodeField(forKey: .regionOfInterest, as: RecognitionRegion?.self) {
+            switch try fields.decodeField(forKey: .regionOfInterest, as: RecognitionRegion?.self).map(\.normalizedRect) {
             case nil: nil
-            case let region? where region.isValidUnitSquare: region.normalizedRect
-            case _?: throw .dataCorruptedError(forKey: .regionOfInterest, in: fields, debugDescription: "Region lies outside the unit square")
+            case let region??: region
+            case .some(nil): throw .dataCorruptedError(forKey: .regionOfInterest, in: fields, debugDescription: "Region lies outside the unit square")
             }
         orientation =
             switch try fields.decodeField(forKey: .orientation, as: UInt32?.self).map(CGImagePropertyOrientation.init(rawValue:)) {
@@ -142,14 +123,19 @@ public struct TextRecognitionParameters: Decodable, Equatable, Sendable {
         case minimumTextHeightFraction
     }
 
-    public let level: TextRecognitionLevel
+    public let level: RecognizeTextRequest.RecognitionLevel
     public let minimumTextHeightFraction: Float?
 
-    public init(level: TextRecognitionLevel = .accurate, minimumTextHeightFraction: Float? = nil) { (self.level, self.minimumTextHeightFraction) = (level, minimumTextHeightFraction) }
+    public init(level: RecognizeTextRequest.RecognitionLevel = .accurate, minimumTextHeightFraction: Float? = nil) { (self.level, self.minimumTextHeightFraction) = (level, minimumTextHeightFraction) }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        level = try fields.decodeField(forKey: .level)
+        level =
+            switch try fields.decodeField(forKey: .level, as: String.self) {
+            case "Accurate": .accurate
+            case "Fast": .fast
+            default: throw .dataCorruptedError(forKey: .level, in: fields, debugDescription: "Unsupported recognition level")
+            }
         minimumTextHeightFraction =
             switch try fields.decodeField(forKey: .minimumTextHeightFraction, as: Float?.self) {
             case nil: nil
@@ -160,6 +146,8 @@ public struct TextRecognitionParameters: Decodable, Equatable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGRect { var isRecognitionRegion: Bool { origin.x >= 0 && origin.y >= 0 && size.width > 0 && size.height > 0 && maxX <= 1 && maxY <= 1 } }
 
 extension DecodingError {
     fileprivate static func converting<Value: ~Copyable>(at path: [any CodingKey], _ body: () throws(any Error) -> Value) throws(Self) -> Value {

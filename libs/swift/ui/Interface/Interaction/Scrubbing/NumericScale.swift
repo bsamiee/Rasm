@@ -165,11 +165,22 @@ public struct NumericScale: Equatable, Hashable, Sendable {
     }
 
     public func ticks(fitting count: Int) -> [Double] {
-        switch (grid, grid?.indices) {
-        case (let grid?, let indices?) where count > 0:
+        switch (grid, grid?.indices, restriction) {
+        case (let grid?, let indices?, _) where count > 0:
             let first = restriction.map { firstStop(after: $0.lowerBound, in: grid, strict: false) } ?? indices.lowerBound
             let end = restriction.map { firstStop(after: $0.upperBound, in: grid, strict: true) } ?? indices.upperBound
             return end - first <= count ? (first..<end).map { stop(at: Double($0), in: grid) } : []
+        case (let grid?, nil, let limits?) where count > 0:
+            let resolution = 2 / Double.ulpOfOne
+            let start = max(-resolution, (limits.lowerBound / grid.step).rounded(.down))
+            let end = min(resolution, (limits.upperBound / grid.step).rounded(.up))
+            let first = start * grid.step < limits.lowerBound ? start + 1 : start
+            let last = end * grid.step > limits.upperBound ? end - 1 : end
+            return switch (Int(exactly: first), Int(exactly: last)) {
+            case (let lower?, let upper?) where lower <= upper && last - first < Double(count):
+                (lower...upper).compactMap { index in tick(at: Double(index)).flatMap { limits.contains($0) ? $0 : nil } }
+            default: []
+            }
         default: return []
         }
     }

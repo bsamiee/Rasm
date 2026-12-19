@@ -53,10 +53,9 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
 
     public func snap(moving bounds: CGRect, excluding excluded: Set<ID>, in viewport: CanvasViewport, searchMargin: CGFloat = 400) -> CanvasAlignmentSnapResult {
         let worldTolerance = viewport.scale > 0 && viewport.scale.isFinite ? viewportTolerance / viewport.scale : viewportTolerance
-        switch bounds.isFiniteNonEmpty && worldTolerance.isFinite && worldTolerance > 0 {
-        case false: return CanvasAlignmentSnapResult(origin: bounds.origin)
-        case true:
-            let searchRect = bounds.insetBy(dx: -max(searchMargin, worldTolerance * 4), dy: -max(searchMargin, worldTolerance * 4))
+        let margin = max(searchMargin, worldTolerance * 4)
+        let search = bounds.isFiniteNonEmpty && worldTolerance.isFinite && worldTolerance > 0 ? bounds.insetBy(dx: -margin, dy: -margin) : nil
+        return search.map { searchRect in
             let neighbors = index.entriesIntersecting(searchRect).filter { !excluded.contains($0.id) }
             func closest(_ positions: (CGRect) -> [CGFloat]) -> (delta: CGFloat, reference: CGFloat, rect: CGRect)? {
                 let moving = positions(bounds)
@@ -78,7 +77,7 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
                 CanvasAlignmentGuide(axis: .horizontal, coordinate: match.reference, span: min(snappedBounds.minX, match.rect.minX)...max(snappedBounds.maxX, match.rect.maxX))
             }
             return CanvasAlignmentSnapResult(origin: snappedBounds.origin, guides: [verticalGuide, horizontalGuide].compactMap(\.self))
-        }
+        } ?? CanvasAlignmentSnapResult(origin: bounds.origin)
     }
 }
 

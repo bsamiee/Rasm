@@ -80,10 +80,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                 theme.spacing.contentPadding
             ).reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in
                 let current = board
-                switch current.plan(difference.sources, to: difference.destination, allows: canMove) {
-                case let planned?: _ = apply(planned, in: current)
-                case nil: break
-                }
+                _ = current.plan(difference.sources, to: difference.destination, allows: canMove).map { apply($0, in: current) }
             }
         }.concentricScrollIndicators(edges: .all).scrollPosition($position).scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onChange(
             of: snapshot.columns.flatMap { column in column.cards.map { card in FocusTarget(card: card.id, column: column.id) } }
@@ -148,18 +145,11 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
             default: break
             }
         }.onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .return], phases: [.down, .repeat]) { press in
-            switch (isEnabled && focusedCard == target, press.key, press.modifiers, layoutDirection, onOpen) {
-            case (true, .upArrow, .option, _, _): return move(item.id, .up) ? .handled : .ignored
-            case (true, .downArrow, .option, _, _): return move(item.id, .down) ? .handled : .ignored
-            case (true, .leftArrow, .option, .leftToRight, _), (true, .rightArrow, .option, .rightToLeft, _): return move(item.id, .previous) ? .handled : .ignored
-            case (true, .rightArrow, .option, .leftToRight, _), (true, .leftArrow, .option, .rightToLeft, _): return move(item.id, .next) ? .handled : .ignored
-            case (true, .upArrow, [], _, _): return moveFocus(from: target, delta: .up, in: snapshot) ? .handled : .ignored
-            case (true, .downArrow, [], _, _): return moveFocus(from: target, delta: .down, in: snapshot) ? .handled : .ignored
-            case (true, .leftArrow, [], .leftToRight, _), (true, .rightArrow, [], .rightToLeft, _): return moveFocus(from: target, delta: .left, in: snapshot) ? .handled : .ignored
-            case (true, .rightArrow, [], .leftToRight, _), (true, .leftArrow, [], .rightToLeft, _): return moveFocus(from: target, delta: .right, in: snapshot) ? .handled : .ignored
-            case (true, .home, [], _, _): return moveFocus(from: target, delta: .home, in: snapshot) ? .handled : .ignored
-            case (true, .end, [], _, _): return moveFocus(from: target, delta: .end, in: snapshot) ? .handled : .ignored
-            case (true, .return, [], _, let open?):
+            let movement = RovingDelta.movement(for: press.key, axes: [.horizontal, .vertical], layoutDirection: layoutDirection)
+            switch (isEnabled && focusedCard == target, press.modifiers, movement, press.key, onOpen) {
+            case (true, .option, let delta?, _, _): return BoardDirection(delta).map { move(item.id, $0) } == true ? .handled : .ignored
+            case (true, [], let delta?, _, _): return moveFocus(from: target, delta: delta) ? .handled : .ignored
+            case (true, [], _, .return, let open?):
                 open(item)
                 return .handled
             default: return .ignored
@@ -168,39 +158,14 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     }
 
     private func cardMoveActions(for cardID: Card.ID, in snapshot: BoardSnapshot<ColumnID, Card>) -> some View {
-        let available = BoardDirection.allCases.filter { direction in snapshot.destination(direction, for: cardID).flatMap { snapshot.plan([cardID], to: $0, allows: canMove) }?.changesOrder == true }
+        let available = isEnabled ? BoardDirection.allCases.filter { direction in snapshot.plan(direction, moving: cardID, allows: canMove)?.changesOrder == true } : []
         return ForEach(available, id: \.self) { direction in Button(direction.label) { _ = move(cardID, direction) } }
     }
 
     // --- [MOVEMENT]
 
-    private func moveFocus(from current: FocusTarget, delta: RovingDelta, in snapshot: BoardSnapshot<ColumnID, Card>) -> Bool {
-        let nonEmpty = snapshot.columns.filter { column in !column.cards.isEmpty }
-        let location: (columnIndex: Int, rowIndex: Int)? = nonEmpty.enumerated().compactMap { columnIndex, column in
-            column.id == current.column ? column.cards.firstIndex { $0.id == current.card }.map { (columnIndex, $0) } : nil
-        }.first
-        let nextTarget: FocusTarget? =
-            switch (location, delta) {
-            case (let loc?, .up):
-                RovingFocus.step(in: nonEmpty[loc.columnIndex].cards.map(\.id), current: current.card, offset: -1, boundary: .clamp).map { FocusTarget(card: $0, column: current.column) }
-            case (let loc?, .down):
-                RovingFocus.step(in: nonEmpty[loc.columnIndex].cards.map(\.id), current: current.card, offset: 1, boundary: .clamp).map { FocusTarget(card: $0, column: current.column) }
-            case (let loc?, .home): nonEmpty[loc.columnIndex].cards.first.map { FocusTarget(card: $0.id, column: current.column) }
-            case (let loc?, .end): nonEmpty[loc.columnIndex].cards.last.map { FocusTarget(card: $0.id, column: current.column) }
-            case (let loc?, .left):
-                loc.columnIndex > 0
-                    ? {
-                        let column = nonEmpty[loc.columnIndex - 1]
-                        return FocusTarget(card: column.cards[min(loc.rowIndex, column.cards.count - 1)].id, column: column.id)
-                    }() : nil
-            case (let loc?, .right):
-                loc.columnIndex + 1 < nonEmpty.count
-                    ? {
-                        let column = nonEmpty[loc.columnIndex + 1]
-                        return FocusTarget(card: column.cards[min(loc.rowIndex, column.cards.count - 1)].id, column: column.id)
-                    }() : nil
-            default: nil
-            }
+    private func moveFocus(from current: FocusTarget, delta: RovingDelta) -> Bool {
+        let nextTarget = board.neighbor(of: current.card, toward: delta).map { FocusTarget(card: $0.card, column: $0.column) }
         switch nextTarget {
         case let next? where next != current:
             pendingFocus = next
@@ -213,8 +178,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     private func move(_ cardID: Card.ID, _ direction: BoardDirection) -> Bool {
         let snapshot = board
-        let plan = snapshot.destination(direction, for: cardID).flatMap { snapshot.plan([cardID], to: $0, allows: canMove) }
-        return switch plan {
+        return switch snapshot.plan(direction, moving: cardID, allows: canMove) {
         case let plan?: apply(plan, in: snapshot)
         case nil: false
         }
@@ -229,7 +193,8 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
             let updated = snapshot.applying(plan)
             let committed = withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) {
                 board = updated
-                let committed = moved.allSatisfy { card in board.location(of: card.id) == updated.location(of: card.id) && board.columnID(containing: card.id) == target }
+                let accepted = board
+                let committed = moved.allSatisfy { card in accepted.location(of: card.id) == updated.location(of: card.id) && accepted.columnID(containing: card.id) == target }
                 switch (committed, carriedFocus) {
                 case (true, let next?):
                     pendingFocus = focusedCard == next ? nil : next

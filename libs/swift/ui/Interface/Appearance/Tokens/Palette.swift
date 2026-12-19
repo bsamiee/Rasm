@@ -3,6 +3,7 @@ private import AppKit
 public import Color
 private import Containers
 public import CoreFoundation
+internal import OrderedCollections
 public import SwiftUI
 private import Synchronization
 
@@ -485,7 +486,7 @@ public struct Palette: Equatable, Hashable, Sendable {
     public var scrim: AdaptiveColor { self[.scrim] }
     public var shadow: AdaptiveColor { self[.shadow] }
 
-    public var chartSeries: [AdaptiveColor] { chartOverride ?? standardScheme.light.chartIndices.indices.map { index in AdaptiveColor(.chart(index), in: self) } }
+    public var chartSeries: [AdaptiveColor] { chartOverride ?? standardScheme.light.chart.keys.indices.map { index in AdaptiveColor(.chart(index), in: self) } }
 
     // --- [RESOLUTION]
 
@@ -563,8 +564,7 @@ public struct Palette: Equatable, Hashable, Sendable {
                 return (role, requirement.map { requirement in adjusted(color, for: role, requirement: requirement.promoted(for: contrast)) } ?? color)
             })
 
-        let series = Dictionary(uniqueKeysWithValues: zip(roles.chartIndices, roles.chart))
-        let chart = zip(standard.light.chartIndices, roles.chart.cycled()).map { index, repeated in series[index] ?? repeated }
+        let chart = zip(standard.light.chart.keys, roles.chart.values.cycled()).map { index, repeated in roles.chart[index] ?? repeated }
         return ResolvedPalette(colors: colors, washes: washes, chartSeries: inputs.chartOverride?.map { color in color.color(in: environment) } ?? chart, unadjusted: unadjusted, revision: revision)
     }
 

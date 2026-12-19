@@ -4,13 +4,7 @@ Swift suites under `tests/benchmarks/swift/` run `ordo-one/package-benchmark` th
 
 ## [01]-[PACKAGES]
 
-`ordo-one/malloc-interposer` counts allocations in the `counted` phase alone. Rejected packages:
-
-| [INDEX] | [PACKAGE]                           | [REASON]                                                   |
-| :-----: | :---------------------------------- | :--------------------------------------------------------- |
-|  [01]   | `apple/swift-collections-benchmark` | Time alone, no counts                                      |
-|  [02]   | `XCTMetric`                         | Test plan refuses XCTest, and no metric counts allocations |
-|  [03]   | Native thresholds and baselines     | Merge base is the base                                     |
+`ordo-one/malloc-interposer` counts allocations in the `counted` phase. Stack capture runs separately because it adds work and allocations per sample.
 
 ## [02]-[LAYOUT]
 
@@ -29,11 +23,12 @@ tests/
 ## [03]-[METAL]
 
 `registerMetalWorkload`, `registerEffect`, and `registerSurfaceEffect` of `MetalRunner.swift` register GPU cases over a shared renderer:
-- Cases warm until medians of 8 samples agree within 5%, then submit each frame before awaiting the one ahead of it
-- `gpu_ns` leaves out time a frame overlaps the one ahead of it, and a missing GPU interval fails the case
+- Timed, counted, and instruction runs warm until successive medians of 8 GPU samples agree within 5% or warmup reaches its limit
+- Each measured step submits the next frame before awaiting the current frame
+- `gpu_ns` measures only the completed interval beyond its predecessor's end time. Missing and nonpositive intervals fail the case
 - Alternating frames must differ, and the last one must match its warmup digest unless the case `evolves`
 - `prepareOnGPU` runs setup passes (pyramids, lookup tables) once, outside measurement
-- Cold compile cases pass a function constant unique to the run, as Metal caches pipelines across processes
+- Cold compile samples use a specialization name unique to the run and iteration
 
 ## [04]-[RUNS]
 
@@ -108,7 +103,7 @@ Each case group names the production change that turns it red and the metric tha
 - `WindowLayout` `StashLedger.stashing`: `StashLedger.stashing` clamps the incoming rect per entry (`instructions`)
 - `WindowLayout` `StashLedger.updatingReveal`: `updatingReveal` loses `consuming` and copies its entries per probe (`alloc_count`)
 - `WindowLayout` `RadialState.moving`: `RadialState.moving` computes every slot sector, not only the hit slot (`instructions`)
-- `CoreEffects` `VectorGeometry.buildScene`: `VectorGeometry.buildScene` drops its digest cache and appends identical geometry again (`alloc_bytes`)
+- `CoreEffects` `VectorGeometry.buildScene`: repeated path geometry gets distinct storage per primitive (`alloc_bytes`)
 - `CoreEffects` `BlurEffect.encode`: `SurfaceBlur.filterStages` drops the large-radius mip pass (`gpu_ns`)
 - `CoreEffects` `GlassEffect.encode`: `GlassEffect.frosted()` builds the frost pyramid when frost is 0 (`gpu_ns`)
 - `CoreEffects` `FlutedGlassEffect.encode`: `Fluted_glass` refracts every pixel in place of the flat path (`gpu_ns`)

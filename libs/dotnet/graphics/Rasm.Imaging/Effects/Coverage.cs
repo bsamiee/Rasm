@@ -205,7 +205,7 @@ public closed record CoverageSource {
         public static Shape Default { get; } = new(ShapePrimitive.Default, ShortSideLength.Create(0.35f));
     }
 
-    public sealed record Clouds(NoiseSource Noise, int Seed = 0) : CoverageSource {
+    public sealed record Clouds(NoiseSource Noise, int Seed = 0, float FourthCoordinate = 0f) : CoverageSource {
         public static Clouds Default { get; } = new(NoiseSource.Default with {
             Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(4f, 0.5f, 2f), 0.4f, Fractal.Fbm, 0f, 1f)),
             ScaleX = ShortSideLength.Create(0.45f),
@@ -317,7 +317,7 @@ public closed record CoverageSource {
             Clouds clouds =>
                 from noise in clouds.Noise.Validated()
                 from plane in Coarse(context, frame => new ProceduralField.Noise(
-                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, HashSeed.Of(NoiseSequence.Coverage, clouds.Seed)))
+                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, HashSeed.Of(NoiseSequence.Coverage, clouds.Seed), clouds.FourthCoordinate))
                 select Some(plane),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, NoiseSequence.Coverage, clock.At(context).Held)

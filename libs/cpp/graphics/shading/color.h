@@ -189,18 +189,18 @@ static inline auto dithered(const half4 color, const float2 pixel) -> half4 {
     return half4(metal::clamp(color.rgb + dither_8bit_offset(pixel) * color.a, 0.0H, metal::max(color.rgb, color.a)), color.a);
 }
 
-static inline auto morton_code(const uint2 cell) -> uint {
-    const uint2 s0 = cell & 0xFFFFU;
-    const uint2 s1 = (s0 | (s0 << 8U)) & 0x00FF00FFU;
-    const uint2 s2 = (s1 | (s1 << 4U)) & 0x0F0F0F0FU;
-    const uint2 s3 = (s2 | (s2 << 2U)) & 0x33333333U;
-    const uint2 s4 = (s3 | (s3 << 1U)) & 0x55555555U;
-    return s4.x | (s4.y << 1U);
+static inline auto morton_code(const ushort2 cell) -> uint {
+    const uint2 halves = uint2(cell);
+    const uint2 bytes = (halves | (halves << 8U)) & 0x00FF00FFU;
+    const uint2 nibbles = (bytes | (bytes << 4U)) & 0x0F0F0F0FU;
+    const uint2 pairs = (nibbles | (nibbles << 2U)) & 0x33333333U;
+    const uint2 bits = (pairs | (pairs << 1U)) & 0x55555555U;
+    return bits.x | (bits.y << 1U);
 }
 
 static inline auto bayer_threshold(const uint2 pixel, const uint levels = 2U) -> float {
     const uint depth = metal::min(levels, uint((FLT_MANT_DIG - 1) / 2));
-    const uint reversed = metal::reverse_bits(morton_code(uint2(pixel.x ^ pixel.y, pixel.y)));
+    const uint reversed = metal::reverse_bits(morton_code(ushort2(uint2(pixel.x ^ pixel.y, pixel.y))));
     return depth == 0U ? 0.5F : metal::ldexp(float(reversed >> (32U - 2U * depth)) + 0.5F, -2 * int(depth));
 }
 

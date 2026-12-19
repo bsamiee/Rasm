@@ -74,7 +74,7 @@ Swift takes these forms:
 - `PascalCase`: types and protocols (`RenderQueue`)
 - `camelCase`: functions, properties, variables, enum cases, and argument labels (`sampleCount`, `.ready`)
 - Acronyms take one case by position (`utf8Bytes`, `URLFinder`, `isASCII`)
-- Files take the name of the type they hold (`RenderQueue.swift`)
+- Files take the name of their owning type or operation (`RenderQueue.swift`)
 
 ## [06]-[PYTHON]
 

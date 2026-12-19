@@ -259,7 +259,10 @@ internal static partial class ShaderCalls {
 
     internal static KernelDispatch Kernel(PixelKernel kernel)
         => new(kernel.Library, kernel.Entry, new Parameters(toArray(kernel.Parameters.Span), kernel.Planes
-            .Map(static held => (held.Offset, (TextureBinding)held.Plane)))) { WorkUnits = kernel.Taps };
+            .Map(static held => (held.Offset, (TextureBinding)held.Plane)))) {
+            WorkUnits = kernel.Taps,
+            SupportsRegions = kernel.Library == typeof(ShaderCalls).Assembly || kernel.SupportsRegions,
+        };
 
     internal static Work.Kernel Kernel(PixelKernel kernel, Seq<PixelPass> arguments) => new(Kernel(kernel), arguments, kernel.Tables);
 
@@ -415,19 +418,28 @@ internal static partial class ShaderCalls {
                     lens = fog.Lens.Parameters, noise = noise, frame = fog.Frame, seed = fog.Seed.Parameters,
                     start = fog.Extinction.Start, extinction = 1f / fog.Extinction.AttenuationLength,
                     cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
-                }),
+                }) with { Taps = 1L + (long)float.Ceiling(noise.octaves.detail) },
                 [Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth]),
-            ProceduralField.Starfield starfield =>
-                from nebula in starfield.NebulaExposure.IsNone && starfield.Dust is 0f ? default(metal_noise_source_parameters) : starfield.Nebula.Parameters(starfield.Stars.Time)
+            ProceduralField.Starfield { Settings: var sky } starfield =>
+                from nebula in sky.UsesNebulaNoise ? sky.Nebula.Parameters(starfield.Stars.Time) : default(metal_noise_source_parameters)
+                from dust in (sky.Dust > 0f ? sky.DustNoise : default).Traverse(source => source.Parameters(starfield.Stars.Time)).As()
                 select (Work)Kernel(
                     Kernel(bind => new Starfield_layer {
                         stars = new metal_star_parameters {
-                            elements = Scattering(starfield.Stars, bind), streak = starfield.Streak, flight = starfield.Flight, halo = starfield.Halo, spikes = starfield.Spikes,
-                            points = starfield.Points, twinkle = starfield.Twinkle, rate = starfield.TwinkleRate,
+                            elements = Scattering(starfield.Stars, bind), streak = starfield.Streak, flight = starfield.Flight, halo = sky.Halo, spikes = sky.Spikes,
+                            points = sky.Points, twinkle = sky.Twinkle, rate = sky.TwinkleRate,
                         },
                         nebula = nebula, frame = starfield.Frame, within = starfield.Shares, star_colors = (uint)starfield.StarColors.Samples.Length,
-                        nebula_density = starfield.NebulaDensity, nebula_gain = Gain(starfield.NebulaExposure),
-                        dust = starfield.Dust, dimming = 1f - float.Exp2(starfield.SkyExposure),
+                        nebula_density = sky.NebulaDensity, nebula_gain = Gain(sky.NebulaExposure), dust = sky.Dust, dimming = 1f - float.Exp2(sky.SkyExposure),
+                        dust_noise = dust.IfNone(nebula), nebula_mask = starfield.NebulaMask.Map(bind).IfNone(default(metal_table_texture)),
+                        dust_mask = starfield.DustMask.Map(bind).IfNone(default(metal_table_texture)), dust_band = new Vector2(UnitInterval(sky.DustBand.X), UnitInterval(sky.DustBand.Y)),
+                        extinction = new Vector3(Nonnegative(sky.Extinction.X), Nonnegative(sky.Extinction.Y), Nonnegative(sky.Extinction.Z)),
+                        nebula_power = float.IsFinite(sky.NebulaPower) ? float.Max(float.BitIncrement(1f) - 1f, sky.NebulaPower) : 2f,
+                        nebula_alignment = UnitInterval(sky.NebulaAlignment), dust_alignment = UnitInterval(sky.DustAlignment),
+                        variation = new Vector2(Nonnegative(float.Abs(sky.SizeVariationStops)), Nonnegative(float.Abs(sky.BrightnessVariationStops))),
+                        jitter = sky.PlacementJitter.Map(UnitInterval).IfNone(-1f),
+                        spike_rotation = double.IsFinite(sky.SpikeRotation.Radians) ? (float)double.Ieee754Remainder(sky.SpikeRotation.Radians, double.Tau) : 0f,
+                        spike_width = Nonnegative(sky.SpikeWidth),
                     }) with { Taps = 4L * starfield.Stars.Levels },
                     [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
             ProceduralField.SkyProfile profile => Fault.Unless(profile.Band is > 0f and <= 1f, ImagingReason.Range, profile.Band)
@@ -560,15 +572,17 @@ internal static partial class ShaderCalls {
                 .Map<Work>(placed => new Work.Kernel(Parameters.Of(bind => new Surface_raindrops_parameters {
                     elements = Scattering(placed, plane => bind(plane)), variation = rain.Variation, softness = rain.Softness, lens = rain.Lens,
                     trails = rain.Trails, direction = (float)rain.Direction.Radians, length = rain.Length,
-                }).Called(Named(surface, rain)))),
+                }).Called(Named(surface, rain)) with { WorkUnits = 9L * placed.Levels })),
                 (GlassSurface.Frosted frosted, var header) => new Work.Kernel(
                     Parameters.Of(new Surface_frosted_parameters { surface = header, octaves = frosted.Octaves.Parameters }).Called(Named(surface, frosted))),
                 (GlassSurface.Blocks or GlassSurface.Canvas or GlassSurface.TinyLens, var header) => new Work.Kernel(Parameters.Of(header).Called(Named(surface, surface.Glass))),
             },
             ProceduralField.Glyphs glyphs => Fault.Unless(generated.Extent == glyphs.Extent, MetalReason.Mismatch, (generated.Extent, glyphs.Extent))
                 .Map<Work>(_ => new Work.Glyphs(glyphs)),
-            ProceduralField.Noise noise => noise.Source.Parameters(noise.Time).Map<Work>(source => new Work.Kernel(
-                Parameters.Of(new metal_noise_parameters { source = source, frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise)))),
+            ProceduralField.Noise noise => noise.Source.Parameters(noise.Time, noise.FourthCoordinate).Map<Work>(source => new Work.Kernel(
+                Parameters.Of(new metal_noise_parameters {
+                    source = source, frame = noise.Frame, seed = noise.Seed.Parameters, fourth_coordinate = noise.FourthCoordinate,
+                }).Called(Named(noise)))),
             ProceduralField.STMap stMap => Mapped(Parameters.NoArguments, stMap.Map).Map<Work>(map =>
                 new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(map)
                     .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) })),
@@ -618,8 +632,8 @@ internal static partial class ShaderCalls {
                     roughness = shape.Roughness, inverted = shape.Inverted.Flag, roughness_frequency = shape.RoughnessFrequency,
                 }),
                 [shape.Distances, Table(shape.Encoding, [.. shape.Outline.Cons(shape.Fill.ToSeq())])]),
-            ProceduralField.ShapeCopies copies =>
-                    from parameters in Fielded(Postfix(copies.Field, Matrix3x2.Identity), program => Parameters.Of(bind => new Shape_copies {
+            ProceduralField.ShapeCopies copies => Interpreted(copies, Postfix(copies.Field, Matrix3x2.Identity),
+                    program => Parameters.Of(bind => new Shape_copies {
                         program = program, elements = Scattering(copies.Elements, plane => bind(plane)),
                         radius = copies.Radius, turn = copies.Turn, size_spread = copies.SizeSpread,
                         style = new Shape_layer {
@@ -627,14 +641,13 @@ internal static partial class ShaderCalls {
                             outline_offset = copies.OutlineOffset, outline_width = copies.OutlineWidth, roughness = copies.Roughness,
                             inverted = copies.Inverted.Flag, roughness_frequency = copies.RoughnessFrequency,
                         },
-                    }))
-                    select (Work)new Work.Kernel(parameters.Called(Named(copies)), [Table(copies.Encoding, [.. copies.Outline.Cons(copies.Fill.ToSeq())])]),
+                    }), 9L * copies.Elements.Levels, [Table(copies.Encoding, [.. copies.Outline.Cons(copies.Fill.ToSeq())])]),
             ProceduralField.Bolt bolt =>
                 from paths in PixelExtent.Validated((1 << ProceduralField.Bolt.Levels) + 1, int.CreateSaturating(1L + bolt.Branches))
                 select (Work)Kernel(new PixelKernel<Bolt_field>(new Bolt_field {
                     frame = bolt.Frame, gain = Gain(bolt.Glow),
                     reach = bolt.GlowReach,
-                }), [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], paths)]),
+                }) { Taps = (long)paths.Width * paths.Height }, [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], paths)]),
             ProceduralField.GlitchOffsets offsets => Kernel(Kernel(bind => ParameterMaps.Map(offsets, Scattering(offsets.Blocks, bind))), []),
             ProceduralField.GlitchCorruption corruption => Kernel(Kernel(bind => ParameterMaps.Map(corruption, Scattering(corruption.Blocks, bind))), [corruption.Planes]),
             ProceduralField.VideoSync sync =>
@@ -749,6 +762,8 @@ internal static partial class ShaderCalls {
             LightAnchor.Projected projected => new Anchor_parameters { camera = projected.Camera.Parameters, target = projected.Target, projected = 1u },
         };
 
+    private static float Nonnegative(float value) => float.IsFinite(value) ? float.Max(0f, value) : 0f;
+    private static float UnitInterval(float value) => float.Min(1f, Nonnegative(value));
     private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
 
     private static Spot_parameters Spotted(SpotMarks spots, Func<PixelPass, metal_table_texture> bind)
@@ -945,7 +960,7 @@ internal static partial class ShaderCalls {
 
     private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, PixelPass input, Func<TextureBinding, metal_table_texture> bind)
         => level switch {
-            WhiteLevel.Fixed held => (default(metal_table_texture), held.Value),
+            WhiteLevel.Fixed held => (default, held.Value),
             WhiteLevel.Measured measured => (bind(Statistic(input, measured.Statistic, measured.Working)), 0f),
         };
 
@@ -961,8 +976,9 @@ internal static partial class ShaderCalls {
             }).Record(program.Steps.Map(static step => Parameters.Of(step))));
 
     private static Fin<Work> Interpreted(
-        ProceduralField field, (Seq<metal_field_instruction_parameters> Steps, int Depth) program, Func<metal_field_program_parameters, Parameters> record)
-        => Fielded(program, record).Map<Work>(parameters => new Work.Kernel(parameters.Called(Named(field)) with { WorkUnits = program.Steps.Count }));
+        ProceduralField field, (Seq<metal_field_instruction_parameters> Steps, int Depth) program, Func<metal_field_program_parameters, Parameters> record,
+        long samples = 1L, Seq<PixelPass> inputs = default)
+        => Fielded(program, record).Map<Work>(parameters => new Work.Kernel(parameters.Called(Named(field)) with { WorkUnits = samples * program.Steps.Count }, inputs));
 
     private static (Seq<metal_field_instruction_parameters> Steps, int Depth) Joined(
         (Seq<metal_field_instruction_parameters> Steps, int Depth) under, (Seq<metal_field_instruction_parameters> Steps, int Depth) over, DistanceField node, float value)

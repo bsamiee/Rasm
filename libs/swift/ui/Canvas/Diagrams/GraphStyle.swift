@@ -17,11 +17,13 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
         public var readableZoomThreshold: CGFloat
         public var alignmentTolerance: CGFloat
         public var overviewSize: CGSize
+        public var overviewMargin: CGFloat
+        public var visibilityMargin: CGFloat
 
         public init(
             borderWidth: CGFloat = 1, selectedBorderWidth: CGFloat? = nil, currentDashPattern: [CGFloat] = [1, 3], inSelectionDashPattern: [CGFloat] = [4, 3], minimumGlyphSize: CGFloat = 12,
             minimumTagBarWidth: CGFloat = 2, dragMinimumDistance: CGFloat = 3, readableZoomThreshold: CGFloat = 0.45, alignmentTolerance: CGFloat = 6,
-            overviewSize: CGSize = CGSize(width: 180, height: 120)
+            overviewSize: CGSize = CGSize(width: 180, height: 120), overviewMargin: CGFloat = 12, visibilityMargin: CGFloat = 96
         ) {
             self.borderWidth = borderWidth.isFinite && borderWidth > 0 ? borderWidth : 1
             self.selectedBorderWidth = selectedBorderWidth.flatMap { width in width.isFinite && width > 0 ? width : nil }
@@ -35,6 +37,8 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
             self.readableZoomThreshold = readableZoomThreshold.isFinite && readableZoomThreshold > 0 ? readableZoomThreshold : 0.45
             self.alignmentTolerance = alignmentTolerance.isFinite && alignmentTolerance >= 0 ? alignmentTolerance : 6
             self.overviewSize = overviewSize.width.isFinite && overviewSize.height.isFinite && overviewSize.width > 0 && overviewSize.height > 0 ? overviewSize : CGSize(width: 180, height: 120)
+            self.overviewMargin = overviewMargin.isFinite ? max(0, overviewMargin) : 0
+            self.visibilityMargin = visibilityMargin.isFinite ? max(0, visibilityMargin) : 0
         }
     }
 
@@ -53,11 +57,12 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
         public var selectedDashPattern: [CGFloat]?
         public var obstacleClearance: CGFloat
         public var hysteresisMargin: CGFloat
+        public var routingMargin: CGFloat
 
         public init(
             curvature: CGFloat = 0.45, minimumCurvature: CGFloat = 0.05, orthogonalCornerRadius: CGFloat = 8, lineWidth: CGFloat = 1.5, minimumLineWidth: CGFloat = 0.5,
             selectedLineWidthMinimum: CGFloat? = nil, selectedLineWidthIncrement: CGFloat = 0.5, minimumHitWidth: CGFloat = 12, hitWidthMultiplier: CGFloat = 4, selectedDashPattern: [CGFloat]? = nil,
-            obstacleClearance: CGFloat = 16, hysteresisMargin: CGFloat = 12
+            obstacleClearance: CGFloat = 16, hysteresisMargin: CGFloat = 12, routingMargin: CGFloat = 120
         ) {
             self.minimumCurvature = minimumCurvature.isFinite && minimumCurvature > 0 ? minimumCurvature : 0.05
             self.curvature = curvature.isFinite ? max(self.minimumCurvature, curvature) : max(self.minimumCurvature, 0.45)
@@ -74,6 +79,7 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
             }
             self.obstacleClearance = obstacleClearance.isFinite && obstacleClearance >= 0 ? obstacleClearance : 16
             self.hysteresisMargin = hysteresisMargin.isFinite && hysteresisMargin >= 0 ? hysteresisMargin : 12
+            self.routingMargin = routingMargin.isFinite && routingMargin >= 0 ? routingMargin : 120
         }
     }
 

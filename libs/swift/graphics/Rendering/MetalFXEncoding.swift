@@ -1,5 +1,5 @@
 internal import Containers
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import MetalFX
 internal import Synchronization
 
@@ -48,7 +48,7 @@ final class MetalFXResources: Sendable {
         let layout = ScalingLayout(input: source, output: target)
         try RenderingError.require(MTLFXSpatialScalerDescriptor.supportsMetal4FX(device), .metalFX)
         try RenderingError.require(source.device === device && target.device === device, .sameDevice)
-        try RenderingError.require(source !== target, .disjointStorage)
+        try RenderingError.require(!StorageIdentity.overlaps(source, target), .disjointStorage)
         try RenderingError.require(source.textureType == .type2D && target.textureType == .type2D, .textureType(.type2D))
         try RenderingError.require(target.storageMode == .private, .storageMode(.private))
         try RenderingError.require(all(layout.input .<= layout.output), .parameters)
@@ -98,11 +98,12 @@ public final class TemporalUpscaler: Sendable {
         public let reactiveMask: (any MTLTexture)?
         public let exposure: Exposure?
         public let preExposure: Float
+        public let inputRegion: MTLRegion?
 
         public init(
             color: any MTLTexture, depth: any MTLTexture, motion: any MTLTexture, into output: any MTLTexture, at time: Double, previousTime: Double? = nil, jitter: SIMD2<Float> = .zero,
             motionScale: SIMD2<Float> = SIMD2(repeating: 1), motionIncludesJitter: Bool = false, depthReversed: Bool = false, reactiveMask: (any MTLTexture)? = nil, exposure: Exposure? = nil,
-            preExposure: Float = 1
+            preExposure: Float = 1, inputRegion: MTLRegion? = nil
         ) {
             self.color = color
             self.depth = depth
@@ -117,6 +118,7 @@ public final class TemporalUpscaler: Sendable {
             self.reactiveMask = reactiveMask
             self.exposure = exposure
             self.preExposure = preExposure
+            self.inputRegion = inputRegion
         }
     }
 
@@ -130,6 +132,7 @@ public final class TemporalUpscaler: Sendable {
         let automaticExposure: Bool
         let jitteredMotion: Bool
         let outputResolutionMotion: Bool
+        let dynamicScale: ClosedRange<Float>?
     }
 
     private final class Submission: Sendable {
@@ -168,6 +171,9 @@ public final class TemporalUpscaler: Sendable {
         let device = graph.commandQueue.device
         let layout = ScalingLayout(input: frame.color, output: frame.output)
         let motionExtent = frame.motion.pixelExtent
+        let content = frame.inputRegion.map { SIMD2($0.size.width, $0.size.height) } ?? layout.input
+        let origin = frame.inputRegion.map { SIMD2($0.origin.x, $0.origin.y) } ?? .zero
+        let motionAtOutputResolution = motionExtent != layout.input
         let (exposureTexture, automaticExposure): ((any MTLTexture)?, Bool) =
             switch frame.exposure {
             case .automatic: (nil, true)
@@ -178,8 +184,8 @@ public final class TemporalUpscaler: Sendable {
         case .some: throw .init(.unmet(.exclusiveFrame))
         case nil: ()
         }
-        let textures = [frame.color, frame.depth, frame.motion, frame.output, frame.reactiveMask, exposureTexture].compactMap(\.self)
-        let resident = textures.allSatisfy { $0.device === device && $0.textureType == .type2D }
+        let inputs = [frame.color, frame.depth, frame.motion, frame.reactiveMask, exposureTexture].compactMap(\.self)
+        let textures = inputs + [frame.output]
         let dimensions =
             frame.depth.pixelExtent == layout.input && (motionExtent == layout.input || motionExtent == layout.output) && all(layout.input .<= layout.output)
             && (frame.reactiveMask?.pixelExtent ?? layout.input) == layout.input
@@ -187,14 +193,27 @@ public final class TemporalUpscaler: Sendable {
         let validTime = frame.time.isFinite && frame.previousTime?.isFinite != false
         let finite = [frame.preExposure, frame.jitter.x, frame.jitter.y, frame.motionScale.x, frame.motionScale.y].allSatisfy(\.isFinite)
         try RenderingError.require(MTLFXTemporalScalerDescriptor.supportsMetal4FX(device), .metalFX)
-        try RenderingError.require(resident, .sameDevice)
+        try RenderingError.require(textures.allSatisfy { $0.device === device }, .sameDevice)
+        try RenderingError.require(textures.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+        try RenderingError.require(inputs.allSatisfy { !StorageIdentity.overlaps($0, frame.output) }, .disjointStorage)
         try RenderingError.require(frame.output.storageMode == .private, .storageMode(.private))
         try RenderingError.require(dimensions, .matchingExtent)
         try RenderingError.require(exposed, .pixelFormat(.r16Float))
         try RenderingError.require(validTime && finite && frame.preExposure > 0, .parameters)
+        let dynamicScale = try frame.inputRegion.map { region throws(RenderingError) in
+            try RenderingError.require(
+                region.origin.z == 0 && region.size.depth == 1 && all(origin .>= .zero) && all(origin .< layout.input) && all(content .> .zero) && all(content .<= layout.input &- origin), .region)
+            let lower = MTLFXTemporalScalerDescriptor.supportedInputContentMinScale(device: device)
+            let upper = MTLFXTemporalScalerDescriptor.supportedInputContentMaxScale(device: device)
+            let scale = SIMD2<Float>(layout.output) / SIMD2<Float>(content)
+            try RenderingError.require(lower.isFinite && upper.isFinite && all(scale .>= SIMD2(repeating: lower)) && all(scale .<= SIMD2(repeating: upper)), .parameters)
+            let cross = Double(layout.output.x) * Double(content.y) - Double(layout.output.y) * Double(content.x)
+            try RenderingError.require(abs(cross) < Double(max(layout.output.x, layout.output.y)), .matchingExtent)
+            return lower...upper
+        }
         let configuration = Configuration(
             layout: layout, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat, reactiveMask: frame.reactiveMask?.pixelFormat, automaticExposure: automaticExposure,
-            jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionExtent != layout.input)
+            jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionAtOutputResolution, dynamicScale: dynamicScale)
         let queueRevision = history.revision
         let submitted = try state.withLock { state throws(RenderingError) -> Submission in
             switch (state.recording, state.owner) {
@@ -220,8 +239,11 @@ public final class TemporalUpscaler: Sendable {
         scaler.outputTexture = frame.output
         scaler.reactiveMaskTexture = frame.reactiveMask
         scaler.exposureTexture = exposureTexture
-        scaler.inputContentWidth = layout.input.x
-        scaler.inputContentHeight = layout.input.y
+        (scaler.inputContentWidth, scaler.inputContentHeight) = (content.x, content.y)
+        (scaler.colorContentOffsetX, scaler.colorContentOffsetY) = (origin.x, origin.y)
+        (scaler.depthContentOffsetX, scaler.depthContentOffsetY) = (origin.x, origin.y)
+        (scaler.motionContentOffsetX, scaler.motionContentOffsetY) = motionAtOutputResolution ? (0, 0) : (origin.x, origin.y)
+        (scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY) = frame.reactiveMask == nil ? (0, 0) : (origin.x, origin.y)
         scaler.jitterOffsetX = frame.jitter.x
         scaler.jitterOffsetY = frame.jitter.y
         scaler.motionVectorScaleX = frame.motionScale.x
@@ -270,6 +292,11 @@ public final class TemporalUpscaler: Sendable {
         descriptor.isAutoExposureEnabled = configuration.automaticExposure
         descriptor.isJitteredMotionVectorsEnabled = configuration.jitteredMotion
         descriptor.isOutputResolutionMotionVectorsEnabled = configuration.outputResolutionMotion
+        configuration.dynamicScale.map { range in
+            descriptor.isInputContentPropertiesEnabled = true
+            descriptor.inputContentMinScale = range.lowerBound
+            descriptor.inputContentMaxScale = range.upperBound
+        }
         switch configuration.reactiveMask {
         case let format?:
             descriptor.isReactiveMaskTextureEnabled = true

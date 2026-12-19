@@ -39,9 +39,12 @@ template <metal_wrap_mode_code Across, metal_wrap_mode_code Down>
         const float move = to.x - from.x;
         return Across == metal_wrap_mode_code_periodic && share < 1.0F ? from.x + share * (move - extent.x * metal::rint(move / extent.x)) : metal::mix(from.x, to.x, share);
     };
-    const float2 position = float2(folded(Across, horizontal(), extent.x, 0.0F).x, folded(Down, metal::mix(from.y, to.y, share), extent.y, 0.0F).x);
+    const auto wrapped = [](const metal_wrap_mode_code mode, const float coordinate, const float length) {
+        return mode == metal_wrap_mode_code_clamp ? coordinate : folded(mode, coordinate, length, 0.0F).x;
+    };
+    const float2 position = float2(wrapped(Across, horizontal(), extent.x), wrapped(Down, metal::mix(from.y, to.y, share), extent.y));
     const float2 inset = metal::min(at.site.pixel * 0.5F, extent * 0.5F);
-    const auto sample = [&](const float2 local) { return at.layer.sample(at.site.bounds.xy + metal::clamp(local, inset, extent - inset)); };
+    const auto sample = [&](const float2 local) { return at.clamped(at.site.bounds.xy + metal::clamp(local, inset, extent - inset)); };
     const auto periodic = [&] {
         const float side = metal::min(position.x, extent.x - position.x);
         const float x = position.x < inset.x ? position.x : position.x - extent.x;
@@ -123,8 +126,11 @@ struct Heat_haze {
     auto operator()(const Layer_site at) const -> float2 {
         const float side = metal::min(at.site.extent().x, at.site.extent().y);
         const float2 origin = swiftui_rect_center(at.site.bounds);
-        const float reach = varied(record.amplitude, at.place(), [&] { return at.center(); });
-        return origin + side * turbulent((at.site.position - origin) / side, record.source, record.seed, reach * float2(1.0F, record.vertical));
+        const float2 amount = varied(record.amplitude, at.place(), [&] { return at.center(); }) * float2(1.0F, record.vertical);
+        const float2 point = (at.site.position - origin) / side;
+        const float2 shifted = turbulent(point, record.source, record.seed, amount);
+        const float2 reach = metal::abs(amount);
+        return at.site.position + side * metal::clamp(shifted - point, -reach, reach);
     }
 };
 
@@ -221,7 +227,7 @@ struct Displacement {
             const Coverage_place place{at.site.bounds, point, at.site.pixel, at.site.encoding, at.site.image};
             return record.photographic != 0U ? straight_luma(at.site.linear(color())) : covered(record.map, place, color);
         };
-        const float2 slope = relief_slope(height, at.site.position, at.site.pixel) / 8.0F;
+        const float2 slope = relief_slope(height, at.site.position, record.radius) / 8.0F;
         return at.site.position + metal::clamp(slope, -1.0F, 1.0F) * record.strength;
     }
 };
@@ -257,11 +263,15 @@ struct Emboss {
     shader_emboss record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const float2 shift = record.facing * at.site.pixel;
-        return map_straight(at.center(), [&](const half3 rgb) {
-            const half relief = half(record.strength) * (straight_luma(at.clamped(at.site.position + shift)) - straight_luma(at.clamped(at.site.position - shift)));
-            return metal::saturate(metal::mix(rgb, 0.5H, half(record.gray)) + relief);
-        });
+        const auto relief = [&]() __attribute__((always_inline)) {
+            const float2 shift = record.facing * record.radius;
+            const float high = straight_luma(float4(at.clamped(at.site.position + shift)));
+            const float low = straight_luma(float4(at.clamped(at.site.position - shift)));
+            return record.strength * (high - low);
+        };
+        const float shading = record.radius > 0.0F && record.strength != 0.0F ? relief() : 0.0F;
+        const half4 source = at.center();
+        return shading != 0.0F || record.gray > 0.0F ? map_straight(source, [&](const half3 rgb) { return metal::saturate(metal::mix(float3(rgb), record.midpoint, record.gray) + shading); }) : source;
     }
 };
 

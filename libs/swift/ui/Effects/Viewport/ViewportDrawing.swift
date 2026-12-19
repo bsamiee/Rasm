@@ -155,7 +155,7 @@ public struct ViewportDrawing: Sendable {
         try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.Drafting", usages: arguments.usages) { scope in
             scope.setRenderPipelineState(pipeline)
             scope.setArgumentTable(arguments.table, atStages: [.vertex, .fragment])
-            scope.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: segments.count * passes)
+            scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: segments.count * passes)
         }
     }
 
@@ -173,12 +173,12 @@ public struct ViewportDrawing: Sendable {
         try graph.renderPass(descriptor: .color(winding, load: .clear), label: "Viewport.Section.Winding", usages: mesh.usages) { scope in
             scope.setRenderPipelineState(sectionWinding)
             scope.setArgumentTable(mesh.table, atStages: [.vertex, .fragment])
-            scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: closedMesh.count)
+            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: closedMesh.count)
         }
         try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.Section.Fill", usages: fill.usages) { scope in
             scope.setRenderPipelineState(sectionFill)
             scope.setArgumentTable(fill.table, atStages: .fragment)
-            scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
         }
     }
 
@@ -198,29 +198,32 @@ public struct ViewportDrawing: Sendable {
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Xray", usages: geometry.usages) { scope in
             scope.setRenderPipelineState(xrayAccumulate)
             scope.setArgumentTable(geometry.table, atStages: [.vertex, .fragment])
-            scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
+            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
             scope.setRenderPipelineState(xrayResolve)
-            scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
         }
     }
 
     public func layeredTransparency(
         _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, opaquePositions: any MTLTexture, tint: SIMD4<Float>, depthBias: Float, to target: any MTLTexture,
-        into graph: inout PassGraph, load: MTLLoadAction = .load
+        into graph: inout PassGraph, tailDepthFalloff: Float = 4, tailOpacity: Float = 1, load: MTLLoadAction = .load
     ) throws(RenderingError) {
         try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
-        let settings = GlassLayersRecord(camera: camera.uniforms, tint: tint, bias: SIMD4(max(0, depthBias), 0, 0, 0))
+        let settings = GlassLayersRecord(
+            camera: camera.uniforms, tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: min(max(0, tailDepthFalloff), .greatestFiniteMagnitude), tailOpacity: min(max(0, tailOpacity), 1),
+            reserved: 0)
         let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         descriptor.imageblockSampleLength = max(glassInitialize.imageblockSampleLength, glassAccumulate.imageblockSampleLength, glassResolve.imageblockSampleLength)
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Transparency", usages: arguments.usages) { scope in
             scope.setRenderPipelineState(glassInitialize)
-            scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
             scope.setRenderPipelineState(glassAccumulate)
             scope.setArgumentTable(arguments.table, atStages: [.vertex, .fragment])
-            scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
+            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
             scope.setRenderPipelineState(glassResolve)
-            scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
+            scope.setArgumentTable(arguments.table, atStages: .fragment)
+            scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
         }
     }
 

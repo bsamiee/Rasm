@@ -176,9 +176,7 @@ extension EditorSession {
             text.apply(command, in: &selection)
             switch selection.indices(in: text) {
             case .insertionPoint: position.typing = selection.typingAttributes(in: text)
-            case .ranges:
-                document.commit(
-                    .attributed(text), selection: position, in: self, at: document.revision, version: document.version, actionName: String(localized: command.label), attributedRanges: selectedRanges)
+            case .ranges: document.commit(.attributed(text), selection: position, in: self, at: document.version, actionName: String(localized: command.label), attributedRanges: selectedRanges)
             }
         }
     }
@@ -246,7 +244,7 @@ public struct RichTextEditor: View {
                 set: { updated in
                     let ranges = localSelection.nsRanges(in: updated)
                     let position = session.position.selecting(ranges, in: String(updated.characters))
-                    session.document.commit(.attributed(updated), selection: position, in: session, at: session.document.revision, version: session.document.version)
+                    session.document.commit(.attributed(updated), selection: position, in: session, at: session.document.version)
                 })
         }
     }

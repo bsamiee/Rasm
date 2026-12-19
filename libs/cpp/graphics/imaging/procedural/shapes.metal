@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/primitives.h"
 
 namespace {
 
@@ -30,7 +30,8 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void bolt_path(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Bolt_path& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void bolt_path(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Bolt_path& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     constexpr int forks = 1 << bolt_limit_forks;
     const int2 at = int2(position);
     const auto forked = [&]() -> float4 {
@@ -45,9 +46,9 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
 [[kernel, max_total_threads_per_threadgroup(bolt_threads)]] void bolt_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> paths [[texture(1)]],
     constant Bolt_field& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
+    const uint2 position = grid_position();
     threadgroup float4 nodes[bolt_max_nodes];
     threadgroup float4 chain_boxes[bolt_max_chains];
     threadgroup float2 chain_meta[bolt_max_chains];
@@ -58,12 +59,11 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
     const uint total = channel + forks * bolt_fork_nodes;
     const uint chain_count = bolt_trunk_chains + forks;
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
-    const auto load_nodes = [&](const auto& self, const uint flat) -> uint {
+    const auto load_node = [&](const uint flat) {
         const uint spill = flat - channel;
         const uint2 texel = flat < channel ? uint2(flat, 0U) : uint2(spill % bolt_fork_nodes, 1U + spill / bolt_fork_nodes);
         const float4 node = paths.read(texel);
         nodes[flat] = float4(node.xyz, texel.x == 0U ? 0.0F : node.w);
-        return flat + group_size < total ? self(self, flat + group_size) : flat;
     };
 
     struct Bolt_chain_summary {
@@ -71,7 +71,7 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
         float2 meta;
     };
 
-    const auto build_chains = [&](const auto& self, const uint chain) -> uint {
+    const auto build_chain = [&](const uint chain) {
         const uint start = bolt_chain_start(chain);
         const float4 first = nodes[start];
         const auto summarized = [](const float4 box, const float widest, const bool active) { return Bolt_chain_summary{box, active ? float2(widest, 2.0F * widest) : float2(-1.0F, 0.0F)}; };
@@ -85,11 +85,10 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
         const Bolt_chain_summary summary = scan(scan, 1U, float4(first.xy, first.xy), first.z, false);
         chain_boxes[chain] = summary.box;
         chain_meta[chain] = summary.meta;
-        return chain + group_size < chain_count ? self(self, chain + group_size) : chain;
     };
-    static_cast<void>(lane < total ? load_nodes(load_nodes, lane) : 0U);
+    each(lane, total, group_size, load_node);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    static_cast<void>(lane < chain_count ? build_chains(build_chains, lane) : 0U);
+    each(lane, chain_count, group_size, build_chain);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto nearest_trunk = [&]() {
         const auto pick = [&](const auto& self, const uint c, const uint best_c, const float best_d2) __attribute__((always_inline)) -> uint {
@@ -108,10 +107,7 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
         const Field_sample merged = field_union(Field_sample{held.x, held.y}, field_capsule(point, a.xy, b.xy, a.z, b.z), 0.0F);
         return b.w == 0.0F ? held : float2(merged.distance, merged.width);
     };
-    const auto traced = [&](const auto& self, const float2 held, const uint k) -> float2 {
-        const float2 next = joined(held, first_chain, k);
-        return k + 1U < bolt_chain_segments ? self(self, next, k + 1U) : next;
-    };
+    const auto traced = [&](const uint k, const float2 held) __attribute__((always_inline)) { return joined(held, first_chain, k); };
     const auto sweep_chains = [&](const auto& self, const float2 best, const uint index) -> float2 {
         const uint chain = index / bolt_chain_segments;
         const float2 meta = chain_meta[chain];
@@ -122,7 +118,8 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
         const uint following = pruned ? index + bolt_chain_segments : index + 1U;
         return following < chain_count * bolt_chain_segments ? self(self, next, following) : next;
     };
-    const float2 stroke = sweep_chains(sweep_chains, traced(traced, float2(field_empty().distance, field_empty().width), 0U), 0U);
+    const auto [distance, width] = field_empty();
+    const float2 stroke = sweep_chains(sweep_chains, fold(0U, bolt_chain_segments, 1U, float2(distance, width), traced), 0U);
     const bool glowing = parameters.reach > 0.0F && stroke.y > 0.0F && parameters.gain > 0.0F;
     const float halo = glowing ? bolt_halo(stroke.x, stroke.y, parameters.reach, parameters.gain) : 0.0F;
     const float sheath = glowing ? bolt_sheath(stroke.x, stroke.y, parameters.reach, parameters.gain) : 0.0F;
@@ -132,8 +129,8 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
 [[kernel]] void shape_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> distances [[texture(1)]],
     metal::texture2d<float, metal::access::read> colors [[texture(2)]],
-    constant Shape_layer& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Shape_layer& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 sampled = distances.read(position);
     const Field_sample field{sampled.x, sampled.y};
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
@@ -142,10 +139,9 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
     output.write(shape_paint(coverage, fill, colors.read(uint2(0U))), position);
 }
 
-[[kernel]] void shape_copies(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-    const device uchar* const buffer [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void shape_copies(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], const device uchar* const buffer [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const device Shape_copies& parameters = *reinterpret_cast<const device Shape_copies*>(buffer);
     const float2 extent = float2(texture_extent(output));
     const float pixel = 1.0F / metal::min(extent.x, extent.y);

@@ -1,6 +1,11 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
+#include "graphics/shading/fields.h"
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr constant float deposit_units = 0x1p12F;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -49,24 +54,35 @@
     const uint2 size(trail.get_width(), trail.get_height());
     const float2 extent = float2(size);
     const float4 agent = agents[index];
-    const auto moved = [&] {
+    const auto advance = [&] {
         const float2 heading = bearing(agent.z);
-        const float2 spread = bearing(sensor.y);
-        const auto response = [&](const float2 toward) {
-            const float2 p = (agent.xy + toward * sensor.x) / extent;
-            return trail.sample(linear, p).r + food.sample(linear, p).r * sensor.w;
+        const auto steered = [&] {
+            const auto spread = rotation(sensor.y);
+            const auto response = [&](const float2 toward) {
+                const float2 p = (agent.xy + toward * sensor.x) / extent;
+                const float level = trail.sample(linear, p).r;
+                return sensor.w > 0.0F ? metal::fma(food.sample(linear, p).r, sensor.w, level) : level;
+            };
+            const float center = response(heading);
+            const float left = response(heading * spread);
+            const float right = response(spread * heading);
+            const auto choose = [&] { return left == right ? (unit_draws(pcg(uint3(index, key.x, key.y))).x - 0.5F) * 2.0F : metal::sign(right - left); };
+            return center >= metal::max(left, right) ? agent.z : coordinate_remainder(metal::fma(sensor.z, choose(), agent.z), math_tau);
         };
-        const float center = response(heading);
-        const float left = response(heading * rotation(spread));
-        const float right = response(rotation(spread) * heading);
-        const float bias = left == right ? (unit_draws(pcg(uint3(index, key.x, key.y))).x - 0.5F) * 2.0F : metal::sign(right - left);
-        const float angle = agent.z + sensor.z * (center >= metal::max(left, right) ? 0.0F : bias);
-        return float4(metal::fract((agent.xy + bearing(angle) * movement.x) / extent) * extent, angle, agent.w);
+        const float angle = sensor.x > 0.0F && sensor.z > 0.0F ? steered() : agent.z;
+        const float2 direction = angle == agent.z ? heading : bearing(angle);
+        const float2 position = metal::fract((agent.xy + direction * movement.x) / extent) * extent;
+        agents[index] = float4(position, angle, agent.w);
+        const float exact = metal::clamp(metal::min(deposit_units * movement.y, movement.z) * agent.w, 0.0F, movement.z);
+        const float fraction = metal::fract(exact);
+        const uint amount = uint(exact) + uint(fraction > 0.0F && unit_draws(pcg(uint4(index, key.x, key.y, 2U))).x < fraction);
+        const auto publish = [&] {
+            const uint2 at = metal::min(uint2(position), size - 1U);
+            return metal::atomic_fetch_add_explicit(deposits + at.y * size.x + at.x, amount, metal::memory_order_relaxed);
+        };
+        return amount > 0U ? publish() : 0U;
     };
-    const float4 next = agent.w > 0.0F ? moved() : agent;
-    const uint2 deposit = metal::min(uint2(next.xy), size - 1U);
-    metal::atomic_fetch_add_explicit(deposits + deposit.y * size.x + deposit.x, uint(metal::clamp(movement.y * agent.w, 0.0F, movement.z)), metal::memory_order_relaxed);
-    agents[index] = next;
+    static_cast<void>(agent.w > 0.0F ? advance() : 0U);
 }
 
 [[kernel]] void trail_agents_diffuse(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -80,9 +96,14 @@
     const uint2 size(trail.get_width(), trail.get_height());
     const float2 center = float2(gid) + 0.5F;
     const float radius = 0.5F * decay_diffusion.z;
-    const auto corner = [&](const float2 offset) { return trail.sample(linear, (center + offset * radius) / float2(size)).r; };
-    const float blur = 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F, -1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F)));
-    const float level = metal::mix(trail.read(gid).r, blur, decay_diffusion.y) * decay_diffusion.x + float(deposits[gid.y * size.x + gid.x]) * 0x1p-12F;
+    const float current = trail.read(gid).r;
+    const auto diffused_level = [&] {
+        const auto corner = [&](const float2 offset) { return trail.sample(linear, (center + offset * radius) / float2(size)).r; };
+        const float blur = 0.25F * (corner(float2(-1.0F)) + corner(float2(1.0F, -1.0F)) + corner(float2(-1.0F, 1.0F)) + corner(float2(1.0F)));
+        return metal::mix(current, blur, decay_diffusion.y);
+    };
+    const float diffuse = decay_diffusion.y > 0.0F && radius > 0.0F ? diffused_level() : current;
+    const float level = metal::fma(diffuse, decay_diffusion.x, float(deposits[gid.y * size.x + gid.x]) / deposit_units);
     diffused.write(float4(level), gid);
-    output.write(premultiply(tint, 1.0F - metal::fast::exp(-level)), gid);
+    output.write(premultiply(tint, optical_coverage(level)), gid);
 }

@@ -64,6 +64,7 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     public var plan: NavigationPlan<Route> { NavigationPlan(path: state.history.path.map(\.route), presentation: state.presentation?.route) }
     var entries: [Entry] { state.history.path }
     var presented: Entry? { state.presentation }
+    var pathAddress: [UUID] { root + entries.map(\.id) }
     private var registry: NavigationCheckpointRegistry { parent?.registry ?? localRegistry }
     private var root: [UUID] { (parent?.address ?? []) + [rootID] }
 

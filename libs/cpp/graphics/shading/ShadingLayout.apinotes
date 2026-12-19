@@ -34,6 +34,7 @@ Tags:
   - {Name: view_to_world, SwiftName: viewToWorld}
 - {Name: metal_iris_parameters, SwiftName: IrisParameters}
 - {Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters}
+- {Name: metal_light_leak_parameters, SwiftName: LightLeakParameters}
 - {Name: metal_optical_material, SwiftName: OpticalMaterial, EnumKind: CFClosedEnum}
 
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
@@ -67,7 +68,10 @@ Tags:
   - {Name: scale_y, SwiftName: scaleY}
   - {Name: drift_x, SwiftName: driftX}
   - {Name: drift_y, SwiftName: driftY}
-- {Name: metal_noise_parameters, SwiftName: NoiseParameters}
+- Name: metal_noise_parameters
+  SwiftName: NoiseParameters
+  Fields:
+  - {Name: fourth_coordinate, SwiftName: fourthCoordinate}
 - Name: metal_normals_parameters
   SwiftName: RandomNormalParameters
   Fields:

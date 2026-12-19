@@ -45,7 +45,16 @@ public struct EncodedError: Encodable, Sendable {
         public let parent: Int?
         public let depth: Int
 
-        public var underlyingErrors: [any Error] { (original as? any ModuleError)?.underlyingErrors ?? bridged.underlyingErrors }
+        public var underlyingErrors: [any Error] {
+            switch original {
+            case let failure as any ModuleError: return failure.underlyingErrors
+            default:
+                let info = (original as? any CustomNSError)?.errorUserInfo ?? bridged.userInfo
+                let single = info[NSUnderlyingErrorKey] as? any Error
+                let multiple = (info[NSMultipleUnderlyingErrorsKey] as? [Any] ?? []).compactMap { $0 as? any Error }
+                return [single].compactMap(\.self) + multiple
+            }
+        }
 
         fileprivate init(_ error: any Error, parent: Int?, depth: Int) {
             original = error

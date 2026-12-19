@@ -3,14 +3,6 @@ public import Foundation
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum JSONLines: Sendable {
-    // --- [CONFIGURATION]
-
-    public struct Configuration: Equatable, Sendable {
-        public var maxBytes: Int
-
-        public init(maxBytes: Int = .max) { self.maxBytes = max(0, maxBytes) }
-    }
-
     // --- [CONSTANTS]
 
     private static let newline = UInt8(ascii: "\n")
@@ -109,13 +101,7 @@ public enum JSONLines: Sendable {
         }
     }
 
-    public static func chunks<Source: AsyncSequence>(_ source: Source, configuration: Configuration) -> Chunks<Source> where Source.Element == Data {
-        Chunks(source: source, maxBytes: configuration.maxBytes)
-    }
-
-    public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int = .max) -> Chunks<Source> where Source.Element == Data {
-        chunks(source, configuration: Configuration(maxBytes: maxBytes))
-    }
+    public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int = .max) -> Chunks<Source> where Source.Element == Data { Chunks(source: source, maxBytes: max(0, maxBytes)) }
 }
 
 extension JSONLines.Chunks: Sendable where Source: Sendable {}

@@ -52,10 +52,10 @@ static inline auto correction(const uint id, const uint bins, const Cumulative& 
     return metal::all(totals > 0.0F) ? 2.0F * span * (quantile() - original) : 0.0F;
 }
 
-static inline auto remapped(const float3 rgb, const float3 direction, const metal::texture2d<float> curve) -> float3 {
+static inline auto remapped(const float3 rgb, const float3 direction, const metal::texture2d<float> curve, const float adaptation) -> float3 {
     const float3 lab = rgb_to_oklab(rgb);
     const float correction = curve.sample(linear, float2(coordinate(metal::dot(lab, direction)), 0.5F)).r;
-    return oklab_to_rgb(lab + 0.75F * correction * direction);
+    return oklab_to_rgb(lab + adaptation * correction * direction);
 }
 
 template <typename Read>

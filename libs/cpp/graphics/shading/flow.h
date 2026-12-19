@@ -67,15 +67,6 @@ static inline auto clamp_history_aabb(const float3 history, const float3 low, co
     return reach > 1.0F ? center + offset / reach : history;
 }
 
-static inline auto simd_fastest_velocity(const float4 candidate) -> float4 {
-    const auto faster = [](const float4 left, const float4 right) { return metal::length_squared(right.xy) > metal::length_squared(left.xy) ? right : left; };
-    const float4 s1 = faster(candidate, metal::simd_shuffle_xor(candidate, ushort(1U)));
-    const float4 s2 = faster(s1, metal::simd_shuffle_xor(s1, ushort(2U)));
-    const float4 s4 = faster(s2, metal::simd_shuffle_xor(s2, ushort(4U)));
-    const float4 s8 = faster(s4, metal::simd_shuffle_xor(s4, ushort(8U)));
-    return faster(s8, metal::simd_shuffle_xor(s8, ushort(16U)));
-}
-
 template <typename Depth, typename Motion, typename Project>
 static inline auto flow_camera_velocity(const Depth depth, const Motion record, const uint2 id, const Project projected) -> float4 {
     const uint2 size = depth.extent();
@@ -92,17 +83,11 @@ static inline auto flow_camera_velocity(const Depth depth, const Motion record, 
 template <typename Motion>
 static inline auto flow_camera_maximum(const metal::texture2d<float, metal::access::read> velocity, const Motion record, const uint2 id, const uint lane, const uint lanes) -> float4 {
     const uint2 extent = texture_extent(velocity);
-    const uint count = record.tile * record.tile;
-    const auto texel = [&](const uint step) { return flow_tile_position(id, step, record.tile); };
-    const auto fastest = [&](const auto& self, const float4 held, const uint step) -> float4 {
-        const auto faster = [&] {
-            const uint2 at = texel(step);
-            const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
-            return metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
-        };
-        return step < count ? self(self, faster(), step + lanes) : held;
-    };
-    return fastest(fastest, float4(0.0F), lane);
+    return fold(lane, record.tile * record.tile, lanes, float4(0.0F), [&](const uint step, const float4 held) __attribute__((always_inline)) {
+        const uint2 at = flow_tile_position(id, step, record.tile);
+        const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
+        return metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
+    });
 }
 
 template <typename Depth>

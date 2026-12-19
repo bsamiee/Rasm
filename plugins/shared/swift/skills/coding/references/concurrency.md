@@ -59,28 +59,34 @@ actor SharedResourceCache<Key: Hashable & Sendable, Value: Sendable, Failure: Er
 
 ## [03]-[REPLIES_BY_ID]
 
-Connections answering requests out of order hold one waiting reader per request ID. `Continuation` is `~Copyable` and no `Dictionary` value, so each request waits on a one-element `AsyncStream`, which ends by itself when its task is cancelled:
+Connections answering out of order store a copyable `AsyncStream.Continuation` per outstanding request. A fresh ID gives sending, cancellation, and resolution one registration to release.
 
 ```swift
-final class Replies<ID: Hashable & Sendable, Value: Sendable, Failure: Error>: Sendable {
-    private let waiting = Mutex<[ID: AsyncStream<Result<Value, Failure>>.Continuation]?>([:])
+final class Replies<Value: Sendable, Failure: Error>: Sendable {
+    private let waiting = Mutex<[UUID: AsyncStream<Result<Value, Failure>>.Continuation]?>([:])
 
-    func reply(to id: ID, ended: Failure, after send: () async throws(Failure) -> Void) async throws(Failure) -> Value {
+    func reply(ended: Failure, after send: (UUID) async throws(Failure) -> Void) async throws(Failure) -> Value {
+        let id = UUID()
         let (replies, reply) = AsyncStream<Result<Value, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
         try (waiting.withLock { $0?[id] = reply }.map(Result<Void, Failure>.success) ?? .failure(ended)).get()
-        defer { waiting.withLock { _ = $0?.removeValue(forKey: id) } }
-        try await send()
+        defer { waiting.withLock { $0?.removeValue(forKey: id) }?.finish() }
+        try await send(id)
         return try await (replies.first { _ in true } ?? .failure(ended)).get()
     }
 
-    func resolve(_ id: ID, with outcome: Result<Value, Failure>) { waiting.withLock { $0?[id] }?.yield(outcome) }
+    func resolve(_ id: UUID, with outcome: Result<Value, Failure>) {
+        _ = waiting.withLock { $0?.removeValue(forKey: id) }.map { reply in
+            reply.yield(outcome)
+            reply.finish()
+        }
+    }
 
     func close() { waiting.withLock { $0.take() ?? [:] }.values.forEach { $0.finish() } }
 }
 ```
 
-- Registering ahead of `send` catches a reply arriving before `send` returns, and `.bufferingOldest(1)` drops a repeated one
-- Cancellation, `close()`, and a request made after it each throw `ended`, as a stream without a value ends as `nil`
+- Register before `send` so an early reply reaches its buffer. Remove the registration before publishing its terminal result
+- Translate an empty stream to the failure the API promises. Distinguish cancellation and transport closure when callers recover differently
 - Group children have no handle, so a served call its peer can cancel runs in a `Task` stored by ID, which its group child awaits
 - Children awaiting such a task cancel it in `withTaskCancellationHandler`, as cancelling a group never reaches an unstructured `Task`
 
@@ -101,8 +107,9 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 }
 ```
 
-- Groups await every child before returning, so work never checking cancellation holds the race past its deadline
-- Returning `nil` from the deadline child on cancellation guarantees a cancelled caller receives the work child's actual outcome
+- Groups join all children before returning. Work that ignores cancellation can run past a deadline even after the timer wins
+- Compare the work's finish instant with the deadline when policy depends on timing. Omit the timer's result when its sleep is cancelled
+- Ordered concurrent mapping refills one slot per completion. Return a complete result on success and model skipped work when admission can stop early
 - `addImmediateTask` and `addImmediateTaskUnlessCancelled` run a child to its first suspension before they return
 - `group.first(where:)` in a group closure isolated to an actor fails as a data race, so a `MainActor` default needs a `nonisolated` race function
 - Bounded-width task groups seed `min(limit, items.count)` initial tasks, then submit one pending item per completed child
@@ -139,16 +146,25 @@ func awaitHostCallback<Value: Sendable, E: Error>(
     ended: E, start: (@escaping @Sendable (Result<Value, E>) -> Void) -> Void, cancel: @escaping @Sendable () -> Void
 ) async throws(E) -> Value {
     let (results, sink) = AsyncStream<Result<Value, E>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-    sink.onTermination = { _ in cancel() }
-    start { sink.yield($0) }
+    sink.onTermination = { termination in
+        switch termination {
+        case .cancelled: cancel()
+        case .finished: ()
+        @unknown default: ()
+        }
+    }
+    start {
+        sink.yield($0)
+        sink.finish()
+    }
     return try await (results.first { _ in true } ?? .failure(ended)).get()
 }
 ```
 
 - Delegate-based APIs hold the stream's `Continuation` as a `let` on the delegate object, which is `Sendable` and `Copyable`
 - Make the stream and set `onTermination` before calling the start function, so an immediate synchronous callback lands in its buffer
-- Awaiting the stream in a task already cancelled ends it at once, so `onTermination` cancels a host request `start` already made
-- `onTermination` runs after a completion too, so `cancel` of a finished request does nothing
+- `onTermination` observes stream termination. A task cancelled before stream consumption can still call `start`
+- Coordinate registration and cancellation through one request owner when either can arrive first. Cancel handles after releasing the state lock
 
 ## [07]-[PRIORITY_ESCALATION_AND_REGION_ISOLATION]
 
@@ -171,8 +187,9 @@ final class Frame {
 @concurrent func processIsolated(_ frame: sending Frame) async -> Int { frame.payload.count }
 ```
 
-- Swift 6.5 runtimes call the handler once at install with the current priority, so a handler acts on a `newPriority` above the one it saw
-- `sending` transfers a non-`Sendable` class instance when the caller performs zero reads or writes after the call
+- Keep priority changes idempotent because the handler receives the current priority at installation
+- `sending` transfers an isolation region. Transfer is valid when no remaining use can access its non-`Sendable` aliases
+- Return a `Sendable` projection from `Mutex.withLock`, or move a disconnected value out of its `inout sending` storage with `take()`
 - Child tasks calling a static member or `init` of a generic `T` need `T: SendableMetatype`, which `Sendable` implies
 - `: ~Sendable` stops inference on a struct, enum, or global-actor class, and any other class infers no `Sendable` without it
 - `isolated deinit` schedules synchronous teardown on the owning actor or `@MainActor` executor when the final reference drops

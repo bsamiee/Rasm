@@ -220,7 +220,9 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
             item.expandedInterfaceDelegate = nil
             item.menu = nil
             item.button?.removeTarget(self, action: #selector(handlePrimaryAction), for: .primaryActionTriggered)
+            let preferences = StatusItemPreferenceKeys.preservedValues(for: autosaveName, in: defaults)
             NSStatusBar.system.removeStatusItem(item)
+            StatusItemPreferenceKeys.restore(preferences, into: defaults)
         }
     }
 

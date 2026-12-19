@@ -94,7 +94,7 @@ public closed record ProceduralField {
                select new Glyphs(glyphs, font, cell, columns, atlas);
     }
 
-    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
+    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed, float FourthCoordinate = 0f) : ProceduralField;
 
     public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
 
@@ -128,9 +128,8 @@ public closed record ProceduralField {
         : ProceduralField;
 
     public sealed record Starfield(
-        PointScatter Stars, RampTable StarColors, Vector2 Streak, float Flight, float Halo, float Spikes, int Points, float Twinkle, float TwinkleRate, NoiseSource Nebula,
-        RampTable NebulaColors, float NebulaDensity, Option<float> NebulaExposure, float Dust, float SkyExposure, ColorEncoding Encoding,
-        Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
+        Effects.Starfield Settings, PointScatter Stars, RampTable StarColors, Vector2 Streak, float Flight, RampTable NebulaColors,
+        Option<PixelPass> NebulaMask, Option<PixelPass> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
 
     // --- [CELLS]
 

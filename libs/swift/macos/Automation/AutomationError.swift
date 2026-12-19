@@ -135,6 +135,7 @@ extension AutomationError.Reason {
             case .foundation(let cause): .foundation(cause)
             case .file(let failure): .file(failure)
             case .process(let failure): .process(failure)
+            case .attempts(let errors): .attempts(errors.map(AutomationError.init))
             case .undeclared, .invalidDefinition, .encodingFailed, .activating, .osa, .notPermitted, .undelivered, .unanswered, .replied: .event(error)
             case .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint: .foundation(error as NSError)
             }

@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 
 #include "effect.h"
-#include "graphics/effects/pair.h"
+#include "graphics/effects/image_pair.h"
 #include "graphics/effects/transitions.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
@@ -53,11 +53,12 @@ struct Layer_sources {
     metal_pixel_encoding pixels;
     Image destination;
 
-    auto from(const float2 uv) const -> float4 { return display_decoded(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw)), pixels); }
+    auto raw_from(const float2 uv) const -> half4 { return layer.sample(metal::fma(metal::saturate(uv), bounds.zw, bounds.xy)); }
+
+    auto from(const float2 uv) const -> float4 { return display_decoded(float4(raw_from(uv)), pixels); }
 
     auto coverage(const shader_coverage mask, const float2 uv) const -> float {
-        const float2 position = bounds.xy + uv * bounds.zw;
-        return covered(mask, {bounds, position, 1.0F, pixels.encoding, mask_of(destination)}, [&] { return layer.sample(position); });
+        return covered(mask, {bounds, metal::fma(uv, bounds.zw, bounds.xy), 1.0F, pixels.encoding, mask_of(destination)}, [&] { return raw_from(uv); });
     }
 
     auto arriving(const float2 uv) const -> float4 {
@@ -67,7 +68,7 @@ struct Layer_sources {
 
     auto to(const float2 uv) const -> float4 { return display_decoded(arriving(uv), pixels); }
 
-    auto field(const float2 uv) const -> float4 { return bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp); }
+    auto field(const float2 uv) const -> float4 { return grid.count != 0U ? bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,10 +76,14 @@ struct Layer_sources {
 template <typename Transition, typename Image>
 static inline auto paired_layer(const float2 position, const Transition transition, const float progress, const Layer_sources<Image> sources) -> half4 {
     const float4 bounds = sources.bounds;
-    const Pair_location location{swiftui_normalized_uv(position, bounds), metal::max(bounds.zw, 1e-4F), bounds.zw, float2(sources.destination.get_width(), sources.destination.get_height())};
-    const auto applied = [&]() { return display_encoded(paired(transition, location, progress, sources), sources.pixels); };
-    const auto endpoint = [&](const bool incoming) { return incoming ? sources.arriving(location.uv) : float4(sources.layer.sample(position)); };
-    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(pair_transition(progress, endpoint, applied)) : half4(0.0H);
+    const float2 extent = metal::max(bounds.zw, 1e-4F);
+    const float2 uv = (position - bounds.xy) / extent;
+    const auto applied = [&]() {
+        const Pair_location location{uv, extent, bounds.zw, float2(sources.destination.get_width(), sources.destination.get_height())};
+        return display_encoded(paired(transition, location, progress, sources), sources.pixels);
+    };
+    const auto endpoint = [&](const bool incoming) { return incoming ? sources.arriving(uv) : float4(sources.layer.sample(position)); };
+    return metal::all(uv == metal::saturate(uv)) ? half4(pair_transition(progress, endpoint, applied)) : half4(0.0H);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

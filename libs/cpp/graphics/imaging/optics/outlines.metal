@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/outlines.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
@@ -15,9 +16,13 @@ namespace {
 template <typename Edge>
 inline auto marked(const metal::texture2d<float, metal::access::read> depth, const metal::texture2d<float, metal::access::read> prior, const uint first, const uint2 position, const Edge edge)
     -> float4 {
-    const auto crossed = [=](const uint2 partner) { return metal::all(partner < texture_extent(depth)) && edge(partner) ? depth.read(partner).r : NAN; };
+    const uint2 extent = texture_extent(depth);
+    const auto crossed = [=](const uint2 offset) {
+        const uint2 partner = position + offset;
+        return metal::all(partner < extent) && edge(partner) ? depth.read(partner).r : NAN;
+    };
     const float own = depth.read(position).r;
-    const float4 others = float4(crossed(position + uint2(1, 0)), crossed(position - uint2(1, 0)), crossed(position + uint2(0, 1)), crossed(position - uint2(0, 1)));
+    const float4 others(crossed(uint2(1U, 0U)), crossed(uint2(~0U, 0U)), crossed(uint2(0U, 1U)), crossed(uint2(0U, ~0U)));
     const float2 nearest = metal::fmin(others.xy, others.zw);
     const float4 held = first != 0U ? float4(0.0F, 0.0F, own, 0.0F) : prior.read(position);
     return float4(metal::max(held.xy, float2(metal::any(own < others), metal::any(own >= others))), metal::fmin(held.z, metal::fmin(nearest.x, nearest.y)), 0.0F);
@@ -31,8 +36,8 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     metal::texture2d<float, metal::access::read> guide [[texture(1)]],
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
-    constant Outlines_identity_parameters& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Outlines_identity_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     output.write(marked(depth, prior, parameters.first, position, [=, own = guide.read(position).r](const uint2 partner) { return guide.read(partner).r != own; }), position);
 }
 
@@ -40,8 +45,8 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     metal::texture2d<float, metal::access::read> guide [[texture(1)]],
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
-    constant Outlines_crease_parameters& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Outlines_crease_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float3 own = guide.read(position).rgb;
     const auto creased = [=, squared = metal::length_squared(own)](const uint2 partner) {
         const float3 other = guide.read(partner).rgb;
@@ -55,12 +60,12 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
     constant Outlines_silhouette_parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 position = grid_position(origin);
     const int2 at = int2(position);
+    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const auto tap = [&](const int2 offset) {
-        const float value = clamped(guide, at + offset).r;
+        const float value = guide.read(edge, at, offset).r;
         return surface_depth(value) ? (parameters.orthographic == 0U ? 1.0F / value : value) : 0.0F;
     };
     const auto steep = [&](const auto bend, const float level) { return bend * bend > parameters.step_squared * level * level; };
@@ -80,22 +85,21 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
 [[kernel]] void outline_claim(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> marks [[texture(1)]],
     metal::texture2d<float, metal::access::read> claims [[texture(2)]],
-    constant Outline_claim& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Outline_claim& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const float4 mark = marks.read(position);
     const float claimed = parameters.first != 0 ? 0.0F : claims.read(position).w;
     output.write(float4(metal::select(float2(0.0F), mark.xy, claimed == 0.0F), mark.z, metal::max3(claimed, mark.x, mark.y)), position);
 }
 
-[[kernel]] void outline_seeds(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> claims [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void outline_seeds(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> claims [[texture(1)]]) {
+    const uint2 position = grid_position();
     output.write(metal::select(float4(-1.0F), float4(position.xyxy), claims.read(position).xxyy > 0.0F), position);
 }
 
-[[kernel]] void jump_flood(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> labels [[texture(1)]],
-    constant Jump_flood& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void jump_flood(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> labels [[texture(1)]], constant Jump_flood& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     output.write(jump_flood_step(labels, position, parameters.step), position);
 }
 
@@ -105,8 +109,8 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     metal::texture2d<float, metal::access::read> light [[texture(3)]],
     metal::texture2d<float, metal::access::read> taper [[texture(4)]],
     metal::texture2d<float, metal::access::read> layer [[texture(5)]],
-    constant Outlines_parameters& parameters [[buffer(0)]],
-    const uint2 position [[thread_position_in_grid]]) {
+    constant Outlines_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
     const uint seed = as_type<uint>(parameters.seed);
     const float2 pixel = float2(position);
     const auto wandering = [&] {
@@ -143,4 +147,10 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
         return blend_normal_premul(mark * float4(light.read(uint2(0U)).rgb, 1.0F), held);
     };
     output.write(side.x >= 0.0F ? painted() : held, position);
+}
+
+[[kernel]] void image_seed_distance(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> labels [[texture(1)]]) {
+    const uint2 position = grid_position();
+    const float4 nearest = labels.read(position);
+    output.write(float4(nearest.x >= 0.0F ? metal::fast::distance(float2(position), nearest.xy) : INFINITY), position);
 }

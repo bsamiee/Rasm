@@ -202,7 +202,6 @@ public import UnixSignals
     private nonisolated static func logCrashReports(to logger: Logger) {
         let defaults = UserDefaults.standard
         let scan = CrashReportMonitor().scan(since: defaults.object(forKey: CrashReportMonitor.sinceKey) as? Date)
-        defaults.set(scan.scannedAt, forKey: CrashReportMonitor.sinceKey)
         scan.failures.forEach { logger.warning("Crash report read failed", error: $0) }
         scan.reports.forEach { entry in
             switch entry.json {
@@ -210,6 +209,7 @@ public import UnixSignals
             case .failure(let error): logger.warning("Crash report encode failed", error: error)
             }
         }
+        defaults.set(scan.scannedAt, forKey: CrashReportMonitor.sinceKey)
     }
 }
 

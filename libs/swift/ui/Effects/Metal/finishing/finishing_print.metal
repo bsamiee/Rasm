@@ -104,7 +104,8 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const auto term = [&](const int step) { return float2(response.sample(artwork_pixel, p + float(step) * reach * local.yz).x, 1.0F) * gaussian_weight(float(step * step), 1.25F); };
     const auto sum = [&](const auto... step) { return (... + term(step)); };
     const float2 mean = sum(-3, -2, -1, 0, 1, 2, 3);
-    const float coverage = metal::smoothstep(record.threshold, record.threshold + record.softness, mean.x / mean.y);
+    const float shift = mean.x / mean.y - record.threshold;
+    const float coverage = metal::smoothstep(0.0F, 1.0F, shift / metal::max(record.softness, FLT_MIN));
     output.write(ink_tone(record.ink, record.paper, coverage, source.read(id).a), id);
 }
 
@@ -117,12 +118,15 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const constant shader_hatch_layer* const layers [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float4 input = source.read(id);
-    const float3 form = tensor_direction(tensor.read(id).xyz);
-    const float2 heading = metal::mix(bearing(record.angle * 2.0F), -form.xy, metal::smoothstep(0.05F, 0.4F, form.z));
-    const metal::float2x2 turned = rotation(record.angle - 0.5F * metal::precise::atan2(heading.y, heading.x));
+    const auto orientation = [&] {
+        const float3 form = tensor_direction(tensor.read(id).xyz);
+        const float2 heading = metal::mix(bearing(record.angle * 2.0F), -form.xy, record.orientation_strength * metal::smoothstep(0.05F, 0.4F, form.z));
+        return metal::length_squared(heading) > FLT_EPSILON ? record.angle - 0.5F * metal::precise::atan2(heading.y, heading.x) : 0.0F;
+    };
+    const metal::float2x2 turned = rotation(metal::is_null_texture(tensor) ? 0.0F : orientation());
     const float2 at = texel_center(id);
     const float shade = ink_shade(input);
-    const auto uncovered = [&](const auto& self, const float held, const uint index) -> float {
+    const auto uncovered = [&](const uint index, const float held) {
         const auto passed = [&](const constant shader_hatch_layer& layer) {
             const float2 canvas = rotation(-(layer.angle + record.angle)) * at;
             const float2 pitch(metal::max(layer.spacing, layer.length * 0.85F), layer.spacing);
@@ -130,16 +134,15 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
             const float3 draws = unit_draws(pcg(uint3(as_type<uint2>(int2(cell)), record.seed + index)));
             const float2 origin = (cell + 0.5F + (draws.xy - 0.5F) * layer.jitter) * pitch;
             const float2 local = turned * (canvas - origin);
-            const float tone = metal::smoothstep(layer.onset, layer.onset + layer.softness, shade);
+            const float tone = metal::smoothstep(0.0F, 1.0F, (shade - layer.onset) / layer.softness);
             const float length = layer.length * metal::mix(0.5F, 1.0F, draws.z);
             const float mark = field_stroke(local.y, layer.pressure * metal::mix(0.55F, 1.0F, draws.y), 1.0F);
             const float cap = 1.0F - metal::smoothstep(0.6F * length, length, metal::abs(local.x) * 2.0F);
             return 1.0F - mark * cap * tone;
         };
-        const auto next = [&] { return self(self, shade > layers[index].onset ? held * passed(layers[index]) : held, index + 1U); };
-        return index < record.layers ? next() : held;
+        return shade > layers[index].onset ? held * passed(layers[index]) : held;
     };
-    output.write(ink_tone(record.ink, record.paper, 1.0F - uncovered(uncovered, 1.0F, 0U), input.a), id);
+    output.write(ink_tone(record.ink, record.paper, 1.0F - fold(0U, record.layers, 1U, 1.0F, uncovered), input.a), id);
 }
 
 // --- [WATERCOLOR]
@@ -185,7 +188,7 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const uint2 id [[thread_position_in_grid]]) {
     const float2 at = texel_center(id);
     const float2 field = at / record.scale;
-    const float2 tide(gradient_noise(field, record.seed), gradient_noise(field, branch(record.seed, 1U)));
+    const float2 tide = record.bleed > 0.0F || record.bloom > 0.0F ? float2(gradient_noise(field, record.seed), gradient_noise(field, branch(record.seed, 1U))) : float2(0.0F);
     const float2 phase = at + record.bleed * tide;
     const float4 paint = unpremultiply(pigment.sample(artwork_pixel, phase));
     const float difference = metal::fast::length(central_difference([&](const float2 p) { return straight_luma(pigment.sample(artwork_pixel, p)); }, phase, 1.0F));
@@ -196,8 +199,13 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
         return (... || (label(step) != own));
     };
     const bool border = !metal::is_null_texture(regions) && bordered(int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1));
-    const float edge = border ? 1.0F : metal::smoothstep(0.015F, 0.15F, difference);
-    const float height = paper.sample(artwork_uv, at * record.paper_repeat / float2(texture_extent(pigment))).r;
+    const float edge = border ? 1.0F : metal::smoothstep(record.edge_range.x, record.edge_range.y, difference);
+    const auto height_at = [&] {
+        const float2 extent = float2(texture_extent(pigment));
+        const float2 surface = rotation(record.paper_angle) * (at - 0.5F * extent) + 0.5F * extent;
+        return paper.sample(artwork_uv, surface * record.paper_repeat / extent).r;
+    };
+    const float height = record.granulation > 0.0F ? height_at() : 0.5F;
     const float density = metal::max(0.0F, 1.0F + record.edge_darkening * edge + record.granulation * (height - 0.5F) + record.bloom * tide.y * edge);
     const float3 absorbed = metal::fast::powr(metal::clamp(paint.rgb, 1e-5F, 1.0F), float3(density));
     output.write(float4((absorbed + metal::max(0.0F, paint.rgb - 1.0F)) * paint.a, paint.a), id);
@@ -208,28 +216,31 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
 [[kernel]] void spot_ink(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant shader_spot_ink& record [[buffer(0)]],
+    constant shader_ink_plate* const inks [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float4 original = source.read(id);
     const float3 target = plate_density(unpremultiply(original).rgb, record.paper);
-    const auto density = [&](const uint i) { return i < record.count ? plate_density(record.plates[i].color, record.paper) : float3(0.0F); };
+    const auto density = [&](const uint i) { return i < record.count ? plate_density(inks[i].color, record.paper) : float3(0.0F); };
     const metal::float4x3 plates(density(0U), density(1U), density(2U), density(3U));
     const float4 projected = target * plates;
-    const metal::float4x4 gram = metal::transpose(plates) * plates + metal::float4x4(0.002F);
-    const float stride = 1.0F / metal::max(0.01F, metal::length_squared(plates[0]) + metal::length_squared(plates[1]) + metal::length_squared(plates[2]) + metal::length_squared(plates[3]));
-    const auto solved = [&](const auto& self, const float4 value, const uint step) -> float4 {
-        return step < 18U ? self(self, metal::saturate(value + stride * (projected - gram * value)), step + 1U) : value;
-    };
-    const float4 coverage = solved(solved, float4(0.0F), 0U);
+    const metal::float4x4 gram = metal::transpose(plates) * plates + metal::float4x4(record.regularization);
+    const float energy = metal::length_squared(plates[0]) + metal::length_squared(plates[1]) + metal::length_squared(plates[2]) + metal::length_squared(plates[3]);
+    const float stride = 1.0F / metal::max(0.01F, energy + record.regularization);
+    const auto improve = [&](const uint, const float4 value) { return metal::saturate(value + stride * (projected - gram * value)); };
+    const float4 coverage = fold(0U, record.iterations, 1U, float4(0.0F), improve);
     const float2 position = texel_center(id);
-    const float grain = record.grain * gradient_noise(position * 0.65F, record.seed);
+    const float grain = record.grain > 0.0F ? record.grain * gradient_noise(position * record.grain_frequency, record.seed) : 0.0F;
+    const float4 loaded = metal::select(float4(0.0F), metal::saturate(coverage + grain), uint4(0U, 1U, 2U, 3U) < record.count);
+    const float sum = metal::dot(loaded, float4(1.0F));
+    const float4 limited = loaded * metal::min(1.0F, record.ink_limit / metal::max(sum, FLT_MIN));
     const auto screened = [&](const int i) {
         const auto inked = [&](const constant shader_ink_plate& plate) {
             const float2 turn = bearing(plate.angle) / plate.spacing;
             const metal_packed_float3x2 screen{{packed_float2(turn), packed_float2(-turn.y, turn.x), packed_float2(0.0F)}};
-            return plates[i] * spot_coverage(plate.screen, position - plate.offset, metal::saturate(coverage[i] + grain), screen, 0.0F);
+            return spot_coverage(plate.screen, position - plate.offset, limited[i], screen, 0.0F);
         };
-        return uint(i) < record.count ? inked(record.plates[i]) : float3(0.0F);
+        return uint(i) < record.count ? inked(inks[i]) : 0.0F;
     };
-    const float3 absorbed = screened(0) + screened(1) + screened(2) + screened(3);
+    const float3 absorbed = plates * float4(screened(0), screened(1), screened(2), screened(3));
     output.write(float4(record.paper * metal::fast::exp(-absorbed) * original.a, original.a), id);
 }

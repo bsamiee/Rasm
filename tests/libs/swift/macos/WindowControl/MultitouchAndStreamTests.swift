@@ -73,7 +73,7 @@ private struct GestureProbe {
 
 // --- [CONTACT_FIXTURES] ----------------------------------------------------------------
 
-private func makeTouches(positions: [(Double, Double)], state: TouchContactState = .touching) -> [MultitouchContact] {
+private func makeTouches(positions: [(Double, Double)], state: MultitouchContact.State = .touching) -> [MultitouchContact] {
     positions.enumerated().map { index, point in MultitouchContact(pathID: Int32(index + 1), fingerID: Int32(index + 1), state: state, x: point.0, y: point.1) }
 }
 

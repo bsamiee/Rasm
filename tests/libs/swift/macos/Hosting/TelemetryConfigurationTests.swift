@@ -27,7 +27,7 @@ struct TelemetryConfigurationTests {
             preferences: ["OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4319"])
         expectNoDifference([enabled.logs.enabled, enabled.metrics.enabled, enabled.traces.enabled], [true, false, false])
         expectNoDifference(enabled.serviceName, "example.test")
-        expectNoDifference(enabled.logs.otlpExporter.endpoint, "http://localhost:4319")
+        expectNoDifference(enabled.logs.otlpExporter.endpoint, "http://localhost:4319/v1/logs")
         expectNoDifference(enabled.metrics.exportInterval, .milliseconds(15_000))
         expectNoDifference(enabled.resourceAttributes["service.version"], "1.0")
     }

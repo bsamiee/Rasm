@@ -127,7 +127,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(
             (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.AsSpan())
-                .Integer(dispatch.WorkUnits).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height).Integer(dispatch.Parameters.Bindings.Count), held.Edges),
+                .Integer(dispatch.WorkUnits).Integer(dispatch.SupportsRegions ? 1 : 0).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height).Integer(dispatch.Parameters.Bindings.Count), held.Edges),
             (written, binding) => binding.Source switch {
                 PixelPass pass => HashPass((written.Digest.Integer(binding.Offset).Integer(0), written.Edges), pass),
                 MPSImage => Fault.Of(ImagingReason.Unsupported, binding.Source),

@@ -1,5 +1,5 @@
 #include "graphics/effects/viewport_operations.h"
-#include "graphics/shading/primitives.h"
+#include "graphics/shading/fields.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -85,23 +85,25 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     const uint degree = settings.counts.y;
     const float4 extent = settings.extent;
     const auto project_splat = [&]() {
-        const device float4* const entry = splats + 4U * index;
+        const device float4* const entry = splats + 4UL * index;
         const float4 center = entry[0];
         const float4 clip = view.projection * float4(center.xyz, 1.0F);
         const float depth = viewport::view_depth(view, center.xyz);
-        const bool alive =
-            center.w > 0.0F && metal::all(center.xyz >= settings.lower.xyz) && metal::all(center.xyz <= settings.upper.xyz) && clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && depth > 0.0F;
+        const bool alive = center.w > 0.0F && present(center) && present(clip) && metal::isfinite(depth) && metal::all(center.xyz >= settings.lower.xyz) && metal::all(center.xyz <= settings.upper.xyz)
+                           && clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && depth > 0.0F;
         const auto seen = [&]() {
             const auto [major, minor, coverage] = splat_ellipse(view.projection, clip, metal::float3x3(entry[1].xyz, entry[2].xyz, entry[3].xyz), extent.xy, extent.w);
             const float2 reach = float2(2.0F, -2.0F) * extent.z * clip.w / extent.xy;
             const float4 axes(major * reach, minor * reach);
-            const bool onscreen = metal::all(metal::abs(clip.xy) <= clip.w + metal::abs(axes.xy) + metal::abs(axes.zw));
+            const bool onscreen = present(axes) && metal::all(metal::abs(clip.xy) <= clip.w + metal::abs(axes.xy) + metal::abs(axes.zw));
             const auto record = [&, strength = center.w * coverage]() {
                 const float3 direction = viewport::view_ray(view, uint2(extent.xy), shading::ndc_to_pixel(clip.xy / clip.w, extent.xy)).direction;
-                projections[index] = {clip, axes, float4(spherical_color(harmonics + index * (degree + 1U) * (degree + 1U), direction, degree), strength)};
+                const ulong first = ulong(index) * (degree + 1U) * (degree + 1U);
+                const float3 radiance = spherical_color(harmonics + first, direction, degree);
+                projections[index] = {clip, axes, float4(metal::select(float3(0.0F), radiance, metal::isfinite(radiance)), strength)};
                 return as_type<uint>(depth);
             };
-            return onscreen ? record() : 0U;
+            return onscreen && coverage > 0.0F ? record() : 0U;
         };
         return alive ? seen() : 0U;
     };
@@ -125,11 +127,10 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     const Splat_vertex in [[stage_in]], const metal::texture2d<float, metal::access::read> opaque [[texture(0)]], const constant shader_splat_view& settings [[buffer(0)]]) {
     const float r2 = metal::length_squared(in.gaussian);
     const float limit2 = settings.extent.z * settings.extent.z;
+    const bool visible = r2 < limit2 && in.position.z <= shading::scene_depth(settings.camera.projection, opaque.read(uint2(in.position.xy)));
     const auto shaded = [&] {
-        const float4 world = opaque.read(uint2(in.position.xy));
-        const float rim = metal::fast::exp(-0.5F * limit2);
-        const float alpha = in.color.a * (metal::fast::exp(-0.5F * r2) - rim) / (1.0F - rim);
-        return shading::with_coverage(float4(in.color.rgb, 1.0F), in.position.z <= shading::scene_depth(settings.camera.projection, world) ? alpha : 0.0F);
+        const float profile = metal::fast::exp(-0.5F * r2) * optical_coverage(0.5F * (limit2 - r2)) / optical_coverage(0.5F * limit2);
+        return shading::with_coverage(float4(in.color.rgb, 1.0F), in.color.a * profile);
     };
-    return r2 < limit2 ? shaded() : float4(0.0F);
+    return visible ? shaded() : float4(0.0F);
 }

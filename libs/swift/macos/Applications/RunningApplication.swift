@@ -71,18 +71,15 @@ extension RunningApplication {
     public func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
         let (outcomes, outcome) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let isTermination = property == \NSRunningApplication.isTerminated
-        let observations = [
-            application.observe(\.isTerminated, options: [.initial, .new]) { _, change in _ = change.newValue == true ? outcome.yield(isTermination && (true as? Value) == target) : nil },
-            application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue == target ? outcome.yield(true) : nil }
-        ]
-        defer { observations.forEach { observation in observation.invalidate() } }
+        let observation = application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue == target ? outcome.yield(true) : nil }
+        defer { observation.invalidate() }
         let first: @Sendable () async -> Bool = { await outcomes.first { _ in true } == true }
         let matched: Bool =
             switch isTermination {
             case true: await first()
             case false: await Task.race(first, until: { [process] in await process.exits().first { result in result[case: \.success] != nil }.map { _ in Result<Bool, Never>.success(false) } })
             }
-        return matched && (isTermination ? application[keyPath: property] == target : isAlive)
+        return matched && application[keyPath: property] == target && (isTermination || isAlive)
     }
 
     public func activate(options: NSApplication.ActivationOptions = [], unhide: Bool = true) async throws(ApplicationError) {
@@ -124,8 +121,10 @@ extension RunningApplication {
         }
     }
 
-    public static func relaunching<Value>(bundleIdentifier: String, within limit: Duration, _ work: () async -> Value) async throws(ApplicationError) -> (value: Value, reopened: [Self]) {
-        let running = try all { application in application.bundleIdentifier == bundleIdentifier }.map { instance throws(ApplicationError) in
+    public static func relaunching<Value>(
+        bundleIdentifier: String, within limit: Duration, _ work: () async -> Value
+    ) async throws(ApplicationError) -> (value: Value, reopened: [Self], restorationFailure: ApplicationError?) {
+        let running = try NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).map(live).compactMap(\.self).map { instance throws(ApplicationError) in
             switch instance.bundleURL {
             case let bundle?: (instance: instance, installation: try Installation(at: bundle), activates: instance.isActive, hides: instance.isHidden)
             case nil: throw .init(.absent)
@@ -135,32 +134,37 @@ extension RunningApplication {
             try await running.async.forEach { entry async throws(ApplicationError) in try await entry.instance.quit(within: limit) }
             return await work()
         }
-        let active = try frontmost
-        let front: Self? = try active?.activationPolicy == .regular ? active : menuBarOwner
-        let reopened = try await running.filter { entry in !entry.instance.isAlive }.concurrentMap { entry async throws(ApplicationError) -> Self in
-            let reopened = try await withTaskCancellationShield { () async throws(ApplicationError) -> Self in
-                try await entry.installation.open(stateRestoration: .restore) { configuration in (configuration.activates, configuration.hides) = (entry.activates, entry.hides) }
-            }
-            let restore: Self? =
-                switch (entry.activates, front) {
-                case (false, let previous?) where previous.isAlive && previous != reopened && reopened.isActive: previous
-                case (false, let previous?) where previous.isAlive && previous != reopened:
-                    await Task.withTimeout(limit) {
-                        await Task.race(
-                            { () async -> Bool in await reopened.wait(for: \.isActive, equals: true) },
-                            until: { () async -> Result<Bool, Never>? in
-                                _ = await reopened.wait(for: \.isFinishedLaunching, equals: true)
-                                return .success(reopened.isActive)
-                            })
-                    } == true ? previous : nil
-                default: nil
-                }
-            switch restore {
-            case let previous? where previous.isAlive && !previous.isActive: _ = await Result { () async throws(ApplicationError) in try await previous.activate(unhide: false) }
-            case .some, nil: ()
-            }
-            return reopened
+        let active = NSWorkspace.shared.frontmostApplication
+        let front = active?.activationPolicy == .regular ? active : NSWorkspace.shared.menuBarOwningApplication
+        let multiple = Set(Dictionary(grouping: running, by: \.installation.url).compactMap { url, instances in instances.count > 1 ? url : nil })
+        let replacements = await withTaskCancellationShield {
+            await Array(
+                running.filter { entry in !entry.instance.isAlive }.async.map { entry in
+                    let opened = await Result { () async throws(ApplicationError) in
+                        try await entry.installation.open(stateRestoration: .restore) { configuration in
+                            (configuration.activates, configuration.hides) = (entry.activates, entry.hides)
+                            configuration.createsNewApplicationInstance = multiple.contains(entry.installation.url)
+                        }
+                    }
+                    return (opened: opened, activates: entry.activates)
+                })
         }
-        return (try outcome.get(), reopened)
+        let reopened = replacements.compactMap { replacement in replacement.opened[case: \.success] }
+        let activated = replacements.contains { replacement in replacement.activates && replacement.opened[case: \.success] != nil }
+        switch front {
+        case let previous? where !previous.isTerminated && !activated:
+            await withTaskCancellationShield {
+                _ = await reopened.concurrentMap { application in await Task.withTimeout(limit) { await application.wait(for: \.isFinishedLaunching, equals: true) } }
+                let current = NSWorkspace.shared.frontmostApplication
+                _ = !previous.isTerminated && current.map { foreground in reopened.contains { $0.application == foreground } } == true ? previous.activate() : nil
+            }
+        default: ()
+        }
+        let failures = replacements.compactMap { replacement in replacement.opened[case: \.failure] }
+        return switch (outcome, failures.first) {
+        case (.success(let value), let restoration): (value, reopened, failures.count > 1 ? ApplicationError(.attempts(failures)) : restoration)
+        case (.failure(let failure), nil): throw failure
+        case (.failure(let failure), .some): throw .init(.attempts([failure] + failures))
+        }
     }
 }

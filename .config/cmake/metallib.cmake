@@ -26,37 +26,40 @@ function(target_metallib target)
     list(TRANSFORM include_directories PREPEND "-I" OUTPUT_VARIABLE include_flags)
 
     find_program(xcrun xcrun REQUIRED)
-    get_property(metal_version GLOBAL PROPERTY metal_version)
-    if(NOT metal_version)
-        execute_process(
-            COMMAND "${xcrun}" -sdk macosx metal --version
-            OUTPUT_VARIABLE metal_version
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            COMMAND_ERROR_IS_FATAL ANY
-        )
-        string(REGEX MATCH "^[^\n]*" metal_version "${metal_version}")
-        set_property(GLOBAL PROPERTY metal_version "${metal_version}")
+    set(sdk "${CMAKE_OSX_SYSROOT}")
+    if(NOT sdk)
+        set(sdk macosx)
     endif()
-    set(deployment "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(driver "${xcrun}" --sdk "${sdk}")
+    get_property(metal_version GLOBAL PROPERTY "metal_version_${sdk}")
+    if(NOT metal_version)
+        execute_process(COMMAND ${driver} metal --version OUTPUT_VARIABLE compiler OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        execute_process(COMMAND ${driver} --show-sdk-build-version OUTPUT_VARIABLE build OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        string(REGEX MATCH "^[^\n]*" compiler "${compiler}")
+        set(metal_version "${build}\n${compiler}")
+        set_property(GLOBAL PROPERTY "metal_version_${sdk}" "${metal_version}")
+    endif()
+    set(debug_info "$<NOT:$<CONFIG:Release>>")
+    set(metal_target ${driver} metal "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>")
     set(metal_compile
-        "${xcrun}"
-        -sdk
-        macosx
-        metal
+        ${metal_target}
         --config
         "${metal_config}"
         ${library_OPTIONS}
-        "${deployment}"
-        "$<$<NOT:$<CONFIG:Release>>:-gline-tables-only>"
-        "$<$<NOT:$<CONFIG:Release>>:-frecord-sources>"
+        "$<${debug_info}:-gline-tables-only>"
     )
     set(metallib ${target}-metallib)
     get_property(runtime TARGET ${target} PROPERTY RUNTIME_OUTPUT_DIRECTORY)
     if(NOT runtime)
         get_target_property(runtime ${target} BINARY_DIR)
     endif()
+    if(CMAKE_CONFIGURATION_TYPES AND NOT runtime MATCHES "\\$<")
+        string(APPEND runtime "/$<CONFIG>")
+    endif()
+    cmake_path(ABSOLUTE_PATH runtime BASE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" NORMALIZE)
     set(output "${runtime}/${target}.metallib")
-    set(compile_inputs "${CMAKE_CURRENT_BINARY_DIR}/${metallib}.compiler")
+    set(intermediates "${CMAKE_CURRENT_BINARY_DIR}/${metallib}-$<CONFIG>")
+    set(compile_inputs "${intermediates}.compiler")
     file(GENERATE OUTPUT "${compile_inputs}" CONTENT "${metal_version}\n${metal_compile}\n${include_flags}\n")
 
     set(units "")
@@ -64,7 +67,7 @@ function(target_metallib target)
     foreach(source IN LISTS library_SOURCES)
         cmake_path(ABSOLUTE_PATH source NORMALIZE OUTPUT_VARIABLE unit)
         cmake_path(RELATIVE_PATH unit BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE relative)
-        set(air "${CMAKE_CURRENT_BINARY_DIR}/${metallib}.air/${relative}.air")
+        set(air "${intermediates}.air/${relative}.air")
         cmake_path(GET air PARENT_PATH air_dir)
         set(depfile "${air}.d")
         add_custom_command(
@@ -80,14 +83,10 @@ function(target_metallib target)
         list(APPEND air_files "${air}")
     endforeach()
 
-    set(link_inputs "${CMAKE_CURRENT_BINARY_DIR}/${metallib}.link")
-    file(CONFIGURE OUTPUT "${link_inputs}" CONTENT "@air_files@\n" @ONLY)
-    add_custom_command(
-        OUTPUT "${output}"
-        COMMAND "${xcrun}" -sdk macosx metal "${deployment}" ${air_files} -o "${output}"
-        DEPENDS ${air_files} "${link_inputs}"
-        VERBATIM
-    )
+    set(link_inputs "${intermediates}.link")
+    set(metal_link ${metal_target} ${air_files} -o "${output}")
+    file(GENERATE OUTPUT "${link_inputs}" CONTENT "${metal_version}\n${metal_link}\n")
+    add_custom_command(OUTPUT "${output}" COMMAND "${CMAKE_COMMAND}" -E make_directory "${runtime}" COMMAND ${metal_link} DEPENDS ${air_files} "${link_inputs}" COMMAND_EXPAND_LISTS VERBATIM)
     add_custom_target(${metallib} DEPENDS "${output}" SOURCES ${units} "${metal_config}")
 
     target_sources(${target} PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${runtime}" FILES "${output}")

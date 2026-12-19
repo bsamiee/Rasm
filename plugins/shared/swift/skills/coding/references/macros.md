@@ -35,7 +35,6 @@ struct StringifyExpressionMacro: ExpressionMacro {
 - `ExtensionMacro` receives only protocols its type does not already state, so an empty `conformingTo:` returns `[]` in place of a second conformance
 - Macros read syntax with no types, so `T?` is `OptionalTypeSyntax`, while `Optional<T>` and an alias of either are plain identifier types
 - Override `Macro.formatMode` to `.disabled` for verbatim whitespace-sensitive code; `.auto` formats via `SwiftBasicFormat`
-- `FileDefaultDeclSyntax` holds a file default from swift-syntax 605, where a macro in `switch` case position adds an arm to exhaustive switches
 
 ## [02]-[DIAGNOSTICS]
 
@@ -67,7 +66,7 @@ extension MacroExpansionContext {
 
 - Fatal input errors expand to `[]` beside their `context.diagnose(...)`, so Swift suppresses cascading errors from a partial expansion
 - Attach `FixIt(message:changes:)` using `FixIt.Change.replace(oldNode:newNode:)` for mechanical corrections (a missing access modifier)
-- Generate collision-free temporary bindings via `context.makeUniqueName("value")` when expanding inside user functions or bodies
+- Use `context.makeUniqueName` for generated locals. Interpolate syntax nodes as syntax and encoded names as `literal:` strings
 - `context.lexicalContext` holds each enclosing declaration without its members, so an expansion reads an outer `@MainActor` or generic clause there
 
 ## [03]-[CASE_SWITCHES]
@@ -89,7 +88,10 @@ struct CaseLabelMacro: MemberMacro {
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum).map { target -> [DeclSyntax] in
-            let arms = target.elements.map { "case .\($0.name.text): \"\($0.name.identifier?.name ?? $0.name.text)\"" }
+            let arms = target.elements.map { element in
+                let label = element.name.identifier?.name ?? element.name.text
+                return "case .\(element.name.text): \(ExprSyntax(literal: label))"
+            }
             return ["\(target.access)var caseLabel: String { switch self { \(raw: arms.joined(separator: "\n")) } }"]
         } ?? []
     }
@@ -97,7 +99,8 @@ struct CaseLabelMacro: MemberMacro {
 ```
 
 - `name.text` keeps the backticks of an escaped name, which a pattern needs, and `name.identifier?.name` drops them for text and wire keys
-- Members take no access from their type, so a macro copies `public` or `package` from `declaration.modifiers`
+- Give generated members the access promised by the macro API. A public enclosing type alone leaves members internal
+- Preserve conditional compilation around generated switch cases. A direct member scan omits declarations inside `IfConfigDeclSyntax`
 
 ## [04]-[TAGGED_ENUM_ENCODING]
 
@@ -139,8 +142,9 @@ struct TaggedEncodableMacro: ExtensionMacro {
 }
 ```
 
-- Unlabeled values encoding as a number, string, or array lose their content with no error, so a case holding one labels it
-- Cases given a `_tag` label overwrite their own name, as a later write of a key replaces the earlier
+- Flatten a payload through a keyed encoding contract. Place scalar and unkeyed payloads under a payload key
+- Reserve the tag key in both the enclosing case and flattened payload. Encode and decode through the same key plan
+- Use a typed runtime field operation to select optional handling. Syntax alone cannot resolve aliases of `Optional`
 
 ## [05]-[STORED_FIELD_TABLES]
 

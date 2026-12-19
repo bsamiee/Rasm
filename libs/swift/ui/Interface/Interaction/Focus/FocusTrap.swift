@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 public import Foundation
 public import SwiftUI
@@ -74,7 +75,13 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
 
     public static func unwrapResponder(_ responder: NSResponder?) -> NSView? {
         switch responder {
-        case let editor as NSTextView where editor.isFieldEditor: editor.delegate as? NSView
+        case let editor as NSTextView where editor.isFieldEditor:
+            switch editor.delegate {
+            case let control as NSControl where control.currentEditor() === editor: control
+            case is NSControl: editor
+            case let owner as NSView where unsafe owner.window === editor.window: owner
+            default: editor
+            }
         case let view as NSView: view
         default: nil
         }
@@ -116,7 +123,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
             case (false, _):
                 let target = restoresFocus ? removed.view : nil
                 return switch (removed.window, target) {
-                case (let window?, let view?) where Self.canRestore(view, in: window, requireKeyWindow: requireKeyWindow): window.makeFirstResponder(view)
+                case (let window?, let view?) where Self.canRestore(view, in: window, requireKeyWindow: requireKeyWindow): FocusTrap.focus(view, in: window)
                 default: false
                 }
             }
@@ -154,6 +161,8 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
 
     public static func isEligibleKeyView(_ view: NSView) -> Bool { view.canBecomeKeyView && view.acceptsFirstResponder && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty }
 
+    @discardableResult static func focus(_ view: NSView, in window: NSWindow) -> Bool { window.makeFirstResponder(view) && containsResponder(window.firstResponder, inside: view) }
+
     public static func focusInitialTarget(inside root: NSView, in window: NSWindow) -> Bool { !hasFocusedTarget(inside: root, in: window) && step(inside: root, in: window, backward: false) }
 
     @discardableResult public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
@@ -167,7 +176,13 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
             default: return nil
             }
         }.lazy.filter { view in view !== current && view !== root && view.isDescendant(of: root) && isEligibleKeyView(view) }
-        return native.contains(where: window.makeFirstResponder) || (nextTarget(in: keyViews(inside: root), current: current, backward: backward).map(window.makeFirstResponder) ?? false)
+        return native.contains { focus($0, in: window) }
+            || {
+                let candidates = keyViews(inside: root)
+                let ordered = backward ? Array(candidates.reversed()) : candidates
+                let start = current.flatMap { responder in ordered.firstIndex { $0 === responder } }.map { $0 + 1 } ?? 0
+                return chain(ordered.dropFirst(start), ordered.prefix(start)).contains { focus($0, in: window) }
+            }()
     }
 
     fileprivate static func hasFocusedTarget(inside root: NSView, in window: NSWindow) -> Bool {

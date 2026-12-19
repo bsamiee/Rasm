@@ -104,7 +104,7 @@ public indirect enum Coverage: DrawnEffect {
         }
     }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { EffectDraw(CoverageFunction.coverage, record(at: context.time), image: picture?.image) }
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { EffectDraw(CoverageFunction.coverage, record(at: context.time), images: [picture?.image]) }
 
     internal func record(at time: Double) -> CoverageRecord {
         func shaped(_ kind: CoverageKind, _ shape: SIMD4<Float> = .zero, radius: CGFloat = 0, feather: CGFloat = 0, seed: UInt32 = 0) -> CoverageRecord {
@@ -148,11 +148,14 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 
     public init(integerLiteral value: Int) { self.init(Double(value)) }
 
-    internal func record(at time: Double, scale: Double = 1) -> VaryingRecord {
-        let held = min(max(least, -1), 1)
+    internal func record(at time: Double, scale: Double = 1, textured: Bool = false) -> VaryingRecord {
+        let held = least.isFinite ? min(max(least, -1), 1) : 0
+        let projected = Float(value * scale)
+        let magnitude = projected.isFinite ? projected : 0
         return switch follows {
-        case .constant(let share)?: VaryingRecord(coverage: Coverage.whole.record(at: time), value: Float(value * scale * (held + (1 - held) * Double(min(max(share, 0), 1)))), least: Float(held))
-        case nil, .some: VaryingRecord(coverage: (follows ?? .whole).record(at: time), value: Float(value * scale), least: Float(held))
+        case nil where textured: VaryingRecord(coverage: .init(shape: .zero, kind: .stretched, inverted: 0, radius: 0, feather: 0, seed: 0), value: magnitude, least: Float(held))
+        case .constant(let share)?: VaryingRecord(coverage: Coverage.whole.record(at: time), value: Float(Double(magnitude) * (held + (1 - held) * Double(min(max(share, 0), 1)))), least: Float(held))
+        case nil, .some: VaryingRecord(coverage: (follows ?? .whole).record(at: time), value: magnitude, least: Float(held))
         }
     }
 }
@@ -192,22 +195,35 @@ public struct Scatter: Equatable, Sendable {
     private var coverages: [Coverage] { [density, size, brightness].compactMap(\.follows) }
 
     internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
-    internal var picture: Image? { coverages.lazy.compactMap { $0.picture?.image }.first }
+    internal var pictures: [Image] { coverages.compactMap { $0.picture?.image } }
 
     public var drivers: EffectDriver { coverages.reduce(life > 0 ? .clock : []) { drivers, coverage in drivers.union(coverage.drivers) } }
 
-    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: SeedStream = .coverage) -> ScatterRecord {
-        let levels = min(max(levels, 1), 32)
-        let cell = max(spacing, Double(Float.ulpOfOne))
-        let density = Varying(min(max(self.density.value, 0), 1), follows: self.density.follows, least: self.density.least).record(at: time)
-        let largest = 2 * cell * exp2(-max(0, growth) - max(0, growth - 1) * Double(levels - 1))
-        let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time)
-        let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time)
+    var effectiveLevels: Int { min(max(levels, 1), UInt32.bitWidth) }
+    var effectiveSpacing: Double {
+        let pitch = Float(spacing)
+        return Double(pitch.isFinite ? max(pitch, .ulpOfOne) : .ulpOfOne)
+    }
+
+    internal func record(
+        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: SeedStream = .coverage, masks: (density: Bool, size: Bool, gain: Bool) = (false, false, false)
+    ) -> ScatterRecord {
+        let levels = effectiveLevels
+        let cell = effectiveSpacing
+        func finite(_ value: Double) -> Float {
+            let packed = Float(value)
+            return packed.isFinite ? packed : 0
+        }
+        let growth = finite(growth)
+        let density = Varying(min(max(self.density.value, 0), 1), follows: self.density.follows, least: self.density.least).record(at: time, textured: masks.density)
+        let largest = 2 * cell * exp2(-max(0, Double(growth)) - max(0, Double(growth) - 1) * Double(levels - 1))
+        let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time, textured: masks.size)
+        let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time, textured: masks.gain)
         func number(_ value: VaryingRecord) -> VaryingParameters { VaryingParameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
         let elements = ScatterParameters(
             density: number(density), size: number(radius), gain: number(gain), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: stream.rawValue), spacing: Float(cell),
-            evenness: Float(min(max(evenness, 0), 1)), growth: Float(growth), rise: Float(rise), lifetime: Float(max(0, life)), onset: Float(min(max(onset, 0), 1)), time: Float(time),
-            zoom: Float(zoom ?? 0), parallax: Float(parallax), fade: self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0, levels: UInt32(levels), flying: zoom == nil ? 0 : 1,
+            evenness: min(max(finite(evenness), 0), 1), growth: growth, rise: finite(rise), lifetime: max(0, finite(life)), onset: min(max(finite(onset), 0), 1), time: finite(time),
+            zoom: finite(zoom ?? 0), parallax: finite(parallax), fade: self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0, levels: UInt32(levels), flying: zoom == nil ? 0 : 1,
             travel: travel)
         return ScatterRecord(density: density.coverage, size: radius.coverage, gain: gain.coverage, elements: elements)
     }

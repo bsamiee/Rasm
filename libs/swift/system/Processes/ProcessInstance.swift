@@ -138,9 +138,7 @@ extension ProcessInstance {
 
             _ = try [(STDIN_FILENO, O_RDONLY), (STDOUT_FILENO, O_WRONLY), (STDERR_FILENO, O_WRONLY)].map { descriptor, access throws(Errno) in
                 let status =
-                    if discardStandardIO { unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0) } else {
-                        unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor)
-                    }
+                    discardStandardIO ? unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0) : unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor)
                 try checkPOSIX(status)
             }
             switch workingDirectory {
@@ -159,9 +157,8 @@ extension ProcessInstance {
                 case nil: try checkPOSIX(unsafe executable.withPlatformString { path in unsafe posix_spawn(&childPID, path, &actions, &attributes, argv, environ) })
                 }
             }
-            let instance = try unsafe Self(entry(of: childPID, includingZombie: true))
-            reapOnExit(pid: childPID)
-            return instance
+            defer { reapOnExit(pid: childPID) }
+            return try unsafe Self(entry(of: childPID, includingZombie: true))
         }
     }
 
@@ -169,15 +166,10 @@ extension ProcessInstance {
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
         let key = ObjectIdentifier(source)
         let reap: @Sendable () -> Void = { [weak source] in
-            var status: Int32 = 0
-            let outcome = sequence(state: ()) { _ -> (pid_t, Int32)? in
-                errno = 0
-                let waited = unsafe waitpid(pid, &status, WNOHANG)
-                return (waited, errno)
-            }.first { waited, code in waited != -1 || code != EINTR }
-            switch outcome {
-            case .some((pid, _)), .some((-1, ECHILD)): source?.cancel()
-            default: ()
+            switch Result(catching: { () throws(Errno) in try fileCall(retryingInterrupts: true) { waitpid(pid, nil, WNOHANG) } }) {
+            case .success(let reaped) where reaped == pid: source?.cancel()
+            case .failure(.noChildProcess): source?.cancel()
+            case .success, .failure: ()
             }
         }
         source.setRegistrationHandler(handler: reap)

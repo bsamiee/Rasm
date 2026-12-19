@@ -44,12 +44,11 @@ public enum RasterVisualization: Sendable {
         public let weight: Float
 
         public init(toward: SIMD3<Float>, weight: Float = 1) {
-            precondition(toward.indices.allSatisfy { toward[$0].isFinite } && simd_length_squared(toward) > 0 && weight.isFinite && weight >= 0)
-            self.toward = simd_precise_normalize(toward)
+            let peak = simd_reduce_max(simd_abs(toward))
+            precondition(toward.indices.allSatisfy { toward[$0].isFinite } && peak > 0 && weight.isFinite && weight >= 0)
+            self.toward = simd_precise_normalize(toward / peak)
             self.weight = weight
         }
-
-        internal var packed: SIMD4<Float> { SIMD4(toward, weight) }
     }
 
     public enum Direction: Sendable {
@@ -67,24 +66,25 @@ public enum RasterVisualization: Sendable {
         let linear = SIMD4(alignment[0].x, alignment[1].x, alignment[0].y, alignment[1].y)
         let shift = SIMD4(alignment[2], 0)
         let setup = ImageComparisonRecord(transform: linear, style: traits.style, shift: shift)
-        let stops = try target.device.buffer(copying: ramp.stops.span, label: "ComparisonRamp")
         return EffectLibrary.pass(
-            "image_compare", textures: [target, reference, candidate], buffers: [.value(setup), .buffer(stops), .value(SIMD4(traits.mode.rawValue, ramp.count, traits.radius, traits.axis))])
+            "image_compare", textures: [target, reference, candidate],
+            buffers: [.value(setup), .array(ramp.stops, accesses: []), .value(SIMD4(traits.mode.rawValue, ramp.count, traits.radius, traits.axis))])
     }
 
     // --- [SCALAR_FIELDS]
 
     public static func heatCells(
         _ values: any MTLTexture, into target: any MTLTexture, domain: ClosedRange<Float>, ramp: VisualizationRamp, gap: Float = 0, cornerRadius: Float = 0, smoothing: Float = 0, levels: UInt16 = 0,
-        missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8
+        missing: SIMD4<Float> = .zero, hatch: SIMD4<Float> = .zero, hatchPitch: Float = 8, hatchAngle: Float = .pi / 4, hatchWidth: Float = 2, hatchPhase: Float = 0
     ) throws(RenderingError) -> Pass {
         try target.validateWrite(inputs: [values], matchingSize: false)
-        let scale = try RasterVisualization.scale(domain)
+        let scale = try Self.scale(domain)
+        let diagonal = Float.pi / 4
         let config = HeatCellsRecord(
-            geometry: SIMD4(scale.x, scale.y, max(0, gap), max(0, cornerRadius)), treatment: SIMD4(RasterVisualization.unit(smoothing), max(1, hatchPitch), Float(levels), 0), missing: missing,
-            hatch: hatch)
-        return EffectLibrary.pass(
-            "heat_cells", textures: [target, values], buffers: [.value(config), .buffer(try target.device.buffer(copying: ramp.stops.span, label: "HeatRamp")), .value(ramp.count)])
+            missing: missing, hatch: hatch, domain: scale, gap: max(0, gap), corner_radius: max(0, cornerRadius), smoothing: unit(smoothing), levels: UInt32(levels), hatch_pitch: max(1, hatchPitch),
+            hatch_angle: hatchAngle.isFinite ? hatchAngle.truncatingRemainder(dividingBy: 2 * .pi) - diagonal : 0, hatch_width: hatchWidth.isFinite ? max(0, hatchWidth) : 0,
+            hatch_phase: hatchPhase.isFinite ? hatchPhase.truncatingRemainder(dividingBy: 1) : 0)
+        return EffectLibrary.pass("heat_cells", textures: [target, values], buffers: [.value(config), .array(ramp.stops, accesses: []), .value(ramp.count)])
     }
 
     public static func hillshade(
@@ -94,12 +94,13 @@ public enum RasterVisualization: Sendable {
         try RenderingError.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, .parameters)
         let slopeScale = exaggeration / cellSize
         try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
-        let sources = try target.device.buffer(copying: lights.map(\.packed).span, label: "TerrainLights")
+        let peak = lights.lazy.map(\.weight).max() ?? 0
+        let sources = peak > 0 ? lights.map { light in SIMD4(light.toward, light.weight / peak) } : [.zero]
         return EffectLibrary.pass(
             "hillshade", textures: [target, terrain],
             buffers: [
-                .value(SIMD4(slopeScale.x, slopeScale.y, RasterVisualization.unit(strength), RasterVisualization.unit(ambient))),
-                .buffer(try target.device.buffer(copying: ramp.stops.span, label: "SlopeRamp")), .buffer(sources), .value(SIMD2(ramp.count, UInt32(lights.count)))
+                .value(SIMD4(slopeScale.x, slopeScale.y, RasterVisualization.unit(strength), RasterVisualization.unit(ambient))), .array(ramp.stops, accesses: []), .array(sources, accesses: []),
+                .value(SIMD2(ramp.count, peak > 0 ? UInt32(clamping: lights.count) : 0))
             ])
     }
 
@@ -116,9 +117,7 @@ public enum RasterVisualization: Sendable {
             range: SIMD4(scale.x, scale.y, RasterVisualization.unit(tintVariation), 0))
         return EffectLibrary.pass(
             "line_convolution", textures: [target, vectors],
-            buffers: [
-                .value(settings), .buffer(try target.device.buffer(copying: ramp.stops.span, label: "VelocityRamp")), .value(SIMD4(ramp.count, max(1, UInt32(steps)), direction == .axes ? 1 : 0, seed))
-            ])
+            buffers: [.value(settings), .array(ramp.stops, accesses: []), .value(SIMD4(ramp.count, max(1, UInt32(steps)), direction == .axes ? 1 : 0, seed))])
     }
 }
 
@@ -173,10 +172,7 @@ public struct SpectrogramRing: Sendable {
         try RenderingError.require(low.isFinite && high.isFinite, .parameters)
         return EffectLibrary.pass(
             "spectrogram_resolve", textures: [target, texture],
-            buffers: [
-                .value(SIMD4(scale.x, scale.y, low, high)), .buffer(try target.device.buffer(copying: ramp.stops.span, label: "SpectrogramRamp")),
-                .value(SIMD4(UInt32(head), UInt32(populatedColumns), ramp.count, logarithmic))
-            ])
+            buffers: [.value(SIMD4(scale.x, scale.y, low, high)), .array(ramp.stops, accesses: []), .value(SIMD4(UInt32(head), UInt32(populatedColumns), ramp.count, logarithmic))])
     }
 }
 

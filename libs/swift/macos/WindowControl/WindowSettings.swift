@@ -23,7 +23,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
     public var motion = WindowMotion.instant
     public var socket = Socket()
 
-    fileprivate enum CodingKeys: String, CodingKey {
+    fileprivate enum CodingKeys: String, CodingKey, CaseIterable {
         case policy
         case bindings
         case rules
@@ -32,6 +32,13 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         case overlays
         case motion
         case socket
+
+        var mergesFields: Bool {
+            switch self {
+            case .policy, .input, .overlays, .socket: true
+            case .bindings, .rules, .zones, .motion: false
+            }
+        }
     }
 
     public init(policy: DesktopPolicy = .standard, shortcuts: [KeyChord: WindowCommand] = [:]) {
@@ -146,8 +153,6 @@ struct WindowSettingsFile: Sendable {
     let path: FilePath
     let defaults: WindowSettings
 
-    private static let sections: Set<WindowSettings.CodingKeys> = [.policy, .input, .overlays, .socket]
-
     // --- [PERSISTENCE]
 
     func load() throws(WindowControlError) -> WindowSettings? {
@@ -157,15 +162,16 @@ struct WindowSettingsFile: Sendable {
             return try url.ifPresent {
                 let stored = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
                 let base = try fields(of: defaults)
-                let merged = stored.reduce(into: base) { result, entry in
-                    let (key, value) = entry
-                    result[key] =
-                        switch (base[key], value) {
-                        case (.object(let fields), .object(let edits)) where WindowSettings.CodingKeys(rawValue: key).map(Self.sections.contains) == true:
-                            .object(fields.merging(edits) { _, edit in edit })
-                        case (_, _): value
-                        }
-                }
+                let merged = base.merging(
+                    stored.map { key, value in
+                        let resolved: JSONValue =
+                            switch (base[key], value) {
+                            case (.object(let fields), .object(let edits)) where WindowSettings.CodingKeys(rawValue: key)?.mergesFields == true: .object(fields.merging(edits) { _, edit in edit })
+                            case (_, _): value
+                            }
+                        return (key, resolved)
+                    }
+                ) { _, stored in stored }
                 return try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(merged))
             }
         }
@@ -176,18 +182,12 @@ struct WindowSettingsFile: Sendable {
         try WindowControlError.catching(as: classify) {
             let base = try fields(of: defaults)
             let current = try fields(of: settings)
-            let changed = Set(
-                [
-                    defaults.policy != settings.policy ? WindowSettings.CodingKeys.policy : nil, defaults.bindings != settings.bindings ? .bindings : nil,
-                    defaults.rules != settings.rules ? .rules : nil, defaults.zones != settings.zones ? .zones : nil, defaults.input != settings.input ? .input : nil,
-                    defaults.overlays != settings.overlays ? .overlays : nil, defaults.motion != settings.motion ? .motion : nil, defaults.socket != settings.socket ? .socket : nil
-                ].compactMap(\.self))
             let delta: [String: JSONValue] = Dictionary(
-                uniqueKeysWithValues: changed.compactMap { field -> (String, JSONValue)? in
+                uniqueKeysWithValues: WindowSettings.CodingKeys.allCases.compactMap { field -> (String, JSONValue)? in
                     let key = field.rawValue
                     let changed: JSONValue? =
                         switch (base[key], current[key]) {
-                        case (.object(let original), .object(let edited)) where Self.sections.contains(field): Self.changes(from: original, to: edited).map(JSONValue.object)
+                        case (.object(let original), .object(let edited)) where field.mergesFields: Self.changes(from: original, to: edited).map(JSONValue.object)
                         case (let original, let edited): original == edited ? nil : edited ?? .null
                         }
                     return changed.map { value in (key, value) }

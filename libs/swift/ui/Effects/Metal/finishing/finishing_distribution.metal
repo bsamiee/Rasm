@@ -24,7 +24,10 @@ static inline auto weighted_sum(device metal::atomic_uint* const words, const ui
 
 static inline auto accumulated(const device uint* const words) -> float { return float(words[0]) + 0x1p32F * float(words[1]); }
 
-static inline auto darkness(const float4 color) -> float { return color.a * (1.0F - metal::saturate(straight_luma(color))); }
+static inline auto darkness(const float4 color, const float power) -> float {
+    const float tone = 1.0F - metal::saturate(straight_luma(color));
+    return metal::saturate(color.a) * (power == 1.0F ? tone : metal::fast::powr(tone, power));
+}
 
 // --- [COLOR_MATCH]
 
@@ -42,7 +45,7 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     const float2 draw = unit_draws(pcg(uint3(id, record.seed, 753U))).xy;
     const uint2 first = cell * record.image / record.grid;
     const uint2 last = (cell + 1U) * record.image / record.grid;
-    seeds[id] = float2(first) + (0.15F + draw * 0.7F) * float2(last - first);
+    seeds[id] = float2(first) + metal::mix(float2(0.5F), draw, record.jitter) * float2(last - first);
 }
 
 [[kernel]] void stipple_stamp(
@@ -59,10 +62,11 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     metal::texture2d<short, metal::access::read> cells [[texture(1)]],
     const device uint* const grid [[buffer(0)]],
     device metal::atomic_uint* const sums [[buffer(1)]],
+    constant shader_stipple& record [[buffer(2)]],
     const uint2 id [[thread_position_in_grid]]) {
     const short2 nearest = cells.read(id).xy;
     const uint owner = grid[pixel_index(uint2(metal::max(nearest, short2(0))), cells.get_width())];
-    const uint weight = owner != UINT_MAX && nearest.x >= 0 ? uint(metal::round(darkness(source.read(id)) * 255.0F)) : 0U;
+    const uint weight = owner != UINT_MAX && nearest.x >= 0 ? color_match::weight(darkness(source.read(id), record.density_power)) : 0U;
     const uint first_owner = metal::simd_broadcast_first(owner);
     const bool uniform = metal::simd_all(owner == first_owner);
     const auto deposit = [&](const uint target, const uint mx, const uint my, const uint w) {
@@ -101,7 +105,7 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
         };
         return available(available, 0U);
     };
-    seeds[id] = total > 0.0F ? metal::mix(previous, center, 0.85F) : grid[here] != id ? displaced() : previous;
+    seeds[id] = total > 0.0F ? metal::mix(previous, center, record.relaxation) : grid[here] != id ? displaced() : previous;
 }
 
 [[kernel]] void stipple_dots(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -116,10 +120,11 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
         const uint2 pixel = uint2(metal::max(nearest, short2(0)));
         const uint owner = grid[pixel_index(pixel, cells.get_width())];
         const auto dot = [&] {
-            const float amount = metal::fast::sqrt(darkness(source.read(pixel)));
+            const float amount = metal::fast::sqrt(darkness(source.read(pixel), record.density_power));
             const float radius = metal::mix(record.radius.x, record.radius.y, amount);
             const float distance = metal::fast::length(point - seeds[owner]);
-            return (1.0F - metal::smoothstep(metal::max(0.0F, radius - 0.5F), radius + 0.5F, distance)) * metal::smoothstep(0.0F, 0.12F, amount);
+            const float opacity = record.faint_dot_threshold > 0.0F ? metal::smoothstep(0.0F, record.faint_dot_threshold, amount) : float(amount > 0.0F);
+            return (1.0F - metal::smoothstep(metal::max(0.0F, radius - 0.5F), radius + 0.5F, distance)) * opacity;
         };
         return owner != UINT_MAX && nearest.x >= 0 ? dot() : 0.0F;
     };
@@ -153,14 +158,21 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     deposit(color_match::sampled(uv, reference, [](const float3 rgb) { return rgb; }), record.bins);
 }
 
-[[kernel]] void match_accumulate(device uint* const histograms [[buffer(0)]], constant shader_color_match& record [[buffer(1)]], const uint id [[thread_position_in_grid]]) {
+[[kernel]] void match_accumulate(device uint* const histograms [[buffer(0)]],
+    constant shader_color_match& record [[buffer(1)]],
+    const uint id [[threadgroup_position_in_grid]],
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint width [[threads_per_simdgroup]]) {
     device uint* const cumulative = histograms + id * record.bins;
-    const auto accumulate = [&](const auto& self, const uint before, const uint bin) -> uint {
-        const uint through = before + cumulative[bin];
-        cumulative[bin] = through;
-        return bin + 1U < record.bins ? self(self, through, bin + 1U) : through;
+    const auto accumulate = [&](const uint offset, const uint before) __attribute__((always_inline)) -> uint {
+        const uint bin = offset + lane;
+        const bool valid = bin < record.bins;
+        const uint value = valid ? cumulative[bin] : 0U;
+        const uint through = before + metal::simd_prefix_inclusive_sum(value);
+        static_cast<void>(valid ? (cumulative[bin] = through) : 0U);
+        return before + metal::simd_sum(value);
     };
-    static_cast<void>(accumulate(accumulate, 0U, 0U));
+    static_cast<void>(fold(0U, record.bins, width, 0U, accumulate));
 }
 
 [[kernel]] void match_curve(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uint* const standard [[buffer(0)]], const uint id [[thread_position_in_grid]]) {
@@ -174,7 +186,7 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     metal::texture2d<float> curve [[texture(2)]],
     constant shader_color_match& record [[buffer(0)]],
     const uint3 id [[thread_position_in_grid]]) {
-    output.write(float4(color_match::remapped(current.read(id).rgb, color_match::axis(record.round, record.seed), curve), 1.0F), id);
+    output.write(float4(color_match::remapped(current.read(id).rgb, color_match::axis(record.round, record.seed), curve, record.adaptation), 1.0F), id);
 }
 
 [[kernel]] void match_smooth(

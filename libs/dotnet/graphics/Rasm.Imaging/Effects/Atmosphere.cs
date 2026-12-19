@@ -140,21 +140,44 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
     [Description("Depth of the dark lanes, which dim and redden the light behind them")]
     public float Dust { get; init; }
 
+    public Option<NoiseSource> DustNoise { get; init; }
+    public Option<Coverage> NebulaCoverage { get; init; }
+    public Option<Coverage> DustCoverage { get; init; }
+    public Vector2 DustBand { get; init; } = new(0.42f, 0.68f);
+    public Vector3 Extinction { get; init; } = new(0.8f, 1f, 1.3f);
+    public float NebulaPower { get; init; } = 2f;
+    [Range(0f, 1f)] public float NebulaAlignment { get; init; } = 1f;
+    [Range(0f, 1f)] public float DustAlignment { get; init; } = 1f;
+    public Option<float> PlacementJitter { get; init; }
+    public float SizeVariationStops { get; init; }
+    public float BrightnessVariationStops { get; init; }
+    public Angle SpikeRotation { get; init; }
+    public float SpikeWidth { get; init; } = 1f;
+
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private bool Clouded => (NebulaExposure.IsSome && NebulaDensity > 0f) || (!Stars.IsEmpty && Dust > 0f);
+    private bool Glowing => NebulaExposure.IsSome && NebulaDensity > 0f;
+    public bool UsesNebulaNoise => Glowing || (Dust > 0f && DustNoise.IsNone);
+    private Option<Coverage> EmissionMask => Glowing ? NebulaCoverage : default;
+    private Option<Coverage> AbsorptionMask => Dust > 0f && (Glowing || !Stars.IsEmpty) ? DustCoverage : default;
+
+    internal EffectNeeds CoverageNeeds => Stars.Needs + EmissionMask.Map(static mask => mask.Needs).IfNone(EffectNeeds.None)
+        + AbsorptionMask.Map(static mask => mask.Needs).IfNone(EffectNeeds.None);
 
     public EffectNeeds Needs
         => (!Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f || Stars.Life.Exists(static life => life > NodaTime.Duration.Zero)))
-            || (Clouded && Nebula.Animated)
+            || (Glowing && Nebula.Animated) || (Dust > 0f && DustNoise.IfNone(Nebula).Animated)
             ? Clock.Needs
             : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Stars.IsEmpty && (NebulaExposure.IsNone || NebulaDensity <= 0f) && SkyExposure is 0f ? Option<EffectResult>.None
+        => Stars.IsEmpty && !Glowing && SkyExposure is 0f ? Option<EffectResult>.None
             : from colors in StarColors.Match(Some: context.Ramp, None: () => Spectrum.Glow(context.Working, Warm))
-              from nebula in Clouded ? Nebula.Validated() : Nebula
+              from _ in UsesNebulaNoise ? Nebula.Validated() : Nebula
+              from dust in (Dust > 0f ? DustNoise : default).Traverse(static source => source.Validated()).As()
+              from nebulaMask in EmissionMask.Traverse(coverage => coverage.Plane(input, context)).As()
+              from dustMask in AbsorptionMask.Traverse(coverage => coverage.Plane(input, context)).As()
               from clouds in context.Ramp(NebulaColors)
               let time = Clock.At(context).Held
               let stars = StarExposure is 0f ? Stars : Stars with { Brightness = Stars.Brightness.Map(stops => stops + StarExposure) }
@@ -162,10 +185,9 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
               let heading = double.SinCos(Heading.Radians)
               let velocity = Speed * float.Exp2(Parallax * (1 - Stars.Levels)) * new Vector2((float)heading.Cos, (float)heading.Sin)
               select Some(context.Layer(new ProceduralField.Starfield(
-                  placed with { Travel = velocity * (float)time.TotalSeconds, Parallax = Parallax, Zoom = Flight * (float)time.TotalSeconds, Flying = Flight is not 0f },
-                  colors, velocity * (float)Shutter.TotalSeconds, Flight * (float)Shutter.TotalSeconds, Halo, Spikes, Points, Twinkle, TwinkleRate,
-                  nebula, clouds, NebulaDensity, NebulaExposure, Dust,
-                  SkyExposure, context.Encoding, Placement.Frame(context.Extent), Placement.Shares(context.Extent))));
+                  this, placed with { Travel = velocity * (float)time.TotalSeconds, Parallax = Parallax, Zoom = Flight * (float)time.TotalSeconds, Flying = Flight is not 0f },
+                  colors, velocity * (float)Shutter.TotalSeconds, Flight * (float)Shutter.TotalSeconds, clouds, nebulaMask.Flatten(), dustMask.Flatten(),
+                  context.Encoding, Placement.Frame(context.Extent), Placement.Shares(context.Extent))));
 }
 
 public closed record Fog : IEffect<Fog> {

@@ -26,10 +26,10 @@ static inline auto hex_tiled(const Tap sample, const Surface_location at, const 
     const float2 phase = triangle - base;
     const bool upper = phase.x + phase.y > 1.0F;
     const float3 weights = upper ? float3(phase.x + phase.y - 1.0F, 1.0F - phase.y, 1.0F - phase.x) : float3(1.0F - phase.x - phase.y, phase.x, phase.y);
-    const float3 shaped = leading_shares(weights * weights);
+    const float3 shaped = leading_shares(record.blend_exponent == 2.0F ? weights * weights : metal::fast::powr(metal::max(weights, 0.0F), float3(record.blend_exponent)));
     const auto tiled = [&](const uint corner, const float2 cell) -> float4 {
         const float4 random = white(cell, seed);
-        const float angle = record.rotation + record.variation * (2.0F * M_PI_F) * random.x;
+        const float angle = record.rotation + record.rotation_variation * math_tau * random.x;
         const auto turn = rotation(angle);
         const float2 offset = record.variation * random.yz;
         const float4 sampled = sample(turn * uv + offset, turn * at.dx.xy, turn * at.dy.xy);
@@ -79,7 +79,7 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
         };
         const auto blended = [&](const auto... axis) { return (... + (weight[axis] > 0.0F ? project(axis) : float4(0.0F))); };
         const float4 surface = blended(0U, 1U, 2U);
-        return Normal ? float4(safe_normalize(world_normal + surface.rgb), position.w * surface.a) : premultiply(float4(surface.rgb, position.w * surface.a));
+        return Normal ? float4(safe_normalize(world_normal + record.normal_strength * surface.rgb), position.w * surface.a) : premultiply(float4(surface.rgb, position.w * surface.a));
     };
     return position.w > 0.0F ? shade() : float4(0.0F);
 }

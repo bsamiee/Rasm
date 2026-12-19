@@ -4,7 +4,7 @@ Operating system resources and long-running processes on macOS: confined and loc
 
 ## [01]-[FILE_DESCRIPTORS]
 
-`System.FileDescriptor` states each failure as an `Errno`. One `openat` takes an advisory lock (`O_EXLOCK`) and confines an untrusted name to a root directory (`O_RESOLVE_BENEATH`), and an inode comparison finds a file another writer replaced:
+Take an advisory lock (`O_EXLOCK`) and confine path resolution (`O_RESOLVE_BENEATH`) in the same `openat` call. Compare file identities to detect replacement.
 
 ```swift
 func openConfinedLocked(relativePath: FilePath, inside rootDirectory: FileDescriptor) throws(Errno) -> FileDescriptor {
@@ -34,9 +34,9 @@ func isSameFile(_ descriptor: FileDescriptor, at path: FilePath) throws(Errno) -
 ```swift
 enum ToolFailure: Error { case unfinished(any Error), exited(TerminationStatus, diagnostics: String) }
 
-func runTool(_ executable: FilePath, arguments: [String]) async throws(ToolFailure) -> String {
+func runTool(_ executable: FilePath, arguments: [String], outputLimit: Int, diagnosticsLimit: Int) async throws(ToolFailure) -> String {
     let outcome = await Result {
-        try await Subprocess.run(.path(executable), arguments: Arguments(arguments), output: .string(limit: 1_048_576), error: .string(limit: 65_536))
+        try await Subprocess.run(.path(executable), arguments: Arguments(arguments), output: .string(limit: outputLimit), error: .string(limit: diagnosticsLimit))
     }
     return switch outcome {
     case .success(let run) where run.terminationStatus.isSuccess: run.standardOutput
@@ -64,39 +64,16 @@ struct ProcessIdentity: Hashable, Sendable {
 }
 ```
 
-`kqueue` waits for the exit of a process that is no child, blocking its thread, so a custom executor or dedicated thread calls it. Failed registrations arrive as events too, flagged `EV_ERROR` with an errno in `data`:
-
-```swift
-func awaitExit(of pid: pid_t) throws(Errno) -> Int32 {
-    switch kqueue() {
-    case ..<0: throw Errno(rawValue: errno)
-    case let queue: try exitStatus(of: pid, watchedBy: queue)
-    }
-}
-
-private func exitStatus(of pid: pid_t, watchedBy queue: Int32) throws(Errno) -> Int32 {
-    defer { _ = close(queue) }
-    let change = unsafe kevent(
-        ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
-        fflags: UInt32(NOTE_EXIT) | UInt32(bitPattern: NOTE_EXITSTATUS), data: 0, udata: nil)
-    return try withUnsafeTemporaryAllocation(of: kevent.self, capacity: 1) { event throws(Errno) in
-        unsafe event.initialize(repeating: kevent())
-        return switch (withUnsafePointer(to: change) { unsafe kevent(queue, $0, 1, event.baseAddress, 1, nil) }, unsafe event[0].flags & UInt16(EV_ERROR)) {
-        case (..<1, _): throw Errno(rawValue: errno)
-        case (_, 0): unsafe Int32(event[0].data)
-        case _: throw unsafe Errno(rawValue: Int32(event[0].data))
-        }
-    }
-}
-```
-
 - `Subprocess.run` throws on a failed launch or output past its `limit`, and a nonzero exit shows in `terminationStatus` alone
-- Cancelling `Subprocess.run` kills its child and returns a `signaled` status with no `CancellationError`, which `Task.isCancelled` tells apart
-- `standardOutput.strings()` also splits at U+2028, which JSON text can hold, so JSON lines take `separatedBy: .unicodeScalarSequence(["\n"])`
+- Cancellation runs the configured teardown sequence. The child's exit status can still be returned, so read task cancellation separately
+- Set `separatedBy: .unicodeScalarSequence(["\n"])` for LF-delimited text. Use byte framing for protocol-specific length and terminator rules
 - Set `createSession` and `.gracefulShutDown(toProcessGroup: true, ...)` when child tools spawn grandchildren so cancellation cleans up the tree
 - `toProcessGroup: true` without `createSession` or a `processGroupID` signals the inherited group, the calling process included
-- `NOTE_EXITSTATUS` fails with `EACCES` unless its observer is a parent, a tracer, or allowed to signal the target, and with `ESRCH` once it ended
-- `event.data` is a raw wait status, its exit code at `(status >> 8) & 0xff` and signal at `status & 0x7f`, which `makeProcessSource` never reports
+- Derive the child environment with `Environment.inherit.updating(_:)` over `Environment.Key`. Set an entry to `nil` to remove it
+- Own reaping from the instant a child spawns, including when later setup fails. `Subprocess.run` owns its child through termination
+- Use `DispatchSource.makeProcessSource` for exit notification. Read `EVFILT_PROC` from a watched `kqueue` when the caller also needs status
+- `NOTE_EXITSTATUS` can fail with `EACCES`. Observe exit separately from status availability, and bind the observation to the process generation
+- Read `event.data` as errno with `EV_ERROR`, or as a wait status with `NOTE_EXITSTATUS`. Close the queue in its dispatch cancel handler
 
 ## [03]-[LOCAL_SOCKETS]
 

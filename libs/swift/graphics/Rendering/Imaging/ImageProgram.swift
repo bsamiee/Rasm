@@ -44,7 +44,8 @@ public struct ImageColorProgram: Sendable {
         let inputs = encoded.flatMap(\.record.reads)
         try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()
-        pipeline = try await Self.link(encoded.map(\.function), using: library)
+        let functions = encoded.map(\.function)
+        pipeline = try await library.colorPrograms.value(for: functions) { Task { await Result { () async throws(RenderingError) in try await Self.link(functions, using: library) } } }
         records = try renderer.device.buffer(copying: encoded.flatMap(\.record.bytes).span)
         reads = inputs
     }

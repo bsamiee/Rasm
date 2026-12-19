@@ -276,12 +276,7 @@ extension ActionStep {
 
     private static func report(of area: AXUIElement, clipping clip: CGRect?, within budget: Int, using axWorkers: ProcessAXWorkerPool) async throws(AutomationError) -> StepOutcome.Scrolled {
         let areaRead = area.attributeBatch([.horizontalScrollBar, .verticalScrollBar, .contents])
-        let areaValues: [NSAccessibility.Attribute: AttributeValue] =
-            switch areaRead.answer {
-            case .success: areaRead.values
-            case let refused where refused.isAbsent: [:]
-            case let refused: throw area.failure(refused)
-            }
+        let areaValues = try area.answered(areaRead.answer, areaRead.values) ?? [:]
         let scrollBars: [AXUIElement?] = bars.map { attribute in areaValues[attribute]?.elements.first.map { id in areaRead.handles[id.rawValue] } }
         let liveBars = scrollBars.compactMap(\.self)
         let barReads = liveBars.isEmpty ? [] : await axWorkers.readAttributes(of: liveBars, attributes: [.value])

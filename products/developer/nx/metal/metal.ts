@@ -130,10 +130,7 @@ const Metal = {
                                 const graph = Graph.fromSnapshot({ type: 'directed', nodes: functions.map((data, index) => ({ index, data })), edges: calls.map((edge, index) => ({ ...edge, data: undefined, index })) });
                                 return Graph.stronglyConnectedComponents(graph)
                                     .filter(([first, ...rest]) => first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first)))
-                                    .map(
-                                        ([first = 0]) =>
-                                            `${functions[first]?.place}:1: error: recursion survives compilation and takes GPU stack at each level, past 'maxCallStackDepth' a call returns a wrong value, return a scalar or vector from the fold or pass it a continuation, so that its last call compiles to a loop\n`,
-                                    );
+                                    .map(([first = 0]) => `${functions[first]?.place}:1: error: recursion survives compilation of ${chunk[0]} and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`);
                             },
                         });
                         return { diagnostics: [stderr, ...recursive].join(''), passed: recursive.length === 0 };

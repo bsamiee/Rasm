@@ -90,10 +90,10 @@ private struct LiquidRow: Sendable {
 private func blurScale(_ blur: BlurEffect) -> String {
     switch blur {
     case .dualKawase(_, _, let passes, _): "p\(passes)"
-    case .gaussian(let radius, _, _, _), .backdrop(let radius, _, _, _, _): "r\(Int(radius))"
+    case .gaussian(let radius, _, _, _), .backdrop(let radius, _, _, _, _, _): "r\(Int(radius))"
     case .progressive(let radius, _): "r\(Int(radius.value))"
-    case .directional(_, let strength, _, _, _): "s\(Int(strength))"
-    case .spectralRainbow(let spread, _): "s\(Int(spread))"
+    case .directional(_, let strength, _, _, _, _): "s\(Int(strength))"
+    case .spectralRainbow(let spread, _, _): "s\(Int(spread))"
     }
 }
 
@@ -124,7 +124,7 @@ internal enum CoreEffectsSuite {
             Benchmark("VectorGeometry.buildScene", configuration: measurement.configuration(tags: ["paths": "\(count)"])) { (benchmark: Benchmark, input: [VectorPath]) in
                 let scene = VectorGeometry.buildScene(paths: input, viewportWidth: 1_920, viewportHeight: 1_080)
                 benchmark.stopMeasurement()
-                try requireWorkload(scene.primitives.count == count && scene.contentDigest != 0, or: .pixelsInvalid("VectorGeometry.buildScene"))
+                try requireWorkload(scene.primitives.count == count && !scene.molecules.isEmpty, or: .pixelsInvalid("VectorGeometry.buildScene"))
             } setup: {
                 vectorPaths(count, width: 1_920, height: 1_080)
             }
@@ -142,17 +142,17 @@ internal enum CoreEffectsSuite {
 
         opticsCatalog.forEach { name, optics in registerEffect("OpticsEffect.encode", tags: ["variant": name]) { _ in optics } }
 
-        fringes.forEach { name, mode in registerEffect("OpticsEffect.encode", tags: ["variant": "chromaticFringe", "mode": name]) { _ in .chromaticFringe(mode: mode) } }
+        fringes.forEach { name, mode in registerEffect("OpticsEffect.encode", tags: ["variant": "chromaticFringe", "mode": name]) { _ in OpticsEffect.chromaticFringe(mode: mode) } }
 
         gradeCatalog.forEach { name, grade in registerEffect("ColorGradeEffect.encode", tags: ["variant": name]) { _ in grade } }
 
-        toneMaps.forEach { name, curve in registerEffect("ColorGradeEffect.encode", tags: ["variant": "toneMap", "curve": name]) { _ in .toneMap(curve: curve) } }
+        toneMaps.forEach { name, curve in registerEffect("ColorGradeEffect.encode", tags: ["variant": "toneMap", "curve": name]) { _ in ColorGradeEffect.toneMap(curve: curve) } }
 
-        thresholds.forEach { name, mode in registerEffect("ColorGradeEffect.encode", tags: ["variant": "threshold", "mode": name]) { _ in .threshold(mode: mode) } }
+        thresholds.forEach { name, mode in registerEffect("ColorGradeEffect.encode", tags: ["variant": "threshold", "mode": name]) { _ in ColorGradeEffect.threshold(mode: mode) } }
 
         registerEffect("ColorGradeEffect.encode", tags: ["variant": "colorLUT", "lattice": "\(lutSize)"]) { _ throws(RenderingError) in try ColorGradeEffect.colorLUT(warmCube()) }
 
-        foils.forEach { name, pattern in registerEffect("SurfaceFinishEffect.encode", tags: ["variant": "foil", "pattern": name]) { _ in .foil(variant: pattern) } }
+        foils.forEach { name, pattern in registerEffect("SurfaceFinishEffect.encode", tags: ["variant": "foil", "pattern": name]) { _ in SurfaceFinishEffect.foil(variant: pattern) } }
 
         finishCatalog.forEach { tags, finish in registerEffect("SurfaceFinishEffect.encode", tags: tags) { _ in finish } }
 

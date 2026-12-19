@@ -100,9 +100,7 @@ static inline auto halftone_applied(const float3 color, const float2 local, cons
     const float maximum = metal::max3(saturated.r, saturated.g, saturated.b);
     const bool process = plates.separation == separation_code_process;
     const float neutral = process ? (1.0F - maximum) * plates.black_replacement : 1.0F - metal::saturate(metal::dot(float3(plates.luminance), color));
-    const auto respond = [&](const float tone) {
-        return plates.ink_gamma == 1.0F || tone <= 0.0F || tone >= 1.0F ? tone : metal::fast::powr(tone, plates.ink_gamma);
-    };
+    const auto respond = [&](const float tone) { return plates.ink_gamma == 1.0F || tone <= 0.0F || tone >= 1.0F ? tone : metal::fast::powr(tone, plates.ink_gamma); };
     const float black = respond(neutral);
     const auto screened = [&](const float tone, const metal_packed_float3x2 screen) {
         const float expanded = metal::saturate(tone + 4.0F * plates.dot_gain * tone * (1.0F - tone));

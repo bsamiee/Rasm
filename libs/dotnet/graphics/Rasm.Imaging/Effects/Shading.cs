@@ -72,6 +72,7 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
 
     [Range(1, 128)] public int Steps { get; init; } = 24;
     [Range(1, 16)] public int Samples { get; init; } = 3;
+    public int Seed { get; init; }
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth, GuideRole.Normal] };
 

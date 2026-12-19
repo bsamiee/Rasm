@@ -45,7 +45,7 @@ template <typename Depth>
     const uint id = object_ids.read(gid).r;
     const bool valid_id = id < objects;
     const float4 previous = previous_view_projection * (valid_id ? previous_from_current[id] * current : current);
-    const bool valid = previous.w > 0.0F && metal::all(metal::isfinite(previous));
+    const bool valid = previous.w > 0.0F && previous.z >= 0.0F && previous.z <= previous.w && metal::all(metal::isfinite(previous));
     const float2 reprojected = valid ? (previous.xy / previous.w * float2(0.5F, -0.5F) + 0.5F) * extent : center;
     const float alert = valid && metal::all(reprojected >= 0.0F) && metal::all(reprojected < extent) ? (valid_id ? reactivity[id] : 0.0F) : 1.0F;
     motion.write(float4(reprojected - center, 0.0F, 0.0F), gid);
@@ -72,21 +72,24 @@ INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<floa
         const auto gather = [&](const int2 offset) {
             const int2 sample_at = int2(gid) + offset;
             const float4 other = positions.read(edge, sample_at);
-            const float3 delta = other.xyz - center.xyz;
-            const float distance = metal::fast::length(delta);
-            const float3 arrival = delta / metal::max(distance, FLT_MIN);
-            const float3 emitter = safe_normalize(normals.read(edge, sample_at).xyz);
-            const float facing = metal::saturate(metal::dot(normal, arrival));
-            const float emitter_facing = metal::saturate(-metal::dot(emitter, arrival));
-            const float falloff = metal::saturate(1.0F - distance / radius.y);
-            return float4(lighting.read(edge, sample_at).rgb * facing * emitter_facing * falloff * falloff * float(other.w > 0.0F), facing * falloff);
+            const auto transport = [&]() {
+                const float3 delta = other.xyz - center.xyz;
+                const float distance = metal::fast::length(delta);
+                const float3 arrival = delta / metal::max(distance, FLT_MIN);
+                const float3 emitter = safe_normalize(normals.read(edge, sample_at).xyz);
+                const float facing = metal::saturate(metal::dot(normal, arrival));
+                const float emitter_facing = metal::saturate(-metal::dot(emitter, arrival));
+                const float falloff = metal::saturate(1.0F - distance / radius.y);
+                return float4(lighting.read(edge, sample_at).rgb * facing * emitter_facing * falloff * falloff, facing * falloff);
+            };
+            return other.w > 0.0F && metal::all(metal::isfinite(other.xyz)) ? transport() : float4(0.0F);
         };
         const float4 near = gather(at(0.5F));
         const float4 mid = gather(at(1.5F));
         const float4 far = gather(at(2.5F));
         return near.rgb + mid.rgb * (1.0F - near.a) + far.rgb * (1.0F - metal::max(near.a, mid.a));
     };
-    output.write(center.w > 0.0F ? float4((sector(0U) + sector(1U) + sector(2U) + sector(3U)) / 12.0F, center.w) : float4(float3(0.0F), center.w), gid);
+    output.write(center.w > 0.0F && metal::all(metal::isfinite(center.xyz)) ? float4((sector(0U) + sector(1U) + sector(2U) + sector(3U)) / 12.0F, center.w) : float4(float3(0.0F), center.w), gid);
 }
 
 [[kernel]] void bounce_light_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -98,14 +101,27 @@ INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<floa
     metal::texture2d<float, metal::access::sample> previous_position [[texture(6)]],
     constant float2& temporal [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const float2 p = float2(gid) + 0.5F + motion.read(gid).xy;
     const float4 current = incoming.read(gid);
     const float4 world = position.read(gid);
-    const bool held = world.w > 0.0F && metal::all(p >= 0.0F) && metal::all(p < float2(output.get_width(), output.get_height()));
-    const float4 previous = held ? previous_position.sample(linear, p) : float4(0.0F);
-    const float weight = previous.w > 0.0F ? temporal.x * (1.0F - metal::smoothstep(0.5F * temporal.y, temporal.y, metal::fast::distance(world.xyz, previous.xyz))) : 0.0F;
+    const bool visible = world.w > 0.0F && metal::all(metal::isfinite(world.xyz)) && metal::all(p >= 0.0F) && metal::all(p < float2(output.get_width(), output.get_height()));
+    const auto reproject = [&]() {
+        const float2 foot = p - 0.5F;
+        const int2 origin = int2(metal::floor(foot));
+        const float2 phase = metal::fract(foot);
+        const auto tap = [&](const int2 offset, const float share) {
+            const float4 previous = previous_position.read(edge, origin, offset);
+            const auto transport = [&]() {
+                const float similarity = 1.0F - metal::smoothstep(0.5F * temporal.y, temporal.y, metal::fast::distance(world.xyz, previous.xyz));
+                const float weight = share * similarity;
+                return weight > 0.0F ? float4(history.read(edge, origin, offset).rgb, 1.0F) * weight : float4(0.0F);
+            };
+            return previous.w > 0.0F && metal::all(metal::isfinite(previous.xyz)) ? transport() : float4(0.0F);
+        };
+        return tap(int2(0, 0), (1.0F - phase.x) * (1.0F - phase.y)) + tap(int2(1, 0), phase.x * (1.0F - phase.y)) + tap(int2(0, 1), (1.0F - phase.x) * phase.y) + tap(int2(1, 1), phase.x * phase.y);
+    };
+    const float4 previous = visible && temporal.x > 0.0F ? reproject() : float4(0.0F);
     const auto accumulated = [&] {
         const auto near = [&](const int2 offset) { return incoming.read(edge, int2(gid), offset).rgb; };
         const float3 up = near(int2(0, -1));
@@ -114,9 +130,9 @@ INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<floa
         const float3 down = near(int2(0, 1));
         const float3 lo = metal::min(metal::min(current.rgb, up), metal::min3(left, right, down));
         const float3 hi = metal::max(metal::max(current.rgb, up), metal::max3(left, right, down));
-        return metal::mix(current.rgb, metal::clamp(history.sample(linear, p).rgb, lo, hi), weight);
+        return metal::mix(current.rgb, metal::clamp(previous.rgb / previous.a, lo, hi), temporal.x * previous.a);
     };
-    const float4 result(weight > 0.0F ? accumulated() : current.rgb, current.a);
+    const float4 result(previous.a > 0.0F ? accumulated() : current.rgb, current.a);
     resolved.write(result, gid);
     output.write(result, gid);
 }

@@ -2,9 +2,9 @@
 
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/imaging/finish/visibility.h"
+#include "graphics/imaging/grid.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
+#include "graphics/shading/geometry.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
@@ -14,14 +14,10 @@
 
 namespace {
 
-inline auto inside_extent(const float2 pixel, const uint2 extent) -> bool { return metal::all(pixel >= 0.0F) && metal::all(pixel < float2(extent)); }
-
 inline auto view_facing(const metal_camera_parameters camera, const float2 pixel) -> float3 {
     const float3 local = direction(camera.lens, window_of(camera.lens), pixel);
     return -safe_normalize((transform(camera.view_to_world) * float4(local, 0.0F)).xyz);
 }
-
-inline auto tangent_axis(const float3 axis) -> float3 { return safe_normalize(metal::cross(metal::abs(axis.z) < 0.875F ? float3(0.0F, 0.0F, 1.0F) : float3(0.0F, 1.0F, 0.0F), axis)); }
 
 inline auto derived_normal(const metal::texture2d<float, metal::access::read> positions, const uint2 p, const float3 center, const float3 facing) -> float3 {
     const float3 dx = shading::surface_delta(positions, p, center, int2(1, 0));
@@ -51,7 +47,7 @@ inline auto horizon(const metal::texture2d<float, metal::access::read> positions
     const float jitter,
     const uint steps) -> float {
     const uint2 extent = texture_extent(positions);
-    const auto march = [&](const auto& self, const uint index, const float highest) -> float {
+    return fold(0U, steps, 1U, -1.0F, [&](const uint index, const float highest) {
         const float fraction = (float(index) + jitter) / float(steps);
         const float2 point = metal::fma(ray, float2(fraction * fraction), pixel);
         const auto cosine = [&] {
@@ -62,21 +58,8 @@ inline auto horizon(const metal::texture2d<float, metal::access::read> positions
             const float weight = metal::saturate(2.5F * (1.0F - span / reach.x)) * (1.0F - metal::smoothstep(0.5F * reach.y, reach.y, toward));
             return hit.w > 0.0F && metal::dot(normal, offset) > 0.01F * span ? metal::mix(-1.0F, toward / span, weight) : -1.0F;
         };
-        const float next = inside_extent(point, extent) ? metal::max(highest, cosine()) : highest;
-        return index + 1U < steps ? self(self, index + 1U, next) : next;
-    };
-    return march(march, 0U, -1.0F);
-}
-
-inline auto progressive_sample(const uint index, const float2 scramble) -> float2 {
-    return metal::fract(scramble + float2(float(index) * 0.6180339887498948F, float(metal::reverse_bits(index)) * 0x1p-32F));
-}
-
-inline auto cone_direction(const float3 axis, const float cosine, const float azimuth) -> float3 {
-    const float3 tangent = tangent_axis(axis);
-    const float3 bitangent = metal::cross(axis, tangent);
-    const float radial = metal::fast::sqrt(metal::max(0.0F, (1.0F - cosine) * (1.0F + cosine)));
-    return metal::float3x3(tangent, bitangent, axis) * float3(radial * metal::fast::cospi(2.0F * azimuth), radial * metal::fast::sinpi(2.0F * azimuth), cosine);
+        return shading::inside_extent(point, extent) ? metal::max(highest, cosine()) : highest;
+    });
 }
 
 inline auto trace_shadow(const metal::texture2d<float, metal::access::read> positions,
@@ -108,7 +91,7 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
             };
             return neighbor.w > 0.0F ? hit() : held;
         };
-        const bool visible = projected_at.depth > 0.0F && present(projected_at.point) && inside_extent(projected_at.point, extent);
+        const bool visible = projected_at.depth > 0.0F && present(projected_at.point) && shading::inside_extent(projected_at.point, extent);
         const bool valid = visible && metal::length_squared(projected_at.point - origin_pixel) > 1.5625F;
         const float next = valid ? tested() : held;
         return index + 1U < steps && (!planar_depth || visible) && next < 0.999F ? self(self, index + 1U, next) : next;
@@ -124,19 +107,18 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     const constant Render_occlusion& settings [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 p = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 p = grid_position(origin);
     const float4 center = positions.read(p);
     const auto shade = [&]() -> float4 {
-        const float2 pixel = float2(p) + 0.5F;
+        const float2 pixel = shading::sample_position(p);
         const float3 facing = view_facing(settings.camera, pixel);
         const float3 normal = surface_normal(positions, normals, settings.has_normals, p, center.xyz, facing);
         const float depth = camera_pixel(settings.camera, float4(center.xyz, 1.0F)).depth;
-        const float2 jitter = unit_draws(int4(int2(p), 0, 0), settings.seed).xy;
+        const float2 jitter = shading::random_pixel(p, settings.seed);
         const uint slices = uint(settings.style.w);
         const float2 reach = settings.style.xy;
-        const auto fold = [&](const auto& self, const uint slice, const float total) -> float {
+        const float integrated = fold(0U, slices, 1U, 0.0F, [&](const uint slice, const float total) {
             const float angle = (float(slice) + jitter.x) / float(slices);
             const float2 axis = float2(metal::fast::cospi(angle), metal::fast::sinpi(angle));
             const float3 step = world_point(settings.camera, pixel + axis, depth) - center.xyz;
@@ -152,10 +134,9 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
                 return 0.25F * (bend + 2.0F * limit * metal::fast::sin(tilt) - metal::fast::cos(2.0F * limit - tilt));
             };
             const auto sample = [&](const float2 toward) __attribute__((always_inline)) { return horizon(positions, pixel, toward, center.xyz, normal, facing, reach, jitter.y, settings.steps); };
-            const float sum = total + extent * (arc(sample(ray), 1.0F) + arc(sample(-ray), -1.0F));
-            return slice + 1U < slices ? self(self, slice + 1U, sum) : sum;
-        };
-        const float visible = metal::saturate(fold(fold, 0U, 0.0F) / float(slices));
+            return total + extent * (arc(sample(ray), 1.0F) + arc(sample(-ray), -1.0F));
+        });
+        const float visible = metal::saturate(safe_div(integrated, float(slices), 1.0F));
         return float4(1.0F - metal::powr(visible, settings.style.z), normal);
     };
     output.write(center.w > 0.0F ? shade() : float4(0.0F), p);
@@ -166,30 +147,31 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
     const metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     const metal::texture2d<float, metal::access::read> source [[texture(3)]],
     const constant Filter_occlusion& filter [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 p = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 p = grid_position(origin);
     const float4 color = source.read(p);
     const float4 center = positions.read(p);
     const auto filtered = [&]() -> float {
-        const float3 normal = occlusion.read(p).gba;
+        const float4 origin_coverage = occlusion.read(p);
+        const float3 normal = origin_coverage.gba;
+        constexpr uint side = 5U;
+        constexpr int radius = int(side / 2U);
         const int stride = int(filter.stride);
-        const auto tap = [&](const int index) {
-            const int2 delta = int2(index % 5 - 2, index / 5 - 2);
+        const float2 total = fold(0U, side * side, 2U, float2(0.0F), [&](const uint index, const float2 held) {
+            const int2 delta = int2(index % side, index / side) - radius;
+            const bool at_center = metal::all(delta == 0);
             const int2 point = int2(p) + delta * stride;
-            const float4 neighbor = clamped(positions, point);
+            const float4 neighbor = at_center ? center : clamped(positions, point);
             const float spatial = gaussian_weight(float(delta.x * delta.x + delta.y * delta.y), 1.35F);
             const float spread = filter.smoothing > 0.0F ? gaussian_weight(metal::length_squared(neighbor.xyz - center.xyz), filter.smoothing) : 1.0F;
-            const float4 coverage = clamped(occlusion, point);
+            const float4 coverage = at_center ? origin_coverage : clamped(occlusion, point);
             const float3 neighbor_normal = coverage.gba;
             const float agreement = metal::length_squared(neighbor_normal) > 0.0F ? metal::saturate(metal::dot(neighbor_normal, normal)) : 1.0F;
             const float similar = filter.normal_power > 0.0F ? metal::fast::powr(agreement, filter.normal_power) : 1.0F;
             const float weight = spatial * spread * similar * metal::step(1e-6F, neighbor.w);
-            return float2(coverage.r, 1.0F) * weight;
-        };
-        const auto fold = [&](const auto& self, const int index, const float2 total) -> float2 { return index < 25 ? self(self, index + 2, total + tap(index)) : total; };
-        const float2 total = fold(fold, 0, float2(0.0F));
-        return total.x / total.y;
+            return held + float2(coverage.r, 1.0F) * weight;
+        });
+        return safe_div(total.x, total.y);
     };
     const float shade = center.w > 0.0F ? metal::saturate(filtered()) : 0.0F;
     output.write(float4(color.rgb * (1.0F - shade), color.a), p);
@@ -200,13 +182,12 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     const metal::texture2d<float, metal::access::read> source [[texture(3)]],
     const constant Render_shadow& settings [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]],
-    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 p = grid_position(within, origin);
+    constant metal_grid_origin& origin [[buffer(1)]]) {
+    const uint2 p = grid_position(origin);
     const float4 color = source.read(p);
     const float4 world = positions.read(p);
     const auto shade = [&]() -> float4 {
-        const float2 pixel = float2(p) + 0.5F;
+        const float2 pixel = shading::sample_position(p);
         const metal::float4x4 placed = transform(settings.camera.view_to_world);
         const metal::float3x3 rotation_view(placed[0].xyz, placed[1].xyz, placed[2].xyz);
         const float3 camera_origin = placed[3].xyz;
@@ -217,10 +198,11 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
         const float4 tracing = settings.tracing;
         const float self_bias = metal::max(tracing.z, 0.0025F * center_depth);
         const float3 view_origin = (world.xyz + normal * self_bias - camera_origin) * rotation_view;
-        const float2 jitter = unit_draws(int4(int2(p), 0, 0), 0x53686164U).xy;
-        const auto fold = [&](const auto& self, const uint index, const float held) -> float {
-            const float2 random = progressive_sample(index, jitter);
-            const float3 direction = cone_direction(settings.sun.xyz, metal::mix(settings.sun.w, 1.0F, random.x), random.y);
+        const float2 jitter = shading::random_pixel(p, settings.seed ^ 0x53686164U);
+        const auto sun = shading::basis(settings.sun.xyz);
+        const float coverage = fold(0U, settings.samples, 1U, 0.0F, [&](const uint index, const float held) {
+            const float2 random = shading::progressive_sample(index, jitter);
+            const float3 direction = shading::cone_sample(sun, metal::mix(settings.sun.w, 1.0F, random.x), random.y);
             const float lit = metal::dot(direction, normal);
             const float sample = metal::dot(direction, settings.up.xyz) > 0.0F && lit > 0.0F ? metal::smoothstep(0.0F, 0.15F, lit)
                                                                                                    * trace_shadow(positions,
@@ -236,9 +218,9 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
                                                                                                        settings.steps,
                                                                                                        random.y)
                                                                                              : 0.0F;
-            return index + 1U < settings.samples ? self(self, index + 1U, held + sample) : held + sample;
-        };
-        const float occluded = fold(fold, 0U, 0.0F) / float(settings.samples);
+            return held + sample;
+        });
+        const float occluded = safe_div(coverage, float(settings.samples));
         return float4(color.rgb * (1.0F - tracing.w * occluded), color.a);
     };
     output.write(world.w > 0.0F ? shade() : color, p);

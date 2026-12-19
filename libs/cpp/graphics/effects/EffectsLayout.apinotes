@@ -4,6 +4,8 @@ Tags:
 - {Name: shader_scatter_shape, SwiftName: ScatterShape, EnumKind: CFClosedEnum}
 - {Name: shader_draft_cap, SwiftName: DraftCap, EnumKind: CFClosedEnum}
 - {Name: shader_comparison_mode, SwiftName: ComparisonMode, EnumKind: CFClosedEnum}
+- {Name: shader_series_reduction, SwiftName: SeriesReductionRecord}
+- {Name: shader_series_column, SwiftName: SeriesColumnRecord}
 - {Name: shader_series_style, SwiftName: SeriesStyleRecord}
 - {Name: shader_waveform_style, SwiftName: WaveformStyleRecord}
 - {Name: shader_density_style, SwiftName: DensityStyleRecord}
@@ -18,6 +20,10 @@ Tags:
 - {Name: shader_flow_particle, SwiftName: FlowParticleRecord}
 - {Name: shader_image_pairing, SwiftName: ImagePairing, EnumKind: CFClosedEnum}
 - {Name: shader_image_placement, SwiftName: ImagePlacementRecord}
+- Name: shader_image_particle_motion
+  SwiftName: ImageParticleMotionRecord
+  Fields:
+  - {Name: turbulence_scale, SwiftName: turbulenceScale}
 - {Name: shader_ribbon_domain, SwiftName: RibbonDomainRecord}
 - {Name: shader_ribbon_style, SwiftName: RibbonStyleRecord}
 - {Name: shader_view_camera, SwiftName: ViewCameraRecord}
@@ -26,7 +32,12 @@ Tags:
 - {Name: shader_draft_lines, SwiftName: DraftLinesRecord}
 - {Name: shader_section_cut, SwiftName: SectionCutRecord}
 - {Name: shader_xray, SwiftName: XrayRecord}
-- {Name: shader_glass_layers, SwiftName: GlassLayersRecord}
+- Name: shader_glass_layers
+  SwiftName: GlassLayersRecord
+  Fields:
+  - {Name: depth_bias, SwiftName: depthBias}
+  - {Name: tail_depth_falloff, SwiftName: tailDepthFalloff}
+  - {Name: tail_opacity, SwiftName: tailOpacity}
 - {Name: shader_splat_view, SwiftName: SplatViewRecord}
 - {Name: shader_view_style, SwiftName: ViewStyleRecord}
 - {Name: shader_occlusion, SwiftName: OcclusionRecord}
@@ -104,6 +115,7 @@ Tags:
 - {Name: shader_light_join, SwiftName: LightJoinRecord}
 - {Name: shader_rib_profile, SwiftName: RibProfile, EnumKind: CFClosedEnum}
 - {Name: shader_clear_glass, SwiftName: ClearGlassRecord}
+- {Name: shader_glass_lighting, SwiftName: GlassLightingRecord}
 - {Name: shader_liquid_lens, SwiftName: LiquidLensRecord}
 - {Name: shader_glass_bevel, SwiftName: GlassBevelRecord}
 - Name: shader_glass_relief
@@ -130,6 +142,7 @@ Tags:
   Fields:
   - {Name: cat_eye, SwiftName: catEye}
 - {Name: shader_motion_blur, SwiftName: MotionBlurRecord}
+- {Name: shader_diffraction_tile, SwiftName: DiffractionTileRecord}
 - {Name: shader_kuwahara, SwiftName: KuwaharaRecord}
 - {Name: shader_bilateral, SwiftName: BilateralRecord}
 - {Name: shader_diffraction, SwiftName: DiffractionRecord}
@@ -314,15 +327,30 @@ Tags:
 - {Name: shader_sky_air, SwiftName: SkyAirRecord}
 - {Name: shader_clear_sky, SwiftName: ClearSkyRecord}
 - {Name: shader_clouds, SwiftName: CloudsRecord}
-- {Name: shader_ground_cover, SwiftName: GroundCoverRecord}
+- Name: shader_ground_cover
+  SwiftName: GroundCoverRecord
+  Fields:
+  - {Name: gust_origin, SwiftName: gustOrigin}
+  - {Name: gust_wavelength, SwiftName: gustWavelength}
+  - {Name: gust_phase, SwiftName: gustPhase}
+  - {Name: terrain_alignment, SwiftName: terrainAlignment}
+  - {Name: distant_width, SwiftName: distantWidth}
+- Name: shader_ground_species
+  SwiftName: GroundCoverSpeciesRecord
+  Fields:
+  - {Name: half_width, SwiftName: halfWidth}
+  - {Name: cumulative_weight, SwiftName: cumulativeWeight}
 - {Name: shader_weather, SwiftName: WeatherRecord}
 - {Name: shader_snow_cover, SwiftName: SnowCoverRecord}
+- {Name: shader_ocean_spectrum, SwiftName: OceanSpectrumRecord}
+- {Name: shader_ocean_evolution, SwiftName: OceanEvolutionRecord}
+- {Name: shader_ocean_foam, SwiftName: OceanFoamRecord}
+- {Name: shader_ocean_surface, SwiftName: OceanSurfaceRecord}
 - Name: shader_gain_map
   SwiftName: GainMapRecord
   Fields:
   - {Name: standard_offset, SwiftName: standardOffset}
   - {Name: alternate_offset, SwiftName: alternateOffset}
-- {Name: shader_light_leak, SwiftName: LightLeakRecord}
 - {Name: shader_deband, SwiftName: DebandRecord}
 - {Name: shader_edge_antialias, SwiftName: EdgeAntialiasRecord}
 - {Name: shader_engraving, SwiftName: EngravingRecord}
@@ -378,6 +406,13 @@ Tags:
   SwiftName: ParticleFlockRecord
   Fields:
   - {Name: cell_size, SwiftName: cellSize}
+- {Name: shader_particle_emitter, SwiftName: ParticleEmitter, EnumKind: CFClosedEnum}
+- {Name: shader_particle_emission, SwiftName: ParticleEmissionRecord}
+- Name: shader_particle_forces
+  SwiftName: ParticleForceRecord
+  Fields:
+  - {Name: curl_strength, SwiftName: curlStrength}
+  - {Name: curl_scale, SwiftName: curlScale}
 - Name: shader_reaction_diffusion_uniforms
   SwiftName: ReactionDiffusionUniforms
   Fields:
@@ -391,7 +426,12 @@ Tags:
     SwiftName: diffusionB
   - Name: delta_time
     SwiftName: deltaTime
-- {Name: shader_starfield, SwiftName: StarfieldRecord}
+- Name: shader_starfield
+  SwiftName: StarfieldRecord
+  Fields:
+  - {Name: ray_width, SwiftName: rayWidth}
+  - {Name: dust_range, SwiftName: dustRange}
+  - {Name: palette_count, SwiftName: paletteCount}
 - {Name: shader_noise_field, SwiftName: NoiseFieldRecord}
 - {Name: shader_plasma_bands, SwiftName: PlasmaBandsRecord}
 - {Name: shader_plasma_field, SwiftName: PlasmaFieldRecord}
@@ -451,7 +491,10 @@ Tags:
   Fields:
   - {Name: maximum_travel, SwiftName: maximumTravel}
 - {Name: shader_depth_push, SwiftName: DepthPush}
-- {Name: shader_shard_break, SwiftName: ShardBreak}
+- Name: shader_shard_break
+  SwiftName: ShardBreak
+  Fields:
+  - {Name: rim_width, SwiftName: rimWidth}
 - {Name: shader_transition_shard, SwiftName: TransitionShard}
 - {Name: shader_liquid_wipe, SwiftName: LiquidWipe}
 - {Name: shader_genie_warp, SwiftName: GenieWarp}

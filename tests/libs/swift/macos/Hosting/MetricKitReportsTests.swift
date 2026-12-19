@@ -101,8 +101,8 @@ struct MetricKitReportsTests {
         expectNoDifference(store.entries.first?.metadata["signpost.names"]?.description, "Capture.grab")
         expectNoDifference(store.entries.last?.metadata["signpost.interval_count"]?.description, "2")
         expectNoDifference(store.entries.last?.metadata["signpost.total_count"]?.description, "5")
-        expectNoDifference(store.entries.last?.metadata["hitch.total_ms"]?.description, "1000.0")
-        expectNoDifference(store.entries.last?.metadata["hitch.animation_ms"]?.description, "5000.0")
+        expectNoDifference(store.entries.last?.metadata["hitch.total_ms"]?.description, "750.0")
+        expectNoDifference(store.entries.last?.metadata["hitch.animation_ms"]?.description, "3000.0")
         expectNoDifference(store.entries.last?.metadata["hitch.max_ratio_ms_per_s"]?.description, "250.0")
         expectNoDifference(store.entries.last?.metadata["signpost.names"]?.description, "Effects.render, Capture.grab")
     }

@@ -1,5 +1,6 @@
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/blend.h"
+#include "graphics/shading/fields.h"
 #include "graphics/shading/lines.h"
 #include "graphics/shading/noise.h"
 
@@ -23,13 +24,10 @@ struct Draft_varying {
 struct Triangle_varying {
     float4 position [[position]];
     float3 world;
-    float3 normal;
-    float4 color;
 };
 
 struct Xray_varying {
     float4 position [[position]];
-    float3 world;
     float3 normal;
     float4 color;
     uint object [[flat]];
@@ -47,9 +45,17 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float4 a = float4(first.x, first.x + first.y, first.x + first.y + first.z, metal::dot(first, 1.0F));
     const float4 b = a.w + float4(second.x, second.x + second.y, second.x + second.y + second.z, metal::dot(second, 1.0F));
     const float total = b.w;
-    const float at = metal::fract((arc + phase) / metal::max(total, FLT_MIN)) * total;
-    const float signed_distance = metal::min(metal::min(metal::max(-at, at - a.x), metal::max(a.y - at, at - a.z)), metal::min(metal::max(a.w - at, at - b.x), metal::max(b.y - at, at - b.z)));
-    return total > 0.0F ? metal::mix(metal::saturate(0.5F - signed_distance / footprint), metal::dot(first.xz + second.xz, 1.0F) / total, metal::smoothstep(0.4F * total, total, footprint)) : 1.0F;
+    const float lit = metal::dot(first.xz + second.xz, 1.0F);
+    const auto sampled = [&] {
+        const float at = metal::fract((arc + phase) / total) * total;
+        const float4 start(0.0F, a.y, a.w, b.y);
+        const float4 end(a.x, a.z, b.x, b.z);
+        const float4 offset = metal::abs(at - metal::mix(start, end, 0.5F));
+        const float4 edge = metal::select(float4(INFINITY), metal::min(offset, total - offset) - (end - start) * 0.5F, end > start);
+        const float distance = metal::min(metal::min3(edge.x, edge.y, edge.z), edge.w);
+        return metal::mix(metal::saturate(0.5F - distance / footprint), lit / total, metal::smoothstep(0.4F * total, total, footprint));
+    };
+    return total <= 0.0F || lit >= total ? 1.0F : lit > 0.0F ? sampled() : 0.0F;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -70,8 +76,9 @@ static inline auto dash_coverage(const float arc, const float phase, const float
         return head < 0.0F ? (tail < 0.0F ? float2(1.0F, 0.0F) : float2(head / (head - tail), 1.0F)) : (tail < 0.0F ? float2(0.0F, head / (head - tail)) : float2(0.0F, 1.0F));
     };
     const float2 near = interval(a.z, b.z);
+    const float2 far = interval(a.w - a.z, b.w - b.z);
     const float2 eye = interval(a.w - 1e-6F, b.w - 1e-6F);
-    const float2 clipped = float2(metal::max(near.x, eye.x), metal::min(near.y, eye.y));
+    const float2 clipped(metal::max3(near.x, far.x, eye.x), metal::min3(near.y, far.y, eye.y));
     const float4 first = metal::mix(a, b, clipped.x);
     const float4 second = metal::mix(a, b, clipped.y);
     const float2 start_pixel = shading::ndc_to_pixel(first.xy / metal::max(first.w, 1e-6F), options.xy);
@@ -156,7 +163,7 @@ static inline auto dash_coverage(const float arc, const float phase, const float
 [[vertex]] Triangle_varying viewport_mesh_vertex(const uint vertex_number [[vertex_id]], const constant shader_section_cut& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
     const uint index = vertex_number * 3U;
     const float3 point = geometry[index].xyz;
-    return {settings.camera.projection * float4(point, 1.0F), point, geometry[index + 1U].xyz, geometry[index + 2U]};
+    return {settings.camera.projection * float4(point, 1.0F), point};
 }
 
 [[fragment]] float4 viewport_section_winding(const Triangle_varying in [[stage_in]], const bool front [[front_facing]], const constant shader_section_cut& settings [[buffer(0)]]) {
@@ -181,9 +188,9 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float4 position = scene.read(p);
     const shading::Ray_segment ray = viewport::view_ray(view, size, pixel.xy);
     const float depth = viewport::plane_hit(cut, ray);
-    const float3 point = ray.origin + ray.direction * depth;
-    const bool filled =
-        metal::abs(winding.read(p).r) >= 0.5F && metal::isfinite(depth) && depth > 0.0F && viewport::view_depth(view, point) < viewport::positive_depth(view, position) + settings.bounds.z;
+    const bool intersects = metal::isfinite(depth) && depth > 0.0F;
+    const float3 point = intersects ? ray.origin + ray.direction * depth : cut.origin;
+    const bool filled = intersects && metal::abs(winding.read(p).r) >= 0.5F && viewport::view_depth(view, point) < viewport::positive_depth(view, position) + settings.bounds.z;
     const auto mark = [&]() {
         const float4 style = settings.pattern;
         const float2 uv = rotation(style.y) * viewport::plane_uv(cut, point);
@@ -200,7 +207,7 @@ static inline auto dash_coverage(const float arc, const float phase, const float
 [[vertex]] Xray_varying viewport_xray_vertex(const uint vertex_number [[vertex_id]], const constant shader_xray& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
     const uint index = vertex_number * 3U;
     const float3 point = geometry[index].xyz;
-    return {settings.camera.projection * float4(point, 1.0F), point, geometry[index + 1U].xyz, geometry[index + 2U], as_type<uint>(geometry[index].w)};
+    return {settings.camera.projection * float4(point, 1.0F), geometry[index + 1U].xyz, geometry[index + 2U], as_type<uint>(geometry[index].w)};
 }
 
 [[fragment]] Xray_density viewport_xray_accumulate(
@@ -218,6 +225,6 @@ static inline auto dash_coverage(const float arc, const float phase, const float
 }
 
 [[fragment]] float4 viewport_xray_resolve(const Xray_density accumulated) {
-    const float alpha = 1.0F - metal::fast::exp(-accumulated.value.a);
+    const float alpha = optical_coverage(accumulated.value.a);
     return float4(accumulated.value.rgb * alpha / metal::max(accumulated.value.a, FLT_MIN), alpha);
 }

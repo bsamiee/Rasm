@@ -125,13 +125,9 @@ static inline auto surface_delta(const metal::texture2d<float, metal::access::re
     const float4 previous = clamped(positions, int2(position) - offset);
     const float3 forward = next.xyz - center;
     const float3 backward = center - previous.xyz;
-    const auto span = [](const float3 delta, const float coverage) {
-        const float distance = metal::length_squared(delta);
-        return coverage > 0.0F && distance > 0.0F ? distance : INFINITY;
-    };
-    const float front = span(forward, next.w);
-    const float back = span(backward, previous.w);
-    return metal::isfinite(metal::min(front, back)) ? (front <= back ? forward : backward) : float3(0.0F);
+    const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
+    const float2 span = metal::select(float2(INFINITY), squared, float2(next.w, previous.w) > 0.0F && squared > 0.0F);
+    return metal::isfinite(metal::min(span.x, span.y)) ? (span.x <= span.y ? forward : backward) : float3(0.0F);
 }
 
 static inline auto random_pixel(const uint2 position, const uint sequence) -> float2 { return unit_draws(int4(int2(position), 0, 0), sequence).xy; }

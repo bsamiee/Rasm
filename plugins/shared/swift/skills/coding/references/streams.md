@@ -20,8 +20,7 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 }
 ```
 
-- `flatMapLatest` crashes on quick switches where its `startInnerTask` writes state outside its lock; replace one forwarding `Task` per outer element
-- `flatMapLatest` keeps its tasks and inner iterator after a `break`, and drops an outer failure thrown while no `next()` waits
+- Track the current producer's generation when switching sources. Release replaced producers and retain terminal failures between reads
 - Cut a stream off with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
 - `reductions(into:_:)` over an `AsyncSequence` omits its seed (`[1, 2]` sums to `[1, 3]`), and the synchronous `Algorithms` form starts with it
 - Pass `some Clock<Duration>` into `debounce(for:clock:)` and `AsyncTimerSequence` so tests drive streams deterministically without `Task.sleep`
@@ -38,7 +37,7 @@ final class Replay<Element: Sendable>: Sendable {
     private let readers = Mutex<[UUID: AsyncStream<Element>.Continuation]?>([:])
 
     func stream() -> AsyncStream<Element> {
-        let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: .bufferingNewest(8))
+        let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
         continuation.onTermination = { [weak self] _ in self?.readers.withLock { _ = $0?.removeValue(forKey: id) } }
         latest.withLock { latest -> Void? in
@@ -50,17 +49,21 @@ final class Replay<Element: Sendable>: Sendable {
 
     func publish(_ element: Element) {
         latest.withLock { latest in
-            latest = element
-            readers.withLock { $0 ?? [:] }.values.forEach { $0.yield(element) }
+            _ = readers.withLock { $0 }.map { active in
+                latest = element
+                active.values.forEach { $0.yield(element) }
+            }
         }
     }
 
-    func finish() { readers.withLock { $0.take() ?? [:] }.values.forEach { $0.finish() } }
+    func finish() {
+        latest.withLock { _ in readers.withLock { $0.take() ?? [:] } }.values.forEach { $0.finish() }
+    }
 }
 ```
 
-- Yielding outside every lock lets publishers deliver out of order, so a reader can end on an older value than `latest`
-- `finish()` runs `onTermination` before it returns, so calling it inside `withLock` kills the process when that handler takes the same lock
+- Serialize replay registration and live delivery at one owner to preserve their order across publishers
+- `finish()` invokes `onTermination` synchronously. Release any lock the handler can acquire before calling it
 - `yield` returns `.terminated` once the consumer cancels; long-running background producers inspect that result to exit promptly
 - Teardown leaves the table `nil`, so a later reader ends after its replay, where an emptied table holds it waiting forever
 
@@ -74,7 +77,7 @@ Select buffering by whether producers can suspend or must drop stale events unde
 |  [02]   | Pull source buffering bounded lookahead | `.buffer(policy: .bounded(n))` (`AsyncAlgorithms`) |
 |  [03]   | Coalescing latest state from callbacks  | `makeStream(bufferingPolicy: .bufferingNewest(1))` |
 |  [04]   | Keeping earliest events under burst     | `makeStream(bufferingPolicy: .bufferingOldest(n))` |
-|  [05]   | Shared multicast dropping slow readers  | `.share(bufferingPolicy: .bufferingLatest(n))`     |
+|  [05]   | Multicast replacing buffered elements   | `.share(bufferingPolicy: .bufferingNewest(n))`     |
 
 ```swift
 func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> AsyncStream<Int> {
@@ -107,8 +110,8 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 - `makeChannel(of:backpressureStrategy: .watermark(low:high:))` gives `takeChannel()` to the consumer, which iterates `elements()`
 - Each added producer sends through `makeAdditionalSource()`, and a host callback resumes through `send(_:onProduceMore:)`
 - `share()` defaults to `.bounded(1)`, so the slowest consumer paces the source
-- Iterating `source.share()` in place leaks its iteration task and base iterator however that iteration ends, so `let shared` holds it first
-- Cancelling a last consumer waiting for an element leaks both under `.bounded`, so it ends through `prefix`, `first(where:)`, or a finished source
+- Keep a shared sequence at the owner of its producer. Give the underlying source a termination path when its lifetime can end before exhaustion
+- Dropping coalesced snapshots preserves the latest state. Dropping deltas requires a gap marker and a way to recover a snapshot
 
 ## [04]-[CONTINUOUS_OBSERVATION_AND_TOKENS]
 
@@ -132,16 +135,25 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 
 ```swift
 struct TypedPacketSequence<Source: AsyncIteratorProtocol<Data, E>, E: Error>: AsyncSequence, AsyncIteratorProtocol {
-    var source: Source
+    var source: Source?
     let truncatedError: E
 
     func makeAsyncIterator() -> Self { self }
 
+    mutating func next() async throws(E) -> Int? { try await next(isolation: #isolation) }
+
     mutating func next(isolation actor: isolated (any Actor)?) async throws(E) -> Int? {
-        switch try await source.next(isolation: actor) {
-        case let frame? where frame.count >= 4: frame.count
-        case .some: throw truncatedError
-        case nil: nil
+        do throws(E) {
+            switch try await source?.next(isolation: actor) {
+            case let frame? where frame.count >= 4: return frame.count
+            case .some: throw truncatedError
+            case nil:
+                source = nil
+                return nil
+            }
+        } catch {
+            source = nil
+            throw error
         }
     }
 }
@@ -160,9 +172,8 @@ func transfer(chunks: some AsyncSequence<[UInt8], Never>, acks: some AsyncSequen
 ```
 
 - `reduce`, `first(where:)`, `contains(where:)`, and `allSatisfy(_:)` rethrow a stream's `Failure` or a closure's `E` as `any Error`
-- Those members under `throws(E)`, `try?`, or a plain `do`-`catch` pass type checking, then crash Swift 6.4 code generation and fail in Swift 6.5
-- Typed `forEach` pairs replace them: over a sequence failing with `Never` it throws the operation's `E`, over any other its own `Failure`
+- Preserve a typed failure through the iterator's `next(isolation:)` when a terminal operation widens it
+- Clear owned iteration state before propagating failure. Return `nil` on every read after exhaustion or failure
 - Actors consume a sendable stream through `await events.reduce(into: ()) { @Sendable _, event in await self.apply(event) }`, one update per element
-- `prefix(while:)` over a failing stream is itself a throwing call and crashes in those places, while its elements keep `Failure`
 - `map`, `filter`, `compactMap`, and `drop(while:)` keep `Failure` under a closure that never throws, and widen it to `any Error` under one that does
 - Subscribing to `acks` before calling `send` prevents missing fast synchronous or cross-task replies
