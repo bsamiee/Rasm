@@ -75,32 +75,23 @@ const Listbox = {
                 });
             },
             view: (h, model) => {
-                const orientation = h.props.orientation ?? 'vertical';
+                const active = Option.getOrUndefined(model.active);
                 return h.div
-                    .attrs({ role: 'listbox', tabindex: '0', 'data-surface': 'elevated', 'aria-label': h.props.label, 'aria-orientation': h.props.orientation, 'aria-activedescendant': Option.match(model.active, { onNone: () => undefined, onSome: (active) => h.id('option', active) }) })
+                    .attrs({ role: 'listbox', tabindex: '0', 'data-surface': 'elevated', 'aria-label': h.props.label, 'aria-orientation': h.props.orientation, 'aria-activedescendant': UndefinedOr.map(active, (position) => h.id('option', position)) })
                     .on('focus', Message.Focused())
-                    .on('keydown', (event) => matchKeydown({ event, orientation, typing: Typeahead.isTyping(model.typeahead) }), { preventDefault: true })
+                    .on('keydown', (event) => matchKeydown({ event, orientation: h.props.orientation ?? 'vertical', typing: Typeahead.isTyping(model.typeahead) }), { preventDefault: true })
                     .children(
                         h.props.items.map((entry, position) => {
-                            const selected = Option.contains(model.active, position);
+                            const selected = active === position;
                             const label = h.id('label', position);
-                            const description = UndefinedOr.map(entry.description, (text) => h.span.attr('id', h.id('description', position)).children(text));
+                            const description = entry.description === undefined ? undefined : h.id('description', position);
                             const disabled = entry.disabled === true;
                             return h.div
                                 .key(String(position))
                                 .ref(OptionRef.at(position))
-                                .attrs({
-                                    id: h.id('option', position),
-                                    role: 'option',
-                                    'aria-selected': `${selected}`,
-                                    'aria-disabled': disabled ? 'true' : undefined,
-                                    'aria-labelledby': label,
-                                    'aria-describedby': entry.description === undefined ? undefined : h.id('description', position),
-                                    'data-highlighted': selected ? '' : undefined,
-                                    'data-disabled': disabled ? '' : undefined,
-                                })
+                                .attrs({ id: h.id('option', position), role: 'option', 'aria-selected': `${selected}`, 'aria-disabled': disabled ? 'true' : undefined, 'aria-labelledby': label, 'aria-describedby': description, 'data-highlighted': selected ? '' : undefined, 'data-disabled': disabled ? '' : undefined })
                                 .on('click', Message.Pressed({ position }))
-                                .children(h.span.attr('id', label).children(entry.label), description);
+                                .children(h.span.attr('id', label).children(entry.label), description === undefined ? undefined : h.span.attr('id', description).children(entry.description));
                         }),
                     );
             },
