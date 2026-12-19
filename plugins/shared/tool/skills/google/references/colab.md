@@ -4,18 +4,19 @@ Run a model from the project through Pi or T3. For a Python kernel, use Google's
 
 ## [01]-[MODELS]
 
-Select **Colab** and a model in T3, or run `pi-colab --model colab/<id>` from the project directory. The two builds are abliterated.
+Select Colab and a model in T3, or run `pi-colab --model colab/<id>` from the project directory. The two builds are abliterated.
 
-| [INDEX] | [MODEL]                    | [ID]                               | [GPU]                         |
-| :-----: | :------------------------- | :--------------------------------- | :---------------------------- |
-|  [01]   | DeepSeek V4.1 Flash 1214   | `deepseek-v4.1-flash-1214`          | G4                            |
-|  [02]   | DeepSeek V4.1 Flash IQ2    | `deepseek-v4.1-flash-1214-iq2-xxs`  | A100 high-memory              |
+| [INDEX] | [MODEL]                  | [ID]                               | [GPU]                       |
+| :-----: | :----------------------- | :--------------------------------- | :-------------------------- |
+|  [01]   | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash-1214`         | G4                          |
+|  [02]   | DeepSeek V4.1 Flash IQ2  | `deepseek-v4.1-flash-1214-iq2-xxs` | A100 high-memory            |
 
 - `pi-colab` starts with the first model. It requests a runtime on inference. Use the Pi model picker to change models
 - `google <account> pi-colab` selects the payer. Otherwise Pi prefers an account that already holds a fitting machine, then the largest balance
-- Each Pi session holds its account on that host. The launcher takes over a fitting machine the account holds, or tries each listed machine once and reports Colab's refusal
+- Pi leases runtimes from `google serve`, one Pi session per account. It takes over a fitting machine or tries each listed machine once
 - Pi runs project tools on its host and passes prompts, attachments and tool output over SSH to the packaged serving cell
-- A stopped turn can keep the GPU for the 15-minute idle window. A model change or session shutdown requests release
+- Stopped turns keep the GPU for the 15-minute idle window. Model changes, session shutdowns and service restarts request release
+- `GET http://127.0.0.1:7493/` lists live leases with their account and model
 - `google <account> colab usage --json` gives the balance, hourly rate and assignment count. Look for an orphaned `pi-*` runtime before allocating
 
 ## [02]-[KERNELS]
@@ -32,7 +33,8 @@ Use `https://colaboratory.googleapis.com/mcp` through the `colab` server. Prefix
 ### [02.1]-[INTERRUPTIONS]
 
 - Creation timeout → repeat the identical request and ID. A fresh ID can allocate a second machine
-- Execution timeout or unavailable service → repeat the identical session, code and execution ID to reattach. Reuse after a returned result runs it again
+- Execution timeout or unavailable service → repeat the identical session, code and execution ID to reattach
+- Reusing an execution ID after a returned result runs the code again
 - `FAILED_PRECONDITION` → read the reason. Reuse a machine, choose another eligible shape on the same account, or return later
 - `RESOURCE_EXHAUSTED` → back off on the same account. Cancellation interrupts the session's current code, even when another caller started it
 
@@ -57,7 +59,7 @@ Use the [Colab API](https://developers.google.com/colab/api) for programmatic al
 
 ### [03.1]-[SITE_GRANTS]
 
-The Colab site is granted machines the API is refused. On December 16, 2026 the API refused an A100 five times with `NO_RUNTIMES`. The site was granted an A100 in 26 seconds on the same account, three minutes after one refusal. Neither was granted a G4 or H100 that week.
+Colab site is granted machines the API is refused. On December 16, 2026 the API refused an A100 five times with `NO_RUNTIMES`. The site was granted an A100 in 26 seconds on the same account, minutes after one refusal. Neither was granted a G4 or H100 that week.
 
 - For an A100 model, run `google <account> open colab`, select A100 under Runtime → Change runtime type and press Connect. Send the message again
-- The API lists a runtime connected on the site with its `connectionInfo`, so the launcher serves from it and releases it when the session goes idle
+- Runtimes connected on the site appear in the API with their `connectionInfo`. The service serves from one and releases it after the idle window
