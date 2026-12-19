@@ -278,14 +278,20 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
     @Test func sendsEachStreamChunkOnlyAfterTheAckOfThePreviousOne() async throws {
         try await Session.run { session in
             try session.call(4, "count", ["to": .integer(3)])
-            try #require(try await session.reply() == chunk(4, 1))
+            let first = try await session.reply()
+            try #require(first == chunk(4, 1))
             try session.control("@effect/rpc/Ack", 40)
             try session.call(5, "subtract", ["left": .integer(3), "right": .integer(1)])
-            try #require(try await session.reply() == answer(5, .integer(2)))
-            try #require(try await session.reply(afterAcknowledging: 4) == chunk(4, 2))
-            try #require(try await session.reply(afterAcknowledging: 4) == chunk(4, 3))
-            try #require(try await session.reply(afterAcknowledging: 4) == answer(4, .null))
-            expectNoDifference(try await session.closed(), [])
+            let subtracted = try await session.reply()
+            try #require(subtracted == answer(5, .integer(2)))
+            let second = try await session.reply(afterAcknowledging: 4)
+            try #require(second == chunk(4, 2))
+            let third = try await session.reply(afterAcknowledging: 4)
+            try #require(third == chunk(4, 3))
+            let done = try await session.reply(afterAcknowledging: 4)
+            try #require(done == answer(4, .null))
+            let closed = try await session.closed()
+            expectNoDifference(closed, [])
         }
     }
 
@@ -348,14 +354,16 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         let ended = try await #require(throws: JSONRPCError.self) {
             try await Session.run { session in
                 try session.call(11, "wait", ["id": .integer(11)])
-                try #require(await session.event() == .started(11))
+                let started = await session.event()
+                expectNoDifference(started, .started(11))
                 session.transport.finishWriting()
                 try session.call(12, "subtract", ["left": .integer(2), "right": .integer(1)])
                 switch input {
                 case .closed: session.transport.input.finish()
                 case .open: ()
                 }
-                expectNoDifference(await Array(session.events), [.cancelled(11)])
+                let events = await Array(session.events)
+                expectNoDifference(events, [.cancelled(11)])
             }
         }
         expectNoDifference(ended.reason[case: \.system], .brokenPipe)

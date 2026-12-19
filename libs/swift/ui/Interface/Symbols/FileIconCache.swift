@@ -234,9 +234,7 @@ public actor FileIconCache {
             let load = Task<CachedIcon, Never> {
                 switch resolver {
                 case .native: return await Self.resolveNativeIcon(request)
-                case .custom(let resolveCustom):
-                    let source = resolveCustom(request)
-                    return CachedIcon(source: source, cost: Self.estimatedCost(of: source))
+                case .custom(let resolveCustom): return Self.cachedIcon(of: resolveCustom(request))
                 }
             }
             pending[key] = load
@@ -244,7 +242,7 @@ public actor FileIconCache {
             switch pending[key] {
             case .some(let current) where current == load:
                 pending[key] = nil
-                let cacheableRequest = load.isCancelled ? nil : request
+                let cacheableRequest = load.isCancelled ? nil as FileIconRequest? : request
                 switch cacheableRequest {
                 case .file? where revision == nil, nil: break
                 case .file?, .contentType?: entries[key] = cached

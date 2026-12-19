@@ -55,8 +55,9 @@ struct KeyboardLayoutTests {
         let stacked = try #require(continued.deadKey)
 
         let composed = try #require(try layout.translate(a, after: stacked))
-        #expect(composed.text.utf16.elementsEqual("a\u{0300}\u{0301}".utf16))
-        #expect(composed.deadKey == nil)
+        let composedMatches = composed.text.utf16.elementsEqual("a\u{0300}\u{0301}".utf16)
+        #expect(composedMatches)
+        expectNoDifference(composed.deadKey, nil)
         let terminated = try #require(try layout.translate(x, after: acute))
         #expect(terminated.text == "´x")
         expectNoDifference(terminated.deadKey, nil)
