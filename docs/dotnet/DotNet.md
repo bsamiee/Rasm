@@ -1,8 +1,23 @@
 # C# and .NET
 
-## Compiler-recognized representations
+## .NET 12 alpha and the C# 15 contract
 
-C# 15 exposes an important distinction between a language protocol and its default representation. A type can participate in union conversions and exhaustive type patterns through a compiler-recognized shape while retaining its own layout. A generated `union ReadingDecision(Accepted, Rejected)` stores boxed structs in an `object?` field. The custom union below keeps both payloads unboxed and lets the same switch express domain coverage. In this shape, the public constructors are the case declaration, `Value` is the general view, and typed accessors are a specialization of the pattern protocol. No handwritten visitor table or application-level tag dispatch escapes the type.
+Microsoft's December 18, 2026 daily distribution pairs SDK **12.0.100-alpha.1.26618.118** with runtime **12.0.0-alpha.1.26618.118** on macOS Arm64. The runtime archive identifies integrated source revision `3a82b491c58a94aa5d40387b47f3256d24f0f79d` in the unified `dotnet/dotnet` repository. Its compiler selects **C# 15** as the highest released language version, including for `net12.0`. December 19 is the evidence date. The artifact establishes one SDK and runtime combination. Component repositories can advance independently of an integrated daily. [SDK artifact](https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26618.118/dotnet-sdk-12.0.100-alpha.1.26618.118-osx-arm64.tar.gz), [runtime artifact](https://ci.dot.net/public/Runtime/12.0.0-alpha.1.26618.118/dotnet-runtime-12.0.0-alpha.1.26618.118-osx-arm64.tar.gz), [integrated revision](https://github.com/dotnet/dotnet/commit/3a82b491c58a94aa5d40387b47f3256d24f0f79d), [compiler language cap in that revision](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/roslyn/src/Compilers/Core/MSBuildTask/Microsoft.CSharp.Core.targets#L23-L32).
+
+| Decision | Contract |
+| --- | --- |
+| SDK selection | Controls the compiler and build logic. SDK feature bands and runtime servicing releases have independent version sequences |
+| `TargetFramework=net12.0` | Selects compile-time reference assemblies. A compiler-recognized member can still require a type present in those assemblies |
+| `LangVersion=15.0` | Selects stable C# 15 semantics. `preview` additionally opens implemented preview syntax in the selected compiler |
+| Framework resolution | A framework-dependent application requests a framework and policy in its runtime config. A self-contained publication supplies its own runtime |
+| Runtime identifier and workload | Select platform assets, execution engine and native toolchain under a common TFM |
+| Compiler, CLR and library compatibility | A feature can need new syntax alone, metadata interpreted by consumers, recognized reference types, or a new execution contract |
+
+For example, C# 15 permits nonvirtual static interface members even when an older runtime lacks default interface implementation support. A direct call to an interface's static helper needs no constrained virtual dispatch. A call to `TPolicy.Apply` through a `static abstract` constraint has a different runtime contract. Generated unions need the recognized `UnionAttribute` and `IUnion` definitions. The chosen grammar does not supply missing reference types. [Language version selection](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/configure-language-version), [host and SDK selection](https://learn.microsoft.com/en-us/dotnet/core/versions/selection), [nonvirtual interface members](https://github.com/dotnet/roslyn/pull/83097), [C# 15 release provenance](https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/rc1/csharp.md).
+
+## Union representations and exhaustive elimination
+
+`union Decision(Accepted, Rejected)` declares a nominal value type. Roslyn synthesizes the case constructors, implements `IUnion` and stores contents through an `object?` property. A value-type alternative therefore boxes in the synthesized representation. Direct unions discriminate by the active value's type. When two outcomes contain the same scalar, give each outcome a distinct type. A custom `[Union]` type supplies its own storage through the same conversion and matching protocol. [C# 15 union specification](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/unions.md), [union reference](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/union).
 
 ```csharp
 using System;
@@ -17,19 +32,18 @@ public readonly struct ReadingDecision
     private enum Kind : byte { Empty, Accepted, Rejected }
 
     private readonly Kind _kind;
-    private readonly float _calibrated;
-    private readonly int _instrumentCode;
+    private readonly int _bits;
 
     public ReadingDecision(Accepted value) =>
-        (_kind, _calibrated, _instrumentCode) = (Kind.Accepted, value.Calibrated, default);
+        (_kind, _bits) = (Kind.Accepted, BitConverter.SingleToInt32Bits(value.Calibrated));
 
     public ReadingDecision(Rejected value) =>
-        (_kind, _calibrated, _instrumentCode) = (Kind.Rejected, default, value.InstrumentCode);
+        (_kind, _bits) = (Kind.Rejected, value.InstrumentCode);
 
     public object? Value => _kind switch
     {
-        Kind.Accepted => new Accepted(_calibrated),
-        Kind.Rejected => new Rejected(_instrumentCode),
+        Kind.Accepted => new Accepted(BitConverter.Int32BitsToSingle(_bits)),
+        Kind.Rejected => new Rejected(_bits),
         _ => null,
     };
 
@@ -37,13 +51,13 @@ public readonly struct ReadingDecision
 
     public bool TryGetValue(out Accepted value)
     {
-        value = new Accepted(_calibrated);
+        value = new Accepted(BitConverter.Int32BitsToSingle(_bits));
         return _kind is Kind.Accepted;
     }
 
     public bool TryGetValue(out Rejected value)
     {
-        value = new Rejected(_instrumentCode);
+        value = new Rejected(_bits);
         return _kind is Kind.Rejected;
     }
 }
@@ -59,115 +73,15 @@ public static class ReadingDecisions
 }
 ```
 
-`ReadingDecision decision = new Accepted(0f)` represents a valid zero. `default(ReadingDecision)` reaches the separate empty arm. The public `Value` view boxes a present value. The typed arms and null pattern use `TryGetValue` and `HasValue` respectively. A new public one-parameter case constructor changes the compiler's case set, so recompiling a named-arm consumer exposes the missing handling. A catch-all would suppress that signal. Keep the synthesized representation when case allocations and boxed storage are acceptable. Custom layout pays back when values cross a hot allocation-sensitive boundary and the constructors, typed accessors, and object view can maintain identical case semantics. [C# 15 custom union pattern and lowering](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/union).
+Both case types fit one payload field. `BitConverter` preserves floating-point bits, including the distinction between signed zeros. `ReadingDecision decision = new Accepted(0f)` is present while `default(ReadingDecision)` has absent contents. The typed arms take the `TryGetValue` path and the null arm takes `HasValue`. The general `Value` projection still boxes a present alternative. A broader pattern that requires the object projection can reintroduce that allocation. Layout stays an implementation detail unless an independent ABI contract exposes it. [Union matching and non-boxing accesses](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/unions.md#union-matching).
 
-| Compiler-recognized shape | Structural degree of freedom |
-| --- | --- |
-| Basic union pattern | Gives user-defined storage union conversions and exhaustive type patterns |
-| Non-boxing union access pattern | Allows individual type patterns to bypass object projection through the matching overload |
-| `closed` hierarchy | Gives exhaustiveness to a class family that needs identity, inheritance, and shared members |
-| Collection builder pattern | Gives target-typed collection expressions a builder-owned representation |
-| Handler conversion | Places interpolation preparation and conditional hole evaluation under a typed call's control |
-| Awaitable and builder patterns | Let a result or its method builder specialize suspension and completion under compiler contracts |
-| Ref-like implementer and anti-constraint | Permit a generic capability to admit stack-only representations without boxing or extending their escape |
+- Public one-parameter constructors determine the case set by default. A public nested `IUnionMembers` implemented by the enclosing type can supply the protocol instead, using static `Create` members. This leaves other constructors free to serve unrelated purposes.
+- Creation members and the mandatory `Value` getter must agree on the possible values. Optional `HasValue` and typed `TryGetValue` must be observationally equivalent to the corresponding tests on `Value`. Roslyn uses that contract in lowering and coverage analysis.
+- With overlapping case types, constructor overload selection and later type tests are separate operations. A derived value satisfies a base case's type pattern regardless of which constructor accepted it. Generic substitution can also make cases coincide. Use distinct nominal payloads where constructor identity must survive matching.
+- Match contents explicitly when absence has meaning. For nullable value-type unions, `null` matches an absent outer value or null inner contents. An outer `Nullable<T>.HasValue` check distinguishes those cases before entering an inner switch.
+- A match with named cases lets recompilation expose a new alternative. A wildcard can be appropriate for an open dispatch boundary with a real default policy. It suppresses the coverage signal when added variants need separate decisions.
 
-## C# 15 and the compiler frontier
-
-| Construct | Status and mechanism | Design consequence |
-| --- | --- | --- |
-| `union` declaration | C# 15, synthesized value type with a case constructor per supplied type | Default storage is `object?`, so value-type cases can allocate when boxed |
-| Union conversion | C# 15, binds the applicable public creation member | Source types applicable to multiple cases can make the implicit conversion ambiguous |
-| Union null pattern | C# 15, inspects contents through `HasValue` or `Value` | An initialized nullable union, an empty union, and a present non-null case merit separate reasoning |
-| `[Union]` | C# 15 protocol for author-defined representation | Constructor overloads define cases, and the compiler relies on the author's behavioral invariants |
-| `IUnion` | .NET 11 type used by generated unions | A compile target needs the requisite reference API as well as compiler support |
-| `TryGetValue(out Case)` | Optional custom union access pattern | Enables type patterns to inspect value-type cases without going through the boxing `Value` access path |
-| `closed` | C# 15 modifier for classes and record classes | Direct children are confined to the declaring assembly, so client switches can cover the known alternatives |
-| Closed hierarchy exhaustiveness | C# 15 compiler analysis | A matching direct child covers its descendants. Incompletely covering a child with guarded arms can still leave a hole |
-| Extension indexer | C# 15 extension block with a named receiver and `this[...]` | Accessor binding depends on the compile-time receiver and imported scope |
-| Collection expression argument list | C# 15 first-position `with(...)` supplies constructor or factory arguments | Comparers and capacities become construction inputs with normal overload resolution |
-| Non-virtual static interface member | C# 15 permits this member even on older runtimes lacking default-interface-implementation support | Direct calls on the interface work separately from constrained static virtual dispatch |
-| Labeled `break` | C# 15 names an enclosing labeled loop or switch statement | Direct exit preserves structured cleanup and removes a cross-loop sentinel |
-| Labeled `continue` | C# 15 names an enclosing labeled loop | Continuation resumes the selected loop's iteration mechanism |
-| `safe` modifier | Preview, compilation rules distinguish safety obligations of external calls and certain fields | Annotation concerns memory-safety obligations. The native contract still determines pointer validity |
-| `unsafe(expression)` | C# memory-safety preview, `LangVersion=preview` and `AllowUnsafeBlocks` | Establishes a lexical unsafe context where an unsafe block is syntactically unavailable |
-| `updated-memory-safety-rules` | Preview compiler feature flag | Adds caller obligations to requires-unsafe members beyond the preview grammar and pointer relaxations |
-| `MemorySafetyRulesAttribute` | Emitted by the compiler for assemblies using the updated rules | Safety semantics can cross an assembly boundary through metadata |
-| Runtime Async | Opt-in .NET 11 preview through `Features=runtime-async=on` | Changes lowering and execution of supported async methods. The target runtime has to support the new IL contract |
-
-[C# 15 release reference](https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-15), [.NET 11 Runtime Async](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#runtime-async).
-
-### C# 16 design and active Roslyn work
-
-| Feature | Status observed December 19, 2026 | Scope |
-| --- | --- | --- |
-| Dictionary expressions | Roslyn feature branch | Key-value construction syntax and dictionary-target semantics |
-| Null-conditional await | Roslyn feature branch | Awaiting an operand that can be absent, with explicit null-aware semantics |
-| Chained relational comparison | Roslyn feature branch | Binding and evaluation of multiple ordered relational operands |
-| Target-typed static member access | Roslyn feature branch | Resolving a static member from a target type supplied by surrounding context |
-| Relaxed modifier ordering | Roslyn feature branch | Declaration grammar and modifier placement |
-| Compound assignment in initializers | Roslyn feature branch | Applying update semantics to a member during initialization |
-| Extension members on typeless receivers | Roslyn feature branch | Target typing at an extension-member binding site before a receiver has a standalone type |
-| Runtime Async Streams | Roslyn feature branch | Runtime-assisted suspension for async iterator execution, a distinct work item from Runtime Async methods |
-| Extension constants | Roslyn feature branch | Constant values attached through extension declarations and their compile-time resolution |
-| Type parameter inference from constraints | Roslyn implementation in progress | Inferring constraints' dependent types instead of requiring all of them in ordinary argument positions |
-| Closed enums | C# 16 design focus | Restricting the set of representable or covered enum values, subject to the design's conversion and flags rules |
-| Unsafe evolution | Preview already merged with multirelease design activity | Changes pointer operations, caller obligations, and further memory-safety work over multiple releases |
-
-An SDK version identifies a build. Roslyn feature branches and design focus do not establish feature availability in that build. The published C# 15 list and the live Roslyn working set answer separate questions. [C# 16 design focus](https://github.com/dotnet/csharplang/discussions/10276), [Roslyn working set](https://github.com/dotnet/roslyn/blob/main/docs/Language%20Feature%20Status.md#working-set-c).
-
-## Compiler and execution boundaries
-
-On December 19, 2026, the newest general release is **C# 15**, **.NET SDK 11.0.101**, and **.NET runtime 11.0.1**. C# 15 is the default for `net11.0` in that SDK. Microsoft's December 18 Apple silicon .NET 12 daily artifacts are SDK **12.0.100-alpha.1.26618.118** and runtime **12.0.0-alpha.1.26618.118**. Alpha SDK availability and Roslyn feature-branch status are separate facts. [Microsoft .NET downloads](https://dotnet.microsoft.com/en-us/download/dotnet), [.NET 11.0.1 release notes](https://github.com/dotnet/core/blob/main/release-notes/11.0/11.0.1/11.0.1.md), [December 18 SDK artifact](https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26618.118/dotnet-sdk-12.0.100-alpha.1.26618.118-osx-arm64.tar.gz), [December 18 runtime artifact](https://ci.dot.net/public/Runtime/12.0.0-alpha.1.26618.118/dotnet-runtime-12.0.0-alpha.1.26618.118-osx-arm64.tar.gz).
-
-| Mechanism | Consequence for a distributed library |
-| --- | --- |
-| `LangVersion` | Selects compiler grammar and semantic rules. Does not supply the reference types or runtime support required by a particular lowering |
-| Target framework moniker | Selects an API contract. A newer SDK can compile against an older framework's reference assemblies |
-| SDK feature band | The feature band combines major/minor with the SDK patch component rounded to the hundreds position. Runtime patches follow their own version line |
-| Runtime framework resolution | Selects effective execution runtime under host and runtime-configuration policy |
-| Assembly reference contract | Availability includes compiler-required types, such as `UnionAttribute` and `IUnion` for synthesized C# 15 unions |
-| Static interface implementation support | The C# 15 relaxation concerns nonvirtual static members. Virtual static dispatch and default interface implementations still depend on runtime support |
-| `RuntimeIdentifier` | Variants of runtime and native assets can change deployment semantics under the same target framework |
-
-[Language versioning](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/configure-language-version), [SDK and runtime selection](https://learn.microsoft.com/en-us/dotnet/core/versions/selection), [C# 15 runtime compatibility](https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-15).
-
-## Binding, inference, and metadata
-
-| Construct | Binding or runtime rule | Consequence |
-| --- | --- | --- |
-| `where T : IFoo<T>` | Self-referential nominal constraint | Constrained calls can access type-supplied static behavior |
-| `allows ref struct` | Anti-constraint expands admissible arguments | Generic method body must obey ref safety even for an unknown instantiation |
-| `where T : unmanaged` | Recursive unmanaged field constraint | Does not establish that a native ABI lays out or marshals the type identically |
-| `where T : notnull` | Nullability constraint applied by compiler analysis | Does not exclude a runtime null from oblivious callers |
-| `where T : default` | Resolves meaning of unconstrained `T?` in overrides and explicit interface implementations | Does not impose a zeroability or default-value guarantee |
-| Method type inference | Computes bounds and fixes type variables from input and output inference | Constraints alone traditionally fail to fix a type absent from input positions, with C# 16 work underway |
-| Overload resolution | Chooses the best applicable member after conversions and inference | Adding an overload can change recompilation or cause ambiguity |
-| Extension lookup | Searches candidate extension scopes after regular member lookup rules | Changing an import or adding an applicable instance member can change binding |
-| Target typing | Supplies a contextual type to lambdas, collection expressions, and other typeless expressions | Removing an explicit target can remove the conversion that makes an expression meaningful |
-| User-defined conversion | Resolved statically using permitted source and destination types and conversions | Avoid making two cases reachable through equally preferred conversions |
-| `checked` operator declaration | Allows numeric dispatch to select checked behavior | User-defined operator code still determines the result and failure |
-| Covariant return | Override may narrow a reference return within the applicable rules | Requires runtime support for the relevant override signature |
-| Default interface implementation | Interface supplies bodies for members on supporting runtimes | A call through the interface can reach a body absent from class member lookup |
-| Static virtual interface member | Constrained static dispatch with a possible interface default | Allows reusable algorithms to select operations through the witness type |
-| `dynamic` | Runtime binding with call-site caches | Overload resolution moves from compiler time to execution |
-| Nullable annotation | Compiler and metadata representation of intended nullability | Managed reference representation is unchanged |
-| Nullable flow state | Compiler analysis of possibly null values at a program point | Dereference warnings depend on flow facts independently of the declaration spelling |
-| `Nullable<T>` | Runtime value type combining value presence and a value type | Boxing a missing value yields null and boxing a present value boxes the underlying value |
-| `modreq` and `modopt` | CLI custom modifiers enrich signatures | Metadata-level distinction can affect interoperability even when source spelling appears similar |
-| `constrained.` | IL prefix for a constrained call, among its uses value-type interface dispatch | Can avoid boxing where the concrete implementation permits it |
-| `callvirt` | IL opcode used in virtual dispatch and some nonvirtual instance calls | Opcode alone does not prove that runtime dispatch remains virtual |
-| `MethodImpl` | Metadata association can specify an implementation for a declaration | Used in interface mapping and certain override scenarios |
-| Type forwarding | Declaration directs resolution of a type to another assembly | Preserves type identity for a supported assembly move |
-
-[C# language specification](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/), [ECMA-335 Common Language Infrastructure](https://ecma-international.org/publications-and-standards/standards/ecma-335/).
-
-## Closed sums and pattern analysis
-
-A telemetry parser's incomplete case specifies the minimum accumulated extent, its malformed case specifies recovery data, and its accepted case owns decoded values. Distinct case types remove the need for a caller to re-interpret correlated nullable fields. Keep ordinary incomplete input distinct from invalid input and default-initialized state. A separate state hierarchy can represent which messages are accepted at a given point in the protocol.
-
-### Closed hierarchy or open capability
-
-Use a closed hierarchy when the alternatives share identity or common behavior. `closed` restricts direct derivation to the declaring assembly and implies `abstract`. A descendant without `closed` or `sealed` can itself be extended. A case pattern for that descendant matches its subtypes. A switch over a nullable closed class can require a separate null arm. [Closed classes and coverage](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/keywords/closed).
+A `closed` class or record class describes a closed set of direct descendants in the declaring assembly and is implicitly abstract. A direct subtype can remain open. A match for that subtype covers its descendants, while splitting the subtype with guarded arms can leave unmatched values. Pick a closed class family when cases share persistent identity or behavior, or when a case subtype must remain usable through an open base contract. Pick a union when the alternatives already have suitable nominal types or when the carrier needs independent storage. [Closed hierarchy specification and emitted metadata](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/closed-hierarchies.md).
 
 ```csharp
 public readonly record struct SensorId(ushort Value);
@@ -177,29 +91,45 @@ public sealed record Offline(SensorId Sensor) : InstrumentState(Sensor);
 public sealed record Ready(SensorId Sensor, uint NextSequence) : InstrumentState(Sensor);
 public sealed record Faulted(SensorId Sensor, int DeviceCode) : InstrumentState(Sensor);
 
-public static class States
+public static class Admission
 {
-    public static bool CanAccept(InstrumentState state, uint sequence) => state switch
+    public static bool Accepts(InstrumentState state, uint sequence) => state switch
     {
         Offline => false,
-        Faulted => false,
         Ready { NextSequence: var expected } => sequence == expected,
+        Faulted => false,
     };
 }
 ```
 
-A finite input protocol and an open interpreter contract evolve independently. Adding a wire case changes downstream coverage. Adding a transport implementing an existing interpreter interface leaves case analysis unchanged.
+A closed event vocabulary can coexist with an open storage or transport interface. A new event changes exhaustive interpreters. A new implementation of the transport leaves the event vocabulary intact. A transition returning a new `InstrumentState` plus an operation description preserves that separation, permitting replay without issuing effects again.
 
-### Copy semantics and defaults
+Record equality delegates to the equality of each member. An array member compares by reference, and a record copy with `with` retains aliases unless the member is replaced. A constructor enforcing a relationship between public `init` members can still permit a subsequent `with` expression to break that relationship. Put the invariant in the stored representation or keep every independently assignable member valid by itself. Value types additionally expose their zero-initialized state through `default`, arrays and other zero initialization. An explicit parameterless constructor does not replace it. [Record equality and copy semantics](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/record), [struct initialization](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/struct#struct-initialization-and-default-values).
 
-Record synthesis preserves each member's equality policy. A record containing an array therefore compares that member by reference, and copying with `with` retains the same array unless replaced. Public `init` setters permit callers to vary fields independently. A causal constraint such as an ordered range belongs in a constructor or a value representation that stores the facts from which both endpoints derive. Every struct supports default initialization, so its zero representation needs an explicit meaning at public boundaries. [Records](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/record).
+### Decision DAGs and positional shape
 
-## Indexers, extensions, and generic math
+Roslyn lowers patterns to a decision DAG containing tests, evaluations, guards and target leaves. The selected arm respects source priority. The compiler can share intermediate evaluations, so the number and order of getter, indexer or `Deconstruct` calls carry no domain meaning. Distinguish an unguarded arm that covers a case from an arm that merely recognizes its shape. For example, `Ready { NextSequence: var expected } when expected == sequence` consumes only the matching part of `Ready`. The other `Ready` values still need a decision. [Pattern rules](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/patterns), [Roslyn decision DAG builder](https://github.com/dotnet/roslyn/blob/main/src/Compilers/CSharp/Portable/Binder/DecisionDagBuilder.cs).
 
-An extension indexer can reinterpret the coordinates exposed by an existing contiguous view without creating a second nominal wrapper or copying data. Indexed access still binds to a specific receiver and key type at compile time.
+| Form | Observable contract |
+| --- | --- |
+| Relational pattern | Tests a constant bound through built-in pattern semantics. Reuse a guard for conditions requiring another bound value or a user-defined relation |
+| Extended property pattern | Applies recursive member access with null testing along the path |
+| Positional pattern | Binds tuple positions or an applicable `Deconstruct`, including a candidate discovered through extension lookup |
+| List pattern | Tests count and positions. A bound array slice can allocate, while a span slice is a borrow of the same storage |
+| Tuple switch | Eliminates a product of decisions together. Coverage can expose a missing combination that separate flags would obscure |
+| Labeled `break` and `continue` | Name an enclosing breakable statement or loop respectively. Exiting through a label retains structured cleanup |
+
+A parser's `Incomplete` case can carry the minimum extent needed, `Malformed` can identify a recovery position, and `Accepted` can own decoded values. A tuple such as `(bool Success, int? Need, Error? Error, Packet? Value)` admits independent combinations that the consumer must rule out again. A product belongs inside a case when its members coexist. A sum belongs around alternatives when their payloads differ. [Labeled control-flow specification](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/labeled-break-continue.md).
+
+## Construction, indexed projections and overloads
+
+C# 15 separates construction policy from elements inside the same target-typed expression. In `HashSet<string> channels = [with(StringComparer.OrdinalIgnoreCase), .. configured, "TEMP"];`, the first item selects constructor arguments. A `[CollectionBuilder]` target receives those leading arguments followed by its element span. Supported interface targets have a restricted comparer form. The target determines materialization and ownership, including whether a span uses compiler-chosen storage. Spread eagerly consumes its source. A materializer over an infinite source cannot complete. The parser reserves initial `with(` in an element position, so parenthesize a call to an ordinary method named `with`. This grammar is separate from record copying with `with { ... }`. [Collection expression arguments specification](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/collection-expression-arguments.md), [collection expression semantics](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/collection-expressions).
 
 ```csharp
+using System;
+
 public readonly record struct ChannelBand(Range Channels);
+
 public readonly record struct SampleBatch(ReadOnlyMemory<float> Interleaved, int Width)
 {
     public ReadOnlyMemory<float> this[int row] =>
@@ -216,52 +146,51 @@ public static class SampleProjections
 }
 ```
 
-`batch[row, new ChannelBand(1..^1)]` derives a channel projection within one row. It holds a view over the original data. The producing owner still governs lease duration and other aliases may mutate storage. `Width` is a storage stride and belongs to the batch representation. A projection requiring noncontiguous channels needs a different result type, such as a strided view, an iterator, or a materialized array. [Indexers and range lowering](https://learn.microsoft.com/en-us/dotnet/csharp/tutorials/ranges-indexes).
+`batch[row, new ChannelBand(1..^1)]` yields one contiguous view inside a row. Width belongs to the storage layout. A noncontiguous projection needs a strided view, an iterator or a copy, each with a different ownership and access contract. The extension gives a pre-existing type coordinates that callers can infer from the key. It grants no control of the original lease. [Ranges and indices](https://learn.microsoft.com/en-us/dotnet/csharp/tutorials/ranges-indexes), [extension indexer specification](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/extension-indexers.md).
 
-C# 15 extends the extension-block member set with indexers. Lookup first tries applicable declared instance indexers, then implicit instance indexing. Declared extensions follow. The last fallback is implicit extension indexing through an applicable count or length together with an integer indexer or slice operation. Adding an applicable indexer to a dependency can therefore rebind existing source on recompilation. A public extension indexer on `IEnumerable<T>` can imply cheap access when its implementation must enumerate the prefix. Narrow the receiver to a random-access type when constant-time indexing matters. Use a named prefix operation if walking the sequence is part of the contract. [C# 15 extension indexer binding](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/extension-indexers.md).
+Indexer lookup tries applicable declared instance indexers, implicit instance indexing, declared extension indexing, then implicit extension indexing. The last phase looks for count or length and compatible positional indexing or slicing. Extension search reaches the first scope with applicable candidates, and ambiguity there fails overload resolution. A new instance member can rebind a source consumer at recompilation. Extension indexers require a named receiver, can return by reference and can supply setters, while `init`, virtual dispatch and capture in expression trees are unavailable. `[IndexerName]` can change the metadata name without changing the bracket syntax.
 
-### Value construction and pattern construction
+Span conversions influence inference and overload selection. The .NET 12 `Array.GetValue(params ReadOnlySpan<int>)` and `SetValue(object?, params ReadOnlySpan<int>)` overloads let dynamic-rank callers pass stack-backed coordinates, preserving arbitrary lower bounds and rank checks. An explicit `ReadOnlySpan<int>` local selects the span overload. The `object?` boundary still boxes value-type elements. The index-vector allocation disappears while element boxing remains. The alpha also provides `Array.CreateFilled<T>(int length, T value)`. It fills a typed array with the supplied value, so a mutable reference value is shared across elements. Use an element factory when each position needs independent identity. Review other overload families for changed source binding when a span or params collection overload is added. Use `[OverloadResolutionPriority]` where the library owner needs to prefer an applicable overload within the language's priority rules. [Pinned Array API](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime/ref/System.Runtime.cs#L566-L599), [implementation](https://github.com/dotnet/runtime/pull/135355), [span conversions and overload selection](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-14.0/first-class-span-types.md), [overload priority rules](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-13.0/overload-resolution-priority.md).
 
-`HashSet<string> accepted = [with(StringComparer.OrdinalIgnoreCase), "temp", "TEMP"];` uses C# 15 collection expression arguments. `with(...)` is the first collection element and supplies constructor or factory arguments. The set retains one case-insensitive key. In `template with { Name = "temp" }`, the other use of `with` performs copying and member assignment. Read both by their target.
+## Function values, binding and generic witnesses
 
-A collection expression with a spread eagerly reads its elements. Its target controls the allocation strategy and whether the value is a list, array, span, or builder-created collection. If a caller supplies an infinite sequence, spreading it into a list cannot finish. A list pattern probes a count and positions. A slice binding on an array can allocate a new array, while a span slice is a view. Use property patterns for state and list patterns when positional shape is truly part of the value. [Collection expression semantics](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/collection-expressions), [C# 15 collection arguments](https://learn.microsoft.com/en-us/dotnet/csharp/whats-new/csharp-15#collection-expression-arguments).
+| Form | What the caller or implementation chooses |
+| --- | --- |
+| Static local function | The implementation names reusable control flow with no enclosing capture. A local function can declare its own type parameters and constraints |
+| Lambda / method group | Target type controls conversion. A method group's overload set must resolve under the target signature |
+| Custom delegate | Declares `ref`, `in`, `out` and `ref readonly` contracts. Variance applies to compatible reference conversions |
+| `delegate* managed` / `delegate* unmanaged` | Encodes direct function-pointer invocation and calling convention. Capture, delegate identity and ownership need independent contracts |
+| `Expression<TDelegate>` | Retains inspectable typed nodes under the expression-tree grammar. A provider chooses translation, parameters and execution |
+| Struct witness / constrained method | The caller supplies a concrete policy type. Instance state can carry operands while static abstract members supply its operation family |
+| `dynamic` | Runtime binder and a cached call site choose a member using runtime information |
+| `IQueryable<T>` | The query provider owns interpretation until local enumeration or materialization moves the execution boundary |
 
-### Static, dynamic, and nominal dispatch
+Capturing a local captures its variable, so later writes can affect invocations and extend the reachability of its object graph. `static` excludes enclosing captures and permits access to static state. A directly invoked capturing local function can compile without a heap closure, while converting it to a delegate can require one. Delegate caching, closure allocation, indirect invocation and inlining are independent costs. An API accepting a closure can expose state explicitly as a generic argument to a static callback, or make the stateful function a struct policy when the receiver and invocation convention matter. [Lambda capture and type inference](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/lambda-expressions), [local functions](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/classes-and-structs/local-functions), [function pointer signatures](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#function-pointers).
 
-Generic math can abstract an operator set independently of the numeric carrier, as well as model mixed operands and result dimensions.
+`Func` and `Action` cover ordinary value signatures. A custom shape such as `public delegate int Decode<TView>(scoped ref TView input) where TView : allows ref struct;` represents a callback that can mutate a borrowed cursor and admits ref-like instantiations. The scope acts on the reference passed to the delegate. `(ref cursor) => ...` can draw the parameter type from its target delegate, but the modifier must agree. Optional parameters and `params` on lambdas belong to the inferred or target callable signature. The static type at the call decides whether a caller can omit or expand arguments. [Lambda signatures and modifiers](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/lambda-expressions), [method conversions and variance](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/conversions).
 
-```csharp
-using System.Numerics;
+| Constraint or metadata | Consequence |
+| --- | --- |
+| `where T : IFoo<T>` | Self-referential constraint permits static abstract and static virtual dispatch through `T` |
+| `allows ref struct` | Anti-constraint admits stack-only arguments while requiring the generic body to satisfy ref-safety for any permitted argument |
+| `unmanaged` | Recursively excludes managed references. Native packing and marshalling remain a separate contract |
+| `notnull` | Nullable analysis constraint. An oblivious caller can supply a runtime null |
+| `default` | Disambiguates unconstrained `T?` on overrides or explicit interface implementations |
+| `constrained.` | IL prefix can avoid boxing for value-type dispatch. It also participates in static interface dispatch |
+| `callvirt`, `MethodImpl` | One identifies a call instruction, the other associates a declaration and implementation in metadata. Dispatch optimization happens later |
+| Default interface implementation / covariant return | A dispatch through an interface can reach an interface body absent from class member lookup. Eligible overriding members can narrow a reference return |
+| Checked operator | `operator checked` permits a different operator implementation for checked dispatch. The operator implementation determines overflow and failure behavior |
+| `modreq`, `modopt`, type forwarding | CLI signatures can carry custom modifiers, and a forwarded definition retains identity across a declared assembly move |
 
-public readonly record struct Calibration<T>(T Scale, T Offset)
-    where T : IMultiplyOperators<T, T, T>, IAdditionOperators<T, T, T>
-{
-    public T Apply(T raw) => raw * Scale + Offset;
-}
+Ordinary method inference computes bounds and fixes type variables from arguments and applicable output inference. Constraints primarily test a candidate after inference. In C# 15, a parameter appearing only in `where TPolicy : IPolicy<TState>` will not make `TState` inferable from an argument of type `TPolicy`. Put the dependent type in an inferable argument, make the public entry point a generic type, or keep that instantiation explicit. A static interface operand constraint also lets the same algorithm express mixed dimensions, because `IMultiplyOperators<TSelf, TOther, TResult>` keeps input and result types distinct. `INumber<T>` would demand arithmetic and ordering far beyond a multiply-and-add kernel. `CreateChecked`, `CreateSaturating` and `CreateTruncating` make conversion policy explicit. Their availability and results follow the participating types. [Static virtual dispatch](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/interface-implementation/static-virtual-interface-members), [generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math), [C# specification](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/), [ECMA-335](https://ecma-international.org/publications-and-standards/standards/ecma-335/).
 
-```
+.NET 12 extends the matching metadata vocabulary with `Type.GetInterfacesWithSameMetadataDefinitionAs(Type)`. For a type implementing `IContract<int>` and `IContract<long>`, passing the open definition `typeof(IContract<>)` or either closed instantiation selects both. It returns inherited interfaces, omits the receiver itself, and leaves result order unspecified. That operation finds the generic family. A subsequent exact-argument choice remains part of registry semantics. `TypeName.CreateSimpleTypeName(metadataName, declaringType, assemblyInfo)` constructs escaped metadata names with nested and assembly identity, without loading the type. The two operations belong on opposite sides of the loading boundary. `AssemblyLoadContext` makes that boundary observable because identical assembly-qualified names can resolve to different types in different contexts. [Interface-family implementation](https://github.com/dotnet/runtime/pull/137016), [pinned metadata reference](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Reflection.Metadata/ref/System.Reflection.Metadata.cs#L2445), [load-context type identity](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/understanding-assemblyloadcontext).
 
-`new Calibration<decimal>(0.025m, -2m).Apply(120m)` yields `1m`. `Calibration<double>` uses floating-point operators and a different precision contract. `Calibration<int>` accepts integer coefficients, where a desired fractional factor cannot be expressed. Narrow operator constraints admit vectors and domain quantities independently of the full `INumber<T>` contract. An interface such as `IMultiplyOperators<TSelf, TOther, TResult>` can model unlike operands and results, including a dimensional quantity multiplied by a scalar. `T.CreateChecked`, `T.CreateSaturating`, and `T.CreateTruncating` name conversion policy where available through the numeric constraints. Integer and floating-point arithmetic have different overflow and rounding semantics even under a single generic formula. [Generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math).
+### Expression trees and programs with multiple interpretations
 
-## Delegates and expression representation
+The compiler can lower the same lambda to either a delegate or an expression tree. In a tree for `row => row.Reading >= minimum`, a captured variable commonly appears as a field access on a closure object. A provider decides whether it evaluates that field, binds a server parameter or refuses translation. `AsEnumerable()` makes subsequent operators local. `Compile()` chooses .NET execution, with an interpretation option and platform-dependent support for emitted native code. Compiler expression-tree restrictions and a provider's accepted node set are independent. A manually constructed tree can represent nodes whose C# lambda syntax Roslyn rejects. A valid `Expression.Invoke` can run locally even when a query provider cannot translate it. [Expression trees](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/expression-trees/), [compiler restrictions](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/expression-tree-restrictions), [query providers](https://learn.microsoft.com/en-us/dotnet/api/system.linq.iqueryprovider).
 
-The same lambda can lower to a delegate invocation target or an `Expression<TDelegate>` representation according to context. A provider translating `row => row.Reading >= minimum` can see a comparison, property access, and a closure-field read for `minimum`. The provider's parameterization and translation policy then determines whether that value can vary without regenerating its query. `AsEnumerable()` moves subsequent operations to local enumeration. `Compile()` produces a delegate from a tree. Treat dynamic code capability separately when choosing execution in Native AOT. [Expression trees](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/expression-trees/), [IQueryable](https://learn.microsoft.com/en-us/dotnet/api/system.linq.iqueryable).
-
-### Closures and dispatch
-
-A capturing lambda can keep a shared written variable and the objects reachable from it alive. Capture is of a variable, so observing a later write is possible. A `static` lambda excludes enclosing captures. It can still read mutable static state. Delegate creation, allocation of a closure, indirect invocation, and inlining are separate phenomena. A compiler can cache some noncapturing delegates or method groups, and runtime optimizations can reduce some dispatch overhead. A single call site can acquire or eliminate multiple costs independently.
-
-A custom delegate exposes byref parameter modes and permits a ref-like value when its signature and generic constraints admit one. A type-parameter witness moves invocation to a constrained call and can retain a struct receiver. Delegate variance concerns compatible reference conversions. Capture and effect behavior sit outside that variance contract. [Delegates](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/delegates/), [Lambda expressions and captures](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/lambda-expressions).
-
-### Expression tree lowering
-
-Modern C# syntax does not all fit the expression tree format. Compiler restrictions cover switch expressions, async lambdas, many pattern forms, ref-like values, and more. A manual expression factory can use some node kinds whose direct C# spelling is restricted. A database provider can additionally refuse a valid node. Use a small domain predicate language when users author dynamic filters. An interpreter maps its permitted cases to provider-specific code. An independent in-memory interpreter can share meaning while respecting differences such as SQL null logic, collation, and numeric coercion. [Expression tree restrictions](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/expression-tree-restrictions).
-
-A predicate composer must use the same `ParameterExpression` object throughout the final body. Two different lambda parameters named `row` are distinct nodes. A visitor that replaces the right lambda's parameter with the left lambda's parameter can combine with `Expression.AndAlso`. A provider may reject `Expression.Invoke` even though the tree can run locally. For a closed filter vocabulary, a fold over an AST can build the entire tree using one parameter from the start. Empty conjunction is true and empty disjunction is false. Those identities are decisions in the algebra and avoid special translations downstream.
-
-## Final encodings and typed interpretations
-
-A closed union gives an initial encoding of a rule language. Each constructor builds data that an interpreter folds. Final encoding abstracts over the operations that a rule can invoke. The program chooses features through its algebra, while each interpreter chooses the representation of numbers and conditions. The same policy computes a Boolean directly or builds a provider-visible expression tree. An evaluator never constructs or traverses a rule AST. Final encoding sacrifices easy inspection and serialization of arbitrary authored rules. Add a reifying interpreter where those capabilities matter, or make a closed AST the persisted source of truth and compile it into a final algebra at execution.
+An initial encoding gives each operation a typed data case, then folds the cases into a result. Its syntax can be inspected, rewritten, persisted or replayed. In a final encoding, a generic program constructs its result through an algebra. An interpreter can compute directly while another interpreter builds inspectable syntax. Each interpreter fixes its own representation. A finite user-authored filter language can keep an initial encoding on disk and use final-style dispatch once its constructors have been selected.
 
 ```csharp
 using System;
@@ -325,27 +254,13 @@ public readonly record struct Provider(ParameterExpression Row)
 }
 ```
 
-`Review<Scalar, double, bool>.Outside(new Scalar(new Observation(12.4, 10)), -1, 2)` yields true. Instantiate `Provider` with a fresh observation parameter and pass it to `Review<Provider, NumberNode, TestNode>` with the same limits. Its `Lambda` uses that exact parameter object. The provider sees the subtraction and the two comparisons as standard nodes rather than a call to `Review.Outside`. The selector is locally constrained to direct member access. A general selector would require parameter substitution. Numeric and test nodes are distinct nominal values, so a Boolean tree cannot become a numeric expression through the algebra.
+`Review<Scalar, double, bool>.Outside(new Scalar(new Observation(12.4, 10)), -1, 2)` yields `true`. A `Provider` initialized with `Expression.Parameter(typeof(Observation))` runs the same program with separate numeric and predicate representations. Its final lambda binds that exact parameter object. The provider can inspect subtraction and comparisons without translating a call to `Review.Outside`. The private selector accepts direct member access by construction. Replacing it with an arbitrary selector requires scope-aware parameter substitution that preserves bindings by object identity. Same-named `ParameterExpression` instances are distinct variables.
 
-The AST contains two references to the residual node. Reusing an expression object does not introduce a provider-visible let-binding or guarantee common-subexpression elimination. The scalar algebra computes the residual once as an argument. Its Boolean operands are eager because C# evaluates method arguments before `Or`; the tree interpreter embeds a short-circuit node. Those semantics agree for the total pure comparisons shown. Adding a throwing operand forces a decision about laziness, for example an explicit deferred-right operator plus provider-specific translation, or a restriction that both operands must be total. NaN, nullable columns, and provider numeric coercions also require an agreed equivalence domain.
+The scalar computes its residual once. Sharing the residual node in a tree gives the provider an expression graph with a shared object but imposes no server-side temporary or common-subexpression elimination. Scalar `Or` receives two already evaluated operands. The expression interpreter encodes short-circuit evaluation with `OrElse`. The two interpretations agree here under the stated domain of pure, total comparisons and compatible floating-point behavior. A potentially throwing expression forces the algebra to define a suspended right operand or to exclude partial operations. SQL null propagation, NaN comparison and numeric coercion can likewise require a separate translation law. For a first-order predicate AST, construct every leaf using one parameter and fold with `AndAlso` and `OrElse`, choosing `true` and `false` as the respective empty identities. [Expression factory APIs](https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression), [static interface constraints](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/interface-implementation/static-virtual-interface-members).
 
-| Structure | Consequence |
-| --- | --- |
-| Initial encoding | Closed C# 15 union supplies inspectable typed syntax and exhaustive interpretation |
-| Final encoding | Static abstract algebra methods express capabilities and vary the representation chosen by each implementation |
-| Reification | An interpreter reconstructs inspectable syntax, allowing persistence or rewriting of a program that otherwise stays abstract |
-| Defunctionalization | Closed data cases replace an open callable set, making replay and transport possible at the cost of a finite operation vocabulary |
-| Representation polymorphism | Number, test, or state representations vary by interpreter while a single semantic program retains its own shape |
-| Constrained specialization | A concrete struct algebra can enable direct dispatch and inlining when compiled for a concrete instantiation |
-| Typed provider lowering | Methods return supported expression nodes under a common parameter and domain model |
-| Static functional dependency by convention | The generic algebra, number and test types are related by constraints. C# 15 callers still supply types that normal inference cannot deduce from those constraints alone |
-| Expression hygiene | Preserve lexical binding through identity-based substitution and use one consistent row parameter |
+### Reducer transforms and effects
 
-[Static virtual interface members](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/interface-implementation/static-virtual-interface-members), [Expression trees](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/expression-trees/).
-
-## Consumer composition and fusion
-
-A transducer transforms a reducer while remaining independent of the reducer's final result. A mapping transducer supplies the projection before calling the next reducer. A filtering transducer either delegates or returns the previous state. A product reducer combines unrelated consumers in one traversal. A short-circuiting product needs an explicit interpretation of early termination, because one consumer finishing does not imply that the other has sufficient input.
+A transducer transforms a reducer independently of the input collection and final result. Mapping composes a projection before the reducer. Pairing combines accumulators and applies two reducer steps to a single observed element. Positioning a decode outside the pair decodes once. Pairing two reducers that each include a decode duplicates the work even though both forms compose.
 
 ```csharp
 public interface IReducer<TState, TItem>
@@ -355,7 +270,7 @@ public interface IReducer<TState, TItem>
 
 public interface IProjection<TIn, TOut>
 {
-    static abstract TOut Project(TIn value);
+    static abstract TOut Project(TIn item);
 }
 
 public readonly struct Projecting<TMap, TNext, TState, TIn, TOut>
@@ -367,177 +282,72 @@ public readonly struct Projecting<TMap, TNext, TState, TIn, TOut>
         TNext.Step(state, TMap.Project(item));
 }
 
-public readonly struct Pairing<TLeft, TRight, TState1, TState2, TItem>
-    : IReducer<(TState1 Left, TState2 Right), TItem>
-    where TLeft : IReducer<TState1, TItem>
-    where TRight : IReducer<TState2, TItem>
+public readonly struct Pairing<TLeft, TRight, TLeftState, TRightState, TItem>
+    : IReducer<(TLeftState Left, TRightState Right), TItem>
+    where TLeft : IReducer<TLeftState, TItem>
+    where TRight : IReducer<TRightState, TItem>
 {
-    public static (TState1 Left, TState2 Right) Step(
-        (TState1 Left, TState2 Right) state, TItem item) =>
+    public static (TLeftState Left, TRightState Right) Step(
+        (TLeftState Left, TRightState Right) state, TItem item) =>
         (TLeft.Step(state.Left, item), TRight.Step(state.Right, item));
 }
 ```
 
-A packet-to-reading projection combined as `Projecting<Decode, Pairing<Statistics, ThresholdCounts, ...>, ...>` decodes each accepted packet once. It forwards the common value into both consumers and holds a product of accumulators. A `Pairing` of two separate projecting reducers would decode twice. Moving the projection out of the product is fusion with a visible operational consequence. Choose generic instantiations once at an outer mode switch when runtime settings select among a finite set of combinations. The hot call can then target a closed reducer shape. A dynamic delegate composition keeps runtime extensibility and can avoid generating code for a large Cartesian product of policies.
+Stopping and completing deserve their own operations when a reducer buffers data or decides it has enough. If one component finds a match and the other computes the maximum, the pair can finish early only when its combined contract permits it. A parallel fold needs a seed identity and an associative merge over partitions. Floating-point summation can violate regrouping equivalence, so reproducible summation needs an explicit partition and merge policy. A finite set of runtime modes can dispatch once into concrete generic instantiations and keep inner iteration specialized. Delegate composition keeps open extension without a Cartesian product of native instantiations. Neither a chain of LINQ operators nor a nested witness type alone establishes optimizer fusion. [Generic static interface members](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/interface-implementation/static-virtual-interface-members), [LINQ execution forms](https://learn.microsoft.com/en-us/dotnet/csharp/linq/get-started/introduction-to-linq-queries).
 
-| Structure | Constraint and effect |
+In LanguageExt **5.0.0-beta-78**, `K<F, A>` encodes a type-constructor application through a witness. Generic operations constrain `F` through `Functor<F>`, `Applicative<F>`, `Monad<F>` or related traits. C# query expressions lower into methods such as `Select` and `SelectMany`, which decide whether a query is a collection, a fallible computation, deferred I/O or a compound interpretation. Query syntax supplies scope and projection. The declared methods supply effect behavior. [NuGet prerelease](https://www.nuget.org/packages/LanguageExt.Core/5.0.0-beta-78), [LanguageExt traits and effects](https://github.com/louthy/language-ext), [query expression translation](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#1223-query-expressions).
+
+| Shape | Semantic decision |
 | --- | --- |
-| Product reducer | Computes independent summaries in one traversal, with combined state size |
-| Transducer | Transforms a reducer without committing to an input collection or eventual result representation |
-| Fused projection | Moves a pure shared decode before paired consumers and removes repeated computation |
-| Reducer completion | Provides a terminal operation for buffered or partial state, such as flushing an incomplete batch |
-| Early termination algebra | Distinguishes each child's completion so a product combines termination law explicitly |
-| Seed identity | Defines empty traversal and, with an associative merge, supports partitioned reduction |
-| Parallel reduction | Requires partition-independent combination. Floating-point addition can violate regrouping equivalence |
-| Policy specialization | Dispatches once into a concrete generic kernel, trading code size for per-element dispatch opportunities |
-| Pull-based iterator fusion | Reduces layers of enumeration where implementation supports it. Generated native code determines actual fusion |
-| Materialization boundary | Converts a reusable or deferred sequence into owned data, choosing allocation, reuse, and enumeration time |
+| `Fin<A>` / `Validation<E, A>` | An evaluated success or error versus applicative combination that can accumulate independent failures |
+| `IO<A>` / `Eff<RT, A>` | Deferred operation with an execution scope versus an effect with a typed capability environment |
+| `FinT<M, A>` / `ReaderT<Env, M, A>` | Place failure or environment selection inside an underlying effect constructor |
+| `Map` / `Bind` | Transform a value within its effect, or choose and flatten a dependent operation |
+| `Traverse` / `TraverseM` | Sequence pointwise effects using the chosen applicative or monadic behavior |
+| `Bracket` | Express acquisition, use and release as one resource protocol |
 
-## LanguageExt effects and witnesses
+Validate independent export settings applicatively so errors can accumulate, then select a storage implementation from the validated settings. Use `Bind` for that dependency. Independent composition does not imply concurrency, and neither form owns retry semantics by itself. If prepare acquires a lease, protect it across subsequent acquisition and cancellation. If commit can succeed while its response is lost, a stable operation identity and backend outcome discovery are the relevant guarantees. A deferred effect value controls execution timing. Idempotency, cancellation and ownership still belong to the operation contract.
 
-The upstream LanguageExt.Core prerelease is `5.0.0-beta-78` on the inspected public NuGet index. Its `K<F, A>` convention models a witness for a type constructor, using C# constraints and static interface members for generic composition. [Upstream NuGet package](https://www.nuget.org/packages/LanguageExt.Core/5.0.0-beta-78), [LanguageExt source](https://github.com/louthy/language-ext).
+## Attributes, generated declarations and compiler tooling
 
-| Type or operation | Semantic distinction |
+Attributes encode metadata for a particular reader. A generic attribute specifies a closed constructed attribute type representable in metadata. Targets such as `[return: ...]` and `[field: ...]` select different member sites, including eligible synthesized backing fields. `CustomAttributeData` reads encoded values without running an attribute constructor. `GetCustomAttributes` constructs instances and can execute their code. Nullable reference representation, nullable flow state and `Nullable<T>` are separate. Nullable annotations are represented in metadata where needed, and flow attributes refine compiler facts. `Nullable<T>` is a value-type representation whose boxing yields null for an absent value or boxes the underlying value when present. [Attribute specification](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/attributes), [nullable analysis attributes](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/attributes/nullable-analysis).
+
+| Attribute or declaration | Reader and operational consequence |
 | --- | --- |
-| `K<F, A>` | Type-constructor witness for generic functor, applicative, or monadic composition |
-| `Fin<A>` | Evaluated success or `Error`, distinct from the deferred work producing it |
-| `Validation<E, A>` | Applicative combination can accumulate independent failures according to its error algebra |
-| `IO<A>` | Deferred effect description run with a particular execution scope |
-| `Eff<RT, A>` | Effect with a typed capability environment |
-| `FinT<M, A>` | Composes a fallible result inside another effect constructor |
-| `ReaderT<Env, M, A>` | Defers environment selection while preserving the underlying effect |
-| `Traverse` | Sequences pointwise effects according to the selected applicative's rules |
-| `TraverseM` | Sequences a monadic traversal with dependency and short-circuit behavior |
-| `Map` versus `Bind` | A pure projection preserves effect shape. A dependent effect is selected and flattened with bind |
-| `Bracket` | Models acquire, use, release through a resource scope whose implementation controls exit behavior |
+| `DoesNotReturnIf`, `MemberNotNullWhen`, `NotNullIfNotNull` | Compiler propagates stated control-flow and nullability facts. Implementation remains responsible for the associated implication |
+| `Conditional`, `CallerArgumentExpression` | Compiler can omit a conditional call or attribute emission, or embed the supplied argument's source text at an omitted argument |
+| `InterpolatedStringHandler`, `InterpolatedStringHandlerArgument` | Compiler builds a handler from literal length, hole count and designated call arguments. Constructor `out bool` can skip hole evaluation |
+| `Experimental` / `ModuleInitializer` | Compiler reports the attached diagnostic identity or arranges an eligible static initializer call |
+| `UnsafeAccessor` | Runtime binds a matching external accessor to an inaccessible member. Member shape, name and compatibility remain a runtime contract |
+| `LibraryImport`, `GeneratedRegex`, `LoggerMessage`, `JsonSerializable` | Source generators add managed implementations or metadata under framework-specific contracts |
+| `InterceptsLocation` / `InterceptorsNamespaces` | Roslyn can substitute a specific compatible source invocation when the interceptor's namespace is enabled |
+| `RequireNamedArguments` | .NET 12 adds a metadata marker in `System.Diagnostics.CodeAnalysis`. Its BCL addition leaves C# enforcement to separate tooling |
 
-`Bind` ensures a dependent step can receive an earlier success. An applicative combine can gather independent results without imagining a dependency between them. Consider reading region, sample rate, and export format from three independent fields. Accumulate all three error sets before requesting a device whose configuration depends on the validated values. Use monadic traversal for causal ordering and explicit applicative semantics for independent values. Concurrency requires a separate execution policy. An applicative on a collection of validation values and an applicative over asynchronous effects can both be called `Apply` while scheduling completely different work. [LanguageExt README and core design](https://github.com/louthy/language-ext).
+Dispatch through an interpolated handler can avoid construction and evaluation when logging is disabled. That also means `$"{NextSequence()}"` cannot be used to advance a required operation inside a suppressible interpolation. Handler conversion performs protocol-defined calls, including overload selection for `AppendFormatted`. A handler taking a receiver through an empty string in `InterpolatedStringHandlerArgument` can make its decision using the object on which the enclosing method is invoked. This is a genuine choice about evaluation, independently of any deferred effect abstraction. [Compiler-interpreted attributes](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/attributes/general), [handler lowering](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/performance/interpolated-string-handler), [named argument marker implementation](https://github.com/dotnet/runtime/pull/138159).
 
-A durable export can construct a plan under `IO`, interpret its prepare step against either a filesystem or an object store, and return a separately typed commit result. That staging exposes the point where ownership transfers. Composition of two preparation effects still requires a release behavior if preparation two fails. A retry interpreter can rerun pure preparation or an operation with a durable idempotency identifier. A failed response after commit leaves an uncertain outcome unless the backend can answer by that identifier. `IO` expresses suspension of effects, and the independent replay and resource contracts belong to the operation type.
+A generator contributes new compilation inputs. Partial methods, properties, indexers, events and constructors provide source declarations a generator can complete, subject to each declaration pair's accessibility, parameter modes, constraints and return shape. `field` in a property accessor addresses its synthesized backing field, which makes a generator's choice of backing state observable to field-targeted metadata. Interception is separate. A generator can emit an interceptor for the location returned by Roslyn's interceptable-location API, with identity tied to current source. An interceptor substitutes one source invocation at compile time. It is unsuitable as a cross-assembly runtime dispatch mechanism. [Partial member reference](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/keywords/partial-member), [interception design](https://github.com/dotnet/roslyn/blob/main/docs/features/interceptors.md).
 
-The higher-kinded encoding lets a generic function name `F` and `A` while asking a `Functor<F>`, `Applicative<F>`, or `Monad<F>` witness to supply behavior. It is useful when an algorithm genuinely works over several containers or effect stacks. A `FinT<IO, A>` represents a failure-bearing result inside an I/O computation and provides composition for that nesting. Choose an explicit `IO<Fin<A>>` if the application has few operations and direct code remains clear. Carry operational policies like interruption or parallelism as their own types or arguments.
+For a frame codec generator, project `ForAttributeWithMetadataName` candidates through `GeneratorAttributeSyntaxContext.TargetSymbol` into immutable value models of member width, byte order and deterministic field order. `ITypeSymbol.UnionCaseTypes` exposes compiler-resolved case types and avoids inferring the model from declaration text. `SymbolEqualityComparer` is appropriate while comparing symbols in their analysis context. The persistent incremental model needs an equality relation over the information that drives output. A record containing an `ImmutableArray<T>` can still compare the underlying storage identity. `WithComparer` lets a graph stage compare contents when they are the actual dependency.
 
-## Decision DAGs and evaluation order
+`SyntaxValueProvider.CreateSyntaxProvider` separates cheap syntactic candidacy from semantic projection when an attribute is unavailable as the entry point. Use item-wise `IncrementalValuesProvider<T>` for emitting each codec. Collect the narrower discriminator-to-codec pairs for the shared dispatcher. An edit changing a frame's fields should reach its codec while leaving the dispatcher's stable pairs equal. `Collect` and indiscriminate `Combine` with `CompilationProvider` can widen invalidation. `AdditionalTextsProvider` and `AnalyzerConfigOptionsProvider` expose explicit build inputs. `RegisterPostInitializationOutput` suits invariant declarations, while `RegisterSourceOutput` emits model-dependent source or diagnostics. A unique, stable hint name distinguishes nested and generic declarations. `IOperation` and `ControlFlowGraph` serve analyzers that need resolved operations and control-flow regions instead of concrete grammar. [Incremental generator design](https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.md), [incremental cookbook](https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.cookbook.md), [union symbol API](https://github.com/dotnet/roslyn/pull/84707).
 
-Roslyn builds pattern decisions from tests, operations that retrieve values, guards, and target leaves. The compiler can share tests among arms. Arm selection preserves the source priority of matching arms and guards. Observing getter or deconstructor invocation as a program effect makes the code depend on a lowering detail. Guards should carry conditions that depend on a bound value and can fail even after the structural pattern succeeded.
+## Borrowing, ownership and segmented decoding
 
-| Construct | Semantic condition | Consequence |
-| --- | --- | --- |
-| Decision DAG | Pattern tests and evaluations share intermediate decisions | Repeated source subpatterns can be evaluated through a shared node |
-| Subsumption | An earlier case already covers the later pattern's values | A broader unguarded arm can make a later arm unreachable |
-| Relational pattern | Constant relational operand applied according to pattern type rules | Uses built-in pattern semantics and supplies a range to coverage analysis |
-| Extended property pattern | Uses dotted member path in a pattern | Null checks along compatible receiver parts follow the recursive pattern rules |
-| Positional pattern | Matches tuple members or resolves deconstruction | Shape comes from a suitable `Deconstruct` member or tuple protocol |
-| Guard | `when` adds a Boolean test after the structural pattern | A failed guard permits later arms and affects exhaustiveness |
-| Discard pattern | Matches any value | A final discard can conceal a future newly declared case |
-| List pattern | Uses count or length and suitable indexing | Operates on shape without asking for an enumerable iterator |
-| Slice pattern | Captures or constrains a range inside a list pattern | With a binding, slice implementation controls allocation and aliasing |
-| `Deconstruct` extension | Positional extraction can bind an eligible extension | Imports can affect pattern binding |
-| Closed branch payload | A record case groups only data valid in that branch | Pattern code has fewer unrelated members to recheck |
-| Structural match with type guard | A nested type test couples runtime shape and payload | Match a specific subtype before a broader arm whose domain includes it |
-
-A closed hierarchy models one protocol but can be polymorphic in its children. A sequential decoder that returns a closed result hierarchy can treat every subclass of `Malformed` through an error policy while still distinguishing categories under another nested switch. A union made of `Malformed` and its subclass can become ambiguous at creation sites. Model disjoint semantic cases with separately named types whenever overlapping runtime-type tests would erase the distinction. [C# patterns](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/patterns), [Roslyn decision DAG implementation](https://github.com/dotnet/roslyn/blob/main/src/Compilers/CSharp/Portable/Binder/DecisionDagBuilder.cs).
-
-## Async lowering and continuations
-
-The ordinary async lowering constructs a state machine with a state, an async method builder, and fields for values required after suspension. The await fast path reads `IsCompleted` and gets the result synchronously. On suspension, the state machine records necessary data and registers a continuation. Resumption runs `MoveNext` and obtains the awaiter's result, which can throw. A call to an async method returns a task-like handle and the method's synchronous prefix can run on the caller's thread.
-
-| Mechanism | Contract | Failure or cost |
-| --- | --- | --- |
-| `GetAwaiter` pattern | Instance or extension returns an awaiter shape | The awaited object need not be `Task` |
-| `ICriticalNotifyCompletion` | Adds `UnsafeOnCompleted` | Separate from the builder's execution-context policy |
-| `IAsyncStateMachine` | `MoveNext` and `SetStateMachine` for compiler-lowered methods | Lifted locals affect retained data across suspension |
-| `AsyncMethodBuilderAttribute` | Selects a compiler-recognized method builder | Method-level selection and task-like type requirements depend on the supported form |
-| `Task<T>` | Reference object for an operation with a result | Can be awaited multiple times once obtained |
-| `ValueTask<T>` | Struct that can hold a result, task, or versioned source reference | Use single-consumption rules when the source backing is unknown |
-| `IValueTaskSource<T>` | Reusable operation contract with operation token | Misusing an old token risks observing the wrong operation or failing |
-| `ManualResetValueTaskSourceCore<T>` | Implements source machinery used by reusable awaitables | Single ownership, reset, and completion ordering remain producer responsibilities |
-| `ConfigureAwait(false)` | Lets an await avoid trying to resume on the captured context/scheduler where applicable | Does not guarantee a thread switch or suppress execution-context flow |
-| `ExecutionContext` | Carries logical ambient data over async execution | `AsyncLocal<T>` can incur context changes and retain objects |
-| `TaskCompletionSource<T>` | Producer-controlled task completion | Use `TrySet*` under racing completion paths |
-| `RunContinuationsAsynchronously` | Prevents completion from directly invoking registered continuations inline where applicable | Can prevent user continuations running within a producer's lock |
-| `Task.WaitAsync` | Bounds the caller's wait with timeout or token | The original operation continues unless its own cancellation contract is exercised |
-| `OperationCanceledException` | Exception expresses observed cooperative cancellation | Preserve the relevant token when cancellation identity matters |
-| `CancellationTokenRegistration` | A disposable callback registration | Already-canceled tokens can cause synchronous registration callbacks |
-| `CancellationTokenSource.CreateLinkedTokenSource` | Derived cancellation source for several tokens | Dispose it to release registrations on the source tokens |
-
-### Runtime Async V2
-
-For .NET 11, `<Features>runtime-async=on</Features>` opts project code targeting `net11.0` into Runtime Async. The BCL builds its own participating code with the feature. `EnablePreviewFeatures` is unnecessary for this opt-in. Current documentation gives `<UseRuntimeAsync>false</UseRuntimeAsync>` as the project-level opt-out and records removal of the older `DOTNET_RuntimeAsync` and `UNSUPPORTED_RuntimeAsync` controls. CoreCLR and Native AOT support matter separately from Mono and the workload's execution engine. [Runtime Async configuration and behavior](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#runtime-async), [Runtime Async implementation tracking](https://github.com/dotnet/runtime/issues/109632).
-
-| Term | Runtime-managed suspension detail |
+| Surface | Lifetime encoded |
 | --- | --- |
-| Runtime Async IL contract | The method uses a special execution contract so the runtime can manage async continuations over the method |
-| Runtime Async V2 | .NET 11 revision with runtime-side execution and cross-toolchain work |
-| Async variant | Specialized execution form used to participate in the Runtime Async calling convention |
-| Transparent await | Runtime helper semantics expose task completion to an optimizer and can simplify a completed-task await path |
-| Tail await optimization | Eligible await-and-return paths can bypass unnecessary continuation work |
-| Async tiering | Runtime async variants can be tiered and optimized independently as methods become hot |
-| Async covariant return thunk | Adapts a `Task<T>` override to the `Task` caller convention in the supported Runtime Async path |
-| Async stack reconstruction | Profiler/debugger live stacks can show logical methods with less state-machine infrastructure |
-| Async ReadyToRun | Crossgen2 can precompile supported Runtime Async methods and inline supported fast paths |
-| Runtime Async Streams | Separate Roslyn work in progress. Conventional `IAsyncEnumerable<T>` remains an established library protocol |
+| Safe-context / ref-safe-context | Bounds where a value containing managed references or a reference itself can escape |
+| `scoped` / `[UnscopedRef]` | Restricts escape or exposes a permitted caller-visible escape dependency |
+| `readonly ref` / `ref readonly` | Restricts rebinding the storage versus writing through it. A readonly struct receiver can trigger defensive copies of non-readonly members |
+| Ref-like generic instantiation | A constrained interface call can use a ref struct without boxing. The value cannot escape across a suspension where it remains live |
+| `Span<T>` / `ReadOnlyMemory<T>` | Lifetime-tracked view versus heap-storable view. The owner still determines when the backing storage can be reused |
+| `IMemoryOwner<T>` / `ArrayPool<T>.Rent` | An explicit lease versus a rented array that can exceed requested length. Use the logical extent and relinquish aliases at return. Clearing returned references changes retention of the referenced object graph |
+| `IBufferWriter<T>.GetSpan` / `Advance` | Temporarily lends writable storage and commits the initialized prefix. Obtain a new window before writing more |
+| `ReadOnlySequence<T>` / `SequencePosition` | Segmented logical input and an opaque position tied to that sequence |
+| `PipeReader.AdvanceTo(consumed, examined)` | Completes a read by releasing consumed storage and reporting how far inspection proceeded |
 
-[Runtime async code generation design](https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/runtime-async-codegen.md), [.NET 11 runtime preview 7 optimizer changes](https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview7/runtime.md).
+A ref escape proof says nothing about whether a pool has reused the storage. Returning an owner while a previously exposed `ReadOnlyMemory<T>` survives leaves a view over a relinquished lease. Read-only views restrict writes through that view while other aliases can still write. For mutable storage, a ref-returning indexer exposes the actual location and a `ref` conditional selects one location without copying its value. Both candidate references must satisfy the escape required by the result. [Ref safety](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct), [ref conditional expression](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/conditional-operator#conditional-ref-expression), [memory ownership](https://learn.microsoft.com/en-us/dotnet/standard/memory-and-spans/memory-t-usage-guidelines).
 
-## Streaming and backpressure
-
-| Mechanism | Ownership or scheduling rule | Consequence |
-| --- | --- | --- |
-| `[EnumeratorCancellation]` | Compiler associates an async iterator parameter with enumeration cancellation | A token supplied by `WithCancellation` can reach the iterator body |
-| `MoveNextAsync()` | Returns the next-item or completion result through `ValueTask<bool>` | Consume one move before starting another on the same enumerator |
-| `ConfiguredCancelableAsyncEnumerable<T>` | Wraps enumerable settings for token and continuation context | Changes enumeration protocol use without creating a queue |
-| `BoundedChannelFullMode.Wait` | Writes await space | Applies backpressure when callers await `WriteAsync` |
-| `DropOldest` | Evicts oldest buffered data | Favors recency while reducing completeness |
-| `SingleReader` and `SingleWriter` | Promise one reader or writer to the implementation | Can permit specialization, and callers own the promise |
-| `AllowSynchronousContinuations` | Allows completion to run another participant inline | Producer critical sections and tail latency can include consumer work |
-| `TryComplete` | Stops future writes with optional terminal exception | Buffered values may still be drained |
-| `ReadAllAsync` | Adapter reads a channel to completion | Fault completion can surface during enumeration |
-| `SemaphoreSlim.WaitAsync` | Gates concurrent entries | Precreating all waiting tasks can still be an unbounded queue |
-| Fan-in | Merges outputs of more than one producer | Completer needs knowledge of all producer lifetimes |
-| Reorder buffer | Retains completed outputs by sequence until gaps close | A slow early item can increase required capacity |
-| `System.Linq.AsyncEnumerable` | Async enumerable operators in current .NET library line | Operator degree of concurrency and materialization varies per operator |
-
-[Async stream cancellation](https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/generate-consume-asynchronous-stream), [Channels](https://learn.microsoft.com/en-us/dotnet/core/extensions/channels), [Async LINQ framework change](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/10.0/asyncenumerable).
-
-### Bounded ordered commit
-
-Suppose inputs 21 through 24 enter a two-worker decoding stage and decoding 21 takes longer than 22. The worker count limits active decoding to two. A bounded input channel caps waiting inputs. A distinct ordered stage receives 22 and holds it until 21 is available, then publishes both in order. Left unconstrained, the ordered stage can accumulate later readings while 21 stalls, even if each channel is bounded. To cap the whole pipeline, issue a fixed number of credits and release a credit only when the corresponding sequence has committed or has a terminal outcome. The sum of in-flight and buffered records is then bounded by credits, independently of the relative completion order. A fault for record 21 must cancel or complete upstream and give the ordered stage an explicit terminal record, otherwise sequence 22 remains permanently held.
-
-Cancellation ownership follows commit semantics. A reader can cancel a read and a producer can stop admission. Once a write enters a transaction, the API must specify whether it can roll back, whether it completes independently of client cancellation, and how the client can discover outcome after losing the response. Use an idempotency identifier only where the storage operation has the corresponding atomic deduplication contract. A cancellation token cannot force an arbitrary dependency to undo side effects.
-
-## Ref escape and owned storage
-
-| Construct | Contract or lowering |
-| --- | --- |
-| Safe-context | Determines where a value that can contain references is allowed to escape |
-| Ref-safe-context | Determines where a managed reference itself is allowed to escape |
-| `scoped ref` | Limits the escape of the reference passed to the method |
-| `scoped` ref-struct value | Limits escape of a by-value ref-like argument and its borrows |
-| `UnscopedRefAttribute` | Overrides a default scoped rule in an eligible declaration, exposing a caller-visible escape dependency |
-| `ref` field | Stores a managed byref in a ref struct subject to ref-safety rules |
-| `readonly ref` field | Restricts reassignment of the reference. A separate `readonly` on the referent controls writes through it |
-| `readonly` struct member | Allows access through a read-only receiver without the defensive copy required for potentially mutating members |
-| Ref-like generic instantiation | `allows ref struct` admits ref-like arguments and requires ref-safe generic implementation |
-| Constrained ref-struct interface call | A ref struct can implement eligible interfaces. Calling through a constrained parameter can preserve its unboxed representation |
-| Suspension boundary | Ref-like locals can be used where the compiler can prove they are absent across a yield or await suspension |
-| `ReadOnlyMemory<T>` | Storable read-only view with an independently defined owner and lease |
-| `IMemoryOwner<T>` | Owns the storage lease and ends it through disposal |
-| `ArrayPool<T>.Rent` | Length is at least requested size. The consumer uses the logical slice and owns return exactly once |
-| `ArrayPool<T>.Return` | The owner relinquishes all use of aliases. Clearing policy matters for retention and content lifetime |
-| `IBufferWriter<T>.GetSpan` | Grants a temporary writable window of at least the requested size |
-| `IBufferWriter<T>.Advance` | Commits the actual initialized prefix and ends use of the previously obtained view |
-| `ReadOnlySequence<T>` | A possibly segmented logical series. Individual spans can be shorter than the whole |
-| `SequencePosition` | Opaque position within a sequence, tied to the sequence representation |
-| `SequenceReader<T>` | Stack-only cursor over segmented storage, supports speculative reads without flattening |
-| `Pipelines` consumed position | Releases bytes before a boundary |
-| `Pipelines` examined position | Reports how far inspection reached and helps determine when the reader should wait for data |
-
-Ref safety is a lifetime rule for compiler-tracked references. A heap-storable memory view can keep a reference or manager alive while the backing owner returns its lease to a pool. A span created later from that view can then read bytes already rented to another consumer. Runtime ownership is a protocol orthogonal to ref escape. [Ref safety rules](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct), [Memory owner and consumer guidelines](https://learn.microsoft.com/en-us/dotnet/standard/memory-and-spans/memory-t-usage-guidelines), [System.IO.Pipelines](https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines).
-
-### Speculation across segments
-
-A seven-byte instrument record holds an unsigned kind discriminator, a signed little-endian channel field, and a signed little-endian sample value. Copying the `SequenceReader<byte>` copies cursor state and leaves the input segmented. Reads on the copy commit only when all fields are present.
+A copy of `SequenceReader<byte>` is a speculative cursor over the same segments. Advancing a candidate cursor and publishing it only on successful framing separates progress from failure. The return value can own ordinary fields while the cursor still borrows its input.
 
 ```csharp
 using System.Buffers;
@@ -560,187 +370,55 @@ public static class Wire
 }
 ```
 
-A first segment `01 02` and second segment `00 78 00` are insufficient. The speculative cursor sees kind 1 and channel 2 but cannot commit a four-byte sample. With a subsequent segment `00 00`, the cursor returns raw value 120 and advances seven logical bytes. The result contains only values. A `PipeReader` coordinator can advance consumed to the last whole record and examined to the last inspected byte when awaiting an incomplete record. When processing stops because a downstream queue fills, examined must represent actual inspection rather than the end of unprocessed input. The empty-at-EOF and partial-at-EOF cases have distinct domain meanings. Use a semantic decode step after framing if a complete record can still carry an unknown kind.
+Segments `01 02` and `00 78 00` leave the original reader unchanged. With a third segment `00 00`, the reader returns kind 1, channel 2 and raw value 120 and advances seven bytes. A pipeline can release through the last complete frame and report examined through the actual attempted read. Reporting unprocessed bytes as examined during downstream backpressure can delay the next successful read. EOF with no residual bytes and EOF during a partial frame are separate results. A complete frame can still decode to an unknown kind. Separate byte framing from interpretation of the resulting discriminator. [Sequence and pipe consumption](https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines), [SequenceReader operations](https://learn.microsoft.com/en-us/dotnet/api/system.buffers.sequencereader-1).
 
-## Attributes, interception, and Roslyn
+`MemoryMarshal.Cast<TFrom, TTo>` reinterprets storage under the representation and alignment rules of its types and platform. Use `BinaryPrimitives` to state endianness when byte order belongs to a wire format. `InlineArrayAttribute` defines inline managed storage with a compiler-recognized index and span projection. It leaves marshalling and native aggregate layout to interop rules. Parsing and formatting protocols can keep textual data in its existing representation through `ISpanParsable<T>`, `IUtf8SpanParsable<T>` or `IUtf8SpanFormattable`. A range or span return makes the owner's lifetime part of the caller contract. [BinaryPrimitives](https://learn.microsoft.com/en-us/dotnet/api/system.buffers.binary.binaryprimitives), [inline array specification](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-12.0/inline-arrays.md), [generic parsing and formatting interfaces](https://learn.microsoft.com/en-us/dotnet/standard/generics/math#parsing-and-formatting-interfaces).
 
-An attribute can name metadata consumed by the compiler, runtime, framework, generator, or an ordinary reflection client. The same spelling style can request generation, encode a flow-analysis contract, or configure a runtime layout restriction. Attribute arguments are constrained by metadata representation. Attribute constructors are ordinary code and can execute when reflection constructs an instance. Treat the declarative and execution phases separately. [Attribute specification](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/attributes).
+## Async lowering, continuations and demand
 
-| Construct | Consumer and implication |
+Conventional lowering emits an `IAsyncStateMachine` whose `MoveNext` drives execution. The builder and fields store state needed after suspension. An already-completed awaiter can proceed through `IsCompleted` and `GetResult`. An incomplete awaiter registers continuation work and crosses a lifetime boundary. The synchronous prefix can run on the caller thread. `GetAwaiter` can resolve by extension, and `AsyncMethodBuilderAttribute` can select a builder for a task-like type or an eligible method. Those are separate protocols for consuming and producing an awaitable. [Async method return and builder shapes](https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/async-return-types), [awaitable pattern](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/await).
+
+| Contract | Consequence |
 | --- | --- |
-| `AttributeUsageAttribute` | Declares legal targets, multiplicity, and inheritance behavior of an attribute type |
-| `[return: ...]` | Applies metadata to the returned value rather than the method declaration itself |
-| `[field: ...]` | Targets a backing field where one exists, including applicable synthesized fields |
-| Generic attribute | Encodes a closed constructed attribute type in metadata. Type arguments must be representable in attributes |
-| `CustomAttributeData` | Examines encoded arguments without constructing the attribute instance |
-| `ConditionalAttribute` | Compiler can omit calls to a conditional method or emission of a conditional attribute when its symbol is absent |
-| `CallerArgumentExpressionAttribute` | Compiler supplies source expression text to an omitted optional argument |
-| `InterpolatedStringHandlerAttribute` | Compiler uses type-specific interpolation lowering |
-| `InterpolatedStringHandlerArgumentAttribute` | Supplies call-site receiver or argument values to the handler constructor |
-| Handler `out bool` | Constructor can suppress interpolation work, including evaluation of holes |
-| `DoesNotReturnIfAttribute` | Compiler nullability and control-flow contract depends on the supplied Boolean value |
-| `MemberNotNullWhenAttribute` | Refines member null state on a specified Boolean return value |
-| `NotNullIfNotNullAttribute` | Relates result nullability to an argument's flow state |
-| `CollectionBuilderAttribute` | Participates in target construction from collection expressions |
-| `ExperimentalAttribute` | Carries diagnostic identity, independent of the compiler's preview grammar switch |
-| `ModuleInitializerAttribute` | Compiler arranges eligible static calls in module initialization |
-| `UnsafeAccessorAttribute` | Runtime resolves an external accessor to an otherwise inaccessible member by shape and name |
-| `LibraryImportAttribute` | Source generator emits native import/marshalling support at compile time |
-| `GeneratedRegexAttribute` | Source generator supplies an implementation for a particular regex declaration, subject to supported features |
-| `LoggerMessageAttribute` | Source generator supplies strongly typed logging code at the declaration boundary |
-| `JsonSerializableAttribute` | System.Text.Json generator emits metadata or specialized serialization for the declared model |
-| `InterceptsLocationAttribute` | Compiler feature for generated substitution of a particular source call site |
-| `InterceptorsNamespaces` | Compiler opt-in scope for namespaces declaring interceptors in supported builds |
+| `Task<T>` | Once obtained, the same operation can be awaited repeatedly |
+| `ValueTask<T>` | Can contain an inline result, a task or a versioned source. Use single-consumption rules when the source is unknown |
+| `IValueTaskSource<T>` / `ManualResetValueTaskSourceCore<T>` | Operation tokens distinguish repeated use of one backing source. A producer owns reset, completion and consumer ownership |
+| `ICriticalNotifyCompletion.UnsafeOnCompleted` | Awaiter continuation registration and the builder's execution-context policy are distinct |
+| `ConfigureAwait(false)` | Skips trying to resume on a captured synchronization context or scheduler. A thread switch and suppression of `ExecutionContext` are separate decisions |
+| `ExecutionContext` / `AsyncLocal<T>` | Carries logical ambient state across asynchronous execution and can retain objects |
+| `TaskCompletionSource<T>` / `RunContinuationsAsynchronously` | `TrySet*` arbitrates competing completion paths. The option can keep registered continuations out of the completing thread's stack and lock |
+| `Task.WaitAsync` | Bounds the caller's wait. The operation needs its own cancellation or stop contract |
+| `CancellationTokenRegistration` | Registration on an already canceled token can run the callback synchronously. Dispose linked sources and registrations when their retention period ends |
 
-A source generator creates additional compilation inputs. It cannot rewrite an existing syntax tree through the supported source generator model. An interceptor is a separate compiler mechanism that can substitute a specific call site with a compatible interceptor. Location identity is generated from current source through Roslyn APIs and is sensitive to source changes. A build-level opt-in for a framework generator is distinct from treating interception as a general stable library dispatch contract. [Interceptors feature specification](https://github.com/dotnet/roslyn/blob/main/docs/features/interceptors.md), [Compiler-interpreted attributes](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/attributes/general).
+### Runtime Async on .NET 12
 
-### Incremental source generation
+Runtime Async V2, introduced in the .NET 11 line, remains a distinct lowering in the alpha. Application compilation can opt in with `Features=runtime-async=on` on a capable target. The SDK/source settings and eligible runtime library projects can also choose that lowering, with `UseRuntimeAsync=false` supplying a project opt-out where the build enables it. The old runtime environment switches were removed. Compiler support, runtime execution engine and compatibility of each async method are independent. Conventional builder lowering remains relevant for custom task-like types and unsupported forms. [Origin and build switches](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#runtime-async), [Roslyn implementation status](https://github.com/dotnet/roslyn/blob/main/docs/Language%20Feature%20Status.md#c-150).
 
-| Roslyn API | Incremental design consequence |
+The pinned draft CLI extension describes transition points encoded in IL, methods marked `MethodImplOptions.Async`, and async-capable assemblies referencing a core library containing `System.Runtime.CompilerServices.AsyncHelpers`. `RuntimeFeature.Async` was corrected out of the spec. The runtime selects a suitable async variant, obtains or chains continuation state and preserves context on the paths that require it. A transparent await exposes known task completion to optimization. Tail awaits can remove a continuation in eligible cases. Async variants can tier independently, and Crossgen2 can precompile supported variants. Runtime-visible frames also change how a debugger or profiler reconstructs logical stacks. [Pinned runtime-async CLI draft](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/docs/design/specs/runtime-async.md), [CoreCLR code generation](https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/runtime-async-codegen.md).
+
+The .NET 12 implementation shifts context dispatch for some transparent task awaits. With multiple awaiters or asynchronous continuation registration, the task continuation can carry a captured scheduler or synchronization-context designation directly. That removes an otherwise redundant thread-pool hop before dispatch to the requested context. Inline completion, `ConfigureAwait(false)`, execution-context flow and low-stack fallback remain separate cases. Runtime library changes also removed obsolete Mono-based gates from eligible browser and WASI CoreCLR source configurations. Those changes concern eligible builds. They do not turn arbitrary async streams into runtime-async methods. A compatible covariant `Task<T>`-returning override called through a `Task` return contract can require a thunk that adapts the execution convention. [Context dispatch implementation](https://github.com/dotnet/runtime/pull/137450), [configuration changes](https://github.com/dotnet/runtime/pull/138349), [covariant return and ReadyToRun work](https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview7/runtime.md).
+
+### Streaming and ordered publication
+
+`IAsyncEnumerable<T>` is a pull protocol. `MoveNextAsync()` returns `ValueTask<bool>`, and each move must finish before the same enumerator is moved again. `[EnumeratorCancellation]` makes a token passed through `WithCancellation` available to the iterator body under the generated enumeration protocol. `ConfigureAwait` on an async enumerable controls the await of enumeration operations. Async LINQ carries transformations through that enumeration. The consumption contract of a particular operator decides when it materializes or stops. [Async iterator cancellation](https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/generate-consume-asynchronous-stream), [async LINQ framework provenance](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/10.0/asyncenumerable).
+
+| Primitive | Flow-control decision |
 | --- | --- |
-| `IIncrementalGenerator.Initialize` | Declares a graph of compiler inputs, projections, and output registrations |
-| `ForAttributeWithMetadataName` | Finds candidates using attribute identity and can prune unrelated syntax |
-| `GeneratorAttributeSyntaxContext.TargetSymbol` | Enables semantic checks of type shape, generic arity, containing declarations, and symbol identity |
-| `SymbolEqualityComparer` | Compares symbols with an explicit nullability distinction when needed |
-| `SyntaxValueProvider.CreateSyntaxProvider` | Separates cheap syntactic candidacy from semantic transformation |
-| `IncrementalValuesProvider<T>` | Enables item-wise caching suited to per-declaration emission |
-| `IncrementalValueProvider<T>` | Represents a single value and can fan it out when combined with many values |
-| `WithComparer` | Selects the equality relation that determines invalidation for a stage |
-| `Collect` | Turns item values into one collection. A changed item can invalidate the whole aggregate |
-| `Combine` | Adds dependencies on both sides. Combining each item with all of `Compilation` can induce broad invalidation |
-| `AdditionalTextsProvider` | Brings externally supplied build inputs into the graph with text identity |
-| `AnalyzerConfigOptionsProvider` | Supplies immutable snapshots of build-defined configuration |
-| `RegisterSourceOutput` | Emits source or diagnostics from incremental values |
-| `RegisterPostInitializationOutput` | Emits invariant declarations, such as an internal marker attribute |
-| `SourceProductionContext.AddSource` | Adds text by a generator-local hint name that must be unique for emitted files |
-| `IOperation` | Analyzer-friendly semantically bound operations distinct from concrete syntax |
-| `ControlFlowGraph` | Basic blocks, successors, and region structure for a supported operation body |
+| `BoundedChannelFullMode.Wait` | `WriteAsync` can wait for capacity. The caller must await it to enforce the capacity at admission |
+| `DropOldest` | A full buffer trades completeness for recency |
+| `SingleReader` / `SingleWriter` | Caller promises the declared degree of concurrency, allowing implementation specialization |
+| `AllowSynchronousContinuations` | Completion can run another participant's work inline, including within a producer's critical section |
+| `TryComplete` / `ReadAllAsync` | Declares no further writes with optional error. The reader can still drain buffered values before completion |
+| `SemaphoreSlim.WaitAsync` | Limits active entries. Launching one task per item can still create an unbounded wait queue |
+| Ordered fan-in | Completion owner accounts for all producers, and sequence gaps govern publication and temporary storage |
 
-A codec generator can transform each semantically recognized frame into a model containing fully qualified type identity, member width, byte order, and deterministic symbol-derived order. A source emitter consumes only that value model. Projecting directly to `ImmutableArray<FieldModel>` inside a record can still yield identity-sensitive array equality. Use a value comparer over members or a representation explicitly designed for structural equality. For a global dispatcher, gather only the stable discriminator-to-decoder pairs at a separate `Collect` node. Editing one field then reruns its frame codec and reruns the dispatcher solely if the pair changed. Two declarations with equal discriminators are a conflict at dispatcher composition. Encoding that conflict before code emission avoids output dependent on traversal order.
+Bounded channels around concurrent workers do not bound a separate reorder buffer when the earliest requested result stalls. Issue a fixed set of credits before accepting records and return each credit after the sequence has published or reached a terminal outcome. Then queued inputs, active work and held results share one capacity invariant. A terminal result for a gap must reach the ordered stage. Otherwise later successes can remain trapped there after the failed worker exits. Once a write enters a transaction, cancellation policy belongs to the commit contract, including rollback and discovery after a lost response. [Channels and full modes](https://learn.microsoft.com/en-us/dotnet/core/extensions/channels).
 
-For partial methods, properties, indexers, constructors, and events, match the exact feature and compiler version of the declaration pair. Partial member generation must preserve parameter modifiers, constraints where applicable, generic nesting, member accessibility, and reference return shape. A generator should emit a stable hint name that includes fully qualified ownership and generic arity. Reuse Roslyn symbol display formats where a generated type reference needs qualification. [Roslyn incremental generator cookbook](https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.cookbook.md), [Roslyn incremental design](https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.md), [Partial members](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/keywords/partial-member).
+.NET 12 changed the Unix strategy used by `FileStream` and `RandomAccess` for pollable handles. On the affected pipe, socket and character-device paths, `UnixHandleAsyncContext` drives cancellable nonblocking syscalls through epoll or kqueue. Regular files and block devices continue to use thread-pool work. Therefore the same managed async API can carry separate OS-level costs and cancellation behavior according to the supplied handle, even inside one process. A separate Native AOT or browser port must supply equivalent support before making the same scheduling claim. [Unix file and random access implementation](https://github.com/dotnet/runtime/pull/134787), [Unix pipe strategy](https://github.com/dotnet/runtime/pull/134786).
 
-## JIT specialization and memory behavior
+## JSON, HTTP and stream contracts in the alpha
 
-| Mechanism | Distinction |
-| --- | --- |
-| Tier 0 | Prioritizes startup and can collect profile data, so a Tier 0 trace may differ from steady state |
-| Tier 1 | Optimized recompilation, potentially using execution profiles |
-| Dynamic PGO | Runtime profile informs branch likelihood, type guards, and specialization |
-| Guarded devirtualization | Guards on a frequent runtime type, with a general fallback for other cases |
-| On-stack replacement | Changes active hot-loop execution to optimized code while the method is already running |
-| Generic code sharing | Compatible instantiations can share code, with runtime dictionaries carrying exact instantiation details |
-| Generic dictionary lookup | Resolves information unique to a generic type or method instantiation |
-| Struct generic specialization | Value-type instantiations often require specialized native code, increasing image or code-cache size |
-| Generic interface dispatch cell | Supplies call-site dispatch information and can cache target resolution |
-| Escape analysis | Can allow local allocations to disappear or move into a shorter lifetime |
-| Struct promotion | Treats struct fields as optimizer-visible independent values |
-| Bounds-check elimination | Proves index bounds from control flow and eliminates redundant guards |
-| `AggressiveInlining` | Requests more favorable inlining treatment, subject to optimizer constraints |
-| `AggressiveOptimization` | Trades away aspects of tiered behavior to favor immediate optimization |
-| ReadyToRun | Emits native code with runtime fixups while retaining a JIT execution path |
-| Composite ReadyToRun | Precompiles an assembly group with a broader version bubble |
-| Write barrier | Tracks relevant managed reference writes for the collector |
-| Large object heap | Large allocations have different collection and compaction implications |
-| Pinned object heap | Separates objects allocated with a pinned designation from ordinary moving allocations |
-| Card table | Records regions dirtied by managed reference updates |
-
-Stable performance claims name tier, instruction set, input distribution, and storage. A monomorphic interface call can become an inlined specialized operation after Dynamic PGO. A heterogeneous loop using the same interface type can exercise the general path, and an AOT build cannot apply the identical runtime profile policy. A method returning a small struct can remain in registers. Embedding a reference and using interface dispatch can introduce boxing or GC accounting. Use JIT disassembly and allocation evidence for the exact binary distribution, including target CPU and execution engine. [.NET tiering and runtime configuration](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/compilation), [.NET 11 runtime changes](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime), [CoreCLR Book of the Runtime](https://github.com/dotnet/runtime/tree/main/docs/design/coreclr/botr).
-
-.NET 11 documents ReadyToRun specialization for `Comparer<T>.Default` and `EqualityComparer<T>.Default`, cached interface dispatch on applicable non-JIT platforms, and target-specific minimum hardware updates. Those changes can alter comparisons between one runtime generation and another without changing a C# signature. Distinguish architecture-specific intrinsic minimums from runtime startup support and from CPU features available at an individual call site. [.NET 11 runtime release reference](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime).
-
-## SIMD, numerics, and representation
-
-| Mechanism | Boundary issue |
-| --- | --- |
-| `Vector<T>` | Hardware-accelerated portable vector width depends on process hardware and runtime |
-| `Vector128<T>`, `Vector256<T>`, `Vector512<T>` | Fixed-width vectors aid explicit blocking and also require width and tail policy |
-| Architecture intrinsics | `Avx2`, `AdvSimd`, and other intrinsic families require applicable `IsSupported` paths |
-| `TensorPrimitives` | Library algorithms supply span-oriented numeric kernels with stated overlap and length rules |
-| `SearchValues<T>` | Precomputes reusable search information for repeated `IndexOfAny`-style operations |
-| `MemoryMarshal.Cast<TFrom, TTo>` | Reinterprets element representation. Does not canonicalize endianness or define a wire format |
-| `BinaryPrimitives` | Explicit-endian scalar accesses keep transport encoding distinct from host memory layout |
-| `InlineArrayAttribute` | Transparent fixed-count inline storage through compiler and runtime support |
-| `DefaultInterpolatedStringHandler` | Formats into temporary storage before producing a string, with a distinct final string allocation |
-| `IUtf8SpanFormattable` | Formats directly into caller-provided UTF-8 byte storage |
-| `ISpanParsable<TSelf>` | Static parsing contract over character spans |
-| `IUtf8SpanParsable<TSelf>` | Static parsing contract over UTF-8 byte spans |
-| `IBinaryInteger<TSelf>` | Bit-oriented numeric capability with shifts, population count, and endian APIs |
-| `IFloatingPointIeee754<TSelf>` | Expresses IEEE operations and special values |
-| `CreateSaturating` | Clamps when conversion semantics prescribe saturation |
-| `CreateTruncating` | Requests truncating conversion semantics rather than range failure |
-| Fused multiply-add | Rounds the product-plus-add as one operation and can change numerical results |
-| Structure of arrays | Adjacent same-field values favor vector loads and memory locality |
-| Array of structures | Adjacent fields of one record favor access to complete records |
-
-.NET 11 exposes lane composition on the documented vector families. `ZipLower` and `ZipUpper` interleave corresponding halves of two inputs, while `UnzipEven` and `UnzipOdd` recover parity-selected lanes across the pair. `ConcatLowerUpper` selects halves without a user-supplied permutation table. `CreateGeometricSequence`, `CreateAlternatingSequence`, and `CreateHarmonicSequence` construct coefficient patterns directly. For two four-lane channels `[a,b,c,d]` and `[e,f,g,h]`, `Zip` yields `[a,e,b,f]` and `[c,g,d,h]`. A kernel can stay in separate channel vectors and interleave solely at the publication boundary. The API defines lane semantics while the target CPU and JIT determine instruction lowering. [.NET 11 SIMD lane composition](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#simd-lane-construction-and-composition).
-
-In a calibration pass, a structure of arrays permits contiguous loads of raw values and contiguous writes of readings. If coefficients vary per sample, load coefficient vectors as well. A vectorized multiply-add can change rounding compared to scalar multiply followed by addition. A scalar tail must share the same numerical contract when the caller requires consistent results at vector boundaries. At small batch sizes, vector setup and data rearrangement can cost more than scalar arithmetic. Divide the implementation along observable policy and measured size rather than an arbitrary vector width. [Hardware intrinsics](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.intrinsics), [.NET generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math), [TensorPrimitives](https://learn.microsoft.com/en-us/dotnet/api/system.numerics.tensors.tensorprimitives), [SearchValues](https://learn.microsoft.com/en-us/dotnet/api/system.buffers.searchvalues-1).
-
-## AOT, trimming, and native ABI
-
-| Mechanism | Boundary contract |
-| --- | --- |
-| `PublishAot` | Produces native executable output for a particular supported target environment |
-| `IsAotCompatible` | Declares intended compatibility and enables relevant analysis for library authors |
-| `PublishTrimmed` | Allows the linker to remove code and metadata it considers unreachable |
-| `DynamicallyAccessedMembersAttribute` | States what a flowing type value requires to remain available |
-| `DynamicDependencyAttribute` | Describes a dependency the linker cannot infer from call flow |
-| `RequiresUnreferencedCodeAttribute` | Marks an operation with a trimming contract callers must address |
-| `RequiresDynamicCodeAttribute` | Marks an operation whose behavior can require runtime code generation |
-| `RuntimeFeature.IsDynamicCodeSupported` | Separates supported dynamic-code execution paths from fallback paths |
-| `RuntimeFeature.IsDynamicCodeCompiled` | Signals whether supported dynamic code is compiled to native code |
-| `AssemblyLoadContext` | Maps dependency resolution and type identity across load scopes |
-| Collectible assembly load context | Unload is cooperative and roots can retain the load context |
-| `LibraryImport` | Generator projects the supported managed signature into a native call |
-| `CustomMarshallerAttribute` | Registers a marshaller shape for supported source-generated scenarios |
-| `MarshalUsingAttribute` | Applies specific marshalling rules to parameters, fields, or return values where supported |
-| `DisableRuntimeMarshallingAttribute` | Changes the assembly's runtime marshalling behavior, with implications for blittability and signatures |
-| `SafeHandle` | Supplies managed ownership for a native resource and integrates with supported marshalling |
-| `DangerousAddRef` / `DangerousRelease` | Protects a handle lease when manually extracting and using its native value |
-| `GC.KeepAlive` | Establishes managed reachability until an explicit program point. Does not pin storage |
-| `fixed` | Pins compatible managed storage for a lexical scope |
-| `GCHandle` | Roots a managed target or pins it when created with applicable handle kind |
-| `UnmanagedCallersOnlyAttribute` | Exposes a compatible static managed method to an unmanaged caller contract |
-| `delegate* unmanaged` | Uses a native-compatible function pointer and specified calling convention |
-| `UnmanagedCallConvAttribute` | Specifies an applicable native calling convention for interop |
-| `SuppressGCTransitionAttribute` | Removes transition setup for an eligible native call with strict execution constraints |
-| `ExtendedLayoutAttribute` | Sets extended layout metadata and is incompatible with simultaneous `StructLayout` and `InlineArray` |
-| `SetLastError` | Captures the native error state for retrieval through the matching managed API |
-| Blittability | Determines whether compatible managed and native representations can be passed directly |
-| ABI version | Coordinates type width, calling convention, symbol spelling, ownership, threading, and struct layout across separately released code |
-
-Trimming is a static reachability problem. Native AOT adds an ahead-of-time compilation constraint. An unconstrained `MakeGenericType` flow can require a generic native instantiation the compiler had no way to emit. Annotating preserved members solves reflection reachability for declared members. It cannot reserve every possible runtime-generated instruction sequence. A generated table keyed by domain discriminators can make every payload type, codec, and factory visible before publish. A plugin system that discovers arbitrary assemblies at runtime has a different capability contract from an AOT-compiled app with a fixed native export table. [Native AOT deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/), [Trim warning guidance](https://learn.microsoft.com/en-us/dotnet/core/deploying/trimming/fixing-warnings), [Assembly loading](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/understanding-assemblyloadcontext).
-
-A native acquisition API accepts a pointer, capacity, and output count. Length is the number of bytes written under the ABI, and the wrapper checks that count before slicing. A synchronous call can pin a span for the duration. A call that returns while native code retains the pointer requires an independently owned native allocation or a pin retained until confirmed native completion. A callback has its own lifetime and execution thread. Keep its managed context rooted until deregistration and completion establish that invocation is impossible. A native close invoked through `SafeHandle.ReleaseHandle` must honor the native resource's documented threading and error contract.
-
-### Updated memory safety preview
-
-```xml
-<PropertyGroup>
-  <TargetFramework>net11.0</TargetFramework>
-  <LangVersion>preview</LangVersion>
-  <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-  <Features>$(Features);updated-memory-safety-rules</Features>
-</PropertyGroup>
-```
-
-The preview language setting enables pointer declaration, address-taking, eligible `sizeof`, and lexical `fixed` relaxations. The feature flag changes the meaning of a member's `unsafe` modifier. Signature annotation propagates a caller obligation. A lexical block or `unsafe(expression)` supplies access context in the implementation. Both roles may appear on the same declaration. With the updated rules a `LibraryImport` contract must be marked `safe` or `unsafe`, and an explicit or extended layout field requires a safety classification under the same model. An unsafe parameterless constructor also affects whether a generic instantiation can satisfy `new()` or `struct`: an unsafe expression site can discharge an obligation that a field or base-type declaration cannot.
-
-```csharp
-public static class NativeSamples
-{
-    public static unsafe ushort ReadHostOrder(ushort* sample) => unsafe(*sample);
-}
-```
-
-The return expression marks the actual dereference. The signature makes callers responsible for providing a valid, aligned address readable for the entire operation. The return uses host byte order. A portable wire format needs an explicit endian operation and a bounded managed view. [C# memory-safety preview rules and flags](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#the-updated-memory-safety-model-preview).
-
-A native signature's correct spelling comes from the header and platform ABI. C `long` varies by 64-bit ABI, while C# `long` stays 64 bits. A C Boolean width can differ from Win32 `BOOL`. `nint` and `nuint` track native pointer width but carry no ownership, mutability, or thread affinity. A managed ref struct, an inline array, and a native array field can look adjacent in source while having distinct layout and marshalling rules. [Native interop best practices](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices), [Source-generated P/Invoke](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation), [Native marshalling defaults](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/type-marshalling).
-
-## .NET 11 transport contracts
-
-The .NET 11 serializer translates C# 15 unions and closed hierarchies through different contract models. Union writing emits the active case's JSON directly. Union reading first selects a case and then reads its ordinary type contract. A closed hierarchy can supply deterministic inferred polymorphic discriminators through reflection or source generation. Runtime opt-in alone cannot add cases omitted from a generated context.
+Union serialization projects the case value. Deserialization first chooses a type and then applies its JSON contract. Closed class hierarchies use polymorphic metadata, including inferred closed-type coverage when configured. A wire schema needs its own discrimination policy because CLR cases can project to overlapping JSON shapes. For `int` and `decimal` both cases begin with the number token. Two record cases both named with a `Value` property can overlap for a structural classifier even when their CLR members differ in type. [Pinned System.Text.Json declarations](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Text.Json/ref/System.Text.Json.cs#L1246-L1284), [original union serializer support](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/libraries#systemtextjson-improvements).
 
 ```csharp
 using System.Text.Json.Serialization;
@@ -757,39 +435,124 @@ public partial class MeasurementJson : JsonSerializerContext
 }
 ```
 
-An object containing `Rms` and `Window` selects the vibration case under its structural contract. Changing both cases to objects with a `Value` property defeats structural discrimination even if one property is an integer and the other a string. Classification examines root property names and required members. If case identity is stable wire data, define discriminator selection through a classifier or configure explicit polymorphic discriminators. For a union of `int` and `decimal`, both cases share the number token kind. A CLR type distinction therefore does not establish a unique JSON interpretation.
-
-| .NET 11 mechanism | Contract and consequence |
+| Surface | Design boundary |
 | --- | --- |
-| `JsonTypeInfoKind.Union` | Exposes union metadata as a separate contract kind |
-| `JsonUnionCaseInfo` | Describes one union case and its serialization contract |
-| `JsonUnionTypeStructuralClassifier` | Narrows by root-level object property requirements, with ambiguity or zero matches reported as `JsonException` |
-| `JsonTypeClassifierFactory` | Creates a classifier from case metadata and allows explicit wire-case selection |
-| `JsonTypeClassifierContext` | Supplies metadata for selecting from the permitted union case types |
-| `JsonUnionAttribute.TypeClassifier` | Scope of case-selection policy is one union type |
-| `JsonSerializerOptions.TypeClassifiers` | Registers classifier factories with a runtime options instance |
-| `JsonSourceGenerationOptionsAttribute.TypeClassifiers` | Registers classifier factories with generated serialization metadata |
-| `JsonPolymorphicAttribute.InferClosedTypePolymorphism` | Infers compatible descendants for a specific closed hierarchy |
-| `JsonSourceGenerationOptionsAttribute.InferClosedTypePolymorphism` | Includes inferred polymorphic metadata at generation time |
-| `JsonDerivedType(typeof(Derived<>), ...)` | Resolves an open registration against the constructed base, including reordered and nested type arguments |
-| `SYSLIB1229` | Flags open derived-type registrations that source generation cannot resolve |
-| `JsonSerializer.SerializeAsyncEnumerable` | Writes an async sequence to `Stream` or `PipeWriter`, with generated `JsonTypeInfo<T>` overloads |
-| `topLevelValues: true` | Writes JSON Lines with LF framing independent of indentation or newline options |
+| `JsonTypeInfoKind.Union` / `JsonUnionCaseInfo` | Contract metadata supplies the allowed cases and their serializable types |
+| `JsonUnionTypeStructuralClassifier` | Selects from root object-property shape and required members. Zero or ambiguous candidates can produce `JsonException` |
+| `JsonTypeClassifierFactory` / `JsonTypeClassifierContext` | Select a classifier from contract metadata. A classifier can inspect the UTF-8 reader and resolve an explicit wire discriminator |
+| `JsonUnionAttribute.TypeClassifier` / options `TypeClassifiers` | Choose per-union or shared classifier registration. Source-generated options can register the latter for generated metadata |
+| `JsonPolymorphicAttribute.InferClosedTypePolymorphism` | Requests compatible descendants for a closed hierarchy. A generated context must contain the necessary metadata |
+| `JsonDerivedType(typeof(Derived<>), ...)` | Resolves open registrations across closed base type arguments. `SYSLIB1229` identifies source-generation cases it cannot resolve |
+| `SerializeAsyncEnumerable` | Writes to `Stream` or `PipeWriter`, including overloads taking `JsonTypeInfo<T>`. `topLevelValues: true` produces LF-delimited top-level JSON |
 
-[.NET 11 System.Text.Json changes](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/libraries#systemtextjson-improvements).
+The .NET 12 serializer now permits a setter-only collection property to participate in deserialization, including in generated metadata. The object converter can create the collection and deliver it to the setter. Populate-in-place still needs a readable existing instance. A different .NET 12 change makes pipe-backed asynchronous serialization dispose active enumerators when a pipe reader completes, unwinding nested enumerators inner to outer while preserving pending-operation and disposal failures. Serializer ownership of enumeration does not confer ownership of a resource the producer never transfers. [Setter-only collection implementation](https://github.com/dotnet/runtime/pull/137587), [pipe completion and enumeration cleanup](https://github.com/dotnet/runtime/pull/138970).
 
-## .NET 12 execution direction
-
-The December 18 daily SDK artifact is a .NET 12 alpha distribution. The CoreCLR-on-WebAssembly plan separates portable interpretation, native ahead-of-time publication, and RyuJIT-generated ReadyToRun code from desktop-style JIT execution. The .NET 12 tracking issue lists enabling CoreCLR as default and removing .NET 12 Mono runtime and cross-AOT packs as work items. That status cannot establish availability for a particular workload, device, or daily artifact. Code constrained to `net11.0` can already run with a different execution engine depending on its target and workload. [CoreCLR WebAssembly plan](https://github.com/dotnet/runtime/issues/134337), [.NET 12 Mono packs tracking issue](https://github.com/dotnet/runtime/issues/134397), [.NET 11 WebAssembly runtime notes](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#webassembly-improvements).
-
-| Term | Architecture constraint |
+| .NET 12 alpha member | Representation or policy exposed |
 | --- | --- |
-| VMR | The unified dotnet/dotnet source repository is a component integration point for daily builds |
-| Runtime identifier | Selects platform-specific runtime and native asset variants at restore or publish |
-| Cross-AOT pack | Helps produce target-specific native code from a build host |
-| CoreCLR interpreter | Executes supported code on platforms where runtime native code generation is restricted |
-| WebAssembly ReadyToRun | Bridges ahead-of-time code generation and portable runtime execution under its target constraints |
-| Mono runtime retirement work | A platform migration with workload-specific readiness and compatibility concerns |
-| `dotnetup` | Current preview toolchain manager with stable, preview, and daily resolution channels |
+| `HttpClient.QueryAsync` | Sends HTTP QUERY with nullable `Uri` or string target, optional cancellation via overload and an `HttpContent?` request body. The convenience method follows normal response buffering. Use a request message and `ResponseHeadersRead` when the consumer owns streaming |
+| `SseParser.Create<T>(Stream, SseParserOptions<T>)` | Couples an `SseItemParser<T>` with `MaxBufferSize` in bytes. The limit governs parser buffering. Consumer queues need their own capacity |
+| `UriCreationOptions.AllowImplicitFilePaths` | Supplies a policy for interpreting path-like input as implicit file URIs. `Uri` also explicitly implements `IParsable<Uri>` with relative-or-absolute parsing and implicit file paths disabled |
+| `BrotliDecompressionOptions.MaxWindowLog2` | Carries a decoder window bound into `BrotliStream` or `BrotliDecoder` construction. Its default is 24. A window limit and a total decompressed-byte limit address different costs |
+| `ZstandardCompressionOptions.HashLog2` / `ChainLog2` | Expose compression table sizes and corresponding static min/max values. Changing the compression strategy can alter their effect |
 
-[dotnetup channels](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnetup/concepts/channels), [.NET SDK daily build source](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-install-script).
+The pinned alpha source contains the public signatures. HTTP QUERY defines a safe, idempotent method with query content at the HTTP layer. Replay still requires repeatable request content and compatible servers and intermediaries. A query consumer can combine a lazy SSE parser with ordered publication, but the HTTP response, parser buffer and downstream credit limit each belong to a separate owner. [HTTP QUERY standard](https://www.rfc-editor.org/rfc/rfc10008.html), [pinned HTTP implementation](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Net.Http/src/System/Net/Http/HttpClient.cs#L443-L507), [SSE parser options](https://github.com/dotnet/runtime/pull/132275), [URI parser contract](https://github.com/dotnet/runtime/pull/134112), [implicit file paths](https://github.com/dotnet/runtime/pull/133058), [Brotli options](https://github.com/dotnet/runtime/pull/135846), [Zstandard options](https://github.com/dotnet/runtime/pull/135120).
+
+## CoreCLR specialization and numerical semantics
+
+CoreCLR commonly tiers quickly generated code to optimized code. Dynamic PGO feeds branch and call-target information into Tier 1, while on-stack replacement can redirect an already-running loop. Shared reference-type generic instantiations use dictionaries for exact-type information. Value-type instantiations often get distinct native bodies. A generic struct policy can preserve inline state and enable devirtualization, while an exponential number of policy combinations can grow the AOT image or JIT code cache. A steady-state claim must specify the execution engine, tier, input distribution and instruction set. [CoreCLR implementation notes](https://github.com/dotnet/runtime/tree/main/docs/design/coreclr/botr), [tiering and optimization configuration](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/compilation).
+
+**Generic virtual calls.** The .NET 12 alpha JIT can guard devirtualization on both the receiver's class and the generic method instantiation. A shared call site can see multiple method instantiations even with a monomorphic receiver. These versions profile class and method frequencies separately, so the guessed pair can fail even if each observation is individually common. For example, a site that calls `A.Process<int>` or `B.Process<string>` can favor `A` and `Process<string>` independently. The generic virtual target lookup stays on the fallback path. This improves eligible fast paths without turning a generic interface call into a source-level specialization guarantee. [Implementation and profile-correlation limitation](https://github.com/dotnet/runtime/pull/132361), [alpha JIT import and guard selection](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/coreclr/jit/importercalls.cpp#L8638-L8653).
+
+**Multiple promoted fields.** Physical promotion lets the JIT track fields of a struct as independent values. The alpha's `GT_STORE_LCL_VARS` can write multiple promoted fields from one struct-producing call or intrinsic. It can consume register returns directly or extract byte ranges into separate scalar locals, with a stack temporary still possible where lowering cannot use the register form. This matters when an expression returns a product of accumulator values across a method boundary. A managed struct representation and a conventional ABI result can still permit register-resident consumption, depending on the fields, architecture and optimization context. [Physical promotion change](https://github.com/dotnet/runtime/pull/137358), [multi-local IR in the alpha](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/coreclr/jit/gentree.h#L4027-L4060).
+
+**Collections and search.** Internal `Vector128.EnumerateMatches` and `EnumerateMatchesReverse` let CoreLib process set lanes without open-coding repeated extraction of the most significant bits. The Arm64 implementation can use narrowing shifts for those match masks. The alpha's string, span and `SearchValues<T>` implementations can therefore improve without gaining new public overloads. For recurring searches, retain a `SearchValues<T>` with the corresponding needle set and comparison semantics. For a one-off search, its construction is part of the cost. [CoreLib lane-mask change](https://github.com/dotnet/runtime/pull/138805), [public search contract](https://learn.microsoft.com/en-us/dotnet/api/system.buffers.searchvalues-1).
+
+| Mechanism | Representation or numerical policy |
+| --- | --- |
+| `Vector<T>` / `Vector128<T>` to `Vector512<T>` | Process-dependent portable width versus explicit block and tail sizes |
+| `ZipLower`, `ZipUpper`, `UnzipEven`, `UnzipOdd` | Interleave or recover lanes. A four-lane lower zip of `[a,b,c,d]` and `[e,f,g,h]` is `[a,e,b,f]` |
+| `ConcatLowerUpper` and sequence constructors | Select vector halves or build coefficient patterns with geometric, alternating and harmonic sequence members |
+| `TensorPrimitives` | Span-oriented kernels whose length, overlap and numeric rules come from each operation |
+| `IBinaryInteger<T>` / `IFloatingPointIeee754<T>` | Generic operations for integer bit and endian semantics versus IEEE rounding, special values and fused operations |
+| `Decimal32`, `Decimal64`, `Decimal128` | IEEE decimal floating-point with special values and decimal exponent/coefficient operations through `IDecimalFloatingPointIeee754<T>` |
+| `TryParsePartial` | Returns the consumed prefix length along with a parsed numeric value, leaving delimiter and residual-input handling to the caller |
+| `Wasm.RelaxedSimd` | Platform intrinsics include `SwizzleNative`, `LaneSelectNative`, `DotProductAddNative` and `MultiplyAddEstimate`. Engine-permitted variation is part of the contract |
+
+The inherited lane APIs describe the resulting lanes independently of instruction selection. A structure-of-arrays layout can vectorize calibration by keeping one channel contiguous, then interleave only at publication. An array of structures can favor whole-record operations and may need lane rearrangement for channel kernels. Fused multiply-add rounds differently from separate multiply and addition. A scalar tail must use the same numerical contract where results must agree across block boundaries. For WebAssembly, prefer the strict operation when exceptional values, ambiguous masks or platform-specific rounding would change the domain result. Gate the relaxed implementation on `RelaxedSimd.IsSupported` and keep bounds and tail behavior independent of which path executes. [Alpha intrinsic signatures](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime.Intrinsics/ref/System.Runtime.Intrinsics.cs#L12020-L12047), [relaxed SIMD implementation](https://github.com/dotnet/runtime/pull/130050), [lane operation provenance](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#simd-lane-construction-and-composition), [TensorPrimitives](https://learn.microsoft.com/en-us/dotnet/api/system.numerics.tensors.tensorprimitives), [pinned decimal and parsing APIs](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime/ref/System.Runtime.cs#L11468).
+
+Other boundaries still determine the measured cost. Escape analysis can remove some allocations and bounds-check elimination can prove some index guards redundant. Write barriers and the card table track relevant managed reference writes even when the fields belong to a value type. Pinning an existing object constrains compaction while it remains pinned. An allocation explicitly made pinned can use the pinned object heap. Large object allocations carry their own collection and compaction policy. `AggressiveInlining` changes the inliner's treatment and `AggressiveOptimization` can bypass the usual tiering and dynamic profiling path. A value-type kernel depends on its exact instantiation and invocation shape. The inherited x64 startup baseline is x86-64-v2 on the documented desktop platforms. An intrinsic such as `Avx2` requires its own `IsSupported` branch. [GC design](https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/garbage-collection.md), [method implementation options](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.methodimploptions), [runtime baseline provenance](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime#updated-minimum-hardware-requirements).
+
+## Native AOT, reflection and the native ABI
+
+Trimming reasons about what remains reachable. Native AOT must also emit the native code for each reachable operation. `DynamicallyAccessedMembers` annotates requirements on flowing type values. `DynamicDependency` supplies a dependency invisible to ordinary call analysis. Neither can supply an unbounded set of runtime-generated generic instantiations. `RequiresUnreferencedCode` and `RequiresDynamicCode` describe different caller obligations. `RuntimeFeature.IsDynamicCodeSupported` and `IsDynamicCodeCompiled` distinguish whether a runtime can execute dynamic code and whether it compiles that code to native instructions. A static discriminator-to-codec registry can make every supported payload and constructed generic call reachable at publish time. Arbitrary assembly loading requires a different deployment contract. [Native AOT deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/), [trimming diagnostics and patterns](https://learn.microsoft.com/en-us/dotnet/core/deploying/trimming/fixing-warnings).
+
+ReadyToRun retains a fallback execution path and uses runtime fixups, with composite ReadyToRun widening the precompiled version bubble. ReadyToRun can also specialize `Comparer<T>.Default` and `EqualityComparer<T>.Default` through precompiled helpers, preserving the managed comparison contract. Native AOT publishes a target-specific executable or supported native library, with platform and interop restrictions. `PublishAot`, `PublishTrimmed` and `IsAotCompatible` express different build and library choices. A collectible `AssemblyLoadContext` requires the absence of retaining roots before unload completes. The .NET 12 native-hosting `coreclr_load_context` option adds an explicit identifier for grouping components into a shared context. Reusing the identifier chooses shared type identity and dependency resolution for those components. [ReadyToRun](https://learn.microsoft.com/en-us/dotnet/core/deploying/ready-to-run), [default comparer specialization provenance](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/runtime), [native component hosting context design](https://github.com/dotnet/runtime/blob/main/docs/design/features/native-hosting-load-context.md), [native hosting implementation](https://github.com/dotnet/runtime/pull/135460), [cooperative unload](https://learn.microsoft.com/en-us/dotnet/standard/assembly/unloadability).
+
+| Native or .NET 12 API | Ownership or representation |
+| --- | --- |
+| `LibraryImport`, `CustomMarshaller`, `MarshalUsing` | Generated projection of a managed signature and selected native marshalling shape |
+| `DisableRuntimeMarshalling` | Changes the assembly's runtime-marshalling rules. Blittability and ABI compatibility still need independent reasoning |
+| `SafeHandle`, `DangerousAddRef`, `DangerousRelease` | Managed native resource ownership or an explicit lease while code uses the raw handle |
+| `fixed`, `GCHandle`, `GC.KeepAlive` | Lexical pinning, a configured handle root or pin, and reachability to a named program point respectively |
+| `UnmanagedCallersOnly`, `delegate* unmanaged`, `UnmanagedCallConv` | Define compatible callback entry and native calling convention |
+| `SuppressGCTransition` | Opts an eligible short, nonblocking native call into omitting transition setup. Native callbacks and blocking change the applicable contract |
+| `SetLastError` | Captures native last-error state for retrieval through `Marshal.GetLastPInvokeError` |
+| `ExtendedLayoutAttribute` | Selects an extended layout encoding, mutually exclusive with `StructLayout` and `InlineArray` |
+| `Pointer.PointerType` / `Pointer.Value` | Expose boxed reflection pointer type and its `void*` address. Address comparison alone cannot establish pointer-type identity |
+| `ComWrappers.GetOrCreateComInterfaceForObject` | The overload with `in Guid interfaceId` returns a COM reference for a requested interface. `StrategyBasedComWrappers` additionally offers a generic interface overload |
+| `OperatingSystem.IsApplePlatform`, `IsOpenBSD`, `IsSolaris`, `IsIllumos` | Identify runtime platforms. A predicate's presence leaves actual support and workload availability to their own platform contracts |
+| `ExceptionHandling.GetCurrentException()` | Observes the in-flight exception on the current thread for diagnostics during filters or handlers. Nested exception handling can temporarily change the observation |
+
+A COM interface query returns a caller-owned reference. Wrapper caching remains separate from ownership of that reference and from failure to resolve a requested interface. A reflection `Pointer` can cite the declared pointer type even when its address is null. Those APIs permit diagnostics and typed projection while preserving the underlying reference and lifetime obligations. [.NET 12 COM interface selection](https://github.com/dotnet/runtime/pull/134354), [reflection pointer APIs](https://github.com/dotnet/runtime/pull/137769), [alpha platform predicates](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Runtime/ref/System.Runtime.cs#L4973-L4993), [current-exception implementation contract](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/ExceptionServices/ExceptionHandling.cs#L46-L63).
+
+Pointer width, integer width, layout, symbol naming and ownership derive from the platform header and ABI. C `long` varies by ABI while C# `long` remains 64 bits. C Boolean representations can differ from Win32 `BOOL`. A synchronous native call can pin a span for its call duration, then project only the extent the ABI reports written. An asynchronous native operation retaining an address requires a pin or independently owned native allocation through confirmed completion. A callback and its managed context have their own deregistration and thread-affinity contract. `GC.KeepAlive` preserves reachability until a program point while conferring no pin. [Interop best practices](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices), [generated P/Invoke and marshalling](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation), [native type marshalling](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/type-marshalling).
+
+### Updated memory safety preview
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net12.0</TargetFramework>
+  <LangVersion>preview</LangVersion>
+  <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  <Features>$(Features);updated-memory-safety-rules</Features>
+</PropertyGroup>
+```
+
+Preview syntax relaxes operations that only create or propagate pointer values. The feature flag adds caller obligations and treats `unsafe` on a member as a *requires-unsafe* declaration. A lexical `unsafe { ... }` block or `unsafe(expression)` supplies an unsafe context in the body. Safety metadata including `MemorySafetyRulesAttribute` lets a consuming compilation interpret an assembly's contract. An updated-rule build can classify native imports and layout fields explicitly with `safe` or `unsafe`. Such a declaration describes caller obligations and leaves the memory proof with the implementation or native caller. The .NET 12 runtime repo has continued opting framework libraries into the updated rules, alongside migration tooling. Library enrollment does not enable the project setting for an application consuming those libraries. [Memory safety preview and activation](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#the-updated-memory-safety-model-preview), [runtime migration and enrolled target frameworks](https://github.com/dotnet/runtime/pull/139376).
+
+```csharp
+public static class NativeSamples
+{
+    public static unsafe ushort ReadHostOrder(ushort* sample) => unsafe(*sample);
+}
+```
+
+The signature exposes the obligation for a valid, aligned, readable address. The expression marks the dereference. The returned value uses host byte order. A bounded wire decode can instead take a `ReadOnlySpan<byte>` and call `BinaryPrimitives.ReadUInt16LittleEndian`, with the byte-order decision visible separately from pointer handling. Under the preview rules, an unsafe parameterless constructor also changes whether a type satisfies `new()` or `struct`. An unsafe context at an expression site can discharge that obligation for an instantiation. A field or base-type declaration follows separate restrictions. [Unsafe Evolution specification](https://github.com/dotnet/csharplang/blob/main/proposals/unsafe-evolution.md).
+
+## WebAssembly execution and runtime deployment
+
+.NET 12's CoreCLR WebAssembly work combines interpreted IL, RyuJIT/Crossgen2 ReadyToRun generation, and Native AOT for supported configurations. A browser executing ReadyToRun WebAssembly consumes portable precompiled code. Browser execution is distinct from emitting executable machine code with the desktop JIT. Composite R2R can precompile multiple assemblies within a broader version bubble, trading compilation and package structure against performance and startup requirements. Browser and WASI targets have different native host contracts. The desktop SDK artifact establishes its own SDK and runtime contents. Browser runtime packs, workload manifests and WASI toolchains require independent evidence. [CoreCLR WebAssembly program](https://github.com/dotnet/runtime/issues/134337), [browser composite ReadyToRun implementation](https://github.com/dotnet/runtime/pull/134618), [WASI composite ReadyToRun implementation](https://github.com/dotnet/runtime/pull/133265).
+
+| Status | Artifact or source capability |
+| --- | --- |
+| Integrated .NET 12 alpha source | CoreCLR browser and WASI ReadyToRun work, with interpreter support and target-specific cross-compilation |
+| Merged component source | Browser-wasm64 CoreCLR interpreter plumbing covers memory64, generated call helpers, JS interop and WebCIL. That change rejects ReadyToRun for wasm64 pending its separate implementation |
+| Merged component source | `WasmNativeFlavor` selects Development or Production native browser runtimes independently of Debug and Release. Explicit `EnableDiagnostics` overrides the flavor. Managed event delivery can remain available without native EventPipe |
+| Merged component source beyond pinned alpha | Native AOT WASI shared libraries and `WasmComponentTypeWit` input support. The pinned alpha's Native AOT WebAssembly targets still reject `NativeLib=Shared` |
+| Tracked deployment work | Defaulting customer workloads to CoreCLR, distributing packs, staged R2R loading, and retiring selected Mono runtime and cross-AOT packs remain tracked per workload |
+
+The source default described for the native browser flavors is Development for build and Production for publish. Publish uses its own effective diagnostics choice even for a child build or native relink. Native AOT WASI shared-library support provides a componentization primitive and does not establish compatibility for arbitrary packages or WASI hosts. On the current integration line, Apple Native AOT also moves several platform-framework references to the Mach-O archive members that actually use them. Linker extraction can therefore determine framework dependencies instead of passing the same dependency flags for every application. [Browser memory64 implementation](https://github.com/dotnet/runtime/pull/138166), [browser runtime flavors](https://github.com/dotnet/runtime/pull/137014), [pinned WASM Native AOT targets](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/runtime/src/coreclr/nativeaot/BuildIntegration/Microsoft.NETCore.Native.Wasm.targets#L24), [WASI component support](https://github.com/dotnet/runtime/pull/139481), [Apple Native AOT linking](https://github.com/dotnet/runtime/pull/139316), [Mono pack tracking](https://github.com/dotnet/runtime/issues/134397), [daily channel selection](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnetup/concepts/channels).
+
+## Compiler work beyond C# 15
+
+Roslyn feature branches record implementation work. Language Design Meeting proposals describe candidate semantics. A compiler in the daily SDK can expose only work integrated into that compiler. `LangVersion=preview` selects features implemented and enabled there, and feature-specific compiler switches can still apply. [Pinned Roslyn status in the SDK revision](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/roslyn/docs/Language%20Feature%20Status.md), [current Roslyn working set](https://github.com/dotnet/roslyn/blob/main/docs/Language%20Feature%20Status.md#working-set-c), [C# 16 design focus](https://github.com/dotnet/csharplang/discussions/10276).
+
+| Work item | Open language or compiler question |
+| --- | --- |
+| Dictionary expressions | Dedicated key/value syntax and collection target semantics, building beyond existing constructor arguments |
+| Type parameter inference from constraints | Inferring a dependent type from a constraint where current inference requires an ordinary information-bearing argument |
+| Target-typed static member access and typeless extension receivers | Applying contextual type information at member lookup sites whose receiver otherwise lacks a standalone type |
+| Null-conditional await and chained relational comparison | Candidate grammar and semantics for absence-aware awaits and ordered tests with intermediate evaluation |
+| Modifier ordering, compound assignment in initializers, extension constants | Separate tracked implementations for grammar and binding changes |
+| Runtime Async Streams | Separate Roslyn work on runtime-assisted async iterators while `IAsyncEnumerable<T>` remains the existing public pull protocol |
+| Closed enums | Design work on enum representability and exhaustive coverage, with conversion and flags semantics still under design |
