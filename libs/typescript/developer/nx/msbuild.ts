@@ -15,6 +15,7 @@ import { NxWorkspace } from '#/workspace';
 const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
 const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
 const SOURCES = '{*.csproj,**/*.cs,packages.lock.json}';
+const MAX_CPU_COUNT = 'NX_DOTNET_MAX_CPU_COUNT';
 const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const VERSION = /^<Version\b(?:[^"'>]|"[^"]*"|'[^']*')*>(?<body>(?:<!--[\s\S]*?-->|[^<])*?)<\/Version\s*>/dv;
 
@@ -130,7 +131,7 @@ const makeStamp =
             ]),
             installed: Array.dedupe([...identity.installed, ...installed]),
             executables: ['dotnet'],
-            environment: [...Array.dedupe(['DOTNET_ROOT', ...environment]), ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))],
+            environment: [...Array.dedupe(['DOTNET_ROOT', MAX_CPU_COUNT, ...environment]), ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))],
         };
     };
 
@@ -180,6 +181,7 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const MSBuild = {
+    maxCpuCount: Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), MAX_CPU_COUNT).pipe(Config.option),
     evaluate: Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[], cachedSolutions: readonly string[] = []) {
         return yield* Result.match(yield* locate(workspaceRoot), {
             onFailure: (error) => Effect.succeed(Result.fail({ error, stamp: makeStamp({ sources: [], installed: [PACKAGED] }) })),

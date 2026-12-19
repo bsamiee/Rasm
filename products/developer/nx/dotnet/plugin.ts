@@ -42,6 +42,7 @@ const plugin = Plugin({
                 return (file: string) => stamp(posix.dirname(file), { files: [file], environment: [REQUIRE_GRAPH] });
             }),
             onSuccess: Effect.fnUntraced(function* ({ report, stamp, upgrade: upgradeSolution }) {
+                const buildWeight = Option.getOrElse(yield* MSBuild.maxCpuCount, () => context.cores);
                 const foreign = new Set(report.nodes.filter(({ platforms }) => platforms.length > 0 && !platforms.some((supported) => supported === platform)).map(({ file }) => posix.dirname(file)));
                 const nodes = report.nodes.map((node) => {
                     const root = posix.dirname(node.file);
@@ -86,6 +87,7 @@ const plugin = Plugin({
                         verb: 'restore',
                         target: {
                             executor: context.nxExecutor('run'),
+                            weight: context.cores,
                             options: { commands: [command], cwd },
                             configurations: Record.fromIterableWith(modes, (configuration) => [configuration.toLowerCase(), { commands: [[...command, `-p:Configuration=${configuration}`]] }] as const),
                             cache: false,
@@ -113,6 +115,7 @@ const plugin = Plugin({
                                     targets: [
                                         restore(solution, root, configurations, [...declared, { runtime: 'dotnet --version' }]),
                                         context.upgrade({
+                                            weight: context.cores,
                                             options: { cwd: root, commands: [upgradeSolution(root, solution, rolled), { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                             inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
                                             description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
@@ -155,6 +158,7 @@ const plugin = Plugin({
                                 const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
                                 const compile = (owned: readonly string[], command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                                     executor: context.executor('build'),
+                                    weight: buildWeight,
                                     ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, buildProjectReferences: false, ...command(mode) })),
                                     cache: true,
                                     inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput),
@@ -199,6 +203,7 @@ const plugin = Plugin({
                                                     merge: true,
                                                     target: {
                                                         executor: context.nxExecutor('run'),
+                                                        weight: context.cores,
                                                         cache: true,
                                                         dependsOn: [buildName],
                                                         inputs: [...formatInputs, context.platformInput],
@@ -219,6 +224,7 @@ const plugin = Plugin({
                                                               merge: true,
                                                               target: {
                                                                   executor: context.nxExecutor('run'),
+                                                                  weight: context.cores,
                                                                   options: { commands: [['dotnet', 'format', node.file, '--no-restore']], ...formatDirectory },
                                                                   parallelism: false,
                                                                   dependsOn: prerequisites,
@@ -236,6 +242,7 @@ const plugin = Plugin({
                                                               ...containers,
                                                               target: {
                                                                   executor: context.executor('test'),
+                                                                  weight: context.cores,
                                                                   ...configure(({ configuration }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration) })),
                                                                   dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                                                   cache: !hosted,
@@ -257,6 +264,7 @@ const plugin = Plugin({
                                                             suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
                                                         });
                                                         const row = Plugin.bench(context, {
+                                                            weight: context.cores,
                                                             ...containers,
                                                             dependsOn: [buildName],
                                                             inputs: readInputs(inputs, 'default', '^default', context.platformInput),

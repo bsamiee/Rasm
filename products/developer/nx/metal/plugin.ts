@@ -71,6 +71,7 @@ const plugin = Plugin({
                                             technology: 'metal',
                                             target: {
                                                 executor: executor('analyze'),
+                                                weight: context.cores,
                                                 cache: rootGroups.every((g) => Metal.cacheable(workspaceRoot, { config: configFile, group: g, environment })),
                                                 parallelism: false,
                                                 inputs,

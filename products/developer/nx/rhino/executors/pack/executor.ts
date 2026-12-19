@@ -20,7 +20,7 @@ const GRASSHOPPER_DEPENDENCY = /^(?:grasshopper(?:2|io)|rasm\.grasshopper)$/iv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ keywords: Schema.NullOr(Schema.Array(Schema.String)).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ keywords: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeDeps = Schema.decodeEffect(
     Schema.fromJsonString(
         Schema.Struct({
@@ -80,12 +80,7 @@ const packYak = executor(
             staged.some((file) => {
                 const lower = file.toLowerCase();
                 return lower === 'lib/rasm.grasshopper.dll' || lower.endsWith('.gha') || lower.endsWith('.ghicon');
-            }) ||
-            deps.some(
-                ({ libraries, targets }) =>
-                    Record.keys(libraries).some((key) => GRASSHOPPER_LIBRARY.test(key)) ||
-                    Record.values(targets).some((entries) => Record.values(entries).some(({ dependencies }) => Record.keys(dependencies).some((key) => GRASSHOPPER_DEPENDENCY.test(key)))),
-            );
+            }) || deps.some(({ libraries, targets }) => Record.keys(libraries).some((key) => GRASSHOPPER_LIBRARY.test(key)) || Record.values(targets).some((entries) => Record.values(entries).some(({ dependencies }) => Record.keys(dependencies).some((key) => GRASSHOPPER_DEPENDENCY.test(key)))));
         const findings = [
             ...staged.flatMap((file) => {
                 const lower = file.toLowerCase();
@@ -99,10 +94,7 @@ const packYak = executor(
             ...(manifestKeywords.some((keyword) => GUID_KEYWORD.test(keyword)) ? [] : [`${MANIFEST} is missing a guid:<PlugInId> keyword`]),
             ...(referencesGrasshopper && !manifestKeywords.some((keyword) => keyword.toLowerCase() === 'grasshopper2') ? [`${MANIFEST} is missing the grasshopper2 keyword`] : []),
         ];
-        yield* Array.match(findings, {
-            onEmpty: () => Effect.void,
-            onNonEmpty: (refused) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `Invalid Yak publish directory ${published}`, findings: refused }, project.name)),
-        });
+        yield* Array.match(findings, { onEmpty: () => Effect.void, onNonEmpty: (refused) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `Invalid Yak publish directory ${published}`, findings: refused }, project.name)) });
         yield* run(['yak', 'build', '--platform', platform, ...__unparsed__], { cwd: stage });
         const [built] = yield* fs.glob(YAK_ARCHIVES, { root: stage }).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), () => new Cause.NoSuchElementError(`yak build must write one .yak archive from ${published}`)));
         const name = yield* Effect.fromNullishOr(packageName(built)).pipe(Effect.mapError(() => new Cause.IllegalArgumentError(`Invalid Yak archive filename: ${built}`)));

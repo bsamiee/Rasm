@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -123,6 +124,7 @@ const decodeTsconfig = Schema.decodeUnknownOption(
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const createGraphMemory = () => ({
+    cores: availableParallelism(),
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
     listings: new Map<string, Promise<readonly string[]>>(),
@@ -361,6 +363,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
     const resolveOutput = (template: string, root: string, projectName?: string) => NxWorkspace.normalizeRoot(interpolate(normalizePath(template).replace(/^\/+/v, ''), { workspaceRoot: '.', projectRoot: NxWorkspace.normalizeRoot(root), projectName: projectName ?? readProjectName(root) })).replace(/^\/+/v, '');
     return {
         ...context,
+        cores: memory().cores,
         configFiles: files,
         pluginName,
         isProject,
@@ -397,16 +400,25 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             verb: 'install',
             target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row },
         }),
-        publish: (row: Described & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object })): TargetRow => ({
+        publish: (
+            row: Described & Pick<TargetConfiguration, 'weight'> & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object }),
+        ): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             name: RELEASE_PUBLISH,
-            target: { executor: row.executor ?? `${NxWorkspace.library.name}:release-publish`, ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }), ...(row.files !== undefined && { inputs: row.files.map((g) => ({ dependentTasksOutputFiles: g })) }), options: row.options, metadata: describe(row) },
+            target: {
+                ...Struct.pick(row, ['weight']),
+                executor: row.executor ?? `${NxWorkspace.library.name}:release-publish`,
+                ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }),
+                ...(row.files !== undefined && { inputs: row.files.map((g) => ({ dependentTasksOutputFiles: g })) }),
+                options: row.options,
+                metadata: describe(row),
+            },
         }),
-        upgrade: (row: Described & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly parallelism?: boolean; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }): TargetRow => ({
+        upgrade: (row: Described & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             verb: 'upgrade',
             merge: true,
-            target: { executor: `${NxWorkspace.library.name}:upgrade`, ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }), ...(row.parallelism !== undefined && { parallelism: row.parallelism }), inputs: [...row.inputs], options: row.options, metadata: describe(row) },
+            target: { executor: `${NxWorkspace.library.name}:upgrade`, ...(row.dependsOn !== undefined && { dependsOn: [...row.dependsOn] }), ...Struct.pick(row, ['parallelism', 'weight']), inputs: [...row.inputs], options: row.options, metadata: describe(row) },
         }),
     };
 };
@@ -506,7 +518,7 @@ const Plugin = Object.assign(
                 },
             });
             const current = digest === loadedDigests.getOrInsertComputed(workspaceRoot, () => digest);
-            const scope = `${hashObject({ root: NxWorkspace.relativize(dirname(cachePath), workspaceRoot), options: raw ?? {} })}/`;
+            const scope = `${hashObject({ root: NxWorkspace.relativize(dirname(cachePath), workspaceRoot), options: raw ?? {}, cores: memory().cores })}/`;
             const keyFor = (file: string) => scope + normalizePath(file);
             const candidates = current
                 ? files.flatMap((file) =>
@@ -647,7 +659,10 @@ const Plugin = Object.assign(
                         const inputs = joinInputs(['...', { externalDependencies: [] }, ...members.flatMap(({ target: { inputs: i = ['default', '^default'] } }) => i).map((i) => (Predicate.hasProperty(i, 'dependentTasksOutputFiles') ? { ...i, transitive: true } : i))]);
                         return [resolveTargetName(raw, verb), { executor: 'nx:noop', dependsOn: [{ target: `${verb}${TOOL_SEPARATOR}*`, ...(!NON_FORWARDING_VERBS.has(verb) && { params: 'forward' as const }) }], inputs } satisfies TargetConfiguration] as const;
                     });
-                    const targets = Record.union(Record.fromEntries(aggregates), finalized, (aggregate, ownTarget) => mergeTargetConfigurations(ownTarget, aggregate));
+                    const targets = Record.map(
+                        Record.union(Record.fromEntries(aggregates), finalized, (aggregate, ownTarget) => mergeTargetConfigurations(ownTarget, aggregate)),
+                        (target: TargetConfiguration): TargetConfiguration => (target.weight === undefined ? { weight: 1, '...': true, ...target } : target),
+                    );
                     const platforms = decodePlatforms(metadata?.['platforms']).pipe(
                         Option.map((h) => Array.sort(Array.dedupe(h.filter(isPlatform)), Order.String)),
                         Option.filter((h) => h.length < NxWorkspace.Platform.literals.length),
@@ -735,8 +750,11 @@ const Plugin = Object.assign(
             const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
-        bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & Pick<TargetRow, 'channels'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
-            const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
+        bench: (
+            context: Pick<PluginContext<unknown>, 'executor'>,
+            spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'weight'> & Pick<TargetRow, 'channels'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> },
+        ): TargetRow => {
+            const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations', 'weight']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
             return { verb: 'bench', ...(spec.tool !== undefined && { tool: spec.tool }), ...(spec.technology !== undefined && { technology: spec.technology }), ...(spec.channels !== undefined && { channels: spec.channels }), target };
         },
     },

@@ -139,6 +139,7 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
         preset,
         folder,
         buildType: reply.buildType,
+        compileJobs: reply.compileJobs,
         inputs,
         memberInputs: inputs.filter((at) => selectedTriplets.has(at) || posix.extname(at) !== '.cmake' || !overlayRoots.has(posix.dirname(at))),
         failed: reply.failed,
@@ -182,10 +183,12 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const outermost = (paths: ReadonlySet<string>, covering = paths) => [...paths].filter((at) => NxWorkspace.ancestors(at).every((parent) => !covering.has(parent))).map(escapeGlob);
     const patterns = outermost(dropped);
     const cachePatterns = outermost(cached.difference(dropped), cached.union(dropped));
+    const slots = (jobs: number | '' | undefined) => (jobs === undefined || jobs === '' || jobs === 0 ? context.cores : jobs);
+    const buildJobs = (preset: string | undefined) => slots(preset === undefined ? undefined : presets.buildJobs(preset));
     const cold = planned.flatMap(({ name, configure, build, package: preset }) =>
         preset === undefined || byPreset.has(configure)
             ? []
-            : [NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure))].filter(NxWorkspace.isContained).map((folder) => ({ configuration: { name, folder }, preset, step: { configure, build: build === undefined ? [locate(tree, folder)] : ['--preset', build] } })),
+            : [NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure))].filter(NxWorkspace.isContained).map((folder) => ({ configuration: { name, folder, buildJobs: buildJobs(build) }, preset, step: { configure, build: build === undefined ? [locate(tree, folder)] : ['--preset', build] } })),
     );
     const listed = Array.isReadonlyArrayEmpty(cold) ? [] : yield* declareMembers(workspaceRoot, cmakeLists);
     const numbered = yield* Effect.filter(listed, ({ lists }) => Effect.isSuccess(lists.version), UNBOUNDED);
@@ -207,6 +210,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 ...reading,
                 ...plan,
                 outside: reading.memberInputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree),
+                buildJobs: Math.min(reading.compileJobs ?? context.cores, buildJobs(plan.build)),
                 testEnvironment: plan.test === undefined ? [] : presets.testEnvironment(plan.test, plan.configure),
                 step: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, reading.folder)] : ['--preset', plan.build] },
                 installRoots,
@@ -214,7 +218,8 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         }),
     );
     const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
-    const cmake = { executor: context.executor('cmake') };
+    const buildWeight = (rows: readonly { readonly configuration: { readonly buildJobs: number } }[]) => rows.reduce((peak, { configuration }) => Math.max(peak, configuration.buildJobs), 1);
+    const cmake = { executor: context.executor('cmake'), weight: context.cores };
     const equivalentStep = Schema.toEquivalence(CMakeTreeCtor.PresetStep);
     const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'sampling'> & { readonly tool?: string; readonly release?: true }) => ({ verb, ...extra, target: { ...cmake, ...target } });
     const projects = Record.fromIterableWith(roots.keys(), (root) => {
@@ -276,6 +281,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                     verb,
                     {
                         ...target,
+                        weight: buildWeight(held),
                         options: { tree, presets: steps },
                         configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [configuration.step] }] as const),
                         inputs: [...taskInputs(held, ...tidyFiles), ...launchers.map((p) => ({ runtime: `${quoteShellArg(p)} --version` }))],
@@ -308,13 +314,11 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...host,
         ];
         const versioned = release !== undefined || packing.some(({ member }) => member.versioned);
-        const packs = [
-            ...packing.map(({ preset, builtStep, member, configuration: { name: plan, folder } }) => ({ configuration: { name: plan, folder }, preset, step: builtStep, directory: member.directory })),
-            ...Array.fromNullishOr(release).flatMap(({ binary }) => cold.map((plan) => ({ ...plan, directory: posix.join(plan.configuration.folder, binary) }))),
-        ];
+        const packs = [...packing.map(({ preset, builtStep, member, configuration }) => ({ configuration, preset, step: builtStep, directory: member.directory })), ...Array.fromNullishOr(release).flatMap(({ binary }) => cold.map((plan) => ({ ...plan, directory: posix.join(plan.configuration.folder, binary) })))];
         const targets = [
             ...when(building, (held) =>
                 rowOf('build', {
+                    weight: buildWeight(held),
                     cache: true,
                     ...configured(held, ({ builtStep, member }) => ({ tree, presets: [builtStep], outputs: member.artifacts.map((at) => NxWorkspace.fileset(at)) })),
                     inputs: taskInputs(held),
@@ -338,6 +342,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 rowOf(
                     testHost === undefined ? 'test' : 'test-host',
                     {
+                        weight: held.reduce((peak, { preset }) => Math.max(peak, slots(presets.testJobs(preset) ?? 1)), 1),
                         cache: cachedTests,
                         ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
                         dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...(covered.length > 0 ? [{ projects: covered, target: buildTarget }] : [])],
@@ -350,6 +355,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...when(benchmarking, (held) => {
                 const base = configured(held, ({ configuration, member }) => ({ tree, preset: configuration.configure, executables: member.executables, outputDir: outputAt(member.directory, 'bench', 'bench') }));
                 const row = Plugin.bench(context, {
+                    weight: buildWeight(held),
                     options: base.options,
                     configurations: { ...base.configurations, smoke: { smoke: true } },
                     dependsOn: [buildTarget],
@@ -364,6 +370,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 const prerequisites = Array.dedupe(held.flatMap(({ member, configuration }) => configuration.members.filter((o) => o.install && member.interfaceRoots.has(o.root)).map(Struct.get('name'))));
                 const dependsOn = [...(separateBuild ? [buildTarget] : []), ...(prerequisites.length > 0 ? [{ projects: [...prerequisites], target: installTarget, params: 'forward' as const }] : [])];
                 return rowOf('install', {
+                    weight: separateBuild ? 1 : buildWeight(held),
                     cache: false,
                     ...configured(held, ({ member, builtStep }) => ({ tree, presets: [separateBuild ? { configure: builtStep.configure } : builtStep], installDirectory: locate(tree, member.directory) })),
                     ...(dependsOn.length > 0 && { dependsOn }),
@@ -375,6 +382,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 rowOf(
                     'pack',
                     {
+                        weight: buildWeight(held),
                         cache: release === undefined,
                         ...configured(held, ({ preset, step, directory, configuration }) => {
                             const archives = outputAt(directory, 'packages', 'cpack');

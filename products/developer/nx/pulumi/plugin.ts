@@ -115,6 +115,7 @@ const plugin = Plugin({
                                           verb: 'codegen',
                                           target: {
                                               executor: context.executor('codegen'),
+                                              weight: context.cores,
                                               options: { packages },
                                               cache: true,
                                               inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }],

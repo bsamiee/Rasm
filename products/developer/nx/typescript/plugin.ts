@@ -343,8 +343,8 @@ const plugin = Plugin({
             data: { readonly options: Record.ReadonlyRecord<string, unknown>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly help: ReturnType<typeof help> },
             spec: { readonly checkDependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly fixDependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly splitFix: boolean; readonly fixDescription: string },
         ): readonly Plugin['TargetRow'][] => [
-            { verb: 'check', tool: 'oxlint', technology: 'oxlint', target: { executor: '@nx/oxlint:lint', options: data.options, dependsOn: spec.checkDependsOn, cache: true, inputs: spec.inputs, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
-            { verb: 'fix', ...(spec.splitFix && { tool: 'oxlint' }), technology: 'oxlint', target: { executor: '@nx/oxlint:lint', options: { fix: true, ...data.options }, dependsOn: spec.fixDependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
+            { verb: 'check', tool: 'oxlint', technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: data.options, dependsOn: spec.checkDependsOn, cache: true, inputs: spec.inputs, metadata: { description: 'Checks Oxlint rules', help: data.help } } },
+            { verb: 'fix', ...(spec.splitFix && { tool: 'oxlint' }), technology: 'oxlint', target: { executor: '@nx/oxlint:lint', weight: context.cores, options: { fix: true, ...data.options }, dependsOn: spec.fixDependsOn, inputs: spec.inputs, metadata: { description: spec.fixDescription, help: data.help } } },
         ];
 
         const packFolder = (root: string) => (context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root));
@@ -369,6 +369,7 @@ const plugin = Plugin({
             technology: 'typescript',
             target: {
                 executor: executor('build'),
+                weight: context.cores,
                 options: { commands: program.commands, cwd },
                 dependsOn,
                 cache: true,
@@ -401,6 +402,7 @@ const plugin = Plugin({
                                   technology: 'typescript',
                                   target: {
                                       executor: executor('build'),
+                                      weight: context.cores,
                                       options: { commands: program.commands, ...(Array.isReadonlyArrayNonEmpty(program.cleared) && { stale: program.cleared.map((at) => posix.relative(root, at)) }), cwd: root },
                                       dependsOn,
                                       cache: true,
@@ -439,6 +441,7 @@ const plugin = Plugin({
                                     technology: 'jscpd',
                                     target: {
                                         executor: 'nx:run-commands',
+                                        weight: context.cores,
                                         options: { command: ['jscpd', '--config', config, '.'], cwd: '.' },
                                         cache: true,
                                         inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((ignored) => posix.join('!{workspaceRoot}', ignored)), NxWorkspace.fileset(config), { runtime: 'jscpd --version' }],
