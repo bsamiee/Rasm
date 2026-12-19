@@ -3,6 +3,7 @@ use core::iter;
 use core::num::NonZero;
 use std::collections::HashMap;
 
+use indexmap::IndexMap;
 use itertools::{Either, Itertools as _};
 use kurbo::{Axis, Point, Rect, Size};
 use manatee::algo::fcose::{
@@ -95,12 +96,7 @@ where
     let (hierarchy, edges) = Hierarchy::build(&graph, node, edge, named, constrained)?;
     let Hierarchy { nodes, titles, .. } = &hierarchy;
     let bounds = |center: Point| Rect::from_points(center, center);
-    let start_bounds = centers
-        .into_iter()
-        .flatten()
-        .flat_map(|(&index, &center)| iter::once(index).chain(hierarchy.ancestors(index)).map(move |owner| (owner, bounds(center))))
-        .into_grouping_map()
-        .reduce(|whole, _, rect| whole.union(rect));
+    let start_bounds = LazyCell::new(|| hierarchy.aggregate(centers.into_iter().flatten().map(|(&index, &center)| (index, bounds(center))), Rect::union));
     let global_start_bounds = LazyCell::new(|| centers.map(|starts| starts.values().copied().map(bounds).reduce(|whole, rect| whole.union(rect))));
     let start_center = |index: NodeIndex| {
         let starts = centers?;
@@ -119,14 +115,12 @@ where
             .or_else(|| *global_start_bounds)
             .map(|rect| rect.center())
     };
-    let (leaves, compounds): (Vec<_>, Vec<_>) = nodes.iter().map(|(&index, &record)| (index, record)).partition(|&(index, _)| !hierarchy.is_cluster(index));
-    let leaf_positions = leaves.iter().enumerate().map(|(position, &(index, _))| (index, position)).collect::<HashMap<_, _>>();
+    let (leaves, compounds): (IndexMap<_, _>, IndexMap<_, _>) = nodes.iter().map(|(&index, &record)| (index, record)).partition(|&(index, _)| !hierarchy.is_cluster(index));
     let title_positions = iter::zip(titles.keys().copied(), leaves.len()..).collect::<HashMap<_, _>>();
-    let compound_positions = compounds.iter().enumerate().map(|(position, &(index, _))| (index, position)).collect::<HashMap<_, _>>();
-    let leaf = |index: NodeIndex| leaf_positions.get(&index).copied();
-    let compound = |index: NodeIndex| compound_positions.get(&index).copied();
-    let springs = edges.iter().filter(|&&(_, source, target, _)| hierarchy.linked(source, target)).collect::<Vec<_>>();
-    let non_cluster = hierarchy.endpoints(&graph, springs.iter().flat_map(|&&(_, source, target, _)| [source, target]));
+    let leaf = |index| leaves.get_index_of(&index);
+    let compound = |index| compounds.get_index_of(&index);
+    let springs = edges.iter().copied().filter(|&(_, source, target, _)| hierarchy.linked(source, target));
+    let non_cluster = hierarchy.endpoints(&graph, springs.clone().flat_map(|(_, source, target, _)| [source, target]));
     let indexed = |Size { width, height }: Size, parent: Option<NodeIndex>, start: Option<Point>| {
         let Point { x, y } = start.unwrap_or(Point::ORIGIN);
         IndexedNode { parent: parent.and_then(compound), width, height, x, y, bounds_extras: BoundsExtras::default() }
@@ -134,12 +128,11 @@ where
     let indexed_graph = IndexedGraph {
         nodes: leaves
             .iter()
-            .map(|&(index, Node { extent, parent, .. })| indexed(extent.into_inner(), parent, start_center(index)))
+            .map(|(&index, &Node { extent, parent, .. })| indexed(extent.into_inner(), parent, start_center(index)))
             .chain(titles.iter().map(|(&cluster, &extent)| indexed(extent.into_inner(), Some(cluster), start_center(cluster))))
             .collect(),
         edges: springs
-            .iter()
-            .filter_map(|&&(_, source, target, Edge { label, ideal_length, elasticity, source_anchor, target_anchor, curve_style, .. })| {
+            .filter_map(|(_, source, target, Edge { label, ideal_length, elasticity, source_anchor, target_anchor, curve_style, .. })| {
                 let (label_width, label_height) = label.map(Extent::into_inner).map(|Size { width, height }| (width, height)).unzip();
                 Some(IndexedEdge {
                     source: leaf(non_cluster(source))?,
@@ -154,7 +147,7 @@ where
                 })
             })
             .collect(),
-        compounds: compounds.iter().map(|&(_, Node { parent, .. })| IndexedCompound { parent: parent.and_then(compound) }).collect(),
+        compounds: compounds.values().map(|&Node { parent, .. }| IndexedCompound { parent: parent.and_then(compound) }).collect(),
     };
     let (horizontal, vertical): (Vec<_>, Vec<_>) = options.alignment_constraint.iter().partition_map(|Alignment { axis, members }| {
         let aligned = members.iter().copied().filter_map(leaf).collect::<Vec<_>>();
@@ -201,8 +194,8 @@ where
         node_positions.get(position).map(|&manatee::Point { x, y }| Rect::from_center_size((x, y), extent.into_inner()))
     };
     let frames = iter::chain(
-        iter::zip(&leaves, &node_positions).map(|(&(index, Node { extent, .. }), &manatee::Point { x, y })| (index, (Rect::from_center_size((x, y), extent.into_inner()), None))),
-        iter::zip(&compounds, compound_bounds).map(|(&(index, _), LayoutRect { left, top, width, height })| (index, (Rect::from_origin_size((left, top), (width, height)), title_frame(index)))),
+        iter::zip(&leaves, &node_positions).map(|((&index, &Node { extent, .. }), &manatee::Point { x, y })| (index, (Rect::from_center_size((x, y), extent.into_inner()), None))),
+        iter::zip(compounds.keys(), compound_bounds).map(|(&index, LayoutRect { left, top, width, height })| (index, (Rect::from_origin_size((left, top), (width, height)), title_frame(index)))),
     )
     .collect::<HashMap<_, _>>();
     let spread = offsets(options.control_point_step_size.get(), &edges);

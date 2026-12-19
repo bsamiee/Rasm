@@ -54,32 +54,23 @@ pub struct Unit<Quantity> {
 }
 
 macro_rules! unit {
-    ($($quantity:ident in $module:ident),+) => {$(
+    ($($quantity:ident in $module:ident $([$($adjoining:ty),+])?),+) => {$(
         impl Unit<$quantity> {
             #[must_use]
             pub fn new<N>() -> Self
             where N: $module::Unit + Conversion<f64, T = f64> {
-                Self { one: $quantity::new::<N>(1.0), symbol: N::abbreviation(), separator: " " }
+                let symbol = N::abbreviation();
+                let separator = match symbol {
+                    symbol if [$($(<$adjoining>::abbreviation()),+)?].contains(&symbol) => "",
+                    _ => " ",
+                };
+                Self { one: $quantity::new::<N>(1.0), symbol, separator }
             }
         }
     )+};
 }
 
-unit!(Length in length, Area in area, Volume in volume);
-
-impl Unit<Angle> {
-    #[must_use]
-    pub fn new<N>() -> Self
-    where N: angle::Unit + Conversion<f64, T = f64> {
-        let symbol = N::abbreviation();
-        let adjoining = [degree::abbreviation(), minute::abbreviation(), second::abbreviation()];
-        let separator = match adjoining {
-            adjoining if adjoining.contains(&symbol) => "",
-            _ => " ",
-        };
-        Self { one: Angle::new::<N>(1.0), symbol, separator }
-    }
-}
+unit!(Length in length, Area in area, Volume in volume, Angle in angle [degree, minute, second]);
 
 #[nutype::nutype(validate(predicate = |step: &rust_decimal::Decimal| step.is_sign_positive() && !step.is_zero()), derive(Debug, Clone, Copy, PartialEq, Eq, Hash))]
 pub struct Increment(rust_decimal::Decimal);

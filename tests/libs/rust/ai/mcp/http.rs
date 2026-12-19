@@ -1,7 +1,7 @@
 use core::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
-use rasm_mcp::{Hub, HubService};
+use rasm_mcp::{Hub, Publisher};
 use rmcp::ServerHandler;
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -13,7 +13,7 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) async fn endpoint<S, T>(hub: &Arc<Hub<S>>, config: StreamableHttpServerConfig, exercise: impl AsyncFnOnce(SocketAddr) -> Result<T, Failure>) -> Result<T, Failure>
-where S: HubService + ServerHandler {
+where S: Publisher + ServerHandler {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
     let service = hub.http(address, LocalSessionManager::default().into(), config);

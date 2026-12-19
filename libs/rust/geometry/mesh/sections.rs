@@ -48,19 +48,20 @@ pub fn trim<'solid>(solid: &'solid Solid, plane: &Isometry3<f64>, token: Option<
 #[must_use]
 pub fn contours(solid: &Solid, plane: &Isometry3<f64>, contours: impl IntoIterator<Item = Contour>) -> Vec<Vec<Vec<Vec<Point2<f64>>>>> {
     let local = LazyCell::new(|| solid.0.transform(&crate::solid::columns(&plane.inverse().to_homogeneous())));
-    let components = |section: &[CrossSection]| {
+    let components = |section: CrossSection| {
         section
-            .iter()
+            .decompose()
+            .into_iter()
             .filter(|polygon| !polygon.is_empty())
             .map(|polygon| polygon.to_polygons().into_iter().map(|ring| ring.into_iter().map(crate::solid::coordinates).collect()).collect())
             .collect::<Vec<_>>()
     };
-    let silhouette = LazyCell::new(|| local.project().decompose());
+    let silhouette = LazyCell::new(|| components(local.project()));
     contours
         .into_iter()
         .map(|contour| match contour {
-            Contour::Section { height } => components(&local.slice(height).decompose()),
-            Contour::Silhouette => components(&silhouette),
+            Contour::Section { height } => components(local.slice(height)),
+            Contour::Silhouette => (*silhouette).clone(),
         })
         .collect()
 }
@@ -68,13 +69,13 @@ pub fn contours(solid: &Solid, plane: &Isometry3<f64>, contours: impl IntoIterat
 #[must_use]
 pub fn split(mesh: &TriMesh, plane: &Isometry3<f64>, epsilon: Option<StrictlyPositiveFinite>) -> SplitResult<TriMesh> {
     let (normal, bias) = halfspace(plane);
-    mesh.local_split(normal, bias, crate::tolerance(epsilon))
+    mesh.local_split(normal, bias, epsilon.map_or_default(f64::from))
 }
 
 #[must_use]
 pub fn segments(mesh: &TriMesh, plane: &Isometry3<f64>, epsilon: Option<StrictlyPositiveFinite>) -> Vec<[Point2<f64>; 2]> {
     let (normal, bias) = halfspace(plane);
-    match mesh.intersection_with_local_plane(normal, bias, crate::tolerance(epsilon)) {
+    match mesh.intersection_with_local_plane(normal, bias, epsilon.map_or_default(f64::from)) {
         IntersectResult::Intersect(polyline) => polyline.segments().map(|segment| [segment.a, segment.b].map(|vertex| plane.inverse_transform_point(&Point3::from(vertex)).xy())).collect(),
         IntersectResult::Negative | IntersectResult::Positive => Vec::new(),
     }

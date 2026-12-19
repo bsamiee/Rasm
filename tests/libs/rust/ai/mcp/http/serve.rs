@@ -24,6 +24,15 @@ const LOOPBACK: Authority = Authority::from_static("127.0.0.1");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[track_caller]
+fn assert_abandoned(result: Result<(), ServeError>, stage: Stage, deadline: Option<Duration>) {
+    match deadline {
+        Some(expected) => assert_matches!(&result, Err(ServeError::Expired { stage: actual, grace }) if *actual == stage && *grace == expected),
+        None => assert_matches!(&result, Err(ServeError::Interrupted { stage: actual }) if *actual == stage),
+    }
+    assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
+}
+
 #[rstest]
 #[case::expiry(Some(GRACE))]
 #[case::second_request(None)]
@@ -44,11 +53,7 @@ async fn failed_drain_cancels_router_token(#[case] deadline: Option<Duration>) -
         GRACE,
     )
     .await;
-    match deadline {
-        Some(expected) => assert_matches!(&result, Err(ServeError::Expired { stage: Stage::Drain, grace }) if *grace == expected),
-        None => assert_matches!(&result, Err(ServeError::Interrupted { stage: Stage::Drain })),
-    }
-    assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
+    assert_abandoned(result, Stage::Drain, deadline);
     assert_eq!(started.elapsed(), deadline.unwrap_or_default());
     assert!(receive.await?.is_cancelled(), "router token is cancelled when serve abandons the drain");
     Ok(())
@@ -98,10 +103,7 @@ async fn shutdown_requests_after_ended(#[case] drain_duration: Option<Duration>,
     .await;
     match drain_duration {
         Some(_) => assert_matches!(result, Ok(()), "ended does not count as a shutdown request"),
-        None => {
-            assert_matches!(&result, Err(ServeError::Interrupted { stage: Stage::Drain }));
-            assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
-        }
+        None => assert_abandoned(result, Stage::Drain, None),
     }
     Ok(())
 }

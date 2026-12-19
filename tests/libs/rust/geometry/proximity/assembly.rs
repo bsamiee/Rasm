@@ -7,11 +7,12 @@ use itertools::Itertools as _;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
+use proptest::array::uniform;
 use proptest::prelude::{BoxedStrategy, Just, Strategy as _};
 use proptest::prop_oneof;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
 use rasm_proximity::contacts::{Clash, Interference, clashes, separations};
-use rasm_proximity::projections::{containing, project};
+use rasm_proximity::projections::{Projection, containing, project};
 use rasm_proximity::rays::Hit;
 use rasm_proximity::{Assembly, ProximityError, rays};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
@@ -21,26 +22,9 @@ use crate::Failure;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
-enum Primitive {
-    Box([f64; 3]),
-    Ball(f64),
-    Capsule(f64),
-}
-
-impl Primitive {
-    fn to_shape(self) -> SharedShape {
-        match self {
-            Self::Box([hx, hy, hz]) => SharedShape::cuboid(hx, hy, hz),
-            Self::Ball(radius) => SharedShape::ball(radius),
-            Self::Capsule(size) => SharedShape::capsule_y(size * 0.5, size * 0.4),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 enum Step {
-    Place { slot: usize, pose: Isometry3<f64>, primitive: Primitive },
+    Place { slot: usize, pose: Isometry3<f64>, shape: SharedShape },
     Move { slot: usize, pose: Isometry3<f64> },
     Remove(usize),
 }
@@ -48,23 +32,23 @@ enum Step {
 struct AssemblyRef;
 
 impl ReferenceStateMachine for AssemblyRef {
-    type State = BTreeMap<usize, (Isometry3<f64>, Primitive)>;
+    type State = BTreeMap<usize, (Isometry3<f64>, SharedShape)>;
     type Transition = Step;
 
     fn init_state() -> BoxedStrategy<Self::State> { Just(BTreeMap::new()).boxed() }
 
     fn transitions(state: &Self::State) -> BoxedStrategy<Self::Transition> {
-        let primitive = prop_oneof![
-            (0.2_f64..1.5, 0.2_f64..1.5, 0.2_f64..1.5).prop_map(|extents| Primitive::Box(extents.into())),
-            (0.2_f64..1.5).prop_map(Primitive::Ball),
-            (0.2_f64..1.5).prop_map(Primitive::Capsule),
+        let shape = prop_oneof![
+            uniform(0.2_f64..1.5).prop_map(|[hx, hy, hz]| SharedShape::cuboid(hx, hy, hz)),
+            (0.2_f64..1.5).prop_map(SharedShape::ball),
+            (0.2_f64..1.5).prop_map(|size| SharedShape::capsule_y(size * 0.5, size * 0.4)),
         ];
         let pose = || {
-            (-4.0_f64..4.0, -4.0_f64..4.0, -4.0_f64..4.0, -1.5_f64..1.5, -1.5_f64..1.5)
-                .prop_map(|(tx, ty, tz, rx, ry)| Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, 0.0))))
+            (uniform(-4.0_f64..4.0), uniform(-1.5_f64..1.5))
+                .prop_map(|([tx, ty, tz], [rx, ry])| Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, 0.0))))
         };
         let slots = prop_oneof![0_usize..8, 40_usize..48];
-        let place = (slots.clone(), pose(), primitive).prop_map(|(slot, pose, primitive)| Step::Place { slot, pose, primitive });
+        let place = (slots.clone(), pose(), shape).prop_map(|(slot, pose, shape)| Step::Place { slot, pose, shape });
         let remove = slots.prop_map(Step::Remove);
         match state.keys().copied().collect::<Vec<_>>() {
             [] => prop_oneof![3 => place, 1 => remove].boxed(),
@@ -84,10 +68,10 @@ impl ReferenceStateMachine for AssemblyRef {
     }
 
     fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
-        match *transition {
-            Step::Place { slot, pose, primitive } => state.insert(slot, (pose, primitive)),
-            Step::Move { slot, pose } => state.insert(slot, (pose, state[&slot].1)),
-            Step::Remove(slot) => state.remove(&slot),
+        match transition {
+            Step::Place { slot, pose, shape } => state.insert(*slot, (*pose, shape.clone())),
+            Step::Move { slot, pose } => state.insert(*slot, (*pose, state[slot].1.clone())),
+            Step::Remove(slot) => state.remove(slot),
         };
         state
     }
@@ -98,85 +82,73 @@ impl StateMachineTest for AssemblyRef {
     type Reference = Self;
 
     #[expect(clippy::expect_used, reason = "empty assembly must construct in the model harness")]
-    fn init_test(_: &BTreeMap<usize, (Isometry3<f64>, Primitive)>) -> Self::SystemUnderTest { Assembly::new(BvhBuildStrategy::Binned, []).expect("empty model assembly constructs") }
+    fn init_test(_: &<Self as ReferenceStateMachine>::State) -> Self::SystemUnderTest { Assembly::new(BvhBuildStrategy::Binned, []).expect("empty model assembly constructs") }
 
     #[expect(clippy::expect_used, reason = "generated placements are finite and fit the index")]
-    fn apply(mut state: Self::SystemUnderTest, ref_state: &BTreeMap<usize, (Isometry3<f64>, Primitive)>, transition: Step) -> Self::SystemUnderTest {
-        let change = match transition {
-            Step::Place { slot, pose, primitive } => (slot, Some((pose, primitive.to_shape()))),
-            Step::Move { slot, pose } => (slot, Some((pose, ref_state[&slot].1.to_shape()))),
-            Step::Remove(slot) => (slot, None),
+    fn apply(mut state: Self::SystemUnderTest, ref_state: &<Self as ReferenceStateMachine>::State, transition: Step) -> Self::SystemUnderTest {
+        let slot = match transition {
+            Step::Place { slot, .. } | Step::Move { slot, .. } | Step::Remove(slot) => slot,
         };
-        state.place([change]).expect("valid placement succeeds");
+        state.place([(slot, ref_state.get(&slot).cloned())]).expect("valid placement succeeds");
         state
     }
 
     #[expect(clippy::expect_used, reason = "model inputs are valid and state machine hooks cannot return Result")]
-    fn check_invariants(state: &Self::SystemUnderTest, ref_state: &BTreeMap<usize, (Isometry3<f64>, Primitive)>) {
+    fn check_invariants(state: &Self::SystemUnderTest, ref_state: &<Self as ReferenceStateMachine>::State) {
         let slots: Vec<_> = ref_state.keys().copied().collect();
-        let fresh = Assembly::new(BvhBuildStrategy::Binned, ref_state.values().map(|&(pose, shape)| (pose, shape.to_shape()))).expect("fresh model assembly: succeeds");
+        let fresh = Assembly::new(BvhBuildStrategy::Binned, ref_state.values().cloned()).expect("fresh model assembly: succeeds");
         let probes: Vec<_> = iter::chain(
             [Point3::origin(), Point3::new(1.5, -1.0, 0.5), Point3::new(-2.0, 2.5, -1.5)],
             ref_state.values().map(|(pose, _)| Point3::from(pose.translation.vector) + Vector3::new(0.04, 0.05, 0.06)),
         )
         .collect();
         let tol = as_const!(PositiveFinite, 0.25);
-        let projected = |assembly| project(assembly, &probes, None).expect("projection succeeds");
-        let [live_projection, fresh_projection] = [state, &fresh].map(projected);
+        let assemblies = [state, &fresh];
+        let compare_projections = |got: &[Projection], want: &[Projection]| {
+            got.iter().zip_eq(want).for_each(|(got, want)| {
+                assert_eq!(got.element, slots[want.element], "projection elements for slots {slots:?}: {got:?} vs {want:?}");
+                assert_abs_diff_eq!(got.distance, want.distance, epsilon = 1.0e-9);
+                assert_abs_diff_eq!(got.point.coords.as_slice(), want.point.coords.as_slice(), epsilon = 1.0e-9);
+            });
+        };
+        let [live_projection, fresh_projection] = assemblies.map(|assembly| project(assembly, &probes, None).expect("projection succeeds"));
         assert_eq!(live_projection.len(), probes.len());
-        assert!(
-            live_projection.iter().map(|entry| entry.map(|projection| projection.element)).eq(fresh_projection.iter().map(|entry| entry.map(|projection| slots[projection.element]))),
-            "projection elements differ for slots {slots:?}: {live_projection:?} vs {fresh_projection:?}"
-        );
-        live_projection.into_iter().flatten().zip(fresh_projection.into_iter().flatten()).for_each(|(got, want)| {
-            assert_abs_diff_eq!(got.distance, want.distance, epsilon = 1.0e-9);
-            assert_abs_diff_eq!(got.point.coords.as_slice(), want.point.coords.as_slice(), epsilon = 1.0e-9);
-            assert_eq!(got.subshape, want.subshape);
+        live_projection.iter().zip_eq(&fresh_projection).for_each(|(got, want)| {
+            compare_projections(got.as_slice(), want.as_slice());
+            assert_eq!(got.map(|projection| projection.subshape), want.map(|projection| projection.subshape));
         });
-        let contained = |assembly| containing(assembly, &probes, tol).expect("containing succeeds");
-        let [live_containment, fresh_containment] = [state, &fresh].map(contained);
+        let [live_containment, fresh_containment] = assemblies.map(|assembly| containing(assembly, &probes, tol).expect("containing succeeds"));
         assert_eq!(live_containment.len(), probes.len());
-        assert!(
-            live_containment.iter().eq_by(&fresh_containment, |got, want| got.iter().map(|entry| entry.element).eq(want.iter().map(|entry| slots[entry.element]))),
-            "containment elements differ for slots {slots:?}: {live_containment:?} vs {fresh_containment:?}"
-        );
-        live_containment.into_iter().flatten().zip(fresh_containment.into_iter().flatten()).for_each(|(got, want)| {
-            assert_abs_diff_eq!(got.distance, want.distance, epsilon = 1.0e-9);
-            assert_abs_diff_eq!(got.point.coords.as_slice(), want.point.coords.as_slice(), epsilon = 1.0e-9);
-        });
-        let clashes_for = |assembly| clashes(assembly, None, tol, |_, _| true).expect("clashes succeeds");
-        let fresh_clashes =
-            clashes_for(&fresh).into_iter().map(|clash| Clash { left: slots[clash.left], right: slots[clash.right], ..clash }).sorted_by_key(|clash| (clash.left, clash.right)).collect::<Vec<_>>();
-        assert_eq!(clashes_for(state).into_iter().sorted_by_key(|clash| (clash.left, clash.right)).collect::<Vec<_>>(), fresh_clashes);
-        let separations_for = |assembly| separations(assembly, None, None, |_, _| true).expect("separations succeeds");
+        live_containment.iter().zip_eq(&fresh_containment).for_each(|(got, want)| compare_projections(got, want));
+        let [live_clashes, fresh_clashes] = assemblies.map(|assembly| clashes(assembly, None, tol, |_, _| true).expect("clashes succeeds"));
+        let fresh_clashes = fresh_clashes.into_iter().map(|clash| Clash { left: slots[clash.left], right: slots[clash.right], ..clash });
+        let pair = |clash: &Clash| (clash.left, clash.right);
+        assert_eq!(live_clashes.into_iter().sorted_by_key(pair).as_slice(), fresh_clashes.sorted_by_key(pair).as_slice(), "clashes differ for slots {slots:?}");
+        let [live_separations, fresh_separations] = assemblies.map(|assembly| separations(assembly, None, None, |_, _| true).expect("separations succeeds"));
         let distance = |clash: Clash| match clash.interference {
             Interference::Contact { dist, .. } => dist.max(0.0),
             Interference::Nested { .. } => 0.0,
         };
-        let live_separations: Vec<_> = separations_for(state).into_iter().sorted_by_key(|clash| clash.left).collect();
-        let fresh_separations: Vec<_> = separations_for(&fresh).into_iter().sorted_by_key(|clash| clash.left).collect();
-        assert_eq!(live_separations.len(), fresh_separations.len());
-        iter::zip(live_separations, fresh_separations).for_each(|(got, want)| {
+        let by_left = |clash: &Clash| clash.left;
+        live_separations.into_iter().sorted_by_key(by_left).zip_eq(fresh_separations.into_iter().sorted_by_key(by_left)).for_each(|(got, want)| {
             assert_eq!(got.left, slots[want.left]);
             assert_abs_diff_eq!(distance(got), distance(want), epsilon = 1.0e-8);
         });
         let ray_inputs = || probes.par_iter().map(|probe| (Point3::new(-10.0, probe.y, probe.z), Vector3::x_axis(), ..));
         let restore = |hit: Hit| Hit { element: slots[hit.element], ..hit };
-        let crossed = |assembly| rays::crossings(assembly, ray_inputs()).expect("crossings succeeds");
-        let [live_crossings, fresh_crossings] = [state, &fresh].map(crossed);
+        let [live_crossings, fresh_crossings] = assemblies.map(|assembly| rays::crossings(assembly, ray_inputs()).expect("crossings succeeds"));
         assert!(
             live_crossings.iter().eq_by(&fresh_crossings, |got, want| got.iter().copied().eq(want.iter().copied().map(restore))),
             "crossings differ for slots {slots:?}: {live_crossings:?} vs {fresh_crossings:?}"
         );
-        let hits_for = |assembly| rays::hits(assembly, ray_inputs()).expect("hits succeeds");
-        let [live_hits, fresh_hits] = [state, &fresh].map(hits_for);
+        let [live_hits, fresh_hits] = assemblies.map(|assembly| rays::hits(assembly, ray_inputs()).expect("hits succeeds"));
         assert!(live_hits.iter().copied().eq(fresh_hits.iter().map(|hit| hit.map(restore))), "hits differ for slots {slots:?}: {live_hits:?} vs {fresh_hits:?}");
-        let occluded_for = |assembly| rays::occluded(assembly, ray_inputs()).expect("occluded succeeds");
-        assert_eq!(occluded_for(state), occluded_for(&fresh));
+        let [live_occlusion, fresh_occlusion] = assemblies.map(|assembly| rays::occluded(assembly, ray_inputs()).expect("occluded succeeds"));
+        assert_eq!(live_occlusion, fresh_occlusion);
         let body = SharedShape::ball(0.15);
-        let swept =
-            |assembly| rays::sweeps(assembly, tol, ray_inputs().map(|(probe, dir, bound)| (Isometry3::translation(probe.x, probe.y, probe.z), body.clone(), dir, bound))).expect("sweeps succeeds");
-        let [live_sweeps, fresh_sweeps] = [state, &fresh].map(swept);
+        let [live_sweeps, fresh_sweeps] = assemblies.map(|assembly| {
+            rays::sweeps(assembly, tol, ray_inputs().map(|(probe, dir, bound)| (Isometry3::translation(probe.x, probe.y, probe.z), body.clone(), dir, bound))).expect("sweeps succeeds")
+        });
         assert!(
             live_sweeps.iter().map(|entry| entry.map(|hit| hit.element)).eq(fresh_sweeps.iter().map(|entry| entry.map(|hit| slots[hit.element]))),
             "sweep elements differ for slots {slots:?}: {live_sweeps:?} vs {fresh_sweeps:?}"

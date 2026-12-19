@@ -13,10 +13,11 @@ use serde::{Deserialize, Serialize};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use super::least_squares::scales;
-use super::nonlinear::{Model, single_response};
+use super::nonlinear::Model;
 use super::{Estimate, EstimationError, Loss};
-use crate::{AnalysisError, Input, Observations, Placement, Prediction};
+use crate::errors::{AnalysisError, Input, refused_sites};
+use crate::observations::weighted_residual;
+use crate::{Observations, Prediction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Estimator {
@@ -67,18 +68,12 @@ where
     M: Model,
 {
     let dimensions = sites.nrows();
-    iter::chain(
-        uncertainty.refused(sites.ncols(), weights),
-        sites.iter().positions(|coordinate| !coordinate.is_finite()).map(|entry| {
-            let (dimension, point) = sites.vector_to_matrix_index(entry);
-            Err(AnalysisError::Site { dimension, point, placement: Placement::Unrepresentable }.into())
-        }),
-    )
-    .chain(iter::once(site_covariance.map_or(Ok(()), |covariance| {
-        (covariance.shape() == (dimensions, dimensions)).ok_or(AnalysisError::Shape { input: Input::Covariance, expected: dimensions, found: covariance.nrows() }.into())
-    })))
-    .collect::<Validated<(), _>>()
-    .ok()?;
+    iter::chain(uncertainty.refused(sites.ncols(), weights), refused_sites(&sites, ComplexField::is_finite).map(|result| result.map_err(EstimationError::from)))
+        .chain(iter::once(site_covariance.map_or(Ok(()), |covariance| {
+            (covariance.shape() == (dimensions, dimensions)).ok_or(AnalysisError::Shape { input: Input::Covariance, expected: dimensions, found: covariance.nrows() }.into())
+        })))
+        .collect::<Validated<(), _>>()
+        .ok()?;
     let fixed_parameters = site_covariance.map(|_| uncertainty.parameters.map(DualDVec64::from_re));
     let (mean, variance): (Vec<_>, Vec<_>) = sites
         .par_column_iter()
@@ -102,9 +97,9 @@ where
 
 pub fn observed_information<M>(model: &M, observations: &Observations, loss: Loss, estimate: &Estimate) -> Result<Uncertainty, NEVec<EstimationError>>
 where M: Model {
-    single_response(observations)?;
+    Input::Responses.expects(1, observations.values.nrows()).map_err(EstimationError::from)?;
     let parameters = estimate.parameters.column(0).into_owned();
-    let weights = scales(observations);
+    let weights = observations.scales();
     let freedom = estimate.freedom();
     let (function, scale) = loss.function();
     let count = parameters.len();
@@ -112,8 +107,7 @@ where M: Model {
         (0.0, DMatrix::<f64>::zeros(count, count)),
         |(value, mut curvature), (site, observed, &weight)| {
             let site = site.map(Dual2DVec64::from_re);
-            let (residual, slope, bend) =
-                hessian(|point: DVector<Dual2DVec64>| model.evaluate(site.as_view(), point.as_view()).mul_add(Dual2DVec64::from_re(weight), Dual2DVec64::from_re(-observed[0] * weight)), &parameters);
+            let (residual, slope, bend) = hessian(|point: DVector<Dual2DVec64>| weighted_residual(model.evaluate(site.as_view(), point.as_view()), observed[0], weight), &parameters);
             let term = function.evaluate_scaled(residual, scale);
             curvature.ger(2.0 * term.second_derivative, &slope, &slope, 1.0);
             (2.0_f64.mul_add(term.value, value), curvature + bend * (2.0 * term.first_derivative))

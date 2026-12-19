@@ -55,7 +55,7 @@ rasm-bench              = { workspace = true }
 rasm-dynamic-simulation = { workspace = true }
 rasm-graphs             = { workspace = true, features = ["layout", "networks"] }
 rasm-numerical-analysis = { workspace = true }
-rasm-optimization       = { workspace = true }
+rasm-optimization       = { workspace = true, features = ["conic", "linear"] }
 rasm-signal-processing  = { workspace = true }
 rasm-stats              = { workspace = true }
 rayon                   = { workspace = true }

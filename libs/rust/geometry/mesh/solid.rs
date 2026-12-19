@@ -13,7 +13,7 @@ use manifold_rust::linalg::{Mat3x4, Vec3};
 use manifold_rust::manifold::Manifold;
 use manifold_rust::progress::ProgressReporter;
 use manifold_rust::properties::Property;
-use manifold_rust::robust::exact::rational::R3;
+use manifold_rust::robust::exact::rational::{R3, rat};
 use manifold_rust::robust::ray_shoot::{self, WindingIndex};
 use manifold_rust::robust::{self, repair, soup};
 use manifold_rust::types::{Error, MeshGLP, Polygons, WindingRule};
@@ -21,14 +21,14 @@ use nalgebra::{Affine3, Matrix4, Point2, Point3, Scale2};
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::math::Vector;
 use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
-use parry3d_f64::shape::{TriMesh, TriMeshFlags};
+use parry3d_f64::shape::{TriMesh, TriMeshBuilderError, TriMeshFlags};
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::ConstZero as _;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
 
-use crate::{Defect, MeshError, Operation, trimesh};
+use crate::{Defect, MeshError, Operation};
 
 #[nutype::nutype(validate(predicate = |scale| scale.vector.iter().all(|&factor| factor >= 0.0)), derive(Debug, Clone, Copy, PartialEq))]
 pub struct Taper(Scale2<f64>);
@@ -66,20 +66,13 @@ impl Solid {
             vert_properties: mesh.vertices().iter().flat_map(Vector::to_array).collect(),
             tri_verts: mesh.indices().as_flattened().to_vec(),
             face_id: face_id.unwrap_or_default().iter().map(|face| face.get()).collect(),
-            tolerance: crate::tolerance(tolerance),
+            tolerance: tolerance.map_or_default(f64::from),
             ..MeshGLP::default()
         };
         buffers.merge();
-        let imported = match repair {
-            None => Manifold::from_mesh_glp(&buffers),
-            Some(_) => Manifold::from_mesh_glp_robust(&buffers),
-        };
-        let oriented = matches!(repair, Some(WindingRule::Nonzero)).then(|| imported.repair_orientation_with_token(token));
-        match (Self::classify(Operation::Import, oriented.as_ref().unwrap_or(&imported), token), repair) {
-            (Err(MeshError::Invalid { .. } | MeshError::Kernel { status: Error::NotManifold, .. }), Some(rule)) if imported.status() == Error::NoError =>
-                Self::checked(Operation::Import, Manifold::from_impl(robust::rebuild_with_rule(imported.as_impl(), rule, token, progress)), token),
-            (Ok(accepted), _) => Ok(accepted.then(|| Self(oriented.unwrap_or(imported)))),
-            (Err(error @ (MeshError::Invalid { .. } | MeshError::Kernel { .. } | MeshError::Mesh { .. })), _) => Err(error),
+        match repair {
+            None => Self::checked(Operation::Import, Manifold::from_mesh_glp(&buffers), token),
+            Some(rule) => Self::repairing(Operation::Import, Manifold::from_mesh_glp_robust(&buffers), rule, token, progress),
         }
     }
 
@@ -99,11 +92,8 @@ impl Solid {
         angle: Angle,
         token: Option<&CancelToken>,
     ) -> Result<Option<Self>, MeshError> {
-        Self::checked(
-            Operation::Revolve,
-            mirrored(Manifold::revolve(&polygons(profile), i32::from(circular_segments.get()), angle.abs().get::<degree>()), angle.get::<degree>(), Vec3::new(0.0, 1.0, 0.0)),
-            token,
-        )
+        let degrees = angle.get::<degree>();
+        Self::checked(Operation::Revolve, mirrored(Manifold::revolve(&polygons(profile), i32::from(circular_segments.get()), degrees.abs()), degrees, Vec3::new(0.0, 1.0, 0.0)), token)
     }
 
     pub fn hull(points: impl IntoIterator<Item: Borrow<Point3<f64>>>) -> Result<Option<Self>, MeshError> {
@@ -111,8 +101,12 @@ impl Solid {
     }
 
     pub fn hull_solids<'solids>(solids: impl IntoIterator<Item = &'solids Self>) -> Result<Option<Self>, MeshError> {
-        let vertices = solids.into_iter().flat_map(|solid| &solid.0.as_impl().vert_pos).copied().collect::<Vec<_>>();
-        Self::checked(Operation::Hull, Manifold::hull(&vertices), None)
+        let mut solids = solids.into_iter().fuse().peekable();
+        let hull = match (solids.next(), solids.peek()) {
+            (Some(solid), None) => solid.0.convex_hull(),
+            (first, _) => Manifold::hull(&iter::chain(first, solids).flat_map(|solid| solid.0.as_impl().vert_pos.iter().copied()).collect::<Vec<_>>()),
+        };
+        Self::checked(Operation::Hull, hull, None)
     }
 
     pub fn transform(&self, placement: &Affine3<f64>, token: Option<&CancelToken>) -> Result<Option<Self>, MeshError> {
@@ -146,45 +140,56 @@ impl Solid {
             let bounds = shell.bounding_box();
             Aabb::new(coordinates(bounds.min), coordinates(bounds.max))
         };
-        let (bodies, cavities): (Vec<_>, Vec<_>) =
+        let (mut bodies, cavities): (Vec<_>, Vec<_>) =
             self.0.decompose().into_iter().map(|shell| (shell.as_impl().get_property(Property::Volume), shell)).sorted_by(|(left, _), (right, _)| left.total_cmp(right)).partition_map(
                 |part| match part {
-                    (volume, shell) if volume > 0.0 => Either::Left((shell, OnceLock::new())),
+                    (volume, shell) if volume > 0.0 => Either::Left((shell, OnceLock::new(), Vec::new())),
                     (_, shell) => Either::Right(shell),
                 },
             );
         let enclosed = {
-            let hierarchy = LazyLock::new(|| Bvh::from_iter(BvhBuildStrategy::default(), bodies.iter().map(|(shell, _)| bounds(shell)).enumerate()));
+            let hierarchy = LazyLock::new(|| Bvh::from_iter(BvhBuildStrategy::default(), bodies.iter().map(|(shell, ..)| bounds(shell)).enumerate()));
             cavities
                 .into_par_iter()
                 .filter_map(|cavity| {
                     let bounds = bounds(&cavity);
-                    let probe = LazyCell::new(|| R3::from_vec3(cavity.as_impl().vert_pos[0]));
+                    let probe = LazyCell::new(|| {
+                        let surface = cavity.as_impl();
+                        let [first, second, third] = surface.halfedge.as_chunks::<3>().0[0].map(|edge| R3::from_vec3(surface.vert_pos[edge.start_vert.strict_cast::<usize>()]));
+                        first.add(&second).add(&third).scale(&(rat(1.0) / rat(3.0)))
+                    });
                     hierarchy
-                        .leaves(|node| node.contains_aabb(&bounds))
-                        .map(u32::strict_cast::<usize>)
-                        .sorted_unstable()
-                        .find(|&candidate| {
-                            let (body, surface) = &bodies[candidate];
-                            let (index, triangles) = surface.get_or_init(|| {
-                                let triangles = soup::impl_to_tris(body.as_impl());
-                                (WindingIndex::new(&triangles), triangles)
-                            });
-                            ray_shoot::winding_number_indexed(&probe, triangles, index) != 0
-                        })
-                        .map(|owner| (owner, cavity))
+                        .find_best(
+                            f64::INFINITY,
+                            |node, _| match node {
+                                node if node.contains_aabb(&bounds) => 0.0,
+                                _ => f64::INFINITY,
+                            },
+                            |candidate, best| {
+                                let rank = f64::from(candidate);
+                                let (body, surface, _) = &bodies[candidate.strict_cast::<usize>()];
+                                (rank < best).then_some(())?;
+                                let (index, triangles) = surface.get_or_init(|| {
+                                    let triangles = soup::impl_to_tris(body.as_impl());
+                                    (WindingIndex::new(&triangles), triangles)
+                                });
+                                (ray_shoot::winding_number_indexed(&probe, triangles, index) != 0).then_some(rank)
+                            },
+                        )
+                        .map(|(owner, _)| (owner.strict_cast::<usize>(), cavity.into_impl()))
                 })
                 .collect::<Vec<_>>()
         };
-        let mut groups = bodies.into_iter().map(|(shell, _)| vec![shell]).collect::<Vec<_>>();
-        enclosed.into_iter().for_each(|(owner, cavity)| groups[owner].push(cavity));
-        groups
+        enclosed.into_iter().for_each(|(owner, cavity)| bodies[owner].2.push(cavity));
+        bodies
             .into_par_iter()
-            .map(|parts| match <[Manifold; 1]>::try_from(parts) {
-                Ok([shell]) => shell,
-                Err(parts) => Manifold::from_impl(boolean3::compose_meshes(&parts.into_iter().map(Manifold::into_impl).collect::<Vec<_>>())),
+            .map(|(shell, _, voids)| match voids {
+                voids if voids.is_empty() => Self(shell),
+                mut voids => {
+                    voids.insert(0, shell.into_impl());
+                    Self(Manifold::from_impl(boolean3::compose_meshes(&voids)))
+                }
             })
-            .map(Self)
             .collect()
     }
 
@@ -192,23 +197,42 @@ impl Solid {
         Self::classify(operation, &manifold, token).map(|accepted| accepted.then_some(Self(manifold)))
     }
 
+    pub(crate) fn repairing(operation: Operation, manifold: Manifold, rule: WindingRule, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
+        match Self::classify(operation, &manifold, token) {
+            Err(MeshError::Invalid { .. } | MeshError::Kernel { status: Error::NotManifold, .. }) if manifold.status() == Error::NoError =>
+                Self::checked(operation, Manifold::from_impl(robust::rebuild_with_rule(manifold.as_impl(), rule, token, progress)), token),
+            Err(error @ (MeshError::Invalid { .. } | MeshError::Kernel { .. } | MeshError::Mesh { .. })) => Err(error),
+            Ok(accepted) => Ok(accepted.then_some(Self(manifold))),
+        }
+    }
+
     fn classify(operation: Operation, manifold: &Manifold, token: Option<&CancelToken>) -> Result<bool, MeshError> {
-        let [nesting, check_intersections] = match operation {
-            Operation::Import | Operation::Warp => [true, true],
-            Operation::Hull | Operation::Export | Operation::Reduce => [false, false],
-            Operation::Extrude | Operation::Revolve | Operation::Transform | Operation::Boolean | Operation::Minkowski | Operation::Trim | Operation::Refine | Operation::Simplify => [false, true],
-        };
         let surface = manifold.as_impl();
-        let intersecting = LazyCell::new(|| check_intersections && soup::has_self_intersections_with_token(surface, token));
+        let (nesting, intersections, topology_first) = match operation {
+            Operation::Import | Operation::Warp => (true, true, true),
+            Operation::Minkowski => (false, true, true),
+            Operation::Hull | Operation::Export | Operation::Reduce => (false, false, false),
+            Operation::Extrude | Operation::Revolve | Operation::Transform | Operation::Boolean | Operation::Trim | Operation::Refine | Operation::Simplify => (false, true, false),
+        };
+        let negligible = LazyCell::new(|| manifold.volume() <= manifold.get_epsilon() * manifold.surface_area());
+        let kernel = |status| Err(MeshError::Kernel { operation, status });
+        let cancelled = || cancel::is_cancelled(token);
+        let defect = || {
+            (intersections && soup::has_self_intersections_with_token(surface, token))
+                .then_some(Defect::SelfIntersecting)
+                .or_else(|| (nesting && !repair::shells_well_nested(&soup::impl_to_tris(surface))).then_some(Defect::Inverted))
+        };
         match manifold.status() {
-            Error::NoError if surface.is_soup => Err(MeshError::Kernel { operation, status: Error::NotManifold }),
-            Error::NoError if !surface.is_finite() => Err(MeshError::Kernel { operation, status: Error::NonFiniteVertex }),
-            Error::NoError if manifold.volume() <= manifold.get_epsilon() * manifold.surface_area() => Ok(false),
-            Error::NoError if *intersecting && cancel::is_cancelled(token) => Err(MeshError::Kernel { operation, status: Error::Cancelled }),
-            Error::NoError if *intersecting => Err(MeshError::Invalid { operation, defect: Defect::SelfIntersecting }),
-            Error::NoError if nesting && !repair::shells_well_nested(&soup::impl_to_tris(surface)) => Err(MeshError::Invalid { operation, defect: Defect::Inverted }),
-            Error::NoError => Ok(true),
-            status => Err(MeshError::Kernel { operation, status }),
+            Error::NoError if cancelled() => kernel(Error::Cancelled),
+            Error::NoError if surface.is_soup => kernel(Error::NotManifold),
+            Error::NoError if !surface.is_finite() => kernel(Error::NonFiniteVertex),
+            Error::NoError if manifold.is_empty() || (!topology_first && *negligible) => Ok(false),
+            Error::NoError => match defect() {
+                _ if cancelled() => kernel(Error::Cancelled),
+                Some(defect) => Err(MeshError::Invalid { operation, defect }),
+                None => Ok(!*negligible),
+            },
+            status => kernel(status),
         }
     }
 }
@@ -222,6 +246,12 @@ fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold {
 
 fn polygons(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>) -> Polygons {
     CrossSection::new(profile.into_iter().map(|ring| ring.into_iter().map(|vertex| coordinates(*vertex.borrow())).collect()).collect()).to_polygons()
+}
+
+pub(crate) fn trimesh(vertices: Vec<Vector>, indices: Vec<u32>, flags: TriMeshFlags, operation: Operation) -> Result<TriMesh, MeshError> {
+    TriMesh::new(vertices, indices.into_chunks::<3>())
+        .and_then(|mut mesh| mesh.set_flags(flags).map_err(TriMeshBuilderError::TopologyError).map(|()| mesh))
+        .map_err(|source| MeshError::Mesh { operation, source })
 }
 
 pub(crate) fn columns(placement: &Matrix4<f64>) -> Mat3x4 {

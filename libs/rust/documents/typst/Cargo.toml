@@ -7,9 +7,6 @@ edition.workspace = true
 publish           = false
 description       = "Typst documents compiled in process to PDF, SVG, PNG, HTML, and bundles"
 
-[package.metadata.cargo-shear]
-ignored = ["rustc-hash"] # typst_bundle::VirtualFs exposes FxBuildHasher in the public API
-
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]
@@ -36,6 +33,7 @@ serde_path_to_error                = { workspace = true, public = true }
 toml                               = { workspace = true }
 jiff                               = { workspace = true, public = true }
 cap-std                            = { workspace = true, public = true }
+cap-tempfile                       = { workspace = true }
 reqwest                            = { workspace = true, public = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }

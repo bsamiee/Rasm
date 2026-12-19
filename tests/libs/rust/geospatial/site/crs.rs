@@ -53,9 +53,9 @@ fn utm_equator_central_meridian_has_standard_false_easting_and_scale() -> Result
     let grid = forward.apply(Point::new(3.0, 0.0))?;
     assert_abs_diff_eq!(grid.x(), 500_000.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(grid.y(), 0.0, epsilon = 1.0e-6);
-    let (unit, factors) = crs.factors()?;
-    let equator = factors(Point3::new(500_000.0, 0.0, 0.0))?;
-    assert_abs_diff_eq!(unit.get::<meter>(), 1.0);
+    let projection = crs.projection(Context::default())?;
+    let equator = projection.factors(Point3::new(500_000.0, 0.0, 0.0))?;
+    assert_abs_diff_eq!(projection.units().easting.get::<meter>(), 1.0);
     assert_abs_diff_eq!(equator.meridian_convergence.get::<degree>(), 0.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(equator.parallel_scale.get::<ratio>(), 0.9996, epsilon = 1.0e-8);
     assert_abs_diff_eq!(equator.meridional_scale.get::<ratio>(), 0.9996, epsilon = 1.0e-8);
@@ -72,8 +72,7 @@ fn convergence_matches_transverse_mercator_sign_and_spherical_limit(#[case] lati
     let crs = Crs::try_from(Cow::Borrowed("EPSG:32631"))?;
     let forward = Transformation::new(Crs::WGS84, crs.clone(), Context::default())?;
     let point = forward.apply(Point::new(longitude, latitude))?;
-    let (_, factors) = crs.factors()?;
-    let convergence = factors(Point3::new(point.x(), point.y(), 0.0))?.meridian_convergence.get::<degree>();
+    let convergence = crs.projection(Context::default())?.factors(Point3::new(point.x(), point.y(), 0.0))?.meridian_convergence.get::<degree>();
     let expected = ((longitude - 3.0).to_radians().tan() * latitude.to_radians().sin()).atan().to_degrees();
     assert_abs_diff_eq!(convergence, expected, epsilon = 0.000_1);
     Ok(())
@@ -81,13 +80,12 @@ fn convergence_matches_transverse_mercator_sign_and_spherical_limit(#[case] lati
 
 #[test]
 fn factors_recovers_after_projection_domain_failure() -> Result<(), SiteError> {
-    let crs = Crs::try_from(Cow::Borrowed("+proj=ortho +lat_0=0 +lon_0=0 +ellps=WGS84 +type=crs"))?;
-    let (_, factors) = crs.factors()?;
+    let projection = Crs::try_from(Cow::Borrowed("+proj=ortho +lat_0=0 +lon_0=0 +ellps=WGS84 +type=crs"))?.projection(Context::default())?;
     let origin = Point3::origin();
-    let baseline = factors(origin)?;
+    let baseline = projection.factors(origin)?;
     assert_abs_diff_eq!(baseline.parallel_scale.get::<ratio>(), 1.0, epsilon = 1.0e-8);
-    assert_matches!(factors(Point3::new(6_378_137.0, 0.0, 0.0)), Err(SiteError::Domain { .. }));
-    let recovered = factors(origin)?;
+    assert_matches!(projection.factors(Point3::new(6_378_137.0, 0.0, 0.0)), Err(SiteError::Domain { .. }));
+    let recovered = projection.factors(origin)?;
     assert_abs_diff_eq!(recovered.parallel_scale.get::<ratio>(), 1.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(recovered.meridional_scale.get::<ratio>(), 1.0, epsilon = 1.0e-8);
     Ok(())
@@ -96,17 +94,16 @@ fn factors_recovers_after_projection_domain_failure() -> Result<(), SiteError> {
 #[rstest]
 #[case::geographic("EPSG:4326")]
 #[case::geocentric("EPSG:4978")]
-fn factors_refuses_unprojected_crs(#[case] name: &'static str) -> Result<(), SiteError> {
+fn projection_refuses_unprojected_crs(#[case] name: &'static str) -> Result<(), SiteError> {
     let crs = Crs::try_from(Cow::Borrowed(name))?;
-    assert_matches!(crs.factors().map(|(unit, _)| unit), Err(SiteError::Unprojected { crs: rejected }) if rejected == crs);
+    assert_matches!(crs.projection(Context::default()), Err(SiteError::Unprojected { crs: rejected }) if rejected == crs);
     Ok(())
 }
 
 #[test]
 fn new_york_state_plane_uses_us_survey_foot_not_international_foot() -> Result<(), SiteError> {
-    let crs = Crs::try_from(Cow::Borrowed("EPSG:2263"))?;
-    let (unit, _) = crs.factors()?;
-    assert_abs_diff_eq!(unit.get::<meter>(), 1200.0 / 3937.0, epsilon = 1.0e-12);
+    let projection = Crs::try_from(Cow::Borrowed("EPSG:2263"))?.projection(Context::default())?;
+    assert_abs_diff_eq!(projection.units().easting.get::<meter>(), 1200.0 / 3937.0, epsilon = 1.0e-12);
     Ok(())
 }
 
@@ -114,13 +111,10 @@ fn new_york_state_plane_uses_us_survey_foot_not_international_foot() -> Result<(
 #[case::british("EPSG:7405", "EPSG:27700", Point3::new(400_000.0, -100_000.0, 0.0), 0.999_601_271_7)]
 #[case::norwegian("EPSG:5972", "EPSG:25832", Point3::new(500_000.0, 6_650_000.0, 0.0), 0.9996)]
 fn compound_crs_uses_horizontal_projection_factors(#[case] compound: &'static str, #[case] horizontal: &'static str, #[case] grid: Point3<f64>, #[case] expected_scale: f64) -> Result<(), SiteError> {
-    let compound = Crs::try_from(Cow::Borrowed(compound))?;
-    let horizontal = Crs::try_from(Cow::Borrowed(horizontal))?;
-    let (unit, factors) = compound.factors()?;
-    let actual = factors(grid)?;
-    let (_, reference) = horizontal.factors()?;
-    let expected = reference(grid)?;
-    assert_abs_diff_eq!(unit.get::<meter>(), 1.0);
+    let compound = Crs::try_from(Cow::Borrowed(compound))?.projection(Context::default())?;
+    let actual = compound.factors(grid)?;
+    let expected = Crs::try_from(Cow::Borrowed(horizontal))?.projection(Context::default())?.factors(grid)?;
+    assert_abs_diff_eq!(compound.units().easting.get::<meter>(), 1.0);
     assert_abs_diff_eq!(actual.parallel_scale.get::<ratio>(), expected_scale, epsilon = 1.0e-8);
     assert_abs_diff_eq!(actual.meridian_convergence.get::<degree>(), 0.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(actual.meridional_scale.get::<ratio>(), expected.meridional_scale.get::<ratio>(), epsilon = 1.0e-8);
@@ -131,8 +125,7 @@ fn compound_crs_uses_horizontal_projection_factors(#[case] compound: &'static st
 #[test]
 fn bound_crs_uses_source_projection_for_distortion() -> Result<(), SiteError> {
     let crs = Crs::try_from(Cow::Borrowed("+proj=tmerc +lat_0=0 +lon_0=3 +k=0.9996 +x_0=500000 +y_0=0 +ellps=clrk66 +towgs84=1,2,3 +type=crs"))?;
-    let (_, factors) = crs.factors()?;
-    let central_meridian = factors(Point3::new(500_000.0, 0.0, 0.0))?;
+    let central_meridian = crs.projection(Context::default())?.factors(Point3::new(500_000.0, 0.0, 0.0))?;
     assert_abs_diff_eq!(central_meridian.parallel_scale.get::<ratio>(), 0.9996, epsilon = 1.0e-8);
     assert_abs_diff_eq!(central_meridian.meridian_convergence.get::<degree>(), 0.0, epsilon = 1.0e-8);
     Ok(())
@@ -189,8 +182,8 @@ fn projected_bounds_match_web_mercator_closed_form() -> Result<(), Failure> {
 fn elevation_scale_uses_gaussian_ellipsoid_radius(#[case] code: &'static str, #[case] latitude: f64, #[case] longitude: f64, #[case] radius: f64) -> Result<(), SiteError> {
     let crs = Crs::try_from(Cow::Borrowed(code))?;
     let point = Transformation::new(Crs::WGS84, crs.clone(), Context::default())?.apply(Point::new(longitude, latitude))?;
-    let (_, factors) = crs.factors()?;
-    assert_abs_diff_eq!(factors(Point3::new(point.x(), point.y(), 1000.0))?.elevation_scale.get::<ratio>(), radius / (radius + 1000.0), epsilon = 1.0e-12);
-    assert_matches!(factors(Point3::new(point.x(), point.y(), -radius - 1.0)), Err(SiteError::Domain { .. }));
+    let projection = crs.projection(Context::default())?;
+    assert_abs_diff_eq!(projection.factors(Point3::new(point.x(), point.y(), 1000.0))?.elevation_scale.get::<ratio>(), radius / (radius + 1000.0), epsilon = 1.0e-12);
+    assert_matches!(projection.factors(Point3::new(point.x(), point.y(), -radius - 1.0)), Err(SiteError::Domain { .. }));
     Ok(())
 }

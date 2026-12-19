@@ -20,6 +20,7 @@ use rasm_drawing::regions::Region;
 use rasm_drawing::strokes::Pen;
 use rasm_drawing::text::GlyphRun;
 use rasm_drawing::{Color, Content, Element, Placement, Side, hatches, strokes};
+use smallvec::SmallVec;
 use strict_num::NormalizedF64;
 use usvg::Tree;
 use validated::Validated;
@@ -27,6 +28,7 @@ use validated::Validated;
 use super::Options;
 use super::rasters::{self, Raster};
 use super::tagging::Leaves;
+use crate::proofs::per_point;
 use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -35,22 +37,34 @@ use crate::{Document, PdfError, Refusal, Subject};
 struct Face {
     id: u64,
     index: u32,
-    coordinates: Vec<(Tag, u32)>,
+    coordinates: SmallVec<[(Tag, u32); 4]>,
+}
+
+struct Asset<T>(HashMap<usize, (Arc<[u8]>, T)>);
+
+impl<T> Asset<T> {
+    fn get(&mut self, bytes: &Arc<[u8]>, decode: impl FnOnce(&Arc<[u8]>) -> Result<T, PdfError>) -> Result<&mut T, PdfError> {
+        Ok(&mut match self.0.entry(Arc::as_ptr(bytes).cast::<u8>().addr()) {
+            Entry::Occupied(held) => held.into_mut(),
+            Entry::Vacant(vacant) => vacant.insert((bytes.clone(), decode(bytes)?)),
+        }
+        .1)
+    }
 }
 
 pub(crate) struct Drawing<'options> {
     options: &'options Options,
-    trees: HashMap<usize, Tree>,
-    rasters: HashMap<usize, Raster>,
-    images: HashMap<(usize, (u32, u32)), Image>,
-    documents: HashMap<usize, (PdfDocument, usize)>,
-    faces: HashMap<Face, Font>,
+    trees: Asset<Tree>,
+    rasters: Asset<(Raster, HashMap<(u32, u32), Image>)>,
+    documents: Asset<(PdfDocument, usize)>,
+    faces: HashMap<Face, Option<Font>>,
+    positioned: Vec<KrillaGlyph>,
     resizer: Resizer,
 }
 
 impl<'options> Drawing<'options> {
     pub(crate) fn new(options: &'options Options) -> Self {
-        Self { options, trees: HashMap::new(), rasters: HashMap::new(), images: HashMap::new(), documents: HashMap::new(), faces: HashMap::new(), resizer: Resizer::new() }
+        Self { options, trees: Asset(HashMap::new()), rasters: Asset(HashMap::new()), documents: Asset(HashMap::new()), faces: HashMap::new(), positioned: Vec::new(), resizer: Resizer::new() }
     }
 }
 
@@ -166,35 +180,28 @@ fn transform(affine: Affine) -> Transform {
 }
 
 fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves) -> Result<(), PdfError> {
-    let font = match drawing.faces.entry(Face {
-        id: run.font.data.id(),
-        index: run.font.index,
-        coordinates: run.variations.iter().map(|variation| (Tag::new(&variation.tag.to_bytes()), variation.value.to_bits())).collect(),
-    }) {
-        Entry::Occupied(held) => held.into_mut(),
-        Entry::Vacant(vacant) => {
-            let face = vacant.key();
-            let variations = face.coordinates.iter().map(|&(tag, bits)| (tag, f32::from_bits(bits))).collect::<Vec<_>>();
-            let font =
-                Font::new_variable(Data::from(run.font.data.clone().into_raw_parts().0), face.index, &variations).ok_or_else(|| PdfError::Font { family: run.family.clone(), index: face.index })?;
-            vacant.insert(font)
-        }
-    }
-    .clone();
+    let index = run.font.index;
+    let coordinates = run.variations.iter().map(|variation| (Tag::new(&variation.tag.to_bytes()), variation.value.to_bits())).collect();
+    let font = drawing
+        .faces
+        .entry(Face { id: run.font.data.id(), index, coordinates })
+        .or_insert_with_key(|face| {
+            let variations = face.coordinates.iter().map(|&(tag, bits)| (tag, f32::from_bits(bits))).collect::<SmallVec<[_; 4]>>();
+            Font::new_variable(Data::from(run.font.data.clone().into_raw_parts().0), face.index, &variations)
+        })
+        .clone()
+        .ok_or_else(|| PdfError::Font { family: run.family.clone(), index })?;
     let size = run.size.get();
     let normalize = |measure: f64| (measure / size).cast::<f32>();
-    let positioned = run
-        .glyphs
-        .iter()
-        .map(|glyph| {
-            KrillaGlyph::new(GlyphId::new(glyph.id), normalize(glyph.advance.x), normalize(glyph.offset.x), normalize(-glyph.offset.y), normalize(-glyph.advance.y), glyph.cluster.into(), None)
-        })
-        .collect::<Vec<_>>();
+    drawing.positioned.clear();
+    drawing.positioned.extend(run.glyphs.iter().map(|glyph| {
+        KrillaGlyph::new(GlyphId::new(glyph.id), normalize(glyph.advance.x), normalize(glyph.offset.x), normalize(-glyph.offset.y), normalize(-glyph.advance.y), glyph.cluster.into(), None)
+    }));
     surface.set_stroke(None);
     surface.set_fill(Some(fill(color, opacity, FillRule::NonZero)));
     leaves.run(surface, |marked| {
         marked.push_transform(&transform(*run.placement));
-        marked.draw_glyphs(geom::Point::from_xy(0.0, 0.0), &positioned, font, &run.text, size.cast::<f32>(), false);
+        marked.draw_glyphs(geom::Point::from_xy(0.0, 0.0), &drawing.positioned, font, &run.text, size.cast::<f32>(), false);
         marked.pop();
     });
     Ok(())
@@ -210,44 +217,30 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
         surface.pop();
         surface.pop();
     }
-    let address = |bytes: &Arc<[u8]>| Arc::as_ptr(bytes).cast::<u8>().addr();
-    let unit = crate::authoring::extent(Size::new(1.0, 1.0))?;
+    let unit = super::extent(Size::new(1.0, 1.0))?;
     match content {
         Content::Svg(bytes) => {
             let fonts = &drawing.options.fonts;
-            let tree = match drawing.trees.entry(address(bytes)) {
-                Entry::Occupied(held) => held.into_mut(),
-                Entry::Vacant(vacant) => vacant.insert(Tree::from_data(bytes, &usvg::Options { fontdb: fonts.clone(), ..usvg::Options::default() })?),
-            };
-            let resolution = drawing.options.resolution;
+            let tree = drawing.trees.get(bytes, |bytes| Tree::from_data(bytes, &usvg::Options { fontdb: fonts.clone(), ..usvg::Options::default() }).map_err(PdfError::from))?;
+            let settings = drawing.options.resolution.map_or_else(SvgSettings::default, |density| SvgSettings { filter_scale: per_point(density).cast::<f32>(), ..SvgSettings::default() });
             enclosed(surface, placement, opacity, leaves, |marked| {
-                let filter_scale = resolution.map_or_else(|| SvgSettings::default().filter_scale, |density| crate::proofs::per_point(density).cast::<f32>());
-                marked.draw_svg(tree, unit, SvgSettings { filter_scale, ..SvgSettings::default() });
+                _ = marked.draw_svg(tree, unit, settings);
             });
         }
         Content::Raster(bytes) => {
-            let key = address(bytes);
-            let raster = match drawing.rasters.entry(key) {
-                Entry::Occupied(held) => held.into_mut(),
-                Entry::Vacant(vacant) => vacant.insert(rasters::raster(bytes)?),
-            };
+            let (raster, images) = drawing.rasters.get(bytes, |bytes| rasters::raster(bytes).map(|raster| (raster, HashMap::new())))?;
             let ctm = surface.cur_transform();
             let [xx, xy, yx, yy, _, _] = (Affine::new([ctm.sx(), ctm.ky(), ctm.kx(), ctm.sy(), ctm.tx(), ctm.ty()].map(f64::from)) * *placement).as_coeffs();
             let target = rasters::target(raster, Size::new(xx.hypot(xy), yx.hypot(yy)), drawing.options.resolution);
-            let image = match drawing.images.entry((key, target)) {
-                Entry::Occupied(held) => held.get().clone(),
-                Entry::Vacant(vacant) => vacant.insert(rasters::image(raster, target, &mut drawing.resizer)?).clone(),
-            };
+            let image = match images.entry(target) {
+                Entry::Occupied(held) => held.into_mut(),
+                Entry::Vacant(vacant) => vacant.insert(rasters::image(raster, target, &mut drawing.resizer)?),
+            }
+            .clone();
             enclosed(surface, placement, opacity, leaves, |marked| marked.draw_image(image, unit));
         }
         Content::Pdf { bytes, page } => {
-            let (source, count) = match drawing.documents.entry(address(bytes)) {
-                Entry::Occupied(held) => held.into_mut(),
-                Entry::Vacant(vacant) => {
-                    let document = Document::new(Arc::new(bytes.clone()), None)?;
-                    vacant.insert((document.embedded()?, document.page_count()))
-                }
-            };
+            let (source, count) = drawing.documents.get(bytes, |bytes| Document::new(Arc::new(bytes.clone()), None)?.embedded())?;
             (*page < *count).ok_or(PdfError::Page { index: *page, count: *count })?;
             enclosed(surface, placement, opacity, leaves, |marked| marked.draw_pdf_page(source, unit, *page));
         }

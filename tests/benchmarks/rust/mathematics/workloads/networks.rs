@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use criterion::Throughput;
-use itertools::{Itertools as _, iproduct};
+use itertools::{Either, Itertools as _, iproduct};
 use petgraph::algo::dijkstra;
-use petgraph::stable_graph::{NodeIndex, StableDiGraph, StableUnGraph};
-use petgraph::visit::{Bfs, EdgeRef, IntoEdgeReferences as _, VisitMap as _, Visitable as _};
+use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph, StableUnGraph};
+use petgraph::visit::{Bfs, EdgeRef as _, IntoEdgeReferences as _, VisitMap as _, Visitable as _};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
@@ -28,15 +28,15 @@ enum Degree {
 }
 
 impl Degree {
-    fn edges(self, count: usize) -> Vec<(usize, usize)> {
-        let ring = (0..count).map(|node| (node, (node + 1) % count));
-        match self {
-            Self::Sparse => ring.chain((0..count).flat_map(|node| [(node, (node + 7) % count), (node, (node + 23) % count)])).collect(),
+    fn edges(self, count: usize) -> impl Iterator<Item = (usize, usize)> {
+        let ring = (0..count).map(move |node| (node, (node + 1) % count));
+        ring.chain(match self {
+            Self::Sparse => Either::Left((0..count).flat_map(move |node| [(node, (node + 7) % count), (node, (node + 23) % count)])),
             Self::PowerLaw => {
                 let mut generator = ChaCha8Rng::seed_from_u64(0x73EA);
-                ring.chain(
+                Either::Right(
                     (3..count)
-                        .scan(vec![0, 1, 2, 0, 1, 2], |stubs, node| {
+                        .scan(vec![0, 1, 2, 0, 1, 2], move |stubs, node| {
                             let available = |target: usize| target + 1 != node && (node + 1 != count || target != 0);
                             let mut drawn = iter::repeat_with(|| stubs[generator.random_range(0..stubs.len())]);
                             let first = drawn.by_ref().find(|&target| available(target))?;
@@ -46,9 +46,8 @@ impl Degree {
                         })
                         .flatten(),
                 )
-                .collect()
             }
-        }
+        })
     }
 }
 
@@ -67,7 +66,7 @@ struct Centralities {
 
 impl Centralities {
     fn new(degree: Degree, count: usize) -> Self {
-        let graph = network(&degree.edges(count), |_, _| 1);
+        let graph = network(degree.edges(count), |_, _| 1);
         let nodes = graph.node_count();
         let reach = f64::from((nodes - 1).strict_cast::<u32>());
         let mut expected = vec![Centrality::default(); nodes];
@@ -113,6 +112,13 @@ struct Routes {
     graph: StableUnGraph<(), u16>,
 }
 
+impl Routes {
+    fn between(&self, source: NodeIndex, sink: NodeIndex) -> Result<Option<Route<(NodeIndex, NodeIndex)>>, NetworkError<NodeIndex, EdgeIndex>> {
+        let found = route(&self.graph, source, |node| node == sink, |_| UNIT, |node| PositiveFinite::from(self.landmark[node.index()].abs_diff(self.landmark[sink.index()])))?;
+        Ok(found.map(|Route { distance, steps }| Route { distance, steps: steps.into_iter().map(|edge| (edge.source(), edge.target())).collect() }))
+    }
+}
+
 struct Terminals {
     graph: StableUnGraph<(), u16>,
     supply: BTreeSet<NodeIndex>,
@@ -121,8 +127,8 @@ struct Terminals {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn network(edges: &[(usize, usize)], weight: impl Fn(usize, usize) -> u16) -> StableUnGraph<(), u16> {
-    StableUnGraph::from_edges(edges.iter().map(|&(source, target)| (NodeIndex::new(source), NodeIndex::new(target), weight(source, target))))
+fn network(edges: impl Iterator<Item = (usize, usize)>, weight: impl Fn(usize, usize) -> u16) -> StableUnGraph<(), u16> {
+    StableUnGraph::from_edges(edges.map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target), weight(source, target))))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -185,24 +191,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         [1_000_usize, 100_000],
         |count| (Id::new("route", "landmarks", Size::new(count.strict_cast::<u64>(), "nodes")), Throughput::Elements(QUERIES.strict_cast::<u64>())),
         |count| {
-            let graph = network(&Degree::Sparse.edges(count), |_, _| 1);
+            let graph = network(Degree::Sparse.edges(count), |_, _| 1);
             let landmark = dijkstra(&graph, NodeIndex::new(0), None, |_| 1_u32);
             let displacement = count / 3;
             let pairs = (0..QUERIES).map(|query| query * count / QUERIES).map(|source| (NodeIndex::new(source), NodeIndex::new((source + displacement) % count))).collect();
             Routes { landmark: graph.node_indices().map(|node| must(u16::try_from(landmark[&node]))).collect(), length: landmark[&NodeIndex::new(displacement)], pairs, graph }
         },
-        |routes| {
-            routes
-                .pairs
-                .iter()
-                .map(|&(source, sink)| {
-                    Ok::<_, NetworkError<_, _>>(
-                        route(&routes.graph, source, |node| node == sink, |_| UNIT, |node| PositiveFinite::from(routes.landmark[node.index()].abs_diff(routes.landmark[sink.index()])))?
-                            .map(|Route { distance, steps }| Route { distance, steps: iter::zip(steps.iter().map(EdgeRef::source), steps.iter().map(EdgeRef::target)).collect::<Vec<_>>() }),
-                    )
-                })
-                .collect::<Vec<_>>()
-        },
+        |routes| routes.pairs.iter().map(|&(source, sink)| routes.between(source, sink)).collect::<Vec<_>>(),
         |routes, found| {
             Refused::equal(found.len(), routes.pairs.len(), "one answer per query")?;
             iter::zip(found, &routes.pairs).try_for_each(|(answer, &(source, sink))| {
@@ -222,7 +217,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         iproduct!(Degree::VARIANTS, medium),
         |(&degree, count)| Id::new("max-flow", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
         |(&degree, count)| Terminals {
-            graph: network(&degree.edges(count), |source, target| ((source + target) % 9).strict_cast::<u16>() + 1),
+            graph: network(degree.edges(count), |source, target| ((source + target) % 9).strict_cast::<u16>() + 1),
             supply: (0..TERMINALS).map(NodeIndex::new).collect(),
             demand: (count - TERMINALS..count).map(NodeIndex::new).collect(),
         },
@@ -230,22 +225,25 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |terminals, solved| {
             let Flow { cut, flows } = solved.as_ref().or_refuse("maximum refused the terminals")?;
             let graph = &terminals.graph;
-            let crossing =
-                graph.edge_references().filter(|edge| cut.side.contains(&edge.source()) != cut.side.contains(&edge.target())).map(|edge| (edge.id(), f64::from(*edge.weight()))).collect::<Vec<_>>();
-            let bound = crossing.iter().map(|&(_, held)| held).sum::<f64>();
-            let mut balances = vec![0.0_f64; graph.node_count()];
-            graph.edge_references().for_each(|edge| {
-                let sent = flows.get(&edge.id()).copied().unwrap_or_default();
-                balances[edge.source().index()] += sent;
-                balances[edge.target().index()] -= sent;
-            });
-            let terminal = |node: &NodeIndex| terminals.supply.contains(node) || terminals.demand.contains(node);
             Refused::unless(cut.value > 0.0 && terminals.supply.is_subset(&cut.side) && terminals.demand.is_disjoint(&cut.side), "the cut separates the terminal sets")?;
-            Refused::unless(crossing.iter().map(|&(edge, _)| edge).eq(cut.edges.iter().copied()), "the cut holds exactly the crossing edges")?;
-            Refused::unless(
-                graph.edge_references().filter_map(|edge| Some((flows.get(&edge.id())?.abs(), f64::from(*edge.weight())))).all(|(sent, capacity)| sent <= capacity),
-                "flow respects every capacity",
-            )?;
+            let bound = graph
+                .edge_references()
+                .filter(|edge| cut.side.contains(&edge.source()) != cut.side.contains(&edge.target()))
+                .zip_longest(&cut.edges)
+                .map(|pair| {
+                    let (edge, &reported) = pair.both().or_refuse("the cut holds exactly the crossing edges")?;
+                    Refused::unless(edge.id() == reported, "the cut holds exactly the crossing edges").map(|()| f64::from(*edge.weight()))
+                })
+                .sum::<Result<f64, Refused>>()?;
+            let mut balances = vec![0.0_f64; graph.node_count()];
+            flows.iter().try_for_each(|(&edge, &sent)| {
+                let (source, target) = graph.edge_endpoints(edge).or_refuse("each flow belongs to a network edge")?;
+                Refused::unless(sent.abs() <= f64::from(graph[edge]), "flow respects every capacity")?;
+                balances[source.index()] += sent;
+                balances[target.index()] -= sent;
+                Ok::<_, Refused>(())
+            })?;
+            let terminal = |node: &NodeIndex| terminals.supply.contains(node) || terminals.demand.contains(node);
             Refused::unless(graph.node_indices().filter(|node| !terminal(node)).all(|node| balances[node.index()].abs() < 1.0e-9), "flow conserves interior mass")?;
             Refused::near(terminals.supply.iter().map(|node| balances[node.index()]).sum::<f64>(), bound, 1.0e-9, "supply equals the cut capacity")?;
             Refused::near(terminals.demand.iter().map(|node| balances[node.index()]).sum::<f64>(), -bound, 1.0e-9, "demand absorbs the cut capacity")?;

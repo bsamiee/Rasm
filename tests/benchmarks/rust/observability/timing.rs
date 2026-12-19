@@ -1,4 +1,4 @@
-#![feature(error_reporter, nonpoison_mutex, sync_nonpoison)]
+#![feature(error_reporter, integer_casts, nonpoison_mutex, sync_nonpoison)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

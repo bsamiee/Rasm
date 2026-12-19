@@ -7,8 +7,9 @@ use bounded_integer::{BoundedU16, BoundedU32};
 use itertools::Itertools as _;
 use manifold_rust::cancel::CancelToken;
 use manifold_rust::types::{Error, WindingRule};
-use nalgebra::{Point3, Scale2};
+use nalgebra::{Point3, Scale2, Scale3};
 use parry3d_f64::bounding_volume::Aabb;
+use parry3d_f64::mass_properties::MassProperties;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{TriMesh, TriMeshBuilderError, Triangle};
 use rasm_mesh::measures::measure;
@@ -29,30 +30,26 @@ const TETRAHEDRON_FACES: [[u32; 3]; 4] = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2
 
 #[test]
 fn extruded_box_matches_analytic_mass_area_com_and_inertia_tensor() -> Result<(), Failure> {
-    let (width, depth, height) = (2.0, 3.0, 4.0);
-    let solid = cuboid([0.0; 3], [width, depth, height])?;
+    let bounds = Aabb::new(Vector::ZERO, Vector::new(2.0, 3.0, 4.0));
+    let solid = cuboid([0.0; 3], bounds.extents().to_array())?;
     let props = measure(&solid);
-    let mass = width * depth * height;
-    assert_abs_diff_eq!(props.mass_properties.mass(), mass, epsilon = 1.0e-10);
-    let surface = 2.0 * height.mul_add(width, depth.mul_add(height, width * depth));
-    assert_abs_diff_eq!(props.surface_area, surface, epsilon = 1.0e-10);
+    let analytic = MassProperties::from_cuboid(1.0, bounds.half_extents());
+    assert_abs_diff_eq!(props.mass_properties.mass(), analytic.mass(), epsilon = 1.0e-10);
+    assert_abs_diff_eq!(props.surface_area, 2.0 * bounds.half_area(), epsilon = 1.0e-10);
     assert_eq!(props.genus, 0);
-    assert_abs_diff_eq!(props.mass_properties.local_com.to_array(), [width, depth, height].map(|side| side / 2.0), epsilon = 1.0e-10);
-    let mut got = props.mass_properties.principal_inertia().to_array();
-    let mut want = [(width, depth), (width, height), (depth, height)].map(|(first, second)| mass * first.mul_add(first, second * second) / 12.0);
-    got.sort_unstable_by(f64::total_cmp);
-    want.sort_unstable_by(f64::total_cmp);
-    assert_abs_diff_eq!(got, want, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(props.mass_properties.local_com.to_array(), bounds.center().to_array(), epsilon = 1.0e-10);
+    assert_abs_diff_eq!(props.mass_properties.reconstruct_inertia_matrix().to_cols_array(), analytic.reconstruct_inertia_matrix().to_cols_array(), epsilon = 1.0e-9);
     Ok(())
 }
 
 #[rstest]
-#[case::pyramid(0.0, 4.0 / 3.0)]
-#[case::frustum(0.5, 7.0 / 3.0)]
-fn tapered_extrusion_matches_frustum_volume_formula(#[case] factor: f64, #[case] expected_volume: f64) -> Result<(), Failure> {
+#[case::pyramid(0.0)]
+#[case::frustum(0.5)]
+fn tapered_extrusion_matches_frustum_volume_formula(#[case] factor: f64) -> Result<(), Failure> {
     let taper = Taper::try_new(Scale2::new(factor, factor))?;
-    let solid = Solid::extrude([rectangle([0.0; 2], [2.0; 2])], 1.0, Extrusion { scale_top: Some(taper), .. }, None)?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), expected_volume, epsilon = 1.0e-10);
+    let (side, height) = (2.0, 1.0);
+    let solid = Solid::extrude([rectangle([0.0; 2], [side; 2])], height, Extrusion { scale_top: Some(taper), .. }, None)?.ok_or(Location::caller())?;
+    assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), side * side * height * factor.mul_add(factor, 1.0 + factor) / 3.0, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -95,11 +92,11 @@ fn revolved_torus_matches_pappus_theorem_and_genus_one() -> Result<(), Failure> 
 
 #[test]
 fn point_hull_matches_volume_of_enclosed_box() -> Result<(), Failure> {
-    let corners = Aabb::new(Vector::ZERO, Vector::new(2.0, 3.0, 1.0)).vertices().map(|point| Point3::from(point.to_array()));
-    let hulled = Solid::hull(corners)?.ok_or(Location::caller())?;
+    let bounds = Aabb::new(Vector::ZERO, Vector::new(2.0, 3.0, 1.0));
+    let hulled = Solid::hull(bounds.vertices().map(Point3::from))?.ok_or(Location::caller())?;
     let properties = measure(&hulled).mass_properties;
-    assert_abs_diff_eq!(properties.mass(), 6.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(properties.local_com.to_array(), [1.0, 1.5, 0.5], epsilon = 1.0e-10);
+    assert_abs_diff_eq!(properties.mass(), bounds.volume(), epsilon = 1.0e-10);
+    assert_abs_diff_eq!(properties.local_com.to_array(), bounds.center().to_array(), epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -155,10 +152,10 @@ fn import_refuses_explicit_empty_face_ids() -> Result<(), Failure> {
 #[test]
 fn warp_scales_volume_and_refuses_mirror_inversion() -> Result<(), Failure> {
     let unit = cuboid([0.0; 3], [1.0; 3])?;
-    let scaled = unit.warp(|point| Point3::new(point.x * 2.0, point.y * 3.0, point.z * 4.0), None)?.ok_or(Location::caller())?;
+    let scaled = unit.warp(|point| Scale3::new(2.0, 3.0, 4.0).transform_point(&point), None)?.ok_or(Location::caller())?;
     assert_abs_diff_eq!(measure(&scaled).mass_properties.mass(), 24.0, epsilon = 1.0e-10);
 
-    let inverted = unit.warp(|point| Point3::new(-point.x, point.y, point.z), None);
+    let inverted = unit.warp(|point| Scale3::new(-1.0, 1.0, 1.0).transform_point(&point), None);
     assert_matches!(inverted, Err(MeshError::Invalid { operation: Operation::Warp, defect: Defect::Inverted }));
     Ok(())
 }
@@ -175,8 +172,8 @@ fn export_preserves_face_id_provenance() -> Result<(), Failure> {
         points.sort_unstable();
         points
     };
-    let actual = iter::zip(exported.triangles().map(face_key), sources.into_iter().map(|source| source.face)).sorted_unstable().collect_vec();
-    let expected = iter::zip(mesh.triangles().map(face_key), ids.map(BoundedU32::get)).sorted_unstable().collect_vec();
+    let actual = iter::zip(exported.triangles().map(face_key), sources.into_iter().map(|source| source.face)).counts();
+    let expected = iter::zip(mesh.triangles().map(face_key), ids.map(BoundedU32::get)).counts();
     assert_eq!(actual, expected);
     Ok(())
 }

@@ -24,7 +24,7 @@ For example, `terminal/cli` owns command parsing, interactive sessions, stream a
 
 | [INDEX] | [TARGET]                 | [ROOT]               | [RESPONSIBILITY]                                                          |
 | :-----: | :----------------------- | :------------------- | :------------------------------------------------------------------------ |
-|  [01]   | Library                  | `lib.rs`             | Define the primary model or declare the capabilities callers import       |
+|  [01]   | Library                  | `lib.rs`             | Declare modules and expose the shared public API                          |
 |  [02]   | Executable               | `main.rs`            | Supply process inputs, compose the operation and return its exit status   |
 |  [03]   | Host plug-in             | `lib.rs`             | Declare the library type the host loads and register the required symbols |
 |  [04]   | Integration test or peer | Manifest target path | Drive the public contract or play the other end of a protocol             |
@@ -34,13 +34,13 @@ For example, `terminal/cli` owns command parsing, interactive sessions, stream a
 - Register lint passes in the library that Dylint loads. Keep each rule with the syntax or type it inspects
 - Executables own process inputs, runtime setup, shutdown and exit status. Commands and services own the work
 - Declare a shared file in one module tree. Repeating `mod` across targets compiles different copies with distinct type identities
-- Name an integration target for its subject. Declare related cases as modules under that root. A custom harness or a process-wide allocator can need a separate target
+- Group related cases under a target named for the subject. Custom harnesses and process-wide allocators can need separate targets
 - Name a fixture program's root after the program. Give it a directory when it has child modules
 - Crate attributes belong to the target that uses them. Gate an unstable feature with `cfg_attr` when only optional modules need it
 
 ## [03]-[PUBLIC_API]
 
-Design from the call site. A primary type can live at the root. A caller exploring a capability should find its operations, parameters, result types and applicable traits together in rustdoc. The public module tree can differ from the layout of the implementation.
+Start with the imports a caller needs. A primary type can be reachable at the root. A caller exploring a capability should find its operations, parameters, result types and applicable traits together in rustdoc. The public module tree can differ from the layout of the implementation.
 
 ```rust
 mod encoding;
@@ -53,7 +53,7 @@ pub use text::Span;
 
 Here callers can name `Document` without depending on the private codec. A span shared by document and layout operations is convenient at the root. `text::Span` still belongs beside the text operations. Both paths name the same type. Renaming a public module affects its callers even when a root re-export survives.
 
-- Define a small, cohesive root operation in `lib.rs` when moving it would add a file and an immediate re-export
+- Keep crate attributes, module declarations and selected exports in `lib.rs`. Put implementations with their domain
 - Keep distinct operations in their domains. A root with a growing inventory of every type and function obscures those boundaries
 - Use `pub use` where it hides an implementation choice, makes a signature nameable or simplifies a common import. Avoid forwarding entire trees
 - Give a method the receiver whose state it reads or consumes. A free function fits an operation on foreign types or a composition across peers
@@ -68,13 +68,14 @@ Here callers can name `Document` without depending on the private codec. A span 
 
 | [INDEX] | [READERS]                        | [FORM]                                    |
 | :-----: | :------------------------------- | :---------------------------------------- |
-|  [01]   | One function                     | Local binding, closure or nested function |
+|  [01]   | One expression or calculation    | Local binding, closure or nested function |
 |  [02]   | Declaring module and descendants | Private item                              |
 |  [03]   | Parent and its descendants       | `pub(super)`                              |
 |  [04]   | Subtree of a named ancestor      | `pub(in crate::domain)`                   |
 |  [05]   | Domains within one target        | `pub(crate)`                              |
 |  [06]   | Other targets or packages        | `pub` reachable through a public path     |
 
+- Keep algorithms, resource lifetimes and recovery decisions named even with one caller. Inline simple expressions at their only use
 - Child modules can read private items of their ancestors. A sibling imports from the declaring module through their common ancestor
 - Binaries expose no Rust library API. Host entries follow their loader's visibility and calling convention
 - Make public parameter and result types nameable. Use `pub mut(self)` for fields whose writes require a local invariant
@@ -92,8 +93,9 @@ Here callers can name `Document` without depending on the private codec. A span 
 
 ## [06]-[FEATURES]
 
-Cargo unifies feature requests from consumers within a dependency graph. Each feature adds a capability and leaves existing operations consistent.
+[Cargo unifies features](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification) requested by different consumers. Enabling another capability must preserve existing calls and matches.
 
+- Give a capability its own errors when its failures are independent. Mark a shared public enum `#[non_exhaustive]` when features add variants
 - Give a feature its capability's name and activate optional dependencies with `dep:<package>`
 - Gate the module that needs the stack. Gate an individual trait implementation where the type exists with or without it
 - Put parameters that vary per call on the operation. Select platform implementations with `cfg` or `cfg_select!`
@@ -105,7 +107,7 @@ Cargo unifies feature requests from consumers within a dependency graph. Each fe
 Return a source error directly when it already describes the failure. Introduce a failure type when a caller needs another recovery choice or missing context.
 
 - Put a local failure beside the operation that creates it. Share one error across a domain whose callers handle the same alternatives
-- Use a root error for a common recovery contract. A standalone `errors.rs` earns its place when that contract spans modules
+- Use `errors.rs` for a recovery contract shared across modules. Expose the shared error where callers handle it
 - Carry the original source and the path, position or input the source lacks. Derive conversions for unambiguous cases
 - Preserve the identity of each independent refusal. Render diagnostics and choose a status once at the program boundary
 
@@ -129,7 +131,7 @@ Read the public paths in the suite's imports and generated API alongside the man
 |  [12]   | `non_kebab_case_features`       | Feature names off kebab case                   | `[workspace.lints.cargo]`                  |
 |  [13]   | `non_kebab_case_bins`           | Binary names off kebab case                    | `[workspace.lints.cargo]` `pedantic` group |
 |  [14]   | `ORPHAN_MODULE`                 | Source files no module or target declares      | [Taraz][orphan-module]                     |
-|  [15]   | `SINGLE_READER`                 | Crate-private items outside their one reader   | [Taraz][single-reader]                     |
+|  [15]   | `SINGLE_READER`                 | Movable expressions with one reader            | [Taraz][single-reader]                     |
 |  [16]   | `FORWARDING_FUNCTION`           | Functions forwarding parameters unchanged      | [Taraz][forwarding-function]               |
 |  [17]   | `REEXPORTED_DEPENDENCY`         | Dependency re-exports no signature names       | [Taraz][reexported-dependency]             |
 |  [18]   | `NEEDLESS_IMPORT_RENAME`        | Named aliases in imports and exports           | [Taraz][needless-import-rename]            |

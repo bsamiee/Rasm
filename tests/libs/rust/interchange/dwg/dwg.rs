@@ -1,5 +1,8 @@
-#![feature(const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns)]
+#![feature(const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, iter_next_chunk)]
 
+use core::fmt::Debug;
+use core::panic::Location;
+use std::assert_matches;
 use std::sync::Arc;
 
 use acadrust::objects::{Layout, ObjectType};
@@ -11,8 +14,8 @@ use rasm_drawing::hatches::FamilyError;
 use rasm_drawing::regions::Region;
 use rasm_drawing::strokes::Pen;
 use rasm_drawing::text::FontWeightError;
-use rasm_drawing::{Color, Element, LineworkError, Path, Placement, PositiveLength, PositiveLengthError, pages};
-use rasm_dwg::{Authoring, CadError, Projection, Unit};
+use rasm_drawing::{Color, Element, LineworkError, Path, PositiveLength, PositiveLengthError, pages};
+use rasm_dwg::{Authoring, CadError, Projection, Refusal, Unit};
 use strict_num::NormalizedF64;
 use typed_floats::as_const;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
@@ -38,7 +41,7 @@ enum Failure {
     FontWeight(FontWeightError),
     Family(FamilyError),
     #[display("missing expected value at {_0}")]
-    Missing(#[error(not(source))] &'static core::panic::Location<'static>),
+    Missing(#[error(not(source))] &'static Location<'static>),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -76,9 +79,16 @@ fn stroke_paths(doc: &mut CadDocument, projection: &Projection) -> Result<impl I
     }))
 }
 
-fn only<T>(mut elements: impl Iterator<Item = T>) -> Option<T> {
-    let element = elements.next()?;
-    elements.next().is_none().then_some(element)
+#[track_caller]
+fn exact_count<T, const N: usize>(mut elements: impl Iterator<Item = T>) -> Result<[T; N], Failure> {
+    let location = Location::caller();
+    let items = elements.next_chunk().map_err(|_| Failure::Missing(location))?;
+    elements.next().is_none().then_some(items).ok_or(Failure::Missing(location))
+}
+
+#[track_caller]
+fn assert_refused(result: Result<impl Debug, NEVec<CadError>>, expected: Refusal) {
+    assert_matches!(result, Err(errors) if matches!(errors.first(), CadError::Refused { reason, .. } if *reason == expected), "expected refusal {expected:?}");
 }
 
 fn srgb_pen(r: u8, g: u8, b: u8, width: PositiveFinite) -> Pen { Pen { width, color: Color::Srgb(color::OpaqueColor::from_rgb8(r, g, b)), opacity: NormalizedF64::ONE, .. } }
@@ -90,8 +100,6 @@ fn stroke_line(x0: f64, y0: f64, x1: f64, y1: f64) -> Result<Element, Failure> {
 }
 
 fn visible_layer(name: &str, elements: Vec<Element>) -> pages::Layer { pages::Layer { name: Arc::from(name), elements, .. } }
-
-fn placement(affine: kurbo::Affine) -> Result<Placement, Failure> { Ok(Placement::try_new(affine)?) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

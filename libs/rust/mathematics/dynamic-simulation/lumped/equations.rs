@@ -1,5 +1,5 @@
 use core::cell::{RefCell, RefMut};
-use core::iter;
+use core::{iter, mem};
 use std::borrow::Cow;
 
 use diffsol::{
@@ -11,6 +11,7 @@ use itertools::izip;
 use petgraph::graph::NodeIndex;
 use uom::ConstZero as _;
 use uom::si::f64::{HeatCapacity, Power, TemperatureInterval, ThermodynamicTemperature, Time};
+use uom::si::power::watt;
 use uom::si::temperature_interval;
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
@@ -25,11 +26,47 @@ struct Sparsity {
     output_adjoint: SymbolicSparseColMat<usize>,
     output_sens: SymbolicSparseColMat<usize>,
     output_sens_adjoint: SymbolicSparseColMat<usize>,
-    rate: SymbolicSparseColMat<usize>,
     rate_sens: SymbolicSparseColMat<usize>,
     rate_sens_adjoint: SymbolicSparseColMat<usize>,
     initial_sens: SymbolicSparseColMat<usize>,
     mass: SymbolicSparseColMat<usize>,
+}
+
+struct Stiffness {
+    pattern: SymbolicSparseColMat<usize>,
+    entries: Vec<(usize, usize, f64)>,
+    values: Vec<f64>,
+}
+
+impl Stiffness {
+    fn new(network: &Network) -> Result<Self, CreationError> {
+        let size = network.states.len();
+        let pattern = pattern(size, size, network.stiffness().map(|(row, column, ..)| (row, column)))?;
+        let entries = network
+            .stiffness()
+            .map(|(row, column, edge, sign)| {
+                let range = pattern.col_range(column);
+                let slot = range.start + pattern.row_idx()[range].partition_point(|&index| index < row);
+                (slot, edge, sign)
+            })
+            .collect();
+        let values = vec![0.0; pattern.row_idx().len()];
+        Ok(Self { pattern, entries, values })
+    }
+
+    fn update(&mut self, conductances: &[f64]) {
+        self.values.fill(0.0);
+        self.entries.iter().for_each(|&(slot, edge, sign)| self.values[slot] = conductances[edge].mul_add(sign, self.values[slot]));
+    }
+
+    fn write(&self, matrix: &mut FaerSparseMat<f64>, scale: impl Fn(usize, usize) -> f64) {
+        matrix.inner_mut().iter_mut().for_each(|batch| {
+            (0..self.pattern.ncols()).for_each(|column| {
+                let slots = self.pattern.col_range(column);
+                izip!(&mut batch.val_mut()[slots.clone()], &self.values[slots.clone()], &self.pattern.row_idx()[slots]).for_each(|(entry, stiffness, &row)| *entry = stiffness * scale(row, column));
+            });
+        });
+    }
 }
 
 pub(super) struct Equations<'network> {
@@ -40,12 +77,33 @@ pub(super) struct Equations<'network> {
     pub(super) initial: Vec<f64>,
     parameters: Vec<f64>,
     scales: Vec<f64>,
-    pub(super) scratch: RefCell<Scratch>,
+    scratch: RefCell<Scratch>,
     sparsity: Sparsity,
+    stiffness: Stiffness,
     context: FaerContext,
 }
 
 impl Equations<'_> {
+    pub(super) fn temperatures<'sample>(&'sample self, state: &'sample [f64], nodes: impl IntoIterator<Item = usize>) -> impl Iterator<Item = f64> {
+        let scratch = self.scratch.borrow();
+        nodes.into_iter().map(move |node| self.network.temperature(node, &|row| state[row], &scratch.prescribed))
+    }
+
+    pub(super) fn set_inputs(&self, references: &[usize], values: &[f64]) -> bool {
+        fn replace<T>(held: &mut T, received: T) -> bool
+        where T: PartialEq {
+            mem::replace(held, received) != *held
+        }
+        let mut scratch = self.scratch.borrow_mut();
+        iter::zip(references, values).fold(false, |changed, (&reference, &value)| {
+            let updated = match self.network.graph[NodeIndex::new(reference)] {
+                Node::Boundary => replace(&mut scratch.prescribed[reference], ThermodynamicTemperature::new::<kelvin>(value)),
+                Node::Capacity(_) => replace(&mut scratch.heats[reference], Power::new::<watt>(value)),
+            };
+            changed || updated
+        })
+    }
+
     fn drive(&self, scratch: &mut Scratch, time: f64) {
         let instant = Time::new::<second>(time);
         (self.temperature)(instant, &mut scratch.prescribed);
@@ -88,7 +146,7 @@ impl<'equations> OdeEquationsRef<'equations> for Equations<'_> {
 impl OdeEquations for Equations<'_> {
     fn rhs(&self) -> <Self as OdeEquationsRef<'_>>::Rhs { Free(self) }
 
-    fn mass(&self) -> Option<<Self as OdeEquationsRef<'_>>::Mass> { self.network.capacities().any(|capacity| capacity <= HeatCapacity::ZERO).then_some(Free(self)) }
+    fn mass(&self) -> Option<<Self as OdeEquationsRef<'_>>::Mass> { (self.network.differential.len() < self.nstates()).then_some(Free(self)) }
 
     fn out(&self) -> Option<<Self as OdeEquationsRef<'_>>::Out> { Some(self) }
 
@@ -96,7 +154,8 @@ impl OdeEquations for Equations<'_> {
 
     fn set_params(&mut self, p: &Self::V) {
         self.parameters.copy_from_slice(p.inner().col_as_slice(0));
-        iter::zip(&mut self.scales, scales(&self.network, &self.parameters)).for_each(|(held, scale)| *held = scale);
+        iter::zip(&self.network.differential, &self.parameters[self.network.graph.edge_count()..]).for_each(|(&row, capacity)| self.scales[row] = capacity.recip());
+        self.stiffness.update(&self.parameters);
     }
 
     fn get_params(&self, p: &mut Self::V) { p.for_each_batch_host([], |held, [], _| held.copy_from_slice(&self.parameters)); }
@@ -192,16 +251,15 @@ impl NonLinearOpJacobian for Free<'_> {
     fn jac_mul_inplace(&self, _x: &Self::V, _t: Self::T, v: &Self::V, y: &mut Self::V) {
         let Equations { network, parameters, scales, .. } = self.0;
         y.for_each_batch_host([v], |products, [direction], _| {
+            products.fill(0.0);
             network.conduct(|edge| parameters[edge], |node| network.rows[node].map_or_default(|row| direction[row]), products);
             iter::zip(products, scales).for_each(|(product, scale)| *product *= scale);
         });
     }
 
-    fn jacobian_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.sparsity.rate.clone()) }
+    fn jacobian_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.stiffness.pattern.clone()) }
 
-    fn jacobian_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) {
-        assign(y, self.0.network.stiffness(|edge| self.0.parameters[edge]).map(|(row, column, value)| (row, column, -value * self.0.scales[row])));
-    }
+    fn jacobian_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.stiffness.write(y, |row, _| -self.0.scales[row]); }
 }
 
 impl NonLinearOpSens for Free<'_> {
@@ -210,10 +268,10 @@ impl NonLinearOpSens for Free<'_> {
         let Equations { network, scales, .. } = self.0;
         let state = x.inner().col_as_slice(0);
         y.for_each_batch_host([directions], |products, [direction], _| {
+            products.fill(0.0);
             network.conduct(|edge| direction[edge], |node| network.temperature(node, &|row| state[row], &scratch.prescribed), products);
-            izip!(products, &scratch.nets, scales, network.holding(direction[network.graph.edge_count()..].iter().copied())).for_each(|(product, net, scale, change)| {
-                *product = scale * change.map_or(*product, |change| (net * scale).mul_add(-change, *product));
-            });
+            iter::zip(&network.differential, &direction[network.graph.edge_count()..]).for_each(|(&row, change)| products[row] = (scratch.nets[row] * scales[row]).mul_add(-change, products[row]));
+            iter::zip(products, scales).for_each(|(product, scale)| *product *= scale);
         });
     }
 
@@ -226,13 +284,12 @@ impl NonLinearOpAdjoint for Free<'_> {
     fn jac_transpose_mul_inplace(&self, _x: &Self::V, _t: Self::T, directions: &Self::V, y: &mut Self::V) {
         let Equations { network, parameters, scales, .. } = self.0;
         y.for_each_batch_host([directions], |products, [direction], _| {
+            products.fill(0.0);
             network.conduct(|edge| -parameters[edge], |node| network.rows[node].map_or_default(|row| direction[row] * scales[row]), products);
         });
     }
 
-    fn adjoint_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) {
-        assign(y, self.0.network.stiffness(|edge| self.0.parameters[edge]).map(|(row, column, value)| (row, column, value * self.0.scales[column])));
-    }
+    fn adjoint_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.stiffness.write(y, |_, column| self.0.scales[column]); }
 
     fn adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { self.jacobian_sparsity() }
 }
@@ -248,9 +305,7 @@ impl NonLinearOpSensAdjoint for Free<'_> {
             let (conductances, capacities) = products.split_at_mut(network.graph.edge_count());
             conductances.fill(0.0);
             network.links().for_each(|(edge, source, target)| conductances[edge] = (temperature(source) - temperature(target)) * (weight(source) - weight(target)));
-            izip!(network.holding(capacities), direction, &scratch.nets, scales)
-                .filter_map(|(slot, direction, net, scale)| slot.map(|product| (product, direction * scale * net * scale)))
-                .for_each(|(product, value)| *product = value);
+            iter::zip(capacities, &network.differential).for_each(|(product, &row)| *product = direction[row] * scales[row] * scratch.nets[row] * scales[row]);
         });
     }
 
@@ -278,8 +333,8 @@ impl ConstantOpSensAdjoint for Free<'_> {
 impl LinearOp for Free<'_> {
     fn gemv_inplace(&self, x: &Self::V, _t: Self::T, beta: Self::T, y: &mut Self::V) {
         y.for_each_batch_host([x], |products, [direction], _| {
-            izip!(products, direction, self.0.network.capacities())
-                .for_each(|(product, &change, capacity)| *product = if capacity > HeatCapacity::ZERO { beta.mul_add(*product, change) } else { beta * *product });
+            products.iter_mut().for_each(|product| *product *= beta);
+            self.0.network.differential.iter().for_each(|&row| products[row] += direction[row]);
         });
     }
 
@@ -300,24 +355,22 @@ impl LinearOpTranspose for Free<'_> {
 
 pub(super) fn transient<'network>(
     network: Cow<'network, Network>,
-    initial: &[ThermodynamicTemperature],
+    initial: Cow<'_, [ThermodynamicTemperature]>,
     start: Time,
     temperature: Box<dyn Fn(Time, &mut [ThermodynamicTemperature]) + 'network>,
     heat: Box<dyn Fn(Time, &mut [Power]) + 'network>,
     options: Options<Vec<NodeIndex>>,
 ) -> Result<OdeSolverProblem<Equations<'network>>, DynamicsError> {
-    fn pattern(nrows: usize, ncols: usize, entries: impl IntoIterator<Item = (usize, usize)>) -> Result<SymbolicSparseColMat<usize>, CreationError> {
-        SymbolicSparseColMat::try_new_from_indices(nrows, ncols, &entries.into_iter().map(|(row, column)| Pair::new(row, column)).collect::<Vec<_>>()).map(|(symbolic, _)| symbolic)
-    }
     let Options { rtol, atol, sens_rtol, sens_atol, sensors } = options;
     floating(&network, |node| match node {
         Node::Capacity(capacity) => *capacity > HeatCapacity::ZERO,
         Node::Boundary => true,
     })?;
-    let state = network.free(initial).map(ThermodynamicTemperature::get::<kelvin>).collect::<Vec<_>>();
+    let state = network.free(initial.as_ref()).map(ThermodynamicTemperature::get::<kelvin>).collect::<Vec<_>>();
     (!state.is_empty()).ok_or(DynamicsError::State { nodes: network.graph.node_count() })?;
     let parameters = network.parameters().map(|(_, value)| value).collect::<Vec<_>>();
-    let (scales, scratch) = (scales(&network, &parameters).collect::<Vec<_>>(), Scratch::new(&network, initial.to_vec()));
+    let (scales, scratch) = (vec![1.0; state.len()], Scratch::new(&network, initial.into_owned()));
+    let stiffness = Stiffness::new(&network)?;
     let (states, outputs, inputs) = (state.len(), sensors.len(), parameters.len());
     let responses = || network.sensitivity(&scales, &scratch.nets, |_| 0.0).map(|(row, column, _)| (row, column));
     let sparsity = Sparsity {
@@ -325,7 +378,6 @@ pub(super) fn transient<'network>(
         output_adjoint: pattern(states, outputs, network.readings(&sensors).map(|(sensor, row)| (row, sensor)))?,
         output_sens: pattern(outputs, inputs, [])?,
         output_sens_adjoint: pattern(inputs, outputs, [])?,
-        rate: pattern(states, states, network.stiffness(|edge| parameters[edge]).map(|(row, column, _)| (row, column)))?,
         rate_sens: pattern(states, inputs, responses())?,
         rate_sens_adjoint: pattern(inputs, states, responses().map(|(row, column)| (column, row)))?,
         initial_sens: pattern(states, inputs, [])?,
@@ -342,18 +394,24 @@ pub(super) fn transient<'network>(
         .t0(start.get::<second>())
         .p(parameters.iter().copied())
         .param_scales(parameters.iter().copied())
-        .build_from_eqn(Equations { network, sensors, temperature, heat, initial: state, parameters, scales, scratch: RefCell::new(scratch), sparsity, context: FaerContext::default() })
+        .build_from_eqn(Equations { network, sensors, temperature, heat, initial: state, parameters, scales, scratch: RefCell::new(scratch), sparsity, stiffness, context: FaerContext::default() })
         .map(|mut problem| {
             problem.atol.for_each_batch_host([], |tolerances, [], _| {
-                iter::zip(tolerances, problem.eqn.network.capacities()).filter(|(_, capacity)| *capacity <= HeatCapacity::ZERO).for_each(|(tolerance, _)| *tolerance = f64::INFINITY);
+                problem
+                    .eqn
+                    .network
+                    .free(problem.eqn.network.graph.raw_nodes())
+                    .enumerate()
+                    .filter(|(_, node)| matches!(node.weight, Node::Capacity(capacity) if capacity <= HeatCapacity::ZERO))
+                    .for_each(|(row, _)| tolerances[row] = f64::INFINITY);
             });
             problem
         })
         .map_err(DynamicsError::from)
 }
 
-fn scales(network: &Network, parameters: &[f64]) -> impl Iterator<Item = f64> {
-    network.holding(parameters.iter().skip(network.graph.edge_count())).map(|capacity| capacity.map_or(1.0, |held| held.recip()))
+fn pattern(nrows: usize, ncols: usize, entries: impl IntoIterator<Item = (usize, usize)>) -> Result<SymbolicSparseColMat<usize>, CreationError> {
+    SymbolicSparseColMat::try_new_from_indices(nrows, ncols, &entries.into_iter().map(|(row, column)| Pair::new(row, column)).collect::<Vec<_>>()).map(|(symbolic, _)| symbolic)
 }
 
 fn assign(matrix: &mut FaerSparseMat<f64>, entries: impl IntoIterator<Item = (usize, usize, f64)>) {

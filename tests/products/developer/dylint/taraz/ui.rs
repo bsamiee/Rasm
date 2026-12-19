@@ -1,8 +1,9 @@
-#![feature(error_reporter, rustc_private, try_blocks)]
+#![feature(error_reporter, rustc_private, str_split_whitespace_remainder, try_blocks)]
 
 extern crate rustc_driver as _;
 extern crate rustc_lexer;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::io;
@@ -11,7 +12,7 @@ use std::process::{Command, ExitStatus};
 
 use cargo_metadata::diagnostic::{Diagnostic, DiagnosticLevel};
 use cargo_metadata::{CompilerMessage, Message, MetadataCommand};
-use itertools::{Itertools as _, process_results};
+use itertools::Itertools as _;
 use petgraph::algo::maximum_matching;
 use petgraph::graph::{NodeIndex, UnGraph};
 use thiserror::Error;
@@ -23,17 +24,17 @@ mod annotations;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
 #[display("{}:{line} {lint}", path.display())]
-struct Site {
-    path: PathBuf,
+struct Site<'fixture> {
+    path: Cow<'fixture, Path>,
     line: usize,
-    lint: String,
+    lint: &'fixture str,
 }
 
 #[derive(Default)]
-struct Case {
-    annotations: Vec<Annotation>,
+struct Case<'fixture> {
+    annotations: Vec<Annotation<'fixture>>,
     findings: Vec<Finding>,
 }
 
@@ -46,23 +47,23 @@ struct Finding {
 }
 
 impl Finding {
-    fn matches(&self, annotation: &Annotation, site: &Site, root: &Path, fixture: Option<&str>) -> bool {
+    fn matches(&self, annotation: &Annotation<'_>, site: &Site<'_>, root: &Path, fixture: Option<&str>) -> bool {
         self.primaries == 1
             && self.diagnostic.level == DiagnosticLevel::Warning
-            && annotation.target.as_ref().is_none_or(|target| target == &self.target)
+            && annotation.target.is_none_or(|target| self.target == target)
             && match &annotation.claim {
                 None => true,
                 Some(Claim::Wording(text)) =>
-                    self.diagnostic.message.contains(text)
+                    self.diagnostic.message.contains(*text)
                         || self.diagnostic.children.iter().any(|part| {
-                            part.message.contains(text)
-                                || part.spans.iter().filter_map(|span| span.suggested_replacement.as_deref()).any(|replacement| format!("{}: `{replacement}`", part.message).contains(text))
+                            part.message.contains(*text)
+                                || part.spans.iter().filter_map(|span| span.suggested_replacement.as_deref()).any(|replacement| format!("{}: `{replacement}`", part.message).contains(*text))
                         }),
                 Some(Claim::Edit { applicability, original, replacement }) =>
                     self.diagnostic.children.iter().flat_map(|child| &child.spans).filter(|span| span.suggested_replacement.is_some()).exactly_one().ok().zip(fixture).is_some_and(|(span, source)| {
                         span.suggestion_applicability.as_ref() == Some(applicability)
                             && span.suggested_replacement.as_ref() == Some(replacement)
-                            && root.join(&span.file_name) == site.path
+                            && root.join(&span.file_name) == site.path.as_ref()
                             && span.line_start == site.line
                             && source.get(span.byte_start as usize..span.byte_end as usize) == Some(original)
                     }),
@@ -71,20 +72,6 @@ impl Finding {
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, derive_more::Display)]
-enum Problem {
-    #[display("{site} expects {annotation} and no diagnostic matches")]
-    Missing { site: Site, annotation: Annotation },
-    #[display("{site} reports with no annotation {finding}")]
-    Unexpected { site: Site, finding: Finding },
-    #[display("{} allows {lint}, the lint it exists to exercise", path.display())]
-    Silenced { path: PathBuf, lint: String },
-    #[display("{lint} fires in no fixture")]
-    Unfired { lint: String },
-    #[display("{} names target `{target}`, but Cargo compiled no such target", path.display())]
-    Uncompiled { path: PathBuf, target: String },
-}
 
 #[derive(Debug, Error)]
 enum Failure {
@@ -105,7 +92,7 @@ enum Failure {
     #[error("cargo dylint exited with {status}\n{errors}\n{stderr}")]
     Compile { errors: String, status: ExitStatus, stderr: String },
     #[error("fixtures and lint diagnostics differ\n{}", problems.iter().format("\n"))]
-    Mismatch { problems: Vec<Problem> },
+    Mismatch { problems: Vec<String> },
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -128,10 +115,11 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         command
     };
     let listed = dylint(&["list"]).output().map_err(|source| Failure::Start { source })?;
-    let declared = String::from_utf8_lossy(&listed.stdout)
+    let inventory = String::from_utf8_lossy(&listed.stdout);
+    let declared = inventory
         .lines()
         .filter_map(|line| match line.split_whitespace().next_tuple()? {
-            (lint, "deny" | "forbid" | "warn" | "allow") => Some(lint.to_owned()),
+            (lint, "deny" | "forbid" | "warn" | "allow") => Some(lint),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
@@ -145,14 +133,15 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             Ok::<_, Failure>((path, source))
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let mut cases = BTreeMap::<Site, Case>::new();
-    fixtures.iter().try_for_each(|(path, source)| {
-        Annotation::read(path, source, &declared).map(|rows| {
-            rows.into_iter().for_each(|(line, lint, annotation)| {
-                cases.entry(Site { path: path.clone(), line, lint }).or_default().annotations.push(annotation);
-            })
-        })
-    })?;
+    let mut cases = BTreeMap::<Site<'_>, Case<'_>>::new();
+    fixtures
+        .iter()
+        .flat_map(|(path, source)| Annotation::read(path, source, &declared).map_ok(move |(line, lint, annotation)| (Site { path: Cow::Borrowed(path), line, lint }, annotation)))
+        .try_for_each(|entry| {
+            let (site, annotation) = entry?;
+            cases.entry(site).or_default().annotations.push(annotation);
+            Ok::<_, Failure>(())
+        })?;
     let targets = metadata
         .packages
         .iter()
@@ -167,56 +156,63 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         .map_err(|source| Failure::Start { source })?;
     let mut errors = String::new();
     let mut uncompiled = targets.into_iter().map(|(_, target)| (target.src_path.clone(), target.name.clone())).collect::<BTreeSet<_>>();
-    let mut record = |CompilerMessage { message: diagnostic, target, .. }: CompilerMessage| match &diagnostic.code {
-        Some(code) if declared.contains(&code.code) => {
+    let mut record = |CompilerMessage { message: diagnostic, target, .. }: CompilerMessage| match diagnostic.code.as_ref().and_then(|code| declared.get(code.code.as_str())) {
+        Some(&lint) => {
             let mut primary = diagnostic.spans.iter().filter(|span| span.is_primary);
-            let (path, line, primaries) = primary.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primary.count() + 1));
-            cases.entry(Site { path, line, lint: code.code.clone() }).or_default().findings.push(Finding { target: target.name, primaries, diagnostic });
+            let (path, row, primaries) = primary.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primary.count() + 1));
+            cases.entry(Site { path: Cow::Owned(path), line: row, lint }).or_default().findings.push(Finding { target: target.name, primaries, diagnostic });
         }
-        _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => {
-            errors.extend([diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end(), "\n\n"]);
-        }
+        _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) =>
+            errors.extend([diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end(), "\n\n"]),
         _ => {}
     };
-    let finished = process_results(Message::parse_stream(output.stdout.as_slice()), |messages| {
-        messages.fold(false, |success, message| match message {
-            Message::BuildFinished(build) => build.success,
+    let finished = Message::parse_stream(output.stdout.as_slice())
+        .filter_map_ok(|message| match message {
+            Message::BuildFinished(build) => Some(build.success),
             Message::CompilerArtifact(artifact) => {
                 uncompiled.remove(&(artifact.target.src_path, artifact.target.name));
-                success
+                None
             }
             Message::CompilerMessage(message) => {
                 record(message);
-                success
+                None
             }
-            _ => success,
+            _ => None,
         })
-    })
-    .map_err(Failure::from)?;
-    (output.status.success() && finished && errors.is_empty()).ok_or_else(|| Failure::Compile { errors, status: output.status, stderr: String::from_utf8_lossy(&output.stderr).into_owned() })?;
-    let mut met = BTreeSet::new();
-    let mut problems = cases
-        .into_iter()
-        .flat_map(|(site, Case { annotations, findings })| {
-            let source = fixtures.get(&site.path).map(String::as_str);
-            let offset = annotations.len();
-            let edges = annotations
-                .iter()
-                .enumerate()
-                .cartesian_product(findings.iter().enumerate())
-                .filter_map(|((left, annotation), (right, finding))| finding.matches(annotation, &site, root, source).then_some((left, offset + right)));
-            let graph = UnGraph::<(), (), usize>::from_edges(edges);
-            let paired = maximum_matching(&graph);
-            met.extend((!paired.is_empty()).then(|| site.lint.clone()));
-            let missing =
-                annotations.into_iter().enumerate().filter(|(index, _)| !paired.contains_node(NodeIndex::new(*index))).map(|(_, annotation)| Problem::Missing { site: site.clone(), annotation });
-            let extra =
-                findings.into_iter().enumerate().filter(|(index, _)| !paired.contains_node(NodeIndex::new(offset + index))).map(|(_, finding)| Problem::Unexpected { site: site.clone(), finding });
-            missing.chain(extra).collect::<Vec<_>>()
+        .process_results(|results| results.last())
+        .map_err(Failure::Read)?;
+    (output.status.success() && finished == Some(true) && errors.is_empty()).ok_or_else(|| Failure::Compile {
+        errors,
+        status: output.status,
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })?;
+    let mut problems = Vec::new();
+    let met = cases
+        .iter()
+        .filter_map(|(site, Case { annotations, findings })| {
+            let source = fixtures.get(site.path.as_ref()).map(String::as_str);
+            match (annotations.as_slice(), findings.as_slice()) {
+                ([annotation], [finding]) if finding.matches(annotation, site, root, source) => Some(site.lint),
+                _ => {
+                    let offset = annotations.len();
+                    let edges = annotations
+                        .iter()
+                        .enumerate()
+                        .cartesian_product(findings.iter().enumerate())
+                        .filter_map(|((left, annotation), (right, finding))| finding.matches(annotation, site, root, source).then_some((left, offset + right)));
+                    let graph = UnGraph::<(), (), usize>::from_edges(edges);
+                    let paired = maximum_matching(&graph);
+                    let missing = annotations.iter().enumerate().filter(|(index, _)| !paired.contains_node(NodeIndex::new(*index)));
+                    let extra = findings.iter().enumerate().filter(|(index, _)| !paired.contains_node(NodeIndex::new(offset + index)));
+                    problems.extend(missing.map(|(_, annotation)| format!("{site} expects {annotation} and no diagnostic matches")));
+                    problems.extend(extra.map(|(_, finding)| format!("{site} reports with no annotation {finding}")));
+                    (!paired.is_empty()).then_some(site.lint)
+                }
+            }
         })
-        .collect::<Vec<_>>();
-    problems.extend(declared.difference(&met).cloned().map(|lint| Problem::Unfired { lint }));
-    problems.extend(uncompiled.into_iter().map(|(path, target)| Problem::Uncompiled { path: path.into_std_path_buf(), target }));
+        .collect();
+    problems.extend(declared.difference(&met).map(|lint| format!("{lint} fires in no fixture")));
+    problems.extend(uncompiled.into_iter().map(|(path, target)| format!("{path} names target `{target}`, but Cargo compiled no such target")));
     let allowed = format!("dylint_lib = \"{}\", allow(", name.replace('-', "_"));
     problems.extend(fixtures.iter().flat_map(|(path, text)| {
         let subject =
@@ -225,7 +221,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             .filter_map(|line| line.split_once(&allowed))
             .flat_map(|(_, options)| options.split([',', ')']).map(str::trim))
             .filter(move |&lint| Some(lint) == subject)
-            .map(move |lint| Problem::Silenced { path: path.clone(), lint: lint.to_owned() })
+            .map(move |lint| format!("{} allows {lint}, the lint it exists to exercise", path.display()))
     }));
     Ok(problems.is_empty().ok_or(Failure::Mismatch { problems })?)
 }

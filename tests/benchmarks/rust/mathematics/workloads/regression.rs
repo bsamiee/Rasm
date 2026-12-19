@@ -114,11 +114,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |(&weighting, samples)| {
             let sites = scattered(&mut ChaCha8Rng::seed_from_u64(SEED), samples);
             let clean = DMatrix::from_iterator(1, samples, sites.column_iter().map(quadric));
-            let [rising, falling] = match weighting {
+            let spikes = match weighting {
                 Weighting::Huber => [15.0, -15.0],
                 Weighting::Weighted => [0.0; 2],
             };
-            let spikes = iter::once(rising).chain(iter::repeat_n(0.0, 70)).chain(iter::once(falling)).chain(iter::repeat_n(0.0, 70)).cycle();
+            let spikes = spikes.into_iter().flat_map(|spike| iter::once(spike).chain(iter::repeat_n(0.0, 70))).cycle();
             let measured = DMatrix::from_iterator(1, samples, iter::zip(clean.iter(), spikes).map(|(&value, spike)| value + spike));
             let weights = DVector::from_fn(samples, |sample, _| ((sample % 9) as f64).mul_add(0.25, 0.5));
             Surface {

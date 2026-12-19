@@ -67,7 +67,7 @@ where E: From<OutputError>
 
 pub async fn prompt<T>(ask: impl FnOnce() -> InquireResult<T> + Send + 'static) -> Result<T, OutputError>
 where T: Send + 'static {
-    crate::blocking(move || suspend_tracing_indicatif(ask)).await.map_err(OutputError::Prompt)
+    crate::worker::blocking(move || suspend_tracing_indicatif(ask)).await.map_err(OutputError::Prompt)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -88,18 +88,17 @@ where
         progress.with_filter(IndicatifFilter::new(false)).and_then(layer),
         |Augmented { args, .. }| runtime(args),
         async move |Invocation { args: Augmented { options, args }, executable, styles, folders, filter, parent, settings, export }, mut signals| {
-            crate::blocking(move || {
+            crate::worker::blocking(move || {
                 inquire::set_global_render_config(theme::prompts(&styles));
                 let header = *styles.get_header();
+                let initial_raw = terminal::is_raw_mode_enabled().ok();
                 let outcome = match executor::block_on(select(pin!(work(Invocation { args, executable, styles, folders, filter, parent, settings, export })), signals.next())) {
                     Either::Left((Ok(items), next)) => formats::written(options, header, stdout, pin!(items).take_until(next)),
                     Either::Left((Err(failures), _)) => Err(failures),
                     Either::Right(_) => Ok(ExitCode::TempFail),
                 };
-                let cooked = cfg_select! {
-                    windows => terminal::is_raw_mode_enabled().and_then(|raw| raw.then(terminal::disable_raw_mode).unwrap_or(Ok(()))),
-                    _ => terminal::disable_raw_mode(),
-                };
+                let restored = |raw: bool| raw.then(terminal::disable_raw_mode).transpose().map(drop);
+                let cooked = initial_raw.into_iter().filter(|raw| !raw).try_for_each(|_| terminal::is_raw_mode_enabled().and_then(restored));
                 outcome.map_or_else(Validated::Fail, Validated::Good).map2(Validated::from(cooked.map_err(|source| E::from(OutputError::Prompt(InquireError::IO(source))))), |status, ()| status).ok()
             })
             .await

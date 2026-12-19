@@ -16,18 +16,25 @@ use serde_json::{Value, json};
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::{Failure, composed, layer, meters, name, node, object_schemas, path, schemas};
+use crate::{Failure, composed, layer, meters, node, objects, path, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn build_alignment(horizontal: Vec<Value>, vertical: Vec<Value>, cant: Vec<Value>, evaluation: &Evaluation) -> Result<(Alignment, Vec<IfcError>), Failure> {
+fn build_alignment(
+    horizontal: impl IntoIterator<Item = Value>,
+    vertical: impl IntoIterator<Item = Value>,
+    cant: impl IntoIterator<Item = Value>,
+    evaluation: &Evaluation,
+) -> Result<(Alignment, Vec<IfcError>), Failure> {
     let root_path = path("Align")?;
     let layout_id = "bsi::ifc::alignment";
-    let layouts = [("H", "bsi::ifc::alignmenthorizontalsegment", horizontal), ("V", "bsi::ifc::alignmentverticalsegment", vertical), ("C", "bsi::ifc::alignmentcantsegment", cant)];
-    let definitions = object_schemas(core::iter::once(layout_id).chain(layouts.iter().map(|&(_, id, _)| id)))
-        .into_iter()
-        .chain(schemas([(STATION.id, DataType::Real { quantity_kind: Some(rasm_ifc::QuantityKind::Length) })]))
-        .collect();
+    let layouts = [
+        ("H", "bsi::ifc::alignmenthorizontalsegment", horizontal.into_iter().collect::<Vec<_>>()),
+        ("V", "bsi::ifc::alignmentverticalsegment", vertical.into_iter().collect()),
+        ("C", "bsi::ifc::alignmentcantsegment", cant.into_iter().collect()),
+    ];
+    let definitions =
+        schemas(objects(core::iter::once(layout_id).chain(layouts.iter().map(|&(_, id, _)| id))).chain([(STATION.id, DataType::Real { quantity_kind: Some(rasm_ifc::QuantityKind::Length) })]));
     let layouts = layouts
         .into_iter()
         .filter(|(_, _, segments)| !segments.is_empty())
@@ -35,11 +42,11 @@ fn build_alignment(horizontal: Vec<Value>, vertical: Vec<Value>, cant: Vec<Value
             let segments = segments.into_iter().enumerate().map(|(index, segment)| path(&format!("{label}_{index}")).map(|at| node(at, [(id, segment)]))).collect::<Result<Vec<_>, _>>()?;
             let references = segments.iter().map(|segment| json!({ "ref": segment.path })).collect::<Vec<_>>();
             let layout = node(path(label)?, [(layout_id, json!({ "segments": references }))]);
-            Ok::<_, Failure>((name(label)?, layout, segments))
+            Ok::<_, Failure>((layout, segments))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let root = Node { children: layouts.iter().map(|(label, layout, _)| (label.clone(), Some(layout.path.clone()))).collect(), ..Node::new(root_path.clone()) };
-    let nodes = layouts.into_iter().flat_map(|(_, layout, nodes)| nodes.into_iter().chain([layout])).chain([root]).collect();
+    let root = Node { children: layouts.iter().map(|(layout, _)| (layout.path.head().clone(), Some(layout.path.clone()))).collect(), ..Node::new(root_path.clone()) };
+    let nodes = layouts.into_iter().flat_map(|(layout, nodes)| nodes.into_iter().chain([layout])).chain([root]).collect();
     let model = composed(layer("aln", definitions, nodes))?;
     Alignment::new(&model, &root_path, evaluation).map_err(Failure::from)
 }
@@ -60,8 +67,7 @@ fn cant(geometry: &str, length: f64, [start_left, end_left]: [f64; 2]) -> Value 
 fn horizontal_circular_arc_clothoid_and_vertical_parabola_match_analytical_oracles() -> Result<(), Failure> {
     let radius = 100.0;
     let arc_len = radius * FRAC_PI_2;
-    let (arc, errs) =
-        build_alignment(vec![horizontal("CIRCULARARC", arc_len, [0.0; 2], 0.0, [radius; 2])], vec![vertical("PARABOLICARC", arc_len, 10.0, [0.02, -0.02])], Vec::new(), &Evaluation { .. })?;
+    let (arc, errs) = build_alignment([horizontal("CIRCULARARC", arc_len, [0.0; 2], 0.0, [radius; 2])], Some(vertical("PARABOLICARC", arc_len, 10.0, [0.02, -0.02])), None, &Evaluation { .. })?;
     assert!(errs.is_empty());
     let end = arc.station(Length::new::<meter>(arc_len)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(end.translation.x, radius, epsilon = 1.0e-9);
@@ -73,7 +79,7 @@ fn horizontal_circular_arc_clothoid_and_vertical_parabola_match_analytical_oracl
 
     let l_cloth = 80.0;
     let r_end = 200.0;
-    let (cloth, errs_c) = build_alignment(vec![horizontal("CLOTHOID", l_cloth, [0.0; 2], 0.0, [0.0, r_end])], Vec::new(), Vec::new(), &Evaluation { .. })?;
+    let (cloth, errs_c) = build_alignment([horizontal("CLOTHOID", l_cloth, [0.0; 2], 0.0, [0.0, r_end])], None, None, &Evaluation { .. })?;
     assert!(errs_c.is_empty());
     let gl = GaussLegendre::new(const { NonZero::new(32).unwrap() });
     let want_x = gl.integrate(0.0, l_cloth, |station| (station * station / (2.0 * r_end * l_cloth)).cos());
@@ -95,7 +101,7 @@ fn horizontal_transitions_have_their_published_quarter_station_curvature_and_con
     let (length, radius) = (80.0, 200.0);
     let mut transition = horizontal(geometry, length, [0.0; 2], 0.0, [0.0, radius]);
     transition["GravityCenterLineHeight"] = json!(0.0);
-    let (alignment, errors) = build_alignment(vec![transition], Vec::new(), Vec::new(), &Evaluation { .. })?;
+    let (alignment, errors) = build_alignment([transition], None, None, &Evaluation { .. })?;
     assert!(errors.is_empty(), "valid transition returned errors");
     let heading = |station| alignment.station(Length::new::<meter>(station)).map(|frame| frame.rotation.euler_angles().2).ok_or(Failure::Missing(Location::caller()));
     let step = 0.001;
@@ -118,7 +124,7 @@ fn horizontal_transitions_have_their_published_quarter_station_curvature_and_con
 #[case::viennese("VIENNESEBEND", 289.0 / 4096.0)]
 fn cant_laws_produce_centerline_height_and_roll_for_rail_head_separation(#[case] geometry: &str, #[case] progress: f64) -> Result<(), Failure> {
     let (alignment, errors) =
-        build_alignment(vec![horizontal("LINE", 80.0, [0.0; 2], 0.0, [0.0; 2])], Vec::new(), vec![cant(geometry, 80.0, [0.0, 0.2])], &Evaluation { rail_head_distance: Some(meters(2.0)?), .. })?;
+        build_alignment([horizontal("LINE", 80.0, [0.0; 2], 0.0, [0.0; 2])], None, Some(cant(geometry, 80.0, [0.0, 0.2])), &Evaluation { rail_head_distance: Some(meters(2.0)?), .. })?;
     assert!(errors.is_empty(), "valid cant returned errors");
     let frame = alignment.station(Length::new::<meter>(20.0)).ok_or(Location::caller())?;
     assert_abs_diff_eq!(frame.translation.z, 0.1 * progress, epsilon = 1.0e-10);
@@ -129,8 +135,7 @@ fn cant_laws_produce_centerline_height_and_roll_for_rail_head_separation(#[case]
 #[test]
 fn cubic_horizontal_segment_and_vertical_circular_arc_match_coordinate_equations() -> Result<(), Failure> {
     let (length, terminal_radius) = (80.0, 200.0);
-    let (alignment, errors) =
-        build_alignment(vec![horizontal("CUBIC", length, [0.0; 2], 0.0, [0.0, terminal_radius])], vec![vertical("CIRCULARARC", length, 0.0, [0.0, 0.2])], Vec::new(), &Evaluation { .. })?;
+    let (alignment, errors) = build_alignment([horizontal("CUBIC", length, [0.0; 2], 0.0, [0.0, terminal_radius])], Some(vertical("CIRCULARARC", length, 0.0, [0.0, 0.2])), None, &Evaluation { .. })?;
     assert!(errors.is_empty(), "valid cubic and vertical arc returned errors");
     let vertical_radius = length / 0.2_f64.atan().sin();
     let end = alignment.station(Length::new::<meter>(length)).ok_or(Location::caller())?;
@@ -145,12 +150,8 @@ fn cubic_horizontal_segment_and_vertical_circular_arc_match_coordinate_equations
 #[case::combined_horizontal_and_vertical(0.01)]
 fn alignment_polyline_bounds_spatial_chord_sagitta(#[case] vertical_curvature: f64) -> Result<(), Failure> {
     let (radius, span, sagitta) = (100.0, 40.0, 0.125);
-    let (alignment, errors) = build_alignment(
-        vec![horizontal("CIRCULARARC", span, [0.0; 2], 0.0, [radius; 2])],
-        vec![vertical("PARABOLICARC", span, 0.0, [0.0, vertical_curvature * span])],
-        Vec::new(),
-        &Evaluation { .. },
-    )?;
+    let (alignment, errors) =
+        build_alignment([horizontal("CIRCULARARC", span, [0.0; 2], 0.0, [radius; 2])], Some(vertical("PARABOLICARC", span, 0.0, [0.0, vertical_curvature * span])), None, &Evaluation { .. })?;
     assert!(errors.is_empty(), "valid spatial alignment returned errors");
     let polyline = alignment.polyline(meters(sagitta)?).ok_or(Location::caller())?;
     let vertices = polyline.vertices();
@@ -174,7 +175,7 @@ fn alignment_polyline_bounds_spatial_chord_sagitta(#[case] vertical_curvature: f
 #[test]
 fn cant_exceeding_rail_head_distance_is_refused_with_fault_cant() -> Result<(), Failure> {
     let (_, errs) =
-        build_alignment(vec![horizontal("LINE", 50.0, [0.0; 2], 0.0, [0.0; 2])], Vec::new(), vec![cant("CONSTANTCANT", 50.0, [2.0; 2])], &Evaluation { rail_head_distance: Some(meters(1.435)?), .. })?;
+        build_alignment([horizontal("LINE", 50.0, [0.0; 2], 0.0, [0.0; 2])], None, Some(cant("CONSTANTCANT", 50.0, [2.0; 2])), &Evaluation { rail_head_distance: Some(meters(1.435)?), .. })?;
     assert_eq!(errs.len(), 1);
     assert_matches!(
         errs.first(),
@@ -186,12 +187,7 @@ fn cant_exceeding_rail_head_distance_is_refused_with_fault_cant() -> Result<(), 
 
 #[test]
 fn negative_segment_length_does_not_corrupt_subsequent_horizontal_stations() -> Result<(), Failure> {
-    let (aln, errs) = build_alignment(
-        [(0.0, 10.0), (10.0, -5.0), (10.0, 20.0)].into_iter().map(|(x, length)| horizontal("LINE", length, [x, 0.0], 0.0, [0.0; 2])).collect(),
-        Vec::new(),
-        Vec::new(),
-        &Evaluation { .. },
-    )?;
+    let (aln, errs) = build_alignment([(0.0, 10.0), (10.0, -5.0), (10.0, 20.0)].map(|(x, length)| horizontal("LINE", length, [x, 0.0], 0.0, [0.0; 2])), None, None, &Evaluation { .. })?;
     assert_eq!(errs.len(), 1);
     assert_matches!(
         &errs[0],
@@ -206,7 +202,7 @@ fn negative_segment_length_does_not_corrupt_subsequent_horizontal_stations() -> 
 
 #[test]
 fn projection_clamps_to_alignment_endpoints_without_returning_none() -> Result<(), Failure> {
-    let (aln, _) = build_alignment(vec![horizontal("LINE", 100.0, [0.0; 2], 0.0, [0.0; 2])], Vec::new(), Vec::new(), &Evaluation { tolerance: None, .. })?;
+    let (aln, _) = build_alignment([horizontal("LINE", 100.0, [0.0; 2], 0.0, [0.0; 2])], None, None, &Evaluation { tolerance: None, .. })?;
     let before = aln.projection(Point3::new(-0.5, 1.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
     assert_abs_diff_eq!(before.station.get::<meter>(), 0.0, epsilon = 1.0e-9);
     let after = aln.projection(Point3::new(100.5, -2.0, 0.0), meters(0.1)?).ok_or(Location::caller())?;
@@ -216,7 +212,7 @@ fn projection_clamps_to_alignment_endpoints_without_returning_none() -> Result<(
 
 #[property_test]
 fn alignment_projection_recovers_station_and_tangent_matches_finite_difference(#[strategy = 1.0_f64..79.0] station: f64, #[strategy = -2.0_f64..2.0] lat: f64) {
-    let (aln, _) = build_alignment(vec![horizontal("CLOTHOID", 80.0, [0.0; 2], 0.3, [0.0, 150.0])], Vec::new(), Vec::new(), &Evaluation { .. })?;
+    let (aln, _) = build_alignment([horizontal("CLOTHOID", 80.0, [0.0; 2], 0.3, [0.0, 150.0])], None, None, &Evaluation { .. })?;
     let lr = LinearReference { station: Length::new::<meter>(station), offset_lateral: Length::new::<meter>(lat), offset_vertical: Length::new::<meter>(0.0), cartesian_point: [0.0; 3] };
     let placed = aln.placement(&lr).ok_or_else(|| TestCaseError::fail("placement"))?;
     let proj = aln.projection(Point3::from(placed.translation.vector), meters(0.05)?).ok_or_else(|| TestCaseError::fail("projection"))?;

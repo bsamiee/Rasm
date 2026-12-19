@@ -15,7 +15,7 @@ use typed_floats::as_const;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
-use super::{INK, ROW, TOLERANCE, grid_origin, key, stroke_paths};
+use super::{INK, ROW, TOLERANCE, grid_origin, key, key_digest, ordered_keys, stroke_paths};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,7 +53,6 @@ struct Facade {
     projection: Projection,
     crease: Deflection,
     expected: Vec<[u64; 5]>,
-    visible: usize,
 }
 
 struct Overdrawn {
@@ -62,20 +61,10 @@ struct Overdrawn {
     expected: Vec<[u64; 4]>,
 }
 
-struct Facing {
-    view: View,
-    area: f64,
-}
-
 struct Sunlit {
     view: View,
     sun: UnitVector3<f64>,
     bays: u32,
-}
-
-struct Finned {
-    view: View,
-    fins: usize,
 }
 
 impl Sunlit {
@@ -115,13 +104,11 @@ fn view(bodies: Vec<Body>, bays: u32) -> View {
     must(View::new(Isometry3::identity(), projection(bays), bodies, crease(), TOLERANCE, None).map_err(Refused::joining("view refused the fixture bodies")))
 }
 
-fn spans(path: &BezPath) -> impl Iterator<Item = [Point; 2]> {
-    path.segments().filter(|segment| segment.start().distance(segment.end()) > TOLERANCE.get()).map(|segment| [segment.start(), segment.end()])
-}
+fn spans(path: &BezPath) -> impl Iterator<Item = [Point; 2]> { path.segments().map(|segment| [segment.start(), segment.end()]).filter(|&[start, end]| start.distance(end) > TOLERANCE.get()) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     const EDGES: [u32; 2] = [1_000, 100_000];
     const BAYS: [u32; 2] = [10, 1_000];
     Case::per_call(
@@ -148,7 +135,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     })
                     .sorted_unstable()
                     .collect(),
-                visible: (4 * bays).strict_cast::<usize>(),
             }
         },
         |facade| facade.bodies.clone(),
@@ -156,111 +142,94 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |facade, built| {
             let view = built.as_ref().map_err(Refused::joining("view refused the facade"))?;
             let found = view.edges().map_err(Refused::joining("edges refused the view"))?;
-            let mut keys = found
-                .iter()
-                .flat_map(|edge| {
+            let keys = ordered_keys(
+                found.iter().flat_map(|edge| {
                     let front = u64::from(edge.class.visibility == Visibility::Visible);
                     spans(&edge.path).map(move |ends| {
                         let [x0, y0, x1, y1] = key(ends)?;
                         Some([front, x0, y0, x1, y1])
                     })
-                })
-                .collect::<Option<Vec<_>>>()
-                .or_refuse("edge off the fixture grid")?;
+                }),
+                "edge off the fixture grid",
+            )?;
             Refused::unless(found.iter().all(|edge| edge.class.kind == EdgeKind::Boundary), "disjoint panels hold boundary features alone")?;
-            Refused::equal(keys.iter().filter(|&&[front, ..]| front == 1).count(), facade.visible, "front-most segment count")?;
-            keys.sort_unstable();
             Refused::unless(keys == facade.expected, "visible and hidden edges match the analytic facade")?;
-            Ok(digest(facade.expected.iter().flatten().map(|word| word.to_le_bytes())))
+            Ok(key_digest(&keys))
         },
     )
-    .map(Case::pooled)
-    .chain(
-        Case::per_call(
-            EDGES,
-            |count| Id::new("view-strokes", Elevation::Overdraw.into(), Size::new(u64::from(count), "edges")),
-            |count| {
-                let bays = count / (4 * LAYERS);
-                let stacked = view(panels(bays, LAYERS, 0.0).map(|(_, panel)| panel.body()).collect(), bays);
-                Overdrawn {
-                    edges: must(stacked.edges().map_err(Refused::joining("edges refused the fixture view"))),
-                    styles: EnumMap::from_fn(|class: Class| {
-                        (
-                            match class.visibility {
-                                Visibility::Visible => Pen { width: as_const!(PositiveFinite, 0.35), color: INK, .. },
-                                Visibility::Hidden => Pen { width: as_const!(PositiveFinite, 0.18), color: INK, .. },
-                            },
-                            None,
-                        )
-                    }),
-                    expected: panels(bays, 1, 0.0)
-                        .flat_map(|(_, panel)| panel.bounds.path_segments(0.0))
-                        .map(|side| must(key([side.start(), side.end()]).ok_or("fixture side off the grid")))
-                        .sorted_unstable()
-                        .collect(),
-                }
-            },
-            |overdrawn| overdrawn.edges.clone(),
-            |overdrawn, edges| strokes(edges, &overdrawn.styles, TOLERANCE),
-            |overdrawn, drawn| {
-                let drawn = drawn.as_ref().map_err(Refused::joining("strokes refused the edges"))?;
-                let mut keys = stroke_paths(drawn).flat_map(|path| spans(path).map(key)).collect::<Option<Vec<_>>>().or_refuse("stroke off the fixture grid")?;
-                keys.sort_unstable();
-                Refused::unless(keys == overdrawn.expected, "no coincident stroke remains")?;
-                Ok(digest(overdrawn.expected.iter().flatten().map(|word| word.to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            EDGES,
-            |count| Id::new("visible-faces", "facade", Size::new(u64::from(count), "edges")),
-            |count| {
-                let bays = count / 4;
-                Facing { view: view(panels(bays, 1, 0.0).map(|(_, panel)| panel.body()).collect(), bays), area: PANEL * PANEL * f64::from(bays) }
-            },
-            |facing| facing.view.faces(),
-            |facing, found| {
-                let found = found.as_ref().map_err(Refused::joining("faces refused the view"))?;
-                Refused::near(found.iter().map(|face| face.region.area().abs()).sum::<f64>(), facing.area, 1.0e-6 * facing.area, "visible face areas sum to the silhouette")?;
-                Ok(digest([found.len().to_le_bytes()]))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            BAYS,
-            |count| Id::new("shadows", "brise-soleil", Size::new(u64::from(count), "bays")),
-            |count| Sunlit {
-                view: view(
-                    (0..count)
-                        .flat_map(|index| {
-                            let origin = grid_origin(index, BAY);
-                            [Panel { bounds: Rect::from_origin_size(origin, (PANEL, PANEL)), depth: -4.0 }, Panel {
-                                bounds: Rect::from_origin_size(origin + Vec2::new(4.0, 4.0), (2.0, 2.0)),
-                                depth: -2.0,
-                            }]
+    .chain(Case::per_call(
+        EDGES,
+        |count| Id::new("view-strokes", Elevation::Overdraw.into(), Size::new(u64::from(count), "edges")),
+        |count| {
+            let bays = count / (4 * LAYERS);
+            let stacked = view(panels(bays, LAYERS, 0.0).map(|(_, panel)| panel.body()).collect(), bays);
+            Overdrawn {
+                edges: must(stacked.edges().map_err(Refused::joining("edges refused the fixture view"))),
+                styles: EnumMap::from_fn(|class: Class| {
+                    (
+                        match class.visibility {
+                            Visibility::Visible => Pen { width: as_const!(PositiveFinite, 0.35), color: INK, .. },
+                            Visibility::Hidden => Pen { width: as_const!(PositiveFinite, 0.18), color: INK, .. },
+                        },
+                        None,
+                    )
+                }),
+                expected: panels(bays, 1, 0.0)
+                    .flat_map(|(_, panel)| panel.bounds.path_segments(0.0))
+                    .map(|side| must(key([side.start(), side.end()]).ok_or("fixture side off the grid")))
+                    .sorted_unstable()
+                    .collect(),
+            }
+        },
+        |overdrawn| overdrawn.edges.clone(),
+        |overdrawn, edges| strokes(edges, &overdrawn.styles, TOLERANCE),
+        |overdrawn, drawn| {
+            let drawn = drawn.as_ref().map_err(Refused::joining("strokes refused the edges"))?;
+            let keys = ordered_keys(stroke_paths(drawn).flat_map(|path| spans(path).map(key)), "stroke off the fixture grid")?;
+            Refused::unless(keys == overdrawn.expected, "no coincident stroke remains")?;
+            Ok(key_digest(&keys))
+        },
+    ))
+    .chain(Case::new(
+        EDGES,
+        |count| Id::new("visible-faces", "facade", Size::new(u64::from(count), "edges")),
+        |count| {
+            let bays = count / 4;
+            (view(panels(bays, 1, 0.0).map(|(_, panel)| panel.body()).collect(), bays), PANEL * PANEL * f64::from(bays))
+        },
+        |(view, _)| view.faces(),
+        |(_, area), found| {
+            let found = found.as_ref().map_err(Refused::joining("faces refused the view"))?;
+            Refused::near(found.iter().map(|face| face.region.area().abs()).sum::<f64>(), *area, 1.0e-6 * area, "visible face areas sum to the silhouette")?;
+            Ok(digest([found.len().to_le_bytes()]))
+        },
+    ))
+    .chain(Case::new(
+        BAYS,
+        |count| Id::new("shadows", "brise-soleil", Size::new(u64::from(count), "bays")),
+        |count| Sunlit {
+            view: view(
+                (0..count)
+                    .flat_map(|index| {
+                        let origin = grid_origin(index, BAY);
+                        [Panel { bounds: Rect::from_origin_size(origin, (PANEL, PANEL)), depth: -4.0 }, Panel { bounds: Rect::from_origin_size(origin + Vec2::new(4.0, 4.0), (2.0, 2.0)), depth: -2.0 }]
                             .map(Panel::body)
-                        })
-                        .collect(),
-                    count,
-                ),
-                sun: Unit::new_normalize(Vector3::new(1.0, 0.0, 1.0)),
-                bays: count,
-            },
-            |sunlit| shadows(&sunlit.view, sunlit.sun, None),
-            Sunlit::checked,
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            BAYS,
-            |count| Id::new("sections", "brise-soleil", Size::new(u64::from(count), "bays")),
-            |count| Finned {
-                view: view(
+                    })
+                    .collect(),
+                count,
+            ),
+            sun: Unit::new_normalize(Vector3::new(1.0, 0.0, 1.0)),
+            bays: count,
+        },
+        |sunlit| shadows(&sunlit.view, sunlit.sun, None),
+        Sunlit::checked,
+    ))
+    .chain(Case::new(
+        BAYS,
+        |count| Id::new("sections", "brise-soleil", Size::new(u64::from(count), "bays")),
+        |count| {
+            (
+                view(
                     (0..count)
                         .map(|index| {
                             let Point { x, y } = grid_origin(index, BAY);
@@ -270,20 +239,20 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         .collect(),
                     count,
                 ),
-                fins: count.strict_cast::<usize>(),
-            },
-            |finned| finned.view.sections(),
-            |finned, cut| {
-                let cut = cut.as_ref().map_err(Refused::joining("sections refused the view"))?;
-                Refused::equal(cut.len(), finned.fins, "one section per fin")?;
-                Refused::unless(cut.iter().map(|(body, _)| body).all_unique(), "each fin cuts once")?;
-                cut.iter().try_for_each(|(_, region)| {
-                    Refused::near(region.area().abs(), PANEL * FIN, 1.0e-6, "section area equals the fin profile")?;
-                    Refused::near(region.perimeter(TOLERANCE.get()), 2.0 * (PANEL + FIN), 1.0e-6, "cut length equals the fin perimeter")
-                })?;
-                Ok(digest([cut.len().to_le_bytes()]))
-            },
-        )
-        .map(Case::pooled),
-    )
+                count.strict_cast::<usize>(),
+            )
+        },
+        |(view, _)| view.sections(),
+        |(_, fins), cut| {
+            let cut = cut.as_ref().map_err(Refused::joining("sections refused the view"))?;
+            Refused::equal(cut.len(), *fins, "one section per fin")?;
+            Refused::unless(cut.iter().map(|(body, _)| body).all_unique(), "each fin cuts once")?;
+            cut.iter().try_for_each(|(_, region)| {
+                Refused::near(region.area().abs(), PANEL * FIN, 1.0e-6, "section area equals the fin profile")?;
+                Refused::near(region.perimeter(TOLERANCE.get()), 2.0 * (PANEL + FIN), 1.0e-6, "cut length equals the fin perimeter")
+            })?;
+            Ok(digest([cut.len().to_le_bytes()]))
+        },
+    ))
+    .map(Case::pooled)
 }

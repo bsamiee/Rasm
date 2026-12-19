@@ -80,6 +80,8 @@ pub enum BcfError {
     Duplicate { entry: Box<str>, collision: Collision },
     #[error("BCF topic {topic} names absent {guid}")]
     Dangling { topic: TypedUuid<Topic>, guid: Guid },
+    #[error("BCF entry {entry} identifies {found} instead of {expected}")]
+    MismatchedGuid { entry: Box<str>, expected: Guid, found: Guid },
 }
 
 impl From<BcfError> for NEVec<BcfError> {

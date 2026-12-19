@@ -2,6 +2,7 @@ use core::fmt;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -23,13 +24,30 @@ pub struct Root {
     pub directory: Dir,
 }
 
+impl Root {
+    fn open(path: FsRoot) -> FileResult<Self> {
+        let directory = Dir::open_ambient_dir(path.path(), ambient_authority()).map_err(|error| FileError::from_io(error, path.path()))?;
+        Ok(Self { path, directory })
+    }
+
+    fn at<T>(&self, path: &VirtualPath, operation: impl FnOnce(&Dir, &Path) -> io::Result<T>) -> FileResult<T> {
+        let relative = path.realize(Path::new("."))?;
+        operation(&self.directory, &relative).map_err(|error| match error.kind() {
+            io::ErrorKind::IsADirectory => FileError::IsDirectory,
+            _ => FileError::from_io(error, &self.path.path().join(relative)),
+        })
+    }
+
+    fn read(&self, path: &VirtualPath) -> FileResult<Bytes> { self.at(path, |directory, relative| directory.read(relative)).map(Bytes::new) }
+}
+
 #[derive(Debug, Default)]
 pub struct Files {
     pub root: Option<Root>,
     pub overlay: HashMap<FileId, Bytes>,
     pub diagrams: HashMap<FileId, Bytes>,
     pub packages: Option<SystemPackages>,
-    pub package_roots: papaya::HashMap<PackageSpec, Root>,
+    pub package_roots: papaya::HashMap<PackageSpec, OnceLock<Root>>,
     pub locked: Option<HashSet<PackageSpec>>,
 }
 
@@ -42,10 +60,8 @@ impl Files {
             (VirtualRoot::Project, None, _) => Err(FileError::NotFound(PathBuf::from(id.vpath().get_without_slash()))),
             (VirtualRoot::Package(spec), _, Some(packages)) if self.locked.as_ref().is_none_or(|locked| locked.contains(spec)) => {
                 let roots = self.package_roots.pin();
-                within(match roots.get(spec) {
-                    Some(root) => root,
-                    None => roots.get_or_insert(spec.clone(), opened(packages.obtain(spec)?)?),
-                })
+                let root = roots.get(spec).unwrap_or_else(|| roots.get_or_insert_with(spec.clone(), OnceLock::new));
+                within(root.get_or_try_init(|| Root::open(packages.obtain(spec)?))?)
             }
             (VirtualRoot::Package(spec), ..) => Err(FileError::Package(PackageError::NotFound(spec.clone()))),
         }
@@ -54,10 +70,7 @@ impl Files {
     pub fn resolve(&self, id: FileId) -> FileResult<Option<PathBuf>> {
         match self.memory(id) {
             Some(_) => Ok(None),
-            None => self.rooted(id, |root| {
-                let path = root.path.resolve(id.vpath())?;
-                root.directory.canonicalize(id.vpath().get_without_slash()).map(|real| Some(root.path.path().join(real))).map_err(|error| FileError::from_io(error, &path))
-            }),
+            None => self.rooted(id, |root| root.at(id.vpath(), |directory, relative| directory.canonicalize(relative)).map(|real| Some(root.path.path().join(real)))),
         }
     }
 }
@@ -66,22 +79,9 @@ impl FileLoader for Files {
     fn load(&self, id: FileId) -> FileResult<Bytes> {
         match self.memory(id) {
             Some(bytes) => Ok(bytes.clone()),
-            None => self.rooted(id, |root| read(root, id.vpath())),
+            None => self.rooted(id, |root| root.read(id.vpath())),
         }
     }
-}
-
-fn opened(path: FsRoot) -> FileResult<Root> {
-    let directory = Dir::open_ambient_dir(path.path(), ambient_authority()).map_err(|error| FileError::from_io(error, path.path()))?;
-    Ok(Root { path, directory })
-}
-
-fn read(root: &Root, path: &VirtualPath) -> FileResult<Bytes> {
-    let real = root.path.resolve(path)?;
-    root.directory.read(path.get_without_slash()).map(Bytes::new).map_err(|error| match error.kind() {
-        io::ErrorKind::IsADirectory => FileError::IsDirectory,
-        _ => FileError::from_io(error, &real),
-    })
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -118,15 +118,16 @@ pub fn template(packages: &SystemPackages, spec: &PackageSpec) -> Result<(HashMa
     }
     let project = |path| RootedPath::new(VirtualRoot::Project, path).intern();
     let instantiated = try bikeshed FileResult<_> {
-        let root = opened(packages.obtain(spec)?)?;
-        let manifest = toml::from_slice::<PackageManifest>(&read(&root, &VirtualPath::new("typst.toml").map_err(other)?)?).map_err(other)?;
+        let root = Root::open(packages.obtain(spec)?)?;
+        let manifest = toml::from_slice::<PackageManifest>(&root.read(&VirtualPath::new("typst.toml").map_err(other)?)?).map_err(other)?;
         manifest.validate(spec).map_err(|message| PackageError::Other(Some(message)))?;
         let template = manifest.template.ok_or_else(|| PackageError::Other(Some(eco_format!("{spec} holds no template"))))?;
         let path = VirtualPath::new(&template.path).map_err(other)?;
-        let real = root.path.resolve(&path)?;
         let mut entries = HashMap::new();
-        root.directory.open_dir(path.get_without_slash()).and_then(|directory| files(&directory, Path::new(""), &mut entries)).map_err(|error| FileError::from_io(error, &real))?;
-        (entries, project(VirtualPath::new(&template.entrypoint).map_err(other)?))
+        root.at(&path, |directory, relative| files(&directory.open_dir(relative)?, Path::new(""), &mut entries))?;
+        let main = project(VirtualPath::new(&template.entrypoint).map_err(other)?);
+        entries.contains_key(&main).ok_or_else(|| FileError::NotFound(root.path.path().join(path.get_without_slash()).join(main.vpath().get_without_slash())))?;
+        (entries, main)
     };
     instantiated.map_err(|source| TypstError::Template { spec: spec.clone(), source })
 }

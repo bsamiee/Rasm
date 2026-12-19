@@ -3,14 +3,12 @@ use core::iter;
 use core::num::NonZero;
 use core::range::Range;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use enum_map::EnumMap;
 use itertools::Itertools as _;
 use kurbo::{Affine, Axis, BezPath, Line, PathSeg, Point, Rect, Shape as _, Vec2};
-use linesweeper::FillRule;
 use nonempty_collections::NEVec;
-use rasm_drawing::regions::Region;
 use rasm_drawing::strokes::Pen;
 use rasm_drawing::text::{Anchor, Baseline};
 use rasm_drawing::{Placement, cleanup};
@@ -18,12 +16,13 @@ use typed_floats::InvalidNumber;
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use crate::error::{validated, within};
+use crate::annotations::drawn;
+use crate::errors::{Geometry, Subject, validated, within};
 use crate::graphics::{joined, stroked, transformed};
 use crate::legends::{self, Swatch};
 use crate::paths::edges;
 use crate::text::{Label, Typesetter, fraction};
-use crate::{Content, DraftingError, Geometry, Graphics, Subject, drawn};
+use crate::{Content, DraftingError, Graphics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,11 +74,6 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         iter::zip(span, affected).filter(|&(index, _)| open(index)).for_each(|(_, size)| *size += share);
     }
 
-    fn merged<I>(cells: I) -> HashSet<(usize, usize)>
-    where I: IntoIterator<Item = (Range<usize>, Range<usize>)> {
-        cells.into_iter().flat_map(|(crossing, along)| crossing.into_iter().skip(1).flat_map(move |boundary| along.into_iter().map(move |index| (boundary, index)))).collect()
-    }
-
     let Table { at, columns, rows: lines, header, rules, height } = table;
     let gap = style.gap.get();
     let accuracy = style.tolerance.get();
@@ -96,7 +90,10 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let cursor = last.filter(|&(previous, _)| previous == row).map_or_default(|(_, end)| end);
                 let column = (cursor..count).find(|&index| free[index] <= row).unwrap_or(count);
                 let end = column.saturating_add(NonZero::<usize>::from(cell.columns).get());
-                let limit = [header, depth].into_iter().find(|&boundary| row < boundary).unwrap_or(depth);
+                let limit = match row {
+                    row if row < header => header,
+                    _ => depth,
+                };
                 let bottom = row.saturating_add(NonZero::<usize>::from(cell.rows).get()).min(limit);
                 *last = Some((row, end));
                 Some(match (columns.get(column), free.get_mut(column..end).filter(|spanned| spanned.iter().max() <= Some(&row))) {
@@ -113,7 +110,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let open = |index: usize| columns[index].width.is_none();
     let mut set = |cell: &Cell, lead: Column, max_advance: Option<PositiveFinite>| {
         let content = match &cell.content {
-            Content::Label(label) => Cow::Owned(Content::Label(Label { max_advance: max_advance.or(label.max_advance), ..label.clone() })),
+            Content::Label(label) => Cow::Owned(Content::Label(Label { max_advance: iter::chain(max_advance, label.max_advance).min(), ..label.clone() })),
             other @ (Content::Symbol(_) | Content::Control(_)) => Cow::Borrowed(other),
         };
         let graphics = drawn(typesetter, style, placement, &content, Point::ORIGIN, cell.anchor.unwrap_or(lead.anchor), Baseline::Top)?;
@@ -135,7 +132,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 &Subject::Cell { row: rows.start, column: span.start },
                 sized.unwrap_or_else(|| {
                     PositiveFinite::new(gap.mul_add(-2.0, widths[span].iter().sum::<f64>()))
-                        .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| {
+                        .map_err(|(InvalidNumber::NaN | InvalidNumber::Infinite | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Zero)| {
                             DraftingError::Geometry(Geometry::Gap).into()
                         })
                         .and_then(|advance| set(cell, lead, Some(advance)))
@@ -170,7 +167,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         after.get(after.partition_point(|&boundary| tops[boundary] - tops[start] <= room).saturating_sub(1)).copied().unwrap_or(depth)
     };
     let segments = iter::successors(Some(Range::from(header..page_end(header))), |page| (page.end < depth).then(|| Range::from(page.end..page_end(page.end))));
-    let ruled = |axis: Axis, positions: &[f64], spans: &[f64], gaps: &HashSet<(usize, usize)>, rule: Rule| {
+    let ruled = |axis: Axis, positions: &[f64], spans: &[f64], gaps: &HashMap<usize, Vec<Range<usize>>>, rule: Rule| {
         positions
             .iter()
             .copied()
@@ -183,9 +180,15 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 Rule::Columns | Rule::Border => true,
             })
             .flat_map(|(boundary, coordinate)| {
-                spans.array_windows().enumerate().filter_map(move |(index, &[from, to])| {
-                    (!gaps.contains(&(boundary, index))).then_some(PathSeg::Line(Line::new(axis.pack_point(from, coordinate), axis.pack_point(to, coordinate))))
-                })
+                let unmerged = gaps
+                    .get(&boundary)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .sorted_unstable_by_key(|range| range.start)
+                    .chain([Range { start: spans.len() - 1, end: spans.len() - 1 }])
+                    .scan(0, |cursor, blocked| Some(core::mem::replace(cursor, blocked.end)..blocked.start));
+                unmerged.flatten().map(move |index| PathSeg::Line(Line::new(axis.pack_point(spans[index], coordinate), axis.pack_point(spans[index + 1], coordinate))))
             })
             .collect::<Vec<_>>()
     };
@@ -201,8 +204,8 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 .copied()
                 .chain(placed[start..end].iter().map(move |&(rows, span, cell, lead)| (Range::from(header + (rows.start - body.start)..header + (rows.end - body.start)), span, cell, lead)))
         };
-        let row_breaks = LazyCell::new(|| merged(grid().map(|(rows, span, ..)| (rows, span))));
-        let column_breaks = LazyCell::new(|| merged(grid().map(|(rows, span, ..)| (span, rows))));
+        let row_breaks = LazyCell::new(|| interrupted_rules(grid().map(|(rows, span, ..)| (rows, span))));
+        let column_breaks = LazyCell::new(|| interrupted_rules(grid().map(|(rows, span, ..)| (span, rows))));
         let contents = iter::zip(grid(), headings.iter().cloned().chain(sets.by_ref().take(end - start)))
             .map(|((rows, span, cell, lead), (graphics, extent))| {
                 let ([left, right], [top, bottom]) = ([span.start, span.end].map(|index| across[index]), [rows.start, rows.end].map(|index| down[index]));
@@ -227,9 +230,13 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             .filter(|(pieces, _)| !pieces.is_empty())
             .map(|(pieces, pen)| stroked(basis * cleanup::chain(pieces, style.tolerance).into_iter().flatten().collect::<BezPath>(), pen, None))
             .collect::<Validated<Vec<_>, _>>();
-        let mask = Region::new(basis.transform_rect_bbox(Rect::new(0.0, 0.0, width, reach)), FillRule::NonZero, style.tolerance).map_err(DraftingError::from);
+        let mask = style.mask(basis.transform_rect_bbox(Rect::new(0.0, 0.0, width, reach)));
         strokes.map3(contents, Validated::from(mask), |rulings, cells, region| [Graphics { elements: rulings, masks: vec![region] }, cells].into_iter().collect()).ok()
     };
     let offsets = edges(iter::repeat(width + gap));
     iter::zip(offsets, segments).map(|(offset, body)| validated(segment(offset, body))).collect::<Validated<Graphics, _>>().ok()
+}
+
+fn interrupted_rules(cells: impl Iterator<Item = (Range<usize>, Range<usize>)>) -> HashMap<usize, Vec<Range<usize>>> {
+    cells.flat_map(|(crossing, along)| crossing.into_iter().skip(1).cartesian_product([along])).into_group_map()
 }

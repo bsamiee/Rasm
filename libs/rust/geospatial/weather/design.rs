@@ -20,8 +20,8 @@ use uom::si::velocity::meter_per_second;
 
 use crate::comfort::{Psychrometrics, psychrometrics};
 use crate::epw::{Direction, Elapsed, Enthalpy, Interval, MoistureRatio, Shielding, Speed, Stated, Temperature};
-use crate::series::{quantile, weighted};
-use crate::{Hour, Hours, WeatherError, bearing, heading, local};
+use crate::series::{bearing, heading, local, quantile, weighted};
+use crate::{Hour, Hours, WeatherError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -4,14 +4,11 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod case;
-mod counters;
-mod decode;
-mod digest;
-mod error;
+mod errors;
 mod instructions;
+mod output;
 mod qos;
 mod report;
-mod smoke;
 mod timing;
 
 #[cfg(target_os = "linux")]
@@ -21,14 +18,8 @@ mod rusage;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use case::{Case, Held, Id, Label, Refuse, Refused, Size, Threads};
-pub use counters::counters;
-pub use decode::decoded;
-pub use digest::digest;
-pub use error::{BenchError, must};
-#[cfg(target_os = "linux")]
-use perf::Counters;
-#[cfg(target_os = "macos")]
-use rusage::Counters;
-pub use smoke::smoke;
+pub use case::{Case, Held, Id, Label, Size, Threads};
+pub use errors::{BenchError, Refuse, Refused, must};
+pub use output::{decoded, digest};
+pub use report::{counters, smoke};
 pub use timing::timing;

@@ -21,8 +21,9 @@ use uom::si::length::millimeter;
 use uom::si::ratio::ratio;
 use validated::Validated;
 
-use crate::projection::{Context, Projection, projected};
-use crate::{Authoring, CadError, NOISE, Operation, Refusal, Subject, Unit, curves};
+use crate::curves::NOISE;
+use crate::projection::{Context, DrawOrder, Projection, projected};
+use crate::{Authoring, CadError, Operation, Refusal, Subject, Unit, curves};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,6 +44,7 @@ const REFERENCE: &str = "Layout";
 pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets: Option<(&SheetSetDatabase, &str)>) -> Result<Vec<(Arc<str>, Page)>, NEVec<CadError>> {
     let model = projection.insertion_unit(document)?;
     let space = document.header.model_space_block_handle;
+    let order = DrawOrder::new(document);
     let millimeters = PositiveLength::try_new(Length::from(Unit::Millimeters)).ok();
     let nearest = |proportion: f64| NonZero::new(proportion.round().to_int_saturating()).unwrap_or(NonZero::<u32>::MIN);
     let whole = |value: f64| NonZero::new(value.to_int_saturating::<u32>()).filter(|integer| f64::from(integer.get()).total_cmp(&value).is_eq());
@@ -63,7 +65,12 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
             .zip(millimeters)
             .ok_or_else(|| CadError::Refused { subject: Subject::Record { handle: layout.handle, kind: "LAYOUT" }, reason: Refusal::Units })?;
             let factor = (*model / *unit).get::<ratio>();
-            let turn = (0..PlotRotation::from_code(layout.plot_rotation).to_code()).fold(Affine::IDENTITY, |turned, _| Affine::new([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]) * turned);
+            let turn = match PlotRotation::from_code(layout.plot_rotation) {
+                PlotRotation::None => Affine::IDENTITY,
+                PlotRotation::Degrees90 => Affine::new([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]),
+                PlotRotation::Degrees180 => Affine::scale(-1.0),
+                PlotRotation::Degrees270 => Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, 0.0]),
+            };
             let plotted = turn.transform_rect_bbox(Rect::from_origin_size(Point::ORIGIN, (layout.paper_width, layout.paper_height)));
             let paper = Context {
                 frame: Affine::translate((-plotted.x0, plotted.y1))
@@ -72,15 +79,19 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                     * Affine::translate((layout.plot_margin_left + layout.plot_origin_x, layout.plot_margin_bottom + layout.plot_origin_y))
                     * Affine::scale((Length::from(printed) / *unit).get::<ratio>() * layout.plot_scale_numerator / layout.plot_scale_denominator),
                 unit,
+                order: &order,
                 table: projection.plot_styles.iter().find(|table| table.name.eq_ignore_ascii_case(&layout.plot_style_sheet)),
                 viewport: None,
                 drafting: None,
                 view_height: layout.max_extents.1 - layout.min_extents.1,
             };
-            let block = document.block_records.iter().find(|record| record.handle == layout.block_record).map(|record| record.name.clone());
-            let ports = block
+            let ports = document
+                .block_records
                 .iter()
-                .flat_map(|block| document.entities_in_block(block))
+                .find(|record| record.handle == layout.block_record)
+                .into_iter()
+                .flat_map(|record| &record.entity_handles)
+                .filter_map(|&handle| document.get_entity(handle))
                 .filter_map(|entity| match entity {
                     EntityType::Viewport(viewport) if viewport.id > 1 && viewport.is_on() => Some(viewport.clone()),
                     _ => None,
@@ -97,7 +108,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                     .chain(custom_properties(sheet).into_iter().map(|(field, value, _)| (Arc::from(field), Arc::from(value))))
                     .collect()
             });
-            let drawn = block.map_or_else(|| Ok(Vec::new()), |block| projected(document, &block, &paper, projection)).map_or_else(Validated::Fail, Validated::Good);
+            let drawn = projected(document, layout.block_record, &paper, projection).map_or_else(Validated::Fail, Validated::Good);
             let viewports = ports
                 .iter()
                 .map(|viewport| {
@@ -125,7 +136,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                     };
                     let boundary = match document
                         .get_entity(viewport.clip_boundary_handle)
-                        .map(|clip| (clip, curves::path(clip, paper.frame, projection.tolerance).transpose().unwrap_or(Err(Refusal::Unsupported))))
+                        .map(|clip| (clip, curves::path(clip, &curves::transform(paper.frame), projection.tolerance).transpose().unwrap_or(Err(Refusal::Unsupported))))
                     {
                         Some((_, Ok(outline))) => Ok(outline),
                         Some((clip, Err(reason))) => Err(CadError::Refused { subject: Subject::Record { handle: clip.common().handle, kind: clip.as_entity().entity_type() }, reason }),
@@ -139,7 +150,7 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
                         view_height: viewport.view_height,
                         ..paper
                     };
-                    let layers = projected(document, "*Model_Space", &inner, projection).map_or_else(Validated::Fail, Validated::Good);
+                    let layers = projected(document, space, &inner, projection).map_or_else(Validated::Fail, Validated::Good);
                     Validated::from(placed).map3(Validated::from(boundary), layers, |placement, boundary, layers| pages::Viewport { boundary: Some(boundary), placement, scale, layers })
                 })
                 .collect::<Validated<Vec<_>, _>>();
@@ -224,10 +235,9 @@ pub fn author_pages(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Resu
         .scan((taken, HashSet::new()), |(taken, seen), (layer, unit)| {
             Some((
                 pages::Layer {
-                    name: if seen.insert(normalize_name(&layer.name)) {
-                        layer.name
-                    } else {
-                        (2..=usize::MAX).map(|repeat| Arc::from(format!("{} {repeat}", layer.name))).find(|name| taken.insert(normalize_name(name))).unwrap_or(layer.name)
+                    name: match layer.name {
+                        name if seen.insert(normalize_name(&name)) => name,
+                        name => (2..=usize::MAX).map(|repeat| Arc::from(format!("{name} {repeat}"))).find(|name| taken.insert(normalize_name(name))).unwrap_or(name),
                     },
                     ..layer
                 },

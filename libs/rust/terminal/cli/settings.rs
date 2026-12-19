@@ -16,6 +16,7 @@ use serde_core::Deserialize;
 use serde_path_to_error::Segment;
 use toml::Spanned;
 use toml::de::{self, DeTable, DeValue, Deserializer};
+use toml::map::Entry;
 use validated::Validated;
 use yoke::{Yoke, Yokeable};
 
@@ -76,8 +77,11 @@ impl Documents {
 
     #[must_use]
     pub fn origin(&self, path: impl IntoIterator<Item: Borrow<Segment>>) -> Option<Origin> {
+        let mut path = path.into_iter();
+        let first = path.next()?;
         let mut candidates = self.0.iter().rev().map(|layer| (layer, &layer.get().root)).collect::<Vec<_>>();
-        path.into_iter()
+        core::iter::once(first)
+            .chain(path)
             .map_while(|step| {
                 candidates.retain_mut(|(_, item)| {
                     let parent = (*item).get_ref();
@@ -88,8 +92,7 @@ impl Documents {
                     };
                     child.inspect(|child| *item = child).is_some()
                 });
-                let tables = candidates.iter().take_while(|(_, item)| item.get_ref().is_table()).count();
-                candidates.truncate(tables.max(1));
+                candidates.truncate(candidates.iter().position(|(_, item)| !item.get_ref().is_table()).unwrap_or(candidates.len()).max(1));
                 candidates.first().copied()
             })
             .last()
@@ -98,30 +101,31 @@ impl Documents {
 
     pub fn decode<'text, S>(&'text self) -> Result<S, LoadError>
     where S: Deserialize<'text> {
+        fn key<'text>(field: &'text Spanned<Cow<'text, str>>) -> Spanned<Cow<'text, str>> { Spanned::new(field.span(), Cow::Borrowed(field.get_ref())) }
+
         fn borrowed<'text>(field: &'text Spanned<DeValue<'text>>) -> Spanned<DeValue<'text>> {
             let value = match field.get_ref() {
                 DeValue::String(text) => DeValue::String(Cow::Borrowed(text)),
                 DeValue::Array(items) => DeValue::Array(items.iter().map(borrowed).collect()),
-                DeValue::Table(fields) => {
-                    let mut table = DeTable::new();
-                    overlay(&mut table, fields);
-                    DeValue::Table(table)
-                }
+                DeValue::Table(fields) => DeValue::Table(fields.iter().map(|(name, value)| (key(name), borrowed(value))).collect()),
                 scalar => scalar.clone(),
             };
             Spanned::new(field.span(), value)
         }
         fn overlay<'text>(table: &mut DeTable<'text>, fields: &'text DeTable<'text>) {
-            fields.iter().for_each(|(key, value)| match (table.get_mut(key), value.get_ref()) {
-                (Some(previous), DeValue::Table(current)) => match previous.get_mut() {
-                    DeValue::Table(held) => {
-                        overlay(held, current);
-                        *previous = Spanned::new(value.span(), DeValue::Table(mem::take(held)));
-                    }
-                    _ => *previous = borrowed(value),
-                },
-                _ => {
-                    table.insert(Spanned::new(key.span(), Cow::Borrowed(key.get_ref())), borrowed(value));
+            fields.iter().for_each(|(name, value)| match table.entry(key(name)) {
+                Entry::Occupied(mut entry) => {
+                    let previous = entry.get_mut();
+                    *previous = match (previous.get_mut(), value.get_ref()) {
+                        (DeValue::Table(held), DeValue::Table(current)) => {
+                            overlay(held, current);
+                            Spanned::new(value.span(), DeValue::Table(mem::take(held)))
+                        }
+                        _ => borrowed(value),
+                    };
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(borrowed(value));
                 }
             });
         }

@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use super::{Callback, Relay};
+use super::relay::{Callback, Relay};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -2,9 +2,8 @@ use core::iter;
 use core::num::NonZero;
 
 use approx::assert_abs_diff_eq;
-use nalgebra::{DVectorView, Point3, Vector3};
+use nalgebra::{Point3, Vector3};
 use nonempty_collections::NEVec;
-use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_form_finding::relaxation::{Member, Response};
 use rasm_form_finding::{FormError, Network, Node, densities, relaxation};
@@ -81,9 +80,9 @@ fn nonlinear_two_bar_arch_matches_independent_newton_root() -> Result<(), NEVec<
 }
 
 #[property_test(config = proptest::test_runner::Config::with_cases(48))]
-fn zero_rest_bar_relaxation_matches_force_density_method(#[strategy = grounded_network()] net: GroundedNet) -> Result<(), TestCaseError> {
+fn zero_rest_bar_relaxation_matches_force_density_method(#[strategy = grounded_network()] net: GroundedNet) -> Result<(), proptest::test_runner::TestCaseError> {
     let network = Network::new(net.nodes, net.edges).map_err(Failure::from)?;
-    let fdm = densities::equilibrium(&network, DVectorView::from_slice(&net.densities, net.densities.len())).map_err(Failure::from)?;
+    let fdm = densities::equilibrium(&network, net.densities.as_slice().into()).map_err(Failure::from)?;
     let members: Vec<Member> = net.densities.into_iter().map(|stiffness| Member { stiffness, rest: 0.0, response: Response::Bar }).collect();
     let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-9);
     let steps = const { NonZero::new(20_000).unwrap() };
@@ -92,20 +91,18 @@ fn zero_rest_bar_relaxation_matches_force_density_method(#[strategy = grounded_n
     prop_assert_eq!(fdm.reactions.len(), relaxed.reactions.len());
     prop_assert_eq!(fdm.forces.len(), relaxed.forces.len());
     prop_assert_eq!(fdm.lengths.len(), relaxed.lengths.len());
-    iter::zip(&fdm.positions, &relaxed.positions).try_for_each(|(p_fdm, p_dr)| {
-        prop_assert!((p_fdm - p_dr).norm() < 1.0e-6, "positions match: fdm={p_fdm:?} dr={p_dr:?}");
-        Ok::<(), TestCaseError>(())
+    iter::zip(&fdm.positions, &relaxed.positions).try_for_each(|(expected, actual)| {
+        prop_assert!((expected - actual).norm() < 1.0e-6, "positions match: fdm={expected:?} dr={actual:?}");
+        Ok(())
     })?;
-    iter::zip(fdm.forces.iter(), relaxed.forces.iter()).try_for_each(|(f_fdm, f_dr)| {
-        prop_assert!((f_fdm - f_dr).abs() < 1.0e-5, "forces match: fdm={f_fdm} dr={f_dr}");
-        Ok::<(), TestCaseError>(())
+    [("forces", &fdm.forces, &relaxed.forces, 1.0e-5), ("lengths", &fdm.lengths, &relaxed.lengths, 1.0e-7)].into_iter().try_for_each(|(quantity, expected, actual, error_limit)| {
+        iter::zip(expected.iter(), actual.iter()).try_for_each(|(expected, actual)| {
+            prop_assert!((expected - actual).abs() < error_limit, "{quantity} match: fdm={expected} dr={actual}");
+            Ok(())
+        })
     })?;
-    iter::zip(fdm.lengths.iter(), relaxed.lengths.iter()).try_for_each(|(length_fdm, length_dr)| {
-        prop_assert!((length_fdm - length_dr).abs() < 1.0e-7, "lengths match: fdm={length_fdm} dr={length_dr}");
-        Ok::<(), TestCaseError>(())
-    })?;
-    iter::zip(&fdm.reactions, &relaxed.reactions).try_for_each(|(reaction_fdm, reaction_dr)| {
-        prop_assert!((reaction_fdm - reaction_dr).norm() < 1.0e-7, "reactions match: fdm={reaction_fdm:?} dr={reaction_dr:?}");
+    iter::zip(&fdm.reactions, &relaxed.reactions).try_for_each(|(expected, actual)| {
+        prop_assert!((expected - actual).norm() < 1.0e-7, "reactions match: fdm={expected:?} dr={actual:?}");
         Ok(())
     })
 }

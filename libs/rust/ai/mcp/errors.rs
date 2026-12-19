@@ -65,6 +65,7 @@ where E: Remedy
 
 #[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
+#[non_exhaustive]
 pub enum McpError {
     #[error("resource {uri} not found")]
     ResourceNotFound { uri: String },
@@ -89,11 +90,14 @@ pub enum Attachment {
 
 #[cfg(feature = "stdio")]
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum StdioError {
     #[error("{attachment}")]
     Attachment { attachment: Attachment, source: std::io::Error },
     #[error("MCP initialize failed")]
     Initialize { source: Box<rmcp::service::ServerInitializeError> },
+    #[error("MCP stdio service failed")]
+    Serve { source: tokio::task::JoinError },
     #[cfg(feature = "routing")]
     #[error(transparent)]
     Router(#[from] crate::routing::RouterError),
@@ -105,6 +109,7 @@ impl From<StdioError> for sysexits::ExitCode {
         match value {
             StdioError::Attachment { source, .. } => source.into(),
             StdioError::Initialize { .. } => Self::Protocol,
+            StdioError::Serve { .. } => Self::Software,
             #[cfg(feature = "routing")]
             StdioError::Router(_) => Self::Software,
         }

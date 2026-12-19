@@ -15,6 +15,10 @@ use uom::si::time::second;
 
 use crate::{band, close, series};
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const RECTANGULAR: Welch = Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, .. };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
@@ -30,10 +34,11 @@ fn periodogram_tone_has_calibrated_peak_and_integrated_density(
     #[case] equivalent_noise_bandwidth: f64,
     #[values(Scaling::Density, Scaling::Spectrum)] scaling: Scaling,
 ) -> Result<(), SpectraError> {
-    let size = const { NonZero::new(1024).unwrap() };
-    let input = series(1024.0, (0..1024).map(|index| 3.0 * (PI * f64::from(index) / 2.0).sin()))?;
-    let estimated = estimate(&input, Welch { segment: size, taper, scaling, .. })?;
-    let total = estimated.banded([band(0.0, 512.0)?]);
+    let segment = const { NonZero::new(1024).unwrap() };
+    let sampling = segment.get() as f64;
+    let input = series(sampling, (0..segment.get()).map(|index| 3.0 * (PI * index as f64 / 2.0).sin()))?;
+    let estimated = estimate(&input, Welch { segment, taper, scaling, .. })?;
+    let total = estimated.banded([band(0.0, sampling / 2.0)?]);
     let (expected_total, expected_peak) = match scaling {
         Scaling::Density => (4.5, 4.5 / equivalent_noise_bandwidth),
         Scaling::Spectrum => (4.5 * equivalent_noise_bandwidth, 4.5),
@@ -50,8 +55,8 @@ fn periodogram_tone_has_calibrated_peak_and_integrated_density(
 #[case::three(&[1.0, 2.0, 9.0], 4.8)]
 #[case::four(&[1.0, 2.0, 4.0, 9.0], 12.0)]
 fn median_periodogram_compensates_exponential_order_statistic_bias(#[case] amplitudes: &[f64], #[case] expected: f64) -> Result<(), SpectraError> {
-    let input = series(8.0, amplitudes.iter().flat_map(|&amplitude| iter::repeat_n(amplitude, 4)))?;
-    let spectrum = estimate(&input, Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, average: Average::Median, detrend: None, scaling: Scaling::Spectrum, .. })?;
+    let input = series(8.0, amplitudes.iter().flat_map(|&amplitude| iter::repeat_n(amplitude, RECTANGULAR.segment.get())))?;
+    let spectrum = estimate(&input, Welch { average: Average::Median, detrend: None, scaling: Scaling::Spectrum, ..RECTANGULAR })?;
     close(spectrum.powers, [expected, 0.0, 0.0], 1.0e-11);
     Ok(())
 }
@@ -76,18 +81,17 @@ fn one_sided_spectrum_doubles_only_non_nyquist_non_dc_bins(#[case] length: u8, #
 #[test]
 fn zero_padding_interpolates_rectangular_periodogram_without_changing_density_integral() -> Result<(), SpectraError> {
     let input = series(8.0, [1.0, -2.0, 3.0, -4.0])?;
-    let result = estimate(&input, Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, padding: 4, detrend: None, .. })?;
+    let result = estimate(&input, Welch { padding: 4, detrend: None, ..RECTANGULAR })?;
     close(result.frequencies.iter().map(Frequency::get::<hertz>), [0.0, 1.0, 2.0, 3.0, 4.0], 1.0e-12);
     assert_abs_diff_eq!(result.banded([band(0.0, 4.0)?])[0], 7.5, epsilon = 1.0e-11);
-    assert_abs_diff_eq!(result.powers[0], 0.125, epsilon = 1.0e-11);
-    assert_abs_diff_eq!(result.powers[4], 3.125, epsilon = 1.0e-11);
+    close([result.powers[0], result.powers[4]], [0.125, 3.125], 1.0e-11);
     Ok(())
 }
 
 #[test]
 fn spectrogram_locates_frame_centres_and_resolves_amplitude_changes() -> Result<(), SpectraError> {
-    let input = series(8.0, [1.0, -1.0, 1.0, -1.0, 3.0, -3.0, 3.0, -3.0])?;
-    let result = spectrogram(&input, Welch { segment: const { NonZero::new(4).unwrap() }, hop: Some(const { NonZero::new(4).unwrap() }), taper: Taper::Rectangular, scaling: Scaling::Spectrum, .. })?;
+    let input = series(8.0, [1.0, 3.0].into_iter().flat_map(|amplitude| [amplitude, -amplitude, amplitude, -amplitude]))?;
+    let result = spectrogram(&input, Welch { hop: Some(RECTANGULAR.segment), scaling: Scaling::Spectrum, ..RECTANGULAR })?;
     close(result.times.iter().map(Time::get::<second>), [0.25, 0.75], 1.0e-12);
     close(result.frequencies.iter().map(Frequency::get::<hertz>), [0.0, 2.0, 4.0], 1.0e-12);
     assert_eq!(result.powers.dim(), (2, 3), "frame-major powers");
@@ -98,7 +102,7 @@ fn spectrogram_locates_frame_centres_and_resolves_amplitude_changes() -> Result<
 #[test]
 fn linear_detrending_removes_affine_ramp_not_quadratic_component() -> Result<(), SpectraError> {
     let input = series(8.0, [1.0, 4.0, 7.0, 10.0])?;
-    let welch = Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, scaling: Scaling::Spectrum, .. };
+    let welch = Welch { scaling: Scaling::Spectrum, ..RECTANGULAR };
     let linear = estimate(&input, Welch { detrend: Some(Trend::Linear), ..welch })?;
     close(linear.powers, [0.0; 3], 1.0e-12);
     let constant = estimate(&input, Welch { detrend: Some(Trend::Constant), ..welch })?;
@@ -109,9 +113,7 @@ fn linear_detrending_removes_affine_ramp_not_quadratic_component() -> Result<(),
 }
 
 #[rstest]
-#[case(Average::Mean)]
-#[case(Average::Median)]
-fn transfer_recovers_delay_and_gain_of_noiseless_signal(#[case] average: Average) -> Result<(), SpectraError> {
+fn transfer_recovers_delay_and_gain_of_noiseless_signal(#[values(Average::Mean, Average::Median)] average: Average) -> Result<(), SpectraError> {
     let input = series(16.0, [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])?;
     let output = series(16.0, [0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0])?;
     let transfer = transfer(&input, &output, Welch { segment: const { NonZero::new(8).unwrap() }, taper: Taper::Rectangular, detrend: None, scaling: Scaling::Spectrum, average, .. })?;
@@ -128,7 +130,7 @@ fn transfer_recovers_delay_and_gain_of_noiseless_signal(#[case] average: Average
 fn incoherent_frames_cancel_cross_spectrum_without_losing_auto_power() -> Result<(), SpectraError> {
     let input = series(16.0, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])?;
     let output = series(16.0, [2.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0])?;
-    let actual = transfer(&input, &output, Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, detrend: None, .. })?;
+    let actual = transfer(&input, &output, Welch { detrend: None, ..RECTANGULAR })?;
     close(actual.coherence, [0.0; 3], 1.0e-12);
     close(actual.response, [Complex::ZERO; 3], 1.0e-12);
     Ok(())
@@ -137,10 +139,7 @@ fn incoherent_frames_cancel_cross_spectrum_without_losing_auto_power() -> Result
 #[test]
 fn zero_power_transfer_names_first_unexcited_frequency() -> Result<(), SpectraError> {
     let input = series(8.0, [1.0, -1.0, 1.0, -1.0])?;
-    assert_matches!(
-        transfer(&input, &input, Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, .. }),
-        Err(SpectraError::Power { frequency }) if frequency.value == 0.0
-    );
+    assert_matches!(transfer(&input, &input, RECTANGULAR), Err(SpectraError::Power { frequency }) if frequency.value == 0.0);
     Ok(())
 }
 
@@ -159,7 +158,7 @@ fn segment_refusal_names_size_padding_and_input_length(#[case] length: usize, #[
 fn median_transfer_maintains_positive_semidefinite_spectral_matrix() -> Result<(), SpectraError> {
     let input = series(8.0, [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0])?;
     let output = series(8.0, [100.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])?;
-    let actual = transfer(&input, &output, Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, detrend: None, scaling: Scaling::Spectrum, average: Average::Median, .. })?;
+    let actual = transfer(&input, &output, Welch { detrend: None, scaling: Scaling::Spectrum, average: Average::Median, ..RECTANGULAR })?;
     close(actual.coherence, [1.0; 3], 1.0e-12);
     close(actual.response, [Complex::ONE; 3], 1.0e-12);
     close(actual.cross, [0.3, 0.6, 0.3].map(Complex::from), 1.0e-12);

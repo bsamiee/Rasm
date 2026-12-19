@@ -1,8 +1,8 @@
-use core::assert_matches;
 use core::f64::consts::PI;
 use core::num::NonZero;
 use core::panic::Location;
 use core::range::RangeInclusive;
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use itertools::Itertools as _;
@@ -10,9 +10,10 @@ use nalgebra::DMatrix;
 use nonempty_collections::nebtm;
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
+use rasm_stats::errors::{Moment, Sample};
 use rasm_stats::sampling::Window;
 use rasm_stats::sensitivity::{Levels, LevelsError, Morris, Saltelli};
-use rasm_stats::{Bounds, Moment, Sample, StatsError};
+use rasm_stats::{Bounds, StatsError};
 use rstest::rstest;
 
 use crate::errors::Failure;
@@ -36,7 +37,7 @@ fn saltelli_recovers_analytical_ishigami_sobol_indices() -> Result<(), Failure> 
         let first = points[(0, point)].sin();
         7.0_f64.mul_add(points[(1, point)].sin().powi(2), 0.1_f64.mul_add(points[(2, point)].powi(4), 1.0) * first)
     });
-    let [result] = design.indices(outputs.as_view())?.into_iter().collect_array().ok_or(Location::caller())?;
+    let [result] = design.indices(outputs.as_view())?.try_into().map_err(|_| Location::caller())?;
     let result = result?;
     assert_eq!(result.non_finite, 0);
     assert_eq!(result.dimensions.len().get(), 3);
@@ -52,8 +53,7 @@ fn saltelli_recovers_analytical_ishigami_sobol_indices() -> Result<(), Failure> 
         assert_abs_diff_eq!(indices.first.population_covariance() / empirical_variance, first_order, epsilon = 0.03);
         assert_abs_diff_eq!(indices.total.mean() / empirical_variance, total_order, epsilon = 0.03);
         Ok(())
-    })?;
-    Ok(())
+    })
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn saltelli_rejects_wrong_shape_and_distinguishes_nonfinite_groups_from_zero_var
         _ if point == 5 => f64::INFINITY,
         _ => points[(0, point)],
     });
-    let [constant, non_finite, retained] = design.indices(outputs.as_view())?.into_iter().collect_array().ok_or(Location::caller())?;
+    let [constant, non_finite, retained] = design.indices(outputs.as_view())?.try_into().map_err(|_| Location::caller())?;
     assert_matches!(constant, Err(StatsError::Zero(Moment::Variance)));
     assert_matches!(non_finite, Err(StatsError::Degenerate { found: 8, sample: Sample::Groups }));
     let retained = retained?;
@@ -91,9 +91,10 @@ fn morris_recovers_signed_and_absolute_linear_effects_on_normalized_coordinates(
     let design = Morris::new(&space, const { NonZero::new(9).unwrap() }, surplus, Levels::try_new(levels)?, &mut StdRng::seed_from_u64(12));
     let points = &design.points;
     let outputs = DMatrix::from_fn(1, points.ncols(), |_, point| 3.0_f64.mul_add(points[(2, point)], (-2.0_f64).mul_add(points[(1, point)], 11.0)));
-    let result = design.effects(outputs.as_view())?.into_iter().next().ok_or(Location::caller())??;
+    let [result] = design.effects(outputs.as_view())?.try_into().map_err(|_| Location::caller())?;
+    let result = result?;
     assert_eq!(result.non_finite, 0);
-    [("independent", 0.0_f64), ("positive", 15.0), ("negative", -4.0)].into_iter().try_for_each(|(name, expected)| -> Result<(), Failure> {
+    [("independent", 0.0_f64), ("positive", 15.0), ("negative", -4.0)].into_iter().try_for_each(|(name, expected)| {
         let effect = result.dimensions.get(&name).ok_or(Location::caller())?;
         assert_eq!((effect.signed.len(), effect.absolute.len()), (9, 9));
         assert_abs_diff_eq!(effect.signed.mean(), expected, epsilon = 1.0e-12);
@@ -101,8 +102,7 @@ fn morris_recovers_signed_and_absolute_linear_effects_on_normalized_coordinates(
         assert_abs_diff_eq!(effect.signed.sample_variance(), 0.0, epsilon = 1.0e-22);
         assert_abs_diff_eq!(effect.absolute.sample_variance(), 0.0, epsilon = 1.0e-22);
         Ok(())
-    })?;
-    Ok(())
+    })
 }
 
 #[test]
@@ -116,25 +116,25 @@ fn morris_trajectories_visit_each_dimension_once_and_surplus_selects_complete_ca
     assert_eq!((all.points.nrows(), points.shape()), (3, (3, 20)));
     assert!(points.iter().all(|coordinate| (0.0..=1.0).contains(coordinate) && (coordinate * 3.0 - (coordinate * 3.0).round()).abs() < 1.0e-12), "four-level design lies on its grid");
     let [candidates, trajectories] = [&all.points, points].map(|matrix| matrix.as_slice().as_chunks::<12>().0);
-    trajectories.iter().for_each(|trajectory| {
+    trajectories.iter().try_for_each(|trajectory| {
         assert!(candidates.contains(trajectory), "surplus may only select complete candidate trajectories");
-        let axes = trajectory
+        let mut axes = trajectory
             .as_chunks::<3>()
             .0
             .array_windows()
             .map(|[before, after]| {
-                let differences = core::array::from_fn::<_, 3, _>(|axis| after[axis] - before[axis]);
-                differences.into_iter().enumerate().filter(|(_, delta)| delta.abs() > 1.0e-12).exactly_one().ok().filter(|(_, delta)| (delta.abs() - 2.0 / 3.0).abs() < 1.0e-12).map(|(axis, _)| axis)
+                iter::zip(before, after)
+                    .map(|(before, after)| (after - before).abs())
+                    .enumerate()
+                    .filter(|&(_, delta)| delta > 1.0e-12)
+                    .exactly_one()
+                    .ok()
+                    .and_then(|(axis, delta)| ((delta - 2.0 / 3.0).abs() < 1.0e-12).then_some(axis))
             })
-            .collect_array::<3>();
-        assert_eq!(
-            axes.map(|mut axes| {
-                axes.sort_unstable();
-                axes
-            }),
-            Some([Some(0), Some(1), Some(2)]),
-            "one normalized grid jump in each dimension: {trajectory:?}"
-        );
-    });
-    Ok(())
+            .collect_array::<3>()
+            .ok_or(Location::caller())?;
+        axes.sort_unstable();
+        assert_eq!(axes, [Some(0), Some(1), Some(2)], "one normalized grid jump in each dimension: {trajectory:?}");
+        Ok(())
+    })
 }

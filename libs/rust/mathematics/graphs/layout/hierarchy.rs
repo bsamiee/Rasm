@@ -3,6 +3,7 @@ use core::iter;
 use core::ops::RangeInclusive;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use indexmap::IndexMap;
 use itertools::Itertools as _;
 use kurbo::Size;
 use nonempty_collections::NEBTreeSet;
@@ -20,7 +21,7 @@ pub(super) struct Hierarchy {
     pub(super) titles: BTreeMap<NodeIndex, Extent>,
     pub(super) nodes: BTreeMap<NodeIndex, Node>,
     pub(super) parents: DiGraphMap<NodeIndex, ()>,
-    subtrees: HashMap<NodeIndex, RangeInclusive<usize>>,
+    subtrees: IndexMap<NodeIndex, RangeInclusive<usize>>,
 }
 
 impl Hierarchy {
@@ -63,7 +64,7 @@ impl Hierarchy {
             None => {
                 let stack = parents.nodes().filter(|&member| parents.neighbors(member).next().is_none()).collect();
                 let walk = DfsPostOrder { stack, ..DfsPostOrder::empty(Reversed(&parents)) };
-                let mut subtrees = HashMap::<_, RangeInclusive<usize>>::with_capacity(parents.node_count());
+                let mut subtrees = IndexMap::<_, RangeInclusive<usize>>::with_capacity(parents.node_count());
                 walk.iter(Reversed(&parents)).enumerate().for_each(|(last, member)| {
                     let first = parents.neighbors_directed(member, Direction::Incoming).map(|child| *subtrees[&child].start()).min().unwrap_or(last);
                     subtrees.insert(member, first..=last);
@@ -85,6 +86,18 @@ impl Hierarchy {
     pub(super) fn is_cluster(&self, member: NodeIndex) -> bool { self.subtrees.get(&member).is_some_and(|range| range.start() != range.end()) }
 
     pub(super) fn ancestors(&self, member: NodeIndex) -> impl Iterator<Item = NodeIndex> { iter::successors(self.parents.neighbors(member).next(), |&cluster| self.parents.neighbors(cluster).next()) }
+
+    pub(super) fn aggregate<V>(&self, values: impl IntoIterator<Item = (NodeIndex, V)>, join: impl Fn(&V, V) -> V) -> HashMap<NodeIndex, V>
+    where V: Copy {
+        let mut values = HashMap::from_iter(values);
+        self.subtrees.keys().for_each(|&member| {
+            let inherited = values.get(&member).copied().zip(self.parents.neighbors(member).next());
+            inherited.into_iter().for_each(|(value, parent)| {
+                values.entry(parent).and_modify(|total| *total = join(total, value)).or_insert(value);
+            });
+        });
+        values
+    }
 
     pub(super) fn nesting(&self, source: NodeIndex, target: NodeIndex) -> Option<Ordering> {
         match source.cmp(&target) {

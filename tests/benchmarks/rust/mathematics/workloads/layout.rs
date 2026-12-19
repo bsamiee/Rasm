@@ -1,7 +1,7 @@
 use core::iter;
 use std::collections::BTreeSet;
 
-use itertools::{Either, Itertools as _, iproduct};
+use itertools::{Itertools as _, iproduct};
 use kurbo::Rect;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
@@ -104,6 +104,25 @@ fn graphml(bytes: &[u8]) -> Result<(BTreeSet<usize>, Vec<(usize, usize)>), Refus
     Ok((nodes, edges))
 }
 
+fn dot(bytes: &[u8]) -> Result<(BTreeSet<usize>, Vec<(usize, usize)>), Refused> {
+    let text = core::str::from_utf8(bytes).or_refuse("DOT text")?;
+    let mut heads = text.lines().map(str::trim).filter_map(|line| line.split_once(" [")).map(|(head, _)| head).filter(|&head| head != "graph");
+    let mut nodes = BTreeSet::new();
+    let mut edges = Vec::new();
+    heads.try_for_each(|head| match head.split_once(" -> ") {
+        Some((source, target)) => {
+            edges.push((source.parse::<usize>().or_refuse("DOT source index")?, target.parse::<usize>().or_refuse("DOT target index")?));
+            Ok(())
+        }
+        None => {
+            nodes.insert(head.parse::<usize>().or_refuse("DOT node index")?);
+            Ok::<_, Refused>(())
+        }
+    })?;
+    edges.sort_unstable();
+    Ok((nodes, edges))
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
@@ -178,25 +197,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let bytes = written.as_ref().or_refuse("export refused the drawing")?;
             let (nodes, edges) = match exported.syntax {
                 Syntax::Graphml => graphml(bytes)?,
-                Syntax::Dot => {
-                    let (edges, nodes): (Vec<_>, Vec<_>) = core::str::from_utf8(bytes)
-                        .or_refuse("DOT text")?
-                        .lines()
-                        .filter_map(|line| line.trim().split_once(" ["))
-                        .map(|(head, _)| head)
-                        .filter(|&head| head != "graph")
-                        .partition_map(|head| head.split_once(" -> ").map_or(Either::Right(head), Either::Left));
-                    (
-                        nodes.into_iter().map(|head| head.parse::<usize>().or_refuse("DOT node index")).collect::<Result<BTreeSet<_>, _>>()?,
-                        edges
-                            .into_iter()
-                            .map(|(source, target)| Ok((source.parse::<usize>().or_refuse("DOT source index")?, target.parse::<usize>().or_refuse("DOT target index")?)))
-                            .collect::<Result<Vec<_>, Refused>>()?
-                            .into_iter()
-                            .sorted_unstable()
-                            .collect(),
-                    )
-                }
+                Syntax::Dot => dot(bytes)?,
             };
             Refused::unless(nodes == exported.nodes && edges == exported.edges, "the parsed graph equals the drawn graph")?;
             Ok(digest([bytes]))

@@ -161,9 +161,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Outline::Convex => [outer, outer],
                 Outline::AcuteSpikes => [outer, outer - 8.0],
             };
-            let corners = (0..vertices)
-                .map(|index| {
-                    let radius = radii[(index % 2).strict_cast::<usize>()];
+            let corners = iter::zip(0..vertices, radii.into_iter().cycle())
+                .map(|(index, radius)| {
                     let (sin, cos) = (TAU * f64::from(index) / f64::from(vertices)).sin_cos();
                     Point2::new(radius * cos, radius * sin)
                 })
@@ -254,8 +253,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let (points, triangles, islands) = (&triangulation.vertices, &triangulation.triangles, input.grid.pow(2).strict_cast::<usize>());
             let area = triangles
                 .iter()
-                .map(|&[first, second, third]| [points[first], points[second], points[third]])
-                .map(|[first, second, third]| {
+                .map(|triangle| {
+                    let [first, second, third] = triangle.map(|index| points[index]);
                     let center = (first.coords + second.coords + third.coords) / 3.0;
                     Refused::unless(covered((center - (center / PITCH).map(f64::round) * PITCH).amax()), "triangle inside a hole")?;
                     let area = (second - first).perp(&(third - first)) * 0.5;

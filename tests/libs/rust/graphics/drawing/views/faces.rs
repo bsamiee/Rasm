@@ -4,7 +4,7 @@ use approx::assert_abs_diff_eq;
 use itertools::Itertools as _;
 use kurbo::Shape as _;
 use linesweeper::BinaryOp;
-use nalgebra::{Isometry3, Orthographic3, Perspective3, Point3, Vector3};
+use nalgebra::{Isometry3, Perspective3, Point3, Vector3};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use proptest::{prop_assert, prop_assert_eq, property_test};
@@ -13,7 +13,7 @@ use rasm_drawing::views::{Body, Projection};
 use rstest::rstest;
 use typed_floats::as_const;
 
-use super::{TOLERANCE, body_area, box_solid, view};
+use super::{TOLERANCE, body_area, box_solid, square_projection, unit_cube, view};
 use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -22,9 +22,9 @@ use crate::Failure;
 #[case::front_ortho(Point3::new(0.5, 0.5, 5.0), Vector3::y(), 1, 1.0)]
 #[case::isometric_ortho(Point3::new(5.0, 5.0, 5.0), Vector3::z(), 3, 3.0_f64.sqrt())]
 fn unit_cube_visible_area_depends_on_view_direction(#[case] eye_pos: Point3<f64>, #[case] up: Vector3<f64>, #[case] want_count: usize, #[case] want_area: f64) -> Result<(), Failure> {
-    let cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+    let cube = unit_cube()?;
     let eye = Isometry3::look_at_rh(&eye_pos, &Point3::new(0.5, 0.5, 0.5), &up);
-    let proj = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 0.5, 20.0), receding: None };
+    let proj = square_projection(2.0, 0.5, 20.0);
     let view = view(eye, proj, [Body::Solid(cube)], TOLERANCE)?;
     let visible = view.faces()?;
     assert_eq!(visible.len(), want_count);
@@ -47,11 +47,11 @@ fn perspective_front_face_area_matches_inverse_square_depth_law() -> Result<(), 
 
 #[property_test(config = proptest::test_runner::Config::with_cases(20))]
 fn visible_faces_form_disjoint_partition_of_unity_within_window(#[strategy = 0.1_f64..1.4] az: f64, #[strategy = 0.2_f64..1.3] el: f64) -> proptest::test_runner::TestCaseResult {
-    let cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+    let cube = unit_cube()?;
     let radius = 6.0;
     let eye_pos = Point3::new((radius * el.cos()).mul_add(az.cos(), 0.5), (radius * el.cos()).mul_add(az.sin(), 0.5), radius.mul_add(el.sin(), 0.5));
     let eye = Isometry3::look_at_rh(&eye_pos, &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 0.5, 20.0), receding: None };
+    let proj = square_projection(2.0, 0.5, 20.0);
     let view = view(eye, proj, [Body::Solid(cube)], TOLERANCE)?;
     let visible = view.faces().map_err(Failure::from)?;
     let frame = view.window().inflate(TOLERANCE.get(), TOLERANCE.get());
@@ -76,7 +76,7 @@ fn surface_with_near_plane_excluded_triangle_keeps_its_interior_layer() -> Resul
     let sheet = TriMesh::new(Vec::from(vertices), vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]])?;
     let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
     let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
-    let projection = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 2.0, 10.0), .. };
+    let projection = square_projection(2.0, 2.0, 10.0);
     let view = view(eye, projection, [Body::Surface(sheet), Body::Solid(cube)], as_const!(StrictlyPositiveFinite, 0.05))?;
     let got = view.faces()?;
     assert_abs_diff_eq!(body_area(&got, 0), 4.0, epsilon = 0.1);

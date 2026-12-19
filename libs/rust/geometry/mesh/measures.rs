@@ -4,6 +4,7 @@ use parry3d_f64::mass_properties::MassProperties;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{TriMesh, TriMeshFlags};
 
+use crate::solid::trimesh;
 use crate::{MeshError, Operation, Solid};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -47,5 +48,5 @@ pub fn curvature(solid: &Solid) -> Result<(TriMesh, Vec<Curvature>), MeshError> 
             (Vector::new(properties[0], properties[1], properties[2]), Curvature { gaussian: properties[3] * barycentric_scale, mean: properties[4] * barycentric_scale })
         })
         .unzip();
-    crate::trimesh(vertices, buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, values))
+    trimesh(vertices, buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, values))
 }

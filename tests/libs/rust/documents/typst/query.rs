@@ -13,13 +13,13 @@ use crate::fixture::{project, project_at};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum Mode {
     Draft,
     Issued { revision: u32 },
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Payload {
     tag: String,
     values: Vec<i64>,
@@ -83,10 +83,10 @@ fn query_accumulates_decode_failures_with_element_indices_and_field_path() -> Re
     let wanted = selector(&project, "<num>")?;
     assert_matches!(
         query::<PagedDocument, StrictNumber>(&warned.output, &wanted),
-        Validated::Fail(errors)
-            if errors.len().get() == 2
-                && matches!(errors.first(), TypstError::Deserialize { element: Some(0), source: error } if error.path().to_string() == "count")
-                && matches!(errors.last(), TypstError::Deserialize { element: Some(2), source: error } if error.path().to_string() == "count")
+        Validated::Fail(errors) if matches!(errors.iter().as_slice(), [
+            TypstError::Deserialize { element: Some(0), source: first },
+            TypstError::Deserialize { element: Some(2), source: last },
+        ] if first.path().to_string() == "count" && last.path().to_string() == "count")
     );
     Ok(())
 }

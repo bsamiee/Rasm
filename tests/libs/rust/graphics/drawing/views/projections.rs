@@ -12,7 +12,7 @@ use rstest::rstest;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
-use super::{TOLERANCE, box_solid};
+use super::{TOLERANCE, square_projection, unit_cube};
 use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -67,7 +67,7 @@ fn perspective_projection_scales_inversely_with_depth_and_rejects_behind_eye() -
 }
 
 #[rstest]
-#[case::inverted_ortho(Projection::Parallel { volume: Orthographic3::new(-1.0, 1.0, -1.0, 1.0, 5.0, 1.0), receding: None }, 5.0, 1.0)]
+#[case::inverted_ortho(square_projection(1.0, 5.0, 1.0), 5.0, 1.0)]
 #[case::infinite_shift(Projection::Perspective { volume: Perspective3::new(1.0, FRAC_PI_2, 1.0, 10.0), shift: Some(Vector2::new(f64::INFINITY, 0.0)) }, 1.0, 10.0)]
 #[case::non_positive_perspective_near(Projection::Perspective { volume: Perspective3::new(1.0, FRAC_PI_2, -1.0, 10.0), shift: None }, -1.0, 10.0)]
 #[case::non_finite_receding(Projection::Parallel { volume: Orthographic3::new(-1.0, 1.0, -1.0, 1.0, 1.0, 5.0), receding: Some(Vector2::new(f64::NAN, 0.0)) }, 1.0, 5.0)]
@@ -81,9 +81,9 @@ fn invalid_projection_volumes_report_the_refused_depths(#[case] projection: Proj
 fn cancelled_token_stops_view_construction() -> Result<(), Failure> {
     let token = CancelToken::new();
     token.cancel();
-    let cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+    let cube = unit_cube()?;
     let eye = Isometry3::look_at_rh(&Point3::new(3.0, 3.0, 3.0), &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 0.1, 20.0), receding: None };
+    let proj = square_projection(2.0, 0.1, 20.0);
     let errors = View::new(eye, proj, [Body::Solid(cube)], Deflection::try_new(Angle::new::<radian>(0.5))?, TOLERANCE, Some(&token)).err().ok_or(Location::caller())?;
     assert_matches!(errors.first(), ViewError::Cancelled);
     Ok(())

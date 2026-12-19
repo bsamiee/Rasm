@@ -19,6 +19,8 @@ fn inc(mantissa: i64, scale: u32) -> Result<Increment, Failure> { Ok(Increment::
 
 fn denom(value: u16) -> Result<Denominator, Failure> { Ok(Denominator::try_new(NonZero::new(value).ok_or(core::panic::Location::caller())?)?) }
 
+fn signed_magnitude(text: &str) -> (f64, &str) { text.strip_prefix('-').map_or((1.0, text), |magnitude| (-1.0, magnitude)) }
+
 #[rstest]
 #[case::midpoint_away_from_zero(2.5, 1, 0, Sign::Negative, "3")]
 #[case::negative_midpoint_away(-2.5, 1, 0, Sign::Negative, "-3")]
@@ -137,12 +139,10 @@ fn linear_decimal_parses_back_within_half_increment(#[strategy = -10_000.0_f64..
 fn sexagesimal_seconds_parse_back_within_half_second(#[strategy = -359.0_f64..359.0] degrees: f64) -> proptest::test_runner::TestCaseResult {
     let style = Angular::Sexagesimal { subdivision: Subdivision::Second, decimal: Decimal { increment: inc(1, 0)?, .. } };
     let formatted = notation::angular(&style, Angle::new::<degree>(degrees), Sign::Negative).to_string();
-    let unsigned = formatted.strip_prefix('-');
-    let magnitude = unsigned.unwrap_or(&formatted);
+    let (sign, magnitude) = signed_magnitude(&formatted);
     let [whole, minutes, seconds] = magnitude.split_terminator(['°', '′', '″']).collect_array().ok_or_else(|| TestCaseError::fail(formatted.clone()))?.try_map(str::parse::<f64>)?;
     prop_assert!((0.0..60.0).contains(&minutes) && (0.0..60.0).contains(&seconds), "uncarried sexagesimal: {formatted}");
-    let parsed = whole + minutes / 60.0 + seconds / 3600.0;
-    let parsed = if unsigned.is_some() { -parsed } else { parsed };
+    let parsed = sign * (whole + minutes / 60.0 + seconds / 3600.0);
     prop_assert!((parsed - degrees).abs() <= 0.5 / 3600.0 + 1.0e-10, "{degrees} rendered {formatted} ({parsed})");
     Ok(())
 }
@@ -151,8 +151,8 @@ fn sexagesimal_seconds_parse_back_within_half_second(#[strategy = -359.0_f64..35
 fn imperial_fraction_round_trip_stays_within_half_sixteenth_inch(#[strategy = -1_000.0_f64..1_000.0] inches: f64) -> proptest::test_runner::TestCaseResult {
     let style = Linear::Imperial { inches: Inches::Fractional(denom(16)?), feet: Some(Zeros { .. }) };
     let formatted = notation::linear(&style, Length::new::<inch>(inches), Sign::Negative).to_string();
-    let unsigned = formatted.strip_prefix('-');
-    let (feet, rest) = unsigned.unwrap_or(&formatted).split_once("'-").ok_or_else(|| TestCaseError::fail(format!("invalid imperial feet: {formatted}")))?;
+    let (sign, unsigned) = signed_magnitude(&formatted);
+    let (feet, rest) = unsigned.split_once("'-").ok_or_else(|| TestCaseError::fail(format!("invalid imperial feet: {formatted}")))?;
     let rest = rest.strip_suffix('"').ok_or_else(|| TestCaseError::fail(format!("invalid inches: {formatted}")))?;
     let magnitude = match rest.split_once(' ') {
         None => rest.parse::<f64>()?,
@@ -166,8 +166,7 @@ fn imperial_fraction_round_trip_stays_within_half_sixteenth_inch(#[strategy = -1
         }
     };
     prop_assert!((0.0..12.0).contains(&magnitude), "uncarried inches: {formatted}");
-    let total = 12.0_f64.mul_add(feet.parse::<f64>()?, magnitude);
-    let parsed = if unsigned.is_some() { -total } else { total };
+    let parsed = sign * 12.0_f64.mul_add(feet.parse::<f64>()?, magnitude);
     prop_assert!((parsed - inches).abs() <= 1.0 / 32.0 + 1.0e-9, "{inches} inches rendered as {formatted}: {parsed}");
     Ok(())
 }

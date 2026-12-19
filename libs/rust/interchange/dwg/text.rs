@@ -7,7 +7,7 @@ use std::sync::Arc;
 use acadrust::entities::mtext_format::{MTextDocument, MTextFont, MTextParagraph, MTextSpan, SpanProperties, StackingData, parse_mtext, parse_plain_text};
 use acadrust::entities::{AttachmentPoint, EntityType, MText, Text, TextHorizontalAlignment, TextVerticalAlignment};
 use acadrust::tables::{Table, TextStyle};
-use acadrust::types::{Color, Matrix3, Vector3};
+use acadrust::types::{Color, Matrix3, Transform, Vector3};
 use itertools::{Either, Itertools as _};
 use kurbo::{Affine, Point, Rect, Shape as _, Vec2};
 use linesweeper::FillRule;
@@ -20,8 +20,22 @@ use typed_floats::InvalidNumber;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use validated::Validated;
 
-use crate::curves::ocs;
-use crate::{CadError, NOISE, Refusal, Subject};
+use crate::curves::{NOISE, ocs, plane};
+use crate::{CadError, Refusal, Subject};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ATTACHMENTS: [(AttachmentPoint, Anchor, TextVerticalAlignment); 9] = [
+    (AttachmentPoint::TopLeft, Anchor::Start, TextVerticalAlignment::Top),
+    (AttachmentPoint::TopCenter, Anchor::Middle, TextVerticalAlignment::Top),
+    (AttachmentPoint::TopRight, Anchor::End, TextVerticalAlignment::Top),
+    (AttachmentPoint::MiddleLeft, Anchor::Start, TextVerticalAlignment::Middle),
+    (AttachmentPoint::MiddleCenter, Anchor::Middle, TextVerticalAlignment::Middle),
+    (AttachmentPoint::MiddleRight, Anchor::End, TextVerticalAlignment::Middle),
+    (AttachmentPoint::BottomLeft, Anchor::Start, TextVerticalAlignment::Bottom),
+    (AttachmentPoint::BottomCenter, Anchor::Middle, TextVerticalAlignment::Bottom),
+    (AttachmentPoint::BottomRight, Anchor::End, TextVerticalAlignment::Bottom),
+];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,7 +50,7 @@ pub(crate) fn lifted(
     entity: Either<&Text, &MText>,
     styles: &Table<TextStyle>,
     families: &[FontFamilyName<'static>],
-    frame: Affine,
+    frame: &Transform,
     tolerance: StrictlyPositiveFinite,
     subject: &Subject,
 ) -> Result<Lettering, NEVec<CadError>> {
@@ -82,8 +96,7 @@ pub(crate) fn lifted(
         };
         let (baseline, shift) = align(vertical, size);
         Placement::try_new(
-            frame
-                * ocs(text.normal, text.insertion_point.z)
+            ocs(frame, text.normal, text.insertion_point.z)
                 * Affine::translate(position.to_vec2())
                 * Affine::rotate(rotation)
                 * Affine::scale_non_uniform(flipped(2), flipped(4))
@@ -102,22 +115,12 @@ pub(crate) fn lifted(
         let properties = || paragraphs.iter().flat_map(|paragraph| &paragraph.spans).map(|span| &span.properties);
         let widening = entry.map(|found| found.width_factor).filter(|&factor| factor > 0.0).unwrap_or(1.0) * properties().map(|span| span.width_factor.unwrap_or(1.0)).all_equal_value().unwrap_or(1.0);
         let oblique = properties().map(|span| span.oblique_angle.unwrap_or_default()).all_equal_value().unwrap_or_default().to_radians();
-        let (anchor, vertical) = match mtext.attachment_point {
-            AttachmentPoint::TopLeft => (Anchor::Start, TextVerticalAlignment::Top),
-            AttachmentPoint::TopCenter => (Anchor::Middle, TextVerticalAlignment::Top),
-            AttachmentPoint::TopRight => (Anchor::End, TextVerticalAlignment::Top),
-            AttachmentPoint::MiddleLeft => (Anchor::Start, TextVerticalAlignment::Middle),
-            AttachmentPoint::MiddleCenter => (Anchor::Middle, TextVerticalAlignment::Middle),
-            AttachmentPoint::MiddleRight => (Anchor::End, TextVerticalAlignment::Middle),
-            AttachmentPoint::BottomLeft => (Anchor::Start, TextVerticalAlignment::Bottom),
-            AttachmentPoint::BottomCenter => (Anchor::Middle, TextVerticalAlignment::Bottom),
-            AttachmentPoint::BottomRight => (Anchor::End, TextVerticalAlignment::Bottom),
-        };
+        let (_, anchor, vertical) = ATTACHMENTS.into_iter().find(|&(point, ..)| point == mtext.attachment_point).unwrap_or(ATTACHMENTS[0]);
         let (baseline, shift) = align(vertical, size);
         let direction = mtext.dwg_x_direction.unwrap_or_else(|| Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0));
         let Matrix3 { m: [[x_x, y_x, _], [x_y, y_y, _], [x_z, y_z, _]] } = Matrix3::arbitrary_axis(mtext.normal);
         let angle = direction.dot(&Vector3::new(y_x, y_y, y_z)).atan2(direction.dot(&Vector3::new(x_x, x_y, x_z)));
-        let plane = frame * Affine::translate((mtext.insertion_point.x, mtext.insertion_point.y)) * ocs(mtext.normal, 0.0) * Affine::rotate(angle);
+        let plane = plane(frame, mtext.normal, mtext.insertion_point) * Affine::rotate(angle);
         let (mut content, mut spans) = (String::with_capacity(mtext.value.len()), Vec::new());
         paragraphs
             .into_iter()
@@ -186,10 +189,18 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
     let local = frame * *text.placement * Affine::FLIP_Y;
     let [x_x, x_y, y_x, y_y, origin_x, origin_y] = local.as_coeffs();
     let (axis, rise, origin) = (Vec2::new(x_x, x_y), Vec2::new(y_x, y_y), Point::new(origin_x, origin_y));
-    let determinant = local.determinant();
-    let (area, mirrored, orientation) = (determinant.abs(), determinant.is_sign_negative(), 1.0_f64.copysign(determinant));
-    let (scale, width, slant) = (area / axis.hypot(), axis.hypot2() / area, axis.dot(rise) / area);
+    let length = axis.x.hypot(axis.y);
+    let direction = Vec2::new(axis.x / length, axis.y / length);
+    let height = direction.cross(rise);
+    let (scale, mirrored, orientation) = (height.abs(), height.is_sign_negative(), 1.0_f64.copysign(height));
+    let (width, slant) = (length / scale, direction.dot(rise) / scale);
     let size = text.size.get();
+    let vertical = match text.baseline {
+        Baseline::Top => TextVerticalAlignment::Top,
+        Baseline::Middle => TextVerticalAlignment::Middle,
+        Baseline::Alphabetic => TextVerticalAlignment::Baseline,
+        Baseline::Bottom => TextVerticalAlignment::Bottom,
+    };
     let face = match &text.family {
         FontFamily::Source(source) => FontFamilyName::parse(source).map(FontFamilyName::into_owned),
         FontFamily::Single(name) => Some(name.clone()),
@@ -231,12 +242,6 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
                 Anchor::Middle => TextHorizontalAlignment::Center,
                 Anchor::End => TextHorizontalAlignment::Right,
             };
-            let vertical = match text.baseline {
-                Baseline::Top => TextVerticalAlignment::Top,
-                Baseline::Middle => TextVerticalAlignment::Middle,
-                Baseline::Alphabetic => TextVerticalAlignment::Baseline,
-                Baseline::Bottom => TextVerticalAlignment::Bottom,
-            };
             let insertion = Vector3::new(origin.x, origin.y, 0.0);
             EntityType::Text(Text {
                 value: content.to_owned(),
@@ -254,30 +259,22 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
             })
         }
         _ => {
-            let insertion = match text.baseline {
-                Baseline::Alphabetic => local * Point::new(0.0, size),
-                Baseline::Top | Baseline::Middle | Baseline::Bottom => origin,
+            let (attachment, insertion) = match vertical {
+                TextVerticalAlignment::Baseline => (TextVerticalAlignment::Top, local * Point::new(0.0, size)),
+                _ => (vertical, origin),
             };
-            let direction = axis.normalize();
             EntityType::MText(Box::new(MText {
                 value: MTextDocument { paragraphs }.to_mtext_string(),
                 insertion_point: Vector3::new(insertion.x, insertion.y, 0.0),
                 height: size * scale,
-                rectangle_width: text.max_advance.map_or_default(|advance| advance.get() * axis.hypot()),
+                rectangle_width: text.max_advance.map_or_default(|advance| advance.get() * length),
                 rotation: axis.atan2(),
                 dwg_x_direction: Some(Vector3::new(direction.x, direction.y, 0.0)),
                 style: style.name.clone(),
-                attachment_point: match (text.baseline, text.anchor) {
-                    (Baseline::Top | Baseline::Alphabetic, Anchor::Start) => AttachmentPoint::TopLeft,
-                    (Baseline::Top | Baseline::Alphabetic, Anchor::Middle) => AttachmentPoint::TopCenter,
-                    (Baseline::Top | Baseline::Alphabetic, Anchor::End) => AttachmentPoint::TopRight,
-                    (Baseline::Middle, Anchor::Start) => AttachmentPoint::MiddleLeft,
-                    (Baseline::Middle, Anchor::Middle) => AttachmentPoint::MiddleCenter,
-                    (Baseline::Middle, Anchor::End) => AttachmentPoint::MiddleRight,
-                    (Baseline::Bottom, Anchor::Start) => AttachmentPoint::BottomLeft,
-                    (Baseline::Bottom, Anchor::Middle) => AttachmentPoint::BottomCenter,
-                    (Baseline::Bottom, Anchor::End) => AttachmentPoint::BottomRight,
-                },
+                attachment_point: ATTACHMENTS
+                    .into_iter()
+                    .find_map(|(point, anchor, alignment)| ((anchor, alignment) == (text.anchor, attachment)).then_some(point))
+                    .unwrap_or(AttachmentPoint::TopLeft),
                 line_spacing_factor: text.line_height.map_or(1.0, |pitch| pitch.get() * 3.0 / (size * 5.0)),
                 normal: Vector3::new(0.0, 0.0, orientation),
                 ..MText::new()

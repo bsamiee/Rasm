@@ -24,12 +24,9 @@ fn nested_squares() -> BezPath { rectangle_contours(&[Rect::new(0.0, 0.0, 10.0, 
 #[test]
 fn region_distinguishes_nonzero_and_evenodd_on_nested_squares() -> Result<(), Failure> {
     let concentric = nested_squares();
-    let nz = Region::new(concentric.clone(), FillRule::NonZero, TOLERANCE)?;
-    let eo = Region::new(concentric, FillRule::EvenOdd, TOLERANCE)?;
-    assert_abs_diff_eq!(nz.area().abs(), 100.0, epsilon = 1.0e-3);
-    assert_abs_diff_eq!(eo.area().abs(), 84.0, epsilon = 1.0e-3);
-    assert_eq!(eo.winding(Point::new(5.0, 5.0)), 0);
-    assert_eq!(nz.winding(Point::new(5.0, 5.0)).abs(), 1);
+    let regions = [FillRule::NonZero, FillRule::EvenOdd].try_map(|rule| Region::new(&concentric, rule, TOLERANCE))?;
+    assert_eq!(regions.each_ref().map(|region| region.winding(Point::new(5.0, 5.0)).abs()), [1, 0]);
+    assert_abs_diff_eq!(regions.map(|region| region.area().abs()), [100.0, 84.0], epsilon = 1.0e-3);
     Ok(())
 }
 
@@ -48,27 +45,17 @@ fn region_as_rect_accepts_rectangles_and_refuses_non_rectangles() -> Result<(), 
     let split_rect = Region::new(polygon(&[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (10.0, 6.0), (0.0, 6.0)]), FillRule::NonZero, TOLERANCE)?;
     assert_eq!(split_rect.as_rect(), Some(Rect::new(0.0, 0.0, 10.0, 6.0)));
 
-    assert_eq!(Region::default().as_rect(), None);
-
     let l_shape = Region::new(polygon(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)]), FillRule::NonZero, TOLERANCE)?;
-    assert_eq!(l_shape.as_rect(), None);
-
     let rotated = rect.transform(Placement::try_new(Affine::rotate(FRAC_PI_4))?)?;
-    assert_eq!(rotated.as_rect(), None);
-
     let circle = Region::new(Circle::new(Point::ORIGIN, 5.0), FillRule::NonZero, TOLERANCE)?;
-    assert_eq!(circle.as_rect(), None);
-
     let donut = Region::new(nested_squares(), FillRule::EvenOdd, TOLERANCE)?;
-    assert_eq!(donut.as_rect(), None);
-
     let two = rectangle_contours(&[Rect::new(0.0, 0.0, 2.0, 2.0), Rect::new(5.0, 0.0, 7.0, 2.0)]);
     let disjoint = Region::new(two, FillRule::NonZero, TOLERANCE)?;
-    assert_eq!(disjoint.as_rect(), None);
-
     let squash = Placement::try_new(Affine::new([1.0, 0.0, 0.0, 1.0e-200, 0.0, 0.0]))?;
     let collapsed = Region::new(Rect::new(0.0, 0.0, 10.0, 1.0), FillRule::NonZero, TOLERANCE)?.transform(squash)?.transform(squash)?;
-    assert_eq!(collapsed.as_rect(), None, "zero-area collapsed contour must not report as_rect");
+    [("empty", Region::default()), ("L shape", l_shape), ("rotated", rotated), ("circle", circle), ("donut", donut), ("disjoint", disjoint), ("collapsed", collapsed)]
+        .into_iter()
+        .for_each(|(shape, region)| assert_eq!(region.as_rect(), None, "{shape}"));
     Ok(())
 }
 
@@ -97,7 +84,7 @@ fn region_offset_matches_analytical_square_areas(#[case] side: Side, #[case] joi
 
 #[test]
 fn region_auto_closes_unclosed_subpaths() -> Result<(), Failure> {
-    let open_tri = BezPath::from_vec(vec![PathEl::MoveTo(Point::new(0.0, 0.0)), PathEl::LineTo(Point::new(6.0, 0.0)), PathEl::LineTo(Point::new(0.0, 4.0))]);
+    let open_tri = [PathEl::MoveTo(Point::ORIGIN), PathEl::LineTo(Point::new(6.0, 0.0)), PathEl::LineTo(Point::new(0.0, 4.0))];
     let region = Region::new(open_tri, FillRule::NonZero, TOLERANCE)?;
     assert_abs_diff_eq!(region.area().abs(), 12.0, epsilon = 1.0e-3);
     Ok(())
@@ -124,22 +111,17 @@ fn region_transform_scales_area_by_abs_determinant_and_preserves_winding_sign(
 
 #[property_test]
 fn region_booleans_obey_inclusion_exclusion_and_commutativity(
-    #[strategy = -5.0_f64..5.0] ax: f64,
-    #[strategy = -5.0_f64..5.0] ay: f64,
-    #[strategy = 1.0_f64..6.0] aw: f64,
-    #[strategy = 1.0_f64..6.0] ah: f64,
-    #[strategy = -5.0_f64..5.0] bx: f64,
-    #[strategy = -5.0_f64..5.0] by: f64,
-    #[strategy = 1.0_f64..6.0] bw: f64,
-    #[strategy = 1.0_f64..6.0] bh: f64,
+    #[strategy = (-5.0_f64..5.0, -5.0_f64..5.0)] first_origin: (f64, f64),
+    #[strategy = (1.0_f64..6.0, 1.0_f64..6.0)] first_size: (f64, f64),
+    #[strategy = (-5.0_f64..5.0, -5.0_f64..5.0)] second_origin: (f64, f64),
+    #[strategy = (1.0_f64..6.0, 1.0_f64..6.0)] second_size: (f64, f64),
 ) {
-    let rect_a = Rect::from_origin_size((ax, ay), (aw, ah));
-    let rect_b = Rect::from_origin_size((bx, by), (bw, bh));
-    let first = Region::new(rect_a, FillRule::NonZero, TOLERANCE)?;
-    let second = Region::new(rect_b, FillRule::NonZero, TOLERANCE)?;
+    let rect_a = Rect::from_origin_size(first_origin, first_size);
+    let rect_b = Rect::from_origin_size(second_origin, second_size);
+    let [first, second] = [rect_a, rect_b].try_map(|rect| Region::new(rect, FillRule::NonZero, TOLERANCE))?;
     let boolean = |left, right, operation| regions::boolean(left, [right], operation, TOLERANCE);
-    let union = [boolean(&first, &second, BinaryOp::Union)?, boolean(&second, &first, BinaryOp::Union)?];
-    let intersection = [boolean(&first, &second, BinaryOp::Intersection)?, boolean(&second, &first, BinaryOp::Intersection)?];
+    let commutative = |operation| [(&first, &second), (&second, &first)].try_map(|(left, right)| boolean(left, right, operation));
+    let [union, intersection] = [BinaryOp::Union, BinaryOp::Intersection].try_map(commutative)?;
     let diff_ab = boolean(&first, &second, BinaryOp::Difference)?;
     let diff_self = boolean(&first, &first, BinaryOp::Difference)?;
     let overlap = rect_a.intersect(rect_b).area();

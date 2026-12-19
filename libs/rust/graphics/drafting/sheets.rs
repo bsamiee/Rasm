@@ -19,10 +19,10 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::ratio::ratio;
 use validated::Validated;
 
-use crate::error::{validated, within};
+use crate::errors::{Geometry, Lookup, Subject, validated, within};
 use crate::symbols::Instance;
 use crate::text::Typesetter;
-use crate::{Annotation, DraftingError, Drawing, Geometry, Graphics, Lookup, Style, Subject, draw};
+use crate::{Annotation, DraftingError, Drawing, Graphics, Style, draw};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -225,35 +225,33 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         };
         let trim = |region: Region| -> Result<_, DraftingError> {
             let region = region.transform(Placement::try_new(placement.inverse())?)?;
-            let tolerance = StrictlyPositiveFinite::new(style.tolerance.get() / placement.determinant().abs().sqrt())?;
+            let tolerance = StrictlyPositiveFinite::new(style.tolerance.get() / placement.spectral_norm())?;
             Ok((region, tolerance))
         };
         let print_mask = on_paper.map(trim).transpose()?;
-        let view_mask = match on_screen.filter(|_| distinct) {
-            Some(region) => Some(region.map(trim).transpose()?),
-            None => None,
-        };
-        let trims = enum_map! { Usage::Print => &print_mask, Usage::View => view_mask.as_ref().unwrap_or(&print_mask) };
-        let clipped = |usage: Usage, elements: Vec<Element>| match trims[usage] {
+        let view_mask = on_screen.filter(|_| distinct).map(|region| region.map(trim).transpose()).transpose()?;
+        let clipped = |mask: Option<&(Region, StrictlyPositiveFinite)>, elements: Vec<Element>| match mask {
             Some((region, tolerance)) => cleanup::clip(elements, region, Side::Outside, *tolerance).map_err(DraftingError::linework),
             None => Ok(elements),
         };
+        let print = print_mask.as_ref();
+        let view = view_mask.as_ref().unwrap_or(&print_mask).as_ref();
         marked
             .into_iter()
             .map(|(name, states, model, paper, links, _)| {
                 let (printing, viewing) = match (states[Usage::Print], states[Usage::View]) {
                     (Visibility::Hidden, Visibility::Hidden) => (Ok(model), None),
-                    (Visibility::Visible, Visibility::Hidden) => (clipped(Usage::Print, model), None),
-                    (Visibility::Hidden, Visibility::Visible) => (clipped(Usage::View, model), None),
-                    (Visibility::Visible, Visibility::Visible) if !distinct => (clipped(Usage::Print, model), None),
-                    (Visibility::Visible, Visibility::Visible) => (clipped(Usage::Print, model.clone()), Some(clipped(Usage::View, model))),
+                    (Visibility::Hidden, Visibility::Visible) => (clipped(view, model), None),
+                    (Visibility::Visible, Visibility::Visible) if distinct => (clipped(print, model.clone()), Some(clipped(view, model))),
+                    (Visibility::Visible, Visibility::Hidden | Visibility::Visible) => (clipped(print, model), None),
                 };
                 let paper = match boundary {
                     Some(region) if !paper.is_empty() => vec![Element::Clip { region: region.clone(), keep: Side::Inside, elements: paper.into() }],
                     Some(_) | None => paper,
                 };
                 let linework = validated(printing).map2(validated(viewing.transpose()), |printing, viewing| (printing, viewing));
-                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, linework.ok()).map(|(print, view)| (rendered(name, states, print, view), layered(name, states, paper), links))
+                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, linework.ok())
+                    .map(|(printed, viewed)| (rendered(name, states, printed, viewed), layered(name, states, paper), links))
             })
             .collect::<Validated<(Vec<_>, Vec<_>, Vec<Vec<_>>), _>>()
             .ok()

@@ -139,22 +139,15 @@ fn ray_range_bounds_matrix_controls_hit_inclusion(#[case] start: Bound<f64>, #[c
     };
     let ray = [(Point3::origin(), Vector3::x_axis(), (map_bound(start)?, map_bound(end)?))];
     let hit = rays::hits(&assembly, ray)?[0];
-    let crossings = rays::crossings(&assembly, ray)?;
+    assert_eq!(rays::crossings(&assembly, ray)?, vec![hit.into_iter().collect::<Vec<_>>()]);
     assert_eq!(rays::occluded(&assembly, ray)?, vec![expected.is_some()]);
-    match (hit, expected) {
-        (Some(actual), Some(want)) => {
-            assert_abs_diff_eq!(actual.time_of_impact, want, epsilon = 1.0e-10);
-            assert_eq!(actual.element, 0);
-            assert_abs_diff_eq!(actual.point.coords.as_slice(), [4.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-10);
-            assert_eq!(crossings, vec![vec![actual]]);
-            Ok(())
-        }
-        (None, None) => {
-            assert_eq!(crossings, vec![vec![]]);
-            Ok(())
-        }
-        (Some(_), None) | (None, Some(_)) => Err(Failure::Missing(Location::caller())),
-    }
+    assert_eq!(hit.is_some(), expected.is_some());
+    hit.zip(expected).into_iter().for_each(|(actual, want)| {
+        assert_abs_diff_eq!(actual.time_of_impact, want, epsilon = 1.0e-10);
+        assert_eq!(actual.element, 0);
+        assert_abs_diff_eq!(actual.point.coords.as_slice(), [4.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-10);
+    });
+    Ok(())
 }
 
 #[test]

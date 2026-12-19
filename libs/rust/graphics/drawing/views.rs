@@ -1,11 +1,11 @@
-use core::iter;
-use std::sync::{Arc, OnceLock};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 use itertools::Itertools as _;
-use kurbo::{Affine, BezPath, Line, PathSeg, Point, Rect, Shape as _, Triangle};
-use linesweeper::{BinaryOp, FillRule};
+use kurbo::{BezPath, Line, PathSeg, Point, Rect};
+use linesweeper::FillRule;
 use manifold_rust::cancel::{self, CancelToken};
-use nalgebra::{Isometry3, Matrix3, Matrix4, Orthographic3, Perspective3, Point3, Quaternion, Translation3, UnitQuaternion, Vector2, Vector3, Vector4};
+use nalgebra::{Isometry3, Point3};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::{SharedShape, TopologyError, TriMesh, TriMeshFlags};
@@ -19,8 +19,9 @@ use validated::Validated;
 
 use self::edges::outline;
 use self::faces::visible;
+use self::projection::{Clip, ClipRings, Frame};
 use self::visibility::{Lines, Piece};
-use crate::regions::{Region, boolean};
+use crate::regions::Region;
 use crate::{Deflection, LineworkError, Path, Visibility, cleanup};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,61 +49,17 @@ pub struct Edge {
     pub depth: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Projection {
-    Parallel { volume: Orthographic3<f64>, receding: Option<Vector2<f64>> = None },
-    Perspective { volume: Perspective3<f64>, shift: Option<Vector2<f64>> = None },
-}
-
 #[derive(Debug, Clone)]
 pub enum Body {
     Solid(Solid),
     Surface(TriMesh),
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Frame {
-    clip: Matrix4<f64>,
-    inverse: Matrix4<f64>,
-    picture: Affine,
-    plane: Isometry3<f64>,
-}
-
-impl Frame {
-    fn new(eye: Isometry3<f64>, projection: Projection) -> Result<Self, ViewError> {
-        let (forward, backward, along, [near, far], ahead) = match projection {
-            Projection::Parallel { volume, receding } => (volume.to_homogeneous(), volume.inverse(), receding.map_or_else(Vector2::zeros, |receding| -receding), [volume.znear(), volume.zfar()], true),
-            Projection::Perspective { volume, shift } => (volume.to_homogeneous(), volume.inverse(), shift.unwrap_or_else(Vector2::zeros), [volume.znear(), volume.zfar()], volume.znear() > 0.0),
-        };
-        let shear = |slope: Vector2<f64>| Matrix3::new(1.0, 0.0, slope.x, 0.0, 1.0, slope.y, 0.0, 0.0, 1.0).to_homogeneous();
-        let clip = forward * shear(along) * eye.to_homogeneous();
-        let unprojected = shear(-along) * backward;
-        let inverse = eye.inverse().to_homogeneous() * unprojected;
-        let [origin, right, up] = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)].map(|(x, y)| unprojected.transform_point(&Point3::new(x, y, -1.0)));
-        let picture = Affine::new([right.x - origin.x, right.y - origin.y, up.x - origin.x, up.y - origin.y, origin.x, origin.y]);
-        (ahead && near < far && iter::chain(&clip, &inverse).all(|entry| entry.is_finite()) && picture.inverse().is_finite()).ok_or(ViewError::Volume { near, far })?;
-        Ok(Self { clip, inverse, picture, plane: eye.inv_mul(&Isometry3::from_parts(Translation3::new(0.0, 0.0, -near), UnitQuaternion::new_normalize(Quaternion::new(0.0, 1.0, 0.0, 0.0)))) })
-    }
-
-    fn clip(&self, point: &Point3<f64>) -> Vector4<f64> { self.clip * point.to_homogeneous() }
-
-    fn picture(&self, clip: Vector4<f64>) -> Option<Point> { (clip.w > 0.0).then(|| clip.xy().unscale(clip.w)).map(|ndc| self.picture * Point::new(ndc.x, ndc.y)).filter(|point| point.is_finite()) }
-
-    fn ray(&self, ndc: Point) -> (Point3<f64>, Vector3<f64>) {
-        let [near, far] = [-1.0, 1.0].map(|z| self.inverse.transform_point(&Point3::new(ndc.x, ndc.y, z)));
-        (near, far - near)
-    }
-
-    fn depth(&self, point: &Point3<f64>) -> f64 { self.plane.inverse_transform_point(point).z }
-
-    fn corners(&self) -> [Point; 4] { [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| self.picture * Point::new(x, y)) }
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Prepared {
     body: usize,
     mesh: Arc<TriMesh>,
-    sources: Option<Arc<[Option<Source>]>>,
+    sources: Option<Vec<Option<Source>>>,
 }
 
 impl Prepared {
@@ -115,10 +72,18 @@ impl Prepared {
     fn source(&self, face: u32) -> Option<Source> { self.sources.as_ref().map_or(Some(Source { original: None, run: 0, face }), |sources| sources[face.strict_cast::<usize>()]) }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Scene {
     bodies: Vec<Prepared>,
-    assembly: Arc<Assembly>,
+    assembly: Assembly,
+}
+
+impl Scene {
+    fn facet(&self, seams: &HashSet<(usize, Source)>, index: usize, face: u32) -> Option<(Source, Option<u32>)> {
+        let prepared = &self.bodies[index];
+        let source = prepared.source(face)?;
+        Some((source, seams.contains(&(index, source)).then_some(face)))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -132,7 +97,7 @@ pub struct View {
 
 impl View {
     #[must_use]
-    pub fn project(&self, point: &Point3<f64>) -> Option<Point> { self.frame.picture(self.frame.clip(point)) }
+    pub fn project(&self, point: &Point3<f64>) -> Option<Point> { self.frame.project(point) }
 
     #[must_use]
     pub fn window(&self) -> Rect {
@@ -153,7 +118,9 @@ impl View {
             match body {
                 Body::Solid(solid) => trim(&solid, &frame.plane, token).map_err(ViewError::mesh(index))?.map(|trimmed| Prepared::solid(index, trimmed)).transpose(),
                 Body::Surface(mut mesh) => {
-                    mesh.set_flags(mesh.flags() | TriMeshFlags::HALF_EDGE_TOPOLOGY | TriMeshFlags::MERGE_DUPLICATE_VERTICES).map_err(ViewError::topology(index))?;
+                    let flags = mesh.flags();
+                    (!flags.contains(TriMeshFlags::MERGE_DUPLICATE_VERTICES)).then(|| mesh.set_flags(TriMeshFlags::empty())).transpose().map_err(ViewError::topology(index))?;
+                    mesh.set_flags(flags | TriMeshFlags::MERGE_DUPLICATE_VERTICES | TriMeshFlags::HALF_EDGE_TOPOLOGY).map_err(ViewError::topology(index))?;
                     Ok(Some(Prepared { body: index, mesh: Arc::new(mesh), sources: None }))
                 }
             }
@@ -174,8 +141,8 @@ impl View {
         };
         let assembly = Assembly::new(BvhBuildStrategy::Ploc, bodies.iter().map(|prepared| (Isometry3::identity(), SharedShape(prepared.mesh.clone()))))
             .map_err(|errors| errors.into_nonempty_iter().map(renumbered).collect::<NEVec<_>>())?;
-        let scene = Scene { bodies, assembly: Arc::new(assembly) };
-        let lines = outline(&frame, &scene, crease, tolerance)?;
+        let scene = Scene { bodies, assembly };
+        let lines = outline(&frame, &scene, &HashSet::new(), crease, tolerance)?;
         (!cancel::is_cancelled(token)).ok_or(ViewError::Cancelled)?;
         Ok(Self { frame, scene: Arc::new(scene), lines: Arc::new(lines), crease, tolerance })
     }
@@ -201,29 +168,26 @@ impl View {
             .ok()
     }
 
-    pub fn faces(&self) -> Result<Vec<Face>, NEVec<ViewError>> { visible(&self.frame, &self.scene, &self.lines, self.tolerance).map(|faces| faces.into_iter().map(|(face, _)| face).collect()) }
+    pub fn faces(&self) -> Result<Vec<Face>, NEVec<ViewError>> {
+        visible(&self.frame, &self.scene, &self.lines, &HashSet::new(), self.tolerance).map(|faces| faces.into_iter().map(|(face, ..)| face).collect())
+    }
 
     pub fn sections(&self) -> Result<Vec<(usize, Region)>, NEVec<ViewError>> {
         let Self { frame, scene, tolerance, .. } = self;
-        let border = OnceLock::new();
-        let pictured = |vertex| frame.picture(frame.clip(&Point3::from(vertex))).ok_or(linesweeper::Error::Infinity);
+        let projected = |vertex| frame.clip(&Point3::from(vertex));
         scene
             .bodies
             .par_iter()
             .filter_map(|prepared| prepared.sources.as_deref().filter(|sources| sources.contains(&None)).map(|sources| (prepared, sources)))
             .filter_map(|(Prepared { body, mesh, .. }, sources)| {
+                let mut clipped = ClipRings::default();
+                let mut caps = BezPath::new();
                 mesh.triangles()
                     .zip(sources.iter())
-                    .filter(|&(_, source)| source.is_none())
-                    .map(|(triangle, _)| {
-                        let [start, middle, end] = triangle.vertices().map(pictured);
-                        Ok::<_, linesweeper::Error>(Triangle::new(start?, middle?, end?).path_elements(tolerance.get()))
-                    })
-                    .flatten_ok()
-                    .collect::<Result<BezPath, _>>()
+                    .filter(|(_, source)| source.is_none())
+                    .try_for_each(|(triangle, _)| clipped.append(frame, Clip::Window, &mut caps, |ring| ring.extend(triangle.vertices().map(projected))))
                     .map_err(LineworkError::from)
-                    .and_then(|caps| Region::new(caps, FillRule::NonZero, *tolerance))
-                    .and_then(|capped| boolean(&capped, [border.get_or_try_init(|| Region::new(self.window(), FillRule::NonZero, *tolerance))?], BinaryOp::Intersection, *tolerance))
+                    .and_then(|()| Region::new(caps, FillRule::NonZero, *tolerance))
                     .map(|region| (!region.contours.is_empty()).then_some((*body, region)))
                     .map_err(|source| ViewError::Region { body: *body, source })
                     .transpose()
@@ -271,6 +235,7 @@ impl From<ViewError> for NEVec<ViewError> {
 
 mod edges;
 mod faces;
+mod projection;
 mod shadows;
 mod visibility;
 
@@ -278,4 +243,5 @@ mod visibility;
 
 pub use edges::strokes;
 pub use faces::Face;
+pub use projection::Projection;
 pub use shadows::shadows;

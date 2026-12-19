@@ -7,7 +7,7 @@ use basin::{ArctanLoss, CauchyLoss, HuberLoss, LossFunction, SoftL1Loss, Squared
 use faer::linalg::matmul::matmul;
 use faer::linalg::solvers::Svd;
 use faer::linalg::svd::SvdError;
-use faer::{Accum, Mat, MatRef, get_global_parallelism};
+use faer::{Accum, Mat, MatMut, MatRef, get_global_parallelism};
 use itertools::Itertools as _;
 use nalgebra::{DMatrix, DVector};
 use num_dual::DualNum;
@@ -15,8 +15,8 @@ use rasm_stats::Bounds;
 use typed_floats::as_const;
 
 use super::{Estimate, EstimationError, Loss, Options, Regularization};
+use crate::errors::{AnalysisError, RootSource};
 use crate::roots::{SearchControl, minimum};
-use crate::{AnalysisError, Observations, RootSource, matrix_mut};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -74,14 +74,13 @@ where T: DualNum<Primitive = f64> {
 
 pub(super) fn scaled(matrix: &DMatrix<f64>, scales: &DVector<f64>) -> DMatrix<f64> { matrix.map_with_location(|row, _, entry| entry * scales[row]) }
 
-pub(super) fn scales(observations: &Observations) -> DVector<f64> { observations.weights.map(f64::sqrt) }
-
 pub(super) fn solve(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regularization, solved: Option<&DVector<f64>>, hooks: SearchControl<'_>) -> Result<Solution, EstimationError> {
     let (rows, columns) = design.shape();
     let svd = MatRef::from_column_major_slice(design.as_slice(), rows, columns).thin_svd().map_err(|SvdError::NoConvergence| AnalysisError::NoConvergence)?;
     let singular = svd.S().column_vector();
-    let threshold = f64::EPSILON * rows.max(columns) as f64 * singular.iter().next().copied().unwrap_or_default();
-    let rank = singular.iter().take_while(|&&value| value > threshold).count();
+    let threshold = f64::EPSILON * rows.max(columns) as f64;
+    let largest = singular.iter().next().copied().unwrap_or_default();
+    let rank = singular.iter().take_while(|&&value| value / largest > threshold).count();
     let left = svd.U().subcols(0, rank);
     let projected = LazyCell::new(|| left.transpose() * MatRef::from_column_major_slice(target.as_slice(), rows, target.ncols()));
     let filters = |lambda: f64| {
@@ -101,7 +100,7 @@ pub(super) fn solve(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization
     let lambda = match (regularization, rank.checked_sub(1)) {
         (Regularization::Truncated, _) | (Regularization::Gcv, None) => 0.0,
         (Regularization::Tikhonov(lambda), _) => lambda.get(),
-        (Regularization::Gcv, Some(last)) => {
+        (Regularization::Gcv, Some(smallest)) => {
             let points = rows as f64;
             let mut unfit = target.clone();
             matmul(matrix_mut(&mut unfit), Accum::Add, left, projected.as_ref(), -1.0, get_global_parallelism());
@@ -115,10 +114,17 @@ pub(super) fn solve(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization
                 let freedom = freedom.max(f64::EPSILON * points);
                 Ok((lack / freedom) * (points / freedom))
             };
-            let bracket = RangeInclusive { start: 2.0_f64.mul_add(singular[last].ln(), f64::EPSILON.ln()), last: 2.0 * singular[0].ln() };
-            let interval = Bounds::try_new(bracket).map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })?;
-            let tolerance = as_const!(StrictlyPositiveFinite, f64::from(almost::F32_TOLERANCE));
-            minimum(gcv, interval, tolerance, hooks)?.0.exp()
+            let clamp = |value: f64| value.clamp(f64::from_bits(1).ln(), f64::MAX.ln());
+            let start = clamp(2.0_f64.mul_add(singular[smallest].ln(), f64::EPSILON.ln()));
+            let last = clamp(2.0 * largest.ln());
+            let bracket = RangeInclusive { start, last };
+            match bracket {
+                bracket if start < last => {
+                    let interval = Bounds::try_new(bracket).map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })?;
+                    minimum(gcv, interval, as_const!(StrictlyPositiveFinite, f64::from(almost::F32_TOLERANCE)), hooks)?.0.exp().min(f64::MAX)
+                }
+                _ => start.exp().min(f64::MAX),
+            }
         }
     };
     let (factors, gains): (Vec<_>, Vec<_>) = filters(lambda).map(|(factor, _, gain)| (factor, gain)).unzip();
@@ -157,4 +163,9 @@ pub(super) fn robust(design: &DMatrix<f64>, target: &DMatrix<f64>, options: Opti
             .map_continue(Ok)
             .into_value(),
     }
+}
+
+fn matrix_mut(matrix: &mut DMatrix<f64>) -> MatMut<'_, f64> {
+    let (rows, columns) = matrix.shape();
+    MatMut::from_column_major_slice_mut(matrix.as_mut_slice(), rows, columns)
 }

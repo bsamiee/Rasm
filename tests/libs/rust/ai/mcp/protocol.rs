@@ -5,23 +5,23 @@ use core::panic::Location;
 use core::time::Duration;
 use std::sync::Arc;
 
-use futures::future::OptionFuture;
-use futures::{SinkExt as _, StreamExt as _, TryStreamExt as _, stream};
+use futures::{SinkExt as _, Stream, StreamExt as _, TryStreamExt as _, stream};
 use rasm_mcp::routing::{Router, Server, Settings};
-use rasm_mcp::{Hub, HubService, McpError, Progress};
+use rasm_mcp::{Hub, McpError, Progress, Publisher};
 use rmcp::handler::server::common::{Extension, schema_for_empty_input};
-use rmcp::handler::server::tool::ToolRoute;
+use rmcp::handler::server::tool::{IntoCallToolResult, ToolRoute};
 use rmcp::model::{
-    CallToolRequest, CallToolRequestParams, CallToolResult, CancelledNotification, CancelledNotificationParam, ClientCapabilities, ClientJsonRpcMessage, ClientRequest, ConstString, ContentBlock,
-    CustomRequest, EmptyResult, Implementation, InitializeRequest, InitializeRequestParams, InitializeResult, InitializedNotification, JsonObject, JsonRpcMessage, ListToolsRequest, ListToolsResult,
-    PaginatedRequestParams, PingRequest, ProgressToken, ProtocolVersion, RequestId, RequestMetaObject, ServerNotification, ServerRequest, SubscribeRequestMethod, Tool, UnsubscribeRequestMethod,
+    CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult, CancelledNotification, CancelledNotificationParam, ClientCapabilities, ClientJsonRpcMessage, ClientRequest, ContentBlock,
+    EmptyResult, Implementation, InitializeRequest, InitializeRequestParams, InitializeResult, InitializedNotification, JsonObject, JsonRpcMessage, ListToolsRequest, ListToolsResult,
+    PaginatedRequestParams, PingRequest, ProgressToken, ProtocolVersion, Request, RequestId, RequestMetaObject, ServerNotification, ServerRequest, SubscribeRequestParams, Tool,
+    UnsubscribeRequestParams,
 };
 use rmcp::service::{QuitReason, ServerInitializeError};
 use rmcp::transport::async_rw::JsonRpcMessageCodec;
 use rmcp::{ErrorData, ServerHandler, ServiceExt as _, tool, tool_router};
 use rstest::rstest;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 use tokio::task::JoinError;
 use tokio::time;
@@ -53,12 +53,12 @@ pub(super) struct Client {
 
 impl Client {
     pub(super) async fn opened<S>(hub: &Arc<Hub<S>>) -> Result<Self, Failure>
-    where S: ServerHandler + HubService {
+    where S: ServerHandler + Publisher {
         Self::opened_with(hub, ClientCapabilities::default()).await
     }
 
     pub(super) async fn opened_with<S>(hub: &Arc<Hub<S>>, capabilities: ClientCapabilities) -> Result<Self, Failure>
-    where S: ServerHandler + HubService {
+    where S: ServerHandler + Publisher {
         let (near, far) = tokio::io::duplex(64 << 10);
         let connection = hub.connection();
         let serving = AbortOnDropHandle::new(tokio::spawn(async move {
@@ -79,8 +79,10 @@ impl Client {
         Ok(())
     }
 
-    pub(super) async fn next(&mut self) -> Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure> {
-        Ok(time::timeout(PATIENCE, self.reader.next()).await?.ok_or(Location::caller())??)
+    async fn next(&mut self) -> Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure> { Ok(time::timeout(PATIENCE, self.reader.next()).await?.ok_or(Location::caller())??) }
+
+    pub(super) fn messages(&mut self) -> impl Stream<Item = Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure>> {
+        stream::unfold(self, async |client| Some((client.next().await, client)))
     }
 
     pub(super) async fn answer(&mut self, id: i64, request: impl Into<ClientRequest>) -> Result<Result<Value, ErrorData>, Failure> {
@@ -99,25 +101,25 @@ impl Client {
         self.asked(id, ListToolsRequest::with_param(PaginatedRequestParams::default().with_cursor(cursor))).await
     }
 
-    pub(super) async fn subscription<M>(&mut self, id: i64, uri: &str) -> Result<EmptyResult, Failure>
-    where M: ConstString {
-        self.asked(id, CustomRequest::new(M::VALUE, Some(json!({ "uri": uri })))).await
-    }
-
     async fn progress(&mut self, id: i64, tool: &'static str, expected: &[f64]) -> Result<(), Failure> {
         let token = ProgressToken(RequestId::String(tool.into()));
         let mut params = CallToolRequestParams::new(tool).with_arguments(JsonObject::new());
         params.meta = Some(RequestMetaObject::with_progress_token(token.clone()));
         self.send(id, CallToolRequest::new(params)).await?;
-        let received = stream::unfold(&mut *self, async |client| Some((client.next().await, client)))
+        self.messages()
+            .zip(stream::iter(expected.iter().copied()))
             .take(expected.len())
-            .map_ok(|message| match message.into_notification() {
-                Some(ServerNotification::ProgressNotification(report)) => Some((report.params.progress, report.params.progress_token)),
-                _ => None,
+            .map(|(message, expected)| {
+                let received = message?.into_notification();
+                let progress = match &received {
+                    Some(ServerNotification::ProgressNotification(report)) => Some((report.params.progress, &report.params.progress_token)),
+                    _ => None,
+                };
+                assert_eq!(progress, Some((expected, &token)), "progress preceding response to request {id}");
+                Ok::<_, Failure>(())
             })
-            .try_collect::<Vec<_>>()
+            .try_collect::<()>()
             .await?;
-        itertools::assert_equal(received, expected.iter().map(|&progress| Some((progress, token.clone()))));
         assert_matches!(self.next().await?, JsonRpcMessage::Response(answer) if answer.id == RequestId::Number(id), "tool result follows progress");
         Ok(())
     }
@@ -148,6 +150,14 @@ impl ProgressApp {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[track_caller]
+pub(super) fn completed_text(response: impl IntoCallToolResult) -> Result<(Option<bool>, String), Failure> {
+    match response.into_call_tool_result()? {
+        CallToolResponse::Complete(result) => Ok((result.is_error, result.content.iter().filter_map(ContentBlock::as_text).map(|block| block.text.as_str()).collect())),
+        _ => Err(Location::caller().into()),
+    }
+}
+
 async fn progress_hub(settings: Settings) -> Result<Arc<Hub<Router<ProgressApp>>>, McpError> {
     let tools = [("alpha", "a"), ("beta", "b"), ("gamma", "c"), ("delta", "d"), ("epsilon", "e")].into_iter().fold(ProgressApp::tool_router(), |router, (name, value)| {
         let descriptor = Tool::new(name, format!("Tool {}", value.to_ascii_uppercase()), schema_for_empty_input());
@@ -172,15 +182,17 @@ async fn cancelled_call(#[case] tool: &'static str, #[case] cancellation: CallCa
     time::timeout(PATIENCE, app.entered.cancelled()).await?;
     let cancelled = CancelledNotification::new(CancelledNotificationParam::new(Some(RequestId::Number(id)), None));
     client.writer.send(ClientJsonRpcMessage::notification(cancelled.into())).await?;
-    let release = matches!(cancellation, CallCancellation::RunsUntilReleased).then_some(async {
-        time::timeout(PATIENCE, app.cancelled.cancelled()).await?;
-        client.silent().await;
-        assert!(!app.left.is_cancelled(), "the destructive call remains in flight while its gate is closed");
-        app.release.cancel();
-        Ok::<_, Failure>(())
-    });
-    OptionFuture::from(release).await.transpose()?;
-    time::timeout(PATIENCE, app.left.cancelled()).await?;
+    let completed = match cancellation {
+        CallCancellation::Stops => app.left.cancelled(),
+        CallCancellation::RunsUntilReleased => {
+            time::timeout(PATIENCE, app.cancelled.cancelled()).await?;
+            client.silent().await;
+            assert!(!app.left.is_cancelled(), "the destructive call remains in flight while its gate is closed");
+            app.release.cancel();
+            app.left.cancelled()
+        }
+    };
+    time::timeout(PATIENCE, completed).await?;
     client.asked::<EmptyResult>(id + 1, PingRequest::default()).await?;
     client.silent().await;
     Ok(())
@@ -207,17 +219,17 @@ async fn progress_drops_equal_regressive_and_non_finite_updates_and_skips_when_t
 async fn resource_updates_reach_subscribers_of_that_uri_alone() -> Result<(), Failure> {
     let (hub, app) = everything().await?;
     let (mut watching, mut elsewhere) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
-    watching.subscription::<SubscribeRequestMethod>(1, WATCHED).await?;
-    elsewhere.subscription::<SubscribeRequestMethod>(1, "test://static-text").await?;
-    app.watched.send_modify(|version| *version += 1);
+    watching.asked::<EmptyResult>(1, ClientRequest::SubscribeRequest(Request::new(SubscribeRequestParams::new(WATCHED)))).await?;
+    elsewhere.asked::<EmptyResult>(1, ClientRequest::SubscribeRequest(Request::new(SubscribeRequestParams::new("test://static-text")))).await?;
+    app.watched.send_replace(());
     assert_matches!(
         watching.next().await?.into_notification(),
         Some(ServerNotification::ResourceUpdatedNotification(changed)) if changed.params.uri == WATCHED,
         "a subscriber is told its resource changed",
     );
     elsewhere.silent().await;
-    watching.subscription::<UnsubscribeRequestMethod>(2, WATCHED).await?;
-    app.watched.send_modify(|version| *version += 1);
+    watching.asked::<EmptyResult>(2, ClientRequest::UnsubscribeRequest(Request::new(UnsubscribeRequestParams::new(WATCHED)))).await?;
+    app.watched.send_replace(());
     watching.silent().await;
     Ok(())
 }

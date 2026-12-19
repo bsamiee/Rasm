@@ -12,16 +12,15 @@ use http_body_util::{BodyExt as _, Empty};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use rasm_mcp::http::{ServeError, Stage, bind, serve};
+use rasm_mcp::http::{Stage, bind, serve};
 use rstest::rstest;
-use sysexits::ExitCode;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{self, Instant};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 use validated::Validated;
 
-use super::{DRAIN, GRACE, LOOPBACK};
+use super::{DRAIN, GRACE, LOOPBACK, assert_abandoned};
 use crate::Failure;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -192,16 +191,12 @@ async fn abandoned_server(#[case] version: Version, #[case] deadline: Option<Dur
     let (result, coordinated) = time::timeout(GRACE * 3, future::join(server, coordination)).await?;
     let (started, drained) = coordinated?;
     let elapsed = started.elapsed();
+    assert_abandoned(result, Stage::Server, deadline);
     match deadline {
         Some(expected) => {
-            assert_matches!(&result, Err(ServeError::Expired { stage: Stage::Server, grace }) if *grace == expected);
             assert!((expected..=expected + TIMER_RESOLUTION).contains(&elapsed), "shutdown spent {elapsed:?}; the deadline {expected:?} bounds both phases combined");
         }
-        None => {
-            assert_matches!(&result, Err(ServeError::Interrupted { stage: Stage::Server }));
-            assert_eq!(elapsed, drained);
-        }
+        None => assert_eq!(elapsed, drained),
     }
-    assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
     Ok(())
 }

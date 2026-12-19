@@ -1,16 +1,34 @@
-use core::iter;
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use diffsol::{DiffsolError, NalgebraContext, NalgebraMat, NalgebraVec, OdeBuilder, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint, OdeSolverProblem};
 use nalgebra::DMatrix;
+use nonempty_collections::NEVec;
 use rasm_dynamic_simulation::ode::{self, Method};
-use rasm_dynamic_simulation::{DynamicsError, Stop, Trajectory};
+use rasm_dynamic_simulation::{DynamicsError, Grid, Stop, Trajectory};
+use rstest::rstest;
 use uom::si::f64::Time;
 use uom::si::time::second;
 
-use crate::{Failure, grid};
+use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn grid(instants: impl IntoIterator<Item = f64>) -> Result<Grid, Failure> {
+    Grid::try_new(NEVec::try_from_vec(instants.into_iter().map(Time::new::<second>).collect()).ok_or(Failure::EmptyGrid)?).map_err(Failure::from)
+}
+
+#[rstest]
+#[case::decreasing(&[1.0, 0.0], &[1])]
+#[case::duplicate(&[0.0, 1.0, 1.0], &[2])]
+#[case::nan_first(&[f64::NAN, 1.0], &[0])]
+#[case::nan_later(&[0.0, f64::NAN], &[1])]
+#[case::infinite_first(&[f64::NEG_INFINITY, 0.0], &[0])]
+#[case::infinite_later(&[0.0, f64::INFINITY], &[1])]
+#[case::multiple(&[1.0, 0.0, 0.0, 2.0], &[1, 2])]
+fn grid_reports_every_invalid_instant(#[case] instants: &[f64], #[case] indices: &[usize]) {
+    assert_matches!(grid(instants.iter().copied()), Err(Failure::Dynamics(DynamicsError::Instants { instants })) if instants.iter().map(|(index, _)| *index).eq(indices.iter().copied()));
+}
 
 fn root_builder() -> OdeBuilder<NalgebraMat<f64>> { OdeBuilder::new().p([2.0]).rtol(1.0e-9).atol([1.0e-10]) }
 
@@ -40,7 +58,7 @@ fn root_adjoint_problem(
         .build()
 }
 
-#[rstest::rstest]
+#[rstest]
 #[case::between([0.0, 0.25, 1.0], &[0.0, 0.0, 1.0])]
 #[case::on_grid([0.0, 0.75, 1.0], &[0.0, 1.0])]
 fn gradient_records_root_instant_and_cotangent(#[case] samples: [f64; 3], #[case] weights: &[f64]) -> Result<(), Failure> {
@@ -57,7 +75,7 @@ fn gradient_records_root_instant_and_cotangent(#[case] samples: [f64; 3], #[case
     Ok(())
 }
 
-#[rstest::rstest]
+#[rstest]
 #[case::between([0.0, 0.25, 1.0], &[0.0, 0.25, 0.75])]
 #[case::on_grid([0.0, 0.75, 1.0], &[0.0, 0.75])]
 fn root_truncates_trajectory_and_forward_sensitivities(#[case] samples: [f64; 3], #[case] expected_times: &[f64]) -> Result<(), Failure> {
@@ -101,7 +119,7 @@ fn first_nonfinite_output_reports_its_evaluation_time() -> Result<(), Failure> {
         )
         .build()?;
     let result = ode::trajectory(&problem, Method::Bdf, &grid([0.0, 0.25, 0.5, 1.0])?);
-    std::assert_matches!(result, Err(DynamicsError::Diverged { time: Some(time) }) if time == Time::new::<second>(0.5));
+    assert_matches!(result, Err(DynamicsError::Diverged { time: Some(time) }) if time == Time::new::<second>(0.5));
     Ok(())
 }
 

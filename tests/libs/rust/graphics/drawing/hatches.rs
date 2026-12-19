@@ -62,10 +62,10 @@ fn hatch_expand_accumulates_spacing_errors_below_tolerance() -> Result<(), Failu
     let square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, tolerance)?;
     let family = |angle, spacing| Family::try_new(Descriptor { angle, origin: Point::ORIGIN, delta: Vec2::new(0.0, spacing), dashes: None });
     let pattern = Pattern { families: nev![family(Angle::ZERO, 0.1)?, family(Angle::ZERO, 2.0)?, family(Angle::new::<radian>(FRAC_PI_4), 0.2)?], target: Target::Model };
-    let errors = hatches::expand(&square, &pattern, Placement::default(), tolerance).err().ok_or(core::panic::Location::caller())?;
-    assert_eq!(errors.len().get(), 2);
-    assert_matches!(errors[0], LineworkError::Spacing { family: 0, .. });
-    assert_matches!(errors[1], LineworkError::Spacing { family: 2, .. });
+    assert_matches!(
+        hatches::expand(&square, &pattern, Placement::default(), tolerance),
+        Err(errors) if matches!(errors.as_ref(), deref!([LineworkError::Spacing { family: 0, .. }, LineworkError::Spacing { family: 2, .. }]))
+    );
     Ok(())
 }
 

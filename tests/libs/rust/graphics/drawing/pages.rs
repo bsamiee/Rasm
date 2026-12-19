@@ -29,16 +29,11 @@ fn paper_transforms_layers_clips_to_boundary_and_preserves_visibility() -> Resul
     let placed = paper(viewport)?;
     let [layer] = placed.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!((layer.name.as_ref(), layer.print, layer.view), ("walls", Visibility::Visible, Visibility::Hidden));
-    let (region, keep, elements) = match &layer.elements {
-        [Element::Clip { region, keep, elements }] => Ok((region, keep, elements)),
+    let (region, path) = match &layer.elements {
+        [Element::Clip { region, keep: Side::Inside, elements }] if let [Element::Stroke { path, .. }] = elements.as_slice() => Ok((region, path)),
         _ => Err(Failure::Missing(Location::caller())),
     }?;
     assert_eq!(region, &boundary);
-    assert_eq!(*keep, Side::Inside);
-    let path = match elements.as_array::<1>() {
-        Some([Element::Stroke { path, .. }]) => Ok(path),
-        _ => Err(Failure::Missing(Location::caller())),
-    }?;
     let [segment] = path.segments().collect_array().ok_or(Location::caller())?;
     assert_abs_diff_eq!([segment.start().distance(Point::new(5.0, 5.0)), segment.end().distance(Point::new(15.0, 5.0))], [0.0; 2], epsilon = 1.0e-3);
     Ok(())
@@ -55,19 +50,15 @@ fn paper_reports_layer_name_on_element_transform_failure() -> Result<(), Failure
         layers: vec![Layer { name: Arc::from("overflowing"), elements: vec![huge_stroke], .. }],
     };
     let refused = paper(viewport).err().ok_or(Location::caller())?;
-    assert_eq!(refused.len().get(), 1);
-    let (name, layer) = match refused.first() {
-        LineworkError::Layer { name, errors } => Ok((name, errors)),
-        LineworkError::Sweep(_) | LineworkError::Placement(_) | LineworkError::Scaled(_) | LineworkError::Spacing { .. } | LineworkError::Element { .. } => Err(Failure::Missing(Location::caller())),
+    let (name, layer) = match refused.as_ref() {
+        deref!([LineworkError::Layer { name, errors }]) => Ok((name, errors)),
+        _ => Err(Failure::Missing(Location::caller())),
     }?;
     assert_eq!(name.as_ref(), "overflowing");
-    assert_eq!(layer.len().get(), 1);
-    let inner = match &**layer.first() {
-        LineworkError::Element { index: 0, errors } => Ok(errors),
-        LineworkError::Sweep(_) | LineworkError::Placement(_) | LineworkError::Scaled(_) | LineworkError::Spacing { .. } | LineworkError::Element { .. } | LineworkError::Layer { .. } =>
-            Err(Failure::Missing(Location::caller())),
+    let inner = match layer.as_ref() {
+        deref!([error]) if let LineworkError::Element { index: 0, errors } = &**error => Ok(errors),
+        _ => Err(Failure::Missing(Location::caller())),
     }?;
-    assert_eq!(inner.len().get(), 1);
-    assert_matches!(&*inner[0], LineworkError::Sweep(linesweeper::Error::Infinity));
+    assert_matches!(inner.as_ref().as_slice(), [error] if matches!(&**error, LineworkError::Sweep(linesweeper::Error::Infinity)));
     Ok(())
 }

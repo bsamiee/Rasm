@@ -1,7 +1,8 @@
+use core::f64::consts::SQRT_2;
 use core::iter;
 
 use basin::{
-    BoundedFiniteDiff, BoxBounds, ConstraintDescription, ConstraintSet, ConstraintSolveError, Constraints, Executor, Jacobian, Method, Residual, RobustLeastSquares, TerminationReport,
+    BoundedFiniteDiff, BoxBounds, Constrained, ConstraintSet, ConstraintSolveError, Executor, Jacobian, Method, PartialResultPolicy, Residual, RobustLeastSquares, TerminationReport,
     TrustRegionReflective,
 };
 use itertools::{Itertools as _, izip};
@@ -13,10 +14,12 @@ use rayon::iter::{Either, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use super::least_squares::{Solution, refused_slopes, robust, scaled, scales, solve};
+use super::least_squares::{Solution, refused_slopes, robust, scaled, solve};
 use super::{Estimate, EstimationError, Loss, Options};
+use crate::Observations;
+use crate::errors::{AnalysisError, Input};
+use crate::observations::weighted_residual;
 use crate::roots::SearchControl;
-use crate::{AnalysisError, Input, Observations};
 
 pub trait Model: Sync {
     fn evaluate<D>(&self, site: DVectorView<'_, D>, parameters: DVectorView<'_, D>) -> D
@@ -60,14 +63,12 @@ where S: Separable
     }
 }
 
-struct Search<'bounds, R, J> {
+struct Search<R, J> {
     residual: R,
     jacobian: J,
-    lower: &'bounds DVector<f64>,
-    upper: &'bounds DVector<f64>,
 }
 
-impl<R, J> Residual for Search<'_, R, J>
+impl<R, J> Residual for Search<R, J>
 where R: Fn(&DVector<f64>) -> Result<DVector<f64>, EstimationError>
 {
     type Param = DVector<f64>;
@@ -77,7 +78,7 @@ where R: Fn(&DVector<f64>) -> Result<DVector<f64>, EstimationError>
     fn residual(&self, param: &DVector<f64>) -> Result<DVector<f64>, EstimationError> { (self.residual)(param) }
 }
 
-impl<R, J> Jacobian for Search<'_, R, J>
+impl<R, J> Jacobian for Search<R, J>
 where
     R: Fn(&DVector<f64>) -> Result<DVector<f64>, EstimationError>,
     J: Fn(&DVector<f64>) -> Result<(DVector<f64>, DMatrix<f64>), EstimationError>,
@@ -89,23 +90,12 @@ where
     fn residual_and_jacobian(&self, param: &DVector<f64>) -> Result<(DVector<f64>, DMatrix<f64>), EstimationError> { (self.jacobian)(param) }
 }
 
-impl<R, J> Constraints for Search<'_, R, J> {
-    type Set = ConstraintSet<BoxBounds<DVector<f64>>>;
-
-    fn constraints(&self) -> <Self::Set as ConstraintDescription>::Borrowed<'_> { ConstraintSet::new().with_bounds(BoxBounds::new(Some(self.lower), Some(self.upper))) }
-}
-
-pub(super) fn single_response(observations: &Observations) -> Result<(), EstimationError> {
-    let found = observations.values.nrows();
-    (found == 1).ok_or(AnalysisError::Shape { input: Input::Responses, expected: 1, found }.into())
-}
-
 fn residuals<'call, M, D>(model: &'call M, sites: &'call DMatrix<D>, values: &'call DMatrix<f64>, scales: &'call DVector<f64>, parameters: DVectorView<'call, D>) -> impl ExactSizeIterator<Item = D>
 where
     M: Model,
     D: DualNum<Primitive = f64>,
 {
-    izip!(sites.column_iter(), values.iter(), scales.iter()).map(move |(site, value, &scale)| model.evaluate(site, parameters.as_view()).mul_add(D::from(scale), D::from(-value * scale)))
+    izip!(sites.column_iter(), values.iter(), scales.iter()).map(move |(site, &value, &scale)| weighted_residual(model.evaluate(site, parameters.as_view()), value, scale))
 }
 
 fn bounds<K>(space: &NEBTreeMap<K, Bounds>) -> [DVector<f64>; 2] {
@@ -118,6 +108,7 @@ fn minima<K, R, J>(
     [lower, upper]: &[DVector<f64>; 2],
     starts: DMatrixView<'_, f64>,
     options: Options,
+    hooks: SearchControl<'_>,
     residual: &R,
     jacobian: &J,
 ) -> Result<(NEVec<Minimum>, Vec<EstimationError>), NEVec<EstimationError>>
@@ -127,7 +118,7 @@ where
     J: Fn(&DVector<f64>) -> Result<(DVector<f64>, DMatrix<f64>), EstimationError> + Sync,
 {
     let dimensions = space.len().get();
-    iter::once((starts.nrows() == dimensions).ok_or(AnalysisError::Shape { input: Input::Starts, expected: dimensions, found: starts.nrows() }))
+    iter::once(Input::Starts.expects(dimensions, starts.nrows()))
         .chain(starts.column_iter().flat_map(|start| {
             iter::zip(start, space.values()).enumerate().filter(|&(_, (at, bounds))| !bounds.contains(at)).map(|(dimension, (&at, _))| Err(AnalysisError::Outside { dimension, at }))
         }))
@@ -138,27 +129,32 @@ where
     let (failed, solved): (Vec<_>, Vec<_>) = starts
         .par_column_iter()
         .map(|start| {
-            let search = Search { residual, jacobian, lower, upper };
-            Executor::from_start(
+            let search = Constrained::new(Search { residual, jacobian }, ConstraintSet::new().with_bounds(BoxBounds::new(Some(lower.clone()), Some(upper.clone()))));
+            let executor = Executor::from_start(
                 RobustLeastSquares::new(search, function).with_scale(scale),
                 TrustRegionReflective::new().with_relative_cost_change_tolerance(options.tolerance.get()),
                 start.into_owned(),
             )
-            .max_iter(options.steps.get())
-            .run()
-            .map_err(|failure| match failure {
-                ConstraintSolveError::Evaluation(error) => error,
-                source => EstimationError::Search(Box::new(source)),
-            })
-            .and_then(|result| {
-                let (point, cost) = result.state.best().map(|(param, cost)| (param.clone(), cost)).ok_or(AnalysisError::NoConvergence)?;
-                Ok(Minimum { point, cost, report: result.report })
-            })
+            .max_iter(options.steps.get());
+            hooks
+                .cancellation
+                .cloned()
+                .into_iter()
+                .fold(executor, Executor::with_cancellation_token)
+                .run()
+                .map_err(|failure| match failure {
+                    ConstraintSolveError::Evaluation(error) => error,
+                    source => EstimationError::Search(Box::new(source)),
+                })
+                .and_then(|result| match result.state.best() {
+                    Some((point, cost)) if result.report.termination.can_continue_as_inner(PartialResultPolicy::Consume) => Ok(Minimum { point: point.clone(), cost, report: result.report }),
+                    _ => Err(EstimationError::Stopped(result.report)),
+                })
         })
         .partition_map(Either::from);
     let resolution = options.tolerance.get();
     let near = |left: &Minimum, right: &Minimum| {
-        izip!(left.point.iter(), right.point.iter(), space.values()).all(|(first, second, bounds)| (first - second).abs() <= resolution * (bounds.last - bounds.start))
+        izip!(left.point.iter(), right.point.iter(), space.values()).all(|(first, second, bounds)| (first / 2.0 - second / 2.0).abs() <= resolution * (bounds.last / 2.0 - bounds.start / 2.0))
     };
     let distinct = solved.into_iter().sorted_by(|left, right| left.cost.total_cmp(&right.cost)).fold(Vec::<Minimum>::new(), |mut kept, solution| {
         kept.extend(Some(solution).filter(|candidate| !kept.iter().any(|held| near(held, candidate))));
@@ -199,15 +195,19 @@ where
     K: Sync,
     M: Model,
 {
-    [single_response(observations), observations.determines(space.len().get()).map_err(EstimationError::from)].into_iter().collect::<Validated<(), _>>().ok()?;
-    let scales = scales(observations);
+    [Input::Responses.expects(1, observations.values.nrows()), observations.determines(space.len().get())]
+        .into_iter()
+        .map(|result| result.map_err(EstimationError::from))
+        .collect::<Validated<(), _>>()
+        .ok()?;
+    let scales = observations.scales();
     let derivatives = differentiation(model, observations, &scales);
     let finite = |values: &DVector<f64>| values.iter().position(|entry| !entry.is_finite()).map_or(Ok(()), |point| Err(EstimationError::Model { point }));
     let residual = |point: &DVector<f64>| {
         let values = DVector::from_iterator(scales.len(), residuals(model, &observations.sites, &observations.values, &scales, point.as_view()));
         finite(&values).map(|()| values)
     };
-    let (distinct, failures) = minima(space, &bounds(space), starts, options, &residual, &|point: &DVector<f64>| {
+    let (distinct, failures) = minima(space, &bounds(space), starts, options, hooks, &residual, &|point: &DVector<f64>| {
         let (values, slopes) = derivatives(point);
         finite(&values)?;
         refused_slopes(&slopes).next().transpose()?;
@@ -230,8 +230,12 @@ where
     S: Separable,
 {
     let (shapes, points) = (space.len().get(), observations.sites.ncols());
-    [single_response(observations), observations.determines(shapes.saturating_add(model.terms())).map_err(EstimationError::from)].into_iter().collect::<Validated<(), _>>().ok()?;
-    let scales = scales(observations);
+    [Input::Responses.expects(1, observations.values.nrows()), observations.determines(shapes.saturating_add(model.terms()))]
+        .into_iter()
+        .map(|result| result.map_err(EstimationError::from))
+        .collect::<Validated<(), _>>()
+        .ok()?;
+    let scales = observations.scales();
     let target = DMatrix::from_fn(points, 1, |point, _| observations.values[(0, point)] * scales[point]);
     let projected = |shape: DVectorView<'_, f64>| {
         let basis = DMatrix::from_fn(points, model.terms(), |point, term| model.basis(observations.sites.column(point), shape.as_view(), term) * scales[point]);
@@ -239,7 +243,7 @@ where
         robust(&basis, &target, options, hooks).map(|solved| (basis, solved.parameters, solved.lambda))
     };
     let (function, scale) = options.loss.function();
-    let rooted = |residual: f64| residual.signum() * (2.0 * function.evaluate_scaled(residual, scale).value).sqrt();
+    let rooted = |residual: f64| (SQRT_2 * function.evaluate_scaled(residual, scale).value.sqrt()).copysign(residual);
     let residual = |shape: &DVector<f64>| {
         let (basis, coefficients, lambda) = projected(shape.as_view())?;
         let lack = basis * &coefficients - &target;
@@ -250,13 +254,13 @@ where
     };
     let box_bounds = bounds(space);
     let [lower, upper] = &box_bounds;
-    let profile = BoundedFiniteDiff::new(Search { residual: &residual, jacobian: (), lower, upper }, lower.clone(), upper.clone()).jacobian_method(Method::Central);
+    let profile = BoundedFiniteDiff::new(Search { residual: &residual, jacobian: () }, lower.clone(), upper.clone()).jacobian_method(Method::Central);
     let jacobian = |shape: &DVector<f64>| {
         let (values, derivatives) = profile.residual_and_jacobian(shape)?;
         refused_slopes(&derivatives).next().transpose()?;
         Ok((values, derivatives))
     };
-    let (distinct, failures) = minima(space, &box_bounds, starts, Options { loss: Loss::Squared, ..options }, &residual, &jacobian)?;
+    let (distinct, failures) = minima(space, &box_bounds, starts, Options { loss: Loss::Squared, ..options }, hooks, &residual, &jacobian)?;
     let shape = &distinct.first().point;
     let (_, coefficients, _) = projected(shape.as_view())?;
     let joint = DVector::from_iterator(shapes + coefficients.len(), iter::chain(shape.iter(), coefficients.iter()).copied());
@@ -266,15 +270,15 @@ where
 
 pub fn log_density<'call, M>(model: &'call M, observations: &'call Observations, sigma: StrictlyPositiveFinite) -> Result<impl Fn(&[f64], &mut [f64]) -> f64 + Sync + 'call, EstimationError>
 where M: Model {
-    single_response(observations)?;
-    let (scales, precision) = (scales(observations), sigma.get().powi(-2));
+    Input::Responses.expects(1, observations.values.nrows())?;
+    let scales = observations.scales();
     let sites = observations.sites.map(DualDVec64::from_re);
     Ok(move |point: &[f64], slot: &mut [f64]| {
         let (value, slope) = gradient(
-            |parameters: DVector<DualDVec64>| residuals(model, &sites, &observations.values, &scales, parameters.as_view()).map(|residual| residual.powi(2)).sum::<DualDVec64>(),
+            |parameters: DVector<DualDVec64>| residuals(model, &sites, &observations.values, &scales, parameters.as_view()).map(|residual| (residual / sigma.get()).powi(2)).sum::<DualDVec64>(),
             &DVector::from_column_slice(point),
         );
-        slot.copy_from_slice((slope * (-0.5 * precision)).as_slice());
-        value * precision * -0.5
+        slot.copy_from_slice((slope * -0.5).as_slice());
+        value * -0.5
     })
 }

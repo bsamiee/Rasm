@@ -5,7 +5,7 @@ use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::{DMatrix, DVector};
 use num_dual::Dual64;
 use proptest::property_test;
-use rasm_numerical_analysis::regression::polynomial::{evaluate, fit, total_degree};
+use rasm_numerical_analysis::regression::polynomial::{design, evaluate, fit, total_degree};
 use rasm_numerical_analysis::regression::{EstimationError, Options, Regularization};
 use rasm_numerical_analysis::roots::SearchControl;
 use rasm_numerical_analysis::{AnalysisError, Observations};
@@ -15,6 +15,14 @@ use typed_floats::as_const;
 use crate::{Failure, affine, assert_matrix_close, observations};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[test]
+fn design_builds_exact_multivariate_monomial_matrix() -> Result<(), Failure> {
+    let exponents = DMatrix::from_column_slice(2, 3, &[0_u8, 0, 1, 0, 1, 2]);
+    let sites = DMatrix::from_column_slice(2, 2, &[2.0, 3.0, -1.0, 4.0]);
+    assert_matrix_close(&design(&exponents, &sites.as_view())?, &nalgebra::matrix![1.0, 2.0, 18.0; 1.0, -1.0, -16.0], 1.0e-15);
+    Ok(())
+}
 
 #[rstest]
 #[case::univariate(1, 3, 4)]

@@ -47,20 +47,20 @@ fn butterworth_dc_and_nyquist_limits_follow_pass_type(#[case] pass: Pass, #[case
 fn zero_phase_impulse_is_symmetric_and_has_squared_butterworth_response() -> Result<(), SpectraError> {
     let length = 2049_usize;
     let midpoint = length / 2;
-    let input = series(8000.0, (0..length).map(|index| f64::from(index == midpoint)))?;
-    let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(1000.0)), order: const { NonZero::new(4).unwrap() } };
+    let (sampling, cutoff, order) = (8000.0, 1000.0, const { NonZero::new(4).unwrap() });
+    let input = series(sampling, (0..length).map(|index| f64::from(index == midpoint)))?;
+    let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(cutoff)), order };
     let forward = filter(&input, [stage], Direction::Forward)?;
     let reverse = filter(&input, [stage], Direction::Reverse)?;
     close(reverse.samples.iter().copied(), forward.samples.iter().rev().copied(), 1.0e-11);
     let zero = filter(&input, [stage], Direction::ZeroPhase)?;
     close(zero.samples.iter().copied(), zero.samples.iter().rev().copied(), 1.0e-11);
     assert_abs_diff_eq!(zero.samples.sum(), 1.0, epsilon = 1.0e-11);
-    let expected_gain = |frequency: f64| 1.0 / (1.0 + ((PI * frequency / 8000.0).tan() / (PI / 8.0).tan()).powi(8));
-    [250.0, 500.0, 1000.0, 1700.0, 2500.0].into_iter().for_each(|frequency| {
-        let omega = TAU * frequency / 8000.0;
-        let gain: f64 = zero.samples.iter().enumerate().map(|(index, value)| value * (omega * index.abs_diff(midpoint) as f64).cos()).sum();
-        assert_abs_diff_eq!(gain, expected_gain(frequency), epsilon = 1.0e-11);
-    });
+    let frequencies = [250.0, 500.0, cutoff, 1700.0, 2500.0];
+    let warping = (PI * cutoff / sampling).tan();
+    let expected = frequencies.map(|frequency| 1.0 / (1.0 + ((PI * frequency / sampling).tan() / warping).powi(2 * i32::from(order.get()))));
+    let actual = frequencies.map(|frequency| zero.samples.iter().enumerate().map(|(index, value)| value * (TAU * frequency / sampling * index.abs_diff(midpoint) as f64).cos()).sum::<f64>());
+    close(actual, expected, 1.0e-11);
     Ok(())
 }
 
@@ -95,8 +95,7 @@ fn weighting_matches_iec_61672_nominal_frequency_table(#[case] weighting: Weight
 fn fractional_octave_edges_follow_iec_61260_base_ten(#[case] fraction: u8, #[case] center: f64, #[case] lower: f64, #[case] upper: f64) -> Result<(), SpectraError> {
     let result = bands(NonZero::new(fraction).ok_or(SpectraError::Empty)?, band(center - 0.1, center + 0.1)?)?;
     assert_eq!(result.len(), 1, "span nearest to a single preferred center");
-    assert_abs_diff_eq!(result[0].start.get::<hertz>(), lower, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(result[0].last.get::<hertz>(), upper, epsilon = 1.0e-9);
+    close([result[0].start, result[0].last].map(|edge| edge.get::<hertz>()), [lower, upper], 1.0e-9);
     Ok(())
 }
 

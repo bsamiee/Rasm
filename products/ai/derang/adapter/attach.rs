@@ -31,9 +31,9 @@ use tokio_stream::wrappers::IntervalStream;
 use tokio_util::task::TaskTracker;
 
 use super::executable::{NODE_START, PYTHON_MAIN, imports_or_exports, search_image};
-use super::{Adapter, Debugpy, Environment, Invocation, Language, merge};
+use super::target::{AttachTarget, Start, Target};
+use super::{Debugpy, Environment, Invocation, Language, Prepared, merge};
 use crate::errors::{DerangError, Fault};
-use crate::tools::{AttachTarget, Start, Target};
 use crate::uxp;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -247,7 +247,7 @@ impl TargetProcess {
             (tcp.state == TcpState::Listen && address.is_loopback()).then(|| SocketAddr::new(address, tcp.local_port))
         };
         let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets().await?.into_iter().filter_map(|(pids, tcp)| Some((local(tcp)?, pids))).partition_map(|(address, pids)| match &pids {
-            [pid] if *pid == self.pid => Either::Left(address),
+            deref!([pid]) if *pid == self.pid => Either::Left(address),
             _ => Either::Right(address),
         });
         Ok(&owned - &foreign)
@@ -272,7 +272,7 @@ impl TargetProcess {
 }
 
 impl AttachTarget {
-    pub(crate) async fn prepare(&self, start: &Start<Target>, caller: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker, tools: &uxp::DeveloperTools) -> Result<(Adapter, Value), DerangError> {
+    pub(crate) async fn prepare(&self, start: &Start<Target>, caller: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker, tools: &uxp::DeveloperTools) -> Result<Prepared, DerangError> {
         let (folder, binary, process) = match self {
             Self::Pid(pid) => {
                 let process = TargetProcess::read(*pid).await?;
@@ -344,8 +344,9 @@ impl AttachTarget {
             (unattached @ (Self::Pid(_) | Self::Address(_) | Self::Websocket(_) | Self::Uxp(_) | Self::Specifier(_) | Self::Wait(_) | Self::Core { .. }), _) =>
                 Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
-        let (adapter, configuration) = super::configuration::adapter(start, environment, &[], None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
-        Ok((Adapter { release, ..adapter }, configuration))
+        let mut prepared = super::configuration::adapter(start, environment, &[], None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
+        prepared.adapter.release = release;
+        Ok(prepared)
     }
 }
 

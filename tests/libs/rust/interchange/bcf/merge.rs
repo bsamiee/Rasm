@@ -5,8 +5,9 @@ use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
 use jiff::civil;
 use newtype_uuid::TypedUuid;
+use rasm_bcf::issues::{Document, Extension, Project};
 use rasm_bcf::markup::{Comment, Topic, Viewpoint};
-use rasm_bcf::{BcfError, Document, Extension, Guid, Issues, Project, Text};
+use rasm_bcf::{BcfError, Guid, Issues, Text};
 
 use crate::errors::Failure;
 use crate::fixtures::{doc_with, minimal_camera, sample_issues, sample_topic, sample_viewpoint, timestamp};
@@ -77,16 +78,18 @@ fn merge_preserves_topic_order_and_unions_documents_and_extensions() -> Result<(
     let did1 = TypedUuid::<Document>::from_u128(0x5201);
     let did2 = TypedUuid::<Document>::from_u128(0x5202);
     let stage = |name| -> Result<_, BcfError> { Ok(enum_map! { Extension::Stage => IndexSet::from([Text::try_new(name)?]), _ => IndexSet::new() }) };
-    let left = Issues::new(None, stage("SD")?, IndexMap::from([(did1, doc_with("a.pdf", b"a")?)]), IndexMap::from([(tid1, sample_topic("One")?)]))?;
+    let documents = [(did1, doc_with("a.pdf", b"a")?), (did2, doc_with("b.pdf", b"b")?)];
+    let [left_document, right_document] = documents.clone();
+    let left = Issues::new(None, stage("SD")?, IndexMap::from([left_document]), IndexMap::from([(tid1, sample_topic("One")?)]))?;
     let right = Issues::new(
         Some(Project { id: Text::try_new("P2")?, name: None }),
         stage("CD")?,
-        IndexMap::from([(did2, doc_with("b.pdf", b"b")?)]),
+        IndexMap::from([right_document]),
         IndexMap::from([(tid1, sample_topic("One updated")?), (tid2, sample_topic("Two")?)]),
     )?;
     let merged = left.merge(right, |_, incoming| incoming)?;
     assert_eq!(merged.project.as_ref().map(|project| project.id.as_str()), Some("P2"));
-    assert_eq!(&merged.documents, &IndexMap::from([(did1, doc_with("a.pdf", b"a")?), (did2, doc_with("b.pdf", b"b")?)]));
+    assert_eq!(merged.documents, IndexMap::from(documents));
     assert_eq!(merged.extensions[Extension::Stage], IndexSet::from([Text::try_new("SD")?, Text::try_new("CD")?]));
     assert_eq!(merged.topics.keys().copied().collect::<Vec<_>>(), [tid1, tid2]);
     assert_eq!(merged.topics[&tid1].title.as_str(), "One updated");

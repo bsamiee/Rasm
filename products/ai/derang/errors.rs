@@ -9,6 +9,7 @@ use std::sync::Arc;
 use camino::Utf8PathBuf;
 use dap_types::Capabilities;
 use itertools::Itertools as _;
+use nonempty_collections::NEVec;
 use rasm_mcp::errors::{Next, Remedy};
 use rasm_mcp::handles::HandleError;
 use rasm_mcp::report::Call;
@@ -18,11 +19,14 @@ use tokio::time::error::Elapsed;
 
 use crate::adapter::attach::{DebugpyFailure, InspectorFailure};
 use crate::adapter::configuration::CODE;
+use crate::adapter::target::Target;
 use crate::adapter::{self, Invocation, Language};
 use crate::dap;
-use crate::session::Suspension;
-use crate::session::shutdown::DetachOutcome;
-use crate::tools::{Action, Derang, Ending, Lifecycle, Read, Resume, SessionId, Subject, Target};
+use crate::session::inspection::{Read, Subject};
+use crate::session::shutdown::{DetachOutcome, Ending};
+use crate::session::stops::{Action, Resume};
+use crate::session::{SessionId, Suspension};
+use crate::tools::{Derang, Lifecycle};
 use crate::uxp::UxpError;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -69,6 +73,8 @@ pub(crate) enum Fault {
     Absent { given: String, held: Vec<String> },
     #[error("{} undeclared by the adapter", json!(wanted))]
     Undeclared { wanted: Box<Capabilities> },
+    #[error("breakpoint updates failed: {}", errors.iter().map(Report::new).format(", "))]
+    BreakpointUpdates { errors: NEVec<DerangError> },
     #[error("{watch} unwatchable: {reason}")]
     Unwatchable { watch: String, reason: String },
     #[error("{watch} refers to no stop of this session")]
@@ -159,7 +165,7 @@ impl Remedy for DerangError {
                 DerangError::Held { holder, .. } => Some(lifecycle(Lifecycle::Detach { session: *holder, ending: Ending::Detach })),
                 DerangError::Handle(_) => Some(lifecycle(Lifecycle::List)),
                 DerangError::Exited { .. } | DerangError::Failed { .. } | DerangError::Detached => session.map(|session| lifecycle(Lifecycle::Restart { session })),
-                DerangError::Thread | DerangError::Frame { .. } | DerangError::Unthrown => read(Subject::Frames { .. }),
+                DerangError::Thread | DerangError::Frame { .. } | DerangError::Unthrown => read(Subject::Frames { thread: None, start: None, count: None }),
                 DerangError::Died { .. } => read(Subject::Output { since: 0 }),
                 DerangError::Unpaused { .. } => session.map(|session| Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, program, .. })),
                 DerangError::Fault(_) | DerangError::File(_) => None,

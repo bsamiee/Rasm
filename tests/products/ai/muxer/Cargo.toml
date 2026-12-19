@@ -39,6 +39,7 @@ tracing-subscriber                 = { workspace = true }
 
 [dev-dependencies]
 backon       = { workspace = true }
+camino       = { workspace = true }
 fs-err       = { workspace = true, features = ["tokio"] }
 itertools    = { workspace = true }
 mcp-muxer    = { workspace = true }
@@ -50,7 +51,6 @@ serde_json   = { workspace = true }
 sysinfo      = { workspace = true }
 derive_more  = { workspace = true }
 tokio        = { workspace = true, features = ["io-util", "process", "rt-multi-thread", "sync"] }
-tokio-stream = { workspace = true, features = ["io-util"] }
 url          = { workspace = true }
 validated    = { workspace = true }
 

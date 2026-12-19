@@ -54,13 +54,13 @@ fn transformed_scales_length_and_area_and_reflection_negates_bulge() -> Result<(
 }
 
 #[rstest]
-#[case::nan_coord(vec![(Point2::new(f64::NAN, 0.0), 0.0), (Point2::new(1.0, 0.0), 0.0)], Defect::NonFinite { vertex: 0 })]
-#[case::inf_bulge(vec![(Point2::new(0.0, 0.0), 0.0), (Point2::new(1.0, 0.0), f64::INFINITY)], Defect::NonFinite { vertex: 1 })]
-#[case::empty(vec![], Defect::Collapsed)]
-#[case::single_vertex(vec![(Point2::new(0.0, 0.0), 0.0)], Defect::Collapsed)]
-#[case::collinear_closed(vec![(Point2::new(0.0, 0.0), 0.0), (Point2::new(1.0, 0.0), 0.0), (Point2::new(2.0, 0.0), 0.0)], Defect::Collapsed)]
-fn closed_polyline_refuses_non_finite_and_collapsed_inputs(#[case] vertices: Vec<(Point2<f64>, f64)>, #[case] expected: Defect) {
-    let outcome = Polyline::<{ Closure::Closed }>::new(vertices, EPSILON);
+#[case::nan_coord(&[(Point2::new(f64::NAN, 0.0), 0.0), (Point2::new(1.0, 0.0), 0.0)], Defect::NonFinite { vertex: 0 })]
+#[case::inf_bulge(&[(Point2::origin(), 0.0), (Point2::new(1.0, 0.0), f64::INFINITY)], Defect::NonFinite { vertex: 1 })]
+#[case::empty(&[], Defect::Collapsed)]
+#[case::single_vertex(&[(Point2::origin(), 0.0)], Defect::Collapsed)]
+#[case::collinear_closed(&[(Point2::origin(), 0.0), (Point2::new(1.0, 0.0), 0.0), (Point2::new(2.0, 0.0), 0.0)], Defect::Collapsed)]
+fn closed_polyline_refuses_non_finite_and_collapsed_inputs(#[case] vertices: &[(Point2<f64>, f64)], #[case] expected: Defect) {
+    let outcome = Polyline::<{ Closure::Closed }>::new(vertices.iter().copied(), EPSILON);
     assert_matches!(outcome, Err(PlanarError::Invalid { defect }) if defect == expected);
 }
 

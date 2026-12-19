@@ -3,6 +3,7 @@ use core::time::Duration;
 use std::path::Path;
 use std::process::Stdio;
 
+use rasm_testing::process::isolated;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::process::{ChildStdout, Command};
 use tokio::time::timeout;
@@ -18,7 +19,7 @@ const BUFFER: NonZero<usize> = NonZero::new(4096).unwrap();
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn peer(folder: &Path, mode: &str) -> Command {
-    let mut command = rasm_testing::isolated(env!("CARGO_BIN_EXE_proc-peer"), folder);
+    let mut command = isolated(env!("CARGO_BIN_EXE_proc-peer"), folder);
     command.arg(mode).stderr(Stdio::null());
     command
 }

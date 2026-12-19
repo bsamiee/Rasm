@@ -29,12 +29,12 @@ use serde_json::{Value, json};
 use tokio::task;
 
 use super::executable::{RUSTC, rustc_commit, search_image};
-use super::{Adapter, Debugpy, Environment, Invocation, Language, Transport, find_ancestor, merge};
+#[cfg(target_os = "macos")]
+use super::target::AttachTarget;
+use super::target::{Start, Target};
+use super::{Adapter, Debugpy, Environment, Invocation, Language, Prepared, Transport, find_ancestor, merge};
 use crate::errors::{DerangError, Fault};
 use crate::session::{HANDSHAKE, SourcePath};
-#[cfg(target_os = "macos")]
-use crate::tools::AttachTarget;
-use crate::tools::{Start, Target};
 
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy, derive_more::Display)]
@@ -57,7 +57,7 @@ pub(super) async fn adapter(
     binary: Option<&Utf8Path>,
     address: Option<SocketAddr>,
     document: Value,
-) -> Result<(Adapter, Value), DerangError> {
+) -> Result<Prepared, DerangError> {
     let profile = start.language.profile();
     #[cfg(target_os = "macos")]
     #[expect(unsafe_code, reason = "Security.framework returns retained signing information as raw pointers and CF dictionaries")]
@@ -212,5 +212,6 @@ pub(super) async fn adapter(
         (Transport::Process { invocation, server }, report)
     };
     let configuration = merge(base, &[json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
-    Ok((Adapter { language: start.language, transport, environment, root, release: None, rows: iter::chain(missing, python).collect() }, configuration))
+    let adapter = Adapter { transport, environment, root, release: None };
+    Ok(Prepared { adapter, configuration, notices: iter::chain(missing, python).collect() })
 }

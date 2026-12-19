@@ -1,20 +1,21 @@
 use core::num::NonZero;
-use core::panic::Location;
 use std::assert_matches;
 use std::collections::BTreeSet;
 
-use approx::assert_abs_diff_eq;
-use rasm_ifc::schemas::{ArrayRestrictions, Attribute, DataType};
+use approx::abs_diff_eq;
+use rasm_ifc::schemas::{ArrayRestrictions, Attribute as _, DataType};
 use rasm_ifc::spatial::{Class, Coordinates, FlowDirection, Kind, Link, Relation, SpaceBoundary, classifications, classified, georeference, kind, network, relations};
 use rasm_ifc::{IfcError, Node};
 use rstest::rstest;
-use serde_json::json;
+use serde_json::{Value, json};
 use uom::si::angle::degree;
 use uom::si::length::meter;
 
-use crate::{Failure, composed, described, layer, links, node, object_schemas, path, schemas};
+use crate::{Failure, composed, described, layer, links, node, objects, path, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn class_attribute(code: &str, uri: &str) -> (&'static str, Value) { (Class::ID, json!({ "code": code, "uri": uri })) }
 
 #[rstest]
 #[case::project("IfcProject", Kind::Project)]
@@ -37,17 +38,17 @@ use crate::{Failure, composed, described, layer, links, node, object_schemas, pa
 #[case::with_predefined_suffix("IfcBuildingStorey_ELEMENT", Kind::BuildingStorey)]
 fn all_17_spatial_kinds_parse_from_ifc_class_code(#[case] code: &str, #[case] want: Kind) -> Result<(), Failure> {
     let subject = path("e")?;
-    let entity = node(subject.clone(), [(<Class as Attribute>::ID, json!({ "code": code, "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3" }))]);
-    let model = composed(layer("sp", object_schemas([Class::ID]), vec![entity]))?;
+    let entity = node(subject.clone(), [class_attribute(code, "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3")]);
+    let model = composed(layer("sp", schemas(objects([Class::ID])), vec![entity]))?;
     assert_eq!(kind(model.get(&subject)?)?, Some(want), "code `{code}`");
     Ok(())
 }
 
 #[test]
 fn relations_classifications_and_georeference_extract_typed_graphs() -> Result<(), Failure> {
-    let definitions = object_schemas([Class::ID, "uniclass::class", SpaceBoundary::ID, "epsg4326", "epsg32631", "epsg5703", "epsgBAD"]);
+    let definitions = schemas(objects([Class::ID, "uniclass::class", SpaceBoundary::ID, "epsg4326", "epsg32631", "epsg5703", "epsgBAD"]));
     let (building, space, wall) = (path("B")?, path("Sp")?, path("W")?);
-    let class = |code| (Class::ID, json!({ "code": code, "uri": "https://example.com/ifc" }));
+    let class = |code| class_attribute(code, "https://example.com/ifc");
     let bldg = Node {
         children: links([("space", "Sp"), ("wall", "W")])?,
         ..node(building.clone(), [
@@ -71,33 +72,27 @@ fn relations_classifications_and_georeference_extract_typed_graphs() -> Result<(
 
     let geo = georeference(b_node)?;
     assert_eq!(geo.keys().map(|key| key.get()).collect::<BTreeSet<_>>(), BTreeSet::from([4326, 32631, 5703]));
-    let g4326 = geo.get(&const { NonZero::new(4326).unwrap() }).ok_or(Location::caller())?;
-    let (latitude, longitude, geographic_height) = match *g4326 {
-        Coordinates::Geographic { latitude, longitude, height: geographic_height } => Ok((latitude, longitude, geographic_height)),
-        Coordinates::Projected { .. } | Coordinates::Vertical { .. } => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_abs_diff_eq!(latitude.get::<degree>(), 51.5, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(longitude.get::<degree>(), -0.1, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(geographic_height.ok_or(Location::caller())?.get::<meter>(), 15.0, epsilon = 1.0e-12);
+    assert_matches!(
+        geo.get(&const { NonZero::new(4326).unwrap() }),
+        Some(Coordinates::Geographic { latitude, longitude, height: Some(height) })
+            if abs_diff_eq!(latitude.get::<degree>(), 51.5, epsilon = 1.0e-12)
+                && abs_diff_eq!(longitude.get::<degree>(), -0.1, epsilon = 1.0e-12)
+                && abs_diff_eq!(height.get::<meter>(), 15.0, epsilon = 1.0e-12)
+    );
 
     let bad_path = path("BadGeo")?;
     let bad_epsg = node(bad_path.clone(), [("epsgBAD", json!({ "height": 1.0 }))]);
     let bad_model = composed(layer("bg", definitions, vec![bad_epsg]))?;
     assert_matches!(georeference(bad_model.get(&bad_path)?), Err(errors) if matches!(errors.first(), IfcError::Epsg { .. }));
-    let projected = geo[&const { NonZero::new(32631).unwrap() }];
-    let (eastings, northings, projected_height) = match projected {
-        Coordinates::Projected { eastings, northings, height: projected_height } => Ok((eastings, northings, projected_height)),
-        Coordinates::Geographic { .. } | Coordinates::Vertical { .. } => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_abs_diff_eq!(eastings.get::<meter>(), 500_000.0, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(northings.get::<meter>(), 5_700_000.0, epsilon = 1.0e-12);
-    assert_eq!(projected_height, None);
-    let vertical = geo[&const { NonZero::new(5703).unwrap() }];
-    let vertical_height = match vertical {
-        Coordinates::Vertical { height: vertical_height } => Ok(vertical_height),
-        Coordinates::Geographic { .. } | Coordinates::Projected { .. } => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_abs_diff_eq!(vertical_height.get::<meter>(), 12.0, epsilon = 1.0e-12);
+    assert_matches!(
+        geo.get(&const { NonZero::new(32631).unwrap() }),
+        Some(Coordinates::Projected { eastings, northings, height: None })
+            if abs_diff_eq!(eastings.get::<meter>(), 500_000.0, epsilon = 1.0e-12) && abs_diff_eq!(northings.get::<meter>(), 5_700_000.0, epsilon = 1.0e-12)
+    );
+    assert_matches!(
+        geo.get(&const { NonZero::new(5703).unwrap() }),
+        Some(Coordinates::Vertical { height }) if abs_diff_eq!(height.get::<meter>(), 12.0, epsilon = 1.0e-12)
+    );
     Ok(())
 }
 

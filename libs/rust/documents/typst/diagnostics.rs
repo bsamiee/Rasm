@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use ecow::{EcoString, EcoVec};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use rustc_hash::FxHashMap;
 use serde::Serialize;
 use typst_kit::diagnostics::termcolor::NoColor;
 use typst_kit::diagnostics::{DiagnosticFormat, DiagnosticWorld, emit};
@@ -47,12 +48,6 @@ pub struct Diagnostic {
 
 #[must_use]
 pub fn report<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>, format: DiagnosticFormat) -> String {
-    let detached = |diagnostic: &SourceDiagnostic| SourceDiagnostic {
-        span: DiagSpan::detached(),
-        trace: EcoVec::new(),
-        hints: diagnostic.hints.iter().map(|hint| Spanned::new(hint.v.clone(), DiagSpan::detached())).collect(),
-        ..diagnostic.clone()
-    };
     let emitted = |report: &mut NoColor<Vec<u8>>, diagnostic: &SourceDiagnostic| {
         let start = report.get_ref().len();
         emit(report, world, iter::once(diagnostic), format).inspect_err(|error| {
@@ -60,9 +55,20 @@ pub fn report<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterat
             tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), diagnostic = %diagnostic.message, "diagnostic location refused");
         })
     };
+    let mut locate = locator(world);
     let mut output = NoColor::new(Vec::new());
     diagnostics.into_iter().for_each(|diagnostic| {
-        let rendered = emitted(&mut output, diagnostic).or_else(|_| emitted(&mut output, &detached(diagnostic)));
+        let mut printable = SourceDiagnostic {
+            hints: diagnostic.hints.iter().map(|hint| Spanned::new(hint.v.clone(), locate(hint.span).map_or(DiagSpan::detached(), |_| hint.span))).collect(),
+            trace: diagnostic.trace.iter().filter(|point| locate(point.span.into()).is_some()).cloned().collect(),
+            ..diagnostic.clone()
+        };
+        let rendered = emitted(&mut output, &printable).or_else(|_| {
+            printable.span = DiagSpan::detached();
+            printable.trace = EcoVec::new();
+            printable.hints.make_mut().iter_mut().for_each(|hint| hint.span = DiagSpan::detached());
+            emitted(&mut output, &printable)
+        });
         rendered.err().into_iter().for_each(|_| output.get_mut().extend(diagnostic.message.bytes().chain(*b"\n")));
     });
     String::from_utf8_lossy_owned(output.into_inner())
@@ -70,21 +76,7 @@ pub fn report<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterat
 
 #[must_use]
 pub fn locations<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> Vec<Diagnostic> {
-    let location = |span: DiagSpan| {
-        let id = span.id()?;
-        let refused = |error: &FileError| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = %world.name(id), "diagnostic source refused");
-        let (lines, range) = match span.get() {
-            DiagSpanKind::Detached => None,
-            DiagSpanKind::Number { num, sub_range, .. } => {
-                let source = world.source(id).inspect_err(refused).ok()?;
-                source.range(num, sub_range).map(|range| (source.lines().clone(), range))
-            }
-            DiagSpanKind::Range { range, .. } => world.file(id).and_then(|bytes| bytes.lines().map_err(FileError::from)).inspect_err(refused).ok().map(|lines| (lines, range)),
-        }?;
-        let (line, column) = lines.byte_to_line_column(range.start)?;
-        let (end_line, end_column) = lines.byte_to_line_column(range.end)?;
-        Some(Location { file: world.name(id).into(), line: line + 1, column: column + 1, end_line: end_line + 1, end_column: end_column + 1 })
-    };
+    let mut location = locator(world);
     diagnostics
         .into_iter()
         .map(|diagnostic| Diagnostic {
@@ -95,6 +87,30 @@ pub fn locations<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIte
             trace: diagnostic.trace.iter().filter_map(|point| location(point.span.into()).map(|location| (point.v.to_string(), location))).collect(),
         })
         .collect()
+}
+
+fn locator(world: &dyn DiagnosticWorld) -> impl FnMut(DiagSpan) -> Option<Location> + '_ {
+    let mut sources = FxHashMap::default();
+    let mut files = FxHashMap::default();
+    let refused = move |id| move |error: &FileError| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = %world.name(id), "diagnostic source refused");
+    let read_source = move |id| world.source(id).inspect_err(refused(id)).ok();
+    let read_lines = move |id| world.file(id).and_then(|bytes| bytes.lines().map_err(FileError::from)).inspect_err(refused(id)).ok();
+    move |span: DiagSpan| {
+        let (id, lines, range) = match span.get() {
+            DiagSpanKind::Detached => None,
+            DiagSpanKind::Number { id, num, sub_range } => {
+                let source = sources.entry(id).or_insert_with(|| read_source(id)).as_ref()?;
+                Some((id, source.lines(), source.range(num, sub_range)?))
+            }
+            DiagSpanKind::Range { id, range } => {
+                let lines = files.entry(id).or_insert_with(|| read_lines(id)).as_ref()?;
+                Some((id, lines, range))
+            }
+        }?;
+        let (line, column) = lines.byte_to_line_column(range.start)?;
+        let (end_line, end_column) = lines.byte_to_line_column(range.end)?;
+        Some(Location { file: world.name(id).into(), line: line + 1, column: column + 1, end_line: end_line + 1, end_column: end_column + 1 })
+    }
 }
 
 pub(crate) fn typst_error<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic> + Clone) -> TypstError {

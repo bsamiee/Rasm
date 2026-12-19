@@ -1,9 +1,10 @@
 use core::panic::Location;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process;
 
 use opentelemetry::KeyValue;
-use opentelemetry_sdk::metrics::data::{AggregatedMetrics, Metric, MetricData, ResourceMetrics, ScopeMetrics};
+use opentelemetry_sdk::metrics::data::{AggregatedMetrics, Metric, MetricData, ResourceMetrics, ScopeMetrics, Sum};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
 use rasm_telemetry::metrics;
 
@@ -12,6 +13,8 @@ use crate::errors::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn measurements(resources: &[ResourceMetrics]) -> impl Iterator<Item = &Metric> { resources.iter().flat_map(ResourceMetrics::scope_metrics).flat_map(ScopeMetrics::metrics) }
+
+fn labels<T>(sum: &Sum<T>) -> BTreeSet<BTreeMap<&str, Cow<'_, str>>> { sum.data_points().map(|point| point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str())).collect()).collect() }
 
 #[test]
 fn process_metrics_export_operating_system_observations_for_self_only() -> Result<(), Failure> {
@@ -66,24 +69,16 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
         Some(AggregatedMetrics::U64(MetricData::Sum(sum))) => Ok(sum),
         _ => Err(Location::caller()),
     }?;
-    let labels = disk_sum.data_points().map(|point| point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str().into_owned())).collect::<BTreeMap<_, _>>()).collect::<BTreeSet<_>>();
-    assert_eq!(
-        labels,
-        BTreeSet::from([
-            BTreeMap::from([("process.pid", pid.to_string()), ("disk.io.direction", "read".to_owned())]),
-            BTreeMap::from([("process.pid", pid.to_string()), ("disk.io.direction", "write".to_owned())]),
-        ])
-    );
+    let pid_label = pid.to_string();
+    let series = |key: &'static str, values: [&'static str; 2]| BTreeSet::from(values.map(|value| BTreeMap::from([("process.pid", pid_label.as_str().into()), (key, value.into())])));
+    assert_eq!(labels(disk_sum), series("disk.io.direction", ["read", "write"]));
     let cpu_sum = match metric("process.cpu.time") {
         Some(AggregatedMetrics::F64(MetricData::Sum(sum))) => Ok(sum),
         _ => Err(Location::caller()),
     }?;
     assert!(cpu_sum.data_points().all(|point| point.value().is_finite() && point.value() >= 0.0), "CPU time must be finite and nonnegative");
     #[cfg(unix)]
-    assert_eq!(
-        cpu_sum.data_points().map(|point| point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str().into_owned())).collect::<BTreeMap<_, _>>()).collect::<BTreeSet<_>>(),
-        BTreeSet::from([BTreeMap::from([("process.pid", pid.to_string()), ("cpu.mode", "user".to_owned())]), BTreeMap::from([("process.pid", pid.to_string()), ("cpu.mode", "system".to_owned())]),])
-    );
+    assert_eq!(labels(cpu_sum), series("cpu.mode", ["user", "system"]));
     let gauge = match metric("process.uptime") {
         Some(AggregatedMetrics::F64(MetricData::Gauge(gauge))) => Ok(gauge),
         _ => Err(Location::caller()),

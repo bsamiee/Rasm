@@ -7,7 +7,7 @@ use kurbo::{Rect, Size};
 use lopdf::Object;
 use moxcms::ColorProfile;
 use pdf_oxide::compliance::{ConversionConfig, PdfALevel, PdfUaLevel, PdfXLevel};
-use rasm_drawing::pages::{Layer, Page};
+use rasm_drawing::pages::Page;
 use rasm_pdf::PdfError;
 use rasm_pdf::authoring::standards::{Press, Standards};
 use rasm_pdf::authoring::{Options, author};
@@ -16,7 +16,7 @@ use roxmltree::Node;
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, cmyk_intent, has_name, rect_fill, serialize, simple_page};
+use crate::fixtures::{base_options, cmyk_intent, filled_layer, has_name, serialize, simple_page};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,17 +25,12 @@ const PDFX: &str = "http://www.npes.org/pdfx/ns/id/";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn drawing() -> Result<Page, Failure> {
-    simple_page(Size::new(120.0, 90.0), vec![Layer { name: Arc::from("Body"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 60.0, 50.0), [0.1, 0.3, 0.6])?], .. }])
-}
+fn drawing() -> Result<Page, Failure> { simple_page(Size::new(120.0, 90.0), vec![filled_layer("Body".into(), [(Rect::new(10.0, 10.0, 60.0, 50.0), [0.1, 0.3, 0.6])])?]) }
 
-fn metadata(document: &rasm_pdf::Document) -> Result<Vec<u8>, Failure> {
-    let pdf = lopdf::Document::load_mem(document.bytes())?;
-    Ok(pdf.catalog()?.get_deref(b"Metadata", &pdf)?.as_stream()?.get_plain_content()?)
-}
+fn metadata(pdf: &lopdf::Document) -> Result<Vec<u8>, Failure> { Ok(pdf.catalog()?.get_deref(b"Metadata", pdf)?.as_stream()?.get_plain_content()?) }
 
 fn document_with_metadata(packet: &[u8]) -> Result<rasm_pdf::Document, Failure> {
-    let plain = author([drawing()?], &base_options()?)?;
+    let plain = author([drawing()?], base_options()?)?;
     let mut raw = lopdf::Document::load_mem(plain.bytes())?;
     let id = raw.catalog()?.get(b"Metadata")?.as_reference()?;
     raw.get_object_mut(id)?.as_stream_mut()?.set_plain_content(packet.to_vec());
@@ -61,9 +56,9 @@ fn press_refuses_unsupported_pdfx1a() -> Result<(), Failure> {
 
 #[test]
 fn archival_authoring_declares_pdfa2b_and_validates() -> Result<(), Failure> {
-    let options = Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()? };
+    let options = Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()?.clone() };
     let pdf = author([drawing()?], &options)?;
-    let bytes = metadata(&pdf)?;
+    let bytes = metadata(&lopdf::Document::load_mem(pdf.bytes())?)?;
     let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     assert_eq!((property(xmp.root(), PDFA, "part")?, property(xmp.root(), PDFA, "conformance")?), ("2", "B"));
     assert_eq!(claims(&pdf)?, vec![Standard::Archival(PdfALevel::A2b)]);
@@ -74,14 +69,14 @@ fn archival_authoring_declares_pdfa2b_and_validates() -> Result<(), Failure> {
 #[test]
 fn accessibility_authoring_declares_pdfua1_and_tags_graphics() -> Result<(), Failure> {
     const PDFUA: &str = "http://www.aiim.org/pdfua/ns/id/";
-    let base = base_options()?;
+    let base = base_options()?.clone();
     let options = Options { standards: Standards { accessibility: Some(Accessibility::UA1), .. }, metadata: base.metadata.language("en".to_owned()), ..base };
     let pdf = author([drawing()?], &options)?;
-    let bytes = metadata(&pdf)?;
+    let raw = lopdf::Document::load_mem(pdf.bytes())?;
+    let bytes = metadata(&raw)?;
     let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     assert_eq!(property(xmp.root(), PDFUA, "part")?, "1");
     assert_eq!(claims(&pdf)?, vec![Standard::Accessibility(PdfUaLevel::Ua1)]);
-    let raw = lopdf::Document::load_mem(pdf.bytes())?;
     let catalog = raw.catalog()?;
     let tree = catalog.get_deref(b"StructTreeRoot", &raw)?.as_dict()?;
     assert_eq!(tree.get(b"Type")?.as_name()?, b"StructTreeRoot");
@@ -104,13 +99,13 @@ fn accessibility_authoring_declares_pdfua1_and_tags_graphics() -> Result<(), Fai
 #[case::x6(PdfXLevel::X6, "PDF/X-6", "2.0")]
 fn press_authoring_declares_pdfx_and_embeds_four_channel_output_intent(#[case] level: PdfXLevel, #[case] identification: &str, #[case] version: &str) -> Result<(), Failure> {
     let intent = cmyk_intent()?;
-    let options = Options { standards: Standards { press: Some(Press::new(level, intent.clone())?), .. }, ..base_options()? };
+    let options = Options { standards: Standards { press: Some(Press::new(level, intent.clone())?), .. }, ..base_options()?.clone() };
     let pdf = author([drawing()?], &options)?;
-    let bytes = metadata(&pdf)?;
+    let raw = lopdf::Document::load_mem(pdf.bytes())?;
+    let bytes = metadata(&raw)?;
     let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     assert_eq!(property(xmp.root(), PDFX, "GTS_PDFXVersion")?, identification);
     assert_eq!(claims(&pdf)?, vec![Standard::Press(level)]);
-    let raw = lopdf::Document::load_mem(pdf.bytes())?;
     assert_eq!(raw.version, version);
     let intents = raw.catalog()?.get_deref(b"OutputIntents", &raw)?.as_array()?;
     let output_intents = intents.iter().map(|reference| raw.dereference(reference)?.1.as_dict()).collect::<Result<Vec<_>, _>>()?;
@@ -128,9 +123,9 @@ fn combined_pdfx4_pdfa2b_declares_pdfx_extension_schema_alongside_archival_schem
     const SCHEMA: &str = "http://www.aiim.org/pdfa/ns/schema#";
     const PROPERTY: &str = "http://www.aiim.org/pdfa/ns/property#";
     const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-    let options = Options { standards: Standards { archival: Some(Archival::A2_B), press: Some(Press::new(PdfXLevel::X4, cmyk_intent()?)?), .. }, ..base_options()? };
+    let options = Options { standards: Standards { archival: Some(Archival::A2_B), press: Some(Press::new(PdfXLevel::X4, cmyk_intent()?)?), .. }, ..base_options()?.clone() };
     let combined = author([drawing()?], &options)?;
-    let bytes = metadata(&combined)?;
+    let bytes = metadata(&lopdf::Document::load_mem(combined.bytes())?)?;
     let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     let root = xmp.root();
     assert_eq!((property(root, PDFA, "part")?, property(root, PDFA, "conformance")?, property(root, PDFX, "GTS_PDFXVersion")?), ("2", "B", "PDF/X-4"));
@@ -147,7 +142,7 @@ fn combined_pdfx4_pdfa2b_declares_pdfx_extension_schema_alongside_archival_schem
 
 #[test]
 fn conversion_retains_page_extent_and_adds_pdfa2b_identification() -> Result<(), Failure> {
-    let plain = author([drawing()?], &base_options()?)?;
+    let plain = author([drawing()?], base_options()?)?;
     let (converted, report) = convert(&plain, PdfALevel::A2b, ConversionConfig::default())?;
     assert_eq!(report.level, PdfALevel::A2b);
     let page = converted.as_ref().pages().first().ok_or(Location::caller())?;

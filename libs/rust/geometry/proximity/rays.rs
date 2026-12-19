@@ -11,6 +11,7 @@ use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterato
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
+use crate::errors::representable;
 use crate::{Assembly, ProximityError};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -66,7 +67,7 @@ where R: RangeBounds<PositiveFinite> + Send {
         || false,
         |ray, _, reach, _| {
             assembly
-                .bvh
+                .as_ref()
                 .leaves(|node| node.aabb().intersects_local_ray(ray, reach))
                 .filter_map(|leaf| assembly.element(leaf))
                 .any(|(_, pose, shape)| shape.cast_ray(pose, ray, reach, true).is_some_and(|time_of_impact| time_of_impact < reach))
@@ -119,7 +120,7 @@ where
             assembly
                 .nearest(
                     reach,
-                    |node, best| node.aabb().add_half_extents(half_extents).cast_local_ray(&path, best, true).unwrap_or(f64::MAX),
+                    |node, best| node.aabb().add_half_extents(half_extents).cast_local_ray(&path, best, true).unwrap_or(f64::INFINITY),
                     |leaf, best| {
                         let (element, element_pose, element_shape) = assembly.element(leaf)?;
                         match query::cast_shapes(&pose, ray.dir, &*shape, element_pose, Vector::ZERO, &**element_shape, ShapeCastOptions {
@@ -177,7 +178,7 @@ where
                 Bound::Excluded(end) => end,
                 Bound::Unbounded => f64::INFINITY,
             };
-            match origin(&input).map(|origin| origin + direction * start).filter(|origin| crate::representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite())) {
+            match origin(&input).map(|origin| origin + direction * start).filter(|origin| representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite())) {
                 Some(origin) if start < end => answer(&Ray::new(Vector::from(origin), Vector::from(direction)), start, end - start, input),
                 Some(_) => empty(),
                 None => {
@@ -193,7 +194,7 @@ where
 }
 
 fn intersections<'ray>(assembly: &'ray Assembly, ray: &'ray Ray, start: f64, reach: f64) -> impl Iterator<Item = Hit> + 'ray {
-    assembly.bvh.leaves(move |node| node.aabb().intersects_local_ray(ray, reach)).filter_map(move |leaf| {
+    assembly.as_ref().leaves(move |node| node.aabb().intersects_local_ray(ray, reach)).filter_map(move |leaf| {
         let (element, pose, shape) = assembly.element(leaf)?;
         shape.cast_ray_and_get_normal(pose, ray, reach, false).filter(|intersection| intersection.time_of_impact < reach).map(|intersection| hit(ray, start, element, intersection))
     })

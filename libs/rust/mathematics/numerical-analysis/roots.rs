@@ -15,10 +15,13 @@ use num_dual::{Dual, DualDVec64, DualNum, DualStruct, implicit_derivative, jacob
 use rasm_stats::Bounds;
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _, once};
 use rayon::slice::ParallelSlice as _;
+use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use crate::{AnalysisError, Input, RootSource, TOLERANCE, refused_sites};
+use crate::errors::{AnalysisError, Input, RootSource, refused_sites};
+
+pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE);
 
 // --- [MODELS] --------------------------------------------------------------------------
 

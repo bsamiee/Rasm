@@ -25,9 +25,9 @@ pub(crate) fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
 }
 
 pub(crate) fn measured(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> impl Iterator<Item = (PathSeg, f64, f64)> {
-    segments.into_iter().scan(0.0, move |total, segment| {
+    segments.into_iter().map(move |segment| (segment, segment.arclen(accuracy))).filter(|&(_, length)| length != 0.0).scan(0.0, |total, (segment, length)| {
         let from = *total;
-        *total += segment.arclen(accuracy);
+        *total += length;
         Some((segment, from, *total))
     })
 }
@@ -38,7 +38,7 @@ where I: IntoIterator<Item = f64> {
         Some(remaining.iter().position(|&(_, _, to)| to >= at).map(|index| {
             *remaining = &remaining[index..];
             let (segment, from, to) = remaining[0];
-            (segment, segment.inv_arclen((at - from).min(to - from), accuracy))
+            (segment, segment.inv_arclen((at - from).clamp(0.0, to - from), accuracy))
         }))
     })
 }

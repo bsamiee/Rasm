@@ -18,20 +18,6 @@ enum Format {
     Json,
 }
 
-impl Format {
-    fn parsed(self, written: &[u8]) -> Result<Vec<Record>, Refused> {
-        match self {
-            Self::Csv => csv::ReaderBuilder::new()
-                .has_headers(false)
-                .from_reader(written)
-                .deserialize::<(usize, Cow<'static, str>, usize, Cow<'static, str>)>()
-                .map(|row| row.map(|(id, label, height, unit)| Record { id, label, dimension: Dimension { height, unit } }).or_refuse("CSV row decodes"))
-                .collect(),
-            Self::Json => decoded(&[b"[".as_slice(), written.strip_prefix(b"  },").or_refuse("JSON response opens on the prior record's close")?, b"  }]".as_slice()].concat(), "JSON records decode"),
-        }
-    }
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LABELS: [&str; 4] = ["梁", "سطح", "עמוד", "床,\"slab\""];
@@ -60,7 +46,7 @@ impl Record {
 struct Session {
     _peer: Peer,
     request: PipeWriter,
-    response: PipeReader,
+    response: BufReader<PipeReader>,
     command: Vec<u8>,
     lines: usize,
     format: Format,
@@ -69,11 +55,10 @@ struct Session {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn exchange(mut request: &PipeWriter, response: &PipeReader, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
-    let mut reader = BufReader::new(response);
+fn exchange(request: &mut PipeWriter, response: &mut BufReader<PipeReader>, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
     let mut written = Vec::new();
     request.write_all(command)?;
-    (0..lines).try_for_each(|_| match reader.read_until(b'\n', &mut written)? {
+    (0..lines).try_for_each(|_| match response.read_until(b'\n', &mut written)? {
         0 => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
         _ => Ok(()),
     })?;
@@ -83,12 +68,12 @@ fn exchange(mut request: &PipeWriter, response: &PipeReader, command: &[u8], lin
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Case::new(
+    Case::stateful(
         iproduct!(Format::VARIANTS, [1_024, 131_072]),
         |(&format, records)| Id::new("console-run", format.into(), Size::new(records, "records")),
         |(&format, records)| {
             let (response, written) = must(io::pipe());
-            let (requested, request) = must(io::pipe());
+            let (requested, mut request) = must(io::pipe());
             let peer = Peer::spawn(env!("CARGO_BIN_EXE_console-peer"), |command| {
                 _ = command.args(["--format", format.into()]).stdin(requested).stdout(written).stderr(Stdio::null());
             });
@@ -97,13 +82,20 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Format::Csv => 1,
                 Format::Json => must(serde_json::to_string_pretty(&Record::new(0))).lines().count(),
             };
-            must(exchange(&request, &response, b"1\n", lines + usize::from(matches!(format, Format::Csv))));
+            let mut response = BufReader::new(response);
+            must(exchange(&mut request, &mut response, b"1\n", lines + usize::from(matches!(format, Format::Csv))));
             Session { _peer: peer, request, response, command: format!("{count}\n").into_bytes(), lines: lines * count, format, count }
         },
-        |peer| exchange(&peer.request, &peer.response, &peer.command, peer.lines),
+        |peer| exchange(&mut peer.request, &mut peer.response, &peer.command, peer.lines),
         |peer, response| {
             let written = response.as_ref().or_refuse("records stream back")?;
-            let parsed = peer.format.parsed(written)?;
+            let parsed: Vec<Record> = match peer.format {
+                Format::Csv => csv::ReaderBuilder::new().has_headers(false).from_reader(written.as_slice()).deserialize().map(|row| row.or_refuse("CSV row decodes")).collect(),
+                Format::Json => {
+                    let records = written.strip_prefix(b"  },").or_refuse("JSON response opens on the prior record's close")?;
+                    decoded(&[b"[".as_slice(), records, b"  }]".as_slice()].concat(), "JSON records decode")
+                }
+            }?;
             Refused::equal(parsed.len(), peer.count, "one parsed record per requested record")?;
             Refused::unless(parsed.into_iter().eq((0..peer.count).map(Record::new)), "parsed output equals the records").map(|()| digest([written]))
         },

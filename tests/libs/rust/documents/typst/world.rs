@@ -31,7 +31,7 @@ use crate::fixture::{file_id, local_package, tempdir};
 fn fonts_load_both_faces_in_a_ttc_collection() -> Result<(), Failure> {
     let collection = Bytes::new(include_bytes!("fixtures/Cousine-test-collection.ttc"));
     let loaded = fonts::load([collection]).ok()?;
-    assert_eq!(loaded.into_iter().map(|(_, info)| (info.family, info.variant.style)).collect::<Vec<_>>(), [("Cousine".to_owned(), FontStyle::Normal), ("Cousine".to_owned(), FontStyle::Italic)]);
+    assert_eq!(loaded.iter().map(|(_, info)| (info.family.as_str(), info.variant.style)).collect::<Vec<_>>(), [("Cousine", FontStyle::Normal), ("Cousine", FontStyle::Italic)]);
     Ok(())
 }
 

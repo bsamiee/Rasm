@@ -47,25 +47,25 @@ pub(crate) fn explicit<'held>(structure: &'held lopdf::Document, value: &'held O
     }
 }
 
-pub(crate) fn leaves<K, F>(structure: &lopdf::Document, root: &Dictionary, list: &[u8], key: &F) -> Result<Vec<(K, Object)>, lopdf::Error>
-where F: Fn(&Object) -> Result<K, lopdf::Error> {
+pub(crate) fn leaves<'held, T, F>(structure: &'held lopdf::Document, root: &'held Dictionary, list: &[u8], pair: &F) -> Result<Vec<T>, lopdf::Error>
+where F: Fn(&'held Object, &'held Object) -> Result<T, lopdf::Error> {
     #[stacksafe::stacksafe]
-    fn walked<K, F>(structure: &lopdf::Document, node: &Dictionary, list: &[u8], key: &F, path: &mut HashSet<ObjectId>, leaves: &mut Vec<(K, Object)>) -> Result<(), lopdf::Error>
-    where F: Fn(&Object) -> Result<K, lopdf::Error> {
+    fn walked<'held, T, F>(structure: &'held lopdf::Document, node: &'held Dictionary, list: &[u8], pair: &F, path: &mut HashSet<ObjectId>, leaves: &mut Vec<T>) -> Result<(), lopdf::Error>
+    where F: Fn(&'held Object, &'held Object) -> Result<T, lopdf::Error> {
         entry(structure, node, list)?
             .map(Object::as_array)
             .transpose()?
             .into_iter()
             .flat_map(|pairs| pairs.as_chunks::<2>().0)
-            .try_for_each(|[name, value]| key(name).map(|name| leaves.push((name, value.clone()))))?;
+            .try_for_each(|[name, value]| pair(name, value).map(|leaf| leaves.push(leaf)))?;
         entry(structure, node, KIDS)?.map(Object::as_array).transpose()?.into_iter().flatten().try_for_each(|child| {
             let id = child.as_reference()?;
             path.insert(id).ok_or(lopdf::Error::ReferenceCycle(id))?;
-            walked(structure, structure.get_dictionary(id)?, list, key, path, leaves)?;
+            walked(structure, structure.get_dictionary(id)?, list, pair, path, leaves)?;
             path.remove(&id);
             Ok(())
         })
     }
     let mut leaves = Vec::new();
-    walked(structure, root, list, key, &mut HashSet::new(), &mut leaves).map(|()| leaves)
+    walked(structure, root, list, pair, &mut HashSet::new(), &mut leaves).map(|()| leaves)
 }

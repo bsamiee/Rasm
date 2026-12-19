@@ -24,7 +24,7 @@ Code is functional and expression-oriented, and calls each dependency at the ful
 
 Design the module tree around what callers import and the invariants each module protects.
 
-- Crate roots can define the central type, expose related operations with `pub mod` and re-export selected items with `pub use`
+- Declare modules and selected exports in `lib.rs`. Put implementations in domain modules and shared errors in `errors.rs`
 - Keep implementation details private. Use `pub(super)` for a parent, `pub(in crate::domain)` for a subtree and `pub(crate)` across domains
 - Read the call site and the generated API together. Re-export a common item when it makes imports clearer or shields a private implementation
 - Keep one subject with its methods and trait implementations. Split a distinct responsibility into a named child module
@@ -73,8 +73,9 @@ unit!(Length in length, Area in area);
 
 Members whose bodies differ in substance stay apart, and a generic wins wherever it states the family.
 
-Crate-private functions called from one body alone live in that body:
-- One call takes the body inline, under `try bikeshed T { .. }` where it uses `?`
+Keep a function for a distinct algorithm, resource lifetime or recovery decision even with one caller.
+
+- Move a simple expression into its only reader when doing so preserves evaluation order and the scope of borrows
 - Calls repeated over inputs one pipeline joins run once over them (`iter::chain(a, b).map(step)`), and other repeats share a `let` closure
 - Nested `fn` items stay for recursion, `const`, or a borrow of an input in the output
 - Nested `fn` items hide every outer item of their name for the whole block, closures included, so each takes a name no outer item holds
@@ -163,7 +164,7 @@ Start with the data that decides a choice. Keep a typed value through the choice
 |  [05]   | Combine independent failures           | `partition_result` or `Validated`                                        |
 |  [06]   | Combine sequences with different roles | Attach the role while each sequence still has its identity, then `chain` |
 
-Use a conditional expression for a lazy boolean choice only when the domain offers no more precise operation. Avoid manufacturing an option, a boolean match or a mutable fold to disguise a branch.
+Match the input that produced a flag. Keep a predicate when the caller needs the truth value. A boolean match, an artificial option or a mutable fold hides the same branch.
 
 ### [02.1]-[PATTERN_MATCHING]
 
@@ -185,7 +186,7 @@ impl Notice {
 
 - Matches over a crate's own enum list every variant, and `_` takes a foreign enum's unread variants, an or-pattern of all included (`Ok(_) | Err(_)`)
 - Patterns bind fields an arm reads and close with `..` in place of `field: _`, and code tracking each field of an owned struct destructures it whole
-- `if let P = e { a } else { b }` and chains led by `let` are `match e { P if rest => a, _ => b }`, and a chain led by a `bool` test stays
+- Match the original input and use a guard for a condition that depends on the pattern bindings
 - Arms whose body re-decides a value computed from their bindings take an `if let` guard, and one re-deciding a local in hand joins a tuple `match`
 - Arms read what their pattern and guard bind, guard bindings borrow, and a test on a binding is `then_some` in its arm where failure yields `None`
 - Refusal arms list each refused pair of state and input, binding the input by `refused @ ..` for the error
@@ -211,7 +212,7 @@ Conditions decide whether an effect is created, and the effect's shape selects t
 |  [07]   | Reading a value one arm creates         | That arm, through `Either` and `.either(Ok, \|created\| ..)` |
 
 - Gates wrap the work they gate (`gate.map(|held| spawn_blocking(..))`), as a gate read inside `spawn_blocking` starts a task with none held
-- Choices of a value or an awaited one are `if c { a } else { f().await }`, and `OptionFuture` of `(!c).then(f)` then `unwrap_or(a)` restates it
+- Match the state that requires an awaited result. Create and await the future in that arm so a cached value starts no work
 - `match` with an empty arm and `into_iter().for_each(|_| ..)` over a value the closure ignores restate a branch, and the table's form replaces them
 - Closures pass their result out through the return of the API calling them, and a value it cannot return takes one plain write to a captured slot
 - Captured-slot writes through `insert`, `replace`, or `get_or_insert` are that write renamed, and one plain assignment replaces them

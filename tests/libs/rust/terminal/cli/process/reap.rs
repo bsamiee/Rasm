@@ -3,8 +3,8 @@ use core::panic::Location;
 use core::time::Duration;
 use std::process::Stdio;
 
+use futures::future::Either;
 use rasm_cli::process::Group;
-#[cfg(unix)]
 use rstest::rstest;
 use tempfile::TempDir;
 #[cfg(unix)]
@@ -17,21 +17,19 @@ use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[rstest]
+#[case::completed_reader(Some("finished"))]
+#[case::hung_reader(None)]
 #[tokio::test]
-async fn normal_exit_and_reader_value_are_returned() -> Result<(), Failure> {
+async fn normal_exit_reaps_even_when_the_reader_hangs(#[case] expected: Option<&str>) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let child = Group::spawn(peer(folder.path(), "clean"), GRACE)?;
-    let (status, value) = timeout(BOUND, child.reap(GRACE, pending(), ready("finished"))).await??;
-    assert_eq!((status.code(), value), (Some(17), Some("finished")));
-    Ok(())
-}
-
-#[tokio::test]
-async fn hung_reader_does_not_prevent_child_reaping() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let child = Group::spawn(peer(folder.path(), "clean"), GRACE)?;
-    let (status, value) = timeout(BOUND, child.reap(GRACE, pending(), pending::<()>())).await??;
-    assert_eq!((status.code(), value), (Some(17), None));
+    let reader = match expected {
+        Some(value) => Either::Left(ready(value)),
+        None => Either::Right(pending()),
+    };
+    let (status, value) = timeout(BOUND, child.reap(GRACE, pending(), reader)).await??;
+    assert_eq!((status.code(), value), (Some(17), expected));
     Ok(())
 }
 

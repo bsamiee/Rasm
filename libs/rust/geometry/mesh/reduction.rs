@@ -10,6 +10,7 @@ use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
+use crate::solid::trimesh;
 use crate::{MeshError, Operation, Solid};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,27 +47,29 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
     let Reduction { target_error, triangles, simplifier } = reduction;
     let indices = mesh.indices().as_flattened();
     let target = triangles.saturating_mul(3).min(indices.len());
-    let target_error = target_error.map_or(f32::INFINITY, |bound| bound.get().cast::<f32>());
+    let target_error = target_error.map_or(f64::INFINITY, f64::from);
     let mut result_error = 0.0;
-    let (simplified, scale) = {
-        let positions = positions(mesh.vertices().iter().copied(), mesh.local_aabb());
+    let (mut simplified, error) = {
+        let (positions, scale) = positions(mesh.vertices().iter().copied(), mesh.local_aabb());
         let vertices = adapter(&positions);
         let locks = Vec::from_fn(positions.len(), lock);
-        match simplifier {
-            Simplifier::Topology(options) => (meshopt::simplify_with_locks(indices, &vertices, &locks, target, target_error, options | SimplifyOptions::ErrorAbsolute, Some(&mut result_error)), 1.0),
+        let target_error = target_error / scale;
+        let (indices, extent) = match simplifier {
+            Simplifier::Topology(options) =>
+                (meshopt::simplify_with_locks(indices, &vertices, &locks, target, target_error.cast::<f32>(), options | SimplifyOptions::ErrorAbsolute, Some(&mut result_error)), 1.0),
             Simplifier::Sloppy => {
-                let scale = meshopt::simplify_scale(&vertices);
-                (meshopt::simplify_sloppy_with_locks(indices, &vertices, &locks, target, (target_error / scale).min(1.0), Some(&mut result_error)), scale)
+                let extent = f64::from(meshopt::simplify_scale(&vertices));
+                (meshopt::simplify_sloppy_with_locks(indices, &vertices, &locks, target, (target_error / extent).min(1.0).cast::<f32>(), Some(&mut result_error)), extent)
             }
-        }
+        };
+        (indices, f64::from(result_error) * extent * scale)
     };
-    match simplified.as_slice() {
+    match simplified.as_mut_slice() {
         [] => Ok(None),
         remaining => {
-            let mut ordered = meshopt::optimize_vertex_cache(remaining, mesh.vertices().len());
-            drop(simplified);
-            let mesh = crate::trimesh(meshopt::optimize_vertex_fetch(&mut ordered, mesh.vertices()), ordered, mesh.flags(), Operation::Reduce)?;
-            let mut edges = HashSet::new();
+            meshopt::optimize_vertex_cache_in_place(remaining, mesh.vertices().len());
+            let mesh = trimesh(meshopt::optimize_vertex_fetch(remaining, mesh.vertices()), simplified, mesh.flags(), Operation::Reduce)?;
+            let mut edges = HashSet::with_capacity(mesh.indices().as_flattened().len());
             let pinched = mesh
                 .indices()
                 .iter()
@@ -76,33 +79,36 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
                 .sorted_unstable()
                 .dedup()
                 .collect();
-            Ok(Some(Reduced { pinched, mesh, error: f64::from(result_error * scale) }))
+            Ok(Some(Reduced { pinched, mesh, error }))
         }
     }
 }
 
 pub fn simplify(solid: &Solid, tolerance: Option<StrictlyPositiveFinite>, token: Option<&CancelToken>) -> Result<Option<Solid>, MeshError> {
-    Solid::checked(Operation::Simplify, solid.0.simplify(crate::tolerance(tolerance)), token)
+    Solid::checked(Operation::Simplify, solid.0.simplify(tolerance.map_or_default(f64::from)), token)
 }
 
 #[must_use]
 pub fn reduce_points(cloud: Cloud<'_>, target: usize) -> Vec<u32> {
     let (points, colors, color_weight) = match cloud {
         Cloud::Plain(points) => (Either::Left(points.iter().copied()), None, 0.0),
-        Cloud::Colored { points, color_weight } => (Either::Right(points.iter().map(|&(point, _)| point)), Some(points.iter().map(|&(_, color)| color).collect::<Vec<_>>()), color_weight),
+        Cloud::Colored { points, color_weight } => (Either::Right(points.iter().map(|&(point, _)| point)), Some(points.iter().map(|&(_, color)| color)), color_weight),
     };
-    match points.len() {
+    match target.min(points.len()) {
         0 => Vec::new(),
-        count => {
+        target => {
             let points = points.map(|point| Vector::from(point.coords));
-            meshopt::simplify_points(&adapter(&positions(points.clone(), Aabb::from_points(points))), colors.as_deref(), color_weight, target.min(count))
+            let (positions, _) = positions(points.clone(), Aabb::from_points(points));
+            meshopt::simplify_points(&adapter(&positions), colors.map(Iterator::collect::<Vec<_>>).as_deref(), color_weight, target)
         }
     }
 }
 
-fn positions(points: impl Iterator<Item = Vector>, bounds: Aabb) -> Vec<[f32; 3]> {
-    let origin = bounds.center();
-    points.map(|point| (point - origin).to_array().map(f64::cast::<f32>)).collect()
+fn positions(points: impl Iterator<Item = Vector>, bounds: Aabb) -> (Vec<[f32; 3]>, f64) {
+    let [min, max] = [&bounds.mins, &bounds.maxs].map(Vector::to_array);
+    let origin = Vector::from_array(core::array::from_fn(|axis| min[axis].midpoint(max[axis])));
+    let scale = (bounds.maxs - origin).max(origin - bounds.mins).max_element().max(f64::MIN_POSITIVE);
+    (points.map(|point| ((point.clamp(bounds.mins, bounds.maxs) - origin) / scale).to_array().map(f64::cast::<f32>)).collect(), scale)
 }
 
 fn adapter(positions: &[[f32; 3]]) -> VertexDataAdapter<'_> {

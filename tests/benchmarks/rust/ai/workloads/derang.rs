@@ -7,7 +7,7 @@ use std::process::Stdio;
 use bytes::{Buf as _, BufMut as _, BytesMut};
 use criterion::Throughput;
 use dap_types::messages::{Events, Message, Response};
-use dap_types::requests::{Attach, Initialize, Request as _, SetBreakpoints, Threads};
+use dap_types::requests::{Attach, ConfigurationDone, Disconnect, Initialize, Request as _, SetBreakpoints, Threads};
 use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, SourceBreakpoint, Thread, ThreadsResponse};
 use futures::StreamExt as _;
 use itertools::Itertools as _;
@@ -36,6 +36,7 @@ const SEPARATOR: &str = "\r\n\r\n";
 
 #[derive(Default)]
 struct Dap {
+    scanned: usize,
     body: Option<Range<usize>>,
 }
 
@@ -46,22 +47,26 @@ impl Decoder for Dap {
     fn decode(&mut self, src: &mut BytesMut) -> io::Result<Option<Message>> {
         self.body = match self.body.take() {
             Some(body) => Some(body),
-            None => src
-                .windows(SEPARATOR.len())
-                .position(|window| window == SEPARATOR.as_bytes())
-                .map(|header| {
-                    let stated = str::from_utf8(&src[..header]).map_err(io::Error::other)?.trim().strip_prefix(LENGTH).or_refuse("DAP frame states its length").map_err(io::Error::other)?;
+            None => match src[self.scanned..].array_windows::<{ SEPARATOR.len() }>().position(|window| window == SEPARATOR.as_bytes()) {
+                Some(offset) => {
+                    let header = self.scanned + offset;
+                    let stated = str::from_utf8(&src[..header]).map_err(io::Error::other)?.lines().find_map(|line| line.strip_prefix(LENGTH));
+                    let length = stated.or_refuse("DAP frame states its length").map_err(io::Error::other)?.trim().parse::<usize>().map_err(io::Error::other)?;
                     let start = header + SEPARATOR.len();
-                    let length = stated.trim().parse::<usize>().map_err(io::Error::other)?;
-                    Ok::<_, io::Error>(start..start.checked_add(length).ok_or(io::ErrorKind::InvalidData)?)
-                })
-                .transpose()?,
+                    Some(start..start.checked_add(length).ok_or(io::ErrorKind::InvalidData)?)
+                }
+                None => {
+                    self.scanned = src.len().saturating_sub(SEPARATOR.len() - 1);
+                    None
+                }
+            },
         };
         self.body
             .take_if(|body| body.end <= src.len())
             .map(|body| {
                 let message = decoded(&src[body.clone()], "DAP message decodes").map_err(io::Error::other);
                 src.advance(body.end);
+                self.scanned = 0;
                 message
             })
             .transpose()
@@ -80,7 +85,7 @@ impl Encoder<Message> for Replies {
         match item {
             Message::Request(request) => {
                 let (body, initialized) = match request.command.as_str() {
-                    Initialize::COMMAND => (Some(serde_json::to_value(Capabilities { supports_configuration_done_request: Some(true), ..Capabilities::default() })?), None),
+                    Initialize::COMMAND => Ok((Some(serde_json::to_value(Capabilities { supports_configuration_done_request: Some(true), ..Capabilities::default() })?), None)),
                     SetBreakpoints::COMMAND => {
                         let placed = serde_path_to_error::deserialize::<_, SetBreakpointsArguments>(request.arguments.unwrap_or(Value::Null))
                             .or_refuse("DAP breakpoint arguments decode")
@@ -102,12 +107,13 @@ impl Encoder<Message> for Replies {
                         });
                         let response = serde_json::to_value(SetBreakpointsResponse { breakpoints: breakpoints.collect() }).or_refuse("DAP breakpoint reply encodes").map_err(io::Error::other)?;
                         self.notices.send(placed).or_refuse("benchmark receives breakpoint changes").map_err(io::Error::other)?;
-                        (Some(response), None)
+                        Ok((Some(response), None))
                     }
-                    Threads::COMMAND => (Some(serde_json::to_value(ThreadsResponse { threads: vec![Thread { id: 1, name: "main".to_owned() }] })?), None),
-                    Attach::COMMAND => (None, Some(Message::Event(Box::new(Events::Initialized(None))))),
-                    _ => (None, None),
-                };
+                    Threads::COMMAND => Ok((Some(serde_json::to_value(ThreadsResponse { threads: vec![Thread { id: 1, name: "main".to_owned() }] })?), None)),
+                    Attach::COMMAND => Ok((None, Some(Message::Event(Box::new(Events::Initialized(None)))))),
+                    ConfigurationDone::COMMAND | Disconnect::COMMAND => Ok((None, None)),
+                    other => Err(io::Error::new(io::ErrorKind::Unsupported, other.to_owned())),
+                }?;
                 let response = Message::Response(Response { seq: request.seq, request_seq: request.seq, success: true, command: request.command, body, message: None });
                 let mut frames = dst.writer();
                 iter::once(response).chain(initialized).try_for_each(|sent| {
@@ -136,7 +142,8 @@ struct Debugging {
 
 fn bound(text: &str, delivered: &[SourceBreakpoint], held: u64, line: u64, added: bool) -> Result<(), Refused> {
     let expected = (1..=held).chain(added.then_some(line));
-    Refused::unless(delivered.iter().map(|point| point.line).sorted_unstable().eq(expected), "adapter receives the held breakpoints and the active edit")?;
+    let lines = delivered.iter().map(|point| point.line);
+    Refused::unless(lines.clone().eq(expected.clone()) || lines.sorted_unstable().eq(expected), "adapter receives the held breakpoints and the active edit")?;
     let omitted = text.lines().next_back().and_then(|row| row.strip_prefix("more: ")).and_then(|tail| tail.split_whitespace().next());
     let hidden = omitted.map(str::parse::<usize>).transpose().or_refuse("answer budget reports the hidden row count")?.unwrap_or_default();
     let visible = text.lines().filter(|row| row.starts_with("breakpoint ") && row.ends_with(": bound")).count();

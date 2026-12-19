@@ -3,17 +3,17 @@ use std::borrow::Cow;
 
 use comfy_table::{Cell, CellAlignment};
 use indexmap::IndexMap;
-use indexmap::map::RawEntryApiV1 as _;
+use indexmap::map::raw_entry_v1::{RawEntryApiV1 as _, RawEntryMut};
 use itertools::{Either, Itertools as _};
 use serde::Serialize;
 use serde_content::{Data, Enum, Number, Serializer, Struct, Value};
 
-use super::EncodingError;
+use super::{EncodingError, OutputError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, PartialEq, Eq, Hash, derive_more::Display)]
-pub(super) enum Segment {
+enum Segment {
     #[display("{_0}")]
     Name(Cow<'static, str>),
     #[display("{label}")]
@@ -37,24 +37,72 @@ impl TryFrom<Value<'static>> for Segment {
 }
 
 pub(super) struct Field {
-    pub(super) text: String,
+    text: String,
     alignment: CellAlignment,
 }
 
 impl From<Field> for Cell {
-    fn from(Field { text, alignment }: Field) -> Self { Self::new(escaped(&text)).set_alignment(alignment) }
-}
-
-#[derive(Default)]
-pub(super) struct Row {
-    pub(super) named: bool,
-    pub(super) fields: Vec<Option<Field>>,
+    fn from(Field { text, alignment }: Field) -> Self { Self::new_owned(escaped(&text)).set_alignment(alignment) }
 }
 
 #[derive(Default)]
 pub(super) struct Columns {
-    pub(super) names: IndexMap<Box<[Segment]>, Box<str>>,
+    names: IndexMap<Box<[Segment]>, Box<str>>,
     path: Vec<Segment>,
+    pub(super) fields: Vec<Option<Field>>,
+}
+
+impl Serialize for Columns {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where S: serde::Serializer {
+        serializer.collect_seq((0..self.names.len()).map(|index| self.fields.get(index).and_then(Option::as_ref).map(|field| &field.text)))
+    }
+}
+
+impl Columns {
+    pub(super) fn labels(&self) -> Option<impl Iterator<Item = &str>> { self.names.keys().any(|path| !matches!(path.as_ref(), [] | [Segment::Index(_)])).then(|| self.names.values().map(Box::as_ref)) }
+
+    pub(super) fn fill(&mut self, value: &impl Serialize, row: usize, fixed: bool) -> Result<(), OutputError> {
+        let count = self.names.len();
+        self.fields.clear();
+        let value = Serializer::new().human_readable().serialize(value).map_err(|source| OutputError::Encode { row, source: source.into() })?;
+        self.walk(value, row, fixed).inspect_err(|_| self.names.truncate(count))
+    }
+
+    fn walk(&mut self, value: Value<'static>, row: usize, fixed: bool) -> Result<(), OutputError> {
+        let encode = |source: serde_json::Error| OutputError::Encode { row, source: EncodingError::from(source) };
+        let root = self.path.is_empty();
+        let mut enter = |segment, child| {
+            self.path.push(segment);
+            let result = self.walk(child, row, fixed);
+            self.path.pop();
+            result
+        };
+        match value {
+            Value::Option(Some(inner)) => self.walk(*inner, row, fixed),
+            Value::Struct(Struct { data: Data::NewType { value }, .. }) => self.walk(value, row, fixed),
+            Value::Seq(values) | Value::Tuple(values) | Value::Struct(Struct { data: Data::Tuple { values }, .. }) if root =>
+                values.into_iter().enumerate().try_for_each(|(index, element)| enter(Segment::Index(index), element)),
+            Value::Struct(Struct { data: Data::Struct { fields }, .. }) => fields.into_iter().try_for_each(|(name, field)| enter(Segment::Name(name), field)),
+            Value::Map(entries) => entries.into_iter().try_for_each(|(key, entry)| enter(Segment::try_from(key).map_err(encode)?, entry)),
+            Value::Enum(Enum { name, variant, data: data @ (Data::NewType { .. } | Data::Tuple { .. } | Data::Struct { .. }), .. }) =>
+                enter(Segment::Name(variant), Value::Struct(Box::new(Struct { name, data }))),
+            leaf => {
+                let field = rendered(leaf).map_err(encode)?;
+                let entry = self.names.raw_entry_mut_v1().from_key(self.path.as_slice());
+                match entry {
+                    RawEntryMut::Vacant(_) if fixed => field.map_or(Ok(()), |_| Err(OutputError::Column { row, name: self.path.iter().join(".") })),
+                    entry => {
+                        let index = entry.index();
+                        entry.or_insert_with(|| (self.path.clone().into_boxed_slice(), self.path.iter().join(".").into_boxed_str()));
+                        self.fields.resize_with(self.fields.len().max(index + 1), || None);
+                        self.fields[index] = field;
+                        Ok(())
+                    }
+                }
+            }
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -77,46 +125,6 @@ fn rendered(value: Value<'static>) -> Result<Option<Field>, serde_json::Error> {
     }
 }
 
-fn walked(value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result<(), serde_json::Error> {
-    fn entered(segment: Segment, value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result<(), serde_json::Error> {
-        let depth = columns.path.len();
-        columns.path.push(segment);
-        let walked = walked(value, columns, row);
-        columns.path.truncate(depth);
-        walked
-    }
-    match value {
-        Value::Option(Some(inner)) => walked(*inner, columns, row),
-        Value::Struct(Struct { data: Data::NewType { value }, .. }) => walked(value, columns, row),
-        Value::Seq(values) | Value::Tuple(values) | Value::Struct(Struct { data: Data::Tuple { values }, .. }) if columns.path.is_empty() =>
-            values.into_iter().enumerate().try_for_each(|(index, element)| entered(Segment::Index(index), element, columns, row)),
-        Value::Struct(Struct { data: Data::Struct { fields }, .. }) => fields.into_iter().try_for_each(|(name, field)| entered(Segment::Name(name), field, columns, row)),
-        Value::Map(entries) => entries.into_iter().try_for_each(|(key, entry)| entered(Segment::try_from(key)?, entry, columns, row)),
-        Value::Enum(Enum { name, variant, data: data @ (Data::NewType { .. } | Data::Tuple { .. } | Data::Struct { .. }), .. }) =>
-            entered(Segment::Name(variant), Value::Struct(Box::new(Struct { name, data })), columns, row),
-        leaf @ (Value::Unit
-        | Value::Bool(_)
-        | Value::Number(_)
-        | Value::Char(_)
-        | Value::String(_)
-        | Value::Bytes(_)
-        | Value::Option(None)
-        | Value::Seq(_)
-        | Value::Tuple(_)
-        | Value::Struct(_)
-        | Value::Enum(_)) => {
-            let (field, Columns { names, path }, Row { named, fields }) = (rendered(leaf)?, columns, row);
-            *named |= path.iter().any(|segment| !matches!(segment, Segment::Index(_)));
-            let entry = names.raw_entry_mut_v1().from_key(path.as_slice());
-            let index = entry.index();
-            entry.or_insert_with(|| (path.clone().into_boxed_slice(), path.iter().join(".").into_boxed_str()));
-            fields.resize_with(fields.len().max(index + 1), || None);
-            fields[index] = field;
-            Ok(())
-        }
-    }
-}
-
 pub(super) fn escaped(text: &str) -> String {
     text.chars()
         .flat_map(|character| match character {
@@ -124,10 +132,4 @@ pub(super) fn escaped(text: &str) -> String {
             plain => Either::Right(iter::once(plain)),
         })
         .collect()
-}
-
-pub(super) fn flattened(value: &impl Serialize, columns: &mut Columns) -> Result<Row, EncodingError> {
-    let (known, mut row) = (columns.names.len(), Row::default());
-    let walked = try bikeshed Result<(), EncodingError> { walked(Serializer::new().human_readable().serialize(value)?, columns, &mut row)? };
-    walked.map(|()| row).inspect_err(|_| columns.names.truncate(known))
 }

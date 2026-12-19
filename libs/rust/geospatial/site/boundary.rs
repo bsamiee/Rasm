@@ -1,5 +1,4 @@
 use core::cmp::Ordering;
-use core::iter;
 
 use geo::{BoundingRect, GeodesicArea as _, LinesIter as _, Validation as _};
 use geo_types::{Line, MultiPolygon, Point, Rect};
@@ -13,14 +12,18 @@ use uom::si::f64::{Angle, Area, Length};
 use uom::si::length::meter;
 use validated::Validated;
 
-use crate::{Defect, SiteError, half_turn, located};
+use crate::errors::GeometryDefect;
+use crate::location::half_turn;
+use crate::{Position, SiteError};
 
-#[derive(Debug, Clone, PartialEq, derive_more::Deref, Deserialize)]
+#[derive(Debug, Clone, PartialEq, derive_more::Deref, derive_more::Into, Deserialize)]
 #[serde(try_from = "MultiPolygon<f64>")]
 pub struct Boundary {
     #[deref]
     geometry: MultiPolygon<f64>,
+    #[into(skip)]
     extent: Rect<f64>,
+    #[into(skip)]
     area: Area,
 }
 
@@ -28,31 +31,30 @@ impl TryFrom<MultiPolygon<f64>> for Boundary {
     type Error = SiteError;
 
     fn try_from(value: MultiPolygon<f64>) -> Result<Self, SiteError> {
-        let area = value.iter().enumerate().fold(Validated::Good(0.0), |total, (index, polygon)| {
-            let seam = Validated::from((!polygon.lines_iter().any(|line| (line.end.x - line.start.x).abs() > half_turn())).ok_or(Defect::Antimeridian(index)));
-            let measure = polygon.geodesic_area_signed().abs();
-            let nonzero = Validated::from((measure != 0.0).then_some(measure).ok_or(Defect::Degenerate(index)));
-            total.map2(seam.map2(nonzero, |(), polygon_area| polygon_area), |sum, polygon_area| sum + polygon_area)
-        });
+        let area = value
+            .iter()
+            .enumerate()
+            .map(|(index, polygon)| {
+                let seam = Validated::from((!polygon.lines_iter().any(|line| (line.end.x - line.start.x).abs() > half_turn())).ok_or(GeometryDefect::Antimeridian(index)));
+                let measure = polygon.geodesic_area_signed().abs();
+                let nonzero = Validated::from((measure != 0.0).then_some(measure).ok_or(GeometryDefect::Degenerate(index)));
+                seam.map2(nonzero, |(), polygon_area| polygon_area)
+            })
+            .sum::<Validated<f64, _>>();
         let valid = value
             .lines_iter()
             .map(|line| Point(line.start))
-            .filter(|&point| located(point).is_none())
-            .map(Defect::Geographic)
-            .chain(value.validation_errors().into_iter().map(Defect::Geometry))
+            .filter(|&point| Position::from_point(point).is_none())
+            .map(GeometryDefect::Geographic)
+            .chain(value.validation_errors().into_iter().map(GeometryDefect::Geometry))
             .try_into_nonempty_iter()
             .map(NonEmptyIterator::collect::<NEVec<_>>)
             .map_or(Validated::Good(()), Validated::Fail);
-        Validated::from(value.bounding_rect().ok_or(Defect::Empty))
-            .map2(valid, |extent, ()| extent)
-            .map2(area, |extent, area| Self { geometry: value, extent, area: Area::new::<square_meter>(area) })
+        Validated::from(value.bounding_rect().ok_or(GeometryDefect::Empty))
+            .map3(valid, area, |extent, (), area| Self { geometry: value, extent, area: Area::new::<square_meter>(area) })
             .ok()
             .map_err(SiteError::from)
     }
-}
-
-impl From<Boundary> for MultiPolygon<f64> {
-    fn from(Boundary { geometry, .. }: Boundary) -> Self { geometry }
 }
 
 impl Serialize for Boundary {
@@ -108,12 +110,9 @@ impl Boundary {
         });
         let courses = self
             .lines_iter()
-            .flat_map(|line| match meridian(&line).then_some(line) {
-                None => Either::Right(iter::once(line)),
-                Some(seam) => {
-                    let opposite = &seams[usize::from(line.start.x.is_sign_positive())];
-                    Either::Left(unshared(seam, opposite))
-                }
+            .flat_map(|line| match line {
+                seam if meridian(&seam) => Either::Left(unshared(seam, &seams[usize::from(seam.start.x.is_sign_positive())])),
+                _ => Either::Right([line].into_iter()),
             })
             .map(|line| {
                 let (distance, bearing, ..): (f64, f64, f64, f64) = geodesic.inverse(line.start.y, line.start.x, line.end.y, line.end.x);

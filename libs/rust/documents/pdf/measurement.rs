@@ -40,7 +40,8 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
         Some(text(format.get::<object::String<'_>>(keys::U)?).and_then(|label| unit_length(&label).map(|unit| (factor, unit))))
     };
     let page = document.page(index)?;
-    let (frame, _) = crate::proofs::frame(page);
+    let (frame, _) = crate::document::frame(page);
+    let user = frame.inverse();
     page.raw()
         .get::<Array<'_>>(keys::VP)
         .into_iter()
@@ -73,7 +74,7 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
                     Validated::from(measure.get::<object::String<'_>>(keys::R).map(text).transpose()),
                     |(horizontal, vertical, unit), name, ratio| Measure {
                         area: frame.transform_rect_bbox(Rect::new(x0, y0, x1, y1)),
-                        model: Affine::scale_non_uniform((x1 - x0).signum() * horizontal, (y1 - y0).signum() * vertical).pre_translate(-origin.to_vec2()) * frame.inverse(),
+                        model: Affine::scale_non_uniform((x1 - x0).signum() * horizontal, (y1 - y0).signum() * vertical).pre_translate(-origin.to_vec2()) * user,
                         unit,
                         name,
                         ratio,

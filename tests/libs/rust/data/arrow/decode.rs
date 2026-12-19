@@ -89,12 +89,16 @@ struct InnerStruct {
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
-struct StructRow {
-    nested: InnerStruct,
+struct StructRow<T> {
+    nested: T,
 }
 
-impl Record for StructRow {
+impl Record for StructRow<InnerStruct> {
     fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new_struct("nested", vec![Field::new("alpha", DataType::Int64, false), Field::new("beta", DataType::Utf8, true)], false)])) }
+}
+
+impl Record for StructRow<Option<InnerStruct>> {
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![StructRow::<InnerStruct>::schema().field(0).clone().with_nullable(true)])) }
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -107,30 +111,16 @@ impl Record for MapRow {
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
-struct ListRow {
-    items: Vec<i64>,
+struct ListRow<T> {
+    items: T,
 }
 
-impl Record for ListRow {
+impl Record for ListRow<Vec<i64>> {
     fn schema() -> SchemaRef { Arc::new(Schema::new(vec![Field::new_list("items", Field::new_list_field(DataType::Int64, false), false)])) }
 }
 
-#[derive(Debug, PartialEq, Deserialize)]
-struct NullableListRow {
-    items: Option<Vec<i64>>,
-}
-
-impl Record for NullableListRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![ListRow::schema().field(0).clone().with_nullable(true)])) }
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
-struct NullableStructRow {
-    nested: Option<InnerStruct>,
-}
-
-impl Record for NullableStructRow {
-    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![StructRow::schema().field(0).clone().with_nullable(true)])) }
+impl Record for ListRow<Option<Vec<i64>>> {
+    fn schema() -> SchemaRef { Arc::new(Schema::new(vec![ListRow::<Vec<i64>>::schema().field(0).clone().with_nullable(true)])) }
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -203,7 +193,7 @@ fn decode_conforms_reordered_nested_struct_encodings(#[case] encoding: StructEnc
         StructEncoding::RunEnd => Arc::new(RunArray::<Int32Type>::try_new(&Int32Array::from(vec![2, 3]), &structs)?),
     };
     let batch = RecordBatch::try_from_iter([("nested", array)])?;
-    assert_eq!(StructRow::decode(&batch)?, values.into_iter().map(|alpha| StructRow { nested: InnerStruct { alpha, beta: None } }).collect::<Vec<_>>());
+    assert_eq!(StructRow::<InnerStruct>::decode(&batch)?, values.into_iter().map(|alpha| StructRow { nested: InnerStruct { alpha, beta: None } }).collect::<Vec<_>>());
     Ok(())
 }
 
@@ -233,7 +223,7 @@ fn decode_rejects_incompatible_map_order() -> Result<(), Failure> {
 #[case::fixed_size_list(ListEncoding::Fixed, [vec![1, 2], vec![3, 4]])]
 fn decode_conforms_all_five_list_variants(#[case] encoding: ListEncoding, #[case] want: [Vec<i64>; 2]) -> Result<(), Failure> {
     let batch = encoding.batch(Int32Array::from(vec![1, 2, 3, 4]), false, None)?;
-    assert_eq!(ListRow::decode(&batch)?, want.map(|items| ListRow { items }));
+    assert_eq!(ListRow::<Vec<i64>>::decode(&batch)?, want.map(|items| ListRow { items }));
     Ok(())
 }
 
@@ -260,7 +250,7 @@ fn decode_rejects_null_typed_column_when_extension_field_is_required() -> Result
 #[case::fixed_size_list(ListEncoding::Fixed)]
 fn decode_refuses_null_items_when_conformed_to_non_nullable_list(#[case] encoding: ListEncoding) -> Result<(), Failure> {
     let batch = encoding.batch(Int64Array::from(vec![Some(1), None, Some(3), Some(4)]), true, None)?;
-    assert_refused!(ListRow::decode(&batch).err(), [("items", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
+    assert_refused!(ListRow::<Vec<i64>>::decode(&batch).err(), [("items", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
     Ok(())
 }
 
@@ -269,7 +259,7 @@ fn decode_refuses_null_items_when_conformed_to_non_nullable_list(#[case] encodin
 #[case::large_list(ListEncoding::Large)]
 fn decode_ignores_null_items_outside_visible_list_slice(#[case] encoding: ListEncoding) -> Result<(), Failure> {
     let batch = encoding.batch(Int64Array::from(vec![None, None, Some(4), Some(9)]), true, None)?.slice(1, 1);
-    assert_eq!(ListRow::decode(&batch)?, [ListRow { items: vec![4, 9] }]);
+    assert_eq!(ListRow::<Vec<i64>>::decode(&batch)?, [ListRow { items: vec![4, 9] }]);
     Ok(())
 }
 
@@ -281,7 +271,7 @@ fn decode_ignores_null_items_outside_visible_list_slice(#[case] encoding: ListEn
 #[case::fixed_size_list(ListEncoding::Fixed, [None, None, Some(2), Some(3)])]
 fn decode_ignores_null_items_masked_by_null_list_parent(#[case] encoding: ListEncoding, #[case] values: [Option<i64>; 4]) -> Result<(), Failure> {
     let batch = encoding.batch(values.into_iter().collect::<Int64Array>(), true, Some(NullBuffer::from(&[false, true])))?;
-    assert_eq!(NullableListRow::decode(&batch)?, [NullableListRow { items: None }, NullableListRow { items: Some(vec![2, 3]) }]);
+    assert_eq!(ListRow::<Option<Vec<i64>>>::decode(&batch)?, [ListRow { items: None }, ListRow { items: Some(vec![2, 3]) }]);
     Ok(())
 }
 
@@ -293,7 +283,7 @@ fn decode_ignores_null_items_masked_by_null_list_parent(#[case] encoding: ListEn
 #[case::fixed_size_list(ListEncoding::Fixed, [None, None, Some(2), None])]
 fn decode_refuses_unmasked_null_items_even_with_nullable_list_parent(#[case] encoding: ListEncoding, #[case] values: [Option<i64>; 4]) -> Result<(), Failure> {
     let batch = encoding.batch(values.into_iter().collect::<Int64Array>(), true, Some(NullBuffer::from(&[false, true])))?;
-    assert_refused!(NullableListRow::decode(&batch).err(), [("items", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
+    assert_refused!(ListRow::<Option<Vec<i64>>>::decode(&batch).err(), [("items", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
     Ok(())
 }
 
@@ -302,7 +292,7 @@ fn decode_accepts_required_struct_child_null_masked_by_null_parent() -> Result<(
     let fields = Fields::from(vec![Field::new("alpha", DataType::Int32, true)]);
     let array = StructArray::try_new(fields, vec![Arc::new(Int32Array::from(vec![None, Some(7)]))], Some(NullBuffer::from(&[false, true])))?;
     let batch = RecordBatch::try_from_iter_with_nullable([("nested", Arc::new(array) as ArrayRef, true)])?;
-    assert_eq!(NullableStructRow::decode(&batch)?, [NullableStructRow { nested: None }, NullableStructRow { nested: Some(InnerStruct { alpha: 7, beta: None }) }]);
+    assert_eq!(StructRow::<Option<InnerStruct>>::decode(&batch)?, [StructRow { nested: None }, StructRow { nested: Some(InnerStruct { alpha: 7, beta: None }) }]);
     Ok(())
 }
 
@@ -311,7 +301,7 @@ fn decode_rejects_required_struct_child_null_in_present_parent() -> Result<(), F
     let fields = Fields::from(vec![Field::new("alpha", DataType::Int32, true)]);
     let array = StructArray::try_new(fields, vec![Arc::new(Int32Array::from(vec![Some(7), None]))], Some(NullBuffer::from(&[false, true])))?;
     let batch = RecordBatch::try_from_iter_with_nullable([("nested", Arc::new(array) as ArrayRef, true)])?;
-    assert_refused!(NullableStructRow::decode(&batch).err(), [("nested", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
+    assert_refused!(StructRow::<Option<InnerStruct>>::decode(&batch).err(), [("nested", RecordError::Arrow(ArrowError::InvalidArgumentError(_)))]);
     Ok(())
 }
 
@@ -320,7 +310,7 @@ fn decode_rejects_required_struct_child_null_in_present_parent() -> Result<(), F
 #[case::list_view(ListEncoding::View, [vec![7, 8], vec![5, 6]])]
 fn decode_accepts_nullable_list_items_if_all_present(#[case] encoding: ListEncoding, #[case] want: [Vec<i64>; 2]) -> Result<(), Failure> {
     let batch = encoding.batch(Int32Array::from(vec![5, 6, 7, 8]), true, None)?;
-    assert_eq!(ListRow::decode(&batch)?, want.map(|items| ListRow { items }));
+    assert_eq!(ListRow::<Vec<i64>>::decode(&batch)?, want.map(|items| ListRow { items }));
     Ok(())
 }
 

@@ -2,8 +2,9 @@ use core::f64::consts::PI;
 use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
+use std::borrow::Cow;
 
-use itertools::{Itertools as _, iproduct};
+use itertools::{Either, Itertools as _, iproduct};
 use nalgebra::{DMatrix, DVector, Matrix2xX};
 use ndarray::{Array1, Array2, Array3, Axis};
 use nonempty_collections::{NEVec, nev};
@@ -162,59 +163,54 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |samples, spline| {
             let spline = spline.as_ref().map_err(Refused::joining("spline fits the samples"))?;
             let (located, expected) = match samples {
-                Samples::Curve(observations) => (observations.sites.clone(), DVector::from_column_slice(observations.values.as_slice())),
-                Samples::Surface { axes: [across, along], values } => (
-                    DMatrix::from_iterator(2, values.len(), iproduct!(across.iter(), along.iter()).flat_map(<[&f64; 2]>::from).copied()),
-                    DVector::from_iterator(values.len(), values.iter().copied()),
-                ),
+                Samples::Curve(observations) => (Cow::Borrowed(&observations.sites), Either::Left(observations.values.iter())),
+                Samples::Surface { axes: [across, along], values } =>
+                    (Cow::Owned(DMatrix::from_iterator(2, values.len(), iproduct!(across.iter(), along.iter()).flat_map(<[&f64; 2]>::from).copied())), Either::Right(values.iter())),
             };
-            let values =
-                spline.evaluate(located.as_view(), &vec![Reading::Value; located.nrows()], Extrapolation::Refuse).map_err(Refused::joining("spline answers its own sites"))?;
+            let values = spline.evaluate(located.as_view(), &vec![Reading::Value; located.nrows()], Extrapolation::Refuse).map_err(Refused::joining("spline answers its own sites"))?;
             Refused::equal(values.len(), expected.len(), "spline answers every site")?;
-            iter::zip(values.iter(), expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-9, "spline reproduces every cubic sample"))?;
+            iter::zip(values.iter(), expected).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-9, "spline reproduces every cubic sample"))?;
             Ok(digest(spline.coefficients.iter().map(|value| value.to_le_bytes())))
         },
     )
-    .chain(
-        Case::new(
-            iproduct!(Extent::VARIANTS, [10_000_usize, 1_000_000]),
-            |(&extent, queries)| Id::new("spline-evaluate", extent.into(), Size::new(queries.strict_cast::<u64>(), "sites")),
-            |(&extent, queries)| {
-                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-                let dimensions = match extent {
-                    Extent::Line => 1,
-                    Extent::Volume => 3,
-                };
-                let sites = DMatrix::from_fn(dimensions, queries, |_, _| rng.random::<f64>());
-                let (spline, expected, tolerance) = match extent {
-                    Extent::Line => {
-                        let breaks = DMatrix::from_fn(1, BREAKS, |_, column| column as f64 / (BREAKS - 1) as f64);
-                        let observations = must(Observations::new(breaks.clone(), breaks.map(f64::exp), None).map_err(Refused::joining("breaks and their exponentials pair")));
-                        let spline = must(Spline::curve(&observations, Method::Monotone, None, SearchControl::default()).map_err(Refused::joining("monotone spline fits")));
-                        (spline, sites.row(0).transpose().map(f64::exp), 1.0e-6)
-                    }
-                    Extent::Volume => {
-                        let axis = Array1::linspace(0.0, 1.0, AXIS_SITES);
-                        let values = Array3::from_shape_fn((AXIS_SITES, AXIS_SITES, AXIS_SITES), |(x, y, z)| trilinear([axis[x], axis[y], axis[z]]));
-                        let line = GridAxis { sites: axis.view(), method: INTERPOLATING, .. };
-                        (
-                            must(Spline::grid(nev![line, line, line].as_nonempty_slice(), values.view(), SearchControl::default()).map_err(Refused::joining("trilinear grid fits"))),
-                            DVector::from_iterator(queries, sites.column_iter().map(|site| trilinear([site[0], site[1], site[2]]))),
-                            1.0e-9,
-                        )
-                    }
-                };
-                Probe { spline, expected, queries: sites, readings: vec![Reading::Value; dimensions], tolerance }
-            },
-            |probe| probe.spline.evaluate(probe.queries.as_view(), &probe.readings, Extrapolation::Refuse),
-            |probe, values| {
-                let values = values.as_ref().map_err(Refused::joining("spline evaluates"))?;
-                Refused::equal(values.len(), probe.expected.len(), "spline answers every query")?;
-                iter::zip(values.iter(), probe.expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, probe.tolerance, "spline reads the analytic samples"))?;
-                Ok(digest(values.iter().map(|value| value.to_le_bytes())))
-            },
-        ),
-    )
+    .chain(Case::new(
+        iproduct!(Extent::VARIANTS, [10_000_usize, 1_000_000]),
+        |(&extent, queries)| Id::new("spline-evaluate", extent.into(), Size::new(queries.strict_cast::<u64>(), "sites")),
+        |(&extent, queries)| {
+            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+            let dimensions = match extent {
+                Extent::Line => 1,
+                Extent::Volume => 3,
+            };
+            let sites = DMatrix::from_fn(dimensions, queries, |_, _| rng.random::<f64>());
+            let (spline, expected, tolerance) = match extent {
+                Extent::Line => {
+                    let breaks = DMatrix::from_fn(1, BREAKS, |_, column| column as f64 / (BREAKS - 1) as f64);
+                    let observations = must(Observations::new(breaks.clone(), breaks.map(f64::exp), None).map_err(Refused::joining("breaks and their exponentials pair")));
+                    let spline = must(Spline::curve(&observations, Method::Monotone, None, SearchControl::default()).map_err(Refused::joining("monotone spline fits")));
+                    (spline, sites.row(0).transpose().map(f64::exp), 1.0e-6)
+                }
+                Extent::Volume => {
+                    let axis = Array1::linspace(0.0, 1.0, AXIS_SITES);
+                    let values = Array3::from_shape_fn((AXIS_SITES, AXIS_SITES, AXIS_SITES), |(x, y, z)| trilinear([axis[x], axis[y], axis[z]]));
+                    let line = GridAxis { sites: axis.view(), method: INTERPOLATING, .. };
+                    (
+                        must(Spline::grid(nev![line, line, line].as_nonempty_slice(), values.view(), SearchControl::default()).map_err(Refused::joining("trilinear grid fits"))),
+                        DVector::from_iterator(queries, sites.column_iter().map(|site| trilinear([site[0], site[1], site[2]]))),
+                        1.0e-9,
+                    )
+                }
+            };
+            Probe { spline, expected, queries: sites, readings: vec![Reading::Value; dimensions], tolerance }
+        },
+        |probe| probe.spline.evaluate(probe.queries.as_view(), &probe.readings, Extrapolation::Refuse),
+        |probe, values| {
+            let values = values.as_ref().map_err(Refused::joining("spline evaluates"))?;
+            Refused::equal(values.len(), probe.expected.len(), "spline answers every query")?;
+            iter::zip(values.iter(), probe.expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, probe.tolerance, "spline reads the analytic samples"))?;
+            Ok(digest(values.iter().map(|value| value.to_le_bytes())))
+        },
+    ))
     .chain(
         Case::new(
             [100_usize, 10_000],
@@ -230,50 +226,48 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         )
         .map(Case::pooled),
     )
-    .chain(
-        Case::new(
-            iproduct!(Profile::VARIANTS, [10_usize, 1000]),
-            |(&profile, integrands)| Id::new("quadrature", profile.into(), Size::new(integrands.strict_cast::<u64>(), "integrands")),
-            |(&profile, integrands)| {
-                let rate = match profile {
-                    Profile::Smooth => 1.0_f64,
-                    Profile::Peaked => 1.0e3,
-                };
-                let exponents = Vec::from_fn(integrands, |index| 3.0_f64.mul_add(index as f64 / (integrands - 1) as f64, 1.0));
-                Moments {
-                    domain: must(
-                        NEVec::try_from_vec(
-                            [0.0, QUADRATURE_REACH / rate, QUADRATURE_REACH]
-                                .into_iter()
-                                .dedup()
-                                .tuple_windows()
-                                .map(|(start, last)| Domain::Box(nev![must(Bounds::try_new(RangeInclusive { start, last }))]))
-                                .collect(),
-                        )
-                        .or_refuse("quadrature domain holds a part"),
-                    ),
-                    offsets: exponents.iter().map(|&exponent| (exponent + 1.0).mul_add(rate.ln(), -exponent.ln_gamma().0)).collect(),
-                    exponents,
-                    rate,
-                }
-            },
-            |moments| {
-                let density = |((&exponent, &offset), at): ((&f64, &f64), f64)| exponent.mul_add(at.ln(), moments.rate.mul_add(-at, offset)).exp();
-                integrate(
-                    |site| DVector::from_iterator(moments.exponents.len(), iter::zip(&moments.exponents, &moments.offsets).zip(iter::repeat(site[0])).map(density)),
-                    moments.domain.clone(),
-                    Settings { absolute: Some(as_const!(StrictlyPositiveFinite, 1.0e-9)), limit: const { NonZero::new(400).unwrap() }, .. },
-                    |value: &f64| value.abs(),
-                )
-            },
-            |moments, integral| {
-                let integral = integral.as_ref().map_err(Refused::joining("quadrature converges"))?;
-                Refused::equal(integral.estimate.len(), moments.exponents.len(), "quadrature answers every integrand")?;
-                iter::zip(integral.estimate.iter(), &moments.exponents).try_for_each(|(&actual, &exponent)| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
-                Ok(digest(integral.estimate.iter().map(|value| value.to_le_bytes())))
-            },
-        ),
-    )
+    .chain(Case::new(
+        iproduct!(Profile::VARIANTS, [10_usize, 1000]),
+        |(&profile, integrands)| Id::new("quadrature", profile.into(), Size::new(integrands.strict_cast::<u64>(), "integrands")),
+        |(&profile, integrands)| {
+            let rate = match profile {
+                Profile::Smooth => 1.0_f64,
+                Profile::Peaked => 1.0e3,
+            };
+            let exponents = Vec::from_fn(integrands, |index| 3.0_f64.mul_add(index as f64 / (integrands - 1) as f64, 1.0));
+            Moments {
+                domain: must(
+                    NEVec::try_from_vec(
+                        [0.0, QUADRATURE_REACH / rate, QUADRATURE_REACH]
+                            .into_iter()
+                            .dedup()
+                            .array_windows()
+                            .map(|[start, last]| Domain::Box(nev![must(Bounds::try_new(RangeInclusive { start, last }))]))
+                            .collect(),
+                    )
+                    .or_refuse("quadrature domain holds a part"),
+                ),
+                offsets: exponents.iter().map(|&exponent| (exponent + 1.0).mul_add(rate.ln(), -exponent.ln_gamma().0)).collect(),
+                exponents,
+                rate,
+            }
+        },
+        |moments| {
+            let density = |((&exponent, &offset), at): ((&f64, &f64), f64)| exponent.mul_add(at.ln(), moments.rate.mul_add(-at, offset)).exp();
+            integrate(
+                |site| DVector::from_iterator(moments.exponents.len(), iter::zip(&moments.exponents, &moments.offsets).zip(iter::repeat(site[0])).map(density)),
+                moments.domain.clone(),
+                Settings { absolute: Some(as_const!(StrictlyPositiveFinite, 1.0e-9)), limit: const { NonZero::new(400).unwrap() }, .. },
+                |value: &f64| value.abs(),
+            )
+        },
+        |moments, integral| {
+            let integral = integral.as_ref().map_err(Refused::joining("quadrature converges"))?;
+            Refused::equal(integral.estimate.len(), moments.exponents.len(), "quadrature answers every integrand")?;
+            iter::zip(integral.estimate.iter(), &moments.exponents).try_for_each(|(&actual, &exponent)| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
+            Ok(digest(integral.estimate.iter().map(|value| value.to_le_bytes())))
+        },
+    ))
     .chain(
         Case::new(
             KRIGING_SITES,

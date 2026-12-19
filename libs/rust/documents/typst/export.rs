@@ -1,9 +1,12 @@
 use core::alloc::Layout;
+use core::cell::LazyCell;
 use core::mem;
 use core::num::NonZero;
+use std::io::{self, Write as _};
 use std::path::Path;
 
 use cap_std::fs::Dir;
+use cap_tempfile::TempFile;
 use indexmap::IndexMap;
 use jiff::ZonedDateTime;
 use jiff::tz::TimeZone;
@@ -64,10 +67,14 @@ pub fn paged(
         Png(NonZero<usize>, &'page Page, RenderOptions),
     }
     let main = world.main().get().vpath();
-    let (identity, limit) = match format {
-        PagedFormat::Pdf => (hash128(&(document, &options.pdf)), 1),
-        PagedFormat::Svg => (hash128(&options.svg), document.pages().len()),
-        PagedFormat::Png => (hash128(&mem::discriminant(&raster.compression)), document.pages().len()),
+    let identity = LazyCell::new(|| match format {
+        PagedFormat::Pdf => hash128(&(document, &options.pdf)),
+        PagedFormat::Svg => hash128(&options.svg),
+        PagedFormat::Png => hash128(&mem::discriminant(&raster.compression)),
+    });
+    let limit = match format {
+        PagedFormat::Pdf => 1,
+        PagedFormat::Svg | PagedFormat::Png => document.pages().len(),
     };
     let fit_rendering = |bounds: Size| {
         let density = options.png.pixel_per_pt.get();
@@ -88,13 +95,13 @@ pub fn paged(
         .take(limit)
         .filter_map(|(number, page)| {
             let (path, hash, rendition, area) = match format {
-                PagedFormat::Pdf => (main.with_extension("pdf"), identity, Rendition::Pdf, None),
-                PagedFormat::Svg => (main.with_extension(&format!("{number}.svg")), hash128(&(page, identity)), Rendition::Svg(page), None),
+                PagedFormat::Pdf => (main.with_extension("pdf"), *identity, Rendition::Pdf, None),
+                PagedFormat::Svg => (main.with_extension(&format!("{number}.svg")), hash128(&(page, *identity)), Rendition::Svg(page), None),
                 PagedFormat::Png => {
                     let bounds = extent(page, &options.png);
                     let rendering = fit_rendering(bounds);
                     let area = pixel_count(main, number, bounds, &rendering);
-                    (main.with_extension(&format!("{number}.png")), hash128(&(page, &rendering, identity)), Rendition::Png(number, page, rendering), Some(area))
+                    (main.with_extension(&format!("{number}.png")), hash128(&(page, &rendering, *identity)), Rendition::Png(number, page, rendering), Some(area))
                 }
             };
             changed.extend((prior.get(&path) != Some(&hash)).then(|| (path.clone(), rendition)));
@@ -158,8 +165,17 @@ where I: IntoParallelIterator<Item = Result<File, TypstError>> {
         .into_par_iter()
         .map(|file| {
             let File { path, bytes } = file?;
-            let target = Path::new(path.get_without_slash());
-            target.parent().map(|parent| directory.create_dir_all(parent)).transpose().and_then(|_| directory.write(target, bytes)).map_err(|source| TypstError::Write { path, source })
+            let written = try bikeshed io::Result<()> {
+                let target = path.realize(Path::new(".")).map_err(io::Error::other)?;
+                let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+                let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+                directory.create_dir_all(parent)?;
+                let output = directory.open_dir(parent)?;
+                let mut pending = TempFile::new(&output)?;
+                pending.write_all(&bytes)?;
+                pending.replace(name)?
+            };
+            written.map_err(|source| TypstError::Write { path, source })
         })
         .collect()
 }

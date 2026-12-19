@@ -1,7 +1,6 @@
 use core::iter;
 
-use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
-use clippy_utils::visitors::{is_local_used, is_res_used};
+use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
 use clippy_utils::{desugar_await, get_async_fn_body, get_parent_expr, peel_blocks_with_stmt, peel_hir_expr_refs};
 use itertools::{Either, Itertools as _};
 use rustc_attr_ir::find_attr;
@@ -9,7 +8,7 @@ use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::FnKind;
-use rustc_hir::{Body, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, LetStmt, LocalSource, MatchSource, Node, Pat, PatExprKind, PatKind, StmtKind};
+use rustc_hir::{Body, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, LetStmt, LocalSource, MatchSource, Node, Pat, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TypingEnv, Unnormalized};
@@ -20,18 +19,22 @@ use self::visibility::Reach;
 use crate::bodies::{NESTING_LIMIT, deepest, fn_item_value, levels};
 use crate::definitions::{impl_owner, item_path};
 use crate::origins::{entry, expanded_externally, exported, generated, in_test, workspace_def};
+use crate::places::pattern_variant;
 use crate::report::emit;
 use crate::types::{awaited_output, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(|_, _| Pass {
+lint!(|_, shared| Pass {
+    orphan: bool = shared.active(ORPHAN_MODULE),
+    readers: bool = shared.active(SINGLE_READER),
+    forwarding: bool = shared.active(FORWARDING_FUNCTION),
     sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
     forwards: FxHashSet<HirId>,
     natives: FxHashMap<LocalDefId, FxHashSet<DefId>>,
 };
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
-    SINGLE_READER: "crate-private free items and inherent methods with one reference site when their declarations can move to the reader",
+    SINGLE_READER: "private items whose single expression can move to their only reader",
     FORWARDING_FUNCTION: "a function or inherent method that calls another operation with each unchanged argument and returns the same result",
 );
 
@@ -58,54 +61,42 @@ impl Pass {
                 ),
                 _ => (target, Some(owner)),
             })
+            .map(|(target, reader)| {
+                let site = reader.map(|reader| tcx.typeck_root_def_id_local(reader)).filter(|_| !expanded_externally(cx, tcx.hir_span(node)) && !generated(cx, node) && !self.forwards.contains(&node));
+                (target, site)
+            })
+            .filter(|&(target, site)| site != Some(target))
             .into_iter()
             .for_each(|(target, reader)| {
-                match reader.map(|reader| tcx.typeck_root_def_id_local(reader)).filter(|_| !expanded_externally(cx, tcx.hir_span(node)) && !generated(cx, node) && !self.forwards.contains(&node)) {
-                    Some(reader) if reader == target => (),
-                    Some(reader) => {
-                        self.sites.insert(target, match self.sites.get(&target) {
-                            None => Some((reader, node)),
-                            Some(&prior) => (prior == Some((reader, node))).then_some((reader, node)),
-                        });
-                    }
-                    None => {
-                        self.sites.insert(target, None);
-                    }
-                }
+                let site = reader.map(|reader| (reader, node));
+                self.sites.entry(target).and_modify(|prior| *prior = prior.filter(|&seen| Some(seen) == site)).or_insert(site);
             });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn dispatched<'tcx>(cx: &LateContext<'tcx>, read: HirId, co_located: bool) -> bool {
+fn dispatched(cx: &LateContext<'_>, read: HirId) -> bool {
     let tcx = cx.tcx;
-    let initialized = |stmt: &rustc_hir::Stmt<'tcx>| match stmt.kind {
-        StmtKind::Let(&LetStmt { els: Some(_), init, .. }) => init,
+    let conditional = |statement| match statement {
+        StmtKind::Let(&LetStmt { els: Some(_), pat, .. }) => Some(pat),
         _ => None,
     };
-    let owned_enum = |part: Ty<'_>| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did()));
     iter::once(read)
         .chain(tcx.hir_parent_id_iter(read))
         .tuple_windows()
         .map(|(child, parent)| (child, parent, tcx.hir_node(parent)))
-        .take_while(|&(.., node)| !(matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)) || co_located && matches!(node, Node::Expr(Expr { kind: ExprKind::Closure(_), .. }))))
+        .take_while(|&(.., node)| !matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)))
         .flat_map(|(child, parent, node)| match node {
-            Node::Arm(arm) if !co_located || arm.body.hir_id == child => Either::Left(
-                match tcx.parent_hir_node(parent) {
-                    Node::Expr(Expr { kind: ExprKind::Match(scrutinee, arms, source), .. }) if !co_located || matches!(source, MatchSource::Normal | MatchSource::Postfix) && arms.len() > 1 =>
-                        Some(*scrutinee),
-                    _ => None,
-                }
-                .into_iter(),
-            ),
-            Node::LetStmt(bound) if !co_located => Either::Left(bound.els.filter(|otherwise| otherwise.hir_id == child).and(bound.init).into_iter()),
-            Node::Block(block) if !co_located => Either::Right(block.stmts.iter().take_while(move |stmt| stmt.hir_id != child).filter_map(initialized)),
+            Node::Arm(arm) if matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::Normal | MatchSource::Postfix), .. })) =>
+                Either::Left(Some(arm.pat).into_iter()),
+            Node::LetStmt(bound) => Either::Left(bound.els.filter(|otherwise| otherwise.hir_id == child).map(|_| bound.pat).into_iter()),
+            Node::Block(block) => Either::Right(block.stmts.iter().take_while(move |stmt| stmt.hir_id != child).filter_map(|stmt| conditional(stmt.kind))),
             _ => Either::Left(None.into_iter()),
         })
-        .any(|subject| {
-            let outside = tcx.typeck(tcx.hir_enclosing_body_owner(subject.hir_id)).expr_ty(subject);
-            owned_enum(outside.peel_refs()) || (!co_located && outside.walk().filter_map(GenericArg::as_type).any(owned_enum))
+        .any(|pattern| {
+            let typeck = tcx.typeck(tcx.hir_enclosing_body_owner(pattern.hir_id));
+            !pattern.walk_short(|part| pattern_variant(tcx, typeck, part).is_none_or(|variant| tcx.def_kind(variant) != DefKind::Variant || !workspace_def(cx, tcx.parent(variant))))
         })
 }
 
@@ -115,11 +106,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {
         let tcx = cx.tcx;
         let forwarded: Option<_> = try {
-            (!matches!(kind, FnKind::Closure)).then_some(())?;
+            ((self.readers || self.forwarding) && !matches!(kind, FnKind::Closure)).then_some(())?;
             let typeck = cx.typeck_results();
-            let asynchronous = tcx.asyncness(function).is_async();
-            let result = peel_blocks_with_stmt(if asynchronous { get_async_fn_body(tcx, body)? } else { body.value });
-            let call = if asynchronous { desugar_await(result)? } else { result };
+            let inner = get_async_fn_body(tcx, body);
+            let result = peel_blocks_with_stmt(inner.unwrap_or(body.value));
+            let call = match inner {
+                Some(_) => desugar_await(result)?,
+                None => result,
+            };
             let (callee, generics, receiver, arguments) = match call.kind {
                 _ if call.span.from_expansion() => None,
                 ExprKind::Call(&Expr { kind: ExprKind::Path(qpath), hir_id, .. }, arguments) if let Res::Def(DefKind::Fn | DefKind::AssocFn, callee) = typeck.qpath_res(&qpath, hir_id) =>
@@ -129,7 +123,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }?;
             (callee != function.to_def_id() && arguments.len() + usize::from(receiver.is_some()) == body.params.len()).then_some(())?;
             let moved = match body.value.kind {
-                ExprKind::Closure(closure) if asynchronous && let ExprKind::Block(block, _) = tcx.hir_body(closure.body).value.kind => block.stmts,
+                ExprKind::Closure(closure)
+                    if inner.is_some()
+                        && let ExprKind::Block(block, _) = tcx.hir_body(closure.body).value.kind =>
+                    block.stmts,
                 _ => &[],
             }
             .iter()
@@ -158,22 +155,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let mut parts = tcx.expand_free_alias_tys(Ty::new_tup(tcx, target.inputs())).walk();
             let inferred = iter::from_fn(|| {
                 let part = parts.next()?;
-                if match part.kind() {
-                    GenericArgKind::Type(held) => matches!(held.kind(), ty::Alias(..)),
-                    GenericArgKind::Const(held) => matches!(held.kind(), ty::ConstKind::Alias(..)),
-                    GenericArgKind::Lifetime(_) => false,
-                } {
-                    parts.skip_current_subtree()
-                } else {
-                    Default::default()
-                }
-                Some(part.kind())
+                Some(match part.kind() {
+                    GenericArgKind::Type(held) if let ty::Param(parameter) = held.kind() => Some(parameter.index),
+                    GenericArgKind::Const(held) if let ty::ConstKind::Param(parameter) = held.kind() => Some(parameter.index),
+                    _ if part.as_term().and_then(ty::Term::to_alias_term).is_some() => {
+                        parts.skip_current_subtree();
+                        None
+                    }
+                    GenericArgKind::Type(_) | GenericArgKind::Const(_) | GenericArgKind::Lifetime(_) => None,
+                })
             })
-            .filter_map(|part| match part {
-                GenericArgKind::Type(held) if let ty::Param(parameter) = held.kind() => Some(parameter.index),
-                GenericArgKind::Const(held) if let ty::ConstKind::Param(parameter) = held.kind() => Some(parameter.index),
-                GenericArgKind::Type(_) | GenericArgKind::Const(_) | GenericArgKind::Lifetime(_) => None,
-            })
+            .flatten()
             .collect::<FxHashSet<_>>();
             (unchanged(typeck.expr_ty(result)) == unchanged(awaited_output(tcx, function.to_def_id()))
                 && contract.abi() == target.abi()
@@ -187,14 +179,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 && generics.iter().enumerate().all(|(index, argument)| !selected(argument) || u32::try_from(index).is_ok_and(|index| inferred.contains(&index))))
             .then_some((call, callee))?
         };
-        self.forwards.extend(forwarded.map(|(call, _)| match call.kind {
+        self.forwards.extend(forwarded.filter(|_| self.readers).map(|(call, _)| match call.kind {
             ExprKind::Call(path, _) => path.hir_id,
             _ => call.hir_id,
         }));
         let node = tcx.local_def_id_to_hir_id(function);
         forwarded
             .filter(|_| {
-                !span.from_expansion()
+                self.forwarding
+                    && !span.from_expansion()
                     && tcx.trait_impl_of_assoc(function.to_def_id()).is_none()
                     && tcx.trait_of_assoc(function.to_def_id()).is_none()
                     && !entry(cx, function)
@@ -213,30 +206,26 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let (target, native) = match expr.kind {
-            ExprKind::Path(qpath) => (cx.qpath_res(&qpath, expr.hir_id).opt_def_id(), None),
-            ExprKind::MethodCall(..) => (cx.typeck_results().type_dependent_def_id(expr.hir_id), None),
-            ExprKind::Call(function, _) => (None, function.basic_res().opt_def_id().filter(|&native| cx.tcx.def_kind(cx.tcx.parent(native)) == DefKind::ForeignMod)),
-            _ => (None, None),
-        };
-        self.reference(cx, target, expr.hir_id);
-        native.into_iter().for_each(|native| _ = self.natives.entry(cx.tcx.hir_enclosing_body_owner(expr.hir_id)).or_default().insert(native));
-    }
-
-    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
-        if let PatKind::Expr(pattern) = pat.kind
-            && let PatExprKind::Path(qpath) = &pattern.kind
-        {
-            self.reference(cx, cx.qpath_res(qpath, pattern.hir_id).opt_def_id(), pat.hir_id);
+        match expr.kind {
+            ExprKind::Path(qpath) if self.readers => self.reference(cx, cx.qpath_res(&qpath, expr.hir_id).opt_def_id(), expr.hir_id),
+            ExprKind::MethodCall(..) if self.readers => self.reference(cx, cx.typeck_results().type_dependent_def_id(expr.hir_id), expr.hir_id),
+            ExprKind::Call(function, _)
+                if self.readers
+                    && let Some(native) = function.basic_res().opt_def_id()
+                    && cx.tcx.def_kind(cx.tcx.parent(native)) == DefKind::ForeignMod =>
+                _ = self.natives.entry(cx.tcx.hir_enclosing_body_owner(expr.hir_id)).or_default().insert(native),
+            _ => {}
         }
     }
+
+    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) { _ = self.readers.then(|| self.reference(cx, pat.res(cx.typeck_results()).opt_def_id(), pat.hir_id)); }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         let tcx = cx.tcx;
         let symbols = self.sites.iter().filter_map(|(&target, site)| site.map(|_| tcx.item_name(target))).collect::<FxHashSet<_>>();
         let names = symbols.iter().map(|name| (name.as_str(), *name)).collect();
-        let sources = Sources::read(cx, &names);
-        sources.iter().flat_map(Sources::undeclared).for_each(|(span, found)| {
+        let sources = (self.orphan || !symbols.is_empty()).then(|| Sources::read(cx, &names)).flatten();
+        sources.iter().filter(|_| self.orphan).flat_map(Sources::undeclared).for_each(|(span, found)| {
             let message =
                 found.map_or_else(|error| error.to_string(), |module| format!("`{}` sits in this module's folder with no module declaring it, declare it here or delete it", module.display()));
             emit(cx, ORPHAN_MODULE, CRATE_HIR_ID, span, message, |_| ());
@@ -260,31 +249,16 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .then_some((target, caller, name, read, module, module == tcx.parent_module_from_def_id(target)))
             })
             .filter(|&(target, _, _, read, _, co_located)| {
-                let (scoped, recursive) = tcx
-                    .hir_maybe_body_owned_by(target)
-                    .and_then(|body| match body.value.kind {
-                        ExprKind::Block(block, _) => Some((body, block.stmts)),
-                        _ => None,
-                    })
-                    .into_iter()
-                    .flat_map(|(body, statements)| statements.iter().map(move |statement| (body, statement)))
-                    .fold((false, false), |(scoped, recursive), (body, statement)| match statement.kind {
-                        StmtKind::Item(item) if tcx.def_kind(item.owner_id) == DefKind::Fn => {
-                            let function = Res::Def(DefKind::Fn, item.owner_id.to_def_id());
-                            let used = is_res_used(cx, function, body.id());
-                            (scoped || used, recursive || (used && is_res_used(cx, function, tcx.hir_body_owned_by(item.owner_id.def_id).id())))
-                        }
-                        StmtKind::Let(binding)
-                            if co_located
-                                && !scoped
-                                && matches!(binding.init, Some(Expr { kind: ExprKind::Closure(_), .. }))
-                                && let PatKind::Binding(_, callback, ..) = binding.pat.kind =>
-                            (is_local_used(cx, body.value, callback), recursive),
-                        _ => (scoped, recursive),
-                    });
+                let single = tcx.hir_maybe_body_owned_by(target).is_some_and(|body| {
+                    let expression = get_async_fn_body(tcx, body).unwrap_or(body.value);
+                    match peel_blocks_with_stmt(expression).kind {
+                        ExprKind::Block(block, _) => block.stmts.is_empty(),
+                        _ => true,
+                    }
+                });
                 let native_protocol =
                     impl_owner(tcx, target.to_def_id()).and_then(Ty::ty_adt_def).is_some_and(|adt| adt.has_dtor(tcx)) && self.natives.get(&target).is_some_and(|natives| natives.len() > 1);
-                !recursive && !native_protocol && (co_located && !scoped || !dispatched(cx, read, co_located))
+                single && !native_protocol && (co_located || !dispatched(cx, read))
             })
             .filter(|&(target, _, _, _, module, co_located)| co_located || Reach::movable(tcx, target, module.to_def_id()))
             .filter(|&(target, caller, _, read, ..)| {
@@ -316,7 +290,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .for_each(|(target, caller, name, read, ..)| {
                 let caller_name = tcx.item_name(caller);
                 emit(cx, SINGLE_READER, tcx.local_def_id_to_hir_id(target), tcx.def_span(target), format!("`{name}` has one reader, `{caller_name}`"), |diag| {
-                    diag.span_note(tcx.hir_span(read), "read here").help(format!("rebuild `{caller_name}` to perform `{name}`'s steps in its chain and delete `{name}`"));
+                    diag.span_note(tcx.hir_span(read), "read here").help(format!("move `{name}` into `{caller_name}` and remove the separate declaration"));
                 });
             });
     }

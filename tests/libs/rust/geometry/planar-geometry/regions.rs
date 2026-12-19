@@ -35,7 +35,7 @@ fn three_level_island_in_hole_region_preserves_nesting_and_winding_numbers() -> 
     assert_eq!(polygons.len(), 2);
     assert_eq!(polygons.iter().map(|(_, holes)| holes.len()).sum::<usize>(), 1);
     let converted = region.to_multi_polygon(as_const!(StrictlyPositiveFinite, 1.0e-3))?;
-    let areas = converted.0.iter().map(Area::unsigned_area).sorted_by(f64::total_cmp).collect_vec();
+    let areas = converted.iter().map(Area::unsigned_area).sorted_by(f64::total_cmp).collect_vec();
     assert_abs_diff_eq!(areas.as_slice(), [16.0, 256.0].as_slice(), epsilon = 1.0e-9);
 
     let winding = [8.0, 4.0, 0.0, 15.0, 10.0].map(|x| region.winding_number(Point2::new(x, 0.0), EPSILON));
@@ -49,8 +49,7 @@ fn three_level_island_in_hole_region_preserves_nesting_and_winding_numbers() -> 
 fn winding_number_returns_none_for_non_finite_points(#[case] query: Point2<f64>) -> Result<(), PlanarError> {
     let region = Region::from(rect(0.0, 0.0, 10.0, 10.0)?);
     let empty = Region::new::<_, [Polyline<{ Closure::Closed }>; 0]>([], EPSILON)?;
-    assert_eq!(region.winding_number(query, EPSILON), None);
-    assert_eq!(empty.winding_number(query, EPSILON), None);
+    assert_eq!([region, empty].map(|region| region.winding_number(query, EPSILON)), [None; 2]);
     Ok(())
 }
 
@@ -58,15 +57,11 @@ fn winding_number_returns_none_for_non_finite_points(#[case] query: Point2<f64>)
 fn owners_preserves_hole_tangent_to_exterior_at_segment_zero() -> Result<(), PlanarError> {
     let tangent_hole_cw = linear([(2.0, 10.0), (6.0, 10.0), (6.0, 6.0), (2.0, 6.0)], EPSILON)?;
     let region = Region::new([(rect(0.0, 0.0, 10.0, 10.0)?, [tangent_hole_cw])], EPSILON)?;
-    let polygons = region.polygons();
-    assert_eq!(polygons.len(), 1);
-    assert_eq!(polygons[0].1.len(), 1, "tangent CW hole touching exterior on segment 0 must not be dropped");
+    assert_matches!(region.polygons().as_slice(), [(_, holes)] if holes.len() == 1, "tangent CW hole touching exterior on segment 0 must retain its owner");
     assert_abs_diff_eq!(region.to_multi_polygon(EPSILON)?.unsigned_area(), 84.0, epsilon = 1.0e-8);
 
     let inscribed = Region::new([(rect(-5.0, -5.0, 5.0, 5.0)?, [circle(Point2::origin(), 5.0)?])], EPSILON)?;
-    let inscribed_polys = inscribed.polygons();
-    assert_eq!(inscribed_polys.len(), 1);
-    assert_eq!(inscribed_polys[0].1.len(), 1, "inscribed 2-vertex circular hole must retain owner");
+    assert_matches!(inscribed.polygons().as_slice(), [(_, holes)] if holes.len() == 1, "inscribed 2-vertex circular hole must retain its owner");
     assert_abs_diff_eq!(inscribed.to_multi_polygon(as_const!(StrictlyPositiveFinite, 1.0e-4))?.unsigned_area(), PI.mul_add(-25.0, 100.0), epsilon = 0.005);
     Ok(())
 }

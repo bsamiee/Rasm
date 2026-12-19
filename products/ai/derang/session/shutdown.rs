@@ -8,13 +8,25 @@ use dap_types::{ContinueArguments, EvaluateArguments, EvaluateArgumentsContext, 
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use tokio::time;
 
-use super::breakpoints::{self, Registry};
+use super::breakpoints::{self, BindingUpdate};
 use super::{Core, Debuggee, GRACE, Phase, Suspension};
 use crate::adapter::attach::{Liveness, ProcessObservation};
+use crate::adapter::target::{AttachTarget, Target};
 use crate::errors::DerangError;
-use crate::tools::{AttachTarget, Ending, Target};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Ending {
+    #[default]
+    #[schemars(description = "Leave an attached program running")]
+    Detach,
+    #[schemars(description = "End an attached program in place of leaving it running")]
+    Terminate,
+}
 
 #[derive(Debug, derive_more::Display)]
 pub(crate) enum DetachOutcome {
@@ -63,14 +75,13 @@ impl Released {
             | Target::Attach(AttachTarget::Address(_) | AttachTarget::Websocket(_) | AttachTarget::Uxp(_) | AttachTarget::Specifier(_) | AttachTarget::Wait(_) | AttachTarget::Core { .. }) =>
                 debuggees.get(session.first_program()).and_then(|debuggee| debuggee.pid),
         };
-        let cleared = Registry::empty();
         let released = stream::iter(debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.connection.is_closed()));
         released
             .for_each(async |(index, debuggee)| {
                 let Debuggee { connection, capabilities, threads, .. } = debuggee.as_ref();
                 let stopped = phase.focus(Some(index)).and_then(|stop| stop.thread(threads)).filter(|_| live && !ends);
                 let closed = session.adapter.release.filter(|_| live && !ends && index == session.first_program());
-                attempt("clear breakpoints", live.then(|| breakpoints::apply(session, index, None, Some(&cleared)))).await;
+                attempt("clear breakpoints", live.then(|| breakpoints::apply(session, index, BindingUpdate::Clear))).await;
                 attempt("continue", stopped.map(|thread_id| connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }))).await;
                 let context = Some(EvaluateArgumentsContext::Repl);
                 let evaluate = closed.map(|expression| EvaluateArguments { expression: expression.to_owned(), frame_id: None, line: None, column: None, source: None, context, format: None });
@@ -84,12 +95,12 @@ impl Released {
         session.quit.cancel();
         session.spawned.close();
         session.spawned.wait().await;
-        let ended = ends || matches!(phase, Phase::Exited { .. });
+        let ended = ends || matches!(phase, Phase::Exited);
         let exited = OptionFuture::from(pid.map(|pid| attempt("program exit", NonZero::new(pid).filter(|_| ends).map(rasm_cli::process::exited)))).await;
         let suspension = match &phase {
             Phase::Failed(failed) if let DerangError::Died { suspension: Some(suspension), .. } = failed.as_ref() => Some(*suspension),
-            Phase::Failed(_) => session.adapter.language.profile().refused,
-            Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { .. } | Phase::Detached => None,
+            Phase::Failed(_) => session.start.language.profile().refused,
+            Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited | Phase::Detached => None,
         };
         match (pid, exited.flatten().map(drop), ended) {
             (None, _, true) | (Some(_), Some(()), _) => Self::Ended,

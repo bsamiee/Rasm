@@ -7,6 +7,7 @@ use log::Log as _;
 use opentelemetry::trace::{SpanContext, SpanId, TraceContextExt as _, TraceFlags, TraceId, TraceState, TracerProvider as _};
 use opentelemetry::{Context, InstrumentationScope};
 use opentelemetry_sdk::trace::SdkTracerProvider;
+use rasm_telemetry::events::PANIC;
 use rasm_telemetry::logs::Json;
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -44,6 +45,14 @@ impl Capture {
 
 pub(super) fn ndjson(bytes: &[u8]) -> serde_json::Result<Vec<Value>> { bytes.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(serde_json::from_slice).collect() }
 
+pub(super) fn bodies(records: &[Value]) -> impl Iterator<Item = &str> { records.iter().filter_map(|record| record["body"].as_str()) }
+
+fn recorded(emit: impl FnOnce()) -> serde_json::Result<Vec<Value>> {
+    let output = Arc::new(Capture::default());
+    subscriber::with_default(tracing_subscriber::registry().with(output.layer()), emit);
+    output.records()
+}
+
 #[rstest]
 #[case::trace(Level::TRACE, "TRACE", 1, false)]
 #[case::debug(Level::DEBUG, "DEBUG", 5, false)]
@@ -51,9 +60,8 @@ pub(super) fn ndjson(bytes: &[u8]) -> serde_json::Result<Vec<Value>> { bytes.spl
 #[case::warn(Level::WARN, "WARN", 13, true)]
 #[case::error(Level::ERROR, "ERROR", 17, true)]
 fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Level, #[case] text: &str, #[case] number: u8, #[case] located: bool) -> Result<(), Failure> {
-    let output = Arc::new(Capture::default());
     let (signed, unsigned, ratio, enabled, label) = (-3_i64, 31_u64, 0.125_f64, true, "café");
-    subscriber::with_default(tracing_subscriber::registry().with(output.layer()), || {
+    let records = recorded(|| {
         macro_rules! emit {
             ($($level:ident),+) => {
                 match level {
@@ -62,10 +70,8 @@ fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Leve
             };
         }
         emit!(TRACE, DEBUG, INFO, WARN, ERROR);
-    });
-    let records = output.records()?;
-    assert_eq!(records.len(), 1);
-    let record = &records[0];
+    })?;
+    let [record] = records.as_array().ok_or(Location::caller())?;
     assert_eq!(record["severity_text"], text);
     assert_eq!(record["severity_number"], number);
     assert_eq!(record["scope"], "fixture::scope");
@@ -82,13 +88,11 @@ fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Leve
 
 #[test]
 fn attached_remote_context_correlates_event() -> Result<(), Failure> {
-    let output = Arc::new(Capture::default());
     let remote = Context::new().with_remote_span_context(SpanContext::new(TraceId::from_bytes([0x21; 16]), SpanId::from_bytes([0x53; 8]), TraceFlags::SAMPLED, true, TraceState::default()));
-    subscriber::with_default(tracing_subscriber::registry().with(output.layer()), || {
+    let records = recorded(|| {
         let _guard = remote.attach();
         tracing::info!("remote operation");
-    });
-    let records = output.records()?;
+    })?;
     assert_eq!(records.iter().map(|record| (&record["trace_id"], &record["span_id"], &record["trace_flags"])).collect::<Vec<_>>(), vec![(
         &json!("21212121212121212121212121212121"),
         &json!("5353535353535353"),
@@ -120,11 +124,7 @@ fn explicit_tracing_parent_correlates_event_without_entering_span() -> Result<()
 
 #[test]
 fn panic_event_uses_fatal_severity_without_replacing_explicit_location() -> Result<(), Failure> {
-    let output = Arc::new(Capture::default());
-    subscriber::with_default(tracing_subscriber::registry().with(output.layer()), || {
-        tracing::error!(name: "panic", { {"code.file.path"} = "origin.rs", {"code.line.number"} = 47 }, "panicked");
-    });
-    let records = output.records()?;
+    let records = recorded(|| tracing::error!(name: PANIC, { {"code.file.path"} = "origin.rs", {"code.line.number"} = 47 }, "panicked"))?;
     assert_eq!(records.iter().map(|record| (&record["severity_text"], &record["severity_number"], &record["body"], &record["attributes"])).collect::<Vec<_>>(), vec![(
         &json!("FATAL"),
         &json!(21),
@@ -136,8 +136,7 @@ fn panic_event_uses_fatal_severity_without_replacing_explicit_location() -> Resu
 
 #[test]
 fn forwarded_log_record_keeps_original_scope_and_attributes_without_bridge_fields() -> Result<(), Failure> {
-    let output = Arc::new(Capture::default());
-    subscriber::with_default(tracing_subscriber::registry().with(output.layer()), || {
+    let records = recorded(|| {
         tracing_log::LogTracer::new().log(
             &log::Record::builder()
                 .args(format_args!("forwarded warning"))
@@ -148,8 +147,7 @@ fn forwarded_log_record_keeps_original_scope_and_attributes_without_bridge_field
                 .line(Some(line!()))
                 .build(),
         )
-    });
-    let records = output.records()?;
+    })?;
     assert_eq!(records.iter().map(|record| (&record["scope"], &record["severity_number"], &record["body"])).collect::<Vec<_>>(), vec![(
         &json!("legacy::module"),
         &json!(13),
@@ -166,12 +164,8 @@ fn chained_error_records_outer_display_and_source_report() -> Result<(), Failure
     #[derive(Debug, thiserror::Error)]
     #[error("open transaction")]
     struct Outer(#[source] io::Error);
-    let output = Arc::new(Capture::default());
     let error = Outer(io::Error::other("permission denied by peer"));
-    subscriber::with_default(tracing_subscriber::registry().with(output.layer()), || {
-        tracing::error!(error = &error as &dyn core::error::Error, "failed");
-    });
-    let records = output.records()?;
+    let records = recorded(|| tracing::error!(error = &error as &dyn core::error::Error, "failed"))?;
     let attrs = &records.first().ok_or(Location::caller())?["attributes"];
     assert_eq!(attrs["error"], "open transaction");
     let report = attrs["exception.stacktrace"].as_str().ok_or(Location::caller())?;

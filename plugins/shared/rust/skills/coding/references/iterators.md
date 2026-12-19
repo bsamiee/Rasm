@@ -4,29 +4,29 @@
 
 Pipeline steps take the member named for them:
 
-| [INDEX] | [STEP]                                 | [FORM]                                                            |
-| :-----: | :------------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | Read each fixed window of a slice      | `<[T]>::array_windows::<N>()`, binding `&[before, after]`         |
-|  [02]   | Read each fixed window of an iterator  | `Itertools::array_windows`, `circular_array_windows` to wrap      |
-|  [03]   | Merge adjacent items a rule joins      | `coalesce`                                                        |
-|  [04]   | Keep items through the first refused   | `take_while_inclusive`                                            |
-|  [05]   | Join keys across a sorted pair         | `merge_join_by`                                                   |
-|  [06]   | Merge many sorted sequences            | `kmerge_by`                                                       |
-|  [07]   | Keep the `k` least by a key            | `k_smallest_relaxed_by_key`                                       |
-|  [08]   | Take the one item a filter leaves      | `exactly_one`, `collect_array::<N>` for `N`                       |
-|  [09]   | Join or pair 2 iterables               | `iter::chain(kept, added)`, `iter::zip(left, right)`              |
-|  [10]   | Group items into `[T; N]` and back     | `array_chunks`, `as_chunks`, `Vec::into_chunks`, `as_flattened`   |
-|  [11]   | Split items into a collection each     | `collect::<(Vec<_>, BTreeSet<_>)>()`, `partition_map`             |
-|  [12]   | Collect at least one item or none      | `try_into_nonempty_iter`                                          |
-|  [13]   | Build a `Vec` from each index          | `Vec::from_fn`                                                    |
-|  [14]   | Join arms yielding different iterators | `Either::Left(iter::once(x))`, `Either::Right(items.into_iter())` |
-|  [15]   | Apply one step to a fixed set          | `[left, right].map`, `try_map` (`array_try_map`)                  |
-|  [16]   | Pair each item with every later one    | `array_combinations::<2>`                                         |
-|  [17]   | Walk 3 or more iterables in lockstep   | `izip!` yielding one flat tuple                                   |
-|  [18]   | Number items in a target integer type  | `iter::zip(0_u32.., items)`                                       |
-|  [19]   | Treat the first or last item apart     | `with_position`                                                   |
-|  [20]   | Take the first match, else the first   | `find_or_first`                                                   |
-|  [21]   | Draw random values a seed reproduces   | `ChaCha8Rng::seed_from_u64(seed).random_iter::<T>()`              |
+| [INDEX] | [STEP]                                    | [FORM]                                                            |
+| :-----: | :---------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | Read each fixed window of a slice         | `<[T]>::array_windows::<N>()`, binding `&[before, after]`         |
+|  [02]   | Read each fixed window of an iterator     | `Itertools::array_windows`, `circular_array_windows` to wrap      |
+|  [03]   | Merge adjacent items a rule joins         | `coalesce`                                                        |
+|  [04]   | Keep items through the first refused      | `take_while_inclusive`                                            |
+|  [05]   | Join keys across a sorted pair            | `merge_join_by`                                                   |
+|  [06]   | Merge many sorted sequences               | `kmerge_by`                                                       |
+|  [07]   | Keep the `k` least by a key               | `k_smallest_relaxed_by_key`                                       |
+|  [08]   | Take the one item a filter leaves         | `exactly_one`, `collect_array::<N>` for `N`                       |
+|  [09]   | Join or pair 2 iterables                  | `iter::chain(kept, added)`, `iter::zip(left, right)`              |
+|  [10]   | Group items into `[T; N]` and back        | `array_chunks`, `as_chunks`, `Vec::into_chunks`, `as_flattened`   |
+|  [11]   | Split items into a collection each        | `collect::<(Vec<_>, BTreeSet<_>)>()`, `partition_map`             |
+|  [12]   | Collect at least one item or none         | `try_into_nonempty_iter`                                          |
+|  [13]   | Build a `Vec` from each index             | `Vec::from_fn`                                                    |
+|  [14]   | Join arms yielding different iterators    | `Either::Left(iter::once(x))`, `Either::Right(items.into_iter())` |
+|  [15]   | Apply one step to a fixed set             | `[left, right].map`, `try_map` (`array_try_map`)                  |
+|  [16]   | Pair each item with every later one       | `array_combinations::<2>`                                         |
+|  [17]   | Zip the common prefix of 3 or more inputs | `izip!` yielding one flat tuple                                   |
+|  [18]   | Number items in a target integer type     | `iter::zip(0_u32.., items)`                                       |
+|  [19]   | Treat the first or last item apart        | `with_position`                                                   |
+|  [20]   | Take the first match, else the first      | `find_or_first`                                                   |
+|  [21]   | Draw random values a seed reproduces      | `ChaCha8Rng::seed_from_u64(seed).random_iter::<T>()`              |
 
 Gaps in a sorted series are the instants each window expects before its next reading:
 
@@ -44,7 +44,9 @@ pub fn missing(step: Step, readings: &[Reading]) -> impl Iterator<Item = Timesta
 - `as_chunks` returns a remainder beside its chunks, `array_chunks` (`iter_array_chunks`) through `into_remainder`
 - `Vec::into_chunks` (`vec_into_chunks`) drops the remainder, and a domain that keeps or refuses one takes `as_chunks`
 - `k_smallest_relaxed_by_key` holds at most `2k` items
-- Unstable selection orders equal keys arbitrarily, and ties that keep input order key on `(key, index)`
+- `select_nth_unstable_by(k, cmp)` puts the least `k` items before rank `k` for `k < len`. The right slice's minimum gives the next rank
+- Break ties by input index for deterministic membership. Sort the selected prefix only when callers need it ordered
+- `zip` stops at the shorter input. Store rows together or derive columns from a shared shape when every item needs a counterpart
 
 Forms restating a step rebuild to its member:
 

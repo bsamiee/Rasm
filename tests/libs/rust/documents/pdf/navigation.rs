@@ -1,17 +1,15 @@
 use core::assert_matches;
-use std::sync::Arc;
 
 use kurbo::{Rect, Size};
 use pdf_oxide::extractors::{PageLabelRange, PageLabelStyle};
 use pdf_oxide::{Destination, OutlineItem};
-use rasm_drawing::pages::Layer;
 use rasm_pdf::authoring::{Options, author};
 use rasm_pdf::navigation::{Navigation, label, read};
 use rasm_pdf::{PdfError, Refusal, Subject};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, rect_fill, simple_page};
+use crate::fixtures::{base_options, filled_layer, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,8 +39,7 @@ fn label_returns_none_for_empty_ranges_and_falls_back_before_first_range() {
 
 #[test]
 fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -> Result<(), Failure> {
-    let pages = [[0.1, 0.2, 0.3], [0.3, 0.2, 0.1], [0.2, 0.3, 0.1]]
-        .try_map(|rgb| simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), rgb)?], .. }]))?;
+    let pages = [[0.1, 0.2, 0.3], [0.3, 0.2, 0.1], [0.2, 0.3, 0.1]].try_map(|rgb| simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), rgb)])?]))?;
     let labels =
         vec![PageLabelRange::new(0).with_style(PageLabelStyle::RomanLower).with_start_value(1), PageLabelRange::new(1).with_style(PageLabelStyle::Decimal).with_prefix("S-").with_start_value(1)];
     let outline = vec![OutlineItem {
@@ -54,7 +51,7 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
             children: Vec::new(),
         }],
     }];
-    let doc = author(&pages, &Options { navigation: Navigation { outline, labels }, ..base_options()? })?;
+    let doc = author(&pages, &Options { navigation: Navigation { outline, labels }, ..base_options()?.clone() })?;
 
     let read_back = read(&doc)?;
     assert_eq!(read_back.labels.len(), 2);
@@ -75,21 +72,22 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
 
     let structure = lopdf::Document::load_mem(doc.bytes())?;
     let page_ids = structure.page_iter().collect::<Vec<_>>();
-    let outlines = structure.dereference(structure.catalog()?.get(b"Outlines")?)?.1.as_dict()?;
-    let cover = structure.dereference(outlines.get(b"First")?)?.1.as_dict()?;
-    let sheet_one = structure.dereference(cover.get(b"First")?)?.1.as_dict()?;
-    let sheet_two = structure.dereference(sheet_one.get(b"Next")?)?.1.as_dict()?;
+    let catalog = structure.catalog()?;
+    let outlines = catalog.get_deref(b"Outlines", &structure)?.as_dict()?;
+    let cover = outlines.get_deref(b"First", &structure)?.as_dict()?;
+    let sheet_one = cover.get_deref(b"First", &structure)?.as_dict()?;
+    let sheet_two = sheet_one.get_deref(b"Next", &structure)?.as_dict()?;
     assert_eq!(cover.get(b"Dest")?.as_array()?[0].as_reference()?, page_ids[0]);
     assert_eq!(sheet_one.get(b"Dest")?.as_str()?, b"S-1");
     assert_eq!(sheet_two.get(b"Dest")?.as_array()?[0].as_reference()?, page_ids[2]);
-    let tree = structure.dereference(structure.catalog()?.get(b"Names")?)?.1.as_dict()?;
-    let destinations = structure.dereference(tree.get(b"Dests")?)?.1.as_dict()?.get(b"Names")?.as_array()?;
+    let tree = catalog.get_deref(b"Names", &structure)?.as_dict()?;
+    let destinations = tree.get_deref(b"Dests", &structure)?.as_dict()?.get(b"Names")?.as_array()?;
     let (pairs, remainder) = destinations.as_chunks::<2>();
     assert_eq!(remainder, []);
     let named = pairs.iter().map(|pair| Ok::<_, lopdf::Error>((pair[0].as_str()?, pair[1].as_array()?[0].as_reference()?))).collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
     assert_eq!(named, std::collections::BTreeMap::from([(b"i".as_slice(), page_ids[0]), (b"S-1".as_slice(), page_ids[1]), (b"S-2".as_slice(), page_ids[2])]));
 
-    let empty = simple_page(Size::new(100.0, 100.0), Vec::new())?;
+    let empty = simple_page(Size::new(100.0, 100.0), vec![])?;
     let empty_pages = [&empty; 3];
     let options = base_options()?;
     let three_page_doc = |navigation: Navigation| author(empty_pages, &Options { navigation, ..options.clone() });

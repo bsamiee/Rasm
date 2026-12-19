@@ -201,8 +201,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     Refused::near(solution.obj_val_dual, planted.objective, TOLERANCE, "QP reaches the planted dual objective")
                         .map(|()| digest(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
                 })
-                .collect::<Result<Vec<_>, _>>()
-                .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
+                .process_results(|digests| digest(digests.map(u64::to_le_bytes)))
         },
     ))
     .chain(

@@ -3,6 +3,7 @@ use core::panic::Location;
 
 use approx::assert_abs_diff_eq;
 use dugong::{NoopWorkControl, RankDir};
+use itertools::Itertools as _;
 use kurbo::Size;
 use petgraph::stable_graph::NodeIndex;
 use proptest::arbitrary::any;
@@ -21,11 +22,8 @@ fn dag_ranks_follow_every_arc_in_each_direction(
     #[strategy = proptest::sample::select(vec![RankDir::TB, RankDir::BT, RankDir::LR, RankDir::RL])] direction: RankDir,
 ) -> proptest::test_runner::TestCaseResult {
     let (count, adjacency) = input;
-    let mut graph = graph(count)?;
-    (0..count - 1)
-        .flat_map(|source| (source + 1..count).map(move |target| (source, target)))
-        .filter(|&(source, target)| (source == 0 && target == count - 1) || adjacency[source * count + target])
-        .for_each(|(source, target)| _ = graph.add_edge(NodeIndex::new(source), NodeIndex::new(target), ()));
+    let edges = (0..count).array_combinations().filter(|&[source, target]| (source == 0 && target == count - 1) || adjacency[source * count + target]).map(<(usize, usize)>::from);
+    let graph = graph(count, edges)?;
     let drawing = layered::layout(&layered::Options { rankdir: Some(direction), .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph.clone())?;
     prop_assert_eq!(drawing.graph.node_indices().collect::<Vec<_>>(), graph.node_indices().collect::<Vec<_>>());
     prop_assert_eq!(drawing.graph.edge_indices().collect::<Vec<_>>(), graph.edge_indices().collect::<Vec<_>>());
@@ -53,15 +51,12 @@ fn nested_clusters_enclose_children_titles_and_canvas(
     #[strategy = 15_u32..60] title_width: u32,
     #[strategy = 10_u32..30] title_height: u32,
 ) -> proptest::test_runner::TestCaseResult {
-    let mut graph = graph(count + 3)?;
+    let mut graph = graph(count + 3, (2..count + 2).map(|index| (index, index + 1)))?;
     let (outer, inner) = (NodeIndex::new(0), NodeIndex::new(1));
     let title_extent = extent(f64::from(title_width), f64::from(title_height))?;
     graph[outer].extent = title_extent;
     graph[inner] = Node { extent: title_extent, parent: Some(outer), .. };
-    (2..count + 2).for_each(|index| {
-        graph[NodeIndex::new(index)].parent = Some(inner);
-        graph.add_edge(NodeIndex::new(index), NodeIndex::new(index + 1), ());
-    });
+    (2..count + 2).map(NodeIndex::new).for_each(|node| graph[node].parent = Some(inner));
     let label_extent = extent(11.0, 7.0)?;
     let drawing = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { label: Some(layered::Label { extent: label_extent, .. }), .. }, graph)?;
     iter::once((inner, outer)).chain((2..count + 2).map(|index| (NodeIndex::new(index), inner))).try_for_each(|(child, parent)| {
@@ -86,7 +81,7 @@ fn nested_clusters_enclose_children_titles_and_canvas(
 #[case::width_only(40.0, 0.0)]
 #[case::height_only(0.0, 14.0)]
 fn one_dimensional_title_still_reserves_its_extent(#[case] width: f64, #[case] height: f64) -> Result<(), Failure> {
-    let mut graph = graph(2)?;
+    let mut graph = graph(2, [])?;
     let (cluster, child) = (NodeIndex::new(0), NodeIndex::new(1));
     graph[cluster] = node(width, height)?;
     graph[child].parent = Some(cluster);
@@ -100,10 +95,10 @@ fn one_dimensional_title_still_reserves_its_extent(#[case] width: f64, #[case] h
 
 #[test]
 fn zero_size_leaf_keeps_its_center_and_route_endpoint() -> Result<(), Failure> {
-    let mut graph = graph(2)?;
+    let mut graph = graph(2, [(0, 1)])?;
     let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
     graph[source] = node(0.0, 0.0)?;
-    let edge = graph.add_edge(source, target, ());
+    let edge = graph.edge_indices().next().ok_or(Location::caller())?;
     let drawing = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { interpolation: Interpolation::Linear, .. }, graph)?;
     let (start, end) = endpoints(&drawing.graph[edge].path)?;
     assert_eq!(drawing.graph[source].frame.size(), Size::ZERO);
@@ -115,7 +110,7 @@ fn zero_size_leaf_keeps_its_center_and_route_endpoint() -> Result<(), Failure> {
 
 #[test]
 fn empty_layout_has_no_geometry() -> Result<(), Failure> {
-    let drawing: Drawing<Node, ()> = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph(0)?)?;
+    let drawing: Drawing<Node, ()> = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph(0, [])?)?;
     assert_eq!((drawing.graph.node_count(), drawing.graph.edge_count(), drawing.canvas.size()), (0, 0, Size::ZERO));
     Ok(())
 }

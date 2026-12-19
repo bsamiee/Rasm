@@ -3,21 +3,15 @@ use core::panic::Location;
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::{DMatrix, DVector, Matrix2xX};
+use rasm_numerical_analysis::errors::{Breakdown, Input};
 use rasm_numerical_analysis::scattered::{Interpolant, Kernel, Kriging, barycentric, constrain, gradients, interpolate, triangulate};
-use rasm_numerical_analysis::{AnalysisError, Breakdown, Input, Observations, design};
+use rasm_numerical_analysis::{AnalysisError, Observations};
 use rstest::rstest;
 use typed_floats::as_const;
 
 use crate::{Failure, assert_matrix_close, observations};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[test]
-fn design_builds_exact_multivariate_monomial_matrix() {
-    let exponents = DMatrix::from_column_slice(2, 3, &[0_u8, 0, 1, 0, 1, 2]);
-    let sites = DMatrix::from_column_slice(2, 2, &[2.0, 3.0, -1.0, 4.0]);
-    assert_matrix_close(&design(&exponents, &sites.as_view()), &nalgebra::matrix![1.0, 2.0, 18.0; 1.0, -1.0, -16.0], 1.0e-15);
-}
 
 #[test]
 fn triangulation_interpolants_barycentric_and_gradients_reproduce_affine_plane() -> Result<(), Failure> {

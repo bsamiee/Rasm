@@ -42,14 +42,22 @@ pub(super) fn route(
     label: Option<Extent>,
 ) -> (BezPath, Option<Rect>) {
     let border = |shape: Shape, frame: Rect, toward: Point| -> Point {
-        let (center, displacement) = (frame.center(), toward - frame.center());
-        [(displacement.x, frame.width()), (displacement.y, frame.height())]
-            .into_iter()
-            .filter(|&(along, _)| along != 0.0)
-            .map(|(along, span)| span / along.abs())
-            .reduce(f64::min)
-            .and_then(|scale| crossing(&shape.outline(frame), Line::new(center + displacement * scale, center)))
-            .unwrap_or(center)
+        let center = frame.center();
+        let Vec2 { x: dx, y: dy } = toward - center;
+        let relative = |distance: f64, span: f64| match distance {
+            0.0 => 0.0,
+            _ => (distance / span).abs(),
+        };
+        let (x, y) = (relative(dx, frame.width()), relative(dy, frame.height()));
+        let radius = match shape {
+            Shape::Rectangle => x.max(y),
+            Shape::Ellipse => x.hypot(y),
+            Shape::Diamond => x + y,
+        };
+        match radius {
+            radius if radius.is_finite() && radius > 0.0 => center + Vec2::new(dx / radius, dy / radius) * 0.5,
+            _ => center,
+        }
     };
     let normal = |side: Anchor| match side {
         Anchor::Left => Vec2::new(-1.0, 0.0),
@@ -63,7 +71,7 @@ pub(super) fn route(
     let end = |(frame, shape, anchor): (Rect, Shape, Option<Anchor>), toward: Point| anchor.map_or_else(|| border(shape, frame, toward), |side| port(frame, side));
     let centered = |center: Point| label.map(|extent| Rect::from_center_size(center, extent.into_inner()));
     let straight = |(start, finish): (Point, Point)| (interpolation.path(&[start, finish]), centered(start.midpoint(finish)));
-    let contained = |(outer, _, outer_anchor): (Rect, Shape, Option<Anchor>), (inner, _, inner_anchor): (Rect, Shape, Option<Anchor>), spread: f64| {
+    let contained = |(outer, outer_shape, outer_anchor): (Rect, Shape, Option<Anchor>), (inner, inner_shape, inner_anchor): (Rect, Shape, Option<Anchor>), spread: f64| {
         let depth = |side: Anchor, from: Point| normal(side).dot(port(outer, side) - from);
         let side = match (outer_anchor, inner_anchor) {
             (Some(side), _) | (None, Some(side)) => side,
@@ -73,7 +81,8 @@ pub(super) fn route(
         };
         let finish = port(inner, inner_anchor.unwrap_or(side));
         let shift = normal(side).turn_90() * spread;
-        (outer_anchor.map_or_else(|| finish + normal(side) * depth(side, finish), |anchor| port(outer, anchor)) + shift, finish + shift)
+        let start = outer_anchor.map_or_else(|| finish + normal(side) * depth(side, finish), |anchor| port(outer, anchor));
+        (border(outer_shape, outer, start + shift), border(inner_shape, inner, finish + shift))
     };
     let ((first, shape, tail), (_, _, head)) = (source, target);
     let (from, to) = (aim(source), aim(target));

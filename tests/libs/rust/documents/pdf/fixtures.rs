@@ -29,33 +29,30 @@ pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveF
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn has_name(dictionary: &Dictionary, key: &[u8], expected: &[u8]) -> bool {
-    dictionary.iter().any(|(entry, value)| entry.as_slice() == key && matches!(value, Object::Name(name) if name.as_slice() == expected))
-}
+pub(crate) fn has_name(dictionary: &Dictionary, key: &[u8], expected: &[u8]) -> bool { dictionary.get(key).and_then(Object::as_name).ok() == Some(expected) }
 
 pub(crate) fn point_unit() -> Result<PositiveLength, Failure> { Ok(PositiveLength::try_new(Length::new::<point_computer>(1.0))?) }
 
-pub(crate) fn base_options() -> Result<Options, Failure> {
-    static FONT_DB: LazyLock<Arc<Database>> = LazyLock::new(|| {
+pub(crate) fn base_options() -> Result<&'static Options, Failure> {
+    static OPTIONS: LazyLock<Result<Options, jiff::Error>> = LazyLock::new(|| {
+        let created = "2026-06-15T12:00:00Z[UTC]".parse()?;
         let mut database = Database::new();
         typst_kit::fonts::embedded().for_each(|(font, _)| {
             database.load_font_source(Source::Binary(Arc::new(font.data().clone())));
         });
-        Arc::new(database)
+        Ok(Options { application: Arc::from("rasm-test"), metadata: Metadata::new().title("Test Document".to_owned()), created, fonts: Arc::new(database), tolerance: TOLERANCE, .. })
     });
-    Ok(Options {
-        application: Arc::from("rasm-test"),
-        metadata: Metadata::new().title("Test Document".to_owned()),
-        created: "2026-06-15T12:00:00Z[UTC]".parse()?,
-        fonts: Arc::clone(&FONT_DB),
-        tolerance: TOLERANCE,
-        ..
-    })
+    OPTIONS.as_ref().map_err(|error| error.clone().into())
 }
 
 pub(crate) fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
     let region = Region::new(rect, FillRule::NonZero, TOLERANCE)?;
     Ok(Element::Fill { region, color: Color::Srgb(OpaqueColor::new(rgb)), .. })
+}
+
+pub(crate) fn filled_layer(name: Arc<str>, fills: impl IntoIterator<Item = (Rect, [f32; 3])>) -> Result<Layer, Failure> {
+    let elements = fills.into_iter().map(|(rect, rgb)| rect_fill(rect, rgb)).collect::<Result<_, _>>()?;
+    Ok(Layer { name, elements, .. })
 }
 
 pub(crate) fn simple_page(size: Size, layers: Vec<Layer>) -> Result<Page, Failure> { Ok(Page { size, unit: point_unit()?, layers, .. }) }

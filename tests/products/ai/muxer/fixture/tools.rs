@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use std::error::Report;
 use std::process::ExitCode;
 
-use clap::ValueEnum;
+use clap::{Parser, ValueEnum};
 use futures::future::OptionFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
+use jiff::fmt::friendly::SpanParser;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rmcp::handler::server::tool::{InputResponses, IntoCallToolResult as _, ToolCallContext, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
@@ -26,13 +27,24 @@ use tokio::time;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
-pub(crate) enum Speaks {
+enum Speaks {
     #[default]
     Both,
     Legacy,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Parser)]
+#[command(about = "Stdio MCP server with settable protocol versions, start failure, progress, input requests, and time past end of input")]
+pub(super) struct Arguments {
+    #[arg(long, value_name = "STATUS", num_args = 0..=1, default_missing_value = "7", help = "Exit with STATUS, 7 when omitted, before serving, after one event on standard error")]
+    fail_start: Option<u8>,
+    #[arg(long, value_enum, default_value_t, help = "Protocol versions the server answers")]
+    speaks: Speaks,
+    #[arg(long, value_name = "DURATION", default_value = "0s", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text), help = "Time to run after stdin closes")]
+    linger: Duration,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Echo {
@@ -58,27 +70,34 @@ struct Answer {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-pub(crate) struct Fixture {
+struct Fixture {
     tools: ToolRouter<Self>,
     speaks: Speaks,
 }
 
-#[tool_router]
-impl Fixture {
-    pub(crate) async fn run(speaks: Speaks, linger: Duration, mut signals: BoxStream<'static, ()>) -> ExitCode {
-        let fixture = Self { tools: Self::tool_router(), speaks };
-        match fixture.serve(rmcp::transport::stdio()).await {
-            Err(error) => {
-                tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");
-                ExitCode::from(4)
+impl Arguments {
+    pub(super) async fn serve(self, mut signals: BoxStream<'static, ()>) -> ExitCode {
+        match self.fail_start {
+            Some(status) => {
+                tracing::error!(status, "fixture refuses to start");
+                ExitCode::from(status)
             }
-            Ok(running) => tokio::select! {
-                _ = signals.next() => ExitCode::SUCCESS,
-                () = running.waiting().then(|_| time::sleep(linger)) => ExitCode::SUCCESS,
+            None => match (Fixture { tools: Fixture::tool_router(), speaks: self.speaks }).serve(rmcp::transport::stdio()).await {
+                Err(error) => {
+                    tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");
+                    ExitCode::from(4)
+                }
+                Ok(running) => tokio::select! {
+                    _ = signals.next() => ExitCode::SUCCESS,
+                    () = running.waiting().then(|_| time::sleep(self.linger)) => ExitCode::SUCCESS,
+                },
             },
         }
     }
+}
 
+#[tool_router]
+impl Fixture {
     #[tool(description = "Return the text")]
     fn echo(Parameters(Echo { text }): Parameters<Echo>) -> String { text }
 
@@ -108,7 +127,7 @@ impl Fixture {
             }
             .into_call_tool_result()
         };
-        match responses.and_then(|mut responses| responses.remove(KEY)) {
+        match responses.as_ref().and_then(|responses| responses.get(KEY)) {
             Some(response) => serde_path_to_error::deserialize(response).map_err(tool_failure).and_then(replied),
             None if context.protocol_version().is_some_and(|version| !version.has_initialize()) =>
                 InputRequiredResult::from_input_requests(BTreeMap::from([(KEY.to_owned(), InputRequest::Elicitation(ElicitRequest::new(asked)))])).into_call_tool_result(),

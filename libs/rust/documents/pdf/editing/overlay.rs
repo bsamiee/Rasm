@@ -1,5 +1,6 @@
 use core::array;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use color::{OpaqueColor, Srgb};
 use enum_map::EnumMap;
@@ -9,7 +10,7 @@ use krilla::blend::BlendMode;
 use krilla::configure::{ConfigurationBuilder, PdfVersion};
 use krilla::geom::Size;
 use krilla::page::PageSettings;
-use krilla::pdf::PdfDocument;
+use krilla::pdf::{Pdf, PdfDocument};
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Object, ObjectId};
 use nonempty_collections::NEVec;
@@ -67,14 +68,10 @@ enum Painted {
 
 pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<Item = (usize, usize)>, colors: [OpaqueColor<Srgb>; 2]) -> Result<Document, PdfError> {
     let sized = |document: &Document, index: usize| {
-        Validated::from(document.page(index).and_then(|sheet| crate::authoring::extent(crate::proofs::frame(sheet).1)).map_err(|error| (Subject::Page(index), error)))
+        Validated::from(document.page(index).and_then(|sheet| crate::authoring::extent(crate::document::frame(sheet).1)).map_err(|error| (Subject::Page(index), error)))
     };
-    let sheets = pairs
-        .into_iter()
-        .map(|(before, after)| sized(earlier, before).map2(sized(later, after), |first, second| [(before, first), (after, second)]))
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
-        .map_err(PdfError::Refused)?;
+    let sheets =
+        pairs.into_iter().map(|(before, after)| sized(earlier, before).map2(sized(later, after), |first, second| [(before, first), (after, second)])).collect::<Validated<Vec<_>, _>>().ok()?;
     let [before, after] = array::from_fn(|part| try bikeshed Result<PdfDocument, PdfError> {
         let wanted = sheets.iter().map(|sides| sides[part].0).collect::<BTreeSet<_>>();
         let mut structure = [earlier, later][part].structure()?;
@@ -117,13 +114,10 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
                 Ok(())
             }
         })?;
-        Document::from_structure(structure)?.embedded()?
+        let source = Pdf::new(crate::document::serialize(structure)?).map_err(|_| hayro_syntax::LoadPdfError::Invalid)?;
+        PdfDocument::new(Arc::new(source))
     });
-    let [before, after] = Validated::from(before)
-        .map_err(Subject::Part(0).located())
-        .map2(Validated::from(after).map_err(Subject::Part(1).located()), |before, after| [before, after])
-        .ok()
-        .map_err(PdfError::Refused)?;
+    let [before, after] = Validated::from(before).map_err(Subject::Part(0).located()).map2(Validated::from(after).map_err(Subject::Part(1).located()), |before, after| [before, after]).ok()?;
     let version = match earlier.as_ref().version().max(later.as_ref().version()) {
         hayro_syntax::PdfVersion::Pdf20 => PdfVersion::Pdf20,
         _ => PdfVersion::default(),

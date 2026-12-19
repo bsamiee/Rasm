@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 pub enum Stage {
+    Listen,
     Drain,
     Server,
 }
@@ -34,8 +35,8 @@ pub enum Stage {
 pub enum ServeError {
     #[error("cannot resolve {authority}")]
     Resolve { authority: Authority, source: io::Error },
-    #[error("cannot listen on {address}")]
-    Listen { address: SocketAddr, source: io::Error },
+    #[error("HTTP {stage} on {address} failed")]
+    Endpoint { stage: Stage, address: SocketAddr, source: io::Error },
     #[error("second shutdown request abandoned shutdown with {stage} running")]
     Interrupted { stage: Stage },
     #[error("grace deadline {} abandoned shutdown with {stage} running", SpanPrinter::new().unsigned_duration_to_string(.grace))]
@@ -46,7 +47,7 @@ impl From<ServeError> for sysexits::ExitCode {
     fn from(value: ServeError) -> Self {
         match value {
             ServeError::Resolve { .. } => Self::NoHost,
-            ServeError::Listen { source, .. } => source.into(),
+            ServeError::Endpoint { source, .. } => source.into(),
             ServeError::Interrupted { .. } | ServeError::Expired { .. } => Self::TempFail,
         }
     }
@@ -59,7 +60,7 @@ pub async fn bind(authority: Authority, port: u16) -> Result<NEVec<(SocketAddr, 
         TcpListener::bind(address)
             .and_then(|listener| ready(listener.local_addr().map(|bound| (bound, listener))))
             .inspect_ok(|(bound, _)| tracing::info!({ SERVER_ADDRESS } = %bound.ip(), { SERVER_PORT } = bound.port(), "listening"))
-            .map_err(move |source| ServeError::Listen { address, source })
+            .map_err(move |source| ServeError::Endpoint { stage: Stage::Listen, address, source })
     };
     let host = authority.host();
     let host = host.strip_prefix('[').and_then(|host| host.strip_suffix(']')).unwrap_or(host);
@@ -103,7 +104,11 @@ pub async fn serve(
         listeners
             .into_iter()
             .map(|(address, listener)| {
-                axum::serve(listener, router.clone()).with_graceful_shutdown(accepting.clone().cancelled_owned()).into_future().map_err(move |source| ServeError::Listen { address, source })
+                axum::serve(listener, router.clone()).with_graceful_shutdown(accepting.clone().cancelled_owned()).into_future().map_err(move |source| ServeError::Endpoint {
+                    stage: Stage::Server,
+                    address,
+                    source,
+                })
             })
             .collect::<stream::FuturesUnordered<_>>()
             .try_collect::<()>()

@@ -13,7 +13,7 @@ struct Peer {
 impl Peer {
     fn spawn(executable: &str, configure: impl FnOnce(&mut Command)) -> Self {
         let folder = must(TempDir::new_in(env!("CARGO_TARGET_TMPDIR")));
-        let mut command = rasm_testing::isolated(executable, folder.path()).into_std();
+        let mut command = rasm_testing::process::isolated(executable, folder.path()).into_std();
         _ = command.args(["--log-target", "stderr", "--log-level", "off", "--sdk-disabled", "true", "--color", "never"]);
         configure(&mut command);
         Self { child: must(command.spawn()), _folder: folder }

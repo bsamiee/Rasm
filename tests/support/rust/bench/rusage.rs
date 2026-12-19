@@ -1,6 +1,6 @@
 use std::{io, process};
 
-use crate::error::{Fault, InvalidCase};
+use crate::errors::{CounterFault, Fault};
 use crate::{BenchError, Id};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -34,9 +34,10 @@ impl Counters {
         let before = self.read().map_err(Fault::host(id))?;
         operation();
         let after = self.read().map_err(Fault::host(id))?;
-        let advanced = |count: fn(&RusageInfoV6) -> u64| count(&after).checked_sub(count(&before)).ok_or_else(|| BenchError::from(Fault::Case { id, reason: InvalidCase::CounterUnavailable }));
+        let unavailable = || Fault::Counters { id, reason: CounterFault::Unavailable };
+        let advanced = |count: fn(&RusageInfoV6) -> u64| count(&after).checked_sub(count(&before)).ok_or_else(unavailable);
         match (advanced(|info| info.instructions)?, advanced(|info| info.cycles)?) {
-            (0, _) | (_, 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),
+            (0, _) | (_, 0) => Err(unavailable().into()),
             (instructions, cycles) => Ok([("instructions", instructions), ("cycles", cycles), ("p_cycles", advanced(|info| info.p_cycles)?), ("energy_nj", advanced(|info| info.energy_nj)?)]),
         }
     }

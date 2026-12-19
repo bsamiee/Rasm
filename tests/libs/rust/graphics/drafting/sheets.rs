@@ -7,17 +7,18 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 use enum_map::enum_map;
 use indexmap::IndexMap;
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use kurbo::{Affine, Line, ParamCurve as _, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
+use rasm_drafting::errors::Lookup;
 use rasm_drafting::sheets::{Fit, Layer, Mention, Reference, Set, Sheet, Usage, Viewport, compose, raster};
 use rasm_drafting::symbols::{Base, Instance};
 use rasm_drafting::text::{Label, Note};
-use rasm_drafting::{Annotation, DraftingError, Lookup, draw};
+use rasm_drafting::{Annotation, DraftingError, draw};
 use rasm_drawing::pages::{self, Destination, Scale};
 use rasm_drawing::regions::Region;
 use rasm_drawing::{Element, Path, Placement, Resolution, ResolutionError, Visibility};
-use rasm_testing::PNG_1X1;
+use rasm_testing::fixtures::PNG_1X1;
 use rstest::rstest;
 use strict_num::NormalizedF64;
 use uom::si::f64::LinearNumberDensity;
@@ -30,24 +31,22 @@ use crate::{Drafting, default_style, fill_region, glyph_texts, stroke_path};
 
 #[track_caller]
 fn assert_wiped(elements: &[Element], y: f64, expected: &[(f64, f64)]) {
-    fn line_intervals(elements: &[Element], y: f64) -> Vec<(f64, f64)> {
-        elements
-            .iter()
-            .flat_map(|element| match element {
-                Element::Stroke { path, .. } => Either::Left(path.segments().filter_map(move |segment| {
-                    let (start, end) = (segment.start(), segment.end());
-                    ((start.y - y).abs() < 1.0e-6 && (end.y - y).abs() < 1.0e-6).then_some((start.x.min(end.x), start.x.max(end.x)))
-                })),
-                Element::Clip { elements: nested, .. } => Either::Right(line_intervals(nested, y).into_iter()),
-                Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => Either::Right(Vec::new().into_iter()),
-            })
-            .collect()
+    fn extend_intervals(elements: &[Element], y: f64, intervals: &mut Vec<(f64, f64)>) {
+        elements.iter().for_each(|element| match element {
+            Element::Stroke { path, .. } => intervals.extend(path.segments().filter_map(|segment| {
+                let (start, end) = (segment.start(), segment.end());
+                ((start.y - y).abs() < 1.0e-6 && (end.y - y).abs() < 1.0e-6).then_some((start.x.min(end.x), start.x.max(end.x)))
+            })),
+            Element::Clip { elements: nested, .. } => extend_intervals(nested, y, intervals),
+            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => (),
+        });
     }
-    let got = line_intervals(elements, y).into_iter().sorted_by(|left, right| left.0.total_cmp(&right.0));
+    let mut got = Vec::new();
+    extend_intervals(elements, y, &mut got);
+    got.sort_by(|left, right| left.0.total_cmp(&right.0));
     assert_eq!(got.len(), expected.len(), "line y={y}, got {got:?}, expected {expected:?}");
-    iter::zip(got, expected).for_each(|((low, high), &(want_low, want_high))| {
-        assert_abs_diff_eq!(low, want_low, epsilon = 1.0e-3);
-        assert_abs_diff_eq!(high, want_high, epsilon = 1.0e-3);
+    iter::zip(got, expected).for_each(|(interval, &want)| {
+        assert_abs_diff_eq!(<[_; 2]>::from(interval), <[_; 2]>::from(want), epsilon = 1.0e-3);
     });
 }
 
@@ -62,7 +61,7 @@ fn raster_placement_matches_the_fit_bounds(#[case] fit: Result<Fit, ResolutionEr
     let png = Arc::<[u8]>::from(PNG_1X1);
     let placement = match raster(png, fit?, style.unit, NormalizedF64::ONE)? {
         Element::Placed { placement, .. } => Ok(placement),
-        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Stroke { .. } | Element::Clip { .. } => Err(Failure::Missing(Location::caller())),
+        Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Clip { .. } => Err(Failure::Missing(Location::caller())),
     }?;
     let Rect { x0, y0, x1, y1 } = placement.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
     assert_abs_diff_eq!([x0, y0, x1, y1], expected, epsilon = 1.0e-6);
@@ -143,12 +142,11 @@ fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annota
     let hidden = note(50.0, "SECRET");
     let view_only = note(80.0, "NOPLOT");
     let print_only = note(95.0, "PLOT");
-    let print_only_mask = drafting.draw([&print_only])?.mask.bounding_box();
-    let visible_mask = drafting.draw([&visible])?.mask.bounding_box();
-    let view_only_mask = drafting.draw([&view_only])?.mask.bounding_box();
-    [(visible_mask, 20.0), (view_only_mask, 80.0), (print_only_mask, 95.0)].into_iter().for_each(|(mask, y)| {
+    let [print_only_mask, visible_mask, view_only_mask] = [(&print_only, 95.0), (&visible, 20.0), (&view_only, 80.0)].try_map(|(annotation, y)| {
+        let mask = drafting.draw([annotation])?.mask.bounding_box();
         assert!(mask.x0 > 0.0 && mask.x1 < 40.0 && mask.y0 < y && mask.y1 > y, "mask {mask:?} crosses line at y={y}");
-    });
+        Ok::<_, Failure>(mask)
+    })?;
 
     let sheet_1 = Sheet {
         size: Size::new(200.0, 120.0),

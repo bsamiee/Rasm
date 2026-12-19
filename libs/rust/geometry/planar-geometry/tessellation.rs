@@ -1,18 +1,20 @@
 use core::borrow::Borrow;
-use core::{convert, iter, mem, slice};
+use core::cell::LazyCell;
+use core::{convert, iter, mem};
+use std::collections::VecDeque;
 
-use cavalier_contours::polyline::{BooleanOp, BooleanResult, PlineBooleanOptions, PlineSource as _, PlineVertex};
+use cavalier_contours::polyline::{self, BooleanOp, BooleanResult, BooleanResultPline, PlineBooleanOptions, PlineSource as _, PlineVertex};
 use cavalier_contours::shape_algorithms::{IndexedPolyline, Shape};
 use fixedbitset::FixedBitSet;
-use itertools::{Either, Itertools};
+use itertools::{Either, Itertools as _};
 use nalgebra::Point2;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
-use spade::{ConstrainedDelaunayTriangulation, DelaunayTriangulation, InsertionError, RefinementParameters, RefinementResult, Triangulation as _};
+use spade::{ConstrainedDelaunayTriangulation, DelaunayTriangulation, HasPosition, InsertionError, RefinementParameters, RefinementResult, Triangulation as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use crate::paths::{Closure, flattened, surviving};
+use crate::paths::{Closure, flattened, spatially_indexed, surviving};
 use crate::regions::{Scaling, resulting};
 use crate::{PlanarError, Region};
 
@@ -29,20 +31,16 @@ pub struct Triangulation {
 impl Triangulation {
     pub fn new<I>(region: &Region, sites: I, tolerance: StrictlyPositiveFinite, refinement: Option<RefinementParameters<f64>>) -> Result<Self, PlanarError>
     where I: IntoIterator<Item: Borrow<Point2<f64>>> {
-        let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &region.shape;
-        let loops = iter::chain(bodies, holes).map(|outline| flattened(&outline.polyline, tolerance)).collect::<Result<Vec<_>, _>>()?;
-        let edges = loops
-            .iter()
-            .scan(0_usize, |start, points| {
-                let ring = *start..*start + points.len();
-                *start = ring.end;
-                Some(ring)
-            })
-            .flat_map(Itertools::circular_array_windows)
-            .collect();
+        let (mut boundary, mut edges) = (Vec::new(), Vec::new());
+        region.outlines().try_for_each(|outline| {
+            let points = flattened(&outline.polyline, tolerance)?;
+            let ring = boundary.len()..boundary.len() + points.len();
+            boundary.extend(points.map(position));
+            edges.extend(ring.circular_array_windows());
+            Ok::<(), PlanarError>(())
+        })?;
         let point = |coordinates: spade::Point2<f64>| Point2::from(<[f64; 2]>::from(coordinates));
         let mut crossing = Vec::new();
-        let boundary = loops.into_iter().flatten().map(position).collect();
         let loaded = ConstrainedDelaunayTriangulation::<spade::Point2<f64>>::try_bulk_load_cdt(boundary, edges, |edge| crossing.push(edge)).map_err(|source| PlanarError::Extent { source })?;
         let mut cdt = crossing
             .into_iter()
@@ -50,7 +48,7 @@ impl Triangulation {
             .try_into_nonempty_iter()
             .map(NonEmptyIterator::collect::<NEVec<_>>)
             .map_or(Ok(loaded), |segments| Err(PlanarError::Crossing { segments }))?;
-        let sites = prepare_sites(sites, |site| cdt.insert(site))?;
+        let sites = prepare_sites(sites, |_, site| cdt.insert(site))?;
         let (parameters, unrefined) = refinement.map_or_else(|| (RefinementParameters::new().with_max_additional_vertices(0), true), |parameters| (parameters, false));
         let RefinementResult { excluded_faces, refinement_complete } = cdt.refine(parameters.exclude_outer_faces(true));
         let excluded = excluded_faces.iter().map(FixedFaceHandle::<InnerTag>::index).collect::<FixedBitSet>();
@@ -79,47 +77,35 @@ impl Triangulation {
 pub fn voronoi<I>(sites: I, boundary: &Region, tolerance: StrictlyPositiveFinite) -> Result<Vec<Region>, PlanarError>
 where I: IntoIterator<Item: Borrow<Point2<f64>>> {
     let shape = &boundary.shape;
-    let sites = prepare_sites(sites, |point| spade::validate_vertex(&point).map(|()| point))?;
-    let triangulation = DelaunayTriangulation::<spade::Point2<f64>>::bulk_load(sites.clone()).map_err(|source| PlanarError::Extent { source })?;
+    let sites = prepare_sites(sites, |index, point| spade::validate_vertex(&point).map(|()| Site { index, point }))?;
+    let site_count = sites.len();
+    let triangulation = DelaunayTriangulation::<Site>::bulk_load_stable(sites).map_err(|source| PlanarError::Extent { source })?;
     let Shape { ccw_plines: bodies, cw_plines: holes, plines_index } = shape;
     let rectangle =
         plines_index.bounds().map(|extent| [(extent.min_x, extent.min_y), (extent.max_x, extent.min_y), (extent.max_x, extent.max_y), (extent.min_x, extent.max_y)].map(|(x, y)| Point2::new(x, y)));
-    let scaling = Scaling::of(iter::chain(bodies, holes).map(|outline| &outline.polyline));
-    let (framed_bodies, framed_holes) = (bodies.iter().map(|ring| scaling.indexed(ring)).collect_vec(), holes.iter().map(|ring| scaling.indexed(ring)).collect_vec());
+    let scaling = Scaling::of(boundary.outlines().map(|outline| &outline.polyline));
+    let framed_bodies = bodies.iter().map(|ring| LazyCell::new(move || scaling.indexed(ring))).collect_vec();
+    let framed_holes = holes.iter().map(|ring| LazyCell::new(move || scaling.indexed(ring))).collect_vec();
     let (pos_equal_eps, restored) = (scaling.length(tolerance.get()), scaling.inverse());
-    let clip = |sources: &[IndexedPolyline<f64>], other: &IndexedPolyline<f64>, operation: BooleanOp| -> (Vec<_>, Vec<_>) {
-        sources
-            .iter()
-            .flat_map(|source| {
-                let BooleanResult { pos_plines: kept, neg_plines: carved, .. } =
-                    source.polyline.boolean_opt(&other.polyline, operation, &PlineBooleanOptions { pline1_aabb_index: Some(&source.spatial_index), pos_equal_eps, collapsed_area_eps: None });
-                iter::chain(kept.into_iter().map(|piece| Either::Left(IndexedPolyline::new(piece.pline))), carved.into_iter().map(|piece| Either::Right(piece.pline)))
-            })
-            .partition_map(convert::identity)
-    };
-    let clipped = |cell: IndexedPolyline<f64>| {
-        let framed = scaling.indexed(&cell);
+    let mut stack = Vec::new();
+    let mut clipped = |cell: IndexedPolyline<f64>| {
+        let framed = scaling.outline(&cell.polyline);
         let (near, nearby): (Vec<_>, Vec<_>) = cell
             .spatial_index
             .bounds()
             .into_iter()
-            .flat_map(|extent| plines_index.query_iter(extent.min_x, extent.min_y, extent.max_x, extent.max_y))
+            .flat_map(|extent| plines_index.query_with_stack(extent.min_x, extent.min_y, extent.max_x, extent.max_y, &mut stack))
             .partition_map(|index| index.checked_sub(bodies.len()).map_or(Either::Left(index), Either::Right));
-        let carving = nearby.into_iter().map(|hole| (boundary.owners[hole], &framed_holes[hole])).into_group_map();
+        let carving = nearby.into_iter().map(|hole| (boundary.owners[hole], &framed_holes[hole].polyline)).into_group_map();
         let (kept, carved): (Vec<_>, Vec<_>) = near
             .into_iter()
-            .map(|body| {
-                let (inside, _) = clip(slice::from_ref(framed.as_ref()), &framed_bodies[body], BooleanOp::And);
-                carving.get(&body).into_iter().flatten().fold((inside, Vec::new()), |(pieces, mut carved), hole| {
-                    let (kept, cut) = clip(&pieces, hole, BooleanOp::Not);
-                    carved.extend(cut);
-                    (kept, carved)
-                })
+            .flat_map(|body| {
+                let inside = boolean(&framed_bodies[body], &framed, BooleanOp::And, pos_equal_eps).pos_plines;
+                subtract_holes(inside, carving.get(&body).map_or(&[], Vec::as_slice), pos_equal_eps)
             })
-            .unzip();
-        resulting(kept.iter().flatten().map(|piece| restored.vertices(&piece.polyline)), carved.iter().flatten().map(|hole| restored.vertices(hole)), tolerance)
+            .partition_map(convert::identity);
+        resulting(kept.iter().map(|piece| restored.vertices(piece)), carved.iter().map(|piece| restored.vertices(piece)), tolerance)
     };
-    let mut claimed = FixedBitSet::with_capacity(triangulation.num_vertices());
     let (mut cell, mut scratch) = (Vec::new(), Vec::new());
     let bisected = |site: spade::Point2<f64>, other: spade::Point2<f64>, polygon: &mut Vec<Point2<f64>>, buffer: &mut Vec<Point2<f64>>| {
         let middle = Point2::new(site.x.midpoint(other.x), site.y.midpoint(other.y));
@@ -132,26 +118,63 @@ where I: IntoIterator<Item: Borrow<Point2<f64>>> {
         }));
         mem::swap(polygon, buffer);
     };
-    sites
-        .into_iter()
-        .map(|site| match (rectangle, triangulation.locate_vertex(site)) {
-            (_, Some(vertex)) if vertex.out_edge().is_none() && !claimed.put(vertex.index()) => Ok(boundary.clone()),
-            (Some(corners), Some(vertex)) if !claimed.put(vertex.index()) => {
+    let mut regions = iter::repeat_with(Region::empty).take(site_count).collect_vec();
+    triangulation.vertices().try_for_each(|vertex| {
+        regions[vertex.data().index] = match rectangle {
+            _ if vertex.out_edge().is_none() => boundary.clone(),
+            Some(corners) => {
                 cell.clear();
                 cell.extend(corners);
-                vertex.out_edges().for_each(|edge| bisected(site, edge.to().position(), &mut cell, &mut scratch));
-                surviving::<{ Closure::Closed }>(cell.iter().map(|corner| PlineVertex::new(corner.x, corner.y, 0.0)), tolerance)?.map_or_else(|| Ok(Region::empty()), clipped)
+                vertex.out_edges().for_each(|edge| bisected(vertex.position(), edge.to().position(), &mut cell, &mut scratch));
+                surviving::<{ Closure::Closed }>(cell.iter().map(|corner| PlineVertex::new(corner.x, corner.y, 0.0)), tolerance)?.map_or_else(|| Ok(Region::empty()), &mut clipped)?
             }
-            _ => Ok(Region::empty()),
-        })
-        .collect()
+            None => Region::empty(),
+        };
+        Ok::<(), PlanarError>(())
+    })?;
+    Ok(regions)
 }
 
-fn prepare_sites<T>(sites: impl IntoIterator<Item: Borrow<Point2<f64>>>, mut insert: impl FnMut(spade::Point2<f64>) -> Result<T, InsertionError>) -> Result<Vec<T>, PlanarError> {
+fn subtract_holes<'holes>(
+    pieces: Vec<BooleanResultPline<polyline::Polyline<f64>>>,
+    holes: &'holes [&polyline::Polyline<f64>],
+    reach: f64,
+) -> impl Iterator<Item = Either<polyline::Polyline<f64>, polyline::Polyline<f64>>> + 'holes {
+    let mut pending = iter::zip(pieces, iter::repeat(0)).collect::<VecDeque<_>>();
+    iter::from_fn(move || {
+        let (piece, index) = pending.pop_front()?;
+        Some(match holes.get(index) {
+            None => Either::Left(iter::once(Either::Left(piece.pline))),
+            Some(hole) => {
+                let BooleanResult { pos_plines, neg_plines, .. } = boolean(&spatially_indexed(piece.pline), hole, BooleanOp::Not, reach);
+                pending.extend(iter::zip(pos_plines, iter::repeat(index + 1)));
+                Either::Right(neg_plines.into_iter().map(|cutout| Either::Right(cutout.pline)))
+            }
+        })
+    })
+    .flatten()
+}
+
+fn boolean(source: &IndexedPolyline<f64>, other: &polyline::Polyline<f64>, operation: BooleanOp, pos_equal_eps: f64) -> BooleanResult<polyline::Polyline<f64>> {
+    source.polyline.boolean_opt(other, operation, &PlineBooleanOptions { pline1_aabb_index: Some(&source.spatial_index), pos_equal_eps, collapsed_area_eps: None })
+}
+
+struct Site {
+    index: usize,
+    point: spade::Point2<f64>,
+}
+
+impl HasPosition for Site {
+    type Scalar = f64;
+
+    fn position(&self) -> spade::Point2<f64> { self.point }
+}
+
+fn prepare_sites<T>(sites: impl IntoIterator<Item: Borrow<Point2<f64>>>, mut insert: impl FnMut(usize, spade::Point2<f64>) -> Result<T, InsertionError>) -> Result<Vec<T>, PlanarError> {
     sites
         .into_iter()
         .enumerate()
-        .map(|(site, point)| insert(position(*point.borrow())).map_err(|source| (site, source)))
+        .map(|(site, point)| insert(site, position(*point.borrow())).map_err(|source| (site, source)))
         .collect::<Validated<_, _>>()
         .ok()
         .map_err(|sites| PlanarError::Insertion { sites })

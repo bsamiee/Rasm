@@ -6,9 +6,10 @@ use data_encoding::Encoding;
 use newtype_uuid::TypedUuid;
 use uuid::Uuid;
 
+use crate::issues::Document;
 use crate::markup::{Comment, DocumentReference, Topic, Viewpoint};
 use crate::xml::Simple;
-use crate::{Alphabet, BcfError, Constraint, Document};
+use crate::{Alphabet, BcfError, Constraint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Display)]
 pub enum Guid {

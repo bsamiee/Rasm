@@ -6,12 +6,13 @@ use rasm_drawing::Placement;
 use rasm_drawing::text::{Anchor, Baseline};
 use typed_floats::tf64::PositiveFinite;
 
-use crate::error::indexed;
-use crate::graphics::{joined, stroked, transformed};
+use crate::annotations::drawn;
+use crate::errors::indexed;
+use crate::graphics::{joined, transformed};
 use crate::paths::polyline;
 use crate::terminators::{Head, Terminator, tipped};
 use crate::text::{Frame, Label, Typesetter};
-use crate::{Content, DraftingError, Graphics, drawn};
+use crate::{Content, DraftingError, Graphics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,11 +62,10 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     };
     let (at, baseline) = underline.as_ref().map_or((end, Baseline::Middle), |_| (Point::new(end.x, end.y - style.gap.get()), Baseline::Bottom));
     let drawn = drawn(typesetter, style, placement, underline.as_ref().unwrap_or(content), at, anchor, baseline)?;
-    let extent = drawn.bounds(Affine::IDENTITY);
-    let [near, far] = match (drawn.masks.iter().all(|mask| mask.contours.is_empty()), anchor) {
-        (true, Anchor::Start | Anchor::Middle | Anchor::End) => [end.x; 2],
-        (false, Anchor::Start | Anchor::Middle) => [extent.x0, extent.x1],
-        (false, Anchor::End) => [extent.x1, extent.x0],
+    let [near, far] = match (drawn.extent(Affine::IDENTITY), anchor) {
+        (None, _) => [end.x; 2],
+        (Some(extent), Anchor::End) => [extent.x1, extent.x0],
+        (Some(extent), Anchor::Start | Anchor::Middle) => [extent.x0, extent.x1],
     };
     let reach = end.x - near;
     let landing = Line::new(elbow, underline.map_or(end, |_| Point::new(far + reach, end.y)));
@@ -86,5 +86,5 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         head.map_err(NEVec::from)
     }))
     .map(|elements| Graphics { elements, .. });
-    joined([stroked(outline, &style.pen, None)], [heads, transformed(drawn, Affine::translate((reach, 0.0)))])
+    joined([style.stroke(outline)], [heads, transformed(drawn, Affine::translate((reach, 0.0)))])
 }

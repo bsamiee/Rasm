@@ -20,7 +20,7 @@ use rasm_pdf::proofs::compare;
 use rasm_pdf::{Document, PdfError, Subject};
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, raster, raw_pages, rect_fill, serialize, simple_page, text_widget};
+use crate::fixtures::{base_options, filled_layer, raster, raw_pages, serialize, simple_page, text_widget};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,11 +37,11 @@ fn colored_doc(colors: impl IntoIterator<Item = [f32; 3]>, layer_name: &str, vis
     let pages = colors
         .into_iter()
         .map(|rgb| {
-            let layer = Layer { name: name.clone(), print: visibility, view: visibility, elements: vec![rect_fill(Rect::new(10.0, 10.0, 70.0, 70.0), rgb)?] };
+            let layer = Layer { print: visibility, view: visibility, ..filled_layer(name.clone(), [(Rect::new(10.0, 10.0, 70.0, 70.0), rgb)])? };
             simple_page(Size::new(100.0, 100.0), vec![layer])
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(author(NEVec::try_from_vec(pages).ok_or(Location::caller())?, &base_options()?)?)
+    Ok(author(NEVec::try_from_vec(pages).ok_or(Location::caller())?, base_options()?)?)
 }
 
 fn tag_with_widget(mut pdf: lopdf::Document, page: ObjectId, kids: impl FnOnce(ObjectId) -> Object, name: &str) -> Result<Document, Failure> {
@@ -94,10 +94,10 @@ fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layer
 fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Result<(), Failure> {
     let page_0 = Page {
         links: vec![Link { area: Rect::new(10.0, 10.0, 40.0, 40.0), destination: Destination::Page { index: 1, area: None } }],
-        ..simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.2, 0.5, 0.8])?], .. }])?
+        ..simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.2, 0.5, 0.8])])?])?
     };
-    let page_1 = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(50.0, 50.0, 90.0, 90.0), [0.8, 0.2, 0.2])?], .. }])?;
-    let source = author(&[page_0, page_1], &base_options()?)?;
+    let page_1 = simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(50.0, 50.0, 90.0, 90.0), [0.8, 0.2, 0.2])])?])?;
+    let source = author(&[page_0, page_1], base_options()?)?;
 
     let parts = split(&source, [nev![0], nev![1, 0]], "rasm-test")?;
     assert_eq!(parts.len(), 2);

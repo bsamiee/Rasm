@@ -14,7 +14,6 @@ pub(super) enum Failure {
     Level(LevelsError),
     Confidence(OpenUnitIntervalError),
     Window(WindowError),
-    Json(serde_json::Error),
     Sketch(datasketches::error::Error),
     #[display("missing expected value at {_0}")]
     Missing(#[error(not(source))] &'static core::panic::Location<'static>),

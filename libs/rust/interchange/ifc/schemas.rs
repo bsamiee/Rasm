@@ -232,36 +232,17 @@ impl<'schema> Descriptions<'schema> {
                     .collect(),
             )
         };
-        let array_restrictions = |kind: &'schema DataType| match kind {
-            DataType::Array { restrictions } => Some(&**restrictions),
-            DataType::Real { .. }
-            | DataType::Boolean
-            | DataType::Integer
-            | DataType::String
-            | DataType::DateTime
-            | DataType::Enum { .. }
-            | DataType::Object { .. }
-            | DataType::Reference
-            | DataType::Blob => None,
-        };
-        let object_restrictions = |kind: &'schema DataType| match kind {
-            DataType::Object { restrictions } => Some(restrictions.as_ref()),
-            DataType::Real { .. }
-            | DataType::Boolean
-            | DataType::Integer
-            | DataType::String
-            | DataType::DateTime
-            | DataType::Enum { .. }
-            | DataType::Array { .. }
-            | DataType::Reference
-            | DataType::Blob => None,
+        let restrictions = |description: &&'schema ValueDescription| match &description.data_type {
+            DataType::Array { restrictions } => Some(Either::Left(restrictions.as_ref())),
+            DataType::Object { restrictions } => Some(Either::Right(restrictions.as_ref())),
+            DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob => None,
         };
         self.structure.get_or_init(|| {
-            let types = self.described.iter().map(|description| &description.data_type);
+            let types = self.described.iter().map(restrictions);
             match self.described.first().map(|description| &description.data_type) {
                 None => Structure::Untyped,
-                Some(DataType::Array { .. }) => types.map(array_restrictions).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, array),
-                Some(DataType::Object { .. }) => types.map(object_restrictions).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, object),
+                Some(DataType::Array { .. }) => types.map(|kind| kind.and_then(Either::left)).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, array),
+                Some(DataType::Object { .. }) => types.map(|kind| kind.and_then(Either::right)).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, object),
                 Some(DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob) =>
                     Structure::Scalar,
             }
@@ -368,7 +349,7 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 
     fn visit_u64<E>(self, v: u64) -> Result<Value, E>
     where E: de::Error {
-        self.scalar(if v <= i64::MAX.cast_unsigned() { Unexpected::Signed(v.cast_signed()) } else { Unexpected::Unsigned(v) })
+        self.scalar(v.checked_cast_signed().map_or(Unexpected::Unsigned(v), Unexpected::Signed))
     }
 
     fn visit_seq<A>(self, mut seq: A) -> Result<Value, A::Error>
@@ -427,10 +408,10 @@ where T: Deserialize<'value> {
 
 pub(crate) fn decoder<'schema>(described: impl IntoIterator<Item = (&'schema str, &'schema Schema)>) -> impl Fn(&Path, &str, &serde_json::Value) -> Result<Value, IfcError> {
     let scope = Rc::new(described.into_iter().collect::<IndexMap<_, _>>());
-    let seeds = scope.iter().map(|(&id, &schema)| (id, (&schema.value, OnceCell::new()))).collect::<IndexMap<_, _>>();
+    let seeds = Vec::from_fn(scope.len(), |_| OnceCell::new());
     move |node: &Path, id: &str, value: &serde_json::Value| {
-        let (description, cached) = seeds.get(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
-        let seed = cached.get_or_init(|| Descriptions::new(vec![*description], &scope));
+        let (index, _, schema) = scope.get_full(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
+        let seed = seeds[index].get_or_init(|| Descriptions::new(vec![&schema.value], &scope));
         seed.decode(node, id, value)
     }
 }

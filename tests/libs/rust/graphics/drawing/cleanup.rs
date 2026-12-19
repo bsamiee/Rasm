@@ -1,3 +1,4 @@
+use core::cmp;
 use core::panic::Location;
 use std::sync::Arc;
 
@@ -80,7 +81,7 @@ fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Si
 fn clip_against_empty_region_short_circuits_by_side() -> Result<(), Failure> {
     let empty = Region::default();
     let elems = vec![stroke_line((0.0, 0.0), (5.0, 0.0), 1.0)?];
-    assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Inside, TOLERANCE)?, Vec::<Element>::new());
+    assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Inside, TOLERANCE)?, []);
     assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Outside, TOLERANCE)?, elems);
     Ok(())
 }
@@ -134,7 +135,7 @@ fn chain_prefers_straight_continuation_at_t_junction() -> Result<(), Failure> {
     let t_junction = [PathSeg::Line(Line::new((0.0, 0.0), (5.0, 0.0))), PathSeg::Line(Line::new((5.0, 0.0), (5.0, 5.0))), PathSeg::Line(Line::new((5.0, 0.0), (10.0, 0.0)))];
     let chained = cleanup::chain(t_junction, tolerance);
     let [first, second] = chained.iter().map(|path| path.perimeter(TOLERANCE.get())).collect_array().ok_or(Location::caller())?;
-    assert_abs_diff_eq!([first.min(second), first.max(second)], [5.0, 10.0], epsilon = 1.0e-3);
+    assert_abs_diff_eq!(cmp::minmax_by(first, second, f64::total_cmp), [5.0, 10.0], epsilon = 1.0e-3);
     Ok(())
 }
 
@@ -145,7 +146,8 @@ fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = prop
     let once = cleanup::coincident(elements, |_| 0_u8, tolerance).map_err(Failure::from)?;
     let twice = cleanup::coincident(once.clone(), |_| 0_u8, tolerance).map_err(Failure::from)?;
     let expected = (0_u32..15).map(|cell| usize::from(spans.iter().any(|&(start, len)| (start..start + len).contains(&cell)))).collect::<Vec<_>>();
-    let [(first_coverage, first_length), (second_coverage, second_length)] = [once, twice].map(|cleaned| {
+    let length = expected.iter().filter(|&&present| present != 0).map(|_| 1.0).sum::<f64>();
+    [once, twice].iter().for_each(|cleaned| {
         let segments = cleaned
             .iter()
             .filter_map(|element| match element {
@@ -154,7 +156,7 @@ fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = prop
             })
             .flatten()
             .collect::<Vec<_>>();
-        let got = (0_u32..15)
+        let coverage = (0_u32..15)
             .map(|cell| {
                 let middle = f64::from(cell) + 0.5;
                 segments
@@ -166,11 +168,9 @@ fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = prop
                     .count()
             })
             .collect::<Vec<_>>();
-        (got, total_stroke_length(&cleaned))
+        assert_eq!(coverage, expected, "each covered unit interval must have exactly one stroke");
+        assert_abs_diff_eq!(total_stroke_length(cleaned), length, epsilon = 1.0e-2);
     });
-    let length = expected.iter().map(|&present| f64::from(u8::from(present != 0))).sum::<f64>();
-    assert_eq!([first_coverage, second_coverage], [expected.clone(), expected], "each covered unit interval must have exactly one stroke");
-    assert_abs_diff_eq!([first_length, second_length], [length; 2], epsilon = 1.0e-2);
 }
 
 #[property_test]

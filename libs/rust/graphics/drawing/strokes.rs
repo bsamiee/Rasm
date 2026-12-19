@@ -6,9 +6,11 @@ use kurbo::{BezPath, Cap, Join, PathEl, PathSeg, Point, Shape as _, Stroke, Stro
 use nonempty_collections::{NEVec, NonEmptyIterator as _};
 use smallvec::SmallVec;
 use strict_num::NormalizedF64;
+use typed_floats::InvalidNumber;
 use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
+use validated::Validated;
 
-use crate::{Color, Deflection, Target};
+use crate::{Color, Deflection, LineworkError, Target};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,6 +68,20 @@ pub struct Linetype {
     pub target: Target,
 }
 
+impl Linetype {
+    pub(crate) fn scaled(self, scale: f64, target: Target) -> Validated<Self, LineworkError> {
+        let mut pattern = self.dashes.into_inner();
+        pattern.iter_mut().for_each(|dash| *dash *= scale);
+        let dashes = Dashes::try_new(pattern).map_err(|DashesError::PredicateViolated| LineworkError::Scaled(Dash::Array));
+        let alignment = match self.alignment {
+            Alignment::Start { dash_offset } => NonNaNFinite::new(dash_offset.get() * scale).map(|dash_offset| Alignment::Start { dash_offset }),
+            alignment @ (Alignment::Center | Alignment::Corners { .. }) => Ok(alignment),
+        }
+        .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| LineworkError::Scaled(Dash::Offset));
+        Validated::from(dashes).map2(alignment.into(), |dashes, alignment| Self { dashes, alignment, target })
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
@@ -88,13 +104,13 @@ pub fn phases<'path>(path: &'path BezPath, linetype: &Linetype, tolerance: Stric
         Alignment::Start { dash_offset } => subpaths.map(|elements| (Cow::Borrowed(elements), dash_offset.get(), pattern.clone())).collect(),
         Alignment::Center => subpaths.map(|elements| (Cow::Borrowed(elements), first.midpoint(-length(elements)), pattern.clone())).collect(),
         Alignment::Corners { angle } => {
-            let corner = |[&(_, (_, incoming)), &(_, (outgoing, _))]: [&(PathSeg, (Vec2, Vec2)); 2]| crate::deflection(incoming, outgoing) > angle.into_inner();
+            let corner = |[&(_, (_, incoming)), &(_, (outgoing, _))]: [&(PathSeg, (Vec2, Vec2)); 2]| crate::paths::deflection(incoming, outgoing) > angle.into_inner();
             let closed_seam = |runs: &[(PathSeg, (Vec2, Vec2))]| runs.iter().circular_array_windows().position(corner).map(|seam| (seam + 1) % runs.len());
             let continuous = |left: &(PathSeg, (Vec2, Vec2)), right: &(PathSeg, (Vec2, Vec2))| !corner([left, right]);
             let run = |pieces: &[(PathSeg, (Vec2, Vec2))]| Cow::Owned(BezPath::from_path_segments(pieces.iter().map(|&(segment, _)| segment)).into_elements());
             subpaths
                 .flat_map(|elements| {
-                    let mut runs = segments(elements.iter().copied()).filter_map(|segment| Some(segment).zip(crate::tangents(&segment))).collect::<Vec<_>>();
+                    let mut runs = segments(elements.iter().copied()).filter_map(|segment| Some(segment).zip(crate::paths::tangents(&segment))).collect::<Vec<_>>();
                     let seam = match elements.last() {
                         Some(PathEl::ClosePath) => closed_seam(&runs),
                         Some(PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..)) | None => Some(0),

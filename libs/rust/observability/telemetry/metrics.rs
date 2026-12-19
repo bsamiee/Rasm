@@ -18,15 +18,13 @@ use nix::sys::resource::{UsageWho, getrusage};
 #[cfg(unix)]
 use nix::sys::time::TimeValLike as _;
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::MeterProvider;
+use opentelemetry::metrics::{AsyncInstrument, MeterProvider};
+use opentelemetry_semantic_conventions::attribute::{CPU_MODE, DISK_IO_DIRECTION, PROCESS_PID};
 #[cfg(unix)]
-use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use opentelemetry_semantic_conventions::attribute::{CPU_MODE, DISK_IO_DIRECTION, PROCESS_CONTEXT_SWITCH_TYPE, PROCESS_PID, SYSTEM_PAGING_FAULT_TYPE};
+use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, PROCESS_CONTEXT_SWITCH_TYPE, SYSTEM_PAGING_FAULT_TYPE};
 #[cfg(unix)]
-use opentelemetry_semantic_conventions::metric::PROCESS_UNIX_FILE_DESCRIPTOR_COUNT;
-use opentelemetry_semantic_conventions::metric::{
-    PROCESS_CONTEXT_SWITCHES, PROCESS_CPU_TIME, PROCESS_DISK_IO, PROCESS_MEMORY_USAGE, PROCESS_MEMORY_VIRTUAL, PROCESS_PAGING_FAULTS, PROCESS_THREAD_COUNT, PROCESS_UPTIME,
-};
+use opentelemetry_semantic_conventions::metric::{PROCESS_CONTEXT_SWITCHES, PROCESS_PAGING_FAULTS, PROCESS_UNIX_FILE_DESCRIPTOR_COUNT};
+use opentelemetry_semantic_conventions::metric::{PROCESS_CPU_TIME, PROCESS_DISK_IO, PROCESS_MEMORY_USAGE, PROCESS_MEMORY_VIRTUAL, PROCESS_THREAD_COUNT, PROCESS_UPTIME};
 use sysinfo::{MINIMUM_CPU_UPDATE_INTERVAL, Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::time::Instant;
 
@@ -39,8 +37,10 @@ struct Usage {
     uptime: Duration,
     disk_io: [u64; 2],
     cpu: Result<[Duration; 2], Duration>,
-    switches: Option<[u64; 2]> = None,
-    faults: Option<[u64; 2]> = None,
+    #[cfg(unix)]
+    switches: Option<[u64; 2]>,
+    #[cfg(unix)]
+    faults: Option<[u64; 2]>,
     threads: Option<i64>,
     #[cfg(unix)]
     descriptors: Option<i64>,
@@ -90,13 +90,17 @@ impl From<&Process> for Usage {
             },
             #[cfg(unix)]
             descriptors: value.open_files().map(usize::saturating_cast),
-            ..
         }
     }
 }
 
 impl Usage {
     fn attribute(&self) -> KeyValue { KeyValue::new(PROCESS_PID, i64::from(self.pid)) }
+
+    fn observe<T>(&self, instrument: &dyn AsyncInstrument<T>, values: [T; 2], labels: &[KeyValue; 2]) {
+        let pid = self.attribute();
+        iter::zip(values, labels).for_each(|(value, label)| instrument.observe(value, &[pid.clone(), label.clone()]));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,11 +109,11 @@ pub fn process<I>(provider: &dyn MeterProvider, pids: impl Fn() -> I + Send + Sy
 where I: IntoIterator<Item = u32> {
     const BYTES: &str = "By";
     const SECONDS: &str = "s";
-    let system = Mutex::new((System::new()?, Vec::new(), Arc::new(Vec::new()), None::<Instant>));
+    let system = Mutex::new((System::new()?, Vec::new(), Arc::new(Vec::new()), None));
     let sample = Arc::new(move || {
         let mut held = system.lock();
         let (host, named, observations, refreshed) = &mut *held;
-        refreshed.is_none_or(|at| at.elapsed() >= MINIMUM_CPU_UPDATE_INTERVAL).then(|| {
+        refreshed.is_none_or(|at: Instant| at.elapsed() >= MINIMUM_CPU_UPDATE_INTERVAL).then(|| {
             named.clear();
             named.extend(pids().into_iter().map(Pid::from_u32));
             named.sort_unstable();
@@ -127,7 +131,7 @@ where I: IntoIterator<Item = u32> {
         });
         observations.clone()
     });
-    let meter = provider.meter_with_scope(crate::scope(env!("CARGO_PKG_NAME")));
+    let meter = provider.meter_with_scope(crate::spans::scope(env!("CARGO_PKG_NAME")));
     let levels: [(&str, &str, fn(&Usage) -> Option<i64>); _] = [
         (PROCESS_MEMORY_USAGE, BYTES, |usage| Some(usage.memory.saturating_cast())),
         (PROCESS_MEMORY_VIRTUAL, BYTES, |usage| Some(usage.virtual_memory.saturating_cast())),
@@ -146,18 +150,19 @@ where I: IntoIterator<Item = u32> {
             .build();
     });
     let kinds: [(&str, &str, &str, [&str; 2], fn(&Usage) -> Option<[u64; 2]>); _] = [
+        #[cfg(unix)]
         (PROCESS_CONTEXT_SWITCHES, "{context_switch}", PROCESS_CONTEXT_SWITCH_TYPE, ["voluntary", "involuntary"], |usage| usage.switches),
+        #[cfg(unix)]
         (PROCESS_PAGING_FAULTS, "{fault}", SYSTEM_PAGING_FAULT_TYPE, ["major", "minor"], |usage| usage.faults),
         (PROCESS_DISK_IO, BYTES, DISK_IO_DIRECTION, ["read", "write"], |usage| Some(usage.disk_io)),
     ];
-    let points = |pid: KeyValue, [first, second]: [u64; 2], [first_label, second_label]: &[KeyValue; 2]| [(first, [pid.clone(), first_label.clone()]), (second, [pid, second_label.clone()])];
     kinds.into_iter().for_each(|(name, unit, key, labels, measure)| {
         let (sample, labels) = (sample.clone(), labels.map(|kind| KeyValue::new(key, kind)));
         meter
             .u64_observable_counter(name)
             .with_unit(unit)
             .with_callback(move |observer| {
-                sample().iter().filter_map(|usage| Some(points(usage.attribute(), measure(usage)?, &labels))).flatten().for_each(|(count, keys)| observer.observe(count, &keys));
+                sample().iter().filter_map(|usage| Some((usage, measure(usage)?))).for_each(|(usage, counts)| usage.observe(observer, counts, &labels));
             })
             .build();
     });
@@ -167,16 +172,10 @@ where I: IntoIterator<Item = u32> {
         .f64_observable_counter(PROCESS_CPU_TIME)
         .with_unit(SECONDS)
         .with_callback(move |observer| {
-            cpu()
-                .iter()
-                .flat_map(|usage| {
-                    let split = iter::zip(usage.cpu.ok().into_iter().flatten(), &modes).map(|(time, mode)| (time, Some(mode)));
-                    iter::chain(split, usage.cpu.err().map(|total| (total, None))).map(|(time, mode)| (usage.attribute(), time.as_secs_f64(), mode))
-                })
-                .for_each(|(pid, seconds, mode)| match mode {
-                    Some(mode) => observer.observe(seconds, &[pid, mode.clone()]),
-                    None => observer.observe(seconds, slice::from_ref(&pid)),
-                });
+            cpu().iter().for_each(|usage| match usage.cpu {
+                Ok(times) => usage.observe(observer, times.each_ref().map(Duration::as_secs_f64), &modes),
+                Err(total) => observer.observe(total.as_secs_f64(), slice::from_ref(&usage.attribute())),
+            });
         })
         .build();
     meter

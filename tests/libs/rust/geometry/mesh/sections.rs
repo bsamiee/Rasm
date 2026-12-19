@@ -4,7 +4,6 @@ use core::{assert_matches, iter};
 use std::borrow::Cow;
 
 use approx::assert_abs_diff_eq;
-use itertools::Itertools as _;
 use manifold_rust::types::OpType;
 use nalgebra::{Isometry3, Point2, Translation3, UnitQuaternion, Vector3};
 use parry3d_f64::bounding_volume::Aabb;
@@ -20,14 +19,14 @@ use crate::fixtures::cuboid;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn polygon_area(ring: &[Point2<f64>]) -> f64 { ring.iter().circular_array_windows().map(|[current, next]| current.x.mul_add(next.y, -(next.x * current.y))).sum::<f64>().abs() * 0.5 }
+fn polygon_area(ring: &[Point2<f64>]) -> f64 {
+    ring.split_first().map_or_default(|(origin, remainder)| remainder.array_windows().map(|[start, end]| (start - origin).perp(&(end - origin))).sum::<f64>().abs() / 2.0)
+}
 
 #[test]
 fn trim_on_fully_retained_side_borrows_without_cap() -> Result<(), Failure> {
     let cube = cuboid([0.0; 3], [1.0; 3])?;
-
-    let behind = Isometry3::translation(0.0, 0.0, -0.5);
-    let kept = trim(&cube, &behind, None)?.ok_or(Location::caller())?;
+    let kept = trim(&cube, &Isometry3::translation(0.0, 0.0, -0.5), None)?.ok_or(Location::caller())?;
     assert_matches!(kept.solid, Cow::Borrowed(retained) if core::ptr::eq(retained, &raw const cube));
     assert_eq!(kept.cap, None);
     Ok(())
@@ -91,25 +90,21 @@ fn contour_matches_analytic_area(#[case] size: [f64; 3], #[case] plane: Isometry
 
 #[test]
 fn section_segments_have_exact_cube_perimeter() -> Result<(), Failure> {
-    let unit = cuboid([0.0; 3], [1.0; 3])?;
-    let (trimesh, _) = unit.export()?;
-    let cut_plane = Isometry3::translation(0.0, 0.0, 0.5);
-    let segs = segments(&trimesh, &cut_plane, None);
-    let perimeter: f64 = segs.iter().map(|[start, end]| (end - start).norm()).sum();
+    let (mesh, _) = cuboid([0.0; 3], [1.0; 3])?.export()?;
+    let section = segments(&mesh, &Isometry3::translation(0.0, 0.0, 0.5), None);
+    let perimeter: f64 = section.iter().map(|[start, end]| nalgebra::distance(start, end)).sum();
     assert_abs_diff_eq!(perimeter, 4.0, epsilon = 1.0e-9);
     Ok(())
 }
 
 #[test]
 fn split_returns_meshes_on_their_named_halfspaces() -> Result<(), Failure> {
-    let unit = cuboid([0.0; 3], [1.0; 3])?;
-    let (trimesh, _) = unit.export()?;
-    let cut_plane = Isometry3::translation(0.0, 0.0, 0.5);
-    let (negative, positive) = match split(&trimesh, &cut_plane, None) {
-        SplitResult::Pair(negative, positive) => Ok((negative, positive)),
+    let (mesh, _) = cuboid([0.0; 3], [1.0; 3])?.export()?;
+    let parts = match split(&mesh, &Isometry3::translation(0.0, 0.0, 0.5), None) {
+        SplitResult::Pair(negative, positive) => Ok([negative, positive]),
         SplitResult::Negative | SplitResult::Positive => Err(Failure::Missing(Location::caller())),
     }?;
-    let ranges = [&negative, &positive].map(|part| {
+    let ranges = parts.each_ref().map(|part| {
         let bounds = Aabb::from_points_ref(part.vertices());
         [bounds.mins.z, bounds.maxs.z]
     });
@@ -118,14 +113,14 @@ fn split_returns_meshes_on_their_named_halfspaces() -> Result<(), Failure> {
 }
 
 #[rstest]
-#[case::bottom(0.0, Some(1.0))]
-#[case::near_top(0.999, Some(0.001))]
-#[case::top(1.0, None)]
-#[case::ahead(1.5, None)]
-fn trim_matches_exact_box_volume_at_plane_boundaries(#[case] height: f64, #[case] expected: Option<f64>) -> Result<(), Failure> {
+#[case::bottom(0.0)]
+#[case::near_top(0.999)]
+#[case::top(1.0)]
+#[case::ahead(1.5)]
+fn trim_matches_exact_box_volume_at_plane_boundaries(#[case] height: f64) -> Result<(), Failure> {
     let cube = cuboid([0.0; 3], [1.0; 3])?;
     let part = trim(&cube, &Isometry3::translation(0.0, 0.0, height), None)?;
-    assert_abs_diff_eq!(part.map(|part| measure(&part.solid).mass_properties.mass()), expected, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(part.map(|part| measure(&part.solid).mass_properties.mass()), (height < 1.0).then_some(1.0 - height), epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -134,11 +129,10 @@ fn section_through_cavity_keeps_outer_ring_and_hole() -> Result<(), Failure> {
     let [outer, inner] = [4.0, 2.0].try_map(|side| cuboid([-side / 2.0; 3], [side; 3]))?;
     let hollow = Csg::op(OpType::Subtract, [Csg::leaf(outer), Csg::leaf(inner)]).evaluate(None, None)?.ok_or(Location::caller())?;
     let result = contours(&hollow, &Isometry3::identity(), [Contour::Section { height: 0.0 }, Contour::Section { height: 3.0 }]);
-    assert_eq!(result.len(), 2);
-    assert_matches!(result[0].as_slice(), [polygon] if polygon.len() == 2);
-    let polygon = &result[0][0];
-    assert_abs_diff_eq!(polygon_area(&polygon[0]), 16.0, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(polygon_area(&polygon[1]), 4.0, epsilon = 1.0e-9);
-    assert_eq!(result[1], Vec::<Vec<Vec<Point2<f64>>>>::new());
+    let [through, above] = result.as_array().ok_or(Location::caller())?;
+    let [polygon] = through.as_array().ok_or(Location::caller())?;
+    let rings = polygon.as_array::<2>().ok_or(Location::caller())?;
+    assert_abs_diff_eq!(rings.each_ref().map(|ring| polygon_area(ring)), [16.0, 4.0], epsilon = 1.0e-9);
+    assert_matches!(above.as_slice(), []);
     Ok(())
 }

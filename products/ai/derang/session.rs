@@ -1,7 +1,7 @@
 use core::net::SocketAddr;
 use core::time::Duration;
 use core::{fmt, iter, mem};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 
@@ -15,20 +15,23 @@ use futures::future::OptionFuture;
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use rasm_mcp::report::Row;
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::TaskTracker;
+use uuid::Uuid;
 
 use self::breakpoints::Registry;
-use self::shutdown::{DetachOutcome, Released};
+use self::output::{Origin, Output};
+use self::shutdown::{DetachOutcome, Ending, Released};
 use self::stops::PreviousStop;
 use crate::adapter::attach::ProcessObservation;
+use crate::adapter::target::{AttachTarget, Start, Target};
 use crate::adapter::{Adapter, Language, Transport};
 use crate::dap::Connection;
 use crate::errors::{DerangError, Fault};
-use crate::tools::{AttachTarget, Ending, SessionId, Start, Target};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,13 +66,17 @@ const GRACE: Duration = Duration::from_secs(3);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, derive_more::Display, derive_more::From)]
+#[schemars(description = "Session id that session launch or attach answered")]
+pub(crate) struct SessionId(Uuid);
+
 #[derive(Debug, Clone, strum::Display, strum::EnumTryAs)]
 #[strum(serialize_all = "lowercase")]
 pub(crate) enum Phase {
     Starting,
     Running,
     Stopped(Arc<NEVec<Stop>>),
-    Exited { code: Option<u64> },
+    Exited,
     Failed(Arc<DerangError>),
     Detached,
 }
@@ -83,7 +90,7 @@ pub(crate) struct Stop {
     resumed: BTreeSet<i64> = BTreeSet::new(),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display)]
 pub(crate) enum SourcePath {
     File(Utf8PathBuf),
     Virtual(String),
@@ -99,15 +106,14 @@ pub(crate) struct State {
     progress: Option<String> = None,
     exit: Option<u64> = None,
     announced: Option<SocketAddr> = None,
-    output: Output = Output { .. },
+    output: Output,
     seen: Seen = Seen { .. },
-    containers: BTreeMap<(usize, u64), inspection::Container> = BTreeMap::new(),
+    containers: BTreeMap<usize, BTreeMap<u64, inspection::Container>> = BTreeMap::new(),
 }
 
 #[derive(Debug, Clone)]
 struct Seen {
     stop: u64 = 0,
-    output: u64 = 0,
     ended: bool = false,
     children: Vec<bool> = Vec::new(),
     previous: Option<Arc<PreviousStop>> = None,
@@ -125,29 +131,6 @@ struct Debuggee {
     threads: BTreeSet<i64> = BTreeSet::new(),
     modules: Vec<Module> = Vec::new(),
     edits: Arc<Mutex<()>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Origin {
-    program: Option<usize> = None,
-    label: Option<String> = None,
-    location: Option<String> = None,
-    quiet: bool = false,
-}
-
-#[derive(Debug, derive_more::Display)]
-#[display("{}{text}", fmt::from_fn(|formatter| origin.label.as_ref().map_or(Ok(()), |label| write!(formatter, "[{label}] "))))]
-struct Line {
-    index: u64,
-    origin: Origin,
-    text: String,
-}
-
-#[derive(Debug)]
-struct Output {
-    lines: VecDeque<Line> = VecDeque::new(),
-    next: u64 = 0,
-    partial: BTreeMap<Origin, String> = BTreeMap::new(),
 }
 
 impl SourcePath {
@@ -170,7 +153,7 @@ impl Phase {
     const fn ended(&self) -> bool {
         match self {
             Self::Starting | Self::Running | Self::Stopped(_) => false,
-            Self::Exited { .. } | Self::Failed(_) | Self::Detached => true,
+            Self::Exited | Self::Failed(_) | Self::Detached => true,
         }
     }
 
@@ -199,7 +182,7 @@ impl Phase {
                     }
                 })
                 .map_or(Self::Running, |held| Self::Stopped(Arc::new(held))),
-            phase @ (Self::Starting | Self::Running | Self::Exited { .. } | Self::Failed(_) | Self::Detached) => phase,
+            phase @ (Self::Starting | Self::Running | Self::Exited | Self::Failed(_) | Self::Detached) => phase,
         };
     }
 }
@@ -228,17 +211,6 @@ impl Debuggee {
 
     fn accepts_breakpoints(&self) -> bool { self.stage >= Stage::Initialized && !self.ended && !self.connection.is_closed() }
 
-    fn admits(&self, registry: &Registry, index: usize) -> Result<(), DerangError> {
-        registry.requested.iter().filter(|point| point.owned_by(index)).try_for_each(|point| point.supported(self))?;
-        let stated = registry.exceptions.as_deref().unwrap_or_default();
-        let declared = self.capabilities.exception_breakpoint_filters.iter().flatten().map(|held| &held.filter);
-        let mut unknown = stated.iter().map(|held| &held.filter).filter(|filter| !declared.clone().contains(filter)).peekable();
-        unknown.peek().is_none().ok_or_else(|| Fault::Absent { given: unknown.join(", "), held: declared.clone().cloned().collect() })?;
-        let conditioned = stated.iter().any(|held| held.condition.is_some()) && self.capabilities.supports_exception_options != Some(true);
-        require!(self, supports_exception_filter_options, conditioned)?;
-        Ok(())
-    }
-
     fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> { thread.or_else(|| self.threads.first().copied()).ok_or(DerangError::Thread) }
 
     async fn frames(&self, thread: Option<i64>, start: u64, count: Option<u64>) -> Result<(Vec<StackFrame>, Option<u64>), DerangError> {
@@ -261,40 +233,10 @@ impl Debuggee {
     }
 }
 
-impl Line {
-    fn row(&self, first_program: usize) -> Row {
-        let program = self.origin.program.filter(|&program| program > first_program).map(|program| format!("program {program}"));
-        Row::new(["output"]).value(self).facts(iter::chain(self.origin.location.clone(), program))
-    }
-}
-
-impl Output {
-    fn record(&mut self, origin: &Origin, text: &str) {
-        const KEPT: usize = 4000;
-        let mut buffered = self.partial.remove(origin).unwrap_or_else(|| String::with_capacity(text.len()));
-        let start = buffered.len();
-        buffered.extend(anstream::adapter::strip_str(text));
-        let end = buffered.split_at(start).1.rfind('\n').map_or(0, |at| start + at + 1);
-        let (complete, _) = buffered.split_at(end);
-        self.lines.extend(iter::zip(self.next.., complete.lines()).map(|(index, line)| Line { index, origin: origin.clone(), text: line.to_owned() }));
-        drop(buffered.drain(..end));
-        self.partial.extend((!buffered.is_empty()).then(|| (origin.clone(), buffered)));
-        self.next = self.lines.back().map_or(self.next, |last| last.index.strict_add(1));
-        self.lines.retain_back(KEPT);
-    }
-
-    fn flush(&mut self) {
-        mem::take(&mut self.partial).into_iter().for_each(|(origin, mut rest)| {
-            rest.push('\n');
-            self.record(&origin, &rest);
-        });
-    }
-}
-
 impl State {
     fn invalidate(&mut self, index: usize) {
         self.debuggees.get_mut(index).map(Arc::make_mut).into_iter().for_each(|own| own.revision = own.revision.strict_add(1));
-        self.containers.retain(|&(program, _), _| program != index);
+        self.containers.remove(&index);
     }
 
     fn finish(&mut self, index: usize) {
@@ -306,11 +248,11 @@ impl State {
     fn disconnected(&mut self, index: usize, attached: bool, source: Option<Arc<io::Error>>) {
         match (index, &self.phase, self.exit) {
             (0, phase, _) if phase.ended() => (),
-            (0, _, Some(code)) => self.phase = Phase::Exited { code: Some(code) },
+            (0, _, Some(_)) => self.phase = Phase::Exited,
             (0, phase, None) => {
                 let suspension = attached.then_some(match phase {
                     Phase::Stopped(_) => Suspension::AtStop,
-                    Phase::Starting | Phase::Running | Phase::Exited { .. } | Phase::Failed(_) | Phase::Detached => Suspension::Possible,
+                    Phase::Starting | Phase::Running | Phase::Exited | Phase::Failed(_) | Phase::Detached => Suspension::Possible,
                 });
                 self.phase = Phase::Failed(Arc::new(DerangError::Died { suspension, source }));
             }
@@ -361,18 +303,11 @@ impl State {
                 Arc::make_mut(own).threads.remove(&thread_id);
                 self.phase.resume(index, Some((thread_id, &own.threads)), self.stops);
             }
-            (Some(_), Events::Exited(exited)) if index == first_program => {
-                self.exit = Some(exited.exit_code);
-                let code = match &mut self.phase {
-                    Phase::Exited { code } => Some(code),
-                    Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Failed(_) | Phase::Detached => None,
-                };
-                code.into_iter().for_each(|code| *code = self.exit);
-            }
+            (Some(_), Events::Exited(exited)) if index == first_program => self.exit = Some(exited.exit_code),
             (Some(_), Events::Terminated(_)) if index == 0 && !self.phase.ended() => {
                 self.phase = match (target, self.exit) {
                     (Target::Attach(_), None) => Phase::Detached,
-                    (Target::Launch(_) | Target::Attach(_), code) => Phase::Exited { code },
+                    (Target::Launch(_) | Target::Attach(_), _) => Phase::Exited,
                 };
             }
             (Some(_), Events::Terminated(_)) if index > 0 => self.finish(index),
@@ -425,7 +360,7 @@ impl Core {
 
     pub(crate) fn read<T>(&self, reader: impl FnOnce(&State) -> T) -> T { reader(&self.state.borrow()) }
 
-    fn first_program(&self) -> usize { usize::from(self.adapter.language == Language::Javascript) }
+    fn first_program(&self) -> usize { usize::from(self.start.language == Language::Javascript) }
 
     fn debuggee<T>(&self, index: usize, reader: impl FnOnce(&Arc<Debuggee>) -> T) -> Result<T, DerangError> {
         self.read(|held| held.debuggees.get(index).map(reader)).ok_or_else(|| Fault::Program { index }.into())
@@ -481,5 +416,6 @@ fn wire_name(value: &impl Serialize) -> String { fmt::from_fn(|formatter| value.
 pub(crate) mod breakpoints;
 mod connection;
 pub(crate) mod inspection;
+mod output;
 pub(crate) mod shutdown;
 pub(crate) mod stops;

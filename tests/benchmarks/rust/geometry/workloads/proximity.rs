@@ -109,14 +109,12 @@ struct Alignment {
 
 fn center(index: u32, side: u32) -> Point3<f64> { Point3::new(f64::from(index % side) * SPACING, f64::from(index / side) * SPACING, 0.0) }
 
-fn placement(point: Point3<f64>) -> Isometry3<f64> { Isometry3::translation(point.x, point.y, point.z) }
-
 fn boxes(placements: impl Iterator<Item = Isometry3<f64>>) -> Assembly {
     let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
     must(Assembly::new(BvhBuildStrategy::Binned, placements.map(|placed| (placed, shape.clone()))).map_err(Refused::joining("assembly refused")))
 }
 
-fn grid(side: u32) -> Assembly { boxes((0..side.pow(2)).map(|index| placement(center(index, side)))) }
+fn grid(side: u32) -> Assembly { boxes((0..side.pow(2)).map(|index| Isometry3::from(center(index, side)))) }
 
 fn ray_batch(count: u32, stride: u32) -> Casting {
     let (rays, expected) = (0..count)
@@ -171,11 +169,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
             let moves = (0..side.pow(2))
                 .step_by(MOVED.strict_cast::<usize>())
-                .map(|index| (index.strict_cast::<usize>(), Some((placement(center(index, side) + Vector3::z() * LIFT), shape.clone()))))
+                .map(|index| (index.strict_cast::<usize>(), Some((Isometry3::from(center(index, side) + Vector3::z() * LIFT), shape.clone()))))
                 .collect();
             Refit { assembly: grid(side), moves, side }
         },
-        |input| input.assembly.place(input.moves.iter().cloned()),
+        |input| input.assembly.place(input.moves.drain(..)),
         |input, output| {
             output.as_ref().map_err(Refused::joining("placement refused"))?;
             let elements = input.side.pow(2);

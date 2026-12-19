@@ -1,10 +1,11 @@
 use core::panic::Location;
 use core::time::Duration;
+use std::collections::BTreeSet;
 use std::process::Output;
 #[cfg(unix)]
 use std::process::Stdio;
 
-use rasm_testing::isolated;
+use rasm_testing::process::isolated;
 use rstest::rstest;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -110,11 +111,9 @@ async fn propagation_headers_are_never_exported_to_child_environment(#[case] pro
             .env("BAGGAGE", "shop=book"),
     )
     .await?;
-    let rows = actual["export"].as_array().ok_or(Location::caller())?;
-    let pairs = rows.iter().map(Value::to_string).collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(pairs, [json!(["OTEL_SERVICE_NAME", "external"]), json!(["OTEL_PROPAGATORS", propagators])].iter().map(Value::to_string).collect());
-    let settings = actual["settings"].as_array().ok_or(Location::caller())?;
-    assert_eq!(settings, &[json!(["CLI_FIXTURE_LOG_TARGET", "stderr"])]);
+    let pairs: BTreeSet<(&str, &str)> = serde_path_to_error::deserialize(&actual["export"])?;
+    assert_eq!(pairs, BTreeSet::from([("OTEL_SERVICE_NAME", "external"), ("OTEL_PROPAGATORS", propagators)]));
+    assert_eq!(actual["settings"], json!([["CLI_FIXTURE_LOG_TARGET", "stderr"]]));
     Ok(())
 }
 

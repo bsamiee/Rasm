@@ -29,7 +29,6 @@ derive-where         = { workspace = true }
 derive_more          = { workspace = true }
 itertools            = { workspace = true }
 typed_floats         = { workspace = true, public = true }
-bytemuck             = { workspace = true }
 glamx                = { workspace = true }
 nalgebra             = { workspace = true, public = true }
 kiddo                = { workspace = true, public = true }

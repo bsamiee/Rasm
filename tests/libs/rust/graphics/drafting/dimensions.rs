@@ -5,11 +5,12 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 use itertools::Itertools as _;
 use kurbo::{Affine, Axis, Circle, Line, Point, Shape as _, Vec2};
-use nonempty_collections::nev;
+use nonempty_collections::{NEVec, nev};
 use rasm_drafting::dimensions::{Arrangement, Dimension, Extension, Measure, Orientation, Size, Sweep, Tolerancing};
+use rasm_drafting::errors::Geometry;
 use rasm_drafting::symbols::{Base, Instance};
 use rasm_drafting::terminators::Head;
-use rasm_drafting::{Annotation, DraftingError, Geometry, draw};
+use rasm_drafting::{Annotation, DraftingError, draw};
 use rasm_drawing::{Element, Placement, Side};
 use rstest::rstest;
 use typed_floats::as_const;
@@ -63,13 +64,13 @@ fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_hea
         .iter()
         .find_map(|element| match element {
             Element::Clip { region, keep: Side::Outside, .. } => Some(region),
-            Element::Clip { keep: Side::Inside, .. }
-            | Element::Stroke { .. }
+            Element::Stroke { .. }
             | Element::Fill { .. }
             | Element::Hatch { .. }
             | Element::Text { .. }
             | Element::Glyphs { .. }
-            | Element::Placed { .. } => None,
+            | Element::Placed { .. }
+            | Element::Clip { keep: Side::Inside, .. } => None,
         })
         .ok_or(Location::caller())?;
     assert_ne!(interruption.winding(Point::new(15.0, 8.0)), 0, "line is interrupted at its central label");
@@ -80,8 +81,8 @@ fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_hea
     assert_eq!(heads.len(), 2, "substitutes at both dimension endpoints");
     iter::zip(heads, [0.0, 3.0]).for_each(|(head, x)| {
         assert_abs_diff_eq!(head.area().abs(), core::f64::consts::PI * 1.25_f64.powi(2), epsilon = 1.0e-2);
-        assert_abs_diff_eq!(head.bounding_box().center().x, x, epsilon = 1.0e-3);
-        assert_abs_diff_eq!(head.bounding_box().center().y, 8.0, epsilon = 1.0e-3);
+        let center = head.bounding_box().center();
+        assert_abs_diff_eq!([center.x, center.y], [x, 8.0], epsilon = 1.0e-3);
     });
     Ok(())
 }
@@ -96,10 +97,7 @@ fn dimension_heads_flip_when_their_label_has_no_room(#[case] length: f64, #[case
     let heads = drawing.graphics[0].elements.iter().filter_map(fill_region).map(|region| (region.bounding_box(), region.area().abs())).sorted_by(|left, right| left.0.x0.total_cmp(&right.0.x0));
     assert_eq!(heads.len(), 2);
     iter::zip(heads, expected).for_each(|((head, area), (low, high))| {
-        assert_abs_diff_eq!(head.x0, low, epsilon = 1.0e-3);
-        assert_abs_diff_eq!(head.x1, high, epsilon = 1.0e-3);
-        assert_abs_diff_eq!(head.center().y, 8.0, epsilon = 1.0e-3);
-        assert_abs_diff_eq!(area, 2.5_f64.powi(2) * 10.0_f64.to_radians().tan(), epsilon = 1.0e-3);
+        assert_abs_diff_eq!([head.x0, head.x1, head.center().y, area], [low, high, 8.0, 2.5_f64.powi(2) * 10.0_f64.to_radians().tan()], epsilon = 1.0e-3);
     });
     Ok(())
 }
@@ -131,10 +129,7 @@ fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tole
         })
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(actual, want);
-    let (upper, lower) = match &runs {
-        [.., upper, lower] => Ok((upper, lower)),
-        _ => Err(Failure::Missing(Location::caller())),
-    }?;
+    let [upper, lower] = runs.last_chunk().ok_or(Location::caller())?;
     assert!(upper.placement.as_coeffs()[5] < lower.placement.as_coeffs()[5], "upper tolerance must appear above lower");
     Ok(())
 }
@@ -167,8 +162,7 @@ fn angular_dimension_distinguishes_interior_from_reflex_and_refuses_parallel_lin
     assert_eq!(glyph_texts(&reflex.graphics[0].elements).join(""), "270°0′");
 
     let parallel = Dimension { measure: Measure::Angular { first: Line::new((0.0, 0.0), (10.0, 0.0)), second: Line::new((0.0, 5.0), (10.0, 5.0)), radius: as_const!(PositiveFinite, 5.0), .. }, .. };
-    let errors = drafting.draw([Annotation::Dimension(parallel)]).err().ok_or(Location::caller())?;
-    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Parallel), .. });
+    assert_matches!(drafting.draw([Annotation::Dimension(parallel)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Parallel), .. }));
     Ok(())
 }
 
@@ -217,8 +211,7 @@ fn arc_length_refuses_non_positive_dimension_radius(#[case] offset: f64) -> Resu
     let mut drafting = Drafting::new()?;
     let arc = kurbo::Arc::new(Point::ORIGIN, Vec2::splat(10.0), 0.0, 1.0, 0.0);
     let dimension = Dimension { measure: Measure::ArcLength { arc, offset, tolerancing: None }, .. };
-    let errors = drafting.draw([Annotation::Dimension(dimension)]).err().ok_or(Location::caller())?;
-    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. });
+    assert_matches!(drafting.draw([Annotation::Dimension(dimension)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. }));
     Ok(())
 }
 
@@ -231,20 +224,14 @@ fn model_dimension_measurement_is_scale_invariant_but_paper_offset_is_fixed(#[ca
     let drawing = draw(&mut drafting.typesetter, &drafting.style, Placement::try_new(Affine::scale(scale))?, [Annotation::Dimension(dimension)])?;
     let elements = &drawing.graphics[0].elements;
     iter::zip(extension_lines(elements)?, [0.0, 40.0 * scale]).for_each(|(extension, x)| {
-        assert_abs_diff_eq!(extension.p0.x, x, epsilon = 1.0e-9);
-        assert_abs_diff_eq!(extension.p1.x, x, epsilon = 1.0e-9);
-        assert_abs_diff_eq!(extension.p0.y, 0.75, epsilon = 1.0e-9);
-        assert_abs_diff_eq!(extension.p1.y, 11.5, epsilon = 1.0e-9);
+        assert_abs_diff_eq!([extension.p0.x, extension.p1.x, extension.p0.y, extension.p1.y], [x, x, 0.75, 11.5], epsilon = 1.0e-9);
     });
     let (path, pen) = match elements {
         [_, _, Element::Stroke { path, pen, .. }, ..] => Ok((path, pen)),
         _ => Err(Location::caller()),
     }?;
     let line = first_line(path).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(line.p0.x, 0.0);
-    assert_abs_diff_eq!(line.p1.x, 40.0 * scale);
-    assert_abs_diff_eq!(line.p0.y, 10.0);
-    assert_abs_diff_eq!(line.p1.y, 10.0);
+    assert_abs_diff_eq!([line.p0.x, line.p1.x, line.p0.y, line.p1.y], [0.0, 40.0 * scale, 10.0, 10.0]);
     assert_abs_diff_eq!(pen.width.get(), 0.25);
     assert_eq!(glyph_texts(elements).collect::<Vec<_>>(), ["40.0"]);
     Ok(())
@@ -258,8 +245,7 @@ fn ordinate_and_level_dimensions_format_signed_coordinates_and_refuse_too_short_
     assert_eq!(glyph_texts(&drawn.graphics[0].elements).join(""), "15.0");
 
     let too_close = Dimension { measure: Measure::Ordinate { origin: Point::ORIGIN, feature: Point::new(15.0, 0.0), axis: Axis::Horizontal, end: Point::new(15.0, 0.2), tolerancing: None }, .. };
-    let errors = drafting.draw([Annotation::Dimension(too_close)]).err().ok_or(Location::caller())?;
-    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Gap), .. });
+    assert_matches!(drafting.draw([Annotation::Dimension(too_close)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Gap), .. }));
 
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><text id="elev" x="2" y="8" font-family="Libertinus Serif" font-size="6" fill="#000000">0.0</text></svg>"##;
     let def = Arc::new(drafting.define(svg, &Base::Origin)?);

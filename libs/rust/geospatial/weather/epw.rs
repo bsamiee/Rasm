@@ -19,16 +19,16 @@ use serde_with::{DeserializeAs, DeserializeFromStr, SerializeAs, serde_as};
 use uom::si::angle::degree;
 use uom::si::available_energy::kilojoule_per_kilogram;
 use uom::si::f64::{
-    Angle, AvailableEnergy, Frequency, HeatFluxDensity, Illuminance, Length, Luminance, MassDensity, Pressure, Ratio, SpecificHeatCapacity, TemperatureInterval, ThermalConductivity,
+    Angle, AvailableEnergy, Frequency, Illuminance, Length, Luminance, MassDensity, Pressure, RadiantExposure, Ratio, SpecificHeatCapacity, TemperatureInterval, ThermalConductivity,
     ThermodynamicTemperature, Time, Velocity,
 };
 use uom::si::frequency::cycle_per_hour;
-use uom::si::heat_flux_density::watt_per_square_meter;
 use uom::si::illuminance::lux;
 use uom::si::length::{centimeter, kilometer, meter, millimeter};
 use uom::si::luminance::candela_per_square_meter;
 use uom::si::mass_density::kilogram_per_cubic_meter;
 use uom::si::pressure::pascal;
+use uom::si::radiant_exposure::watt_hour_per_square_meter;
 use uom::si::ratio::{part_per_thousand, percent, ratio};
 use uom::si::specific_heat_capacity::joule_per_kilogram_kelvin;
 use uom::si::thermal_conductivity::watt_per_meter_kelvin;
@@ -38,8 +38,9 @@ use uom::si::{temperature_interval, time};
 use validated::Validated;
 
 use crate::design::{self, Design};
-use crate::series::{aligned, length, runs};
-use crate::{Ceiling, Hour, HourDefect, Hours, Malformed, Record, Refusal, WeatherError, redated, refused};
+use crate::errors::refused;
+use crate::series::{aligned, length, redated, runs};
+use crate::{Ceiling, Hour, HourDefect, Hours, Malformed, Record, Refusal, WeatherError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -200,66 +201,90 @@ pub struct Ground {
     pub monthly: [ThermodynamicTemperature; 12],
 }
 
-#[serde_with::apply(
-    Option<ThermodynamicTemperature> => #[serde_as(as = "Coded<Temperature, 1>")],
-    Option<HeatFluxDensity> => #[serde_as(as = "Coded<Irradiance, 0>")],
-    Option<Illuminance> => #[serde_as(as = "Coded<Daylight, 0>")],
-)]
-#[serde_with::serde_as]
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Row {
-    year: i16,
-    month: i8,
-    day: i8,
-    hour: i8,
-    minute: i8,
-    flags: Option<String>,
-    dry_bulb: Option<ThermodynamicTemperature>,
-    dew_point: Option<ThermodynamicTemperature>,
-    #[serde_as(as = "Coded<Humidity, 0>")]
-    relative_humidity: Option<Ratio>,
-    #[serde_as(as = "Coded<Barometric, 0>")]
-    pressure: Option<Pressure>,
-    extraterrestrial_horizontal: Option<HeatFluxDensity>,
-    extraterrestrial_normal: Option<HeatFluxDensity>,
-    infrared: Option<HeatFluxDensity>,
-    global_irradiance: Option<HeatFluxDensity>,
-    direct_irradiance: Option<HeatFluxDensity>,
-    diffuse_irradiance: Option<HeatFluxDensity>,
-    global_illuminance: Option<Illuminance>,
-    direct_illuminance: Option<Illuminance>,
-    diffuse_illuminance: Option<Illuminance>,
-    #[serde_as(as = "Coded<Zenith, 0>")]
-    zenith_luminance: Option<Luminance>,
-    #[serde_as(as = "Coded<Direction, 0>")]
-    wind_direction: Option<Angle>,
-    #[serde_as(as = "Coded<Speed, 1>")]
-    wind_speed: Option<Velocity>,
-    #[serde_as(as = "Coded<Cover, 0>")]
-    total_sky_cover: Option<Ratio>,
-    #[serde_as(as = "Coded<Cover, 0>")]
-    opaque_sky_cover: Option<Ratio>,
-    #[serde_as(as = "Coded<Visibility, 1>")]
-    visibility: Option<Length>,
-    #[serde_as(as = "Ceilings")]
-    ceiling: Option<Ceiling>,
-    observation: Option<i8>,
-    present_weather: String,
-    #[serde_as(as = "Coded<Water, 0>")]
-    precipitable_water: Option<Length>,
-    #[serde_as(as = "Coded<Aerosol, 4>")]
-    aerosol_optical_depth: Option<Ratio>,
-    #[serde_as(as = "Coded<Snow, 0>")]
-    snow_depth: Option<Length>,
-    #[serde_as(as = "Coded<Days, 0>")]
-    since_snowfall: Option<Time>,
-    #[serde_as(as = "Coded<Albedo, 3>")]
-    albedo: Option<Ratio>,
-    #[serde_as(as = "Coded<Water, 1>")]
-    precipitation: Option<Length>,
-    #[serde_as(as = "Coded<Accumulation, 1>")]
-    precipitation_period: Option<Time>,
+macro_rules! observations {
+    ($($field:ident: $value:ty => $codec:literal $(=> $conversion:ident)?),* $(,)?) => {
+        #[serde_as]
+        #[derive(Default, Serialize, Deserialize)]
+        #[serde(default)]
+        struct Row<F = Option<String>> {
+            year: i16,
+            month: i8,
+            day: i8,
+            hour: i8,
+            minute: i8,
+            flags: F,
+            $(#[serde_as(as = $codec)] $field: $value,)*
+        }
+
+        impl Row {
+            fn hour(self, offset: Offset, span: SignedDuration) -> Result<Hour, Malformed> {
+                let duration = Time::new::<time::second>(span.as_secs_f64());
+                let minute = match span {
+                    hour if hour == SignedDuration::from_hours(1) => 59,
+                    _ => self.minute.saturating_sub(1),
+                };
+                let last = civil::DateTime::new(self.year, self.month, self.day, self.hour.saturating_sub(1), minute, 0, 0)?;
+                let end = offset.to_timestamp(last.checked_add(SignedDuration::from_mins(1))?)?;
+                Ok(Hour {
+                    interval: Range { start: end.checked_sub(span)?, end },
+                    flags: self.flags,
+                    $($field: observations!(@read self.$field, duration $(, $conversion)?),)*
+                })
+            }
+        }
+
+        impl<'flags> Row<Option<&'flags str>> {
+            fn at(hour: &'flags Hour, year: i16, local: civil::DateTime, span: SignedDuration) -> Self {
+                let duration = Time::new::<time::second>(span.as_secs_f64());
+                Self {
+                    year,
+                    month: local.month(),
+                    day: local.day(),
+                    hour: local.hour() + 1,
+                    minute: local.minute() + span.as_mins().strict_cast::<i8>(),
+                    flags: hour.flags.as_deref(),
+                    $($field: observations!(@write hour.$field, duration $(, $conversion)?),)*
+                }
+            }
+        }
+    };
+    (@read $value:expr, $duration:ident) => { $value };
+    (@read $value:expr, $duration:ident, radiation) => { $value.map(|exposure| exposure / $duration) };
+    (@read $value:expr, $duration:ident, weather) => { $value.1.filter(|_| $value.0 == Some(0)) };
+    (@write $value:expr, $duration:ident) => { $value };
+    (@write $value:expr, $duration:ident, radiation) => { $value.map(|flux| flux * $duration) };
+    (@write $value:expr, $duration:ident, weather) => { (Some($value.map_or(9, |_| 0)), $value) };
+}
+
+observations! {
+    dry_bulb: Option<ThermodynamicTemperature> => "Coded<Temperature, 1>",
+    dew_point: Option<ThermodynamicTemperature> => "Coded<Temperature, 1>",
+    relative_humidity: Option<Ratio> => "Coded<Humidity, 0>",
+    pressure: Option<Pressure> => "Coded<Barometric, 0>",
+    extraterrestrial_horizontal: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
+    extraterrestrial_normal: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
+    infrared: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
+    global_irradiance: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
+    direct_irradiance: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
+    diffuse_irradiance: Option<RadiantExposure> => "Coded<Radiation, 0>" => radiation,
+    global_illuminance: Option<Illuminance> => "Coded<Daylight, 0>",
+    direct_illuminance: Option<Illuminance> => "Coded<Daylight, 0>",
+    diffuse_illuminance: Option<Illuminance> => "Coded<Daylight, 0>",
+    zenith_luminance: Option<Luminance> => "Coded<Zenith, 0>",
+    wind_direction: Option<Angle> => "Coded<Direction, 0>",
+    wind_speed: Option<Velocity> => "Coded<Speed, 1>",
+    total_sky_cover: Option<Ratio> => "Coded<Cover, 0>",
+    opaque_sky_cover: Option<Ratio> => "Coded<Cover, 0>",
+    visibility: Option<Length> => "Coded<Visibility, 1>",
+    ceiling: Option<Ceiling> => "Ceilings",
+    present_weather: (Option<i8>, Option<[u8; 9]>) => "(_, WeatherCodes)" => weather,
+    precipitable_water: Option<Length> => "Coded<Water, 0>",
+    aerosol_optical_depth: Option<Ratio> => "Coded<Aerosol, 4>",
+    snow_depth: Option<Length> => "Coded<Snow, 0>",
+    since_snowfall: Option<Time> => "Coded<Days, 0>",
+    albedo: Option<Ratio> => "Coded<Albedo, 3>",
+    precipitation: Option<Length> => "Coded<Water, 1>",
+    precipitation_period: Option<Time> => "Coded<Accumulation, 1>",
 }
 
 struct Coded<C, const DECIMALS: usize>(PhantomData<C>);
@@ -267,6 +292,8 @@ struct Coded<C, const DECIMALS: usize>(PhantomData<C>);
 pub(crate) struct Stated<C, const DECIMALS: usize>(PhantomData<C>);
 
 struct Ceilings;
+
+struct WeatherCodes;
 
 macro_rules! columns {
     ($($column:ident($quantity:ty, $unit:ty $(, $missing:expr $(, per $scale:expr)?)?);)*) => {$(
@@ -285,7 +312,7 @@ columns! {
     Temperature(ThermodynamicTemperature, degree_celsius, 99.9);
     Humidity(Ratio, percent, 999.0);
     Barometric(Pressure, pascal, 999_999.0);
-    Irradiance(HeatFluxDensity, watt_per_square_meter, 9999.0);
+    Radiation(RadiantExposure, watt_hour_per_square_meter, 9999.0);
     Daylight(Illuminance, lux, 999_900.0);
     Zenith(Luminance, candela_per_square_meter, 9999.0);
     Direction(Angle, degree, 999.0);
@@ -370,41 +397,32 @@ impl SerializeAs<Option<Ceiling>> for Ceilings {
     }
 }
 
+impl<'de> DeserializeAs<'de, Option<[u8; 9]>> for WeatherCodes {
+    fn deserialize_as<D>(deserializer: D) -> Result<Option<[u8; 9]>, D::Error>
+    where D: Deserializer<'de> {
+        <&str>::deserialize(deserializer)
+            .map(|stated| stated.trim_matches(|code: char| code.is_whitespace() || matches!(code, '\'' | '"')).bytes().map(|code| code.checked_sub(b'0').unwrap_or(9).min(9)).collect_array())
+    }
+}
+
+impl SerializeAs<Option<[u8; 9]>> for WeatherCodes {
+    fn serialize_as<S>(source: &Option<[u8; 9]>, serializer: S) -> Result<S::Ok, S::Error>
+    where S: Serializer {
+        serializer.collect_str(&source.unwrap_or([9; 9]).iter().format(""))
+    }
+}
+
 // --- [TABLES] --------------------------------------------------------------------------
 
 const CEILINGS: [(u32, Option<Ceiling>); 3] = [(99_999, None), (88_888, Some(Ceiling::Cirroform)), (77_777, Some(Ceiling::Unlimited))];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-macro_rules! transferred {
-    ($record:ident { $($set:tt)* } from $source:ident) => {
-        transferred!($record { $($set)* } from $source:
-            dry_bulb, dew_point, relative_humidity, pressure, extraterrestrial_horizontal, extraterrestrial_normal, infrared, global_irradiance, direct_irradiance, diffuse_irradiance,
-            global_illuminance, direct_illuminance, diffuse_illuminance, zenith_luminance, wind_direction, wind_speed, total_sky_cover, opaque_sky_cover, visibility, ceiling,
-            precipitable_water, aerosol_optical_depth, snow_depth, since_snowfall, albedo, precipitation, precipitation_period
-        )
-    };
-    ($record:ident { $($set:tt)* } from $source:ident: $($field:ident),*) => {
-        $record { $($set)* $($field: $source.$field),* }
-    };
-}
-
 pub fn read<R>(reader: R) -> Result<Epw, WeatherError>
 where R: io::Read {
-    fn header<T, F>(headers: &[(Keyword, StringRecord)], keyword: Keyword, decode: F) -> Validated<T, (Record, Malformed)>
-    where F: FnOnce(&StringRecord, &StringRecord) -> Result<T, Malformed> {
-        Validated::from(
-            headers
-                .iter()
-                .find(|&&(stated, _)| stated == keyword)
-                .ok_or(Malformed::Absent)
-                .and_then(|(_, line)| {
-                    let mut record = line.clone();
-                    record.trim();
-                    decode(line, &record)
-                })
-                .map_err(|malformed| (Record::Header(keyword), malformed)),
-        )
+    fn header<T>(headers: &[(Keyword, StringRecord)], keyword: Keyword, decode: impl FnOnce(&StringRecord) -> Result<T, Malformed>) -> Validated<T, (Record, Malformed)> {
+        let stated = headers.iter().find_map(|(stated, record)| (*stated == keyword).then_some(record));
+        Validated::from(stated.ok_or(Malformed::Absent).and_then(decode).map_err(|malformed| (Record::Header(keyword), malformed)))
     }
 
     fn repeated<T>(record: &StringRecord, preceding: usize) -> Result<impl Iterator<Item = T>, csv::Error>
@@ -412,52 +430,44 @@ where R: io::Read {
         record.iter().skip(preceding).collect::<StringRecord>().deserialize::<Vec<Option<T>>>(None).map(|stated| stated.into_iter().flatten())
     }
 
-    let (headers, rows): (Vec<_>, Vec<_>) = ReaderBuilder::new().has_headers(false).flexible(true).from_reader(reader).byte_records().process_results(|lines| {
-        lines.partition_map(|record| {
-            let position = record.position().cloned();
-            let mut record = StringRecord::from_byte_record_lossy(record);
-            record.set_position(position);
-            match record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim()))) {
-                Some(Ok(keyword)) => Either::Left((keyword, record)),
-                None | Some(Err(value::Error { .. })) => Either::Right(record),
+    let classified = |record: csv::ByteRecord| {
+        let position = record.position().cloned();
+        let line = Record::Row(position.as_ref().map_or_default(csv::Position::line));
+        let mut record = StringRecord::from_byte_record_lossy(record);
+        let keyword = record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim())));
+        record.set_position(position);
+        match keyword {
+            Some(Ok(comment @ (Keyword::FirstComment | Keyword::SecondComment))) => Either::Left((comment, record)),
+            Some(Ok(header @ (Keyword::Location | Keyword::DesignConditions | Keyword::Periods | Keyword::GroundTemperatures | Keyword::Holidays | Keyword::DataPeriods))) => {
+                record.trim();
+                Either::Left((header, record))
             }
-        })
-    })?;
-    let location = header(&headers, Keyword::Location, |_, record| {
+            None | Some(Err(value::Error { .. })) => {
+                record.trim();
+                Either::Right((line, record.deserialize::<Row>(None)))
+            }
+        }
+    };
+    let (headers, rows): (Vec<_>, Vec<_>) = ReaderBuilder::new().has_headers(false).flexible(true).from_reader(reader).byte_records().process_results(|lines| lines.partition_map(classified))?;
+    let location = header(&headers, Keyword::Location, |record| {
         let (_, station, position, zone, elevation) = record.deserialize::<(IgnoredAny, Station, Position, f64, Elevation)>(None)?;
         Ok((station, position, Offset::try_from(SignedDuration::try_from_secs_f64(Time::new::<time::hour>(zone).get::<time::second>())?)?, elevation))
     });
-    let data = header(&headers, Keyword::DataPeriods, |_, record| {
+    let data = header(&headers, Keyword::DataPeriods, |record| {
         let (_, _, per_hour, _, weekday) = record.deserialize::<(IgnoredAny, IgnoredAny, NonZero<u8>, IgnoredAny, &str)>(None)?;
-        Ok((per_hour, named(BrokenDownTime::weekday, "%a", Term::Weekday, weekday)?))
+        let stated_year = record.iter().skip(5).take(2).filter_map(|date| date.split('/').nth(2)).any(|year| year.parse::<i16>().is_ok());
+        Ok((per_hour, named(BrokenDownTime::weekday, "%a", Term::Weekday, weekday)?, stated_year))
     });
-    let hour = location.iter().next().zip(data.iter().next()).map(|(&(_, _, offset, _), &(per_hour, _))| {
-        let span = SignedDuration::from_hours(1).div_f64(f64::from(per_hour.get()));
-        move |row: Row| -> Result<Hour, Malformed> {
-            let elapsed = match per_hour {
-                NonZero::<u8>::MIN => span,
-                _ => SignedDuration::from_mins(i64::from(row.minute)),
-            };
-            let end = offset.to_timestamp(civil::DateTime::new(row.year, row.month, row.day, row.hour.saturating_sub(1), 0, 0, 0)?.checked_add(elapsed)?)?;
-            Ok(transferred!(Hour {
-                interval: Range { start: end.checked_sub(span)?, end },
-                present_weather: row
-                    .present_weather
-                    .trim_matches(|stated: char| stated.is_whitespace() || matches!(stated, '\'' | '"'))
-                    .bytes()
-                    .map(|code| code.checked_sub(b'0').unwrap_or(9).min(9))
-                    .collect_array::<9>()
-                    .filter(|_| row.observation == Some(0)),
-                flags: row.flags,
-            } from row))
-        }
+    let hour = location.iter().next().zip(data.iter().next()).map(|(&(_, _, offset, _), &(per_hour, ..))| {
+        let span = SignedDuration::from_hours(1) / i32::from(per_hour.get());
+        move |row: Row| row.hour(offset, span)
     });
-    let design = header(&headers, Keyword::DesignConditions, |_, record| Ok(design::decode(&record.iter().skip(1).collect())?));
-    let periods = header(&headers, Keyword::Periods, |_, record| {
+    let design = header(&headers, Keyword::DesignConditions, |record| Ok(design::decode(&record.iter().skip(1).collect())?));
+    let periods = header(&headers, Keyword::Periods, |record| {
         Ok(repeated::<(String, Kind, Day, Day)>(record, 2)?.map(|(name, kind, start, last)| Period { name, kind, days: RangeInclusive { start, last } }).collect_vec())
     });
-    let ground = header(&headers, Keyword::GroundTemperatures, |_, record| Ok(repeated::<Ground>(record, 2)?.collect_vec()));
-    let calendar = header(&headers, Keyword::Holidays, |_, record| {
+    let ground = header(&headers, Keyword::GroundTemperatures, |record| Ok(repeated::<Ground>(record, 2)?.collect_vec()));
+    let calendar = header(&headers, Keyword::Holidays, |record| {
         let (_, _, start, last) = record.deserialize::<(IgnoredAny, IgnoredAny, &str, &str)>(None)?;
         let saving = match start.trim_start_matches('0') {
             "" => None,
@@ -465,50 +475,38 @@ where R: io::Read {
         };
         Ok((saving, repeated::<(String, Day)>(record, 5)?.collect_vec()))
     });
-    let comment = |stated| header(&headers, stated, |line, _| Ok(line.iter().skip(1).join(",")));
+    let comment = |stated| header(&headers, stated, |line| Ok(line.iter().skip(1).join(",")));
     let comments = comment(Keyword::FirstComment).map2(comment(Keyword::SecondComment), |first, second| [first, second]);
     let decoded = rows
         .into_iter()
-        .filter_map(|mut record| {
-            record.trim();
-            record
-                .deserialize::<Row>(None)
-                .map_err(Malformed::Csv)
-                .and_then(|row| hour.as_ref().map(|hour| hour(row)).transpose())
-                .map_err(|malformed| (Record::Row(record.position().map_or_default(csv::Position::line)), malformed))
-                .transpose()
-        })
+        .filter_map(|(line, row)| row.map_err(Malformed::Csv).and_then(|row| hour.as_ref().map(|hour| hour(row)).transpose()).map_err(|malformed| (line, malformed)).transpose())
         .collect::<Validated<Vec<Hour>, _>>();
-    let (((station, position, offset, elevation), design, periods, ground), (daylight_saving, holidays), comments, ((_, weekday), records)) = location
+    let (((station, position, offset, elevation), design, periods, ground), (daylight_saving, holidays), comments, ((_, weekday, stated_year), mut records)) = location
         .map4(design, periods, ground, |location, design, periods, ground| (location, design, periods, ground))
         .map4(calendar, comments, data.map2(decoded, |data, records| (data, records)), |stated, calendar, comments, series| (stated, calendar, comments, series))
         .ok()?;
     let zone = TimeZone::fixed(offset);
-    let discontinuous = runs(&records).nth(1).is_some();
-    let (years, records) = match discontinuous.then_some(()) {
-        None => (None, records),
-        Some(()) => {
-            let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).collect::<Result<Vec<_>, _>>()?;
-            let start = |record: &Hour| zone.to_datetime(record.interval.start);
-            let within = |record: &Hour| {
-                let local = start(record);
-                (local.month(), local.day(), local.time())
-            };
-            let cycles = records
-                .chunk_by(|earlier, later| within(earlier) <= within(later))
-                .scan(None, |previous: &mut Option<i16>, cycle| {
-                    let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year + 1);
-                    let leap = cycle.iter().any(|record| matches!(within(record), (2, 29, _)));
-                    let year = (first..=civil::Date::MAX.year()).find(|&year| !leap || civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first);
-                    *previous = Some(year);
-                    Some((year, cycle.len()))
-                })
-                .collect_vec();
-            let normalized =
-                iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<Vec<_>, _>>()?;
-            (Some(years), normalized)
-        }
+    let start = |record: &Hour| offset.to_datetime(record.interval.start);
+    let within = |record: &Hour| {
+        let local = start(record);
+        (local.month(), local.day(), local.time())
     };
+    let years = (!stated_year && runs(&records).nth(1).is_some())
+        .then(|| -> Result<_, jiff::Error> {
+            let years = records.iter().map(|record| start(record).year()).collect_vec();
+            records.chunk_by_mut(|earlier, later| within(earlier) <= within(later)).try_fold(None, |previous: Option<i16>, cycle| {
+                let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year + 1);
+                let leap = cycle.iter().any(|record| matches!(within(record), (2, 29, _)));
+                let year = (first..=civil::Date::MAX.year()).find(|&year| !leap || civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first);
+                cycle.iter_mut().try_for_each(|record| {
+                    record.interval = redated(record.interval, &zone, year)?;
+                    Ok::<_, jiff::Error>(())
+                })?;
+                Ok::<_, jiff::Error>(Some(year))
+            })?;
+            Ok(years)
+        })
+        .transpose()?;
     Ok(Epw { station, design, periods, ground, daylight_saving, holidays, comments, weekday, years, hours: Hours::try_new(Place { position, elevation, zone }, records)? })
 }
 
@@ -537,13 +535,15 @@ where W: io::Write {
     .collect::<Validated<Vec<_>, _>>()
     .ok()?;
     refused(years.as_ref().filter(|years| years.len() != series.len()).map(|years| Refusal::Years { stated: years.len(), hours: series.len() }))?;
-    let dated = series.iter().map(|record| offset.to_datetime(record.interval.end).checked_sub(minute)).collect::<Result<Vec<_>, _>>()?;
-    let year = |index, before: civil::DateTime| years.as_ref().and_then(|stated| stated.get(index).copied()).unwrap_or_else(|| before.year());
-    let spanning_years = matches!(runs(series).exactly_one(), Ok(([first, .., last], _))
-        if offset.to_datetime(first.interval.start).year() != offset.to_datetime(last.interval.start).year());
-    let date = |(index, &before): (usize, &civil::DateTime)| {
+    let dated = |record: &Hour| offset.to_datetime(record.interval.start);
+    let source_year = |index, before: civil::DateTime| years.as_ref().and_then(|stated| stated.get(index).copied()).unwrap_or_else(|| before.year());
+    let dated_period = years.is_none() && (runs(series).nth(1).is_some() || matches!(series, [first, .., last] if dated(first).year() != dated(last).year()));
+    let date = |before: civil::DateTime| {
         let (month, day) = (before.month(), before.day());
-        spanning_years.then(|| year(index, before)).map_or_else(|| format!("{month:>2}/{day:>2}"), |year| format!("{month}/{day}/{year}"))
+        match before.year() {
+            year if dated_period => format!("{month}/{day}/{year}"),
+            _ => format!("{month:>2}/{day:>2}"),
+        }
     };
     let located = (place.position.latitude(), place.position.longitude(), Time::new::<time::second>(f64::from(offset.seconds())), *place.elevation);
     let mut output = WriterBuilder::new().has_headers(false).flexible(true).from_writer(writer);
@@ -551,24 +551,16 @@ where W: io::Write {
     output.serialize((Keyword::DesignConditions, design::encode(design.as_ref())))?;
     output.serialize((Keyword::Periods, periods.len(), periods.iter().map(|Period { name, kind, days }| (name, kind, days.start, days.last)).collect_vec()))?;
     output.serialize((Keyword::GroundTemperatures, ground.len(), ground))?;
-    let leap = ["No", "Yes"][usize::from(dated.iter().any(|stated| (stated.month(), stated.day()) == (2, 29)))];
+    let leap = ["No", "Yes"][usize::from(series.iter().map(dated).any(|stated| (stated.month(), stated.day()) == (2, 29)))];
     output.serialize((Keyword::Holidays, leap, saving.unwrap_or([Day::Ordinal(0); 2]), holidays.len(), holidays))?;
     output.serialize((Keyword::FirstComment, first_comment))?;
     output.serialize((Keyword::SecondComment, second_comment))?;
     let opening = civil::Date::ZERO.nth_weekday(1, *weekday)?.strftime("%A").to_string();
-    let period = (dated.first().map(|start| date((0, start))), dated.last().map(|last| date((dated.len() - 1, last))));
+    let period = (series.first().map(dated).map(date), series.last().map(dated).map(date));
     output.serialize((Keyword::DataPeriods, 1, hour.as_mins() / step.as_mins(), "Data", opening, period))?;
-    iter::zip(series, dated).enumerate().try_for_each(|(index, (record, before))| {
-        output.serialize(transferred!(Row {
-            year: year(index, before),
-            month: before.month(),
-            day: before.day(),
-            hour: before.hour() + 1,
-            minute: before.minute() + 1,
-            flags: record.flags.clone(),
-            observation: Some(record.present_weather.map_or(9, |_| 0)),
-            present_weather: record.present_weather.unwrap_or([9; 9]).iter().join(""),
-        } from record))
+    series.iter().enumerate().try_for_each(|(index, record)| {
+        let local = dated(record);
+        output.serialize(Row::at(record, source_year(index, local), local, step))
     })?;
     output.flush().map_err(|source| WeatherError::Csv(source.into()))
 }

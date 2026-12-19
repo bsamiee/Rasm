@@ -2,11 +2,12 @@ use std::io;
 #[cfg(unix)]
 use std::process::Stdio;
 
+use futures::future::join;
 use proptest::{prop_assert_eq, property_test};
 use rasm_cli::process::{Group, lines};
 use rstest::rstest;
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::runtime::Builder;
 use tokio::time::timeout;
 
@@ -25,6 +26,25 @@ enum StandardStream {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+async fn records(input: impl AsyncRead + Unpin, limit: u64) -> Vec<String> {
+    let mut received = Vec::new();
+    lines(input, limit, |line| received.push(line.to_owned())).await;
+    received
+}
+
+async fn exchange(mut reader: impl AsyncRead + Unpin, mut writer: impl AsyncWrite + Unpin, input: &[u8]) -> io::Result<Vec<u8>> {
+    let sending = async move {
+        writer.write_all(input).await?;
+        writer.shutdown().await
+    };
+    let reading = async move {
+        let mut received = Vec::new();
+        reader.read_to_end(&mut received).await.map(|_| received)
+    };
+    let (sent, received) = join(sending, reading).await;
+    sent.and(received)
+}
+
 #[rstest]
 #[case::empty(b"", 8, &[])]
 #[case::zero_limit(b"data\n", 0, &[])]
@@ -42,28 +62,23 @@ enum StandardStream {
 #[case::malformed(b"a\xffz\n", 8, &["a�z"])]
 #[tokio::test]
 async fn bounded_lines_keep_one_record_per_delimiter(#[case] bytes: &[u8], #[case] limit: u64, #[case] expected: &[&str]) {
-    let mut got = Vec::new();
-    lines(bytes, limit, |line| got.push(line.to_owned())).await;
-    assert_eq!(got, expected, "line limit {limit}, bytes {bytes:?}");
+    assert_eq!(records(bytes, limit).await, expected, "line limit {limit}, bytes {bytes:?}");
 }
 
 #[tokio::test]
 async fn read_failure_keeps_preceding_complete_records() {
     let reader = tokio_test::io::Builder::new().read(b"first\npartial").read_error(io::ErrorKind::ConnectionReset.into()).build();
-    let mut got = Vec::new();
-    lines(reader, 16, |line| got.push(line.to_owned())).await;
-    assert_eq!(got, ["first"]);
+    assert_eq!(records(reader, 16).await, ["first"]);
 }
 
 #[tokio::test]
 async fn split_async_reads_reassemble_utf8_and_crlf() -> Result<(), Failure> {
     let (mut writer, reader) = tokio::io::duplex(1);
-    let mut got = Vec::new();
     let sending = async {
         writer.write_all("aé\r\nx \n".as_bytes()).await?;
         writer.shutdown().await
     };
-    let (sent, ()) = timeout(BOUND, async { tokio::join!(sending, lines(reader, 8, |line| got.push(line.to_owned()))) }).await?;
+    let (sent, got) = timeout(BOUND, async { tokio::join!(sending, records(reader, 8)) }).await?;
     sent?;
     assert_eq!(got, ["aé", "x "]);
     Ok(())
@@ -74,34 +89,22 @@ fn unicode_records_keep_whole_character_prefixes(#[strategy = "[^\\r\\n]{0,64}"]
     let expected = [&first, &second].map(|record| record.char_indices().take_while(|(offset, character)| offset + character.len_utf8() <= limit).map(|(_, character)| character).collect::<String>());
     let input = format!("{first}\n{second}\n");
     let runtime = Builder::new_current_thread().build()?;
-    let mut got = Vec::new();
-    runtime.block_on(lines(input.as_bytes(), limit.try_into()?, |line| got.push(line.to_owned())));
+    let got = runtime.block_on(records(input.as_bytes(), limit.try_into()?));
     prop_assert_eq!(got, expected, "line limit {}, input {:?}", limit, input);
 }
 
 #[tokio::test]
 async fn a_record_larger_than_the_internal_buffer_does_not_create_extra_records() {
     let input = format!("{}\nnext\n", "z".repeat(40_000));
-    let mut got = Vec::new();
-    lines(input.as_bytes(), 4, |line| got.push(line.to_owned())).await;
-    assert_eq!(got, ["zzzz", "next"]);
+    assert_eq!(records(input.as_bytes(), 4).await, ["zzzz", "next"]);
 }
 
 #[tokio::test]
 async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let (mut child, mut reader, mut writer) = Group::connected(peer(folder.path(), "echo"), BUFFER, GRACE)?;
+    let (mut child, reader, writer) = Group::connected(peer(folder.path(), "echo"), BUFFER, GRACE)?;
     let payload = (0_u32..150_000).flat_map(u32::to_be_bytes).collect::<Vec<_>>();
-    let mut received = Vec::new();
-    let bytes = &payload;
-    let sending = async move {
-        writer.write_all(bytes).await?;
-        writer.shutdown().await
-    };
-    let (sent, received_size) = timeout(BOUND, async { tokio::join!(sending, reader.read_to_end(&mut received)) }).await?;
-    sent?;
-    received_size?;
-    assert_eq!(received, payload);
+    assert_eq!(timeout(BOUND, exchange(reader, writer, &payload)).await??, payload);
     assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
     Ok(())
 }
@@ -128,11 +131,8 @@ async fn standard_streams_preserve_binary_bytes_until_eof(#[case] stream: Standa
     let (status, echoed) = timeout(BOUND, async {
         match stream {
             StandardStream::Socket => {
-                let (mut child, mut read, mut write) = Group::connected(command, BUFFER, GRACE)?;
-                write.write_all(input).await?;
-                write.shutdown().await?;
-                let mut echoed = Vec::new();
-                read.read_to_end(&mut echoed).await?;
+                let (mut child, reader, writer) = Group::connected(command, BUFFER, GRACE)?;
+                let echoed = exchange(reader, writer, input).await?;
                 Ok::<_, Failure>((child.wait().await?, echoed))
             }
             StandardStream::Pipe => {

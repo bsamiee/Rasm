@@ -4,18 +4,33 @@ use core::panic::Location;
 use approx::assert_abs_diff_eq;
 use kurbo::Shape as _;
 use linesweeper::BinaryOp;
-use nalgebra::{Isometry3, Orthographic3, Perspective3, Point2, Point3, Unit, Vector3};
+use nalgebra::{Isometry3, Perspective3, Point2, Point3, Unit, Vector3};
 use proptest::{prop_assert, prop_oneof, property_test};
 use rasm_drawing::regions;
 use rasm_drawing::regions::Region;
-use rasm_drawing::views::{Body, Projection, shadows};
+use rasm_drawing::views::{Body, Face, Projection, View, shadows};
 use rstest::rstest;
 use typed_floats::as_const;
+use typed_floats::tf64::StrictlyPositiveFinite;
 
-use super::{TOLERANCE, body_area, box_solid, extruded, move_solid, rigid_motion, view};
+use super::{TOLERANCE, body_area, box_solid, extruded, move_solid, rigid_motion, square_projection, unit_cube, view};
 use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn grazing_tower_view(tolerance: StrictlyPositiveFinite) -> Result<View, Failure> {
+    let ground = box_solid([-20.0, -20.0, -0.5], [40.0, 40.0, 0.5])?;
+    let tower = box_solid([-1.0, 2.0, 0.0], [2.0, 2.0, 3.0])?;
+    let eye = Isometry3::look_at_rh(&Point3::new(0.0, -1.5, 1.0), &Point3::new(0.0, 5.0, 1.0), &Vector3::z());
+    let projection = Projection::Perspective { volume: Perspective3::new(1.0, core::f64::consts::FRAC_PI_2, 0.5, 40.0), .. };
+    view(eye, projection, [Body::Solid(ground), Body::Solid(tower)], tolerance)
+}
+
+fn shadow_footprints(shaded: &[Face], visible: &[Face]) -> Result<(Region, Region), Failure> {
+    let [shadow, visibility] = [shaded, visible].try_map(|faces| Region::union(faces.iter().map(|face| &face.region), TOLERANCE))?;
+    let outside = regions::boolean(&shadow, [&visibility], BinaryOp::Difference, TOLERANCE)?;
+    Ok((shadow, outside))
+}
 
 #[rstest]
 #[case::east(1.0, 0.0, 1.0)]
@@ -26,7 +41,7 @@ fn vertical_plate_ground_shadow_area_varies_with_sun_direction(#[case] sx: f64, 
     let ground = box_solid([-4.0, -4.0, -0.5], [8.0, 8.0, 0.5])?;
     let plate = box_solid([0.0, 0.0, 0.0], [0.1, 1.0, 2.0])?;
     let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 10.0), &Point3::origin(), &Vector3::y());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-4.0, 4.0, -4.0, 4.0, 1.0, 20.0), receding: None };
+    let proj = square_projection(4.0, 1.0, 20.0);
     let view = view(eye, proj, [Body::Solid(ground), Body::Solid(plate)], TOLERANCE)?;
     let sun = Unit::new_normalize(Vector3::new(sx, sy, sz));
     let shaded = shadows(&view, sun, None)?;
@@ -46,7 +61,7 @@ fn curved_cylinder_self_shadow_follows_the_facet_terminator() -> Result<(), Fail
     });
     let cyl = extruded(ring, height)?;
     let eye = Isometry3::look_at_rh(&Point3::new(4.0, 4.0, 5.0), &Point3::new(0.0, 0.0, 0.5), &Vector3::z());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-3.0, 3.0, -3.0, 3.0, 0.5, 20.0), receding: None };
+    let proj = square_projection(3.0, 0.5, 20.0);
     let view = view(eye, proj, [Body::Solid(ground), Body::Solid(cyl)], TOLERANCE)?;
     let sun = Unit::new_normalize(Vector3::new(1.0, 0.3, 1.0));
     let shaded = shadows(&view, sun, None)?;
@@ -61,9 +76,7 @@ fn curved_cylinder_self_shadow_follows_the_facet_terminator() -> Result<(), Fail
         })
         .sum();
     assert_abs_diff_eq!(body_area(&shaded, 1), expected, epsilon = 1.0e-2);
-    let vis_union = Region::union(visible.iter().map(|face| &face.region), TOLERANCE)?;
-    let sh_union = Region::union(shaded.iter().map(|face| &face.region), TOLERANCE)?;
-    let outside = regions::boolean(&sh_union, [&vis_union], BinaryOp::Difference, TOLERANCE)?;
+    let (_, outside) = shadow_footprints(&shaded, &visible)?;
     assert_abs_diff_eq!(outside.area().abs(), 0.0, epsilon = 2.0e-2);
     Ok(())
 }
@@ -72,12 +85,7 @@ fn curved_cylinder_self_shadow_follows_the_facet_terminator() -> Result<(), Fail
 #[case::exact_grazing(0.0)]
 #[case::machine_grazing(1.0e-16)]
 fn grazing_sun_self_shadows_the_visible_tower(#[case] elevation: f64) -> Result<(), Failure> {
-    let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-2);
-    let ground = box_solid([-20.0, -20.0, -0.5], [40.0, 40.0, 0.5])?;
-    let tower = box_solid([-1.0, 2.0, 0.0], [2.0, 2.0, 3.0])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(0.0, -1.5, 1.0), &Point3::new(0.0, 5.0, 1.0), &Vector3::z());
-    let proj = Projection::Perspective { volume: Perspective3::new(1.0, core::f64::consts::FRAC_PI_2, 0.5, 40.0), shift: None };
-    let view = view(eye, proj, [Body::Solid(ground), Body::Solid(tower)], tolerance)?;
+    let view = grazing_tower_view(as_const!(StrictlyPositiveFinite, 1.0e-2))?;
     let grazing_sun = Unit::new_normalize(Vector3::new(0.2, 1.0, elevation));
     let shaded = shadows(&view, grazing_sun, None)?;
     assert_abs_diff_eq!(body_area(&shaded, 1), 6.0 / 49.0, epsilon = 0.01);
@@ -92,26 +100,20 @@ fn cast_shadows_are_geometric_subset_of_visible_faces(
     let ground = box_solid([-3.0, -3.0, -0.5], [6.0, 6.0, 0.5])?;
     let tower = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.5])?;
     let eye = Isometry3::look_at_rh(&Point3::new(5.0, 5.0, 6.0), &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-3.0, 3.0, -3.0, 3.0, 0.5, 20.0), receding: None };
+    let proj = square_projection(3.0, 0.5, 20.0);
     let view = view(eye, proj, [Body::Solid(ground), Body::Solid(tower)], TOLERANCE)?;
     let sun = Unit::new_normalize(Vector3::new(elevation.cos() * azimuth.cos(), elevation.cos() * azimuth.sin(), elevation.sin()));
     let shaded = shadows(&view, sun, None).map_err(Failure::from)?;
     let visible = view.faces().map_err(Failure::from)?;
-    let vis_union = Region::union(visible.iter().map(|face| &face.region), TOLERANCE)?;
-    let sh_union = Region::union(shaded.iter().map(|face| &face.region), TOLERANCE)?;
-    let outside = regions::boolean(&sh_union, [&vis_union], BinaryOp::Difference, TOLERANCE)?;
+    let (shadow, outside) = shadow_footprints(&shaded, &visible)?;
     prop_assert!(outside.area().abs() <= 1.0e-2, "shadow area {} outside camera-visible faces for ({}, {})", outside.area(), azimuth, elevation);
-    prop_assert!(sh_union.area().abs() > 1.0e-2, "tower must cast or receive shadow at ({}, {})", azimuth, elevation);
+    prop_assert!(shadow.area().abs() > 1.0e-2, "tower must cast or receive shadow at ({}, {})", azimuth, elevation);
     Ok(())
 }
 
 #[test]
 fn almost_tangent_sun_casts_perspective_shadow_to_the_camera_window() -> Result<(), Failure> {
-    let ground = box_solid([-20.0, -20.0, -0.5], [40.0, 40.0, 0.5])?;
-    let tower = box_solid([-1.0, 2.0, 0.0], [2.0, 2.0, 3.0])?;
-    let eye = Isometry3::look_at_rh(&Point3::new(0.0, -1.5, 1.0), &Point3::new(0.0, 5.0, 1.0), &Vector3::z());
-    let proj = Projection::Perspective { volume: Perspective3::new(1.0, core::f64::consts::FRAC_PI_2, 0.5, 40.0), .. };
-    let view = view(eye, proj, [Body::Solid(ground), Body::Solid(tower)], as_const!(StrictlyPositiveFinite, 4.0e-6))?;
+    let view = grazing_tower_view(as_const!(StrictlyPositiveFinite, 4.0e-6))?;
     let sun = Unit::new_normalize(Vector3::new(0.0, 1.0, 1.0e-6));
     let shade = shadows(&view, sun, None)?;
     assert_abs_diff_eq!(body_area(&shade, 0), 0.25 - 1.0 / 49.0, epsilon = 0.02);
@@ -126,7 +128,7 @@ fn jointly_rotating_camera_scene_and_sun_preserves_cast_shadow_area(
     let ground = box_solid([-4.0, -4.0, -0.5], [8.0, 8.0, 0.5])?;
     let plate = box_solid([0.0, 0.0, 0.0], [0.1, 1.0, 2.0])?;
     let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 10.0), &Point3::origin(), &Vector3::y());
-    let projection = Projection::Parallel { volume: Orthographic3::new(-4.0, 4.0, -4.0, 4.0, 1.0, 20.0), .. };
+    let projection = square_projection(4.0, 1.0, 20.0);
     let movement = rigid_motion(shift, axis);
     let bodies = [Body::Solid(move_solid(&ground, movement)?), Body::Solid(move_solid(&plate, movement)?)];
     let view = view(eye * movement.inverse(), projection, bodies, TOLERANCE)?;
@@ -139,11 +141,11 @@ fn jointly_rotating_camera_scene_and_sun_preserves_cast_shadow_area(
 
 #[test]
 fn convex_cube_has_no_cast_or_self_shadow_when_sun_is_aligned_with_camera() -> Result<(), Failure> {
-    let cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+    let cube = unit_cube()?;
     let center = Point3::new(0.5, 0.5, 0.5);
     let position = Point3::new(4.3, 2.9, 5.1);
     let eye = Isometry3::look_at_rh(&position, &center, &Vector3::z());
-    let projection = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 0.5, 20.0), .. };
+    let projection = square_projection(2.0, 0.5, 20.0);
     let view = view(eye, projection, [Body::Solid(cube)], TOLERANCE)?;
     let sun = Unit::new_normalize(position - center);
     let cast = shadows(&view, sun, None)?;
@@ -154,9 +156,9 @@ fn convex_cube_has_no_cast_or_self_shadow_when_sun_is_aligned_with_camera() -> R
 
 #[test]
 fn cancelled_shadow_request_reports_cancellation_even_after_view_is_built() -> Result<(), Failure> {
-    let cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+    let cube = unit_cube()?;
     let eye = Isometry3::look_at_rh(&Point3::new(0.5, 0.5, 5.0), &Point3::new(0.5, 0.5, 0.0), &Vector3::y());
-    let projection = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 0.5, 20.0), .. };
+    let projection = square_projection(2.0, 0.5, 20.0);
     let view = view(eye, projection, [Body::Solid(cube)], TOLERANCE)?;
     let cancellation = manifold_rust::cancel::CancelToken::new();
     cancellation.cancel();

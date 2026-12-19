@@ -1,3 +1,4 @@
+use core::cell::OnceCell;
 use core::error::Error;
 use core::mem::DropGuard;
 use core::num::NonZero;
@@ -10,8 +11,10 @@ use std::error::Report;
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::panic::{self, PanicHookInfo};
+use std::sync::Arc;
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::nonpoison::Mutex;
-use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
 use std::{io, process};
 
 use anstream::{AutoStream, ColorChoice};
@@ -25,27 +28,24 @@ use either::Either;
 use enum_map::EnumMap;
 use itertools::Itertools as _;
 use jiff::{Span, SpanRelativeTo};
-use log::SetLoggerError;
 use nonempty_collections::NEVec;
 use opentelemetry::propagation::{TextMapCompositePropagator, TextMapPropagator};
 use opentelemetry::{Context, KeyValue, global};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, EXCEPTION_TYPE, SERVICE_NAME, SERVICE_VERSION};
 use tokio::task;
-use tracing::subscriber::{self, SetGlobalDefaultError};
-use tracing::{Dispatch, Level, Subscriber, dispatcher, field};
-use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
+use tracing::{Dispatch, Level, Subscriber, dispatcher, field, subscriber};
 use tracing_log::LogTracer;
 use tracing_subscriber::filter::{Directive, LevelFilter, filter_fn};
 use tracing_subscriber::layer::{self, Layered, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
-use validated::Validated;
 
+use crate::events::{PANIC, panicked};
 use crate::export::{self, Providers};
 use crate::logs::Json;
 use crate::rotation::{Age, RotatingFile, Rotation};
-use crate::{ObservabilityError, PANIC, metrics};
+use crate::{ObservabilityError, metrics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -206,7 +206,7 @@ impl Options {
             let text = file.map(|_| layer::Layer::with_filter(fmt::layer().without_time().with_ansi(AutoStream::choice(&io::stderr()) != ColorChoice::Never).with_writer(stderr.clone()), shown));
             let file = file.cloned();
             let records = json.writing(move |metadata, line| match file.as_deref() {
-                Some(mut file) => file.write_all(line),
+                Some(file) => file.append(line),
                 None => stderr.make_writer_for(metadata).write_all(line),
             });
             layer::Layer::with_filter(layer::Layer::and_then(records, text), export::diagnostics())
@@ -252,9 +252,9 @@ impl Options {
         let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();
         let json = Json::new(|key| resource.get(key));
         let target = stated(self.log_target, &mut refused).unwrap_or_default();
-        let file = directory.filter(|_| target == Target::File).map(|directory| {
-            DropGuard::new(Arc::new(Appender { directory, program: command.get_name().to_owned(), rotation, lines: OnceLock::new(), worker: Mutex::new(AppendWorker::Dormant) }), Appender::flushed)
-        });
+        let file = directory
+            .filter(|_| target == Target::File)
+            .map(|directory| DropGuard::new(Arc::new(Appender { directory, program: command.get_name().to_owned(), rotation, writer: Mutex::new(Some(OnceCell::new())) }), Appender::flushed));
         let fields = [(stringify!(traceparent), self.traceparent), (stringify!(tracestate), self.tracestate), (stringify!(baggage), self.baggage)];
         let carrier = HashMap::<_, _>::from_iter(fields.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))));
         let local = Dispatch::new(tracing_subscriber::registry().with(LevelFilter::WARN).with(written(&json, file.as_deref(), stderr.clone())));
@@ -264,10 +264,10 @@ impl Options {
             let (filtered, handle) = reload::Layer::new(Filter::directed(&scopes, &directives, level)?);
             let filter = Filter { handle, scopes: scopes.into(), directives: directives.into(), level: Arc::new(Mutex::new(level)) };
             let providers = Providers::otlp(exported, &resource)?;
+            let exporting = exported.values().any(|&signal| signal).then(|| DropGuard::new((providers.clone(), local.clone()), stopped as fn(_)));
             let records = tracing_subscriber::registry().with(filtered).with(layer).with(written(&json, file.as_deref(), stderr)).with(providers.layer());
-            Validated::from(subscriber::set_global_default(records).map_err(|SetGlobalDefaultError { .. }| ObservabilityError::Dispatch))
-                .map2(Validated::from(LogTracer::init().map_err(|SetLoggerError { .. }| ObservabilityError::Forward)), |(), ()| ())
-                .ok()?;
+            subscriber::set_global_default(records).map_err(|_| ObservabilityError::Dispatch)?;
+            LogTracer::init().map_err(|_| ObservabilityError::Forward)?;
             global::set_tracer_provider(providers.tracer.clone());
             let propagator = TextMapCompositePropagator::new(composed);
             let parent = propagator.extract(&carrier);
@@ -277,7 +277,6 @@ impl Options {
                 opentelemetry_instrumentation_tokio::observe_current_runtime();
                 metrics::process(meter, || [process::id()]).map_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable"), drop);
             });
-            let exporting = providers.exported.values().any(|&signal| signal).then(|| DropGuard::new((providers, local.clone()), stopped as fn(_)));
             let (exports, appender) = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.as_deref().cloned())).unzip();
             let armed = Arc::new(AtomicBool::new(true));
             let active = armed.clone();
@@ -285,7 +284,7 @@ impl Options {
             let chained = previous.clone();
             panic::set_hook(Box::new(move |info| {
                 active.load(Ordering::Relaxed).then(|| {
-                    crate::panicked(info);
+                    panicked(info);
                     exports.iter().flatten().cloned().for_each(stopped);
                     appender.iter().flatten().cloned().for_each(Appender::flushed);
                 });
@@ -293,7 +292,7 @@ impl Options {
             }));
             let hook = DropGuard::new(previous, move |previous| {
                 armed.store(false, Ordering::Relaxed);
-                (!std::thread::panicking()).then(|| panic::set_hook(Box::new(move |info| previous(info))));
+                (!thread::panicking()).then(|| panic::set_hook(Box::new(move |info| previous(info))));
             });
             (filter, parent, exporting, hook)
         })
@@ -306,12 +305,16 @@ impl Options {
         });
         let worked = work(filter, parent).await.inspect_err(reported);
         drop(hook);
-        match exporting.map(DropGuard::dismiss) {
-            Some(held) => task::spawn_blocking(move || stopped(held)).await,
-            None => Ok(()),
+        match (exporting, file) {
+            (None, None) => Ok(()),
+            (exporting, file) =>
+                task::spawn_blocking(move || {
+                    drop(exporting);
+                    drop(file);
+                })
+                .await,
         }
         .unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()));
-        drop(file);
         worked.map_err(Either::Right)
     }
 }
@@ -319,47 +322,46 @@ impl Options {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-enum AppendWorker {
-    Dormant,
-    Running(WorkerGuard),
-    Closed,
-}
-
-#[derive(Debug)]
 struct Appender {
     directory: Utf8PathBuf,
     program: String,
     rotation: Rotation,
-    lines: OnceLock<Result<NonBlocking, Arc<io::Error>>>,
-    worker: Mutex<AppendWorker>,
+    writer: Mutex<Option<OnceCell<Writer>>>,
+}
+
+#[derive(Debug)]
+struct Writer {
+    lines: SyncSender<Vec<u8>>,
+    worker: JoinHandle<Option<io::Error>>,
 }
 
 impl Appender {
-    fn flushed(self: Arc<Self>) {
-        let worker = match self.worker.replace(AppendWorker::Closed) {
-            AppendWorker::Running(worker) => Some(worker),
-            AppendWorker::Dormant | AppendWorker::Closed => None,
-        };
-        drop(worker);
-    }
-}
-
-impl io::Write for &Appender {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    fn append(&self, record: &[u8]) -> io::Result<()> {
         const QUEUE: usize = 1_024;
-        let opened = self.lines.get_or_init(|| {
-            self.worker.with_mut(|worker| {
-                matches!(worker, AppendWorker::Dormant).ok_or_else(|| Arc::new(io::Error::from(io::ErrorKind::BrokenPipe)))?;
-                let (lines, guard) =
-                    NonBlockingBuilder::default().lossy(false).buffered_lines_limit(QUEUE).finish(RotatingFile::open(&self.directory, &self.program, self.rotation).map_err(Arc::new)?);
-                *worker = AppendWorker::Running(guard);
-                Ok(lines)
-            })
-        });
-        opened.as_ref().map_err(|error| io::Error::other(error.clone()))?.clone().write(buf)
+        let state = self.writer.lock();
+        let writer = state.as_ref().ok_or(io::ErrorKind::BrokenPipe)?.get_or_try_init(|| -> io::Result<Writer> {
+            let mut file = RotatingFile::open(&self.directory, &self.program, self.rotation)?;
+            let (lines, incoming) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
+            let worker = thread::Builder::new().spawn(move || {
+                let failure = incoming.into_iter().filter_map(|line| file.write_all(&line).err()).reduce(|first, _| first);
+                failure.or(file.flush().err())
+            })?;
+            Ok(Writer { lines, worker })
+        })?;
+        writer.lines.send(record.to_vec()).map_err(|source| io::Error::new(io::ErrorKind::BrokenPipe, source))
     }
 
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    fn flushed(self: Arc<Self>) {
+        let writer = self.writer.lock().take().and_then(OnceCell::into_inner);
+        writer.into_iter().for_each(|Writer { lines, worker }| {
+            drop(lines);
+            worker.join().ok().flatten().into_iter().for_each(|error| {
+                writeln!(io::stderr().lock(), "cannot write log record: {}", Report::new(&error)).unwrap_or_else(|source| {
+                    tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), stderr = %Report::new(&source), "cannot write log record");
+                });
+            });
+        });
+    }
 }
 
 #[derive(Clone, Debug)]

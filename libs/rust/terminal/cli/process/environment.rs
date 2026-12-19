@@ -55,7 +55,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
             let deadline = sleep(limit).deadline();
             let user = Uid::effective();
             let account =
-                User::from_uid(user).transpose().unwrap_or(Err(nix::errno::Errno::ENOENT)).map_err(|source| ProgramError { program: format!("user {user}").into(), source: source.into() })?;
+                User::from_uid(user).and_then(|account| account.ok_or(nix::errno::Errno::ENOENT)).map_err(|source| ProgramError { program: format!("user {user}").into(), source: source.into() })?;
             let mut command = Command::new(&account.shell);
             command.env_clear().current_dir(directory);
             #[cfg(target_vendor = "apple")]
@@ -86,7 +86,7 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
         }}
         windows => {{
             let _: (&Path, &Path, Duration) = (directory, home, grace);
-            let read = crate::blocking(|| {
+            let read = crate::worker::blocking(|| {
                 let (mut token, mut block) = (HANDLE::default(), ptr::null_mut());
                 unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &raw mut token) }?;
                 let token = unsafe { Owned::new(token) };

@@ -1,18 +1,18 @@
 use core::panic::Location;
-use std::assert_matches;
 
 use approx::assert_abs_diff_eq;
 use proptest::{prop_assert, property_test};
-use rasm_dynamic_simulation::{BaseUnit, DynamicsError, Kind};
+use rasm_dynamic_simulation::ports::{BaseUnit, Kind};
 use rstest::rstest;
+use uom::si::{power, thermodynamic_temperature};
 
-use crate::{Failure, grid};
+use crate::errors::Failure;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const KELVIN: BaseUnit = BaseUnit { exponents: [0, 0, 0, 0, 1, 0, 0, 0], factor: 1.0, offset: 0.0 };
+const KELVIN: BaseUnit = BaseUnit::of::<thermodynamic_temperature::Dimension>();
 const CELSIUS: BaseUnit = BaseUnit { offset: 273.15, ..KELVIN };
-const WATT: BaseUnit = BaseUnit { exponents: [1, 2, -3, 0, 0, 0, 0, 0], factor: 1.0, offset: 0.0 };
+const WATT: BaseUnit = BaseUnit::of::<power::Dimension>();
 const KILOWATT: BaseUnit = BaseUnit { factor: 1000.0, ..WATT };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,16 +58,4 @@ fn affine_conversions_round_trip(
     prop_assert!((to_factor.mul_add(converted, to_offset) - from_factor.mul_add(value, from_offset)).abs() < 1.0e-8);
     prop_assert!((inverse.mul_add(converted, translation) - value).abs() < 1.0e-8);
     Ok(())
-}
-
-#[rstest]
-#[case::decreasing(&[1.0, 0.0], &[1])]
-#[case::duplicate(&[0.0, 1.0, 1.0], &[2])]
-#[case::nan_first(&[f64::NAN, 1.0], &[0])]
-#[case::nan_later(&[0.0, f64::NAN], &[1])]
-#[case::infinite_first(&[f64::NEG_INFINITY, 0.0], &[0])]
-#[case::infinite_later(&[0.0, f64::INFINITY], &[1])]
-#[case::multiple(&[1.0, 0.0, 0.0, 2.0], &[1, 2])]
-fn grid_reports_every_invalid_instant(#[case] instants: &[f64], #[case] indices: &[usize]) {
-    assert_matches!(grid(instants.iter().copied()), Err(Failure::Dynamics(DynamicsError::Instants { instants })) if instants.iter().map(|(index, _)| *index).eq(indices.iter().copied()));
 }

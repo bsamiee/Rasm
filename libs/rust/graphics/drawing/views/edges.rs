@@ -1,16 +1,19 @@
 use core::cmp::{Ordering, Reverse};
 use core::iter;
+use std::collections::HashSet;
 
 use enum_map::EnumMap;
 use itertools::Itertools as _;
-use nalgebra::{Point3, Vector3, Vector4, distance_squared};
+use nalgebra::{Point3, Vector3, distance_squared};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use parry3d_f64::math::Vector;
-use parry3d_f64::shape::TopoHalfEdge;
+use parry3d_f64::shape::{TopoHalfEdge, TriMesh};
+use rasm_mesh::Source;
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::angle::radian;
 
+use super::projection::crossing;
 use super::visibility::{self, Lines};
 use super::{Class, Edge, EdgeKind, Frame, Prepared, Scene, ViewError};
 use crate::strokes::{Linetype, Pen};
@@ -38,11 +41,11 @@ pub fn strokes(edges: impl IntoIterator<Item = Edge>, styles: &EnumMap<Class, (P
     cleanup::coincident(ranked, |_| (), tolerance).map(|kept| kept.into_iter().rev().collect()).map_err(|errors| errors.into_nonempty_iter().map(ViewError::Cleanup).collect())
 }
 
-pub(super) fn outline(frame: &Frame, scene: &Scene, crease: Deflection, tolerance: StrictlyPositiveFinite) -> Result<Lines, ViewError> {
-    let viewpoint = frame.inverse * Vector4::new(0.0, 0.0, -1.0, 0.0);
+pub(super) fn outline(frame: &Frame, scene: &Scene, seams: &HashSet<(usize, Source)>, crease: Deflection, tolerance: StrictlyPositiveFinite) -> Result<Lines, ViewError> {
+    let viewpoint = frame.viewpoint();
     let noise = f64::EPSILON.sqrt();
     let crease = crease.into_inner().get::<radian>();
-    let features = |prepared: &Prepared| -> Vec<Feature> {
+    let features = |element, prepared: &Prepared| -> Vec<Feature> {
         let mesh = &prepared.mesh;
         let point = |vertex: u32| Point3::from(mesh.vertices()[vertex.strict_cast::<usize>()]);
         let normals = mesh
@@ -53,7 +56,7 @@ pub(super) fn outline(frame: &Frame, scene: &Scene, crease: Deflection, toleranc
                 scaled.try_normalize().filter(|_| scaled.length() > noise * first.max(second).max(third)).map(Vector3::from)
             })
             .collect::<Vec<_>>();
-        let facet = |face: u32| (prepared.source(face), normals[face.strict_cast::<usize>()]);
+        let facet = |face: u32| (scene.facet(seams, element, face), normals[face.strict_cast::<usize>()]);
         let half_edges = mesh.topology().map_or_default(|topology| topology.half_edges.as_slice());
         let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next.strict_cast::<usize>()].vertex)];
         let side = |half: &TopoHalfEdge| {
@@ -88,41 +91,44 @@ pub(super) fn outline(frame: &Frame, scene: &Scene, crease: Deflection, toleranc
             })
             .collect()
     };
-    let cuts = |prepared: &Prepared| -> Vec<Feature> {
-        let reach = tolerance.get();
-        let side = |offset: f64| match offset {
-            offset if offset.abs() <= reach => Ordering::Equal,
-            offset => offset.total_cmp(&0.0),
-        };
-        prepared
-            .mesh
-            .bvh()
-            .leaves(|node| {
-                let corners = node.aabb().vertices().map(|corner| frame.depth(&Point3::from(corner)));
-                corners.iter().any(|&corner| corner <= reach) && corners.iter().any(|&corner| corner >= -reach)
-            })
-            .filter_map(|face| {
-                let corners = prepared.mesh.triangle(face).vertices().map(|vertex| {
-                    let point = Point3::from(vertex);
-                    (point, frame.depth(&point))
-                });
-                let beyond = corners.iter().any(|&(_, offset)| side(offset) == Ordering::Greater);
-                corners
-                    .iter()
-                    .circular_array_windows()
-                    .filter_map(|[&(from, before), &(to, after)]| {
-                        let sides = (side(before), side(after));
-                        (sides.0 == Ordering::Equal)
-                            .then_some(from)
-                            .or((sides == (Ordering::Less, Ordering::Greater)).then_some(from.lerp(&to, before / (before - after))))
-                            .or((sides == (Ordering::Greater, Ordering::Less)).then_some(to.lerp(&from, after / (after - before))))
-                    })
-                    .collect_array::<2>()
-                    .filter(|_| beyond)
-                    .map(|ends| Feature { ends, kind: Some(EdgeKind::Cut) })
-            })
-            .collect()
-    };
-    let features = scene.bodies.par_iter().flat_map_iter(|prepared| iter::chain(features(prepared), prepared.sources.is_none().then(|| cuts(prepared)).into_iter().flatten()));
-    visibility::lines(frame, scene, features.collect(), tolerance)
+    let reach = tolerance.get();
+    let features = scene.bodies.par_iter().enumerate().flat_map_iter(|(index, prepared)| {
+        let near = move |point: &Point3<f64>| frame.depth(point);
+        let far = move |point: &Point3<f64>| frame.span - frame.depth(point);
+        let allowance = prepared.sources.as_ref().map_or(0.0, |_| reach);
+        let near_cuts = prepared.sources.is_none().then(|| cuts(&prepared.mesh, near, Some(EdgeKind::Cut)));
+        features(index, prepared)
+            .into_iter()
+            .map(move |feature| (feature, allowance, 0.0))
+            .chain(near_cuts.into_iter().flatten().map(move |feature| (feature, reach, 0.0)))
+            .chain(cuts(&prepared.mesh, far, None).map(move |feature| (feature, 0.0, reach)))
+            .filter_map(move |(Feature { ends, kind }, near_slack, far_slack)| frame.segment(ends, near_slack, far_slack).map(|ends| Feature { ends, kind }))
+    });
+    visibility::lines(frame, scene, features, tolerance)
+}
+
+fn cuts(mesh: &TriMesh, distance: impl Fn(&Point3<f64>) -> f64 + Copy, kind: Option<EdgeKind>) -> impl Iterator<Item = Feature> {
+    mesh.bvh()
+        .leaves(move |node| {
+            let offsets = node.aabb().vertices().map(|corner| distance(&Point3::from(corner)));
+            offsets.iter().any(|&offset| offset <= 0.0) && offsets.iter().any(|&offset| offset > 0.0)
+        })
+        .filter_map(move |face| {
+            let corners = mesh.triangle(face).vertices().map(|vertex| {
+                let point = Point3::from(vertex);
+                (point, distance(&point))
+            });
+            corners.iter().any(|&(_, offset)| offset > 0.0).then_some(())?;
+            corners
+                .iter()
+                .circular_array_windows()
+                .filter_map(|[&(from, before), &(to, after)]| match (before.partial_cmp(&0.0), after.partial_cmp(&0.0)) {
+                    (Some(Ordering::Equal), _) => Some(from),
+                    (Some(Ordering::Less), Some(Ordering::Greater)) => Some(from.lerp(&to, crossing(before, after))),
+                    (Some(Ordering::Greater), Some(Ordering::Less)) => Some(to.lerp(&from, crossing(after, before))),
+                    _ => None,
+                })
+                .collect_array::<2>()
+                .map(|ends| Feature { ends, kind })
+        })
 }

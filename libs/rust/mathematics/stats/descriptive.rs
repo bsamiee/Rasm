@@ -1,7 +1,7 @@
 use core::iter;
 
 use average::Covariance;
-use dashu::rational::RBig;
+use dashu::rational::Relaxed;
 use nalgebra::{DMatrix, DMatrixView};
 use num_traits::{FromPrimitive as _, ToPrimitive as _};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, ParallelIterator as _};
@@ -23,40 +23,43 @@ pub enum Dependence {
 
 #[must_use]
 pub fn quantile(frequencies: impl IntoIterator<Item = (f64, usize)>, probability: f64) -> Option<f64> {
-    fn adjacent(rows: &mut [(f64, usize)], rank: u128) -> (f64, Option<f64>) {
+    fn adjacent(rows: &mut [(f64, usize)], lower: u128, upper: u128) -> (f64, f64) {
         let (before, pivot, after) = rows.select_nth_unstable_by(rows.len() / 2, |left, right| left.0.total_cmp(&right.0));
         let start = before.iter().map(|&(_, count)| count.strict_cast::<u128>()).sum::<u128>();
         let end = start + pivot.1.strict_cast::<u128>();
-        match rank {
-            rank if rank < start => {
-                let (lower, upper) = adjacent(before, rank);
-                (lower, upper.or(Some(pivot.0)))
-            }
-            rank if rank + 1 < end => (pivot.0, Some(pivot.0)),
-            rank if rank < end => (pivot.0, after.iter().map(|&(value, _)| value).min_by(f64::total_cmp)),
-            _ => adjacent(after, rank - end),
+        match (lower, upper) {
+            (_, upper) if upper < start => adjacent(before, lower, upper),
+            (lower, _) if lower >= end => adjacent(after, lower - end, upper - end),
+            (lower, _) if lower < start => (before.iter().map(|&(value, _)| value).max_by(f64::total_cmp).unwrap_or(pivot.0), pivot.0),
+            (_, upper) if upper >= end => (pivot.0, after.iter().map(|&(value, _)| value).min_by(f64::total_cmp).unwrap_or(pivot.0)),
+            _ => (pivot.0, pivot.0),
         }
     }
 
     (0.0..=1.0).contains(&probability).then_some(())?;
     let mut rows = frequencies.into_iter().filter(|&(_, count)| count != 0).map(|row| (!row.0.is_nan()).then_some(row)).collect::<Option<Vec<_>>>()?;
     let count = rows.iter().map(|&(_, count)| count.strict_cast::<u128>()).sum::<u128>();
-    let position = (RBig::from(3 * count + 1) * RBig::from_f64(probability)? + RBig::ONE) / RBig::from(3);
-    let (rank, fraction) = position.split_at_point();
-    let estimate = match rank.to_u128()? {
-        0 => rows.iter().map(|&(value, _)| value).min_by(f64::total_cmp)?,
-        rank if rank >= count => rows.iter().map(|&(value, _)| value).max_by(f64::total_cmp)?,
-        rank => {
-            let (lower, upper) = adjacent(&mut rows, rank - 1);
-            match upper.filter(|_| fraction != RBig::ZERO) {
-                Some(upper) if lower.is_finite() && upper.is_finite() => {
-                    let (low, high) = (RBig::from_f64(lower)?, RBig::from_f64(upper)?);
-                    ((high - &low) * fraction + low).to_f64().value()
-                }
-                Some(upper) => lower + upper,
-                None => lower,
-            }
-        }
+    type8(count, probability, |lower, upper| match (lower, upper) {
+        (0, 0) => rows.iter().map(|&(value, _)| value).min_by(f64::total_cmp).map(|value| (value, value)),
+        (lower, _) if lower + 1 == count => rows.iter().map(|&(value, _)| value).max_by(f64::total_cmp).map(|value| (value, value)),
+        _ => Some(adjacent(&mut rows, lower, upper)),
+    })
+}
+
+pub(crate) fn type8(count: u128, probability: f64, locate: impl FnOnce(u128, u128) -> Option<(f64, f64)>) -> Option<f64> {
+    let last = count.checked_sub(1)?;
+    let position = (Relaxed::from(3 * count + 1) * Relaxed::from_f64(probability)? + Relaxed::ONE) / Relaxed::from(3);
+    let (whole, fraction) = position.split_at_point();
+    let rank = whole.to_u128()?;
+    let lower_rank = rank.saturating_sub(1).min(last);
+    let upper_rank = match &fraction {
+        fraction if fraction.is_zero() => lower_rank,
+        _ => rank.min(last),
+    };
+    let (lower, upper) = locate(lower_rank, upper_rank)?;
+    let estimate = match (lower, upper) {
+        (lower, upper) if lower.to_bits() == upper.to_bits() => lower,
+        (lower, upper) => Relaxed::from_f64(lower).zip(Relaxed::from_f64(upper)).map_or(lower + upper, |(low, high)| ((high - &low) * fraction + low).to_f64().value()),
     };
     (!estimate.is_nan()).then_some(estimate)
 }

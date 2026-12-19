@@ -84,20 +84,12 @@ fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Re
     let initial = BatchInput { title: "alpha".to_owned(), revision: 1 };
     project.set_inputs(&initial)?;
     let sel = selector(&project, "<inputs>")?;
+    let queried_inputs = |document: &PagedDocument| query::<_, BatchInput>(document, &sel).map(|items| items.into_iter().map(|(_, value)| value).collect::<Vec<_>>()).ok();
 
     let records = [BatchInput { title: "one".to_owned(), revision: 10 }, BatchInput { title: "two".to_owned(), revision: 20 }];
-    let values = project
-        .compile_records::<PagedDocument, _>(&records)
-        .into_iter()
-        .map(|result| {
-            let items = query::<PagedDocument, BatchInput>(&result?.output, &sel).ok()?;
-            Ok(items.into_iter().map(|(_, value)| value).collect::<Vec<_>>())
-        })
-        .collect::<Result<Vec<_>, Failure>>()?;
+    let values = project.compile_records::<PagedDocument, _>(&records).into_iter().map(|result| Ok(queried_inputs(&result?.output)?)).collect::<Result<Vec<_>, Failure>>()?;
     assert_eq!(values, records.map(|record| [record]));
-    let compiled = compile::<PagedDocument>(&project)?;
-    let queried = query::<PagedDocument, BatchInput>(&compiled.output, &sel).ok()?;
-    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [initial]);
+    assert_eq!(queried_inputs(&compile::<PagedDocument>(&project)?.output)?, [initial]);
     Ok(())
 }
 

@@ -65,11 +65,11 @@ fn absent_reduction_error_bound_allows_nonplanar_edge_collapses() -> Result<(), 
 }
 
 #[rstest]
-#[case::empty(&[], 10, vec![])]
-#[case::zero(&[Point3::new(1.0, 2.0, 3.0)], 0, vec![])]
-#[case::above_count(&[Point3::new(1.0, 2.0, 3.0), Point3::new(-1.0, 4.0, 9.0)], 100, vec![0, 1])]
-fn reduce_points_obeys_target_count_boundaries(#[case] points: &[Point3<f64>], #[case] target: usize, #[case] expected: Vec<u32>) {
-    assert_eq!(reduce_points(Cloud::Plain(points), target).into_iter().sorted().collect_vec(), expected);
+#[case::empty(&[], 10, &[])]
+#[case::zero(&[Point3::new(1.0, 2.0, 3.0)], 0, &[])]
+#[case::above_count(&[Point3::new(1.0, 2.0, 3.0), Point3::new(-1.0, 4.0, 9.0)], 100, &[0, 1])]
+fn reduce_points_obeys_target_count_boundaries(#[case] points: &[Point3<f64>], #[case] target: usize, #[case] expected: &[u32]) {
+    assert_eq!(reduce_points(Cloud::Plain(points), target).into_iter().sorted_unstable().as_slice(), expected);
 }
 
 #[test]

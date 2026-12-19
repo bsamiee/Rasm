@@ -1,3 +1,4 @@
+use core::cmp::Ordering;
 use core::iter;
 use core::num::NonZero;
 use core::range::Range;
@@ -7,19 +8,18 @@ use itertools::{Either, Itertools as _};
 use jiff::{SignedDuration, Span, Timestamp, ZonedDateTime};
 use nalgebra::{UnitQuaternion, UnitVector3};
 use nonempty_collections::nev;
-use solar_positioning::{ElevationTarget, Events, HorizonState, PreparedPositions, SolarEvents, SolarPosition, SolarPositions};
+use solar_positioning::{Events, HorizonState, PreparedPositions, SolarEvents, SolarPosition, SolarPositions};
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Time};
-use uom::si::length::meter;
 use uom::si::time::second;
 
-use super::{Input, Operation, Sun, at, delta_t, direction, location, positioning, prepared, refused};
+use super::{Input, Operation, Sun, at, direction, positioning, refused};
 use crate::SiteError;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn events(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Result<Events<ZonedDateTime>, SiteError> {
-    let delta_t = delta_t(sun, interval.start)?;
+    let delta_t = sun.delta_t(interval.start)?;
     let zoned = |at: Timestamp| at.to_zoned_datetime(sun.place.zone.clone());
     let (state_at_start, crossings) = crossings(sun, interval, elevation, delta_t)?;
     let (rises, sets) = crossings.process_results(|crossings| {
@@ -28,26 +28,35 @@ pub fn events(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Result
             HorizonState::Below => Either::Right(zoned(at)),
         })
     })?;
-    let longitude = location(sun).longitude;
+    let longitude = sun.location().longitude;
     let events = SolarEvents::new();
     let next = |from: Timestamp| events.next_transit(from, interval.end, longitude, delta_t);
-    let transits = iter::successors(Some(next(interval.start)), |previous| previous.as_ref().ok().copied().flatten().map(next))
-        .map_while(Result::transpose)
-        .map(|transit| transit.map(zoned).map_err(positioning(Operation::Search(interval))))
-        .collect::<Result<Vec<_>, _>>()?;
+    let transits = occurrences(next(interval.start), next).map(|transit| transit.map(zoned).map_err(positioning(Operation::Search(interval)))).collect::<Result<Vec<_>, _>>()?;
     Ok(Events { start: zoned(interval.start), end: zoned(interval.end), state_at_start, rises, transits, sets })
 }
 
 pub fn windows(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Result<Vec<Range<Timestamp>>, SiteError> {
-    let (state, crossings) = crossings(sun, interval, elevation, delta_t(sun, interval.start)?)?;
-    crossings.process_results(|crossings| {
-        iter::chain(matches!(state, HorizonState::Above | HorizonState::OnHorizon).then_some(interval.start), crossings.map(|(at, _)| at))
+    let delta_t = sun.delta_t(interval.start)?;
+    let (state, crossings) = crossings(sun, interval, elevation, delta_t)?;
+    crossings.process_results(|mut crossings| {
+        let first = crossings.next();
+        let starts_lit = match (state, first) {
+            (HorizonState::OnHorizon, Some((_, next))) => next == HorizonState::Below,
+            (HorizonState::OnHorizon, None) => {
+                let mid = at(interval, 0.5)?;
+                let (_, middle) = sun.prepared(mid, delta_t).map_err(positioning(Operation::Search(interval)))?;
+                middle.elevation_angle() > elevation.get::<degree>()
+            }
+            (HorizonState::Below, _) => false,
+            (HorizonState::Above, _) => true,
+        };
+        Ok(iter::chain(starts_lit.then_some(interval.start), iter::chain(first, crossings).map(|(at, _)| at))
             .chain([interval.end])
             .array_chunks::<2>()
             .map(|[start, end]| Range { start, end })
             .filter(|window| window.start < window.end)
-            .collect()
-    })
+            .collect())
+    })?
 }
 
 pub fn sampled<I>(sun: &Sun, cells: I, rule: &GaussLegendre) -> Result<Vec<(usize, PreparedPositions, SolarPosition, Time)>, SiteError>
@@ -93,11 +102,15 @@ fn integrate<T>(sun: &Sun, cells: impl IntoIterator<Item = Range<Timestamp>>, ru
 
 fn crossings(sun: &Sun, interval: Range<Timestamp>, elevation: Angle, delta_t: f64) -> Result<(HorizonState, impl Iterator<Item = Result<(Timestamp, HorizonState), SiteError>> + use<>), SiteError> {
     let searched = positioning(Operation::Search(interval));
-    let target = ElevationTarget { angle: elevation.get::<degree>(), height: sun.place.elevation.get::<meter>(), refraction: sun.refraction };
-    let (_, initial) = prepared(sun, interval.start, delta_t).map_err(searched)?;
-    let state_at_start = [HorizonState::Below, HorizonState::Above][usize::from(initial.elevation_angle() >= target.angle)];
+    let target = sun.target(elevation);
+    let (_, initial) = sun.prepared(interval.start, delta_t).map_err(searched)?;
+    let state_at_start = match initial.elevation_angle().partial_cmp(&target.angle) {
+        Some(Ordering::Greater) => HorizonState::Above,
+        Some(Ordering::Equal) => HorizonState::OnHorizon,
+        Some(Ordering::Less) | None => HorizonState::Below,
+    };
     let positions = SolarPositions::new();
-    let site = location(sun);
+    let site = sun.location();
     let step = move |(from, state)| {
         let (next, target_state) = match state {
             HorizonState::Below => (positions.next_elevation_rise(from, interval.end, site, delta_t, target), HorizonState::Above),
@@ -105,8 +118,16 @@ fn crossings(sun: &Sun, interval: Range<Timestamp>, elevation: Angle, delta_t: f
         };
         next.map(|next| next.map(|at| (at, target_state)))
     };
-    let crossings = iter::successors(Some(step((interval.start, state_at_start))), move |previous| previous.as_ref().ok().copied().flatten().map(step))
-        .map_while(Result::transpose)
-        .map(move |crossing| crossing.map_err(searched));
+    let first = match state_at_start {
+        HorizonState::OnHorizon =>
+            [HorizonState::Below, HorizonState::Above].into_iter().map(|state| step((interval.start, state))).process_results(|crossings| crossings.flatten().min_by_key(|&(at, _)| at)),
+        _ => step((interval.start, state_at_start)),
+    };
+    let crossings = occurrences(first, step).map(move |crossing| crossing.map_err(searched));
     Ok((state_at_start, crossings))
+}
+
+fn occurrences<T, E>(first: Result<Option<T>, E>, next: impl Fn(T) -> Result<Option<T>, E>) -> impl Iterator<Item = Result<T, E>>
+where T: Copy {
+    iter::successors(Some(first), move |previous| previous.as_ref().ok().copied().flatten().map(&next)).map_while(Result::transpose)
 }

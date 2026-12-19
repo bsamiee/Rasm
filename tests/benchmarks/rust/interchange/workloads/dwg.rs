@@ -1,9 +1,9 @@
 use core::f64::consts::FRAC_PI_2;
-use core::{iter, mem, slice};
+use core::{iter, slice};
 use std::io::Cursor;
 
 use acadrust::entities::{EntityType, Insert, Line, Spline, SplineFlags, Viewport};
-use acadrust::objects::{Layout, ObjectType, PlotPaperUnits};
+use acadrust::objects::{ObjectType, PlotPaperUnits};
 use acadrust::tables::BlockRecord;
 use acadrust::{CadDocument, DwgReadOptions, DxfVersion, Vector3};
 use itertools::{Itertools as _, iproduct};
@@ -69,12 +69,6 @@ enum Shape {
     Insert,
 }
 
-impl Shape {
-    const ARC: Self = Self::Drawn(Stroke::Arc);
-    const LINE: Self = Self::Drawn(Stroke::Line);
-    const SPLINE: Self = Self::Drawn(Stroke::Spline);
-}
-
 #[derive(Clone, Copy)]
 struct Mix {
     cycle: [Shape; 4],
@@ -82,15 +76,14 @@ struct Mix {
 }
 
 impl Mix {
-    fn shape(&self, index: u32) -> &Shape { &self.cycle[must(usize::try_from(index)) % self.cycle.len()] }
+    fn positioned(&self, model: u32) -> impl Iterator<Item = (&Shape, f64)> { self.cycle.iter().cycle().zip((0..model).map(station)) }
 
     fn strokes(&self, model: u32) -> impl Iterator<Item = (Stroke, Rect)> {
-        (0..model).flat_map(move |index| {
-            let drawn = match self.shape(index) {
+        self.positioned(model).flat_map(move |(shape, x)| {
+            let drawn = match shape {
                 Shape::Drawn(stroke) => slice::from_ref(stroke),
                 Shape::Insert => self.block,
             };
-            let x = station(index);
             drawn.iter().map(move |&stroke| {
                 let bounds = match stroke {
                     Stroke::Line => Rect::new(x, 0.0, x + 4.0, 0.0),
@@ -104,8 +97,9 @@ impl Mix {
 
     fn document(self, model: u32, viewports: u32) -> CadDocument {
         let mut document = CadDocument::with_version(DxfVersion::AC1032);
-        document.header.insertion_units = Unit::Millimeters as i16;
-        document.header.measurement = 1;
+        let unit = Unit::Millimeters;
+        document.header.insertion_units = unit as i16;
+        document.header.measurement = unit.measurement() as i16;
         document.reserve_entities(must(usize::try_from(model)));
         let block = BlockRecord { handle: document.allocate_handle(), block_entity_handle: document.allocate_handle(), block_end_handle: document.allocate_handle(), ..BlockRecord::new(BLOCK) };
         let owner = block.handle;
@@ -115,9 +109,8 @@ impl Mix {
             entity.common_mut().owner_handle = owner;
             _ = must(document.add_entity(entity));
         });
-        (0..model).for_each(|index| {
-            let x = station(index);
-            _ = must(document.add_entity(match self.shape(index) {
+        self.positioned(model).for_each(|(shape, x)| {
+            _ = must(document.add_entity(match shape {
                 Shape::Drawn(stroke) => stroke.entity(x),
                 Shape::Insert => EntityType::Insert(Insert::new(BLOCK, Vector3::new(x, 0.0, 0.0))),
             }));
@@ -132,19 +125,8 @@ impl Mix {
                 })
                 .ok_or("paper layout"),
         );
-        *layout = Layout {
-            paper_width: PAPER_SIZE[0],
-            paper_height: PAPER_SIZE[1],
-            plot_margin_left: 0.0,
-            plot_margin_bottom: 0.0,
-            plot_rotation: 0,
-            plot_origin_x: 0.0,
-            plot_origin_y: 0.0,
-            plot_scale_numerator: 1.0,
-            plot_scale_denominator: 1.0,
-            plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
-            ..mem::replace(layout, Layout::new(PAPER))
-        };
+        [layout.paper_width, layout.paper_height] = PAPER_SIZE;
+        layout.plot_paper_units = PlotPaperUnits::Millimeters.to_code();
         let span = station(model);
         _ = must(document.add_entity_to_layout(
             EntityType::Viewport(Box::new(Viewport { id: 1, ..Viewport::with_size(Vector3::new(PAPER_SIZE[0] / 2.0, PAPER_SIZE[1] / 2.0, 0.0), PAPER_SIZE[0], PAPER_SIZE[1]) })),
@@ -157,8 +139,7 @@ impl Mix {
         _ = must(document.add_entity_to_layout(EntityType::Line(Line::from_coords(10.0, 10.0, 0.0, 410.0, 10.0, 0.0)), PAPER));
         let mut sink = Cursor::new(Vec::new());
         must(Format::Dwg.write(&document, |_| false, &mut sink));
-        sink.set_position(0);
-        must(Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. }.read(sink)).document
+        must(Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. }.read(Cursor::new(sink.into_inner()))).document
     }
 
     fn traced(self, model: u32, layers: &[Layer]) -> Result<u64, Refused> {
@@ -209,16 +190,19 @@ struct Sketched {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
+    use Shape::{Drawn, Insert};
+    use Stroke::{Arc, Line, Spline};
+
     Case::mutating(
         iproduct!(Content::VARIANTS, ENTITIES),
         |(&content, entities)| Id::new("dwg-linework", content.into(), Size::new(u64::from(entities), "entities")),
         |(&content, entities)| {
             let cycle = match content {
-                Content::Inserts => [Shape::Insert, Shape::Insert, Shape::Insert, Shape::LINE],
-                Content::Splines => [Shape::SPLINE, Shape::SPLINE, Shape::SPLINE, Shape::LINE],
+                Content::Inserts => [Insert, Insert, Insert, Drawn(Line)],
+                Content::Splines => [Drawn(Spline), Drawn(Spline), Drawn(Spline), Drawn(Line)],
             };
-            Drafted::new(Mix { cycle, block: &[Stroke::Line, Stroke::Arc] }, entities, 1)
+            Drafted::new(Mix { cycle, block: &[Line, Arc] }, entities, 1)
         },
         |drafted| drafted.projection.layers(&mut drafted.document),
         |drafted, found| {
@@ -229,37 +213,32 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(Case::mutating(
         [1_u32, 100],
         |viewports| Id::new("dwg-layouts", "viewports", Size::new(u64::from(viewports), "viewports")),
-        |viewports| Drafted::new(Mix { cycle: [Shape::LINE, Shape::LINE, Shape::ARC, Shape::Insert], block: &[Stroke::Line, Stroke::Arc] }, 500, viewports),
+        |viewports| Drafted::new(Mix { cycle: [Drawn(Line), Drawn(Line), Drawn(Arc), Insert], block: &[Line, Arc] }, 500, viewports),
         |drafted| layouts::project_pages(&mut drafted.document, &drafted.projection, None),
         |drafted, found| {
             let pages = found.as_ref().map_err(Refused::joining("DWG layouts"))?;
             let (_, page) = pages.iter().find(|(name, _)| name.as_ref() == PAPER).or_refuse("paper layout page")?;
             Refused::unless((page.size.width - PAPER_SIZE[0]).abs() < TOLERANCE && (page.size.height - PAPER_SIZE[1]).abs() < TOLERANCE, "paper size")?;
             Refused::equal(page.viewports.len(), must(usize::try_from(drafted.viewports)), "one projected viewport per detail viewport")?;
-            let traced = iter::zip(&page.viewports, frames(drafted.viewports))
+            let (_, border) = strokes(&page.layers).exactly_one().ok().or_refuse("one paper border stroke")??;
+            Refused::unless(close(border, Rect::new(10.0, PAPER_SIZE[1] - 10.0, 410.0, PAPER_SIZE[1] - 10.0)), "paper border")?;
+            iter::zip(&page.viewports, frames(drafted.viewports))
                 .map(|(viewport, [x, y, width, height])| {
                     let clip = viewport.boundary.as_ref().or_refuse("viewport clip")?.bounding_box();
                     let framed = Rect::new(x - width / 2.0, PAPER_SIZE[1] - (y + height / 2.0), x + width / 2.0, PAPER_SIZE[1] - (y - height / 2.0));
                     Refused::unless(close(clip, framed), "viewport clip on its paper frame")?;
                     drafted.mix.traced(drafted.model, &viewport.layers)
                 })
-                .collect::<Result<Vec<_>, _>>()?;
-            let border = match page.layers.iter().flat_map(|layer| &layer.elements).exactly_one().ok() {
-                Some(Element::Stroke { path, .. }) => Some(path.bounding_box()),
-                None | Some(Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. }) => None,
-            }
-            .or_refuse("one paper border stroke")?;
-            Refused::unless(close(border, Rect::new(10.0, PAPER_SIZE[1] - 10.0, 410.0, PAPER_SIZE[1] - 10.0)), "paper border")?;
-            Ok(digest(traced.into_iter().map(u64::to_le_bytes)))
+                .process_results(|traced| digest(traced.map(u64::to_le_bytes)))
         },
     ))
-    .chain(Case::per_call(
+    .chain(Case::consumed_per_call(
         iproduct!(Encoding::VARIANTS, ENTITIES),
         |(&encoding, elements)| Id::new("dwg-drawing", encoding.into(), Size::new(u64::from(elements), "elements")),
         |(&encoding, elements)| {
             let cycle = match encoding {
-                Encoding::Compact => [Shape::LINE, Shape::LINE, Shape::ARC, Shape::LINE],
-                Encoding::Complex => [Shape::LINE, Shape::ARC, Shape::SPLINE, Shape::SPLINE],
+                Encoding::Compact => [Drawn(Line), Drawn(Line), Drawn(Arc), Drawn(Line)],
+                Encoding::Complex => [Drawn(Line), Drawn(Arc), Drawn(Spline), Drawn(Spline)],
             };
             let mix = Mix { cycle, block: &[] };
             let mut document = mix.document(elements, 1);
@@ -270,7 +249,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |sketched| sketched.layers.clone(),
         |sketched, layers| sketched.authoring.author_layers(layers, sketched.unit),
         |sketched, found| {
-            let mut document = found.as_ref().map_err(Refused::joining("DWG drawing"))?.clone();
+            let mut document = found.map_err(Refused::joining("DWG drawing"))?;
             let (_, layers) = sketched.projection.layers(&mut document).map_err(Refused::joining("linework of the authored drawing"))?;
             let ordered = |left: &Rect, right: &Rect| left.x0.total_cmp(&right.x0).then(left.y1.total_cmp(&right.y1));
             let traced = strokes(&layers).process_results(|paths| paths.map(|(_, bounds)| bounds).sorted_by(ordered))?;

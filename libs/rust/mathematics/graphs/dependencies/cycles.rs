@@ -5,11 +5,12 @@ use itertools::{Either, Itertools as _};
 use nonempty_collections::{IntoIteratorExt as _, IntoNonEmptyIterator as _, NEVec, NonEmptyIterator};
 use petgraph::acyclic::{Acyclic, AcyclicEdgeError};
 use petgraph::algo::{astar, condensation, kosaraju_scc};
+use petgraph::graph::DiGraph;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _, NodeFiltered, NodeIndexable as _};
 use rustworkx_core::connectivity::johnson_simple_cycles;
 
-use super::{DependencyError, acyclic, at, compact, dense, unweighted};
+use super::{DependencyError, acyclic, at, dense, unweighted};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,7 +30,7 @@ pub struct Torn<N, E> {
 
 #[must_use]
 pub fn condensed<N, E>(graph: &StableDiGraph<N, E>) -> Acyclic<StableDiGraph<NEVec<NodeIndex>, EdgeIndex>> {
-    let mut components = StableDiGraph::from(condensation(compact(graph), false));
+    let mut components = StableDiGraph::from(condensation(DiGraph::from(graph.map(|node, _| node, |edge, _| edge)), false));
     components.retain_edges(|retained, edge| retained.edge_endpoints(edge).is_some_and(distinct));
     acyclic(components.filter_map_owned(|_, members| NEVec::try_from_vec(members), |_, edge| Some(edge)))
 }

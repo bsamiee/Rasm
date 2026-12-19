@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use opentelemetry::propagation::Injector as _;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
-use rasm_telemetry::Environment;
+use rasm_telemetry::propagation::Environment;
 use rstest::rstest;
 
 use crate::errors::Failure;
@@ -48,7 +48,7 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
     use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
     use opentelemetry_sdk::propagation::TraceContextPropagator;
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-    use rasm_telemetry::{Call, duration};
+    use rasm_telemetry::spans::{Call, duration};
     use tracing::Instrument as _;
     use tracing_subscriber::layer::SubscriberExt as _;
 
@@ -65,14 +65,14 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
         let span = tracing::info_span!("read", { "rpc.response.status_code" } = tracing::field::Empty, { "error.type" } = tracing::field::Empty);
         Call::start(span, Some(&parent), [KeyValue::new("rpc.method", "read")])
     });
-    tokio::time::advance(Duration::from_millis(500)).await;
+    let elapsed = Duration::from_millis(500);
+    tokio::time::advance(elapsed).await;
     let active = call.span.clone();
     async { call.finish(&duration, Some("503".into()), Some(("unavailable".into(), "storage offline".into()))) }.instrument(active).await;
     tracer.force_flush()?;
     meter.force_flush()?;
     let finished = spans.get_finished_spans()?;
-    assert_eq!(finished.len(), 1);
-    let span = &finished[0];
+    let [span] = finished.as_array().ok_or(Location::caller())?;
     assert_eq!(span.span_context.trace_id(), TraceId::from_hex("0123456789abcdef0123456789abcdef")?);
     assert_eq!(span.parent_span_id, SpanId::from_hex("fedcba9876543210")?);
     assert_eq!(span.status, Status::error("storage offline"));
@@ -87,16 +87,16 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
         AggregatedMetrics::F64(MetricData::Histogram(histogram)) => Ok(histogram),
         _ => Err(Location::caller()),
     }?;
-    let points = histogram.data_points().collect::<Vec<_>>();
-    assert_eq!(points.len(), 1);
-    let point = points[0];
+    let mut points = histogram.data_points();
+    let point = points.next().ok_or(Location::caller())?;
+    core::assert_matches!(points.next(), None, "expected one histogram point");
     assert_eq!(point.count(), 1);
     assert_eq!(
         point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str())).collect::<BTreeMap<_, _>>(),
         BTreeMap::from([("rpc.method", "read".into()), ("rpc.response.status_code", "503".into()), ("error.type", "unavailable".into())])
     );
     assert_eq!(point.bucket_counts().collect::<Vec<_>>(), [0, 1, 0, 0]);
-    assert!((point.sum() - 0.5).abs() < f64::EPSILON, "500 ms duration measured as {}", point.sum());
+    assert!((point.sum() - elapsed.as_secs_f64()).abs() < f64::EPSILON, "{elapsed:?} measured as {}", point.sum());
     tracer.shutdown()?;
     meter.shutdown()?;
     Ok(())

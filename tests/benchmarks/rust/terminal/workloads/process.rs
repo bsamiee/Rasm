@@ -48,7 +48,7 @@ impl Tally {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option<io::Result<Vec<u8>>>)> {
-    let mut command = rasm_testing::isolated(env!("CARGO_BIN_EXE_echo-peer"), folder);
+    let mut command = rasm_testing::process::isolated(env!("CARGO_BIN_EXE_echo-peer"), folder);
     command.stderr(Stdio::null());
     let (child, mut reader, mut writer) = rasm_cli::process::Group::connected(command, const { NonZero::new(4096).unwrap() }, GRACE).map_err(io::Error::other)?;
     let sending = async move {
@@ -95,19 +95,19 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 text.extend(iter::chain(returned.then_some(b'\r'), *b"\n").take(capacity.saturating_sub(end)));
                 ControlFlow::Continue(())
             });
-            Ok(text)
-        },
-        async |text| {
-            let tally = Cell::new(Tally::default());
-            rasm_cli::process::lines(text.as_slice(), LIMIT, |line| tally.update(|count| count.counted(line.as_bytes()))).await;
-            tally.into_inner()
-        },
-        |text, &tally| {
             let kept = usize::try_from(LIMIT).or_refuse("line limit fits in memory")?;
             let expected = text.split_inclusive(|&byte| byte == b'\n').fold(Tally::default(), |summary, piece| {
                 let line = piece.strip_suffix(b"\r\n").or_else(|| piece.strip_suffix(b"\n")).unwrap_or(piece);
                 summary.counted(line.get(..kept).unwrap_or(line))
             });
+            Ok((text, expected))
+        },
+        async |(text, _): &(Vec<u8>, Tally)| {
+            let tally = Cell::new(Tally::default());
+            rasm_cli::process::lines(text.as_slice(), LIMIT, |line| tally.update(|count| count.counted(line.as_bytes()))).await;
+            tally.into_inner()
+        },
+        |(_, expected), tally| {
             Refused::unless(tally == expected, "lines split at each newline, carriage returns stripped, each cut at the limit").map(|()| digest([tally.lines, tally.bytes].map(usize::to_le_bytes)))
         },
     )

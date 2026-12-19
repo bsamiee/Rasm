@@ -30,12 +30,11 @@ use crate::{Failure, TOLERANCE, horizontal_pattern, line_path, pen, sample_glyph
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
-#[case::single_odd(nev![3.0], vec![3.0, 3.0])]
-#[case::triple_odd(nev![1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0, 1.0, 2.0, 3.0])]
-#[case::even_unchanged(nev![4.0, 1.5], vec![4.0, 1.5])]
-fn dashes_accept_valid_patterns_and_double_odd_lengths(#[case] raw: NEVec<f64>, #[case] want: Vec<f64>) -> Result<(), Failure> {
-    let dashes = Dashes::try_new(raw)?;
-    assert_eq!(dashes.as_ref().as_slice(), want.as_slice());
+#[case::single_odd(nev![3.0], &[3.0, 3.0])]
+#[case::triple_odd(nev![1.0, 2.0, 3.0], &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0])]
+#[case::even_unchanged(nev![4.0, 1.5], &[4.0, 1.5])]
+fn dashes_accept_valid_patterns_and_double_odd_lengths(#[case] raw: NEVec<f64>, #[case] want: &[f64]) -> Result<(), Failure> {
+    assert_eq!(Dashes::try_new(raw)?.as_ref().as_slice(), want);
     Ok(())
 }
 
@@ -97,15 +96,11 @@ fn transform_accumulates_overflowing_dash_and_offset_errors() -> Result<(), Fail
     let linetype = Linetype { dashes: Dashes::try_new(nev![1.0e220, 1.0e220])?, alignment: Alignment::Start { dash_offset: NonNaNFinite::new(1.0e220)? }, target: Target::Model };
     let element = Element::Stroke { path, pen: pen([0.1, 0.2, 0.3]), linetype: Some(linetype) };
     let errors = transform(vec![element], huge).err().ok_or(Location::caller())?;
-    assert_eq!(errors.len().get(), 1);
-    let inner = match errors.first() {
-        LineworkError::Element { index: 0, errors } => Ok(errors),
-        LineworkError::Sweep(_) | LineworkError::Placement(_) | LineworkError::Scaled(_) | LineworkError::Spacing { .. } | LineworkError::Element { .. } | LineworkError::Layer { .. } =>
-            Err(Failure::Missing(Location::caller())),
+    let inner = match errors.as_ref() {
+        deref!([LineworkError::Element { index: 0, errors }]) => Ok(errors),
+        _ => Err(Failure::Missing(Location::caller())),
     }?;
-    assert_eq!(inner.len().get(), 2);
-    assert_matches!(&*inner[0], LineworkError::Scaled(Dash::Array));
-    assert_matches!(&*inner[1], LineworkError::Scaled(Dash::Offset));
+    assert_matches!(inner.as_ref().as_slice(), [array, offset] if matches!((&**array, &**offset), (LineworkError::Scaled(Dash::Array), LineworkError::Scaled(Dash::Offset))));
     Ok(())
 }
 
@@ -141,48 +136,38 @@ fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<
         Target::Model => scale,
         Target::Drafting => 1.0,
     };
-    let check = |drawn: &[Element], expected_target: Target| -> Result<(), Failure> {
-        match drawn {
-            [
-                Element::Stroke { path: moved_path, pen: stroke_pen, linetype: Some(linetype) },
-                Element::Fill { region: fill, .. },
-                Element::Hatch { region: hatch, pattern, placement: hatch_place, .. },
-                Element::Text { text: moved_text, .. },
-                Element::Glyphs { run, .. },
-                Element::Placed { placement: placed, .. },
-                Element::Clip { region: clip, keep: Side::Inside, elements: inner },
-            ] => {
-                let [segment] = moved_path.segments().collect_array().ok_or(Location::caller())?;
-                assert_abs_diff_eq!(segment.start().distance(matrix * Point::ORIGIN), 0.0, epsilon = 1.0e-9);
-                assert_abs_diff_eq!(segment.end().distance(matrix * Point::new(5.0, 2.0)), 0.0, epsilon = 1.0e-9);
-                assert_eq!(stroke_pen, &pen);
-                assert_eq!([linetype.target, pattern.target, moved_text.target, run.target], [expected_target; 4]);
-                let [on, off] = linetype.dashes.as_ref().as_array::<2>().ok_or(Location::caller())?;
-                let dash_offset = match linetype.alignment {
-                    Alignment::Start { dash_offset } => Ok(dash_offset),
-                    Alignment::Center | Alignment::Corners { .. } => Err(Failure::Missing(Location::caller())),
-                }?;
-                assert_relative_eq!(*on, 4.0 * mark_scale, epsilon = 1.0e-9);
-                assert_relative_eq!(*off, 2.0 * mark_scale, epsilon = 1.0e-9);
-                assert_relative_eq!(dash_offset.get(), 0.5 * mark_scale, epsilon = 1.0e-9);
-                let areas = [fill, hatch, clip];
-                assert_relative_eq!(areas.map(|area| area.area().abs()), [12.0 * scale * scale; 3], epsilon = 1.0e-8);
-                assert_eq!(areas.map(|area| area.winding(matrix * Point::new(2.0, 1.5)).abs()), [1; 3]);
-                let placements = [*hatch_place, moved_text.placement, run.placement, *placed];
-                assert_abs_diff_eq!(placements.map(|placement| (*placement * Point::ORIGIN).distance(matrix * Point::new(1.0, 2.0))), [0.0; 4], epsilon = 1.0e-9);
-                assert_relative_eq!(
-                    placements.map(|placement| (*placement * Point::new(1.0, 0.0)).distance(*placement * Point::ORIGIN)),
-                    [mark_scale, mark_scale, mark_scale, scale],
-                    epsilon = 1.0e-9
-                );
-                assert_eq!(inner.as_slice(), &drawn[..1]);
-                Ok(())
-            }
-            _ => Err(Failure::Missing(Location::caller())),
+    [(&direct, target), (&via_rebase, Target::Model)].into_iter().try_for_each(|(drawn, expected_target)| match drawn {
+        deref!([
+            Element::Stroke { path: moved_path, pen: stroke_pen, linetype: Some(linetype) },
+            Element::Fill { region: fill, .. },
+            Element::Hatch { region: hatch, pattern, placement: hatch_place, .. },
+            Element::Text { text: moved_text, .. },
+            Element::Glyphs { run, .. },
+            Element::Placed { placement: placed, .. },
+            Element::Clip { region: clip, keep: Side::Inside, elements: inner },
+        ]) => {
+            let [segment] = moved_path.segments().collect_array().ok_or(Location::caller())?;
+            let endpoints = [(segment.start(), Point::ORIGIN), (segment.end(), Point::new(5.0, 2.0))];
+            assert_abs_diff_eq!(endpoints.map(|(actual, original)| actual.distance(matrix * original)), [0.0; 2], epsilon = 1.0e-9);
+            assert_eq!(stroke_pen, &pen);
+            assert_eq!([linetype.target, pattern.target, moved_text.target, run.target], [expected_target; 4]);
+            let [on, off] = linetype.dashes.as_ref().as_array::<2>().ok_or(Location::caller())?;
+            let dash_offset = match linetype.alignment {
+                Alignment::Start { dash_offset } => Ok(dash_offset),
+                Alignment::Center | Alignment::Corners { .. } => Err(Failure::Missing(Location::caller())),
+            }?;
+            assert_relative_eq!([*on, *off, dash_offset.get()], [4.0, 2.0, 0.5].map(|length| length * mark_scale), epsilon = 1.0e-9);
+            let areas = [fill, hatch, clip];
+            assert_relative_eq!(areas.map(|area| area.area().abs()), [12.0 * scale * scale; 3], epsilon = 1.0e-8);
+            assert_eq!(areas.map(|area| area.winding(matrix * Point::new(2.0, 1.5)).abs()), [1; 3]);
+            let placements = [*hatch_place, moved_text.placement, run.placement, *placed];
+            assert_abs_diff_eq!(placements.map(|placement| (*placement * Point::ORIGIN).distance(matrix * Point::new(1.0, 2.0))), [0.0; 4], epsilon = 1.0e-9);
+            assert_relative_eq!(placements.map(|placement| (*placement * Point::new(1.0, 0.0)).distance(*placement * Point::ORIGIN)), [mark_scale, mark_scale, mark_scale, scale], epsilon = 1.0e-9);
+            assert_eq!(inner.as_slice(), &drawn[..1]);
+            Ok(())
         }
-    };
-    check(&direct, target)?;
-    check(&via_rebase, Target::Model)
+        _ => Err(Failure::Missing(Location::caller())),
+    })
 }
 
 #[property_test]

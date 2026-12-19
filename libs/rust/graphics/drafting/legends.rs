@@ -10,20 +10,19 @@ use kurbo::{Affine, Line, Point, Rect, Shape as _, Size, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
 use rasm_drawing::hatches::Pattern;
-use rasm_drawing::regions::Region;
 use rasm_drawing::strokes::{Linetype, Pen};
 use rasm_drawing::text::{Anchor, Baseline};
 use rasm_drawing::{Color, Element, Placement, Target};
 use strict_num::NormalizedF64;
 
-use crate::error::indexed;
+use crate::errors::{Geometry, indexed};
 use crate::graphics::{colored, filled, joined, stroked, transformed};
 use crate::marks::graduated;
 use crate::notation::{self, Decimal, Sign};
 use crate::paths::edges;
 use crate::symbols::{self, Definition, Instance};
 use crate::text::{Label, Typesetter, labelled};
-use crate::{DraftingError, Geometry, Graphics};
+use crate::{DraftingError, Graphics};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -93,11 +92,13 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             });
             let rects = iter::zip(lefts, middles).map(|(left, middle)| Rect::from_center_size((swatch.width.mul_add(0.5, left), middle), *swatch));
             let mut entered = |Entry { swatches, outline, .. }: &Entry, set: Result<Graphics, NEVec<DraftingError>>, rect: Rect| {
-                let clearance =
-                    Region::new(rect.inflate(gap, gap), FillRule::NonZero, style.tolerance).map(|region| Graphics { masks: vec![region], .. }).map_err(|error| NEVec::from(DraftingError::from(error)));
+                let clearance = style.mask(rect.inflate(gap, gap)).map(|region| Graphics { masks: vec![region], .. }).map_err(NEVec::from);
                 let samples = swatches.iter().map(|sample| swatched(typesetter, style, placement, sample, rect));
                 let boxed = outline.as_ref().map(|pen| joined([stroked(rect.to_path(accuracy), pen, None)], []));
-                let text = set.and_then(|graphics| transformed(graphics, Affine::translate((rect.x1 + gap, rect.center().y))));
+                let text = set.and_then(|graphics| {
+                    let bounds = graphics.bounds(Affine::IDENTITY);
+                    transformed(graphics, Affine::translate((rect.x1 - bounds.x0, rect.center().y - bounds.center().y)))
+                });
                 joined([], iter::once(clearance).chain(samples).chain(boxed).chain(iter::once(text)))
             };
             indexed(iter::zip(entries.iter(), labels).zip(rects).map(|((entry, set), rect)| entered(entry, set, rect)))
@@ -139,7 +140,8 @@ pub(crate) fn swatched(typesetter: &mut Typesetter, style: &crate::Style, placem
             stroked(Line::new((rect.x0, middle), (rect.x1, middle)).to_path(accuracy), pen, linetype.clone()).map(single).map_err(NEVec::from)
         }
         Swatch::Fill { color, opacity } => filled(rect, FillRule::NonZero, color.clone(), *opacity, style.tolerance).map(single).map_err(NEVec::from),
-        Swatch::Hatch { pattern, pen } => Region::new(rect, FillRule::NonZero, style.tolerance)
+        Swatch::Hatch { pattern, pen } => style
+            .mask(rect)
             .map(|region| {
                 single(Element::Hatch {
                     region,
@@ -151,7 +153,7 @@ pub(crate) fn swatched(typesetter: &mut Typesetter, style: &crate::Style, placem
                     pen: pen.clone(),
                 })
             })
-            .map_err(|error| DraftingError::from(error).into()),
+            .map_err(NEVec::from),
         Swatch::Symbol(definition) => {
             let extent = definition.extent;
             let scale = (rect.width() / extent.width()).min(rect.height() / extent.height());

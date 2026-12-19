@@ -3,17 +3,17 @@ use core::panic::Location;
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
-use itertools::izip;
+use itertools::{izip, process_results};
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use nonempty_collections::NESlice;
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
-use proptest::array::uniform16;
+use proptest::array::uniform;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, property_test};
 use rasm_proximity::cloud::{Cloud, Neighborhood};
-use rasm_proximity::registration::{Icp, Kernel, Metric, Target, fit, register};
-use rasm_proximity::{Assembly, ProximityError, Shortfall};
+use rasm_proximity::registration::{Icp, Kernel, Metric, Shortfall, Target, fit, register};
+use rasm_proximity::{Assembly, ProximityError};
 use rasm_stats::OpenUnitInterval;
 use rstest::rstest;
 use typed_floats::as_const;
@@ -34,16 +34,12 @@ fn sample_grid() -> [Point3<f64>; 16] {
 
 #[property_test]
 fn kabsch_fit_recovers_exact_rigid_isometry_with_positive_determinant(
-    #[strategy = -5.0_f64..5.0] tx: f64,
-    #[strategy = -5.0_f64..5.0] ty: f64,
-    #[strategy = -5.0_f64..5.0] tz: f64,
-    #[strategy = -3.0_f64..3.0] rx: f64,
-    #[strategy = -3.0_f64..3.0] ry: f64,
-    #[strategy = -3.0_f64..3.0] rz: f64,
-    #[strategy = uniform16(0.1_f64..5.0)] weights: [f64; 16],
+    #[strategy = uniform(-5.0_f64..5.0)] translation: [f64; 3],
+    #[strategy = uniform(-3.0_f64..3.0)] rotation: [f64; 3],
+    #[strategy = uniform(0.1_f64..5.0)] weights: [f64; 16],
 ) -> Result<(), TestCaseError> {
     let source = sample_grid();
-    let truth = Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, rz)));
+    let truth = Isometry3::from_parts(Translation3::from(translation), UnitQuaternion::from_scaled_axis(Vector3::from(rotation)));
     let weights = weights.try_map(StrictlyPositiveFinite::try_from)?;
     let target = source.map(|point| truth * point);
     let recovered = fit(izip!(source, target, weights)).ok_or_else(|| TestCaseError::fail("nondegenerate cloud fits"))?;
@@ -111,24 +107,20 @@ fn cloud_icp_recovers_pose_from_nearby_initial_guess(
     #[strategy = -0.14_f64..0.14] tx: f64,
     #[strategy = -0.14_f64..0.14] ty: f64,
     #[strategy = -0.1_f64..0.1] tz: f64,
-    #[strategy = -0.05_f64..0.05] rx: f64,
-    #[strategy = -0.05_f64..0.05] ry: f64,
-    #[strategy = -0.05_f64..0.05] rz: f64,
+    #[strategy = uniform(-0.05_f64..0.05)] rotation: [f64; 3],
     #[strategy = proptest::sample::select(vec![Metric::Point, Metric::Plane(Neighborhood::Nearest { max_qty: const { NonZero::new(6).unwrap() } })])] metric: Metric,
 ) -> Result<(), TestCaseError> {
     let source = sample_grid();
-    let truth = Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, rz)));
+    let truth = Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::from(rotation)));
     let target = source.map(|point| truth * point);
     let target = Cloud::new(&NESlice::try_from_slice(&target).ok_or_else(|| TestCaseError::fail("target"))?)?;
-    let result = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or_else(|| TestCaseError::fail("source"))?, Isometry3::identity(), Icp {
+    let steps = register(Target::Cloud(&target), NESlice::try_from_slice(&source).ok_or_else(|| TestCaseError::fail("source"))?, Isometry3::identity(), Icp {
         iterations: const { NonZero::new(40).unwrap() },
         tolerance: OpenUnitInterval::try_new(1.0e-10)?,
         metric,
         ..
-    })
-    .try_fold(None, |_, step| step.map(Some))
-    .map_err(Failure::from)?
-    .ok_or_else(|| TestCaseError::fail("at least one iteration"))?;
+    });
+    let result = process_results(steps, |steps| steps.last()).map_err(Failure::from)?.ok_or_else(|| TestCaseError::fail("at least one iteration"))?;
     prop_assert!(result.converged, "registration did not converge: {:?}", result);
     prop_assert!((result.pose.translation.vector - truth.translation.vector).norm() < 1.0e-7 && result.pose.rotation.angle_to(&truth.rotation) < 1.0e-7, "ICP pose {:?} vs {:?}", result, truth);
     prop_assert!(result.rms < 1.0e-8, "ICP residual {}", result.rms);

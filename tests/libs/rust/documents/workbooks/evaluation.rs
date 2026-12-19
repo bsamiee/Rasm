@@ -2,14 +2,14 @@ use core::assert_matches;
 use core::panic::Location;
 use std::io::Cursor;
 
-use calamine::{CellErrorType, Data, DataType as _};
+use calamine::{CellErrorType, Data};
 use ironcalc::base::expressions::token::Error;
 use rasm_workbooks::evaluation::{Uncached, recalculate};
 use rstest::rstest;
 use umya_spreadsheet::{CellRawValue, reader};
 
 use crate::errors::Failure;
-use crate::fixtures::serialized_sheet;
+use crate::fixtures::{grid, serialized_sheet};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -77,15 +77,12 @@ fn recalculate_reports_exact_uncached_error_and_keeps_formula(#[case] formula: &
 #[test]
 fn recalculate_serializes_every_spill_cell_and_dependent_sum() -> Result<(), Failure> {
     let mut source = rust_xlsxwriter::Workbook::new();
-    let sheet = source.add_worksheet();
-    sheet.write_dynamic_formula(1, 2, "=SEQUENCE(2,3,10,2)")?;
-    sheet.write_formula(4, 2, "=SUM(C2:E3)")?;
+    source.add_worksheet().write_dynamic_formula(1, 2, "=SEQUENCE(2,3,10,2)")?.write_formula(4, 2, "=SUM(C2:E3)")?;
     let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
 
     assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
     let range = serialized_sheet(&book)?;
-    let spill = [(1, 2), (1, 3), (1, 4), (2, 2), (2, 3), (2, 4)].map(|at| range.get_value(at).and_then(Data::get_float));
-    assert_eq!(spill, [10.0, 12.0, 14.0, 16.0, 18.0, 20.0].map(Some));
+    assert_eq!(range.range((1, 2), (2, 4)), grid((1, 2), [[10.0, 12.0, 14.0], [16.0, 18.0, 20.0]].map(|row| row.map(Data::Float)))?);
     assert_eq!(range.get_value((4, 2)), Some(&Data::Float(90.0)));
     Ok(())
 }

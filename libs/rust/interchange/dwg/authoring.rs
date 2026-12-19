@@ -21,7 +21,8 @@ use uom::si::length::millimeter;
 use uom::si::ratio::ratio;
 use validated::Validated;
 
-use crate::{CadError, NOISE, Operation, Refusal, Subject, Unit, curves, text};
+use crate::curves::NOISE;
+use crate::{CadError, Operation, Refusal, Subject, Unit, curves, text};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Authoring {
@@ -145,6 +146,8 @@ fn entities(
         });
         entity
     };
+    let hatched =
+        |region: &Region, hatch, colored, weight| placed(region).map(|region| vec![styled(EntityType::Hatch(Box::new(Hatch { paths: curves::loops(&region), ..hatch })), colored, weight, None)]);
     let mut lettered = |text: &rasm_drawing::text::Text, color: &rasm_drawing::Color, opacity: NormalizedF64| -> Result<Vec<EntityType>, NEVec<CadError>> {
         let (entity, style) = text::written(text, frame);
         let colored = dxf_color(color, opacity)?;
@@ -164,19 +167,15 @@ fn entities(
                         Alignment::Center | Alignment::Corners { .. } => 0.0,
                     };
                     let scale = frame.determinant().abs().sqrt();
-                    let lengths = curves::signed(&linetype.dashes, offset).map(|length| length * scale).collect::<Vec<_>>();
-                    let held = document.line_types.iter().find(|entry| !entry.is_complex() && entry.elements.iter().map(|dash| dash.length).eq(lengths.iter().copied()));
+                    let lengths = curves::signed(&linetype.dashes, offset).map(|length| length * scale);
+                    let held = document.line_types.iter().find(|entry| !entry.is_complex() && entry.elements.iter().map(|dash| dash.length).eq(lengths.clone()));
                     let held = held.map(|entry| (entry.name.clone(), entry.handle));
                     held.map_or_else(
                         || {
                             let handle = document.allocate_handle();
                             let name = format!("LT{handle:X}");
-                            let entry = LineType {
-                                handle,
-                                elements: lengths.iter().map(|&length| LineTypeElement { length, complex: None }).collect(),
-                                pattern_length: lengths.iter().map(|length| length.abs()).sum(),
-                                ..LineType::new(name.clone())
-                            };
+                            let mut entry = LineType { handle, pattern_length: lengths.clone().map(f64::abs).sum(), ..LineType::new(name.clone()) };
+                            lengths.for_each(|length| entry.add_element(LineTypeElement { length, complex: None }));
                             document.line_types.add(entry).map_err(|source| CadError::Drawing { operation: Operation::Table(name.clone()), source })?;
                             Ok((name, handle))
                         },
@@ -187,10 +186,7 @@ fn entities(
             let weight = weighted(pen.width);
             Ok(curves::curves(&(frame * path.into_inner())).into_iter().map(|entity| styled(entity, colored, weight, named.as_ref())).collect())
         }
-        Element::Fill { region, color, opacity } => {
-            let colored = dxf_color(&color, opacity)?;
-            placed(&region).map(|region| vec![styled(EntityType::Hatch(Box::new(Hatch { paths: curves::loops(&region), ..Hatch::solid() })), colored, LineWeight::ByLayer, None)])
-        }
+        Element::Fill { region, color, opacity } => hatched(&region, Hatch::solid(), dxf_color(&color, opacity)?, LineWeight::ByLayer),
         Element::Hatch { region, pattern, placement, pen } => {
             let colored = dxf_color(&pen.color, pen.opacity)?;
             let drawing = frame * *placement;
@@ -213,11 +209,8 @@ fn entities(
                     }
                 })
                 .collect::<Vec<_>>();
-            placed(&region).map(|region| {
-                let hatch =
-                    Hatch { paths: curves::loops(&region), pattern: HatchPattern { lines, ..HatchPattern::new("USER") }, pattern_type: HatchPatternType::UserDefined, is_solid: false, ..Hatch::new() };
-                vec![styled(EntityType::Hatch(Box::new(hatch)), colored, weighted(pen.width), None)]
-            })
+            let hatch = Hatch::with_pattern(HatchPattern { lines, ..HatchPattern::new("USER") });
+            hatched(&region, Hatch { pattern_type: HatchPatternType::UserDefined, ..hatch }, colored, weighted(pen.width))
         }
         Element::Text { text, color, opacity } => lettered(&text, &color, opacity),
         Element::Glyphs { run, color, opacity } => lettered(

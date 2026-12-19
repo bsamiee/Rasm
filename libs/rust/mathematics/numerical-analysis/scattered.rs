@@ -3,8 +3,9 @@ use core::iter;
 use std::sync::LazyLock;
 
 use faer::linalg::cholesky::llt::factor::LltError;
-use faer::linalg::solvers::{Llt, Solve as _};
-use faer::{MatRef, Side};
+use faer::linalg::matmul::matmul;
+use faer::linalg::solvers::Llt;
+use faer::{Accum, Mat, MatMut, MatRef, Side, get_global_parallelism};
 use itertools::izip;
 use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView, Dyn, MatrixView2xX, Point2, U1};
 use nonempty_collections::NEVec;
@@ -14,7 +15,9 @@ use spade::{ConstrainedDelaunayTriangulation, DelaunayTriangulation, FloatTriang
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use validated::Validated;
 
-use crate::{AnalysisError, Breakdown, Input, Observations, Polynomial, Prediction, design, finite, matrix_mut, refused_sites};
+use crate::errors::{AnalysisError, Breakdown, Input, finite, refused_sites};
+use crate::regression::polynomial::{Polynomial, design};
+use crate::{Observations, Prediction};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,11 +62,11 @@ pub struct Kriging {
     variance: f64,
     kernel: Kernel,
     nugget: f64,
-    whitened: DMatrix<f64>,
+    orthogonal: Mat<f64>,
     pub mut(self) drift: Polynomial,
-    weights: DMatrix<f64>,
+    weights: Mat<f64>,
     factor: Llt<f64>,
-    trend: Llt<f64>,
+    upper: Mat<f64>,
     pub mut(self) likelihood: f64,
 }
 
@@ -72,7 +75,7 @@ pub struct Kriging {
 // --- [TRIANGULATIONS]
 
 fn observations(sites: MatrixView2xX<'_, f64, U1, Dyn>, values: DVectorView<'_, f64>) -> Result<Vec<Observation>, NEVec<AnalysisError>> {
-    iter::once((values.len() == sites.ncols()).ok_or(AnalysisError::Shape { input: Input::Values, expected: sites.ncols(), found: values.len() }))
+    iter::once(Input::Values.expects(sites.ncols(), values.len()))
         .chain(refused_sites(&sites, |&coordinate: &f64| matches!(spade::validate_coordinate(coordinate), Ok(()) | Err(InsertionError::TooSmall))))
         .chain(finite(values.iter(), |point| AnalysisError::Value { index: vec![point] }))
         .collect::<Validated<(), _>>()
@@ -90,7 +93,16 @@ pub fn constrain(
     breaklines: &[[usize; 2]],
 ) -> Result<ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, NEVec<AnalysisError>> {
     let points = sites.ncols();
-    breaklines.iter().filter(|&&[from, to]| from == to || from >= points || to >= points).map(|&[from, to]| Err(AnalysisError::Breakline { from, to })).collect::<Validated<(), _>>().ok()?;
+    let position = |index| {
+        let site = sites.column(index);
+        spade::mitigate_underflow(spade::Point2::new(site.x, site.y))
+    };
+    breaklines
+        .iter()
+        .filter(|&&[from, to]| from == to || from >= points || to >= points || position(from) == position(to))
+        .map(|&[from, to]| Err(AnalysisError::Breakline { from, to }))
+        .collect::<Validated<(), _>>()
+        .ok()?;
     let mut conflicts = Vec::new();
     let constrained = ConstrainedDelaunayTriangulation::try_bulk_load_cdt(observations(sites, values)?, breaklines.to_vec(), |edge| conflicts.push(edge)).map_err(AnalysisError::from)?;
     let named = |vertex: usize| constrained.vertex(FixedVertexHandle::from_index(vertex)).data().index;
@@ -179,7 +191,11 @@ fn correlation(kernel: Kernel, lengths: &DVector<f64>, first: DVectorView<'_, f6
     let distance = izip!(first.iter(), second.iter(), lengths.iter())
         .map(|(near, far, length)| {
             let difference = near - far;
-            if difference.is_finite() { difference / length } else { near / length - far / length }.powi(2)
+            match difference {
+                finite if finite.is_finite() => finite / length,
+                _ => near / length - far / length,
+            }
+            .powi(2)
         })
         .sum::<f64>()
         .sqrt();
@@ -189,15 +205,16 @@ fn correlation(kernel: Kernel, lengths: &DVector<f64>, first: DVectorView<'_, f6
         Kernel::Exponential => (-distance).exp(),
         Kernel::Matern32 => {
             let scaled = 3.0_f64.sqrt() * distance;
-            if subnormal(scaled) { (scaled.ln_1p() - scaled).exp() } else { (1.0 + scaled) * (-scaled).exp() }
+            match scaled {
+                tail if subnormal(tail) => (tail.ln_1p() - tail).exp(),
+                _ => (1.0 + scaled) * (-scaled).exp(),
+            }
         }
         Kernel::Matern52 => {
             let scaled = 5.0_f64.sqrt() * distance;
-            if subnormal(scaled) {
-                let share = scaled / (1.0 + scaled);
-                (2.0_f64.mul_add(scaled.ln_1p(), (share * (share / 3.0 - 1.0)).ln_1p()) - scaled).exp()
-            } else {
-                (1.0 + scaled + scaled * scaled / 3.0) * (-scaled).exp()
+            match scaled {
+                tail if subnormal(tail) => (tail.ln_1p() + (tail * (tail / (1.0 + tail)) / 3.0).ln_1p() - tail).exp(),
+                _ => (1.0 + scaled + scaled * scaled / 3.0) * (-scaled).exp(),
             }
         }
         Kernel::Gaussian => (-0.5 * distance * distance).exp(),
@@ -216,63 +233,84 @@ impl Kriging {
         let Observations { sites, values, weights: observation_weights } = observations;
         let (dimensions, points) = sites.shape();
         let terms = drift.ncols();
-        let log_determinant = |factor: &Llt<f64>| factor.L().diagonal().column_vector().iter().map(|entry| 2.0 * entry.ln()).sum::<f64>();
-        [
-            (lengths.len() == dimensions).ok_or(AnalysisError::Shape { input: Input::Lengths, expected: dimensions, found: lengths.len() }),
-            (drift.nrows() == dimensions).ok_or(AnalysisError::Shape { input: Input::Exponents, expected: dimensions, found: drift.nrows() }),
-            observations.determines(terms),
-        ]
-        .into_iter()
-        .collect::<Validated<(), _>>()
-        .ok()?;
+        [Input::Lengths.expects(dimensions, lengths.len()), Input::Exponents.expects(dimensions, drift.nrows()), observations.determines(terms)].into_iter().collect::<Validated<(), _>>().ok()?;
         let lengths = DVector::from_iterator(dimensions, lengths.iter().map(StrictlyPositiveFinite::get));
         let variance = variance.get();
         let nugget = noise.map_or_default(f64::from);
-        let mut covariance = DMatrix::<f64>::zeros(points, points);
-        covariance.par_column_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(points)).enumerate().for_each(|(column, mut entries)| {
+        let mut covariance = Mat::zeros(points, points);
+        covariance.par_col_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(points)).enumerate().for_each(|(column, mut entries)| {
             entries[column] = variance + nugget / observation_weights[column];
             let anchor = sites.column(column);
             entries.iter_mut().enumerate().skip(column + 1).for_each(|(row, entry)| {
                 *entry = variance * correlation(kernel, &lengths, sites.column(row), anchor);
             });
         });
-        let factor = MatRef::from_column_major_slice(covariance.as_slice(), points, points)
-            .llt(Side::Lower)
-            .map_err(|LltError::NonPositivePivot { index }| AnalysisError::Point { breakdown: Breakdown::Kernel, point: index })?;
-        let mut whitened = design(&drift, &sites.as_view());
-        factor.L().solve_lower_triangular_in_place(matrix_mut(&mut whitened));
-        let gram = whitened.tr_mul(&whitened);
-        let trend = MatRef::from_column_major_slice(gram.as_slice(), terms, terms).llt(Side::Lower).map_err(|LltError::NonPositivePivot { index }| AnalysisError::Drift { term: index })?;
-        let mut weights = values.transpose();
-        factor.L().solve_lower_triangular_in_place(matrix_mut(&mut weights));
-        let mut coefficients = whitened.tr_mul(&weights);
-        trend.solve_in_place(matrix_mut(&mut coefficients));
-        weights.gemm(-1.0, &whitened, &coefficients, 1.0);
-        let determinants = log_determinant(&factor) + log_determinant(&trend);
-        let likelihood = -0.5 * (values.nrows() as f64).mul_add(((points - terms) as f64).mul_add(TAU.ln(), determinants), weights.norm_squared());
-        factor.L().transpose().solve_upper_triangular_in_place(matrix_mut(&mut weights));
-        Ok(Self { sites: sites.clone(), lengths, variance, kernel, nugget, whitened, drift: Polynomial { exponents: drift, coefficients }, weights, factor, trend, likelihood })
+        let factor = covariance.llt(Side::Lower).map_err(|LltError::NonPositivePivot { index }| AnalysisError::Point { breakdown: Breakdown::Kernel, point: index })?;
+        let mut whitened = design(&drift, &sites.as_view())?;
+        factor.L().solve_lower_triangular_in_place(MatMut::from_column_major_slice_mut(whitened.as_mut_slice(), points, terms));
+        let basis = MatRef::from_column_major_slice(whitened.as_slice(), points, terms);
+        let mut weights = Mat::from_fn(points, values.nrows(), |point, response| values[(response, point)]);
+        factor.L().solve_lower_triangular_in_place(weights.as_mut());
+        let (orthogonal, upper, mut coefficients) = match terms {
+            1 => {
+                let length = basis.norm_l2();
+                (length.is_finite() && length > 0.0).ok_or(AnalysisError::Drift { term: 0 })?;
+                let axis = Mat::from_fn(points, 1, |point, _| basis[(point, 0)] / length);
+                let projection = Mat::from_fn(1, weights.ncols(), |_, response| iter::zip(axis.col(0).iter(), weights.col(response).iter()).map(|(direction, value)| direction * value).sum::<f64>());
+                (axis, Mat::full(1, 1, length), projection)
+            }
+            _ => {
+                let trend = basis.qr();
+                let orthogonal = trend.compute_thin_Q();
+                let projection = orthogonal.transpose() * &weights;
+                (orthogonal, trend.thin_R().to_owned(), projection)
+            }
+        };
+        upper
+            .diagonal()
+            .column_vector()
+            .iter()
+            .zip(whitened.column_iter())
+            .enumerate()
+            .find(|&(_, (&pivot, column))| !pivot.is_finite() || pivot.abs() <= (f64::EPSILON * points as f64) * column.amax())
+            .map_or(Ok(()), |(term, _)| Err(AnalysisError::Drift { term }))?;
+        matmul(weights.as_mut(), Accum::Add, orthogonal.as_ref(), coefficients.as_ref(), -1.0, get_global_parallelism());
+        let log_determinant = |triangular: MatRef<'_, f64>| triangular.diagonal().column_vector().iter().map(|value| 2.0 * value.abs().ln()).sum::<f64>();
+        let determinants = log_determinant(factor.L()) + log_determinant(upper.as_ref());
+        let likelihood = -0.5 * (values.nrows() as f64).mul_add(((points - terms) as f64).mul_add(TAU.ln(), determinants), weights.norm_l2().powi(2));
+        upper.solve_upper_triangular_in_place(coefficients.as_mut());
+        let coefficients = DMatrix::from_iterator(terms, values.nrows(), coefficients.col_iter().flat_map(|column| column.iter().copied()));
+        factor.L().transpose().solve_upper_triangular_in_place(weights.as_mut());
+        Ok(Self { sites: sites.clone(), lengths, variance, kernel, nugget, orthogonal, drift: Polynomial { exponents: drift, coefficients }, weights, factor, upper, likelihood })
     }
 
     pub fn predict(&self, sites: DMatrixView<'_, f64>) -> Result<Vec<Prediction<f64>>, NEVec<AnalysisError>> {
         let dimensions = self.sites.nrows();
-        iter::once((sites.nrows() == dimensions).ok_or(AnalysisError::Shape { input: Input::Sites, expected: dimensions, found: sites.nrows() }))
-            .chain(refused_sites(&sites, |coordinate: &f64| coordinate.is_finite()))
-            .collect::<Validated<(), _>>()
-            .ok()?;
-        let mut cross = DMatrix::<f64>::zeros(self.sites.ncols(), sites.ncols());
-        cross.par_column_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(self.sites.ncols())).zip(sites.par_column_iter()).for_each(|(mut entries, query)| {
+        iter::once(Input::Sites.expects(dimensions, sites.nrows())).chain(refused_sites(&sites, |coordinate: &f64| coordinate.is_finite())).collect::<Validated<(), _>>().ok()?;
+        let mut cross = Mat::zeros(self.sites.ncols(), sites.ncols());
+        cross.par_col_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(self.sites.ncols())).zip(sites.par_column_iter()).for_each(|(entries, query)| {
             iter::zip(entries.iter_mut(), self.sites.column_iter()).for_each(|(entry, known)| *entry = self.variance * correlation(self.kernel, &self.lengths, known, query));
         });
-        let mut gap = design(&self.drift.exponents, &sites).transpose();
-        let mut means = self.drift.coefficients.tr_mul(&gap);
-        means.gemm_tr(1.0, &self.weights, &cross, 1.0);
-        self.factor.L().solve_lower_triangular_in_place(matrix_mut(&mut cross));
-        gap.gemm_tr(-1.0, &self.whitened, &cross, 1.0);
-        self.trend.L().solve_lower_triangular_in_place(matrix_mut(&mut gap));
-        let variance =
-            DVector::from_iterator(sites.ncols(), iter::zip(cross.column_iter(), gap.column_iter()).map(|(cross, gap)| (self.variance - cross.norm_squared() + gap.norm_squared()).max(0.0)));
+        let basis = design(&self.drift.exponents, &sites)?;
+        let mut gap = MatRef::from_column_major_slice(basis.as_slice(), basis.nrows(), basis.ncols()).transpose().to_owned();
+        let coefficients = &self.drift.coefficients;
+        let mut means = MatRef::from_column_major_slice(coefficients.as_slice(), coefficients.nrows(), coefficients.ncols()).transpose() * &gap;
+        let parallelism = get_global_parallelism();
+        matmul(means.as_mut(), Accum::Add, self.weights.transpose(), cross.as_ref(), 1.0, parallelism);
+        self.factor.L().solve_lower_triangular_in_place(cross.as_mut());
+        self.upper.transpose().solve_lower_triangular_in_place(gap.as_mut());
+        matmul(gap.as_mut(), Accum::Add, self.orthogonal.transpose(), cross.as_ref(), -1.0, parallelism);
+        let variance = DVector::from_iterator(
+            sites.ncols(),
+            iter::zip(cross.col_iter(), gap.col_iter()).map(|(cross, gap)| {
+                let (known, drift) = (cross.norm_l2(), gap.norm_l2());
+                drift.mul_add(drift, known.mul_add(-known, self.variance)).max(0.0)
+            }),
+        );
         let noise = DVector::repeat(sites.ncols(), self.nugget);
-        Ok(means.row_iter().map(|mean| Prediction { mean: mean.transpose(), variance: variance.clone(), noise: noise.clone(), freedom: f64::INFINITY }).collect())
+        Ok(means
+            .row_iter()
+            .map(|mean| Prediction { mean: DVector::from_iterator(sites.ncols(), mean.iter().copied()), variance: variance.clone(), noise: noise.clone(), freedom: f64::INFINITY })
+            .collect())
     }
 }

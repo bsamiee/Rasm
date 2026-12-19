@@ -1,12 +1,15 @@
-use core::mem::ManuallyDrop;
 use core::num::{IntErrorKind, NonZero};
+use std::collections::BTreeMap;
+use std::error::Report;
 #[cfg(windows)]
 use std::fs::FileTimes;
+use std::fs::Metadata;
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
 use std::os::windows::fs::FileTimesExt as _;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -32,7 +35,7 @@ pub struct Rotation {
 pub struct RotatingFile {
     path: Utf8PathBuf,
     rotation: Rotation,
-    lock: File,
+    lock: Option<File>,
     active: (File, FileId),
 }
 
@@ -40,8 +43,8 @@ impl RotatingFile {
     pub fn open(directory: &Utf8Path, program: &str, rotation: Rotation) -> io::Result<Self> {
         fs_err::create_dir_all(directory)?;
         let path = directory.join(format!("{program}.log"));
-        let lock = OpenOptions::new().create(true).write(true).truncate(false).open(format!("{path}.lock"))?;
-        let active = locked(&lock, || {
+        let mut lock = None;
+        let active = locked(&path, &mut lock, || {
             let active = opened(&path, None)?;
             retained(&path, rotation.files.get(), rotation.age, Timestamp::now())?;
             Ok(active)
@@ -53,7 +56,7 @@ impl RotatingFile {
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let Self { path, rotation, lock, active } = self;
-        locked(lock, || {
+        locked(path, lock, || {
             let now = Timestamp::now();
             let observed = cfg_select! {
                 unix => fs_err::metadata(&*path).map(|metadata| (FileId::new_inode(metadata.dev(), metadata.ino()), metadata)),
@@ -72,18 +75,11 @@ impl Write for RotatingFile {
                 }
             };
             let len = metadata.len();
-            let born = match metadata.created() {
-                Ok(created) => age(created, now).map(Some),
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(None),
-                Err(error) => Err(error),
-            }?;
-            (len > 0 && (len.saturating_add(buf.len().saturating_cast()) > rotation.bytes.get() || born.is_some_and(|born| born >= *rotation.age)))
+            let exceeded = len.saturating_add(buf.len().saturating_cast()) > rotation.bytes.get();
+            (len > 0 && (exceeded || active_age(&metadata, now)? >= *rotation.age))
                 .then(|| {
-                    let backup = |index| Utf8PathBuf::from(format!("{path}.{index}"));
-                    let mut indices = retained(path, rotation.files.get() - 1, rotation.age, now)?;
-                    indices.sort_unstable();
-                    indices.into_iter().rev().try_for_each(|index| fs_err::rename(backup(index), backup(index + 1)))?;
-                    fs_err::rename(&*path, backup(1))?;
+                    retained(path, rotation.files.get() - 1, rotation.age, now)?.into_iter().rev().try_for_each(|(index, archive)| fs_err::rename(archive, format!("{path}.{}", index + 1)))?;
+                    fs_err::rename(&*path, format!("{path}.1"))?;
                     *active = opened(path, Some(now))?;
                     Ok::<_, io::Error>(())
                 })
@@ -97,19 +93,24 @@ impl Write for RotatingFile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn locked<T>(lock: &File, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    struct Held<'file>(&'file File);
-    impl Drop for Held<'_> {
-        fn drop(&mut self) { let (Ok(()) | Err(_)) = self.0.unlock(); }
-    }
-    lock.lock()?;
-    let guard = Held(lock);
+fn locked<T>(path: &Utf8Path, lock: &mut Option<File>, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let held = match lock.take() {
+        Some(file) => file,
+        None => OpenOptions::new().create(true).write(true).truncate(false).open(format!("{path}.lock"))?,
+    };
+    held.lock()?;
     let result = operation();
-    let unlocked = ManuallyDrop::new(guard).0.unlock();
-    result.and_then(|value| unlocked.map(|()| value))
+    match held.unlock() {
+        Ok(()) => *lock = Some(held),
+        Err(source) => {
+            drop(held);
+            tracing::warn!(path = %path, error = %Report::new(&source), "closed log lock after unlock failure");
+        }
+    }
+    result
 }
 
-fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) -> io::Result<Vec<usize>> {
+fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) -> io::Result<BTreeMap<usize, PathBuf>> {
     let directory = path.parent().filter(|directory| !directory.as_str().is_empty()).unwrap_or_else(|| Utf8Path::new("."));
     let prefix = format!("{}.", path.file_name().ok_or(io::ErrorKind::InvalidFilename)?);
     fs_err::read_dir(directory)?
@@ -117,14 +118,12 @@ fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) ->
             let entry = entry?;
             let name = entry.file_name();
             let suffix = name.to_str().and_then(|name| name.strip_prefix(&prefix)).filter(|suffix| matches!(suffix.as_bytes(), [b'1'..=b'9', ..]));
-            let index = match suffix.map(str::parse::<usize>) {
-                None => Ok(None),
-                Some(Ok(index)) => Ok(Some(index)),
-                Some(Err(source)) if matches!(source.kind(), IntErrorKind::InvalidDigit | IntErrorKind::PosOverflow) => Ok(None),
-                Some(Err(source)) => Err(io::Error::new(io::ErrorKind::InvalidData, source)),
-            }?;
-            match index {
-                Some(index) if index <= count && age(entry.metadata()?.modified()?, now)? < *rotation_age => Ok(Some(index)),
+            let index = suffix.map(str::parse::<usize>).transpose().or_else(|source| match source.kind() {
+                IntErrorKind::InvalidDigit | IntErrorKind::PosOverflow => Ok(None),
+                _ => Err(io::Error::new(io::ErrorKind::InvalidData, source)),
+            });
+            match index? {
+                Some(index) if index <= count && age(entry.metadata()?.modified()?, now)? < *rotation_age => Ok(Some((index, entry.path()))),
                 Some(_) => fs_err::remove_file(entry.path()).map(|()| None),
                 None => Ok(None),
             }
@@ -151,3 +150,11 @@ fn opened(path: &Utf8Path, now: Option<Timestamp>) -> io::Result<(File, FileId)>
 }
 
 fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }
+
+fn active_age(metadata: &Metadata, now: Timestamp) -> io::Result<SignedDuration> {
+    let created = match metadata.created() {
+        Err(source) if source.kind() == io::ErrorKind::Unsupported => metadata.modified(),
+        observed => observed,
+    }?;
+    age(created, now)
+}

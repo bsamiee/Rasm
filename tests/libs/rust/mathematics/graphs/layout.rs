@@ -13,7 +13,9 @@ fn extent(width: f64, height: f64) -> Result<Extent, Failure> { Extent::try_new(
 
 fn node(width: f64, height: f64) -> Result<Node, Failure> { Ok(Node { extent: extent(width, height)?, .. }) }
 
-fn graph(count: usize) -> Result<StableDiGraph<Node, ()>, Failure> { Ok(crate::from_parts(iter::repeat_n(node(20.0, 10.0)?, count), [])) }
+fn graph(count: usize, edges: impl IntoIterator<Item = (usize, usize)>) -> Result<StableDiGraph<Node, ()>, Failure> {
+    Ok(crate::from_parts(iter::repeat_n(node(20.0, 10.0)?, count), edges.into_iter().map(|(source, target)| (source, target, ()))))
+}
 
 #[track_caller]
 fn encloses(outer: Rect, inner: impl IntoIterator<Item = Rect>) {
@@ -34,8 +36,11 @@ fn canvas_encloses<N, E>(drawing: &Drawing<N, E>) {
     );
 }
 
+#[track_caller]
 fn endpoints(path: &BezPath) -> Result<(Point, Point), Failure> {
-    path.segments().map(|segment| (segment.start(), segment.end())).reduce(|(start, _), (_, end)| (start, end)).ok_or(Failure::Missing(Location::caller()))
+    let mut segments = path.segments();
+    let first = segments.next().ok_or(Location::caller())?;
+    Ok((first.start(), segments.last().unwrap_or(first).end()))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

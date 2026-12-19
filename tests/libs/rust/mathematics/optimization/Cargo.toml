@@ -23,10 +23,8 @@ nlopt                = { workspace = true }
 nonempty-collections = { workspace = true }
 proptest             = { workspace = true }
 rasm-optimization    = { workspace = true, features = ["conic", "linear", "nonlinear"] }
-rasm-stats           = { workspace = true }
 rstest               = { workspace = true }
 derive_more          = { workspace = true }
-thiserror            = { workspace = true }
 typed_floats         = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

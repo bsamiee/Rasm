@@ -91,11 +91,6 @@ impl Block {
     }
 }
 
-struct Lit {
-    block: Block,
-    directions: Vec<UnitVector3<f64>>,
-}
-
 struct Lot {
     cells: Array2<Point3<f64>>,
     edges: Vec<[Point3<f64>; 2]>,
@@ -117,63 +112,64 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |(&exposure, sensors)| (Id::new("incidence", exposure.into(), Size::new(u64::from(sensors), "sensors")), Throughput::Elements(u64::from(sensors) * DIRECTIONS)),
         |(&exposure, sensors)| {
             let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
-            Lit { block: Block::new(exposure, sensors, lowest_slope()), directions: iter::repeat_with(|| toward(&mut rng, [10.0, 85.0])).take(must(usize::try_from(DIRECTIONS))).collect() }
+            let block = Block::new(exposure, sensors, lowest_slope());
+            let directions = iter::repeat_with(|| toward(&mut rng, [10.0, 85.0])).take(must(usize::try_from(DIRECTIONS))).collect_vec();
+            (block, directions)
         },
-        |lit| lit.block.occlusion().incidence(&lit.block.sensors, &lit.directions),
-        |lit, found| {
+        |(block, directions)| block.occlusion().incidence(&block.sensors, directions),
+        |(block, directions), found| {
             let found = found.as_ref().or_refuse("incidence")?;
-            Refused::unless(found.dim() == (lit.block.sensors.len(), lit.directions.len()), "one row per sensor and one column per direction")?;
-            iter::zip(found, iproduct!(&lit.block.sensors, &lit.directions))
-                .try_for_each(|(&value, (sensor, direction))| Refused::near(value, Block::received(direction.z, sensor), 1.0e-12, "cosine in the open, zero under the slab"))?;
-            Ok(digest(found.iter().map(|value| (value * 1.0e12).round().to_le_bytes())))
+            Refused::unless(found.dim() == (block.sensors.len(), directions.len()), "one row per sensor and one column per direction")?;
+            iter::zip(found, iproduct!(&block.sensors, directions))
+                .map(|(&value, (sensor, direction))| Refused::near(value, Block::received(direction.z, sensor), 1.0e-12, "cosine in the open, zero under the slab").map(|()| value))
+                .process_results(|values| digest(values.map(|value| (value * 1.0e12).round().to_le_bytes())))
         },
     )
-    .map(Case::pooled)
-    .chain(
-        Case::new(
-            SENSORS,
-            |sensors| Id::new("sky-view", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")),
-            |sensors| Block::new(Exposure::UrbanBlock, sensors, lowest_slope()),
-            |block| block.occlusion().sky_view(&block.sensors, NonZero::<u8>::MIN, SkyMeasure::ViewFactor),
-            |block, found| {
-                let found = found.as_ref().or_refuse("sky view")?;
-                Refused::equal(found.len(), block.sensors.len(), "one view factor per sensor")?;
-                iter::zip(found, &block.sensors)
-                    .try_for_each(|(view, sensor)| Refused::near(view.get::<ratio>(), Block::received(1.0, sensor), 1.0e-12, "open sky view equals 1, none under the slab"))?;
-                Ok(digest(found.iter().map(|view| (view.get::<ratio>() * 1.0e12).round().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            [64_u16, 512],
-            |side| Id::new("solar-envelope", "site", Size::new(u64::from(side).pow(2), "cells")),
-            |side| {
-                let pitch = SITE / f64::from(side);
-                let mut rng = ChaCha8Rng::seed_from_u64(u64::from(side));
-                let centers = (0..side).map(|index| (f64::from(index) + 0.5) * pitch).collect_vec();
-                let corners = [[-SETBACK, -SETBACK], [SITE + SETBACK, -SETBACK], [SITE + SETBACK, SITE + SETBACK], [-SETBACK, SITE + SETBACK]].map(|[x, y]| Point3::new(x, y, 0.0));
-                Lot {
-                    cells: Array2::from_shape_fn((centers.len(), centers.len()), |(row, column)| Point3::new(centers[column], centers[row], 0.0)),
-                    edges: corners.iter().circular_tuple_windows().map(|(&start, &end)| [start, end]).collect(),
-                    suns: iter::repeat_with(|| toward(&mut rng, [15.0, 60.0])).take(16).collect(),
-                }
-            },
-            |lot| envelope(Envelope::Rights { cap: None }, &*lot.cells, &lot.edges, &lot.suns),
-            |lot, found| {
-                let found = found.as_ref().or_refuse("solar envelope")?;
-                Refused::unless(found.dim() == lot.cells.dim(), "one limit per cell")?;
-                let faces = lot.suns.iter().map(|sun| [-sun.x, -sun.y].map(|step| (SITE / 2.0 + (SITE / 2.0 + SETBACK).copysign(step), sun.z / step))).collect_vec();
-                iter::zip(found, &lot.cells).try_for_each(|(&limit, cell)| {
+    .chain(Case::new(
+        SENSORS,
+        |sensors| Id::new("sky-view", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")),
+        |sensors| Block::new(Exposure::UrbanBlock, sensors, lowest_slope()),
+        |block| block.occlusion().sky_view(&block.sensors, NonZero::<u8>::MIN, SkyMeasure::ViewFactor),
+        |block, found| {
+            let found = found.as_ref().or_refuse("sky view")?;
+            Refused::equal(found.len(), block.sensors.len(), "one view factor per sensor")?;
+            iter::zip(found, &block.sensors)
+                .map(|(view, sensor)| {
+                    let value = view.get::<ratio>();
+                    Refused::near(value, Block::received(1.0, sensor), 1.0e-12, "open sky view equals 1, none under the slab").map(|()| value)
+                })
+                .process_results(|values| digest(values.map(|value| (value * 1.0e12).round().to_le_bytes())))
+        },
+    ))
+    .chain(Case::new(
+        [64_u16, 512],
+        |side| Id::new("solar-envelope", "site", Size::new(u64::from(side).pow(2), "cells")),
+        |side| {
+            let pitch = SITE / f64::from(side);
+            let mut rng = ChaCha8Rng::seed_from_u64(u64::from(side));
+            let centers = (0..side).map(|index| (f64::from(index) + 0.5) * pitch).collect_vec();
+            let corners = [[-SETBACK, -SETBACK], [SITE + SETBACK, -SETBACK], [SITE + SETBACK, SITE + SETBACK], [-SETBACK, SITE + SETBACK]].map(|[x, y]| Point3::new(x, y, 0.0));
+            Lot {
+                cells: Array2::from_shape_fn((centers.len(), centers.len()), |(row, column)| Point3::new(centers[column], centers[row], 0.0)),
+                edges: corners.iter().circular_tuple_windows().map(|(&start, &end)| [start, end]).collect(),
+                suns: iter::repeat_with(|| toward(&mut rng, [15.0, 60.0])).take(16).collect(),
+            }
+        },
+        |lot| envelope(Envelope::Rights { cap: None }, &*lot.cells, &lot.edges, &lot.suns),
+        |lot, found| {
+            let found = found.as_ref().or_refuse("solar envelope")?;
+            Refused::unless(found.dim() == lot.cells.dim(), "one limit per cell")?;
+            let faces = lot.suns.iter().map(|sun| [-sun.x, -sun.y].map(|step| (SITE / 2.0 + (SITE / 2.0 + SETBACK).copysign(step), sun.z / step))).collect_vec();
+            iter::zip(found, &lot.cells)
+                .map(|(&limit, cell)| {
                     let expected = faces.iter().flat_map(|&[(x, x_slope), (y, y_slope)]| [(x - cell.x) * x_slope, (y - cell.y) * y_slope]).fold(f64::INFINITY, f64::min);
-                    Refused::near(limit.or_refuse("a lot edge in view of every cell")?, expected, expected.max(1.0) * 1.0e-9, "edge height from solar altitude")
-                })?;
-                Ok(digest(found.iter().flatten().map(|limit| (limit * 1.0e9).round().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
+                    let limit = limit.or_refuse("a lot edge in view of every cell")?;
+                    Refused::near(limit, expected, expected.max(1.0) * 1.0e-9, "edge height from solar altitude").map(|()| limit)
+                })
+                .process_results(|limits| digest(limits.map(|limit| (limit * 1.0e9).round().to_le_bytes())))
+        },
+    ))
+    .map(Case::pooled)
     .chain(Case::new(
         [100_u32, 10_000],
         |intervals| Id::new("sunlit-sampling", "annual", Size::new(u64::from(intervals), "cells")),

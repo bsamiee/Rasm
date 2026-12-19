@@ -14,7 +14,7 @@ use validated::Validated;
 use crate::composition::{self, Subject};
 use crate::model::{descend, reached};
 use crate::schemas::{self, DataType, Schema, ValueDescription};
-use crate::{Composed, Header, IfcError, Import, Layer, Model, Name, Node, Path, Value};
+use crate::{Composed, Header, IfcError, Import, Layer, Model, Node, Path, Value};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -106,10 +106,13 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
             let attributes = changed(stated.map(|node| &node.attributes), restated.map(|node| &node.attributes));
             let (held, listed) = (stated.map(|node| &node.inherits), restated.map(|node| &node.inherits));
             let kept = iter::zip(held.into_iter().flatten(), listed.into_iter().flatten()).take_while(|((left, _), (right, _))| left == right).count();
-            let moved = listed.into_iter().flatten().skip(kept).map(|(name, target)| (name.clone(), target.clone())).collect::<IndexMap<_, _>>();
-            let cleared = moved.keys().filter(|&name| held.is_some_and(|names| names.contains_key(name))).map(|name| (name.clone(), None)).collect::<IndexMap<_, _>>();
-            let inherits =
-                changed(held, listed).into_iter().filter(|(name, _)| listed.and_then(|names| names.get_index_of(name)).is_none_or(|index| index < kept)).chain(moved).collect::<IndexMap<_, _>>();
+            let moved = || listed.into_iter().flatten().skip(kept);
+            let cleared = moved().filter(|&(name, _)| held.is_some_and(|names| names.contains_key(name))).map(|(name, _)| (name.clone(), None)).collect();
+            let inherits = changed(held, listed)
+                .into_iter()
+                .filter(|(name, _)| listed.and_then(|names| names.get_index_of(name)).is_none_or(|index| index < kept))
+                .chain(moved().map(|(name, target)| (name.clone(), target.clone())))
+                .collect();
             [Node { inherits: cleared, ..Node::new(path.clone()) }, Node { children, inherits, attributes, ..Node::new(path.clone()) }]
         })
         .filter(|node| !(node.children.is_empty() && node.inherits.is_empty() && node.attributes.is_empty()))
@@ -126,47 +129,43 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
 
 #[must_use]
 pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
-    const fn contents(node: &Composed) -> (&IndexMap<Box<str>, Arc<Value>>, &IndexMap<Name, Arc<Composed>>) { (&node.attributes, &node.children) }
-
-    let shared = |model: &Model, child: &Arc<Composed>| descend(&model.heads, &child.path).is_some_and(|definition| Arc::ptr_eq(definition, child));
-    let none = (IndexMap::<Box<str>, Arc<Value>>::new(), IndexMap::<Name, Arc<Composed>>::new());
-    let none = &none;
-    let mut pending = before
-        .heads
-        .keys()
-        .chain(after.heads.keys())
-        .unique()
+    fn occurrence<'model>(before: &'model Model, after: &'model Model, nodes: [Option<&'model Arc<Composed>>; 2]) -> Option<[Option<&'model Arc<Composed>>; 2]> {
+        match nodes {
+            [_, None] => None,
+            [Some(previous), Some(child)] if Arc::ptr_eq(previous, child) => None,
+            [previous, Some(child)] => {
+                let prototype = descend(&after.heads, &child.path);
+                let carried = previous.filter(|node| !descend(&before.heads, &node.path).is_some_and(|source| Arc::ptr_eq(source, node)));
+                let canonical = prototype.is_some_and(|source| Arc::ptr_eq(source, child));
+                let baseline = carried.or(previous.filter(|node| node.path == child.path)).or(prototype);
+                (!canonical || carried.is_some()).then_some([baseline, Some(child)])
+            }
+        }
+    }
+    let mut pending = keys(Some(&before.heads), Some(&after.heads))
         .filter_map(|head| {
             let nodes @ [left, right] = [before, after].map(|model| model.heads.get(head));
-            (!left.zip(right).is_some_and(|(left, right)| Arc::ptr_eq(left, right)))
-                .then(|| (Path(NEVec::new(head.clone())), nodes.map(|node| node.map(Arc::as_ref).map_or((&none.0, &none.1), contents))))
+            (!left.zip(right).is_some_and(|(left, right)| Arc::ptr_eq(left, right))).then(|| (Path(NEVec::new(head.clone())), nodes))
         })
         .collect::<Vec<_>>();
     iter::from_fn(move || {
-        let (path, [(attributes, children), (revised, listed)]) = pending.pop()?;
-        let changed = attributes
-            .keys()
-            .chain(revised.keys())
-            .unique()
-            .filter(|&id| attributes.get(id) != revised.get(id))
-            .map(|id| (id.clone(), revised.get(id).map(|value| Value::clone(value))))
-            .collect::<IndexMap<_, _>>();
-        let targets = keys(Some(children), Some(listed))
+        let (path, nodes) = pending.pop()?;
+        let [attributes, revised] = nodes.map(|node| node.map(|node| &node.attributes));
+        let changed = keys(attributes, revised)
+            .filter_map(|id| {
+                let current = revised.and_then(|entries| entries.get(id));
+                (attributes.and_then(|entries| entries.get(id)) != current).then(|| (id.clone(), current.map(Arc::as_ref).cloned()))
+            })
+            .collect();
+        let [children, listed] = nodes.map(|node| node.map(|node| &node.children));
+        let targets = keys(children, listed)
             .filter_map(|name| {
-                let (left, right) = (children.get(name), listed.get(name));
-                let definition = right.filter(|_| left.is_none()).and_then(|child| descend(&after.heads, &child.path));
-                let is_shared = definition.zip(right).is_some_and(|(prototype, child)| Arc::ptr_eq(prototype, child));
-                let occurrence = match (left, right) {
-                    (Some(previous), Some(child)) if !(Arc::ptr_eq(previous, child) || shared(before, previous) && shared(after, child)) => Some((Some(previous), child)),
-                    (None, Some(child)) if !is_shared => Some((definition, child)),
-                    _ => None,
-                };
-                occurrence.into_iter().for_each(|(base, child)| {
-                    let base = base.map(Arc::as_ref).map_or((&none.0, &none.1), contents);
-                    pending.push((path.child(name.clone()), [base, contents(child)]));
-                });
-                let (left, right) = (left.map(|node| &node.path), right.map(|node| &node.path));
-                (left != right).then(|| (name.clone(), right.cloned()))
+                let previous = children.and_then(|entries| entries.get(name));
+                let current = listed.and_then(|entries| entries.get(name));
+                pending.extend(occurrence(before, after, [previous, current]).map(|pair| (path.child(name.clone()), pair)));
+                let from = previous.map(|node| &node.path);
+                let to = current.map(|node| &node.path);
+                (from != to).then(|| (name.clone(), to.cloned()))
             })
             .collect();
         Some(Node { children: targets, attributes: changed, ..Node::new(path) })
@@ -179,7 +178,7 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
 
 fn keys<'map, K, T>(first: Option<&'map IndexMap<K, T>>, second: Option<&'map IndexMap<K, T>>) -> impl Iterator<Item = &'map K>
 where K: Hash + Eq {
-    iter::chain(first, second).flat_map(IndexMap::keys).unique()
+    first.into_iter().flat_map(IndexMap::keys).chain(second.into_iter().flat_map(IndexMap::keys).filter(move |&key| first.is_none_or(|first| !first.contains_key(key))))
 }
 
 fn borrowed(layer: &Layer) -> IndexMap<&Path, Cow<'_, Node>> {

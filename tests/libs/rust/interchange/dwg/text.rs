@@ -8,15 +8,15 @@ use acadrust::{CadDocument, Color, Vector3};
 use approx::assert_abs_diff_eq;
 use kurbo::{Affine, Point, Rect, Shape as _};
 use parlance::{FontFamily, FontFamilyName, GenericFamily};
-use rasm_drawing::Element;
 use rasm_drawing::text::{Anchor, Baseline, FontStyle, FontWeight, Span};
+use rasm_drawing::{Element, Placement};
 use rasm_dwg::{CadError, Format, Refusal};
 use rstest::rstest;
 use strict_num::NormalizedF64;
 use typed_floats::as_const;
 
 use crate::io::roundtrip;
-use crate::{AUTHORING, Failure, PROJECTION, drawing, mm_unit, placement, projected_elements, visible_layer};
+use crate::{AUTHORING, Failure, PROJECTION, drawing, exact_count, mm_unit, projected_elements, visible_layer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ fn projected_text(document: &mut CadDocument) -> Result<rasm_drawing::text::Text
 fn dxf_text_roundtrip(text: rasm_drawing::text::Text) -> Result<CadDocument, Failure> {
     let element = Element::Text { text, color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK), opacity: NormalizedF64::ONE };
     let document = AUTHORING.author_layers(vec![visible_layer("Text", vec![element])], mm_unit()?)?;
-    Ok(roundtrip(Format::Dxf, &document)?)
+    roundtrip(Format::Dxf, &document).map_err(Into::into)
 }
 
 #[rstest]
@@ -94,13 +94,12 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
         ..MText::new()
     };
     let mut doc = drawing(EntityType::MText(Box::new(mtext)))?;
-    let elements = projected_elements(&mut doc, &PROJECTION)?.collect::<Vec<_>>();
-    let (region, color, opacity, text) = match &elements {
+    let (region, color, opacity, text) = match exact_count(projected_elements(&mut doc, &PROJECTION)?)? {
         [Element::Fill { region, color, opacity }, Element::Text { text, .. }] => Ok((region, color, opacity, text)),
         _ => Err(Location::caller()),
     }?;
-    assert_eq!(*color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(255, 255, 0)));
-    assert_eq!(*opacity, NormalizedF64::ONE);
+    assert_eq!(color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(255, 255, 0)));
+    assert_eq!(opacity, NormalizedF64::ONE);
     let bounds = region.bounding_box();
     assert_eq!(bounds, Rect::new(-21.5, -6.5, 21.5, 6.5));
     assert_abs_diff_eq!(region.area(), 43.0 * 13.0, epsilon = 1.0e-7);
@@ -134,7 +133,7 @@ fn mirrored_single_line_text_roundtrips_placement_and_slant(#[case] target_affin
         content: Arc::from("Mirror"),
         family: FontFamily::Single(FontFamilyName::Generic(GenericFamily::SansSerif)),
         size: as_const!(StrictlyPositiveFinite, 4.0),
-        placement: placement(target_affine)?,
+        placement: Placement::try_new(target_affine)?,
         anchor: Anchor::Start,
         baseline: Baseline::Alphabetic,
         ..
@@ -153,7 +152,7 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
         content: Arc::from("Line 1\nLine 2"),
         family: FontFamily::Single(FontFamilyName::Generic(GenericFamily::SansSerif)),
         size: as_const!(StrictlyPositiveFinite, 5.0),
-        placement: placement(target_affine)?,
+        placement: Placement::try_new(target_affine)?,
         anchor: Anchor::Start,
         baseline: Baseline::Top,
         spans: vec![Span { range: (0..6).into(), weight: Some(const { FontWeight::try_new(700.0).ok().unwrap() }), style: None, .. }],

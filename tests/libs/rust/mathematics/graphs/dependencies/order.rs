@@ -64,14 +64,16 @@ fn topological_orders_every_edge_and_breaks_ties_by_key(
     let network = evaluation(graph)?;
     [Direction::Outgoing, Direction::Incoming].into_iter().try_for_each(|direction| {
         let ordered = topological(&network, |node| (network[node], node.index()), direction).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
-        let remaining = ordered.into_iter().try_fold((0..keys.len()).map(NodeIndex::new).collect::<BTreeSet<_>>(), |remaining, node| {
+        let mut remaining = network.node_indices().collect::<BTreeSet<_>>();
+        ordered.into_iter().try_for_each(|node| {
             let expected = remaining
                 .iter()
                 .copied()
                 .filter(|&candidate| network.neighbors_directed(candidate, direction.opposite()).all(|prior| !remaining.contains(&prior)))
                 .min_by_key(|&candidate| (network[candidate], candidate.index()));
             proptest::prop_assert_eq!(Some(node), expected, "next vertex is the least key among ready vertices in {:?}", direction);
-            Ok(remaining.into_iter().filter(|&held| held != node).collect::<BTreeSet<_>>())
+            remaining.remove(&node);
+            Ok(())
         })?;
         proptest::prop_assert!(remaining.is_empty(), "every vertex occurs in the ordering");
         Ok(())

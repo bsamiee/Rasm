@@ -1,4 +1,6 @@
-use core::num::{ParseIntError, TryFromIntError};
+use core::num::ParseIntError;
+#[cfg(feature = "geometry")]
+use core::num::TryFromIntError;
 use std::sync::Arc;
 
 use nonempty_collections::NEVec;
@@ -20,6 +22,7 @@ pub enum Refusal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum Fault {
     #[error("has no schema")]
     Undeclared,
@@ -28,16 +31,20 @@ pub enum Fault {
     #[cfg(feature = "pcd")]
     #[error("lacks PCD field {0}")]
     Column(Column),
+    #[cfg(feature = "geometry")]
     #[error("holds {colors} colors for {points} points")]
     Colors { colors: usize, points: usize },
     #[error("holds {count} values outside whole tuples")]
     Partial { count: usize },
+    #[cfg(feature = "geometry")]
     #[error("counts curve vertices other than its {points} points")]
     Counts { points: usize },
+    #[cfg(feature = "geometry")]
     #[error("names vertex {index} of {points} points")]
     Face { index: u32, points: usize },
     #[error("holds {value} outside its range")]
     Range { value: f64 },
+    #[cfg(feature = "geometry")]
     #[error("is singular or projective")]
     Singular,
     #[error("cants {cant} past rail head distance {distance}")]
@@ -49,6 +56,7 @@ pub enum Fault {
 }
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum IfcError {
     #[error("{} holds no IFCX layer", .url.as_ref().map_or("input", Url::as_str))]
     Decode { url: Option<Url>, source: serde_path_to_error::Error<serde_json::Error> },
@@ -74,6 +82,7 @@ pub enum IfcError {
     Name { name: Arc<str> },
     #[error("{node} names {attribute} with no EPSG code")]
     Epsg { node: Path, attribute: Box<str>, source: ParseIntError },
+    #[cfg(feature = "geometry")]
     #[error("{node} holds a curve of {count} vertices, past the u32 vertex count range")]
     Vertices { node: Path, count: usize, source: TryFromIntError },
     #[error("{path} holds conflicting opinions on {opinion}")]

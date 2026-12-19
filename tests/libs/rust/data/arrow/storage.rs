@@ -54,8 +54,7 @@ fn properties_enables_uuid_bloom_filters_and_preserves_caller_fpp() -> Result<()
 
     let custom = WriterProperties::builder().set_column_bloom_filter_fpp(ColumnPath::from("id"), 0.001).build();
     let preserved = properties(&schema, Some(&custom))?;
-    let bloom = preserved.bloom_filter_properties(&ColumnPath::from("id")).ok_or_else(|| parquet::errors::ParquetError::General("missing bloom".to_owned()))?;
-    approx::assert_abs_diff_eq!(bloom.fpp(), 0.001, epsilon = 1.0e-12);
+    assert_matches!(preserved.bloom_filter_properties(&ColumnPath::from("id")), Some(bloom) if approx::abs_diff_eq!(bloom.fpp(), 0.001, epsilon = 1.0e-12));
     Ok(())
 }
 
@@ -83,9 +82,7 @@ async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failur
 #[tokio::test]
 async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
     let batch = RecordBatch::try_from_iter([("count", Arc::new(Int32Array::from(vec![1, 2])) as ArrayRef), ("extra", Arc::new(StringArray::from(vec!["a", "b"])) as ArrayRef)])?;
-    let (bytes, _) = parquet_batch(&batch, None).await?;
-
-    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
     assert_refused!(read::<Sample, _>(builder).err(), [("id", RecordError::Absent), ("recorded_at", RecordError::Absent), ("span", RecordError::Absent), ("tags", RecordError::Absent)]);
     Ok(())
 }
@@ -93,8 +90,7 @@ async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
 #[tokio::test]
 async fn read_projects_external_parquet_and_fills_missing_nullable_column() -> Result<(), Failure> {
     let batch = RecordBatch::try_from_iter([("discard", Arc::new(StringArray::from(vec!["a", "b"])) as ArrayRef), ("count", Arc::new(Int32Array::from(vec![-9, 31])) as ArrayRef)])?;
-    let (bytes, _) = parquet_batch(&batch, None).await?;
-    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
     let got = read::<Projection, _>(builder)?.try_concat().await?;
     assert_eq!(got, [Projection { count: -9, note: None }, Projection { count: 31, note: None }]);
     Ok(())
@@ -103,7 +99,7 @@ async fn read_projects_external_parquet_and_fills_missing_nullable_column() -> R
 #[tokio::test]
 async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_external_parquet_reader() -> Result<(), Failure> {
     let id = [0xF0, 0x01, 0x24, 0x97, 0x02, 0x13, 0x84, 0x35, 0x16, 0x07, 0x18, 0x29, 0x3A, 0x4B, 0x5C, 0x6D];
-    let rows = vec![Sample { id: ItemUuid::from_bytes(id), recorded_at: "1970-01-01T00:00:00.123456789Z".parse()?, span: Length::new::<meter>(-3.75), label: None, tags: vec![12, -8] }];
+    let rows = [Sample { id: ItemUuid::from_bytes(id), recorded_at: "1970-01-01T00:00:00.123456789Z".parse()?, span: Length::new::<meter>(-3.75), label: None, tags: vec![12, -8] }];
     let mut bytes = Vec::new();
     let metadata = write::<Sample, _, _, RecordError>(&mut bytes, stream::iter([Ok(&[][..]), Ok(rows.as_slice()), Ok(&[][..])]), None).await?;
     assert_eq!(metadata.file_metadata().num_rows(), 1);

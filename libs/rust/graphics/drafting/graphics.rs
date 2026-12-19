@@ -13,7 +13,7 @@ use uom::si::angle::radian;
 use uom::si::f64::Angle;
 use validated::Validated;
 
-use crate::error::{DraftingError, Feature, validated};
+use crate::errors::{DraftingError, Feature, validated};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,8 +25,17 @@ pub struct Graphics {
 
 impl Graphics {
     #[must_use]
-    pub fn bounds(&self, frame: Affine) -> Rect {
-        self.masks.iter().flat_map(|mask| mask.path_segments(0.0)).map(|segment| (frame * segment).bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default()
+    pub fn bounds(&self, frame: Affine) -> Rect { self.extent(frame).unwrap_or_default() }
+
+    pub(crate) fn extent(&self, frame: Affine) -> Option<Rect> {
+        self.masks
+            .iter()
+            .flat_map(|mask| &*mask.contours)
+            .map(|contour| match frame {
+                frame if frame == Affine::IDENTITY => contour.path.bounding_box(),
+                _ => contour.path.segments().map(|segment| (frame * segment).bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default(),
+            })
+            .reduce(|left, right| left.union(right))
     }
 }
 
@@ -45,11 +54,10 @@ impl FromIterator<Self> for Graphics {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn joined<E, G>(elements: E, graphics: G) -> Result<Graphics, NEVec<DraftingError>>
-where
-    E: IntoIterator<Item = Result<Element, DraftingError>>,
-    G: IntoIterator<Item = Result<Graphics, NEVec<DraftingError>>>,
-{
+pub(crate) fn joined(
+    elements: impl IntoIterator<Item = Result<Element, DraftingError>>,
+    graphics: impl IntoIterator<Item = Result<Graphics, NEVec<DraftingError>>>,
+) -> Result<Graphics, NEVec<DraftingError>> {
     iter::once(elements.into_iter().collect::<Validated<Vec<_>, _>>().map(|elements| Graphics { elements, .. })).chain(graphics.into_iter().map(validated)).collect::<Validated<Graphics, _>>().ok()
 }
 
@@ -66,11 +74,15 @@ pub(crate) fn colored(color: AlphaColor<Srgb>) -> Result<(Color, NormalizedF64),
     NormalizedF64::new(f64::from(alpha)).map(|opacity| (Color::Srgb(opaque), opacity)).ok_or(DraftingError::Unsupported(Feature::Opacity))
 }
 pub(crate) fn transformed(graphics: Graphics, affine: Affine) -> Result<Graphics, NEVec<DraftingError>> {
-    let Graphics { elements, masks } = graphics;
-    let placement = Placement::try_new(affine).map_err(DraftingError::from)?;
-    validated(transform(elements, placement).map_err(DraftingError::linework))
-        .map2(masks.iter().map(|mask| mask.transform(placement).map_err(DraftingError::from)).collect::<Validated<Vec<_>, _>>(), |elements, masks| Graphics { elements, masks })
-        .ok()
+    match affine {
+        affine if affine == Affine::IDENTITY => Ok(graphics),
+        affine => {
+            let placement = Placement::try_new(affine).map_err(DraftingError::from)?;
+            validated(transform(graphics.elements, placement).map_err(DraftingError::linework))
+                .map2(graphics.masks.iter().map(|mask| mask.transform(placement).map_err(DraftingError::from)).collect(), |elements, masks| Graphics { elements, masks })
+                .ok()
+        }
+    }
 }
 
 pub(crate) fn directed(affine: Affine, direction: Vec2) -> Vec2 { (affine.with_translation(Vec2::ZERO) * direction.to_point()).to_vec2() }

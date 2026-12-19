@@ -7,14 +7,17 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use futures::{StreamExt as _, TryStreamExt as _, stream};
+use itertools::Itertools as _;
+use rasm_mcp::Hub;
+use rasm_mcp::hub::resync;
 use rasm_mcp::routing::resources::ResourceRouter;
 use rasm_mcp::routing::{Routers, Server, Settings};
-use rasm_mcp::{Hub, resync};
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ORIGIN};
 use rmcp::model::{
-    CallToolRequest, CallToolRequestParams, ClientCapabilities, CreateTaskResult, ErrorCode, GetTaskParams, GetTaskRequest, Implementation, InitializeRequest, InitializeRequestParams, JsonObject,
-    JsonRpcRequest, PingRequest, ProtocolVersion, RequestId, Resource, ServerNotification, SubscribeRequestMethod, SubscriptionFilter, UnsubscribeRequestMethod,
+    CallToolRequest, CallToolRequestParams, ClientCapabilities, ClientRequest, CreateTaskResult, EmptyResult, ErrorCode, GetTaskParams, GetTaskRequest, Implementation, InitializeRequest,
+    InitializeRequestParams, JsonObject, JsonRpcRequest, PingRequest, ProtocolVersion, Request, RequestId, Resource, ServerNotification, SubscribeRequestParams, SubscriptionFilter,
+    UnsubscribeRequestParams,
 };
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::{tool, tool_router};
@@ -59,9 +62,8 @@ impl SharedApp {
 ])]
 fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Value, #[case] uris: &[&str], #[case] expected: Vec<Value>) -> Result<(), Failure> {
     let filter: SubscriptionFilter = serde_path_to_error::deserialize(filter)?;
-    let actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
-    let ordered = |values: Vec<Value>| Vec::from_iter(itertools::Itertools::sorted_by_cached_key(values.into_iter(), Value::to_string));
-    assert_eq!(ordered(actual), ordered(expected), "{filter:?}, {uris:?}");
+    let actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).process_results(|notifications| notifications.counts())?;
+    assert_eq!(actual, expected.into_iter().counts(), "{filter:?}, {uris:?}");
     Ok(())
 }
 
@@ -90,16 +92,15 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     let routers = captured.take().ok_or(Location::caller())?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
-    first.subscription::<SubscribeRequestMethod>(1, uri).await?;
-    second.subscription::<SubscribeRequestMethod>(1, uri).await?;
+    let subscribe = ClientRequest::SubscribeRequest(Request::new(SubscribeRequestParams::new(uri)));
+    first.asked::<EmptyResult>(1, subscribe.clone()).await?;
+    second.asked::<EmptyResult>(1, subscribe).await?;
     assert_eq!(sub_starts.load(Ordering::SeqCst), 1, "two subscribers share one subscription task");
-    second.subscription::<UnsubscribeRequestMethod>(2, uri).await?;
+    second.asked::<EmptyResult>(2, ClientRequest::UnsubscribeRequest(Request::new(UnsubscribeRequestParams::new(uri)))).await?;
 
     (0..80).for_each(|_| routers.notify_resource_list_changed());
-    let saw_resync_uri = stream::unfold(&mut first, async |client| Some((client.next().await, client)))
-        .take(10)
-        .try_any(|message| ready(matches!(message.into_notification(), Some(ServerNotification::ResourceUpdatedNotification(updated)) if updated.params.uri == uri)))
-        .await?;
+    let saw_resync_uri =
+        first.messages().take(10).try_any(|message| ready(matches!(message.into_notification(), Some(ServerNotification::ResourceUpdatedNotification(updated)) if updated.params.uri == uri))).await?;
     assert!(saw_resync_uri, "lagged broadcast triggers resync for subscribed URI");
 
     let task_caps = ClientCapabilities::builder().enable_tasks().build();

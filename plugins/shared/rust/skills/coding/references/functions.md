@@ -64,7 +64,7 @@ pub fn findings(order: &Order) -> impl Iterator<Item = Finding> {
 
 ## [04]-[RETURNED_CLOSURES]
 
-Factories do once the work their fixed arguments allow and return a closure for the one operation left:
+Prepare shared inputs once and return a closure for the remaining operation.
 
 ```rust
 #[must_use]
@@ -75,7 +75,8 @@ pub fn rate_for(bands: &[(Cents, Rate)]) -> impl Fn(Cents) -> Option<Rate> + use
 ```
 
 `range(..=spend).next_back()` reads the highest floor at or below a spend in logarithmic time, and a spend below every floor is `None`:
-- `use<>` states that the closure borrows nothing and outlives `bands`
+- `use<>` lets the closure outlive `bands` because it owns the index
+- Return a borrowing `FnOnce` beside the first result when an optional second operation can reuse the same factorization and exclusive scratch storage
 - Closures from one factory share its return type, and `[rate_for(&retail), rate_for(&wholesale)]` is an array with no box
 
 ## [05]-[COMPOSITION_ROOT]
@@ -101,7 +102,18 @@ Arguments borrow left to right and hold each borrow until the call returns, and 
 Signatures take the narrowest borrow a body reads and name each borrow a result keeps:
 - Parameters reaching a value through `Deref` alone (box, guard, `F: DerefMut<Target = T>`) take `&T` or `&mut T`, coerced at the call
 - Optional borrowed parameters take `Option<&T>` from `as_ref()` or `as_deref()`, as `&Option<T>` refuses a caller holding `Option<&T>`
-- Outputs borrowing one input among others name its lifetime for what it borrows (`'value`), as elision binds outputs to a lone input or `&self`
+- Name the lifetime an output borrows when elision would select another input. Rust 2024 opaque results capture every in-scope lifetime by default
+
+Release the lookup key after construction so the returned iterator can outlive it.
+
+```rust
+pub fn rows<'table, T>(
+    table: &'table BTreeMap<String, Vec<T>>,
+    key: &str,
+) -> impl Iterator<Item = &'table T> + use<'table, T> {
+    table.get(key).into_iter().flatten()
+}
+```
 
 | [INDEX] | [FOUND]                                                       | [REBUILD]                                                             |
 | :-----: | :------------------------------------------------------------ | :-------------------------------------------------------------------- |

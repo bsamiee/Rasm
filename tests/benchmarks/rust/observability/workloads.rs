@@ -32,10 +32,10 @@ use opentelemetry_semantic_conventions::metric::RPC_SERVER_CALL_DURATION;
 use prost::Message as _;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest, must};
-use rasm_telemetry::Call;
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest};
 use rasm_telemetry::export::Providers;
 use rasm_telemetry::logs::Json;
+use rasm_telemetry::spans::Call;
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
 use tracing::{Dispatch, dispatcher, field};
@@ -58,11 +58,10 @@ enum Spans {
 }
 
 impl Spans {
-    fn emit(self, sequence: u64) {
-        let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
+    fn warning(self, sequence: u64) -> Option<u64> {
         match self {
-            Self::Plain => drop(span),
-            Self::Warned => span.in_scope(|| tracing::warn!(target: SCOPE, message = %WARNING, bytes = sequence + PAYLOAD)),
+            Self::Plain => None,
+            Self::Warned => Some(sequence + 4096),
         }
     }
 }
@@ -78,7 +77,6 @@ const COMPLETED: &str = "request completed";
 const FAILED: &str = "request failed";
 const WARNING: &str = "slow export";
 const ROUTE: &str = "/駅/section?label=\"北\"\n";
-const PAYLOAD: u64 = 4096;
 
 static RESOURCE: LazyLock<Resource> = LazyLock::new(|| Resource::builder_empty().with_attribute(KeyValue::new(SERVICE_NAME, SERVICE)).build());
 
@@ -160,8 +158,7 @@ struct Wire {
 
 impl SpanExporter for Wire {
     fn export(&self, batch: Vec<SpanData>) -> impl Future<Output = OTelSdkResult> + Send {
-        let request = ExportTraceServiceRequest { resource_spans: group_spans_by_resource_and_scope(batch, &self.resource) };
-        let encoded = request.encode_to_vec();
+        let encoded = ExportTraceServiceRequest { resource_spans: group_spans_by_resource_and_scope(batch, &self.resource) }.encode_to_vec();
         self.batches.lock().push(encoded);
         ready(Ok(()))
     }
@@ -183,10 +180,11 @@ impl Pipeline {
         Self { dispatch: Dispatch::new(tracing_subscriber::registry().with(providers.layer())), tracer: providers.tracer, batches }
     }
 
-    fn export<T>(&self, items: &[T], each: impl Fn(&T)) -> Result<Vec<Vec<u8>>, OTelSdkError> {
+    fn export<T>(&self, mut items: impl ExactSizeIterator<Item = T>, emit: impl Fn(T)) -> Result<Vec<Vec<u8>>, OTelSdkError> {
+        let capacity = OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT;
         let flushed = dispatcher::with_default(&self.dispatch, || {
-            items.chunks(OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT).try_for_each(|burst| {
-                burst.iter().for_each(&each);
+            (0..items.len().div_ceil(capacity)).try_for_each(|_| {
+                items.by_ref().take(capacity).for_each(&emit);
                 self.tracer.force_flush()
             })
         });
@@ -205,7 +203,7 @@ struct Logged {
 struct Batched {
     pipeline: Pipeline,
     spans: Spans,
-    sequences: Vec<u64>,
+    count: usize,
 }
 
 struct Requested {
@@ -273,7 +271,7 @@ fn exported_spans(batches: &[Vec<u8>], name: &'static str) -> impl Iterator<Item
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Case::new(
+    let logs = Case::new(
         iproduct!(Outcome::VARIANTS, [128_u32, 32_768]),
         |(&outcome, events)| Id::new("json-event", outcome.into(), Size::new(u64::from(events), "events")),
         |(&outcome, events)| {
@@ -317,85 +315,85 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })
                 .process_results(|encoded| digest(encoded))
         },
-    )
-    .chain(
-        Case::new(
-            iproduct!(Spans::VARIANTS, [256, 65_536]),
-            |(&spans, count)| Id::new("otlp-batch", spans.into(), Size::new(count, "spans")),
-            |(&spans, count)| Batched { pipeline: Pipeline::new(), spans, sequences: (0..count).collect() },
-            |batched| batched.pipeline.export(&batched.sequences, |&sequence| batched.spans.emit(sequence)),
-            |batched, flushed| {
-                let mut unseen = vec![true; batched.sequences.len()];
-                exported_spans(flushed.as_ref().or_refuse("span batches flush")?, OPERATION).try_for_each(|span| {
+    );
+    let batches = Case::new(
+        iproduct!(Spans::VARIANTS, [256_usize, 65_536]),
+        |(&spans, count)| Id::new("otlp-batch", spans.into(), Size::new(count.strict_cast(), "spans")),
+        |(&spans, count)| Batched { pipeline: Pipeline::new(), spans, count },
+        |batched| {
+            batched.pipeline.export(0..batched.count, |sequence| {
+                let sequence: u64 = sequence.strict_cast();
+                let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
+                batched.spans.warning(sequence).into_iter().for_each(|bytes| {
+                    let _entered = span.enter();
+                    tracing::warn!(target: SCOPE, message = %WARNING, bytes);
+                });
+            })
+        },
+        |batched, flushed| {
+            let mut unseen = vec![true; batched.count];
+            exported_spans(flushed.as_ref().or_refuse("span batches flush")?, OPERATION).try_for_each(|span| {
+                let span = span?;
+                Refused::unless(matches!(attribute(&span.attributes, "route"), Some(any_value::Value::StringValue(route)) if route == ROUTE), "route attribute")?;
+                let sequence = integer(&span.attributes, "sequence").or_refuse("sequence attribute")?;
+                let events = span.events.iter().map(|event| (event.name.as_str(), integer(&event.attributes, "bytes")));
+                let expected = batched.spans.warning(sequence).map(|bytes| (WARNING, Some(bytes)));
+                Refused::unless(events.eq(expected), "span events")?;
+                let index = usize::try_from(sequence).or_refuse("sequence index")?;
+                Refused::unless(unseen.get_mut(index).is_some_and(mem::take), "every sequence exported once")
+            })?;
+            Refused::unless(!unseen.contains(&true), "one exported span per emitted span")?;
+            Ok(digest((0..batched.count).map(|sequence| sequence.strict_cast::<u64>().to_le_bytes())))
+        },
+    );
+    let requests = Case::new(
+        [512, 65_536],
+        |calls| Id::new("request-span", "default", Size::new(calls, "calls")),
+        |calls| {
+            let propagation = TraceContextPropagator::new();
+            global::set_text_map_propagator(TextMapCompositePropagator::new(vec![Box::new(propagation.clone()), Box::new(BaggagePropagator::new())]));
+            let meter = SdkMeterProvider::builder().with_resource(RESOURCE.clone()).with_reader(ManualReader::default()).build();
+            let scope = InstrumentationScope::builder(env!("CARGO_PKG_NAME")).with_schema_url(SCHEMA_URL).build();
+            let duration = meter
+                .meter_with_scope(scope)
+                .f64_histogram(RPC_SERVER_CALL_DURATION)
+                .with_unit("s")
+                .with_boundaries(vec![0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0])
+                .build();
+            let mut random = ChaCha8Rng::seed_from_u64(0x7472_6163_6570_6172);
+            let (carriers, mut parents): (Vec<_>, Vec<_>) = iter::repeat_with(|| {
+                let (trace, parent) = (random.random_range(1..=u128::MAX).to_be_bytes(), random.random_range(1..=u64::MAX).to_be_bytes());
+                let span = SpanContext::new(TraceId::from_bytes(trace), SpanId::from_bytes(parent), TraceFlags::SAMPLED, true, TraceState::NONE);
+                let mut carrier = HashMap::new();
+                propagation.inject_context(&Context::new().with_remote_span_context(span), &mut carrier);
+                carrier.retain(|_, value| !value.is_empty());
+                (carrier, (trace, parent))
+            })
+            .take(calls.strict_cast())
+            .unzip();
+            parents.sort_unstable();
+            Requested { duration, carriers, parents, pipeline: Pipeline::new(), _meter: meter }
+        },
+        |requested| {
+            requested.pipeline.export(requested.carriers.iter(), |carrier| {
+                let span = tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty);
+                Call::start(span, Some(carrier), [KeyValue::new(RPC_METHOD, METHOD)]).finish(&requested.duration, Some(StringValue::from(STATUS)), None);
+            })
+        },
+        |requested, flushed| {
+            let mut observed = exported_spans(flushed.as_ref().or_refuse("request spans flush")?, METHOD)
+                .map(|span| -> Result<_, Refused> {
                     let span = span?;
-                    Refused::unless(matches!(attribute(&span.attributes, "route"), Some(any_value::Value::StringValue(route)) if route == ROUTE), "route attribute")?;
-                    let sequence = integer(&span.attributes, "sequence").or_refuse("sequence attribute")?;
-                    let events = span.events.iter().map(|event| (event.name.as_str(), integer(&event.attributes, "bytes")));
-                    let expected = match batched.spans {
-                        Spans::Plain => None,
-                        Spans::Warned => Some((WARNING, Some(sequence + PAYLOAD))),
-                    };
-                    Refused::unless(events.eq(expected), "span events")?;
-                    let index = usize::try_from(sequence).or_refuse("sequence index")?;
-                    Refused::unless(unseen.get_mut(index).is_some_and(mem::take), "every sequence exported once")
-                })?;
-                Refused::unless(!unseen.contains(&true), "one exported span per emitted span")?;
-                Ok(digest(batched.sequences.iter().copied().map(u64::to_le_bytes)))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            [512, 65_536],
-            |calls| Id::new("request-span", "default", Size::new(calls, "calls")),
-            |calls| {
-                let propagation = TraceContextPropagator::new();
-                global::set_text_map_propagator(TextMapCompositePropagator::new(vec![Box::new(propagation.clone()), Box::new(BaggagePropagator::new())]));
-                let meter = SdkMeterProvider::builder().with_resource(RESOURCE.clone()).with_reader(ManualReader::default()).build();
-                let scope = InstrumentationScope::builder(env!("CARGO_PKG_NAME")).with_schema_url(SCHEMA_URL).build();
-                let duration = meter
-                    .meter_with_scope(scope)
-                    .f64_histogram(RPC_SERVER_CALL_DURATION)
-                    .with_unit("s")
-                    .with_boundaries(vec![0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0])
-                    .build();
-                let mut random = ChaCha8Rng::seed_from_u64(0x7472_6163_6570_6172);
-                let (carriers, mut parents): (Vec<_>, Vec<_>) = iter::repeat_with(|| {
-                    let (trace, parent) = (random.random_range(1..=u128::MAX).to_be_bytes(), random.random_range(1..=u64::MAX).to_be_bytes());
-                    let span = SpanContext::new(TraceId::from_bytes(trace), SpanId::from_bytes(parent), TraceFlags::SAMPLED, true, TraceState::NONE);
-                    let mut carrier = HashMap::new();
-                    propagation.inject_context(&Context::new().with_remote_span_context(span), &mut carrier);
-                    carrier.retain(|_, value| !value.is_empty());
-                    (carrier, (trace, parent))
+                    let answered = matches!(attribute(&span.attributes, RPC_RESPONSE_STATUS_CODE), Some(any_value::Value::StringValue(code)) if code == STATUS)
+                        && attribute(&span.attributes, ERROR_TYPE).is_none();
+                    Refused::unless(answered, "response status and no error type")?;
+                    Ok((*span.trace_id.as_array().or_refuse("trace ID width")?, *span.parent_span_id.as_array().or_refuse("parent span ID width")?))
                 })
-                .take(must(usize::try_from(calls)))
-                .unzip();
-                parents.sort_unstable();
-                Requested { duration, carriers, parents, pipeline: Pipeline::new(), _meter: meter }
-            },
-            |requested| {
-                requested.pipeline.export(&requested.carriers, |carrier| {
-                    Call::start(tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty), Some(carrier), [KeyValue::new(
-                        RPC_METHOD, METHOD,
-                    )])
-                    .finish(&requested.duration, Some(StringValue::from(STATUS)), None);
-                })
-            },
-            |requested, flushed| {
-                let parents = exported_spans(flushed.as_ref().or_refuse("request spans flush")?, METHOD)
-                    .map(|span| -> Result<_, Refused> {
-                        let span = span?;
-                        let answered = matches!(attribute(&span.attributes, RPC_RESPONSE_STATUS_CODE), Some(any_value::Value::StringValue(code)) if code == STATUS)
-                            && attribute(&span.attributes, ERROR_TYPE).is_none();
-                        Refused::unless(answered, "response status and no error type")?;
-                        Ok((*span.trace_id.as_array().or_refuse("trace ID width")?, *span.parent_span_id.as_array().or_refuse("parent span ID width")?))
-                    })
-                    .process_results(|parents| parents.sorted_unstable().collect::<Vec<_>>())?;
-                Refused::unless(parents == requested.parents, "each request span carries its carrier's trace and parent span")?;
-                Ok(digest(parents.iter().flat_map(|(trace, parent)| [trace.as_slice(), parent.as_slice()])))
-            },
-        )
-        .map(Case::pooled),
-    )
+                .process_results(|parents| parents.counts())?;
+            let expected = requested.parents.iter().dedup_with_count().all(|(count, parent)| observed.remove(parent) == Some(count));
+            Refused::unless(expected && observed.is_empty(), "each request span carries its carrier's trace and parent span")?;
+            Ok(digest(requested.parents.iter().flat_map(|(trace, parent)| [trace.as_slice(), parent.as_slice()])))
+        },
+    );
+    logs.chain(batches.chain(requests).map(Case::pooled))
 }

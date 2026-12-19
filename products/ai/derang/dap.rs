@@ -89,14 +89,14 @@ impl Encoder<Message> for Framing {
 }
 
 #[derive(Debug)]
-struct Link {
+struct Requests {
     outgoing: Result<mpsc::UnboundedSender<Message>, Option<Arc<io::Error>>>,
     sent: u64 = 0,
     cancels: bool = false,
     waiters: HashMap<u64, oneshot::Sender<Response>>,
 }
 
-impl Link {
+impl Requests {
     fn close(&mut self, cause: Option<Arc<io::Error>>) {
         self.outgoing = Err(self.outgoing.as_mut().err().and_then(Option::take).or(cause));
         self.waiters = HashMap::new();
@@ -110,46 +110,46 @@ impl Link {
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct Connection {
-    link: Arc<Mutex<Link>>,
+#[derive(Debug)]
+struct Link {
+    requests: Mutex<Requests>,
     closed: CancellationToken,
 }
+
+#[derive(Debug, Clone)]
+pub(crate) struct Connection(Arc<Link>);
 
 impl Connection {
     pub(crate) fn open(writer: impl AsyncWrite + Send + 'static, tracker: &TaskTracker) -> Self {
         let (outgoing, queued) = mpsc::unbounded_channel();
         let written = UnboundedReceiverStream::new(queued).map(Ok).forward(FramedWrite::new(writer, Framing::default()));
-        let link = Arc::new(Mutex::new(Link { outgoing: Ok(outgoing), waiters: HashMap::new(), .. }));
-        let closed = CancellationToken::new();
-        let (weak, notified, disconnected) = (Arc::downgrade(&link), closed.clone(), closed.clone());
+        let connection = Self(Arc::new(Link { requests: Mutex::new(Requests { outgoing: Ok(outgoing), waiters: HashMap::new(), .. }), closed: CancellationToken::new() }));
+        let (weak, closed) = (Arc::downgrade(&connection.0), connection.0.closed.clone());
         let unwritten = move |error: io::Error| {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "adapter message unwritten");
-            let cause = Arc::new(error);
-            weak.upgrade().into_iter().for_each(|active| active.with_mut(|held| held.close(Some(cause.clone()))));
-            disconnected.cancel();
+            _ = weak.upgrade().map(|link| Self(link).close(Some(Arc::new(error))));
         };
         tracker.spawn(async move {
-            notified.run_until_cancelled(written).await.and_then(Result::err).into_iter().for_each(unwritten);
+            closed.run_until_cancelled(written).await.and_then(Result::err).into_iter().for_each(unwritten);
         });
-        Self { link, closed }
+        connection
     }
 
-    pub(crate) fn is_closed(&self) -> bool { self.link.lock().outgoing.as_ref().map_or(true, mpsc::UnboundedSender::is_closed) }
+    pub(crate) fn is_closed(&self) -> bool { self.0.requests.lock().outgoing.as_ref().map_or(true, mpsc::UnboundedSender::is_closed) }
 
     pub(crate) fn close(&self, cause: Option<Arc<io::Error>>) {
-        self.link.with_mut(|link| link.close(cause));
-        self.closed.cancel();
+        self.0.requests.with_mut(|link| link.close(cause));
+        self.0.closed.cancel();
     }
 
     pub(crate) async fn closed(&self) -> Option<Arc<io::Error>> {
-        self.closed.cancelled().await;
+        self.0.closed.cancelled().await;
         self.cause()
     }
 
-    fn cause(&self) -> Option<Arc<io::Error>> { self.link.lock().outgoing.as_ref().err().cloned().flatten() }
+    fn cause(&self) -> Option<Arc<io::Error>> { self.0.requests.lock().outgoing.as_ref().err().cloned().flatten() }
 
-    pub(crate) fn declare(&self, capabilities: &Capabilities) { self.link.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
+    pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.requests.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
 
     pub(crate) async fn disconnect(&self, terminate_debuggee: Option<bool>, suspend_debuggee: Option<bool>) -> Result<(), DerangError> {
         self.request::<Disconnect>(DisconnectArguments { restart: Some(false), terminate_debuggee, suspend_debuggee }).await
@@ -159,11 +159,11 @@ impl Connection {
     where R: Request {
         let request = encode::<R>(arguments)?;
         let (waiter, answered) = oneshot::channel();
-        let sent = self.link.with_mut(|link| link.send(request).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
+        let sent = self.0.requests.with_mut(|link| link.send(request).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
         let _abandoned = DropGuard::new(sent, |seq| {
             let cancelling = CancelArguments { request_id: Some(seq), progress_id: None };
             let cancelled =
-                self.link.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| encode::<Cancel>(cancelling)).transpose()?.map(|message| link.send(message)).transpose());
+                self.0.requests.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| encode::<Cancel>(cancelling)).transpose()?.map(|message| link.send(message)).transpose());
             cancelled.map_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent"), drop);
         });
         let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.cause() };
@@ -181,11 +181,11 @@ impl Connection {
         }
     }
 
-    pub(crate) fn answer(&self, response: Response) { _ = self.link.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| drop(waiter.send(response))); }
+    pub(crate) fn answer(&self, response: Response) { _ = self.0.requests.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| drop(waiter.send(response))); }
 
     pub(crate) fn respond(&self, asked: &messages::Request, refusal: Option<String>) -> Result<(), DerangError> {
         let answer = |seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal });
-        self.link.with_mut(|link| link.send(answer)).map(drop)
+        self.0.requests.with_mut(|link| link.send(answer)).map(drop)
     }
 }
 

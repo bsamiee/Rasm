@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, NAME, OC, OCG, OCGS, OCPROPERTIES, OFF, ON, ORDER, PRINT, PRINT_STATE, PROPERTIES, ROOT, TYPE, USAGE, VIEW, VIEW_STATE};
 use indexmap::IndexSet;
-use itertools::Either;
+use itertools::{Either, Itertools as _};
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_string};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
@@ -178,14 +178,14 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
                     && application.get_deref(CATEGORY, structure)?.as_array()?.iter().any(|category| category.as_name().ok() == Some(event));
                 governs.then(|| listed(application, OCGS)).transpose()
             })
-            .collect::<Result<Vec<_>, _>>()
-            .map(|lists| lists.into_iter().flatten().flatten().collect::<HashSet<_>>())
+            .filter_map(Result::transpose)
+            .flatten_ok()
+            .collect::<Result<HashSet<_>, _>>()
     };
     let (on, off, viewed, printed) = Validated::from(listed(configuration, ON))
         .map4(Validated::from(listed(configuration, OFF)), Validated::from(applied(VIEW)), Validated::from(applied(PRINT)), |on, off, viewed, printed| (on, off, viewed, printed))
         .map_err(Subject::Configuration.located())
-        .ok()
-        .map_err(PdfError::Refused)?;
+        .ok()?;
     let decoded = |state: &Object| {
         state.as_name().map(|name| match name {
             OFF => Visibility::Hidden,

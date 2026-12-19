@@ -8,7 +8,8 @@ use fidget::context::Tree;
 use itertools::iproduct;
 use nalgebra::{Matrix3, Point3, Vector3};
 use rasm_implicit_modeling::expressions::{Form, Lattice, Truss, UnitCell, lattice, solid, truss};
-use rasm_implicit_modeling::{Evaluation, Shape, sample};
+use rasm_implicit_modeling::sampling::sample;
+use rasm_implicit_modeling::{Evaluation, Shape};
 use rstest::rstest;
 
 use crate::at_origin;
@@ -23,6 +24,11 @@ const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(256).un
 fn gyroid_solid(form: Form, density: impl Into<Tree>) -> Result<Shape, Failure> {
     let cell = UnitCell::new(Matrix3::identity()).ok_or(Location::caller())?;
     Ok(at_origin(solid(&EVALUATION, Lattice::Gyroid, cell, form, density, const { NonZero::new(32).unwrap() })?))
+}
+
+fn body_centered_cubic(fillet: f64) -> Result<Shape, Failure> {
+    let cell = UnitCell::new(Matrix3::identity()).ok_or(Location::caller())?;
+    Ok(at_origin(truss(Truss::BodyCenteredCubic, cell, 0.1_f32, fillet)))
 }
 
 fn sampled_volume_fraction(shape: &Shape, shift: Vector3<f64>) -> Result<f64, Failure> {
@@ -113,19 +119,16 @@ fn periodic_trusses_contain_nodes_and_repeat(#[case] kind: Truss, #[case] node: 
 #[case::perpendicular_offset(Point3::new(0.30, 0.20, 0.25), 0.005_f64.sqrt() - 0.1)]
 #[case::cell_edge_midpoint(Point3::new(0.5, 0.0, 0.0), (1.0_f64 / 6.0).sqrt() - 0.1)]
 fn zero_fillet_bcc_is_exact_distance_to_unblended_struts(#[case] point: Point3<f64>, #[case] expected: f64) -> Result<(), Failure> {
-    let cell = UnitCell::new(Matrix3::identity()).ok_or(Location::caller())?;
-    let shape = at_origin(truss(Truss::BodyCenteredCubic, cell, 0.1_f32, 0.0));
-    let values = sample::<f64>(&shape, &EVALUATION, [point])?;
-    assert_abs_diff_eq!(values[0], expected, epsilon = 1.0e-5);
+    let values = sample::<f64>(&body_centered_cubic(0.0)?, &EVALUATION, [point])?;
+    assert_abs_diff_eq!(values.as_slice(), [expected].as_slice(), epsilon = 1.0e-5);
     Ok(())
 }
 
 #[test]
 fn positive_fillet_widens_bcc_joint_without_changing_isolated_strut() -> Result<(), Failure> {
-    let cell = UnitCell::new(Matrix3::identity()).ok_or(Location::caller())?;
-    let shape = at_origin(truss(Truss::BodyCenteredCubic, cell, 0.1_f32, 0.04));
-    let values = sample::<f64>(&shape, &EVALUATION, [Point3::new(0.5, 0.5, 0.5), Point3::new(0.25, 0.25, 0.25)])?;
-    assert!(values[0] < -0.11, "joint blending must lower the field below the unblended radius: {}", values[0]);
-    assert_abs_diff_eq!(values[1], -0.1, epsilon = 1.0e-5);
+    let values = sample::<f64>(&body_centered_cubic(0.04)?, &EVALUATION, [Point3::new(0.5, 0.5, 0.5), Point3::new(0.25, 0.25, 0.25)])?;
+    let &[joint, strut] = values.as_array().ok_or(Location::caller())?;
+    assert!(joint < -0.11, "joint blending must lower the field below the unblended radius: {joint}");
+    assert_abs_diff_eq!(strut, -0.1, epsilon = 1.0e-5);
     Ok(())
 }

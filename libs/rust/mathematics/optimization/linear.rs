@@ -6,6 +6,7 @@ use good_lp::{Constraint, DualValues as _, Expression, ProblemVariables, Resolut
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView};
 use nonempty_collections::NEVec;
+use ordered_float::OrderedFloat;
 use validated::Validated;
 
 use crate::{Input, OptimizeError};
@@ -104,29 +105,33 @@ where
     let added = variables.iter_variables_with_def().skip(shares.len()).map(|(added, _)| added).collect::<Box<[_]>>();
     let objective = weight(terms, izip!(costs, &permitted, &shares));
     let mut problem = configure(variables.minimise(&objective).using(solver)).map_err(OptimizeError::from)?;
-    let bounds = shares
-        .row_iter()
-        .map(|row| {
-            let total = row.iter().sum::<Expression>();
-            [problem.add_constraint(total.clone().geq(coverage.start)), problem.add_constraint(total.leq(coverage.last))]
+    let bounds = iter::zip(shares.row_iter(), permitted.row_iter())
+        .map(|(row, permitted)| {
+            let total = iter::zip(&row, &permitted).filter_map(|(&share, &permitted)| permitted.then_some(share)).sum::<Expression>();
+            match coverage.last {
+                last if OrderedFloat(coverage.start) == OrderedFloat(last) => [Some(problem.add_constraint(total.eq(last))), None],
+                f64::INFINITY => [Some(problem.add_constraint(total.geq(coverage.start))), None],
+                last => [Some(problem.add_constraint(total.clone().geq(coverage.start))), Some(problem.add_constraint(total.leq(last)))],
+            }
         })
         .collect::<Vec<_>>();
     let limits = resources
         .iter()
         .flat_map(|resource| izip!(resource.demands.column_iter(), permitted.column_iter(), shares.column_iter(), &resource.capacities))
-        .map(|(demands, permitted, shares, &capacity)| problem.add_constraint(weight(Expression::default(), izip!(demands, permitted, shares)).leq(capacity)))
+        .map(|(demands, permitted, shares, &capacity)| capacity.is_finite().then(|| problem.add_constraint(weight(Expression::default(), izip!(demands, permitted, shares)).leq(capacity))))
         .collect::<Vec<_>>();
     let rows = constraints.into_iter().map(|constraint| problem.add_constraint(constraint)).collect::<Vec<_>>();
     let mut solution = problem.solve().map_err(OptimizeError::from)?;
+    let status = solution.status();
     Ok(Allocation {
         shares: shares.map(|share| solution.value(share)),
         objective: solution.eval(&objective),
-        status: solution.status(),
-        duals: (!integer).then(|| {
+        status,
+        duals: (!integer && matches!(status, SolutionStatus::Optimal)).then(|| {
             let dual = solution.compute_dual();
             Duals {
-                capacities: DMatrix::from_row_iterator(resources.len(), sites, limits.into_iter().map(|limit| dual.dual(limit))),
-                coverage: DVector::from_iterator(items, bounds.into_iter().map(|[lower, upper]| dual.dual(lower) + dual.dual(upper))),
+                capacities: DMatrix::from_row_iterator(resources.len(), sites, limits.into_iter().map(|limit| limit.map_or_default(|row| dual.dual(row)))),
+                coverage: DVector::from_iterator(items, bounds.into_iter().map(|item_bounds| item_bounds.into_iter().flatten().map(|row| dual.dual(row)).sum())),
                 constraints: rows.into_iter().map(|row| dual.dual(row)).collect(),
             }
         }),

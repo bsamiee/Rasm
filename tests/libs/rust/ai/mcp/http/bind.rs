@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io::ErrorKind;
 
 use http::uri::Authority;
-use rasm_mcp::http::{ServeError, bind};
+use rasm_mcp::http::{ServeError, Stage, bind};
 use rstest::rstest;
 use sysexits::ExitCode;
 use tokio::net::{TcpListener, lookup_host};
@@ -57,7 +57,7 @@ async fn occupied_port_is_refused_with_address_in_use(#[case] destination: fn(So
     let address = occupied.local_addr()?;
     let (authority, fallback) = destination(address);
     let result = bind(authority.parse()?, fallback).await;
-    assert_matches!(&result, Err(ServeError::Listen { address: refused, source }) if *refused == address && source.kind() == ErrorKind::AddrInUse);
+    assert_matches!(&result, Err(ServeError::Endpoint { stage: Stage::Listen, address: refused, source }) if *refused == address && source.kind() == ErrorKind::AddrInUse);
     assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::Unavailable));
     Ok(())
 }
@@ -77,8 +77,9 @@ async fn successful_bind_announces_the_actual_listening_endpoint() -> Result<(),
     let bound = bind("127.0.0.1:0".parse()?, 9).await?;
     let address = bound.first().1.local_addr()?;
     let (host, port) = (format!("server.address={}", address.ip()), format!("server.port={}", address.port()));
-    let announced = BTreeSet::from(["listening", host.as_str(), port.as_str()]);
-    logs_assert(|lines| match lines.iter().filter(|line| line.split_whitespace().collect::<BTreeSet<_>>().is_superset(&announced)).count() {
+    let announced = ["listening", host.as_str(), port.as_str()];
+    let listening = |line: &str| announced.into_iter().all(|field| line.split_whitespace().any(|word| word == field));
+    logs_assert(|lines| match lines.iter().filter(|line| listening(line)).count() {
         1 => Ok(()),
         count => Err(format!("{count} listening events for {address}, expected one")),
     });

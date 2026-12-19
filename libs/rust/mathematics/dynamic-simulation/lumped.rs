@@ -1,13 +1,15 @@
 use core::iter;
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 
 use diffsol::{
-    DefaultSolver, FaerContext, FaerSparseMat, FaerVec, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeSolverMethod, OdeSolverProblem, OdeSolverState as _,
-    OdeSolverStopReason, VectorCommon as _,
+    DefaultSolver, FaerContext, FaerSparseMat, FaerVec, NewtonNonlinearSolver, NoLineSearch, NonLinearOp as _, OdeEquations as _, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint,
+    OdeEquationsImplicitSens, OdeSolverMethod, OdeSolverProblem, OdeSolverState as _, OdeSolverStopReason, VectorCommon as _,
 };
 use equations::{Equations, transient};
 use faer::linalg::solvers::Solve as _;
+use faer::sparse::linalg::solvers::Llt;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{ColMut, Side};
 use itertools::{Either, Itertools as _, izip};
@@ -26,8 +28,9 @@ use uom::si::thermodynamic_temperature::{self, kelvin};
 use uom::si::time::second;
 use validated::Validated;
 
+use crate::DynamicsError;
 use crate::ode::Method;
-use crate::{BaseUnit, Causality, DynamicsError, Kind, Port};
+use crate::ports::{BaseUnit, Causality, Kind, Port};
 
 mod equations;
 
@@ -67,6 +70,10 @@ pub struct Options<Sensors = Option<NEVec<NodeIndex>>> {
 pub struct Network {
     pub mut(self) graph: UnGraph<Node, ThermalConductance>,
     rows: Vec<Option<usize>>,
+    states: Vec<usize>,
+    differential: Vec<usize>,
+    links: Vec<(usize, usize, usize)>,
+    steady: Arc<OnceLock<Llt<usize, f64>>>,
 }
 
 impl Network {
@@ -84,38 +91,29 @@ impl Network {
             .map(Err)
             .collect::<Validated<(), _>>()
             .ok()?;
-        let mut states = 0_usize..;
-        let rows = graph.node_weights().map(|node| matches!(node, Node::Capacity(_)).then(|| states.next()).flatten()).collect();
-        Ok(Self { graph, rows })
+        let states = graph.node_weights().positions(|node| matches!(node, Node::Capacity(_))).collect::<Vec<_>>();
+        let mut rows = vec![None; graph.node_count()];
+        states.iter().enumerate().for_each(|(row, &node)| rows[node] = Some(row));
+        let differential = states.iter().positions(|&node| matches!(graph[NodeIndex::new(node)], Node::Capacity(capacity) if capacity > HeatCapacity::ZERO)).collect();
+        let links = graph
+            .edge_references()
+            .filter_map(|edge| {
+                let (source, target) = (edge.source().index(), edge.target().index());
+                (source != target && (rows[source].is_some() || rows[target].is_some())).then_some((edge.id().index(), source, target))
+            })
+            .collect();
+        Ok(Self { graph, rows, states, differential, links, steady: Arc::default() })
     }
 
     fn row(&self, node: NodeIndex) -> Option<usize> { self.rows[node.index()] }
 
-    fn free<'values, Value>(&self, values: &'values [Value]) -> impl Iterator<Item = &'values Value> { iter::zip(&self.rows, values).filter(|(row, _)| row.is_some()).map(|(_, value)| value) }
+    fn free<'values, Value>(&self, values: &'values [Value]) -> impl ExactSizeIterator<Item = &'values Value> { self.states.iter().map(|&node| &values[node]) }
 
-    fn capacities(&self) -> impl Iterator<Item = HeatCapacity> {
-        self.graph.node_weights().filter_map(|node| match node {
-            Node::Capacity(capacity) => Some(*capacity),
-            Node::Boundary => None,
-        })
-    }
-
-    fn holding<Slot>(&self, slots: impl IntoIterator<Item = Slot>) -> impl Iterator<Item = Option<Slot>> {
-        let mut slots = slots.into_iter();
-        self.capacities().map(move |capacity| (capacity > HeatCapacity::ZERO).then(|| slots.next()).flatten())
-    }
-
-    fn links(&self) -> impl Iterator<Item = (usize, usize, usize)> {
-        self.graph.raw_edges().iter().enumerate().filter_map(|(index, edge)| {
-            let (source, target) = (edge.source().index(), edge.target().index());
-            (source != target && (self.rows[source].is_some() || self.rows[target].is_some())).then_some((index, source, target))
-        })
-    }
+    fn links(&self) -> impl Iterator<Item = (usize, usize, usize)> { self.links.iter().copied() }
 
     fn temperature(&self, node: usize, state: &impl Fn(usize) -> f64, prescribed: &[ThermodynamicTemperature]) -> f64 { self.rows[node].map_or_else(|| prescribed[node].get::<kelvin>(), state) }
 
     fn conduct(&self, conductance: impl Fn(usize) -> f64, temperature: impl Fn(usize) -> f64, inflows: &mut [f64]) {
-        inflows.fill(0.0);
         self.links().for_each(|(edge, source, target)| {
             let flow = conductance(edge) * (temperature(source) - temperature(target));
             self.rows[source].into_iter().for_each(|row| inflows[row] -= flow);
@@ -123,13 +121,11 @@ impl Network {
         });
     }
 
-    fn stiffness(&self, conductance: impl Fn(usize) -> f64) -> impl Iterator<Item = (usize, usize, f64)> {
-        self.links()
-            .flat_map(move |(edge, source, target)| {
-                let (source, target, conductance) = (self.rows[source], self.rows[target], conductance(edge));
-                [(source, source, conductance), (target, target, conductance), (source, target, -conductance), (target, source, -conductance)]
-            })
-            .filter_map(|(row, column, value)| Some((row?, column?, value)))
+    fn stiffness(&self) -> impl Iterator<Item = (usize, usize, usize, f64)> {
+        self.links().flat_map(|(edge, source, target)| {
+            let (source, target) = (self.rows[source], self.rows[target]);
+            [(source, source, 1.0), (target, target, 1.0), (source, target, -1.0), (target, source, -1.0)].into_iter().filter_map(move |(row, column, sign)| Some((row?, column?, edge, sign)))
+        })
     }
 
     fn sensitivity(&self, scales: &[f64], nets: &[f64], temperature: impl Fn(usize) -> f64) -> impl Iterator<Item = (usize, usize, f64)> {
@@ -141,25 +137,31 @@ impl Network {
                     Some((row, edge, value * scales[row]))
                 })
             })
-            .chain(izip!(0_usize.., self.holding(self.graph.edge_count()..), nets, scales).filter_map(|(row, column, net, scale)| Some((row, column?, -net * scale * scale))))
+            .chain(iter::zip(&self.differential, self.graph.edge_count()..).map(|(&row, column)| (row, column, -nets[row] * scales[row] * scales[row])))
     }
 
-    fn masses(&self) -> impl Iterator<Item = (usize, usize, f64)> { self.capacities().positions(|capacity| capacity > HeatCapacity::ZERO).map(|row| (row, row, 1.0)) }
+    fn masses(&self) -> impl Iterator<Item = (usize, usize, f64)> { self.differential.iter().map(|&row| (row, row, 1.0)) }
 
     fn readings(&self, sensors: &[NodeIndex]) -> impl Iterator<Item = (usize, usize)> { sensors.iter().enumerate().filter_map(|(sensor, &node)| Some((sensor, self.row(node)?))) }
 
     pub fn parameters(&self) -> impl Iterator<Item = (Parameter, f64)> {
-        self.graph.edge_references().map(|edge| (Parameter::Conductance(edge.id()), edge.weight().get::<watt_per_kelvin>())).chain(self.graph.node_references().filter_map(|(node, &weight)| {
-            match weight {
-                Node::Capacity(capacity) => (capacity > HeatCapacity::ZERO).then(|| (Parameter::Capacity(node), capacity.get::<joule_per_kelvin>())),
+        self.graph.edge_references().map(|edge| (Parameter::Conductance(edge.id()), edge.weight().get::<watt_per_kelvin>())).chain(self.differential.iter().filter_map(|&row| {
+            let node = NodeIndex::new(self.states[row]);
+            match self.graph[node] {
+                Node::Capacity(capacity) => Some((Parameter::Capacity(node), capacity.get::<joule_per_kelvin>())),
                 Node::Boundary => None,
             }
         }))
     }
 
     pub fn steady(&self, time: Time, temperature: impl Fn(Time, &mut [ThermodynamicTemperature]), heat: impl Fn(Time, &mut [Power])) -> Result<Vec<ThermodynamicTemperature>, DynamicsError> {
-        floating(self, |node| matches!(node, Node::Boundary))?;
         let conductance = |edge: usize| self.graph.raw_edges()[edge].weight.get::<watt_per_kelvin>();
+        let factor = self.steady.get_or_try_init(|| {
+            floating(self, |node| matches!(node, Node::Boundary))?;
+            let states = self.states.len();
+            let entries = self.stiffness().filter(|&(row, column, ..)| row >= column).map(|(row, column, edge, sign)| Triplet::new(row, column, sign * conductance(edge))).collect::<Vec<_>>();
+            Ok::<_, DynamicsError>(SparseColMat::try_new_from_triplets(states, states, &entries)?.sp_cholesky(Side::Lower)?)
+        })?;
         let mut scratch = Scratch::new(self, vec![ThermodynamicTemperature::default(); self.graph.node_count()]);
         temperature(time, &mut scratch.prescribed);
         heat(time, &mut scratch.heats);
@@ -171,17 +173,14 @@ impl Network {
             .try_into_nonempty_iter()
             .map(NonEmptyIterator::collect::<NEVec<_>>)
             .map_or(Ok(()), |values| Err(DynamicsError::Forcing { time, values }))?;
-        let states = scratch.nets.len();
         scratch.balance(self, conductance, |_| 0.0);
-        SparseColMat::<usize, f64>::try_new_from_triplets(states, states, &self.stiffness(conductance).map(|(row, column, value)| Triplet::new(row, column, value)).collect::<Vec<_>>())?
-            .sp_cholesky(Side::Lower)?
-            .solve_in_place(ColMut::from_slice_mut(&mut scratch.nets));
+        factor.solve_in_place(ColMut::from_slice_mut(&mut scratch.nets));
         Ok(Vec::from_fn(self.rows.len(), |node| ThermodynamicTemperature::new::<kelvin>(self.temperature(node, &|row| scratch.nets[row], &scratch.prescribed))))
     }
 
     pub fn problem<'network, Temperature, Heat>(
-        &'network self,
-        initial: &[ThermodynamicTemperature],
+        network: Cow<'network, Self>,
+        initial: Cow<'_, [ThermodynamicTemperature]>,
         start: Time,
         temperature: Temperature,
         heat: Heat,
@@ -196,8 +195,8 @@ impl Network {
         Temperature: Fn(Time, &mut [ThermodynamicTemperature]) + 'network,
         Heat: Fn(Time, &mut [Power]) + 'network,
     {
-        let options = settings(self, initial, options)?;
-        transient(Cow::Borrowed(self), initial, start, Box::new(temperature), Box::new(heat), options)
+        let options = settings(&network, &initial, options)?;
+        transient(network, initial, start, Box::new(temperature), Box::new(heat), options)
     }
 }
 
@@ -208,11 +207,10 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(network: &Network, prescribed: Vec<ThermodynamicTemperature>) -> Self {
-        Self { prescribed, heats: vec![Power::ZERO; network.rows.len()], nets: vec![0.0; network.rows.iter().flatten().count()] }
-    }
+    fn new(network: &Network, prescribed: Vec<ThermodynamicTemperature>) -> Self { Self { prescribed, heats: vec![Power::ZERO; network.rows.len()], nets: vec![0.0; network.states.len()] } }
 
     fn balance(&mut self, network: &Network, conductance: impl Fn(usize) -> f64, state: impl Fn(usize) -> f64) {
+        self.nets.fill(0.0);
         network.conduct(conductance, |node| network.temperature(node, &state, &self.prescribed), &mut self.nets);
         iter::zip(&mut self.nets, network.free(&self.heats)).for_each(|(net, heat)| *net += heat.get::<watt>());
     }
@@ -239,61 +237,62 @@ pub struct Instance {
     #[debug(skip)]
     problem: OdeSolverProblem<Equations<'static>>,
     method: Method,
-    state: Vec<f64>,
     #[as_ref([Port])]
     ports: Vec<Port>,
 }
 
 impl Instance {
-    pub(crate) fn set(&mut self, references: &[usize], values: &[f64]) -> Result<(), DynamicsError> {
-        let equations = &mut self.problem.eqn;
-        let scratch = equations.scratch.get_mut();
-        iter::zip(references, values).try_for_each(|(&reference, &value)| {
-            match equations.network.graph.node_weight(NodeIndex::new(reference)) {
-                Some(Node::Boundary) => scratch.prescribed.get_mut(reference).map(|held| *held = ThermodynamicTemperature::new::<kelvin>(value)),
-                Some(Node::Capacity(_)) => scratch.heats.get_mut(reference).map(|held| *held = Power::new::<watt>(value)),
-                None => None,
-            }
-            .ok_or(DynamicsError::Reference { reference })
-        })
-    }
+    pub(crate) fn set(&self, references: &[usize], values: &[f64]) { self.problem.eqn.set_inputs(references, values); }
 
-    pub(crate) fn initialize(&mut self, time: Time) -> Result<(), DynamicsError> {
+    pub(crate) fn initialize(&mut self, time: Time, (incoming, inputs): (&[usize], &[f64]), (outgoing, outputs): (&[usize], &mut [f64])) -> Result<(), DynamicsError> {
+        self.set(incoming, inputs);
         self.problem.t0 = time.get::<second>();
-        let state = self.problem.bdf_state::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?;
+        let solved = self.problem.eqn.mass().map(|_| self.problem.bdf_state::<<FaerSparseMat<f64> as DefaultSolver>::LS>()).transpose()?;
+        solved.into_iter().for_each(|state| self.problem.eqn.initial.copy_from_slice(state.as_ref().y.inner().col_as_slice(0)));
         let equations = &self.problem.eqn;
-        let scratch = equations.scratch.borrow();
-        let solved = state.as_ref().y.inner().col_as_slice(0);
-        self.state.iter_mut().enumerate().for_each(|(node, held)| *held = equations.network.temperature(node, &|row| solved[row], &scratch.prescribed));
+        iter::zip(outputs, equations.temperatures(&equations.initial, outgoing.iter().copied())).for_each(|(slot, value)| *slot = value);
         Ok(())
     }
 
-    pub(crate) fn get(&self, references: &[usize], values: &mut [f64]) -> Result<(), DynamicsError> {
-        iter::zip(references, values).try_for_each(|(&reference, slot)| self.state.get(reference).map(|&held| *slot = held).ok_or(DynamicsError::Reference { reference }))
-    }
-
-    pub(crate) fn step(&mut self, time: Time, next: Time) -> Result<(), DynamicsError> {
-        fn advance<'problem>(mut solver: impl OdeSolverMethod<'problem, Equations<'static>>, next: Time, temperatures: &mut [f64]) -> Result<(), DynamicsError> {
-            solver.set_stop_time(next.get::<second>())?;
-            iter::from_fn(|| solver.step().map(|reason| matches!(reason, OdeSolverStopReason::InternalTimestep).then_some(())).transpose()).collect::<Result<(), _>>()?;
-            let terminal = solver.state();
-            let values = terminal.y.inner().col_as_slice(0);
-            let equations = &solver.problem().eqn;
-            let scratch = equations.scratch.borrow();
-            let temperature = |node| equations.network.temperature(node, &|row| values[row], &scratch.prescribed);
-            (0..temperatures.len()).all(|node| temperature(node).is_finite()).ok_or(DynamicsError::Diverged { time: Some(next) })?;
-            temperatures.iter_mut().enumerate().for_each(|(node, held)| *held = temperature(node));
-            Ok(())
+    pub(crate) fn stepper(&self) -> impl FnMut(&[usize], &[f64], Time, &[usize], &mut [f64]) -> Result<(), DynamicsError> {
+        fn advancing<'problem>(mut solver: impl OdeSolverMethod<'problem, Equations<'static>>) -> impl FnMut(bool, Time, &[usize], &mut [f64]) -> Result<(), DynamicsError> {
+            let problem = solver.problem();
+            let mut initializer = problem.eqn.mass().map(|_| NewtonNonlinearSolver::new(<<FaerSparseMat<f64> as DefaultSolver>::LS>::default(), NoLineSearch));
+            let order = solver.order();
+            move |changed, next, outgoing, outputs| {
+                changed
+                    .then(|| {
+                        let mut state = solver.state_mut();
+                        match &mut initializer {
+                            Some(initializer) => state.set_consistent(problem, initializer)?,
+                            None => problem.eqn.rhs().call_inplace(state.y, *state.t, state.dy),
+                        }
+                        state.set_step_size(problem.h0, &problem.atol, problem.rtol, &problem.eqn, order);
+                        Ok::<_, DynamicsError>(())
+                    })
+                    .transpose()?;
+                solver.set_stop_time(next.get::<second>())?;
+                iter::from_fn(|| solver.step().map(|reason| matches!(reason, OdeSolverStopReason::InternalTimestep).then_some(())).transpose()).collect::<Result<(), _>>()?;
+                let values = solver.state().y.inner().col_as_slice(0);
+                problem.eqn.temperatures(values, 0..problem.eqn.network.graph.node_count()).all(f64::is_finite).ok_or(DynamicsError::Diverged { time: Some(next) })?;
+                iter::zip(outputs, problem.eqn.temperatures(values, outgoing.iter().copied())).for_each(|(held, value)| *held = value);
+                Ok(())
+            }
         }
-
-        let Self { problem, state, method, .. } = self;
-        problem.t0 = time.get::<second>();
-        iter::zip(&mut problem.eqn.initial, problem.eqn.network.free(state)).for_each(|(held, &temperature)| *held = temperature);
-        match method {
-            Method::Bdf => advance(problem.bdf::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?, next, state),
-            Method::TrBdf2 => advance(problem.tr_bdf2::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?, next, state),
-            Method::Esdirk34 => advance(problem.esdirk34::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?, next, state),
-            Method::Tsit45 => advance(problem.tsit45()?, next, state),
+        let (problem, method) = (&self.problem, self.method);
+        let mut initialized = None;
+        move |incoming, inputs, next, outgoing, outputs| {
+            let changed = problem.eqn.set_inputs(incoming, inputs);
+            let restart = changed && initialized.is_some();
+            initialized.get_or_try_insert_with(|| {
+                let advance: Box<dyn FnMut(bool, Time, &[usize], &mut [f64]) -> Result<(), DynamicsError>> = match method {
+                    Method::Bdf => Box::new(advancing(problem.bdf::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?)),
+                    Method::TrBdf2 => Box::new(advancing(problem.tr_bdf2::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?)),
+                    Method::Esdirk34 => Box::new(advancing(problem.esdirk34::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?)),
+                    Method::Tsit45 => Box::new(advancing(problem.tsit45()?)),
+                };
+                Ok::<_, DynamicsError>(advance)
+            })?(restart, next, outgoing, outputs)
         }
     }
 
@@ -323,8 +322,8 @@ impl Instance {
             })
             .chain(network.graph.node_indices().filter(|node| outputs.contains(node)).map(|node| temperature(node.index(), Causality::Output)))
             .collect();
-        let problem = transient(Cow::Owned(network), &initial, Time::ZERO, Box::new(|_, _| ()), Box::new(|_, _| ()), Options { sensors: Vec::new(), ..options })?;
-        Ok(Self { problem, method, state: initial.into_iter().map(|held| held.get::<kelvin>()).collect(), ports })
+        let problem = transient(Cow::Owned(network), Cow::Owned(initial), Time::ZERO, Box::new(|_, _| ()), Box::new(|_, _| ()), Options { sensors: Vec::new(), ..options })?;
+        Ok(Self { problem, method, ports })
     }
 }
 

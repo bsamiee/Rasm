@@ -235,8 +235,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         Refused::near(observed[0], primary, tolerance, "first-order index matches Ishigami")?;
                         Refused::near(observed[1], combined, tolerance, "total-order index matches Ishigami").map(|()| observed)
                     })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map(|observed| digest(observed.iter().flatten().copied().map(f64::to_le_bytes)))
+                    .process_results(|observed| digest(observed.flatten().map(f64::to_le_bytes)))
             },
         )
         .map(Case::pooled),

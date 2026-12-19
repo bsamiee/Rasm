@@ -1,12 +1,13 @@
 use core::iter;
 
-use cavalier_contours::polyline::{self, CoincidentSegmentBehavior, PlineOffsetOptions, PlineOrientation, PlineSource as _, TouchingLoopBehavior};
+use cavalier_contours::polyline::{self, CoincidentSegmentBehavior, PlineOffsetOptions, PlineSource as _, TouchingLoopBehavior};
 use cavalier_contours::shape_algorithms::{IndexedPolyline, OffsetLoop, Shape, ShapeOffsetOptions};
+use either::Either;
 use itertools::Itertools as _;
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
-use crate::paths::{Closure, Polyline, measured, surviving};
-use crate::regions::{Scaling, resulting};
+use crate::paths::{Closure, Polyline, measured, signed_area, spatially_indexed, surviving};
+use crate::regions::{Scaling, loop_index, resulting};
 use crate::{PlanarError, Region};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -27,30 +28,37 @@ pub fn parallel(
 }
 
 pub fn offset_region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
-    let rings = iter::chain(&region.shape.ccw_plines, &region.shape.cw_plines).map(|ring| &ring.polyline);
-    let scaling = Scaling::of(rings.clone());
-    let shape = &Shape::from_plines(rings.map(|outline| scaling.outline(outline)));
-    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape;
+    let scaling = Scaling::of(region.outlines().map(|ring| &ring.polyline));
+    let shape = scaling.shape(region);
+    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape.as_ref();
     let (reach, signed) = (scaling.length(tolerance.get()), scaling.length(distance.get()));
-    let (positive, negative): (Vec<_>, Vec<_>) = iter::chain(bodies.iter().map(|ring| (PlineOrientation::CounterClockwise, ring)), holes.iter().map(|ring| (PlineOrientation::Clockwise, ring)))
+    let options = ShapeOffsetOptions { pos_equal_eps: reach, offset_dist_eps: reach, slice_join_eps: reach };
+    let (grown, carved): (Vec<_>, Vec<_>) = iter::chain(bodies, holes)
         .enumerate()
-        .flat_map(|(parent, (role, ring))| {
-            let shrinking = (signed > 0.0) == (role == PlineOrientation::CounterClockwise);
-            offset(ring, signed, reach, TouchingLoopBehavior::Separate, CoincidentSegmentBehavior::Preserve)
-                .into_iter()
-                .filter(move |outline| outline.vertex_count() > 1 && (outline.orientation() == role || !shrinking))
-                .map(move |outline| (parent, outline))
+        .flat_map(|(parent, ring)| {
+            let hole = parent >= bodies.len();
+            offset(ring, signed, reach, TouchingLoopBehavior::Separate, CoincidentSegmentBehavior::Preserve).into_iter().filter(|outline| outline.is_closed() && outline.vertex_count() > 1).filter_map(
+                move |outline| {
+                    let area = signed_area(&outline);
+                    ((area < 0.0) == hole || signed == 0.0 || signed.is_sign_positive() == hole).then(|| (area, OffsetLoop { parent_loop_idx: parent, indexed_pline: spatially_indexed(outline) }))
+                },
+            )
         })
-        .partition(|(_, outline)| outline.orientation() == PlineOrientation::CounterClockwise);
-    let ((grown_parents, grown), (carved_parents, carved)): ((Vec<_>, Vec<_>), (Vec<_>, Vec<_>)) = (positive.into_iter().unzip(), negative.into_iter().unzip());
-    let Shape { ccw_plines: grown, cw_plines: carved, plines_index } = Shape::from_plines(iter::chain(grown, carved));
-    let looped = |origins: Vec<usize>, loops: Vec<IndexedPolyline<f64>>| iter::zip(origins, loops).map(|(parent_loop_idx, indexed_pline)| OffsetLoop { parent_loop_idx, indexed_pline }).collect_vec();
-    let (grown, carved) = (looped(grown_parents, grown), looped(carved_parents, carved));
+        .partition_map(|(area, ring)| match area {
+            area if area < 0.0 => Either::Right(ring),
+            _ => Either::Left(ring),
+        });
+    let plines_index = loop_index(iter::chain(&grown, &carved).map(|ring| &ring.indexed_pline), grown.len() + carved.len()).map_err(|source| PlanarError::OffsetIndex { source })?;
     let crossings = shape.find_intersects_between_offset_loops(&grown, &carved, &plines_index, reach);
-    let slices = shape.create_valid_slices_from_intersects(&grown, &carved, &crossings, signed, &ShapeOffsetOptions { pos_equal_eps: reach, offset_dist_eps: reach, slice_join_eps: reach });
+    let (intact, slices): (Vec<_>, Vec<_>) =
+        shape.create_valid_slices_from_intersects(&grown, &carved, &crossings, signed, &options).into_iter().partition(|slice| slice.v_data.updated_start.pos() == slice.v_data.end_point);
     let Shape { ccw_plines: stitched, cw_plines: cut, .. } = shape.stitch_slices_together(&slices, &grown, &carved, reach, reach);
     let restored = scaling.inverse();
-    resulting(stitched.iter().map(|outline| restored.vertices(&outline.polyline)), cut.iter().map(|outline| restored.vertices(&outline.polyline)), tolerance)
+    resulting(
+        iter::chain(&stitched, intact.iter().filter_map(|slice| grown.get(slice.source_idx).map(|ring| &ring.indexed_pline))).map(|outline| restored.vertices(&outline.polyline)),
+        iter::chain(&cut, intact.iter().filter_map(|slice| carved.get(slice.source_idx.checked_sub(grown.len())?).map(|ring| &ring.indexed_pline))).map(|outline| restored.vertices(&outline.polyline)),
+        tolerance,
+    )
 }
 
 fn offset(

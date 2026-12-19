@@ -7,10 +7,10 @@ use num_traits::{CheckedAdd, CheckedSub, Zero};
 use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
-use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
+use petgraph::visit::{EdgeIndexable as _, EdgeRef as _, IntoEdgeReferences as _, IntoNodeReferences as _, NodeIndexable as _};
 use validated::Validated;
 
-use super::{DependencyError, Refusal, at, entries, pass};
+use super::{DependencyError, Refusal, at, dense, entries, pass};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,11 +69,15 @@ pub fn schedule<N, E, T>(
 where
     T: Copy + Ord + Zero + CheckedAdd + CheckedSub,
 {
-    NEBTreeSet::try_from_set(evaluation.node_indices().filter(|&node| duration(&evaluation[node]) < T::zero()).collect())
+    let lengths = dense(evaluation.node_bound(), evaluation.node_references().map(|(node, weight)| (node, duration(weight))));
+    NEBTreeSet::try_from_set(entries(&lengths).filter_map(|(node, &length)| (length < T::zero()).then_some(node)).collect())
         .map_or(Ok(()), |nodes| Err(DependencyError::Refused { reason: Refusal::Duration, nodes }))?;
+    let bounds = dense(evaluation.node_bound(), evaluation.node_references().map(|(node, weight)| (node, constraint(weight))));
+    let mut precedences = vec![None; evaluation.edge_bound()];
+    evaluation.edge_references().for_each(|edge| precedences[edge.id().index()] = Some(precedence(edge.weight())));
     let refused = |nodes: NEVec<NodeIndex>| DependencyError::Refused { reason: Refusal::Date, nodes: nodes.into_nonempty_iter().collect() };
     let step = |direction: Direction, origin: (Event, T), node: NodeIndex, dates: &[Option<Result<EnumMap<Event, T>, NodeIndex>>]| {
-        let (length, bounds) = (duration(&evaluation[node]), constraint(&evaluation[node]));
+        let (length, bounds) = at(&lengths, node).zip(at(&bounds, node)).ok_or(node)?;
         let (tighter, limit): (Ordering, fn(Constraint<T>) -> Option<T>) = match direction {
             Direction::Outgoing => (Ordering::Greater, |Constraint { earliest, .. }| earliest),
             Direction::Incoming => (Ordering::Less, |Constraint { latest, .. }| latest),
@@ -87,15 +91,19 @@ where
         evaluation
             .edges_directed(node, direction.opposite())
             .filter_map(|edge| {
-                let Precedence { predecessor, successor, lag } = precedence(edge.weight());
+                let Precedence { predecessor, successor, lag } = precedences[edge.id().index()]?;
                 let (neighbor, near, far, shifted): (_, _, _, fn(&T, &T) -> Option<T>) = match direction {
                     Direction::Outgoing => (edge.source(), successor, predecessor, <T as CheckedAdd>::checked_add),
                     Direction::Incoming => (edge.target(), predecessor, successor, <T as CheckedSub>::checked_sub),
                 };
-                Some((at(dates, neighbor)?, near, far, shifted, lag))
+                match at(dates, neighbor)?.map(|known| shifted(&known[far], &lag)) {
+                    Ok(Some(date)) => Some(Ok((near, date))),
+                    Ok(None) if lag < T::zero() => None,
+                    Ok(None) => Some(Err(node)),
+                    Err(previous) => Some(Err(previous)),
+                }
             })
-            .map(|(known, near, far, shifted, lag)| Ok::<_, NodeIndex>((near, shifted(&known?[far], &lag).ok_or(node)?)))
-            .chain(bounds.into_iter().filter_map(|(event, bounds)| Some(Ok((event, limit(bounds)?)))))
+            .chain(bounds.into_iter().filter_map(|(event, bounds)| limit(bounds).map(|date| Ok((event, date)))))
             .try_fold(bound(origin)?, |dates, candidate| match candidate? {
                 (near, date) if date.cmp(&dates[near]) == tighter => bound((near, date)),
                 (..) => Ok(dates),
@@ -108,20 +116,22 @@ where
     let close = deadline.unwrap_or_else(|| completion.map_or(start, |(_, date)| date));
     let makespan = completion.map_or_else(|| Ok(T::zero()), |(node, date)| date.checked_sub(&start).ok_or(node));
     let (late, makespan) = dated(Direction::Incoming, (Event::Finish, close)).map2(Validated::from(makespan), |late, makespan| (late, makespan)).ok().map_err(refused)?;
+    let mut free = vec![None::<T>; evaluation.node_bound()];
     let relationships = evaluation
         .edge_references()
         .filter_map(|edge| {
-            let Precedence { predecessor, successor, lag } = precedence(edge.weight());
+            let Precedence { predecessor, successor, lag } = precedences[edge.id().index()]?;
             let (source, target) = (edge.source(), edge.target());
             let before = at(&early, source)?[predecessor];
-            let (soonest, latest) = (at(&early, target)?[successor], at(&late, target)?[successor]);
-            Some(
-                before
-                    .checked_add(&lag)
-                    .ok_or(source)
-                    .and_then(|opened| enum_map! { Float::Total => latest, Float::Free => soonest }.try_map(|_, date| date.checked_sub(&opened).ok_or(target)))
-                    .map(|float| (edge.id(), float)),
-            )
+            let opened = before.checked_add(&lag);
+            let deadlines = enum_map! { Float::Total => at(&late, target)?[successor], Float::Free => at(&early, target)?[successor] };
+            let unshifted = |date: T| date.checked_sub(&before)?.checked_sub(&lag);
+            let slack = |_, date: T| opened.map_or_else(|| unshifted(date), |shifted| date.checked_sub(&shifted)).ok_or(target);
+            Some(deadlines.try_map(slack).map(|float| {
+                let slot = &mut free[source.index()];
+                *slot = Some(slot.map_or(float[Float::Free], |prior| prior.min(float[Float::Free])));
+                (edge.id(), float)
+            }))
         })
         .collect::<Validated<BTreeMap<_, _>, _>>()
         .ok()
@@ -130,12 +140,7 @@ where
         .node_indices()
         .filter_map(|node| {
             let (early, late) = (at(&early, node)?, at(&late, node)?);
-            let free = evaluation
-                .edges_directed(node, Direction::Outgoing)
-                .filter_map(|edge| relationships.get(&edge.id()).map(|float| float[Float::Free]))
-                .min()
-                .map_or_else(|| close.checked_sub(&early[Event::Finish]), Some)
-                .ok_or(node);
+            let free = at(&free, node).or_else(|| close.checked_sub(&early[Event::Finish])).ok_or(node);
             Some(
                 enum_map! { Float::Total => late[Event::Finish].checked_sub(&early[Event::Finish]).ok_or(node), Float::Free => free }
                     .try_map(|_, float| float)

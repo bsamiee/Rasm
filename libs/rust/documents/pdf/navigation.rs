@@ -135,14 +135,14 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
             _ => Ok(()),
         })
         .collect::<Validated<(), _>>()
-        .ok()
-        .map_err(PdfError::Refused)?;
+        .ok()?;
     let ranges = indexed_labels(&navigation.labels);
-    let labeled = iter::zip(0_usize.., &pages)
-        .filter_map(|(page, &id)| ranges.range(..=page).next_back().and_then(|(_, range)| formatted(range, page)).filter(|name| !name.is_empty()).map(|name| (name.into_bytes(), id)))
-        .into_group_map()
-        .into_iter()
-        .collect::<BTreeMap<Vec<u8>, Vec<ObjectId>>>();
+    let labeled = pages
+        .iter()
+        .enumerate()
+        .filter_map(|(page, &id)| ranges.range(..=page).next_back().and_then(|(_, range)| formatted(range, page)).filter(|name| !name.is_empty()).map(|name| (name.into_bytes(), Some(id))))
+        .into_grouping_map()
+        .reduce(|_, _, _| None);
     let catalog = structure.catalog()?;
     let prior = catalog.get(OUTLINES).and_then(Object::as_reference).ok();
     let mut directory = crate::objects::nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
@@ -154,13 +154,12 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
         .filter(|&(_, value)| opens(value))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect::<Dictionary>();
-    let named = crate::objects::nested(structure, &directory, &[DESTS])?.map(|tree| crate::objects::leaves(structure, tree, NAMES, &|name: &Object| name.as_str().map(<[u8]>::to_vec))).transpose()?;
+    let named = crate::objects::nested(structure, &directory, &[DESTS])?
+        .map(|tree| crate::objects::leaves(structure, tree, NAMES, &|name, value| name.as_str().map(|name| (name.to_vec(), value))))
+        .transpose()?;
     let destinations = iter::chain(
-        labeled.iter().filter_map(|(name, owners)| match owners {
-            [page] => Some((name.clone(), destination(*page))),
-            _ => None,
-        }),
-        named.into_iter().flatten().filter(|(_, value)| opens(value)),
+        labeled.iter().filter_map(|(name, &page)| page.map(|page| (name.clone(), destination(page)))),
+        named.into_iter().flatten().filter(|&(_, value)| opens(value)).map(|(name, value)| (name, value.clone())),
     )
     .collect::<BTreeMap<_, _>>();
     let target = |item: &OutlineItem, dest: &Destination| match dest {
@@ -190,8 +189,7 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
     .into_iter()
     .collect::<Validated<Vec<_>, _>>()
     .map_err(Subject::Outline.located())
-    .ok()
-    .map_err(PdfError::Refused)?;
+    .ok()?;
     let nums = ranges
         .into_iter()
         .map(|(page, range)| {

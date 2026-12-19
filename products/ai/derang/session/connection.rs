@@ -32,13 +32,14 @@ use tokio_util::codec::FramedRead;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use super::breakpoints::{self, Registry};
-use super::shutdown::Released;
-use super::{Core, Debuggee, GRACE, HANDSHAKE, NAME, Origin, Phase, Session, Stage, State};
-use crate::adapter::{Adapter, Transport};
+use super::breakpoints::{self, BindingUpdate, Registry};
+use super::output::Output;
+use super::shutdown::{Ending, Released};
+use super::{Core, Debuggee, GRACE, HANDSHAKE, NAME, Origin, Phase, Session, SessionId, Stage, State};
+use crate::adapter::target::{Start, Target};
+use crate::adapter::{Prepared, Transport};
 use crate::dap::{Connection, Framing};
 use crate::errors::{DerangError, Fault};
-use crate::tools::{Ending, SessionId, Start, Target};
 use crate::uxp::DeveloperTools;
 
 #[derive(Debug, Deserialize)]
@@ -60,7 +61,7 @@ impl Session {
             Target::Launch(launch) => (launch.prepare(&start, caller, &registry.places()).await, StartDebuggingRequestArgumentsRequest::Launch),
             Target::Attach(attached) => (attached.prepare(&start, caller, tracker, &spawned, tools).await, StartDebuggingRequestArgumentsRequest::Attach),
         };
-        let (adapter, configuration) = match prepared {
+        let Prepared { adapter, configuration, notices } = match prepared {
             Ok(prepared) => Ok(prepared),
             Err(error) => {
                 spawned.close();
@@ -68,18 +69,8 @@ impl Session {
                 Err(error)
             }
         }?;
-        let (rows, adapter, entry) = (adapter.rows, Adapter { rows: Vec::new(), ..adapter }, start.stop_on_entry);
-        let core = Arc::new(Core {
-            id,
-            start,
-            adapter,
-            state: watch::Sender::new(State { registry, entry, .. }),
-            released: OnceCell::new(),
-            closing: CancellationToken::new(),
-            quit: CancellationToken::new(),
-            spawned,
-            tracker: tracker.clone(),
-        });
+        let state = watch::Sender::new(State { registry, entry: start.stop_on_entry, output: Output::default(), .. });
+        let core = Arc::new(Core { id, start, adapter, state, released: OnceCell::new(), closing: CancellationToken::new(), quit: CancellationToken::new(), spawned, tracker: tracker.clone() });
         let supervised = core.clone();
         tracker.spawn(core.closing.clone().cancelled_owned().then(async move |()| {
             supervised.released.get_or_init(|| Released::end(&supervised, Ending::Detach)).await;
@@ -90,17 +81,17 @@ impl Session {
             core.until(HANDSHAKE, |held| !matches!(held.phase, Phase::Starting)).await?;
             core.read(|held| match &held.phase {
                 Phase::Failed(cause) => Err(cause.clone()),
-                Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { .. } | Phase::Detached => Ok(()),
+                Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited | Phase::Detached => Ok(()),
             })
         };
         let connected = time::timeout(HANDSHAKE, connected).await.map_err(|source| Arc::new(Fault::Handshake { limit: HANDSHAKE, source }.into())).flatten();
         match connected {
-            Ok(()) => Ok((session, rows)),
+            Ok(()) => Ok((session, notices)),
             Err(cause) => {
                 core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(cause.clone())));
                 let outcome = core.release(Ending::Detach).await;
                 core.state.send_modify(|held| held.output.flush());
-                let output = core.read(|held| held.output.lines.iter().map(ToString::to_string).collect());
+                let output = core.read(|held| held.output.lines().map(|(_, line)| line.to_string()).collect());
                 Err(Fault::Unstarted { cause, output, outcome }.into())
             }
         }
@@ -239,7 +230,7 @@ async fn handshake(session: &Core, (index, connection): (usize, Connection), req
     let initialize = InitializeRequestArguments {
         client_id: Some(NAME.to_owned()),
         client_name: Some(NAME.to_owned()),
-        adapter_id: session.adapter.language.profile().kind.to_owned(),
+        adapter_id: session.start.language.profile().kind.to_owned(),
         locale: None,
         lines_start_at1: Some(true),
         columns_start_at1: Some(true),
@@ -276,10 +267,10 @@ async fn handshake(session: &Core, (index, connection): (usize, Connection), req
     let configured = async {
         let configures = session.read(|held| {
             let ready = held.debuggees.get(index).ok_or(Fault::Program { index })?;
-            program.then(|| ready.admits(&held.registry, index)).transpose()?;
+            program.then(|| held.registry.admits(ready, index)).transpose()?;
             Ok::<_, DerangError>(ready.capabilities.supports_configuration_done_request == Some(true))
         })?;
-        OptionFuture::from(program.then(|| breakpoints::apply(session, index, None, None))).await.transpose()?;
+        OptionFuture::from(program.then(|| breakpoints::apply(session, index, BindingUpdate::Reconcile))).await.transpose()?;
         OptionFuture::from(configures.then(|| connection.request::<requests::ConfigurationDone>(ConfigurationDoneArguments {}))).await.transpose()?;
         session.update(index, |own| own.stage = Stage::Configured);
         started.await.transpose()?;
@@ -289,7 +280,7 @@ async fn handshake(session: &Core, (index, connection): (usize, Connection), req
             Err(error) => Err(error),
         }?;
         session.update(index, |own| own.threads.extend(threads.iter().map(|thread| thread.id)));
-        let stopping = role == Ordering::Equal && session.adapter.language.profile().pauses_on_attach && session.start.stop_on_entry && matches!(session.start.target, Target::Attach(_));
+        let stopping = role == Ordering::Equal && session.start.language.profile().pauses_on_attach && session.start.stop_on_entry && matches!(session.start.target, Target::Attach(_));
         let pausing = stopping && !session.read(stopped);
         let paused = pausing.then_some(async {
             let thread_id = session.debuggee(index, |own| own.thread(None))??;

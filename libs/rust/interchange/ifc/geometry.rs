@@ -1,10 +1,10 @@
-use core::iter;
+use core::{iter, ptr};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use color::{AlphaColor, OpaqueColor, Srgb};
-use indexmap::IndexMap;
+use itertools::Itertools as _;
 use nalgebra::{Affine3, Matrix4, Point3};
 use nonempty_collections::{NEVec, NonEmptyIterator as _};
 use parry3d_f64::math::Vector;
@@ -18,7 +18,7 @@ use serde_with::{DeserializeAs, serde_as};
 use strict_num::NormalizedF32;
 use validated::Validated;
 
-use crate::model::distinct;
+use crate::model::{reached, walk};
 use crate::schemas::{self, Attribute, Property, id};
 use crate::{Composed, Fault, IfcError, Model, Path, Value};
 
@@ -146,6 +146,31 @@ struct Mesh {
     face_vertex_indices: Vec<u32>,
 }
 
+impl Mesh {
+    fn shape(self, node: &Path, flags: TriMeshFlags) -> Result<Option<Shape>, IfcError> {
+        let Self { points, face_vertex_indices } = self;
+        let refused = |reason| IfcError::Attribute { node: node.clone(), attribute: Self::ID.into(), reason };
+        match face_vertex_indices.as_chunks::<3>() {
+            (_, [_, ..]) => Err(refused(Fault::Partial { count: face_vertex_indices.len() })),
+            (&[], &[]) => Ok(None),
+            (_, &[]) if let Some(&index) = face_vertex_indices.iter().find(|&&index| !usize::try_from(index).is_ok_and(|vertex| vertex < points.len())) =>
+                Err(refused(Fault::Face { index, points: points.len() })),
+            (&[_, ..], &[]) => {
+                let vertices = points.into_iter().map(Vector::from_array).collect();
+                let faces = face_vertex_indices.into_chunks::<3>();
+                let mesh = match flags {
+                    flags if flags.intersects(TriMeshFlags::HALF_EDGE_TOPOLOGY | TriMeshFlags::DELETE_BAD_TOPOLOGY_TRIANGLES) => TriMesh::new(vertices, faces).and_then(|mut mesh| {
+                        mesh.set_flags(flags).map_err(TriMeshBuilderError::TopologyError)?;
+                        Ok(mesh)
+                    }),
+                    flags => TriMesh::with_flags(vertices, faces, flags),
+                };
+                mesh.map(|mesh| Some(Shape::Mesh(Arc::new(mesh)))).map_err(|source| IfcError::Mesh { node: node.clone(), source })
+            }
+        }
+    }
+}
+
 #[id("usd::usdgeom::basiscurves")]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -223,9 +248,9 @@ const POINT_CLOUD_BASE64: &str = "pcd::base64";
 // --- [DECODING]
 
 pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> Result<Vec<Instance>, NEVec<IfcError>> {
-    fn form<T>(shape: impl Fn(&Composed, T) -> Validated<Option<Shape>, IfcError>) -> impl Fn(&Composed, &Value) -> Result<Option<Shape>, NEVec<IfcError>>
+    fn form<T>(shape: impl Fn(&Composed, T) -> Result<Option<Shape>, IfcError>) -> impl Fn(&Composed, &Value) -> Result<Option<Shape>, NEVec<IfcError>>
     where T: Attribute {
-        move |node, value| shape(node, schemas::decode(node, T::ID, value)?).ok()
+        move |node, value| shape(node, schemas::decode(node, T::ID, value)?).map_err(NEVec::new)
     }
     fn triples<T>(node: &Composed, bytes: &[u8], value: impl Fn([f32; 3]) -> T) -> Result<Vec<T>, IfcError> {
         let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: POINT_ARRAY_BASE64.into(), reason };
@@ -265,24 +290,23 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         };
         let color = |field: &Field| {
             let Rgb { r, g, b } = Rgb::from_packed(field.to_value::<f32>().or_else(|| field.to_value::<u32>().map(f32::from_bits))?);
-            Some(OpaqueColor::<Srgb>::from_rgb8(r, g, b).components)
+            Some(OpaqueColor::<Srgb>::from_rgb8(r, g, b))
         };
         let point = |fields: &[Field]| {
             let [east, north, up] = axes.map(|axis| coordinate(fields, axis));
             east.map3(north, up, Point3::new)
         };
         let tint = |fields: &[Field], name, index| Validated::from(fields.get(index).and_then(color).ok_or_else(|| absent(name)));
-        let paired = |position, shade| (position, shade);
+        let painted = |DynRecord(fields): DynRecord, (name, index)| point(&fields).map2(tint(&fields, name, index), |position, tint| (position, tint));
         let records = reader.map(|record| record.map_err(failed));
         let points = match rgb {
-            Some((name, index)) => records
-                .map(|record| record.map_or_else(Validated::fail, |DynRecord(fields)| point(&fields).map2(tint(&fields, name, index), paired)))
+            Some(rgb_field) => records
+                .map(|record| record.map_or_else(Validated::fail, |row| painted(row, rgb_field)))
                 .collect::<Validated<(Vec<_>, Vec<_>), _>>()
-                .map(|(positions, tints)| (positions, Some(tints))),
-            None => records.map(|record| record.map_or_else(Validated::fail, |DynRecord(fields)| point(&fields))).collect::<Validated<Vec<_>, _>>().map(|positions| (positions, None)),
+                .map(|(positions, colors)| Points { positions, colors: Some(colors) }),
+            None => records.map(|record| record.map_or_else(Validated::fail, |DynRecord(fields)| point(&fields))).collect::<Validated<Vec<_>, _>>().map(|positions| Points { positions, colors: None }),
         };
-        let (positions, colors) = points.ok()?;
-        cloud(node, POINT_CLOUD_BASE64, positions, colors).map_err(NEVec::new)
+        points.map(|points| (!points.positions.is_empty()).then(|| Shape::Points(Arc::new(points)))).ok()
     }
     let point_array = |node: &Composed, value: &Value| -> Result<_, NEVec<IfcError>> {
         let PointBase64 { positions, colors } = schemas::decode(node, POINT_ARRAY_BASE64, value)?;
@@ -292,33 +316,16 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         cloud(node, POINT_ARRAY_BASE64, xyz, rgb).map_err(NEVec::new)
     };
     let forms: [(&str, &dyn Fn(&Composed, &Value) -> Result<Option<Shape>, NEVec<IfcError>>); _] = [
-        (
-            Mesh::ID,
-            &form::<Mesh>(|node: &Composed, Mesh { points, face_vertex_indices }| {
-                let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: Mesh::ID.into(), reason };
-                match face_vertex_indices.as_chunks::<3>() {
-                    (_, [_, ..]) => Validated::fail(refused(Fault::Partial { count: face_vertex_indices.len() })),
-                    (&[], &[]) => Validated::Good(None),
-                    (_, &[]) if let Some(&index) = face_vertex_indices.iter().find(|&&index| !usize::try_from(index).is_ok_and(|vertex| vertex < points.len())) =>
-                        Validated::fail(refused(Fault::Face { index, points: points.len() })),
-                    (&[_, ..], &[]) => Validated::from(
-                        TriMesh::new(points.into_iter().map(Vector::from_array).collect(), face_vertex_indices.into_chunks::<3>())
-                            .and_then(|mut mesh| {
-                                mesh.set_flags(flags).map_err(TriMeshBuilderError::TopologyError)?;
-                                Ok(Some(Shape::Mesh(Arc::new(mesh))))
-                            })
-                            .map_err(|source| IfcError::Mesh { node: node.path.clone(), source }),
-                    ),
-                }
-            }),
-        ),
+        (Mesh::ID, &form::<Mesh>(|node, mesh| mesh.shape(&node.path, flags))),
         (
             Curves::ID,
             &form::<Curves>(|node: &Composed, Curves { points, curve_vertex_counts }| {
+                let point_count = points.len();
+                let vertices_count = u32::try_from(point_count).map_err(|source| IfcError::Vertices { node: node.path.clone(), count: point_count, source })?;
                 let vertices = points.into_iter().map(Vector::from_array).collect::<Vec<_>>();
                 let indices = match curve_vertex_counts {
                     None => Ok(None),
-                    Some(counts) if counts.iter().try_fold(0_u32, |stated, &count| stated.checked_add(count)).is_some_and(|stated| usize::try_from(stated) == Ok(vertices.len())) => Ok(Some(
+                    Some(counts) if counts.iter().try_fold(0_u32, |stated, &count| stated.checked_add(count)) == Some(vertices_count) => Ok(Some(
                         counts
                             .iter()
                             .scan(0_u32, |start, &count| {
@@ -332,13 +339,10 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
                     )),
                     Some(_) => Err(IfcError::Attribute { node: node.path.clone(), attribute: Curves::ID.into(), reason: Fault::Counts { points: vertices.len() } }),
                 };
-                Validated::from(indices.map(|indices| indices.as_ref().map_or(vertices.len() > 1, |segments| !segments.is_empty()).then(|| Shape::Curve(Arc::new(Polyline::new(vertices, indices))))))
+                indices.map(|indices| indices.as_ref().map_or(vertices.len() > 1, |segments| !segments.is_empty()).then(|| Shape::Curve(Arc::new(Polyline::new(vertices, indices)))))
             }),
         ),
-        (
-            PointArray::ID,
-            &form::<PointArray>(|node: &Composed, PointArray { positions, colors }| Validated::from(cloud(node, PointArray::ID, positions.into_iter().map(Point3::from).collect(), colors))),
-        ),
+        (PointArray::ID, &form::<PointArray>(|node: &Composed, PointArray { positions, colors }| cloud(node, PointArray::ID, positions.into_iter().map(Point3::from).collect(), colors))),
         (POINT_ARRAY_BASE64, &point_array),
         #[cfg(feature = "pcd")]
         (POINT_CLOUD_BASE64, &point_cloud),
@@ -358,67 +362,72 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             .map4(color, Validated::from(Material::read(node)), Validated::from(shown), |local, (diffuse, opacity), material, shown| (local, diffuse, opacity, material.map(Arc::new), shown))
     };
     let chains = match scope {
-        None => model.roots.iter().map(|root| Ok((root.path.clone(), Vec::from([root])))).collect::<Validated<Vec<_>, IfcError>>(),
-        Some(paths) => paths
-            .iter()
-            .map(|path| {
-                let (head, names) = path.0.split_first();
-                let first = model.heads.get(head);
-                let chain = iter::chain(
-                    first,
-                    names.iter().scan(first, |node, name| {
-                        *node = (*node)?.children.get(name);
-                        *node
-                    }),
-                )
-                .collect::<Vec<_>>();
-                (chain.len() == names.len() + 1).ok_or_else(|| IfcError::Missing { path: path.clone() }).map(|()| (path.clone(), chain))
-            })
-            .collect(),
+        None => model.roots().map(|root| (&root.path, root, Vec::new())).collect(),
+        Some(paths) => {
+            let mut scoped = HashSet::with_capacity(paths.len());
+            let chains = paths
+                .iter()
+                .filter(|&path| scoped.insert(path.0.iter().as_slice()))
+                .map(|path| model.lineage(path).map(|(root, chain)| (path, root, chain)).ok_or_else(|| IfcError::Missing { path: path.clone() }))
+                .collect::<Validated<Vec<_>, _>>()
+                .ok()?;
+            chains
+                .into_iter()
+                .filter(|&(path, ..)| {
+                    let names = path.0.iter().as_slice();
+                    !(1..names.len()).any(|length| scoped.contains(&names[..length]))
+                })
+                .collect::<Vec<_>>()
+        }
     };
-    let chains = chains.ok()?;
-    let subtrees = distinct(chains.iter().filter_map(|(_, chain)| chain.last().copied())).collect::<Vec<_>>();
+    let subtrees = reached(chains.iter().map(|&(_, root, _)| root), ptr::from_ref, |node| node.children.values().map(Arc::as_ref)).collect::<Vec<_>>();
     let placements = chains
         .iter()
-        .flat_map(|(_, chain)| chain.iter().copied())
+        .flat_map(|(_, root, chain)| chain.iter().copied().chain([*root]))
         .chain(subtrees.iter().copied())
-        .map(|node| (Arc::as_ptr(node), node))
-        .collect::<IndexMap<_, _>>()
-        .into_iter()
-        .map(|(definition, node)| own(node).map(|own| (definition, own)))
+        .unique_by(|&node| ptr::from_ref(node))
+        .map(|node| own(node).map(|placement| (ptr::from_ref(node), placement)))
         .collect::<Validated<HashMap<_, _>, _>>();
+    let mut decoded = HashMap::new();
+    let mut failures = Vec::new();
+    let mut refused = |errors: NEVec<IfcError>| {
+        failures.extend(errors);
+        None
+    };
     let shapes = subtrees
-        .iter()
-        .copied()
-        .flat_map(|node| forms.iter().filter_map(move |&(id, decode)| node.attributes.get(id).map(|value| (Arc::as_ptr(value), (node, value, decode)))))
-        .collect::<IndexMap<_, _>>()
         .into_iter()
-        .map(|(key, (node, value, decode))| decode(node, value).map_or_else(Validated::Fail, |shape| Validated::Good((key, shape))))
-        .collect::<Validated<HashMap<_, _>, _>>();
-    let (placements, shapes) = placements.map2(shapes, |placements, shapes| (placements, shapes)).ok()?;
-    let placed = |(inherited, inherited_alpha): &(Placement, Option<f32>), node: &Arc<Composed>| {
-        let (local, diffuse, opacity, material, shown) = &placements[&Arc::as_ptr(node)];
+        .flat_map(|node| forms.iter().filter_map(move |&(id, decode)| Some((node, id, node.attributes.get(id)?, decode))))
+        .filter_map(|(node, id, value, decode)| {
+            let shape = decoded.entry((id, Arc::as_ptr(value))).or_insert_with(|| decode(node, value).unwrap_or_else(&mut refused)).as_ref()?;
+            Some((ptr::from_ref(node), shape.clone()))
+        })
+        .into_grouping_map()
+        .collect::<Vec<_>>();
+    let placements = placements.map2(NEVec::try_from_vec(failures).map_or(Validated::Good(()), Validated::Fail), |placements, ()| placements).ok()?;
+    let placed = |(inherited, inherited_alpha): &(Placement, Option<f32>), node: &Composed| {
+        let (local, diffuse, opacity, material, shown) = &placements[&ptr::from_ref(node)];
         let alpha = opacity.map(NormalizedF32::get).or(*inherited_alpha);
         let color = diffuse.or(inherited.color.map(AlphaColor::discard_alpha)).map(|rgb| rgb.with_alpha(alpha.unwrap_or(1.0)));
         (Placement { world: inherited.world * local, color, material: material.clone().or_else(|| inherited.material.clone()), visible: inherited.visible && *shown }, alpha)
     };
     let origin = (Placement { world: Affine3::identity(), color: None, material: None, visible: true }, None);
-    let (placed, shapes, forms) = (&placed, &shapes, &forms);
+    let (placed, shapes) = (&placed, &shapes);
     Ok(chains
         .into_iter()
-        .flat_map(|(scoped, chain)| {
-            let start = chain.last().copied().map(|node| (node, chain.iter().copied().fold(origin.clone(), |inherited, ancestor| placed(&inherited, ancestor)), 0, None));
-            let mut pending = start.into_iter().collect::<Vec<_>>();
-            let mut names = Vec::new();
-            iter::from_fn(move || {
-                let (node, placement, depth, name) = pending.pop()?;
-                names.truncate(depth);
-                names.extend(name);
-                pending.extend(node.children.iter().rev().map(|(label, child)| (child, placed(&placement, child), names.len(), Some(label))));
-                let mut found = forms.iter().filter_map(move |&(id, _)| shapes[&Arc::as_ptr(node.attributes.get(id)?)].as_ref()).peekable();
-                let address = found.peek().map(|_| Path(scoped.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
-                Some(found.zip(address.into_iter().cycle()).map(move |(shape, path)| Instance { path, node: node.path.clone(), shape: shape.clone(), placement: placement.0.clone() }))
-            })
+        .flat_map(|(scoped, root, chain)| {
+            let placement = iter::chain(chain, [root]).fold(origin.clone(), |inherited, ancestor| placed(&inherited, ancestor));
+            walk(
+                (root, placement),
+                move |(node, inherited)| node.children.iter().map(move |(name, child)| (name, (child.as_ref(), placed(&inherited, child)))),
+                move |(node, (placement, _)), names| {
+                    let found = shapes.get(&ptr::from_ref(*node))?;
+                    let path = Path(scoped.0.nonempty_iter().chain(names.iter().copied()).cloned().collect());
+                    let placement = placement.clone();
+                    let node = *node;
+                    Some(found.iter().map(move |shape| Instance { path: path.clone(), node: node.path.clone(), shape: shape.clone(), placement: placement.clone() }))
+                },
+            )
+            .flatten()
             .flatten()
         })
         .collect())

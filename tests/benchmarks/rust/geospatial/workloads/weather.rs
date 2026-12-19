@@ -7,7 +7,7 @@ use std::io::Cursor;
 
 use bounded_integer::BoundedU8;
 use criterion::Throughput;
-use itertools::{Itertools as _, iproduct};
+use itertools::{Itertools as _, iproduct, izip};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, ToSpan as _, civil};
 use nalgebra::UnitQuaternion;
@@ -20,12 +20,13 @@ use rasm_weather::sky::{Matrix, Model, Sky, irradiance, matrix};
 use rasm_weather::{Hour, Hours, epw, gridded};
 use strum::VariantArray as _;
 use uom::si::angle::{degree, radian};
-use uom::si::f64::{Angle, HeatFluxDensity, Length, Ratio, ThermodynamicTemperature, Velocity};
+use uom::si::f64::{Angle, HeatFluxDensity, Length, Ratio, ThermodynamicTemperature, Time, Velocity};
 use uom::si::heat_flux_density::watt_per_square_meter;
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 use uom::si::solid_angle::steradian;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
+use uom::si::time::second;
 use uom::si::velocity::meter_per_second;
 
 use super::solar::{Block, Exposure, place};
@@ -63,21 +64,6 @@ struct Exposed {
     matrix: Matrix,
 }
 
-struct Recorded {
-    text: String,
-    records: usize,
-}
-
-struct Archive {
-    hours: Hours,
-    planted: f64,
-}
-
-struct Gridded {
-    places: Vec<Place>,
-    bytes: Vec<u8>,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
@@ -105,53 +91,55 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let records: &[Hour] = dome.hours.as_ref();
             Refused::unless(groups.len() == records.len() && sky.radiance.dim() == (dome.weights.len() + 1, records.len()), "one ground and one patch row, one column per hour")?;
             let horizontal = sky.radiance.slice(s![1.., ..]).t().dot(&ArrayView1::from(&dome.weights));
-            iter::zip(&horizontal, records).try_for_each(|(&received, record)| {
-                let diffuse = record.diffuse_irradiance.or_refuse("diffuse irradiance of every hour")?.get::<watt_per_square_meter>();
-                Refused::near(received, diffuse, diffuse.max(1.0) * 1.0e-9, "diffuse horizontal per hour")
-            })?;
-            Ok(digest(iter::zip(&horizontal, sky.radiance.row(0)).flat_map(|(&received, &ground)| [received, ground]).map(|value| (value * 1.0e6).round().to_le_bytes())))
+            izip!(&horizontal, sky.radiance.row(0), records, groups)
+                .map(|(&received, &ground, record, &(at, duration))| {
+                    let span = record.interval.end.duration_since(record.interval.start).as_secs_f64();
+                    Refused::unless(at == record.interval.start && duration == Time::new::<second>(span), "each column keeps its hour and duration")?;
+                    let diffuse = record.diffuse_irradiance.or_refuse("diffuse irradiance of every hour")?.get::<watt_per_square_meter>();
+                    Refused::near(received, diffuse, diffuse.max(1.0) * 1.0e-9, "diffuse horizontal per hour").map(|()| [received, ground])
+                })
+                .process_results(|columns| digest(columns.flatten().map(|value| (value * 1.0e6).round().to_le_bytes())))
         },
     )
+    .chain(Case::new(
+        iproduct!(Exposure::VARIANTS, [500_u32, 50_000]),
+        |(&exposure, sensors)| Id::new("irradiance", exposure.into(), Size::new(u64::from(sensors), "sensors")),
+        |(&exposure, sensors)| {
+            let hours = climate(EXPOSED_DAYS);
+            let records: &[Hour] = hours.as_ref();
+            let diffuse = records.iter().filter_map(|record| record.diffuse_irradiance).map(|flux| flux.get::<watt_per_square_meter>()).sum::<f64>() / f64::from(EXPOSED_DAYS * 24);
+            let (_, matrix) = must(matrix(&hours, Sky { .. }, |_, _| Some(0)));
+            let slope = matrix
+                .sun
+                .iter()
+                .map(|(_, toward, _)| toward.into_inner())
+                .chain(patches(NonZero::<u8>::MIN, UnitQuaternion::identity()).map(|patch| patch.direction.into_inner()).filter(|toward| toward.z > 0.0))
+                .map(|toward| toward.xy().norm() / toward.z)
+                .fold(0.0, f64::max);
+            Exposed { global: matrix.sun.iter().map(|&(_, toward, beam)| beam * toward.z).sum::<f64>() + diffuse, block: Block::new(exposure, sensors, slope), matrix }
+        },
+        |exposed| irradiance(&exposed.matrix, UnitQuaternion::identity(), &exposed.block.occlusion(), &exposed.block.sensors),
+        |exposed, found| {
+            let received = found.as_ref().or_refuse("irradiance")?.as_ref().left().or_refuse("solar spectrum in place of illuminance")?;
+            Refused::unless(received.dim() == (exposed.block.sensors.len(), 1), "one row per sensor in the single annual column")?;
+            iter::zip(received.column(0), &exposed.block.sensors)
+                .map(|(flux, sensor)| {
+                    let value = flux.get::<watt_per_square_meter>();
+                    Refused::near(value, Block::received(exposed.global, sensor), exposed.global * 1.0e-9, "open field equals global, none under the slab").map(|()| value)
+                })
+                .process_results(|values| digest(values.map(|value| (value * 1.0e6).round().to_le_bytes())))
+        },
+    ))
     .map(Case::pooled)
-    .chain(
-        Case::new(
-            iproduct!(Exposure::VARIANTS, [500_u32, 50_000]),
-            |(&exposure, sensors)| Id::new("irradiance", exposure.into(), Size::new(u64::from(sensors), "sensors")),
-            |(&exposure, sensors)| {
-                let hours = climate(EXPOSED_DAYS);
-                let records: &[Hour] = hours.as_ref();
-                let diffuse = records.iter().filter_map(|record| record.diffuse_irradiance).map(|flux| flux.get::<watt_per_square_meter>()).sum::<f64>() / f64::from(EXPOSED_DAYS * 24);
-                let (_, matrix) = must(matrix(&hours, Sky { .. }, |_, _| Some(0)));
-                let slope = matrix
-                    .sun
-                    .iter()
-                    .map(|(_, toward, _)| toward.into_inner())
-                    .chain(patches(NonZero::<u8>::MIN, UnitQuaternion::identity()).map(|patch| patch.direction.into_inner()).filter(|toward| toward.z > 0.0))
-                    .map(|toward| toward.xy().norm() / toward.z)
-                    .fold(0.0, f64::max);
-                Exposed { global: matrix.sun.iter().map(|&(_, toward, beam)| beam * toward.z).sum::<f64>() + diffuse, block: Block::new(exposure, sensors, slope), matrix }
-            },
-            |exposed| irradiance(&exposed.matrix, UnitQuaternion::identity(), &exposed.block.occlusion(), &exposed.block.sensors),
-            |exposed, found| {
-                let received = found.as_ref().or_refuse("irradiance")?.as_ref().left().or_refuse("solar spectrum in place of illuminance")?;
-                Refused::unless(received.dim() == (exposed.block.sensors.len(), 1), "one row per sensor in the single annual column")?;
-                iter::zip(received.column(0), &exposed.block.sensors).try_for_each(|(flux, sensor)| {
-                    Refused::near(flux.get::<watt_per_square_meter>(), Block::received(exposed.global, sensor), exposed.global * 1.0e-9, "open field equals global, none under the slab")
-                })?;
-                Ok(digest(received.iter().map(|flux| (flux.get::<watt_per_square_meter>() * 1.0e6).round().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
     .chain(Case::new(
         RECORDS,
         |records| Id::new("epw-read", "hourly", Size::new(u64::from(records), "records")),
-        |records| Recorded { text: weather_file(records), records: must(usize::try_from(records)) },
-        |recorded| epw::read(recorded.text.as_bytes()),
-        |recorded, found| {
+        |records| (weather_file(records), must(usize::try_from(records))),
+        |(text, _)| epw::read(text.as_bytes()),
+        |(_, records), found| {
             let read = found.as_ref().or_refuse("EPW read")?;
             let hours: &[Hour] = read.hours.as_ref();
-            Refused::equal(hours.len(), recorded.records, "one hour per data row")?;
+            Refused::equal(hours.len(), *records, "one hour per data row")?;
             let mut sink = Vec::new();
             epw::write(read, &mut sink).or_refuse("EPW write of the read file")?;
             Refused::unless(epw::read(sink.as_slice()).or_refuse("EPW read of the written file")? == *read, "write and read round trip")?;
@@ -206,15 +194,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     }
                 })
                 .collect();
-            Archive { hours: must(Hours::try_new(place(), records)), planted }
+            (must(Hours::try_new(place(), records)), planted)
         },
-        |archive| archive.hours.typical(2023),
-        |archive, found| {
+        |(hours, _)| hours.typical(2023),
+        |(_, planted), found| {
             let (typical, _) = found.as_ref().or_refuse("typical year")?;
             let records: &[Hour] = typical.as_ref();
             Refused::equal(records.len(), must(usize::try_from(HOURS_PER_YEAR)), "one hour per hour of a common year")?;
             records.iter().try_for_each(|record| {
-                Refused::unless(record.wind_speed.or_refuse("wind speed of every hour")?.get::<meter_per_second>().total_cmp(&archive.planted).is_eq(), "every month from the planted year")
+                Refused::unless(record.wind_speed.or_refuse("wind speed of every hour")?.get::<meter_per_second>().total_cmp(planted).is_eq(), "every month from the planted year")
             })?;
             Ok(summary(typical))
         },
@@ -235,8 +223,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         zone: TimeZone::UTC,
                     }
                 })
-                .collect();
-            let section = |number, payload: &[u8]| [must(u32::try_from(payload.len() + 5)).to_be_bytes().as_slice(), &[number], payload].concat();
+                .collect_vec();
+            let section = |number, parts: &[&[u8]]| {
+                let length = size_of::<u32>() + size_of::<u8>() + parts.iter().map(|part| part.len()).sum::<usize>();
+                let mut bytes = Vec::with_capacity(length);
+                bytes.extend(must(u32::try_from(length)).to_be_bytes());
+                bytes.push(number);
+                parts.iter().for_each(|part| bytes.extend_from_slice(part));
+                bytes
+            };
             let increments = iproduct!(0..LATTICE, 0..LATTICE).map(|(row, column)| row + 2 * column).collect_vec();
             let points = side.pow(2).to_be_bytes();
             let bound = (span * 1_000_000).to_be_bytes();
@@ -244,33 +239,30 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let dimension = side.to_be_bytes();
             let year = FORECAST.year().cast_unsigned().to_be_bytes();
             let date = [FORECAST.month().cast_unsigned(), FORECAST.day().cast_unsigned(), 0, 0, 0, 0, 1];
-            let identified = section(1, &[&[0, 7, 0, 0, 35, 0, 1][..], &year, &date].concat());
-            let grid = section(
-                3,
-                &[&[0][..], &points, &[0, 0], &0_u16.to_be_bytes(), &[6], &[255; 15], &dimension, &dimension, &[0; 4], &[255; 4], &[0; 8], &[0b0011_0000], &bound, &bound, &step, &step, &[
+            let identified = section(1, &[&[0, 7, 0, 0, 35, 0, 1], &year, &date]);
+            let grid =
+                section(3, &[&[0], &points, &[0, 0], &0_u16.to_be_bytes(), &[6], &[255; 15], &dimension, &dimension, &[0; 4], &[255; 4], &[0; 8], &[0b0011_0000], &bound, &bound, &step, &step, &[
                     0b0100_0000,
-                ]]
-                .concat(),
-            );
-            let bitmap = section(6, &[255]);
-            let values = section(7, &increments);
+                ]]);
+            let bitmap = section(6, &[&[255]]);
+            let values = section(7, &[&increments]);
             let indicator = b"GRIB\0\0\0\x02";
             let mut bytes = Vec::new();
             (1..=LEADS).for_each(|lead| {
-                let product = section(4, &[&[0, 0][..], &0_u16.to_be_bytes(), &[0, 0, 2, 0, 1, 0, 0, 0, 1], &u32::from(lead).to_be_bytes(), &[103, 0], &2_u32.to_be_bytes(), &[255; 6]].concat());
-                let packing = section(5, &[points.as_slice(), &[0, 0], &(270.0_f32 + f32::from(lead) / 8.0).to_be_bytes(), &[0x80, 3, 0, 0, 8, 0]].concat());
+                let product = section(4, &[&[0, 0], &0_u16.to_be_bytes(), &[0, 0, 2, 0, 1, 0, 0, 0, 1], &u32::from(lead).to_be_bytes(), &[103, 0], &2_u32.to_be_bytes(), &[255; 6]]);
+                let packing = section(5, &[&points, &[0, 0], &(270.0_f32 + f32::from(lead) / 8.0).to_be_bytes(), &[0x80, 3, 0, 0, 8, 0]]);
                 let sections = [identified.as_slice(), &grid, &product, &packing, &bitmap, &values, b"7777"];
                 let length = must(u64::try_from(indicator.len() + size_of::<u64>() + sections.iter().map(|part| part.len()).sum::<usize>())).to_be_bytes();
                 bytes.extend(iter::chain([indicator.as_slice(), &length], sections).flatten());
             });
-            Gridded { places, bytes }
+            (places, bytes)
         },
-        |gridded| gridded::read(&gridded.places, [Cursor::new(gridded.bytes.as_slice())]),
-        |gridded, found| {
+        |(places, bytes)| gridded::read(places, [Cursor::new(bytes.as_slice())]),
+        |(places, _), found| {
             let found = found.as_ref().or_refuse("GRIB sampling")?;
-            Refused::equal(found.len(), gridded.places.len(), "one sample per site")?;
+            Refused::equal(found.len(), places.len(), "one sample per site")?;
             let forecast = must(Offset::UTC.to_timestamp(FORECAST.at(0, 0, 0, 0)));
-            iter::zip(found, &gridded.places)
+            iter::zip(found, places)
                 .map(|(sample, place)| {
                     let series = sample.members.get(&None).or_refuse("deterministic member")?;
                     let (sampled, hours): (&Place, &[Hour]) = (series.as_ref(), series.as_ref());

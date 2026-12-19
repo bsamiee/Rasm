@@ -1,7 +1,6 @@
 use core::borrow::Borrow;
 use core::iter;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 use itertools::{Itertools as _, iproduct};
 use nalgebra::Point3;
@@ -45,7 +44,7 @@ enum Depth {
 impl Depth {
     const fn schedule(self, count: u32) -> Schedule {
         match self {
-            Self::Flat => Schedule::new(count, 2, TITLE),
+            Self::Flat => Schedule::new(count, 2, "North facade"),
             Self::Deep => Schedule::new(count, 64, "Façade \\ \"north\"\n施工"),
         }
     }
@@ -56,7 +55,6 @@ impl Depth {
 const NODES: [u32; 2] = [1_000, 100_000];
 const EVERY_PART: [Part; 3] = [Part::Children, Part::Class, Part::Name];
 const CLASSIFICATION: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3";
-const TITLE: &str = "North facade";
 const EDITED: &str = "Façade revised – fire-rated";
 const LEFT_STRIDE: u32 = 97;
 const RIGHT_STRIDE: u32 = 89;
@@ -77,11 +75,12 @@ struct Schedule {
     title: &'static str,
 }
 
-struct Row<'node> {
+struct Row<'node, Find> {
     path: &'node Path,
     class: Class,
     label: Box<str>,
-    children: BTreeMap<&'node Name, &'node Path>,
+    child_count: usize,
+    find: Find,
 }
 
 impl Schedule {
@@ -124,10 +123,10 @@ impl Schedule {
     // --- [ENCODING]
 
     fn data(self, parts: &[Part], label: impl Fn(u32) -> &'static str) -> Vec<Value> {
-        let linked = parts.iter().any(|part| matches!(part, Part::Children));
+        let linked = parts.iter().find(|part| matches!(part, Part::Children));
         (0..self.count)
             .map(|index| {
-                let children = if linked { links(self.children(index)) } else { Map::new() };
+                let children = linked.map_or_else(Map::new, |_| links(self.children(index)));
                 let attributes = parts
                     .iter()
                     .filter_map(|part| match part {
@@ -145,31 +144,29 @@ impl Schedule {
 
     // --- [ORACLES]
 
-    fn matched<'node>(self, rows: impl ExactSizeIterator<Item = Result<Row<'node>, Refused>>) -> Result<u64, Refused> {
+    fn matched<'node, Find>(self, rows: impl ExactSizeIterator<Item = Result<Row<'node, Find>, Refused>>) -> Result<u64, Refused>
+    where Find: Fn(&str) -> Option<(&'node Name, &'node Path)> {
         Refused::equal(rows.len(), must(usize::try_from(self.count)), "node count")?;
         iter::zip(0..self.count, rows)
             .map(|(index, row)| {
-                let Row { path, class, label, children } = row?;
+                let Row { path, class, label, child_count, find } = row?;
                 Refused::unless(class.uri.as_str() == CLASSIFICATION, "classification URI")?;
                 let child_indices = self.children(index);
                 Refused::unless(
-                    named(path, guid(index).encode_lower(&mut Uuid::encode_buffer()))
-                        && class.code.as_ref() == self.class(index)
-                        && label.as_ref() == self.title
-                        && children.len() == child_indices.len()
-                        && iter::zip(child_indices, &children).all(|(child_index, (&name, &child))| {
-                            let mut buffer = Uuid::encode_buffer();
-                            let expected: &str = guid(child_index).encode_lower(&mut buffer);
-                            Borrow::<str>::borrow(name) == expected && named(child, expected)
-                        }),
+                    named(path, guid(index).encode_lower(&mut Uuid::encode_buffer())) && class.code.as_ref() == self.class(index) && label.as_ref() == self.title && child_count == child_indices.len(),
                     "identity, classification, label and child mapping",
                 )?;
                 let bytes = |name: &'node Name| Cow::Borrowed(Borrow::<str>::borrow(name).as_bytes());
-                Ok::<_, Refused>(iter::chain(
-                    [bytes(path.head()), Cow::Owned(String::from(class.code).into_bytes()), Cow::Owned(String::from(label).into_bytes())],
-                    children.into_iter().flat_map(move |(name, child)| [bytes(name), bytes(child.head())]),
-                ))
+                let children = child_indices.map(move |child| {
+                    let mut buffer = Uuid::encode_buffer();
+                    let expected: &str = guid(child).encode_lower(&mut buffer);
+                    let (name, child_path) = find(expected).or_refuse("parsed child path")?;
+                    Refused::unless(named(child_path, expected), "identity, classification, label and child mapping")?;
+                    Ok::<_, Refused>([bytes(name), bytes(child_path.head())])
+                });
+                Ok::<_, Refused>(iter::chain([bytes(path.head()), Cow::Owned(String::from(class.code).into_bytes()), Cow::Owned(String::from(label).into_bytes())].map(Ok), children.flatten_ok()))
             })
+            .flatten_ok()
             .flatten_ok()
             .process_results(|chunks| digest(chunks))
     }
@@ -189,24 +186,24 @@ struct Edited {
 
 impl Edited {
     fn new(count: u32) -> Self {
-        let schedule = Schedule::new(count, 2, TITLE);
+        let schedule = Depth::Flat.schedule(count);
         Self { base: schedule.layer(schedule.titled()), left: schedule.layer(schedule.edited(LEFT_STRIDE, 0)), right: schedule.layer(schedule.edited(RIGHT_STRIDE, 1)), schedule }
     }
 
     fn patched(&self, patch: &Layer, sides: &[(u32, u32)]) -> Result<u64, Refused> {
-        let paths = patch.data.iter().map(|node| node.path.to_string()).sorted().collect_vec();
-        let expected = sides
-            .iter()
-            .flat_map(|&(stride, skip)| (self.schedule.first_wall() + skip..self.schedule.count).step_by(must(usize::try_from(stride))))
-            .sorted_unstable()
-            .dedup()
-            .map(|index| guid(index).to_string());
-        Refused::unless(paths.iter().map(String::as_str).eq(expected), "patch size equals edited nodes")?;
-        patch.data.iter().try_for_each(|node| {
-            let label = node.attributes.get(NAME.id).and_then(Option::as_ref).or_refuse("edited label")?;
-            Refused::unless(*label == json!(EDITED), "edited label restated")
-        })?;
-        Ok(digest(paths.iter().map(String::as_bytes)))
+        let nodes = patch.data.iter().sorted_by(|left, right| left.path.cmp(&right.path));
+        let expected = sides.iter().flat_map(|&(stride, skip)| (self.schedule.first_wall() + skip..self.schedule.count).step_by(must(usize::try_from(stride)))).sorted_unstable().dedup();
+        nodes
+            .zip_longest(expected)
+            .map(|row| {
+                let (node, index) = row.both().or_refuse("patch contains exactly the edited nodes")?;
+                Refused::unless(named(&node.path, guid(index).encode_lower(&mut Uuid::encode_buffer())), "patch contains only edited nodes")?;
+                let label = node.attributes.get(NAME.id).and_then(Option::as_ref).or_refuse("edited label")?;
+                let label: &str = serde_path_to_error::deserialize(label).or_refuse("edited label")?;
+                Refused::unless(node.children.is_empty() && node.inherits.is_empty() && node.attributes.len() == 1 && label == EDITED, "patch restates only the edited label")?;
+                Ok(Borrow::<str>::borrow(node.path.head()).as_bytes())
+            })
+            .process_results(|paths| digest(paths))
     }
 }
 
@@ -224,7 +221,7 @@ struct Aligned {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Depth::VARIANTS, NODES),
         |(&depth, nodes)| Id::new("ifcx-read", depth.into(), Size::new(u64::from(nodes), "nodes")),
@@ -240,8 +237,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let class: Class = serde_path_to_error::deserialize(class).or_refuse("classification record")?;
                 let label = node.attributes.get(NAME.id).and_then(Option::as_ref).or_refuse("parsed label")?;
                 let label = serde_path_to_error::deserialize(label).or_refuse("label record")?;
-                let children = node.children.iter().map(|(name, child)| Some((name, child.as_ref()?))).collect::<Option<_>>().or_refuse("parsed child path")?;
-                Ok(Row { path: &node.path, class, label, children })
+                let find = move |key: &str| {
+                    let (name, child) = node.children.get_key_value(key)?;
+                    Some((name, child.as_ref()?))
+                };
+                Ok(Row { path: &node.path, class, label, child_count: node.children.len(), find })
             }))
         },
     )
@@ -267,7 +267,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let node = model.get(&path(index)).or_refuse("composed node")?;
                 let class = Class::read(node).or_refuse("classification record")?.or_refuse("composed classification")?;
                 let label = NAME.read(node).or_refuse("label record")?.or_refuse("composed label")?;
-                Ok(Row { path: &node.path, class, label, children: node.children.iter().map(|(name, child)| (name, &child.path)).collect() })
+                let find = move |key: &str| {
+                    let (name, child) = node.children.get_key_value(key)?;
+                    Some((name, &child.path))
+                };
+                Ok(Row { path: &node.path, class, label, child_count: node.children.len(), find })
             }))
         },
     ))
@@ -275,7 +279,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         NODES,
         |nodes| Id::new("ifcx-relations", "building", Size::new(u64::from(nodes), "nodes")),
         |nodes| {
-            let schedule = Schedule::new(nodes, 2, TITLE);
+            let schedule = Depth::Flat.schedule(nodes);
             Scheduled { source: must(compose(nev![schedule.layer(schedule.titled())]).map_err(Refused::joining("IFCX composition"))), schedule }
         },
         |spatial| {
@@ -293,17 +297,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 "aggregation edges, wall containment edges and one relation per non-root node",
             )?;
             let graph = relations(&spatial.source).map_err(Refused::joining("spatial relations"))?;
-            (1..schedule.count).try_for_each(|index| {
-                let parent_index = match index {
-                    chain if chain <= schedule.depth => chain - 1,
-                    floor if floor < schedule.first_wall() => schedule.depth,
-                    wall => schedule.depth + 1 + (wall - schedule.first_wall()) % schedule.storeys,
+            (0..schedule.first_wall()).try_for_each(|index| {
+                let parent = &spatial.source.get(&path(index)).or_refuse("parent node")?.path;
+                let expected = match index {
+                    floor if floor > schedule.depth => Relation::Contains,
+                    _ => Relation::Aggregates,
                 };
-                let parent = &spatial.source.get(&path(parent_index)).or_refuse("parent node")?.path;
-                let child = &spatial.source.get(&path(index)).or_refuse("child node")?.path;
-                let expected = if index < schedule.first_wall() { Relation::Aggregates } else { Relation::Contains };
-                let kinds = graph.edge_weight(parent, child).or_refuse("relation from parent to child")?;
-                Refused::unless(kinds.len().get() == 1 && kinds.contains(&expected), "containment tree of the fixture")
+                schedule.children(index).try_for_each(|index| {
+                    let child = &spatial.source.get(&path(index)).or_refuse("child node")?.path;
+                    let kinds = graph.edge_weight(parent, child).or_refuse("relation from parent to child")?;
+                    Refused::unless(kinds.len().get() == 1 && kinds.contains(&expected), "containment tree of the fixture")
+                })
             })?;
             Ok(digest(counts.map(usize::to_le_bytes)))
         },

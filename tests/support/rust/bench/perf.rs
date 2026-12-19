@@ -1,7 +1,7 @@
 use perf_event::events::Hardware;
 use perf_event::{Builder, Counter, Group};
 
-use crate::error::{Fault, InvalidCase};
+use crate::errors::{CounterFault, Fault};
 use crate::{BenchError, Id};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -27,8 +27,9 @@ impl Counters {
         self.group.disable().map_err(Fault::host(id))?;
         let counts = self.group.read().map_err(Fault::host(id))?;
         match (counts.time_enabled(), counts.time_running(), counts[self.group.as_counter()], counts[&self.cycles]) {
-            (Some(enabled), Some(running), ..) if running < enabled => Err(Fault::Multiplexed { id, running_ns: running.as_nanos(), enabled_ns: enabled.as_nanos() }.into()),
-            (.., 0, _) | (.., 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),
+            (Some(enabled), Some(running), ..) if running < enabled =>
+                Err(Fault::Counters { id, reason: CounterFault::Multiplexed { running_ns: running.as_nanos(), enabled_ns: enabled.as_nanos() } }.into()),
+            (.., 0, _) | (.., 0) => Err(Fault::Counters { id, reason: CounterFault::Unavailable }.into()),
             (.., instructions, cycles) => Ok([("instructions", instructions), ("cycles", cycles), ("cache_misses", counts[&self.cache_misses]), ("branch_misses", counts[&self.branch_misses])]),
         }
     }

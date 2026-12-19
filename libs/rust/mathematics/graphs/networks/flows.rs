@@ -7,7 +7,7 @@ use petgraph::algo::{PositiveMeasure, dinics};
 use petgraph::data::{Element, FromElements as _};
 use petgraph::graph::{Graph, NodeIndex};
 use petgraph::graphmap::UnGraphMap;
-use petgraph::visit::{Bfs, EdgeRef as _, GraphProp, NodeIndexable as _, VisitMap as _};
+use petgraph::visit::{Bfs, EdgeFiltered, EdgeRef as _, GraphProp, NodeIndexable as _, UndirectedAdaptor, VisitMap as _, Walker as _};
 use petgraph::{Directed, Undirected};
 use rustworkx_core::max_weight_matching::max_weight_matching;
 use typed_floats::tf64::PositiveFinite;
@@ -72,35 +72,38 @@ where
         network.add_edge(source, target, Capacity(f128::INFINITY));
     });
     let (_, flows) = dinics(&network, origin, terminus);
-    let residual =
-        Graph::<(), (), Directed>::from_elements(iter::repeat_n(Element::Node { weight: () }, network.node_count()).chain(network.edge_references().zip(&flows).flat_map(|(arc, &flow)| {
-            let [source, target] = [arc.source(), arc.target()].map(NodeIndex::index);
-            [(flow < *arc.weight()).then_some(Element::Edge { source, target, weight: () }), (flow > Capacity::zero()).then_some(Element::Edge { source: target, target: source, weight: () })]
-                .into_iter()
-                .flatten()
-        })));
+    let residual = EdgeFiltered::from_fn(UndirectedAdaptor(&network), |arc| {
+        let index = arc.id().index();
+        let flow = flows[index];
+        match network.raw_edges()[index].source() {
+            source if source == arc.source() => flow < *arc.weight(),
+            _ => flow > Capacity::zero(),
+        }
+    });
     let mut reached = Bfs::new(&residual, origin);
-    iter::from_fn(|| reached.next(&residual)).for_each(drop);
+    let side = (&mut reached).iter(&residual).filter_map(|node| nodes.get_index(node.index()).copied()).collect();
     let inside = |node| reached.discovered.is_visited(&node);
-    let side = nodes.into_iter().enumerate().filter_map(|(index, node)| inside(NodeIndex::new(index)).then_some(node)).collect();
     let mut edges = BTreeSet::new();
-    let value = network
-        .edge_references()
-        .zip(&identities)
-        .filter_map(|(edge, &id)| {
-            let (starts_inside, ends_inside) = (inside(edge.source()), inside(edge.target()));
-            (starts_inside != ends_inside && (starts_inside || undirected)).then(|| {
-                edges.insert(id);
-                edge.weight().0
-            })
+    let value = iter::zip(network.raw_edges(), &identities)
+        .filter(|(arc, _)| {
+            let tail = inside(arc.source());
+            tail != inside(arc.target()) && (tail || undirected)
         })
-        .fold(0.0, core::ops::Add::add)
-        .cast::<f64>();
-    let backward = undirected.then(|| flows.iter().skip(identities.len())).into_iter().flatten().chain(iter::repeat(&Capacity(0.0)));
-    Ok(Flow {
-        cut: Cut { value, side, edges },
-        flows: iter::zip(identities, iter::zip(&flows, backward)).map(|(edge, (forward, backward))| (edge, (forward.0 - backward.0).cast::<f64>())).filter(|&(_, net)| net != 0.0).collect(),
-    })
+        .map(|(arc, &id)| {
+            edges.insert(id);
+            arc.weight.0
+        })
+        .fold(0.0, core::ops::Add::add);
+    let backward = undirected.then(|| &flows[identities.len()..]);
+    let flows = identities
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, id)| {
+            let net = (flows[index].0 - backward.map_or(0.0, |backward| backward[index].0)).cast::<f64>();
+            (net != 0.0).then_some((id, net))
+        })
+        .collect();
+    Ok(Flow { cut: Cut { value: value.cast::<f64>(), side, edges }, flows })
 }
 
 pub fn matching<G>(graph: G, weight: impl Fn(G::EdgeRef) -> i128, cardinality: Cardinality) -> Result<BTreeSet<G::EdgeId>, NetworkError<G::NodeId, G::EdgeId>>

@@ -6,10 +6,12 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 use kurbo::{Point, Shape as _, Vec2};
 use linebender_resource_handle::Blob;
+use nonempty_collections::NEVec;
 use parlance::{FontFamily, FontFamilyName, GenericFamily};
 use proptest::{prop_assert, property_test};
+use rasm_drafting::errors::{Defect, Geometry, Lookup};
 use rasm_drafting::text::{Frame, Label, Note, Output, Typesetter};
-use rasm_drafting::{Annotation, DraftingError, Geometry, Lookup};
+use rasm_drafting::{Annotation, DraftingError};
 use rasm_drawing::text::Text;
 use rasm_drawing::{Element, Placement};
 use rstest::rstest;
@@ -65,12 +67,10 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
 
     let unknown_text =
         Text { content: Arc::from("X"), family: FontFamily::Single(FontFamilyName::Named("NoSuchFamily".into())), size: as_const!(StrictlyPositiveFinite, 5.0), placement: Placement::default(), .. };
-    let unknown_errs = drafting.typesetter.typeset(&unknown_text).err().ok_or(Location::caller())?;
-    assert_matches!(unknown_errs.first(), DraftingError::Unknown { lookup: Lookup::Family, .. });
+    assert_matches!(drafting.typesetter.typeset(&unknown_text).as_ref().map_err(NEVec::first), Err(DraftingError::Unknown { lookup: Lookup::Family, .. }));
 
     let no_cap_text = Text { content: Arc::from("X"), family: FontFamily::Single(GenericFamily::Monospace.into()), size: as_const!(StrictlyPositiveFinite, 5.0), placement: Placement::default(), .. };
-    let cap_errs = drafting.typesetter.typeset(&no_cap_text).err().ok_or(Location::caller())?;
-    assert_matches!(cap_errs.first(), DraftingError::Face { defect: rasm_drafting::Defect::CapHeight, .. });
+    assert_matches!(drafting.typesetter.typeset(&no_cap_text).as_ref().map_err(NEVec::first), Err(DraftingError::Face { defect: Defect::CapHeight, .. }));
     Ok(())
 }
 
@@ -91,8 +91,7 @@ fn note_orientation_keeps_iso_right_reading_across_all_octants(#[case] angle_rad
     let [axis_x, axis_y, ..] = run.placement.as_coeffs();
     let direction = Vec2::new(axis_x, axis_y).normalize();
     let expected = Vec2::from_angle(wanted_rad);
-    assert_abs_diff_eq!(direction.x, expected.x, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(direction.y, expected.y, epsilon = 1.0e-9);
+    assert_abs_diff_eq!([direction.x, direction.y], [expected.x, expected.y], epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -100,8 +99,7 @@ fn note_orientation_keeps_iso_right_reading_across_all_octants(#[case] angle_rad
 fn label_with_zero_fit_width_refuses_with_geometry_extent_not_singular_placement() -> Result<(), Failure> {
     let mut drafting = Drafting::new()?;
     let note = Note { at: Point::ORIGIN, label: Label { content: Arc::from("FIT"), fit: Some(as_const!(PositiveFinite, 0.0)), .. }, .. };
-    let errors = drafting.draw([Annotation::Note(note)]).err().ok_or(Location::caller())?;
-    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. });
+    assert_matches!(drafting.draw([Annotation::Note(note)]).as_ref().map_err(NEVec::first), Err(DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. }));
     Ok(())
 }
 

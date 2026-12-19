@@ -20,7 +20,7 @@ futures   = { workspace = true }
 spin      = { workspace = true }
 tempfile  = { workspace = true }
 thiserror = { workspace = true }
-tokio     = { workspace = true, features = ["process"], public = true }
+tokio     = { workspace = true, features = ["process", "rt"], public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -1,11 +1,11 @@
+use std::io::Cursor;
 use std::sync::Arc;
 
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
-use bytes::Bytes;
 use jiff::Timestamp;
 use newtype_uuid_macros::impl_typed_uuid_kinds;
-use parquet::arrow::AsyncArrowWriter;
+use parquet::arrow::ArrowWriter;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::ParquetMetaData;
 use parquet::file::properties::WriterProperties;
@@ -62,19 +62,20 @@ impl Record for OptionalRecord {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) async fn parquet_batch(batch: &RecordBatch, properties: Option<WriterProperties>) -> Result<(Bytes, ParquetMetaData), ParquetError> {
-    let mut writer = AsyncArrowWriter::try_new(Vec::new(), batch.schema(), properties)?;
-    writer.write(batch).await?;
-    let metadata = writer.finish().await?;
-    Ok((Bytes::from(writer.into_inner()), metadata))
+pub(super) fn parquet_batch(batch: &RecordBatch, properties: Option<WriterProperties>) -> Result<(Cursor<Vec<u8>>, ParquetMetaData), ParquetError> {
+    let mut bytes = Vec::new();
+    let mut writer = ArrowWriter::try_new(&mut bytes, batch.schema(), properties)?;
+    writer.write(batch)?;
+    let metadata = writer.close()?;
+    Ok((Cursor::new(bytes), metadata))
 }
 
 macro_rules! assert_refused {
-    ($refusal:expr, $columns:pat) => {
-        ::core::assert_matches!($refusal, Some(::rasm_arrow::RecordError::Columns { columns, .. }) if matches!(
-            &columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>(),
-            $columns
-        ))
+    ($refusal:expr, [$($column:pat),+]) => {
+        ::core::assert_matches!($refusal, Some(::rasm_arrow::RecordError::Columns { columns, .. }) if {
+            let mut errors = columns.iter().map(|(field, error)| (field.name().as_str(), error));
+            matches!(errors.next_chunk(), Ok([$($column),+])) && errors.next().is_none()
+        })
     };
 }
 

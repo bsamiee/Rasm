@@ -1,15 +1,18 @@
-use core::iter;
+use core::panic::Location;
 use core::sync::atomic::AtomicBool;
-use std::assert_matches;
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use rasm_dynamic_simulation::lumped::{Instance, Node, Options};
 use rasm_dynamic_simulation::ode::Method;
-use rasm_dynamic_simulation::{Causality, Connection, DynamicsError, Endpoint, Stop, master};
+use rasm_dynamic_simulation::ports::{Causality, Connection, Endpoint};
+use rasm_dynamic_simulation::{DynamicsError, Stop, Trajectory, master};
 use uom::si::f64::Time;
 use uom::si::time::second;
 
-use crate::{Failure, capacity, grid, precise, rc_network, temperatures, thermal_network};
+use crate::errors::Failure;
+use crate::lumped::{capacity, precise, rc_network, temperatures, thermal_network};
+use crate::ode::grid;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,20 +27,15 @@ fn initialization_exchanges_boundary_inputs_and_balances_massless_nodes() -> Res
     let target = Instance::new(target_network, temperatures([270.0, 280.0, 300.0]).to_vec(), Method::Bdf, Options::default())?;
     let output = Endpoint { subsystem: 0, reference: 0 };
     let probes = [0, 1, 2].map(|reference| Endpoint { subsystem: 1, reference });
-    let grid = grid([0.0, 1.0])?;
-    let (trajectory, late) = master::trajectory(vec![source, target.into()], &[Connection { source: output, target: probes[0] }], &grid, &probes, &AtomicBool::new(false))?;
-    let values = &trajectory.values;
+    let (trajectory, late) = master::trajectory(vec![source, target.into()], &[Connection { source: output, target: probes[0] }], &grid([0.0, 1.0])?, &probes, &AtomicBool::new(false))?;
     assert_eq!(late, []);
-    [330.0, 315.0, 300.0].into_iter().enumerate().for_each(|(row, expected)| assert_abs_diff_eq!(values[(row, 0)], expected, epsilon = 1.0e-8));
+    assert_abs_diff_eq!(trajectory.values.column(0).as_slice(), [330.0, 315.0, 300.0].as_slice(), epsilon = 1.0e-8);
     Ok(())
 }
 
 #[test]
 fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Failure> {
-    let links = [Connection { source: Endpoint { subsystem: 0, reference: 1 }, target: Endpoint { subsystem: 1, reference: 0 } }, Connection {
-        source: Endpoint { subsystem: 1, reference: 1 },
-        target: Endpoint { subsystem: 0, reference: 0 },
-    }];
+    let links = [(0, 1), (1, 0)].map(|(source, target)| Connection { source: Endpoint { subsystem: source, reference: 1 }, target: Endpoint { subsystem: target, reference: 0 } });
     let probes = links.map(|link| link.source);
     let capacities = [3.0, 7.0];
     let initial = [300.0, 330.0];
@@ -57,7 +55,7 @@ fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Fai
         assert!(links.contains(&late[0]));
         let values = &trajectory.values;
         assert_eq!(values.shape(), (initial.len(), grid.as_ref().len()));
-        iter::zip(values.column(0).iter(), initial).for_each(|(&value, expected)| assert_abs_diff_eq!(value, expected, epsilon = 1.0e-10));
+        assert_abs_diff_eq!(values.column(0).as_slice(), initial.as_slice(), epsilon = 1.0e-10);
         Ok(iter::zip(values.column(values.ncols() - 1).iter(), exact).map(|(actual, expected)| (actual - expected).abs()).sum::<f64>())
     };
     let coarse = solve(10)?;
@@ -72,16 +70,13 @@ fn cancellation_keeps_initial_outputs_without_advancing() -> Result<(), Failure>
     let mut subsystem = rc_subsystem(5.0, 2.0, [310.0, 290.0], Options::default())?;
     subsystem.set([(0, 330.0)])?;
     let probes = [0, 1].map(|reference| Endpoint { subsystem: 0, reference });
-    let (result, late) = master::trajectory(vec![subsystem], &[], &grid([2.0, 3.0, 4.0])?, &probes, &AtomicBool::new(true))?;
-    let stop = &result.stop;
-    let times = &result.times;
-    let values = &result.values;
+    let (trajectory, late) = master::trajectory(vec![subsystem], &[], &grid([2.0, 3.0, 4.0])?, &probes, &AtomicBool::new(true))?;
+    let Trajectory { times, values, stop } = &trajectory;
     assert_eq!(*stop, Some(Stop::Cancelled));
     assert_eq!(times, &[Time::new::<second>(2.0)]);
     assert_eq!(late, []);
     assert_eq!(values.shape(), (2, 1));
-    assert_abs_diff_eq!(values[(0, 0)], 330.0, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(values[(1, 0)], 290.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(values.as_slice(), [330.0, 290.0].as_slice(), epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -114,8 +109,7 @@ fn invalid_reference_batch_does_not_apply_valid_inputs() -> Result<(), Failure> 
     let refused = subsystem.set([(0, 350.0), (2, 99.0), (99, 0.0)]);
     assert_matches!(refused, Err(errors) if matches!(errors.as_ref(), [DynamicsError::Reference { reference: 2 }, DynamicsError::Reference { reference: 99 }]));
     let (result, _) = master::trajectory(vec![subsystem], &[], &grid([0.0, 1.0])?, &[Endpoint { subsystem: 0, reference: 0 }], &AtomicBool::new(true))?;
-    let values = &result.values;
-    assert_abs_diff_eq!(values[(0, 0)], 330.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(result.values[(0, 0)], 330.0, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -123,8 +117,7 @@ fn invalid_reference_batch_does_not_apply_valid_inputs() -> Result<(), Failure> 
 fn stepping_failure_identifies_subsystem_and_communication_instant() -> Result<(), Failure> {
     let network = thermal_network([Node::Boundary, capacity(0.0), capacity(5.0)], [(0, 1, 2.0), (1, 2, 2.0)])?;
     let subsystem = Instance::new(network, temperatures([330.0, 315.0, 300.0]).to_vec(), Method::Tsit45, Options::default())?;
-    let grid = grid([2.0, 3.0])?;
-    let errors = master::trajectory(vec![subsystem.into()], &[], &grid, &[], &AtomicBool::new(false)).err().ok_or(core::panic::Location::caller())?;
+    let errors = master::trajectory(vec![subsystem.into()], &[], &grid([2.0, 3.0])?, &[], &AtomicBool::new(false)).err().ok_or(Location::caller())?;
     assert_matches!(errors.first(), DynamicsError::Subsystem { subsystem: 0, time, source } if *time == Time::new::<second>(2.0) &&
         matches!(source.as_ref(), DynamicsError::Solver(diffsol::DiffsolError::OdeSolverError(diffsol::error::OdeSolverError::MassMatrixNotSupported))));
     Ok(())

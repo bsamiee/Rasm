@@ -38,6 +38,7 @@ geo-types            = { workspace = true, public = true }
 geographiclib-rs     = { workspace = true }
 proj                 = { workspace = true, public = true }
 proj-sys             = { workspace = true }
+fs-err               = { workspace = true }
 
 gauss-quad        = { workspace = true, public = true, optional = true }
 ndarray           = { workspace = true, public = true, optional = true }

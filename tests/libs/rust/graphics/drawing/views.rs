@@ -1,7 +1,7 @@
 use core::panic::Location;
 
 use kurbo::Shape as _;
-use nalgebra::{Isometry3, Point2, Translation3, UnitQuaternion, Vector3, convert};
+use nalgebra::{Isometry3, Orthographic3, Point2, Translation3, UnitQuaternion, Vector3, convert};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_drawing::views::{Body, Class, Edge, EdgeKind, Face, Projection, View};
@@ -23,6 +23,10 @@ const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e
 fn view<const N: usize>(eye: Isometry3<f64>, projection: Projection, bodies: [Body; N], tolerance: StrictlyPositiveFinite) -> Result<View, Failure> {
     View::new(eye, projection, bodies, Deflection::try_new(Angle::new::<radian>(0.35))?, tolerance, None).map_err(Failure::from)
 }
+
+fn square_projection(half_extent: f64, near: f64, far: f64) -> Projection { Projection::Parallel { volume: Orthographic3::new(-half_extent, half_extent, -half_extent, half_extent, near, far), .. } }
+
+fn unit_cube() -> Result<Solid, Failure> { box_solid([0.0; 3], [1.0; 3]) }
 
 fn box_solid(origin: [f64; 3], [width, depth, height]: [f64; 3]) -> Result<Solid, Failure> {
     let profile = [(0.0, 0.0), (width, 0.0), (width, depth), (0.0, depth)].map(|(x, y)| Point2::new(x, y));

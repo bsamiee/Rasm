@@ -20,7 +20,7 @@ bench   = false
 [features]
 http    = ["dep:axum", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
 stdio   = ["dep:rasm-cli", "dep:sysexits", "rmcp/transport-io"]
-routing = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:strum", "rmcp/elicitation"]
+routing = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:iri-string", "dep:matchit", "dep:percent-encoding", "dep:strsim", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -41,7 +41,6 @@ derive-where                       = { workspace = true, optional = true }
 derive_more                        = { workspace = true }
 itertools                          = { workspace = true }
 strsim                             = { workspace = true, optional = true }
-strum                              = { workspace = true, optional = true }
 bytes                              = { workspace = true, optional = true, public = true }
 data-encoding                      = { workspace = true, optional = true }
 serde                              = { workspace = true, public = true }
@@ -54,6 +53,7 @@ uuid                               = { workspace = true, public = true }
 jiff                               = { workspace = true, public = true }
 sysexits                           = { workspace = true, optional = true, public = true }
 form_urlencoded                    = { workspace = true, optional = true }
+iri-string                         = { workspace = true, optional = true }
 matchit                            = { workspace = true, optional = true, public = true }
 percent-encoding                   = { workspace = true, optional = true }
 rmcp                               = { workspace = true, features = ["server"], public = true }

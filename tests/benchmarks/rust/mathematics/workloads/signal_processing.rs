@@ -333,8 +333,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         let energy = reference.iter().map(|sample| sample * sample).sum::<f64>() / SAMPLE_RATE;
                         Refused::near(passed.energy, energy, 1.0e-7 * energy, "band energy integrates its series").map(|()| passed.energy)
                     })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map(|energies| digest(energies.iter().copied().map(f64::to_le_bytes)))
+                    .process_results(|energies| digest(energies.map(f64::to_le_bytes)))
             },
         )
         .map(Case::pooled),

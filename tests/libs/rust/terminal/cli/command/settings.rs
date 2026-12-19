@@ -109,30 +109,24 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
 
 #[property_test(config = proptest::test_runner::Config { cases: 32, ..proptest::test_runner::Config::default() })]
 fn independent_leaves_survive_while_last_writer_wins(
-    #[strategy = proptest::collection::vec(proptest::option::weighted(0.75, (proptest::option::of(-100_i64..100), proptest::option::of(-100_i64..100))), 2..5)] changes: Vec<
-        Option<(Option<i64>, Option<i64>)>,
-    >,
+    #[strategy = proptest::collection::vec(proptest::option::weighted(0.75, proptest::array::uniform(proptest::option::of(-100_i64..100))), 2..5)] changes: Vec<Option<[Option<i64>; 2]>>,
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let names = ["port", "retries"];
     let paths = layers(
         &folder,
         changes.iter().map(|change| {
             change.map_or_else(
                 || "db = 'reset'".to_owned(),
-                |(port, retries)| {
-                    format!("[db]\n{}", [("port", port), ("retries", retries)].into_iter().filter_map(|(key, value)| value.map(|number| format!("{key} = {number}\n"))).collect::<String>())
-                },
+                |values| format!("[db]\n{}", core::iter::zip(names, values).filter_map(|(key, value)| value.map(|number| format!("{key} = {number}\n"))).collect::<String>()),
             )
         }),
     )?;
     let runtime = Builder::new_current_thread().enable_all().build()?;
     let documents = runtime.block_on(Documents::read(paths.iter().cloned())).map_err(Failure::from)?;
     let actual = documents.decode::<Value>()?;
-    let surviving = || changes.iter().enumerate().rev().map_while(|(index, change)| change.map(|leaves| (index, leaves)));
-    let mut leaves =
-        [("port", surviving().find_map(|(index, (port, _))| port.map(|number| (index, number)))), ("retries", surviving().find_map(|(index, (_, retries))| retries.map(|number| (index, number))))]
-            .into_iter()
-            .filter_map(|(name, leaf)| leaf.map(|(index, number)| (name, index, number)));
+    let surviving = changes.iter().enumerate().rev().map_while(|(index, change)| change.map(|values| (index, values)));
+    let mut leaves = names.into_iter().enumerate().filter_map(|(field, name)| surviving.clone().find_map(|(layer, values)| values[field].map(|number| (name, layer, number))));
     let database = match changes.last() {
         Some(Some(_)) => Value::Table(leaves.clone().map(|(name, _, number)| (name.to_owned(), Value::Integer(number))).collect()),
         Some(None) | None => Value::String("reset".into()),

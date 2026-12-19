@@ -11,8 +11,9 @@ use rand_core::Rng;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 
 use crate::descriptive::symmetric;
+use crate::errors::{Moment, Sample};
 use crate::sampling::{Window, place, sobol};
-use crate::{Bounds, Moment, Sample, StatsError};
+use crate::{Bounds, StatsError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -69,7 +70,7 @@ impl<'space, K> Saltelli<'space, K> {
                         .iter()
                         .map(|&group| {
                             let delta = value(group, dimension + 1) - value(group, 0);
-                            ((value(group, width - 1), delta), delta.powi(2) / 2.0)
+                            ((value(group, width - 1), delta), (delta * 0.5) * delta)
                         })
                         .collect();
                     (key, Indices { first, total, variance: variance.clone() })
@@ -104,32 +105,34 @@ impl<'space, K> Morris<'space, K> {
         let half = grid / 2;
         let span = f64::from(grid - 1);
         let jump = f64::from(half) / span;
+        let width = dimensions + 1;
+        let count = usize::from(trajectories.get()) + surplus.map_or_default(|extra| usize::from(extra.get()));
         let mut ranks = (0..dimensions).collect::<Vec<_>>();
-        let candidates = iter::repeat_with(|| {
+        let mut candidates = Vec::with_capacity(count * dimensions);
+        (0..count).for_each(|_| {
             ranks.iter_mut().set_from(0..dimensions);
             ranks.shuffle(rng);
-            let moves = ranks
-                .iter()
-                .map(|&rank| {
-                    let level = f64::from(rng.random_range(0..half)) / span;
-                    let falling = usize::from(!rng.random_bool(0.5));
-                    (rank, [level, level + jump][falling], [jump, -jump][falling])
-                })
-                .collect::<Vec<_>>();
-            (
-                DMatrix::from_fn(dimensions, dimensions + 1, |dimension, point| {
-                    let (rank, start, delta) = moves[dimension];
-                    [start, start + delta][usize::from(rank < point)]
-                }),
-                moves.iter().map(|&(position, _, delta)| (position, delta)).collect::<Vec<_>>(),
-            )
-        })
-        .take(NonZero::<usize>::from(trajectories).get() + surplus.map_or_default(|surplus| NonZero::<usize>::from(surplus).get()))
-        .collect::<Vec<_>>();
-        let distance = |left: &DMatrix<f64>, right: &DMatrix<f64>| left.column_iter().cartesian_product(right.column_iter()).map(|(point, other)| point.metric_distance(&other)).sum::<f64>();
+            candidates.extend(ranks.iter().map(|&rank| {
+                let level = f64::from(rng.random_range(0..half)) / span;
+                let falling = usize::from(!rng.random_bool(0.5));
+                (rank, [level, level + jump][falling], [jump, -jump][falling])
+            }));
+        });
+        let points = |moves: &[(usize, f64, f64)]| {
+            DMatrix::from_fn(dimensions, moves.len() / dimensions * width, |row, column| {
+                let (rank, start, delta) = moves[column / width * dimensions + row];
+                match column % width {
+                    point if point > rank => start + delta,
+                    _ => start,
+                }
+            })
+        };
         let chosen = match surplus {
             Some(_) => {
-                let squared = symmetric(&candidates, Some(0.0), |(left, _), (right, _)| distance(left, right).powi(2));
+                let pool = points(&candidates);
+                let slices = Vec::from_fn(count, |group| pool.columns(group * width, width));
+                let squared =
+                    symmetric(&slices, Some(0.0), |left, right| left.column_iter().cartesian_product(right.column_iter()).map(|(point, other)| point.metric_distance(&other)).sum::<f64>().powi(2));
                 let seed = squared.column_sum().argmax().0;
                 let mut scores = squared.column(seed).into_owned();
                 scores[seed] = f64::NEG_INFINITY;
@@ -138,15 +141,11 @@ impl<'space, K> Morris<'space, K> {
                     scores.axpy(1.0, &squared.column(pick), 1.0);
                     scores[pick] = f64::NEG_INFINITY;
                 });
-                iter::zip(candidates, scores.iter()).filter_map(|(candidate, &score)| (score == f64::NEG_INFINITY).then_some(candidate)).collect()
+                iter::zip(candidates.chunks_exact(dimensions), scores.iter()).filter(|&(_, &score)| score == f64::NEG_INFINITY).flat_map(|(moves, _)| moves.iter().copied()).collect()
             }
             None => candidates,
         };
-        Self {
-            space,
-            points: place(space, DMatrix::from_iterator(dimensions, chosen.len() * (dimensions + 1), chosen.iter().flat_map(|(trajectory, _)| trajectory.iter().copied()))),
-            steps: chosen.into_iter().flat_map(|(_, steps)| steps).collect(),
-        }
+        Self { space, points: place(space, points(&chosen)), steps: chosen.into_iter().map(|(rank, _, delta)| (rank, delta)).collect() }
     }
 
     pub fn effects(&self, outputs: DMatrixView<'_, f64>) -> Result<Vec<Result<Sensitivity<'space, K, Effects>, StatsError>>, StatsError>
@@ -191,12 +190,16 @@ where
     let groups = outputs.ncols() / width;
     Ok((0..outputs.nrows())
         .into_par_iter()
-        .map(|output| {
-            let row = outputs.row(output);
-            let columns = (0..groups).filter(|&group| row.columns(group * width, width).iter().all(|run| run.is_finite())).collect::<Vec<_>>();
-            let failed = groups - columns.len();
-            (!columns.is_empty()).ok_or(StatsError::Degenerate { found: failed, sample: Sample::Groups })?;
-            Ok(Sensitivity { dimensions: estimate(output, &columns)?, non_finite: failed.strict_cast::<u64>() })
-        })
+        .map_init(
+            || Vec::with_capacity(groups),
+            |columns, output| {
+                let row = outputs.row(output);
+                columns.clear();
+                columns.extend((0..groups).filter(|&group| row.columns(group * width, width).iter().all(|run| run.is_finite())));
+                let failed = groups - columns.len();
+                (!columns.is_empty()).ok_or(StatsError::Degenerate { found: failed, sample: Sample::Groups })?;
+                Ok(Sensitivity { dimensions: estimate(output, columns)?, non_finite: failed.strict_cast::<u64>() })
+            },
+        )
         .collect())
 }

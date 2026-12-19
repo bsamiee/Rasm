@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use enum_map::EnumMap;
 use indexmap::IndexMap;
-use itertools::{EitherOrBoth, Itertools as _, iproduct};
+use itertools::{Itertools as _, iproduct, izip};
 use kurbo::{Affine, Line, PathSeg, Point, Rect, Shape, Vec2};
 use linebender_resource_handle::Blob;
 use nonempty_collections::NEVec;
@@ -232,10 +232,8 @@ impl Readings {
         };
         let (step, parse, distance) = notation.or_refuse("notation states its increment")?;
         let tolerance = step / 2.0 + 1.0e-9;
-        let (count, within_increment) = rendered.lines().map(parse).zip_longest(&self.values).try_fold((0, true), |(count, within_increment), pair| match pair {
-            EitherOrBoth::Both(found, &value) => found.map(|found| (count + 1, within_increment && distance(found, value) <= tolerance)),
-            EitherOrBoth::Left(found) => found.map(|_| (count + 1, within_increment)),
-            EitherOrBoth::Right(_) => Ok((count, within_increment)),
+        let (count, within_increment) = rendered.lines().map(parse).process_results(|values| {
+            values.enumerate().fold((0, true), |(_, within), (index, found)| (index + 1, within && self.values.get(index).is_none_or(|&value| distance(found, value) <= tolerance)))
         })?;
         Refused::equal(count, self.values.len(), "one line per value")?;
         Refused::unless(within_increment, "parsed text equals its value at the notation's increment")?;
@@ -270,7 +268,7 @@ fn style() -> Style {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     const RUNS: [u32; 2] = [100, 10_000];
     const ITEMS: [usize; 2] = [50, 5_000];
     const VALUES: [usize; 2] = [10_000, 1_000_000];
@@ -305,13 +303,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |outlining, shaped| {
             let fills = shaped.as_ref().map_err(Refused::joining("shape refused the glyph runs"))?;
             Refused::equal(fills.len(), outlining.bounds.len(), "one outline per glyph run")?;
-            let positive_areas = iter::zip(fills, &outlining.bounds)
-                .try_fold(true, |positive, (element, bounds)| match element {
-                    Element::Fill { region, .. } => bounds.contains_rect(region.bounding_box()).then_some(positive && region.area().abs() > 0.0),
-                    Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
-                })
-                .or_refuse("each run outlines into a fill within its line box")?;
-            Refused::unless(positive_areas, "each outline holds area")?;
+            Refused::unless(
+                iter::zip(fills, &outlining.bounds)
+                    .all(|(element, bounds)| matches!(element, Element::Fill { region, .. } if bounds.contains_rect(region.bounding_box()) && region.area().abs() > 0.0)),
+                "each run outlines into a positive area within its line box",
+            )?;
             Ok(digest([fills.len().to_le_bytes()]))
         },
     ))
@@ -340,13 +336,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(masks.len(), annotating.labels.len(), "one mask per span")?;
             Refused::equal(drawing.graphics.len(), chains.len(), "one graphic per chain")?;
             Refused::unless(
-                iter::zip(&drawing.graphics, chains).zip(0_u32..).all(|((graphics, spans), row)| {
+                izip!(&drawing.graphics, chains, masks.as_chunks::<SPANS>().0, 0_u32..).all(|(graphics, spans, bounds, row)| {
                     let line = f64::from(row).mul_add(ROW_PITCH, LINE_OFFSET);
                     graphics.masks.len() == spans.len()
-                        && iter::zip(&graphics.masks, spans).all(|(mask, &[left, right])| {
-                            let bounds = mask.bounding_box();
-                            bounds.x0 >= left - epsilon && bounds.x1 <= right + epsilon && (bounds.center().y - line).abs() < epsilon
-                        })
+                        && iter::zip(bounds, spans).all(|(bounds, &[left, right])| bounds.x0 >= left - epsilon && bounds.x1 <= right + epsilon && (bounds.center().y - line).abs() < epsilon)
                 }),
                 "each label sits within its span on its dimension line",
             )?;
@@ -423,10 +416,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |setter, _, set| compose(setter, set),
             |composition, composed| {
                 let pages = composed.as_ref().map_err(Refused::joining("compose refused the sheet"))?;
-                let viewports = pages.iter().flat_map(|page| &page.viewports);
+                let mut viewports = pages.iter().flat_map(|page| &page.viewports);
                 Refused::equal(pages.len(), composition.placements.len().div_ceil(SLOTS.strict_cast::<usize>()), "each sheet composes one page")?;
                 Refused::unless(viewports.clone().map(|viewport| (viewport.placement, viewport.scale)).eq(composition.placements.iter().copied()), "each viewport keeps its placement and scale")?;
-                Refused::unless(viewports.clone().all(|viewport| !viewport.layers.is_empty()), "each viewport carries its model layer")?;
+                Refused::unless(viewports.all(|viewport| !viewport.layers.is_empty()), "each viewport carries its model layer")?;
                 Ok(digest(pages.iter().flat_map(|page| [page.viewports.len().to_le_bytes(), page.layers.len().to_le_bytes()])))
             },
         )

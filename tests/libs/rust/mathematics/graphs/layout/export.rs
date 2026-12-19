@@ -19,18 +19,15 @@ use crate::Failure;
 
 fn placed(weight: &'static str, frame: Rect, parent: Option<NodeIndex>, label: Option<Rect>) -> Placed<&'static str> { Placed { weight, frame, shape: Shape::Rectangle, parent, label } }
 
-fn routed(weight: &'static str, points: &[(f64, f64)], label: Option<Rect>) -> Result<Routed<&'static str>, Failure> {
-    let (&first, rest) = points.split_first().ok_or(Location::caller())?;
-    let path = iter::once(PathEl::MoveTo(first.into())).chain(rest.iter().map(|&point| PathEl::LineTo(point.into()))).collect::<BezPath>();
-    Ok(Routed { weight, path, label })
+fn routed(weight: &'static str, first: (f64, f64), legs: impl IntoIterator<Item = (f64, f64)>, label: Option<Rect>) -> Routed<&'static str> {
+    let path = iter::once(PathEl::MoveTo(first.into())).chain(legs.into_iter().map(|point| PathEl::LineTo(point.into()))).collect();
+    Routed { weight, path, label }
 }
 
-fn drawing() -> Result<Drawing<&'static str, &'static str>, Failure> {
-    let mut graph = StableDiGraph::new();
-    let source = graph.add_node(placed("first", Rect::new(0.0, 10.0, 20.0, 30.0), None, None));
-    let target = graph.add_node(placed("second", Rect::new(120.0, 10.0, 140.0, 30.0), None, None));
-    graph.add_edge(source, target, routed("edge", &[(20.0, 20.0), (120.0, 20.0)], None)?);
-    Ok(Drawing { graph, canvas: Rect::new(0.0, 0.0, 140.0, 40.0) })
+fn drawing() -> Drawing<&'static str, &'static str> {
+    let nodes = [placed("first", Rect::new(0.0, 10.0, 20.0, 30.0), None, None), placed("second", Rect::new(120.0, 10.0, 140.0, 30.0), None, None)];
+    let graph = crate::from_parts(nodes, [(0, 1, routed("edge", (20.0, 20.0), [(120.0, 20.0)], None))]);
+    Drawing { graph, canvas: Rect::new(0.0, 0.0, 140.0, 40.0) }
 }
 
 fn document(
@@ -61,10 +58,9 @@ fn coordinate(text: &str) -> Result<Point, Failure> {
 #[case::infinite("inf", false)]
 #[case::negative("-1", false)]
 #[case::unrepresentable("1e308", false)]
-fn invalid_arrow_size_reports_edge_and_value(#[case] value: &'static str, #[case] parse_failure: bool) -> Result<(), Failure> {
-    let result = document(dot_unit(), |_| vec![], |_| vec![("arrowsize".into(), value.into())], &drawing()?);
+fn invalid_arrow_size_reports_edge_and_value(#[case] value: &'static str, #[case] parse_failure: bool) {
+    let result = document(dot_unit(), |_| vec![], |_| vec![("arrowsize".into(), value.into())], &drawing());
     assert_matches!(result, Err(Failure::Layout(DrawingError::Arrowsize { edge, value: rejected, source })) if rejected == value && edge == EdgeIndex::new(0) && source.is_some() == parse_failure);
-    Ok(())
 }
 
 #[rstest]
@@ -72,12 +68,11 @@ fn invalid_arrow_size_reports_edge_and_value(#[case] value: &'static str, #[case
 #[case::negative(-1.0)]
 #[case::nan(f64::NAN)]
 #[case::infinite(f64::INFINITY)]
-fn invalid_dot_unit_is_an_input_error_before_bytes_are_written(#[case] unit: f64) -> Result<(), Failure> {
+fn invalid_dot_unit_is_an_input_error_before_bytes_are_written(#[case] unit: f64) {
     let mut bytes = Vec::new();
-    let result = write(Format::Dot(Length::new::<point_computer>(unit)), |_| vec![], |_| vec![], &drawing()?, &mut bytes);
+    let result = write(Format::Dot(Length::new::<point_computer>(unit)), |_| vec![], |_| vec![], &drawing(), &mut bytes);
     assert_matches!(result, Err(DrawingError::Unit { .. }));
     assert_eq!(bytes, Vec::<u8>::new(), "invalid scale emits no document");
-    Ok(())
 }
 
 #[rstest]
@@ -93,7 +88,7 @@ fn invalid_dot_unit_is_an_input_error_before_bytes_are_written(#[case] unit: f64
 #[case::internal_none("normalnonedot", 23.0)]
 #[case::fourth_none("normalnormalnormalnone", 30.0)]
 fn graphviz_arrow_shape_length_sets_cubic_end(#[case] shape: &'static str, #[case] trim: f64) -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![], |_| vec![("arrowhead".into(), shape.into())], &drawing()?)?;
+    let rendered = document(dot_unit(), |_| vec![], |_| vec![("arrowhead".into(), shape.into())], &drawing())?;
     let tokens = spline(&rendered)?;
     let (tip, controls) = tokens.split_first().ok_or(Location::caller())?;
     assert_eq!(*tip, "e,120,20", "{shape} retains untrimmed head tip");
@@ -112,7 +107,7 @@ fn graphviz_arrow_shape_length_sets_cubic_end(#[case] shape: &'static str, #[cas
 #[case::zero_size(vec![("arrowsize".into(), "0".into())])]
 #[case::none_direction(vec![("dir".into(), "none".into())])]
 fn unadorned_spline_omits_tip_and_preserves_both_ends(#[case] attributes: Vec<(Cow<'static, str>, Cow<'static, str>)>) -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![], |_| attributes.clone(), &drawing()?)?;
+    let rendered = document(dot_unit(), |_| vec![], |_| attributes.clone(), &drawing())?;
     let tokens = spline(&rendered)?;
     let points = tokens.into_iter().map(coordinate).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(points.len(), 4, "unadorned path remains a single cubic");
@@ -127,7 +122,7 @@ fn both_arrows_scale_and_trim_opposite_ends() -> Result<(), Failure> {
         dot_unit(),
         |_| vec![],
         |_| vec![("dir".into(), "both".into()), ("arrowtail".into(), "dot".into()), ("arrowhead".into(), "diamond".into()), ("arrowsize".into(), "2".into())],
-        &drawing()?,
+        &drawing(),
     )?;
     let tokens = spline(&rendered)?;
     let (tail, head, start, end) = match tokens.as_slice() {
@@ -142,7 +137,7 @@ fn both_arrows_scale_and_trim_opposite_ends() -> Result<(), Failure> {
 
 #[test]
 fn oversized_arrows_meet_inside_short_spline() -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![], |_| vec![("dir".into(), "both".into()), ("arrowsize".into(), "100".into())], &drawing()?)?;
+    let rendered = document(dot_unit(), |_| vec![], |_| vec![("dir".into(), "both".into()), ("arrowsize".into(), "100".into())], &drawing())?;
     let tokens = spline(&rendered)?;
     let (tail, head, controls) = match &tokens {
         [tail, head, controls @ ..] => Ok((*tail, *head, controls)),
@@ -162,55 +157,58 @@ fn oversized_arrows_meet_inside_short_spline() -> Result<(), Failure> {
 #[case::escaped_newline("line\\\nend", "line\\\\\nend")]
 #[case::graphviz_escape("a\\Nb", "a\\Nb")]
 fn dot_quotes_preserve_lexical_boundaries(#[case] text: &'static str, #[case] escaped: &'static str) -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![("label".into(), text.into())], |_| vec![], &drawing()?)?;
+    let rendered = document(dot_unit(), |_| vec![("label".into(), text.into())], |_| vec![], &drawing())?;
     let expected = format!("\"label\"=\"{escaped}\"]\n");
     assert_eq!(rendered.matches(&expected).count(), 2, "both node records end in this complete quoted value: {rendered}");
     Ok(())
 }
 
-fn compound() -> Result<Drawing<&'static str, &'static str>, Failure> {
+fn compound() -> Drawing<&'static str, &'static str> {
     let mut graph = StableDiGraph::new();
     let removed = graph.add_node(placed("removed", Rect::ZERO, None, None));
     let cluster = graph.add_node(placed("group & <name>", Rect::new(0.0, 0.0, 120.0, 90.0), None, Some(Rect::new(10.0, 5.0, 90.0, 15.0))));
     let child = graph.add_node(placed("child", Rect::new(20.0, 30.0, 40.0, 50.0), Some(cluster), None));
     let other = graph.add_node(placed("outer", Rect::new(160.0, 30.0, 180.0, 50.0), None, None));
     graph.remove_node(removed);
-    graph.add_edge(child, other, routed("above", &[(40.0, 36.0), (100.0, 24.0), (160.0, 36.0)], Some(Rect::new(90.0, 12.0, 110.0, 22.0)))?);
-    graph.add_edge(child, other, routed("below", &[(40.0, 44.0), (100.0, 56.0), (160.0, 44.0)], None)?);
-    graph.add_edge(child, child, routed("loop", &[(20.0, 35.0), (10.0, 30.0), (10.0, 55.0), (20.0, 45.0)], Some(Rect::new(0.0, 50.0, 9.0, 60.0)))?);
-    Ok(Drawing { graph, canvas: Rect::new(0.0, 0.0, 180.0, 90.0) })
+    graph.add_edge(child, other, routed("above", (40.0, 36.0), [(100.0, 24.0), (160.0, 36.0)], Some(Rect::new(90.0, 12.0, 110.0, 22.0))));
+    graph.add_edge(child, other, routed("below", (40.0, 44.0), [(100.0, 56.0), (160.0, 44.0)], None));
+    graph.add_edge(child, child, routed("loop", (20.0, 35.0), [(10.0, 30.0), (10.0, 55.0), (20.0, 45.0)], Some(Rect::new(0.0, 50.0, 9.0, 60.0))));
+    Drawing { graph, canvas: Rect::new(0.0, 0.0, 180.0, 90.0) }
 }
 
 fn label<'weight>(weight: &'weight &'static str) -> Vec<(Cow<'static, str>, Cow<'weight, str>)> { vec![("label".into(), (*weight).into())] }
 
 #[test]
 fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failure> {
-    fn data<'doc, 'input>(parsed: &'doc Document<'input>, element: Node<'doc, 'input>) -> Result<BTreeMap<&'doc str, &'doc str>, Failure> {
-        let keys = parsed.descendants().filter(|node| node.has_tag_name("key")).filter_map(|key| key.attribute("id").zip(key.attribute("attr.name"))).collect::<BTreeMap<_, _>>();
+    fn data<'doc>(names: &BTreeMap<&'doc str, &'doc str>, element: Node<'doc, '_>) -> Result<BTreeMap<&'doc str, &'doc str>, Failure> {
         element
             .children()
             .filter(|child| child.has_tag_name("data"))
             .map(|child| {
-                let key = child.attribute("key").and_then(|id| keys.get(id).copied()).ok_or(Location::caller())?;
+                let key = child.attribute("key").and_then(|id| names.get(id).copied()).ok_or(Location::caller())?;
                 let value = child.text().ok_or(Location::caller())?;
                 Ok((key, value))
             })
             .collect()
     }
-    let compound = compound()?;
-    let xml = document(Format::GraphMl, label, label, &compound)?;
+    let xml = document(Format::GraphMl, label, label, &compound())?;
     let parsed = Document::parse(&xml)?;
+    let keys = parsed
+        .descendants()
+        .filter(|node| node.has_tag_name("key"))
+        .map(|key| Ok((key.attribute("id").ok_or(Location::caller())?, key.attribute("attr.name"))))
+        .collect::<Result<Vec<_>, Failure>>()?;
+    assert_eq!(keys.iter().map(|&(id, _)| id).collect::<BTreeSet<_>>().len(), keys.len(), "GraphML key IDs are document-wide unique");
+    let names = keys.into_iter().filter_map(|(id, name)| name.map(|name| (id, name))).collect::<BTreeMap<_, _>>();
     assert_eq!(parsed.root_element().tag_name().namespace(), Some("http://graphml.graphdrawing.org/xmlns"));
     let graph = parsed.root_element().children().find(|node| node.has_tag_name("graph")).ok_or(Location::caller())?;
     assert_eq!(graph.attribute("edgedefault"), Some("directed"));
     assert_eq!(graph.children().filter(|node| node.has_tag_name("node")).count(), 3);
     assert_eq!(graph.children().filter(|node| node.has_tag_name("edge")).count(), 3);
-    let keys = parsed.descendants().filter(|node| node.has_tag_name("key")).map(|key| key.attribute("id").ok_or(Failure::Missing(Location::caller()))).collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len(), "GraphML key IDs are document-wide unique");
     let nodes = parsed
         .descendants()
         .filter(|node| node.has_tag_name("node"))
-        .map(|element| Ok::<_, Failure>((element.attribute("id").ok_or(Location::caller())?, data(&parsed, element)?)))
+        .map(|element| Ok::<_, Failure>((element.attribute("id").ok_or(Location::caller())?, data(&names, element)?)))
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     assert_eq!(
         nodes,
@@ -239,10 +237,10 @@ fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failu
         .descendants()
         .filter(|node| node.has_tag_name("edge"))
         .map(|edge| {
-            let values = data(&parsed, edge)?;
-            let path = BezPath::from_svg(values.get("path").copied().ok_or(Location::caller())?)?;
+            let mut values = data(&names, edge)?;
+            let path = BezPath::from_svg(values.remove("path").ok_or(Location::caller())?)?;
             let id = edge.attribute("id").ok_or(Location::caller())?;
-            Ok::<_, Failure>((id, (edge.attribute("source"), edge.attribute("target"), path, values.into_iter().filter(|&(key, _)| key != "path").collect::<BTreeMap<_, _>>())))
+            Ok::<_, Failure>((id, (edge.attribute("source"), edge.attribute("target"), path, values)))
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     assert_eq!(
@@ -275,7 +273,7 @@ fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failu
 
 #[test]
 fn compound_dot_preserves_multisegment_splines_and_flips_coordinates() -> Result<(), Failure> {
-    let rendered = document(dot_unit(), label, label, &compound()?)?;
+    let rendered = document(dot_unit(), label, label, &compound())?;
     assert_eq!(rendered.lines().next(), Some("digraph {"));
     assert_eq!(rendered.lines().nth(1).map(str::trim), Some("graph [bb=\"0,0,180,90\"]"));
     let edges = rendered.lines().map(str::trim).filter(|line| line.contains(" -> ")).collect::<Vec<_>>();

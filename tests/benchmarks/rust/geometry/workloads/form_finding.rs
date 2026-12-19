@@ -49,8 +49,7 @@ const STARTS: [[f64; 2]; 4] = [[1.0, 1.0], [6.0, 1.5], [1.5, 6.0], [7.0, 7.0]];
 struct Relaxation {
     members: Vec<Member>,
     network: Network,
-    points: Vec<(Point3<f64>, bool)>,
-    loads: Vec<Vector3<f64>>,
+    expected: Vec<(Point3<f64>, Option<Vector3<f64>>)>,
 }
 
 struct Equilibrium {
@@ -121,34 +120,34 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     (edge, -pull)
                 }),
             );
-            let nodes = iter::zip(&points, &loads).map(|(&(position, anchored), &load)| placed(anchored, position, load)).collect();
-            Relaxation { members: vec![CABLE; edges.len()], network: network(nodes, edges), points, loads }
+            let (nodes, expected) = iter::zip(points, loads).map(|((position, anchored), load)| (placed(anchored, position, load), (position, anchored.then_some(load)))).unzip();
+            Relaxation { members: vec![CABLE; edges.len()], network: network(nodes, edges), expected }
         },
         |input| relaxation::equilibrium(&input.network, &input.members, SETTLED, const { NonZero::new(2_000).unwrap() }),
         |input, output| {
             let form = output.as_ref().map_err(Refused::joining("relaxation refused"))?;
             let edges = &input.network.edges;
-            Refused::equal(form.positions.len(), input.points.len(), "node positions")?;
-            Refused::equal(form.reactions.len(), input.points.len(), "node reactions")?;
+            Refused::equal(form.positions.len(), input.expected.len(), "node positions")?;
+            Refused::equal(form.reactions.len(), input.expected.len(), "node reactions")?;
             Refused::equal(form.forces.len(), edges.len(), "member forces")?;
             Refused::equal(form.lengths.len(), edges.len(), "member lengths")?;
-            izip!(&form.positions, &input.points, &input.loads, &form.reactions).try_for_each(|(actual, (expected, anchored), &pull, reaction)| {
-                let (position_tolerance, expected_reaction, reaction_tolerance) = match anchored {
-                    true => (0.0, pull, 1.0e-4),
-                    false => (2.0e-5, Vector3::zeros(), SETTLED.get()),
+            izip!(&form.positions, &input.expected, &form.reactions).try_for_each(|(actual, (expected, anchor), reaction)| {
+                let (position_tolerance, expected_reaction, reaction_tolerance) = match *anchor {
+                    Some(pull) => (0.0, pull, 1.0e-4),
+                    None => (2.0e-5, Vector3::zeros(), SETTLED.get()),
                 };
                 Refused::near((actual - expected).norm(), 0.0, position_tolerance, "node position against the prescribed equilibrium")?;
                 Refused::near((reaction - expected_reaction).norm(), 0.0, reaction_tolerance, "node reaction")
             })?;
             izip!(edges, form.forces.iter(), form.lengths.iter()).try_for_each(|(&[first, second], &force, &length)| {
-                let span = (input.points[second].0 - input.points[first].0).norm();
+                let span = (input.expected[second].0 - input.expected[first].0).norm();
                 Refused::near(force, CABLE.stiffness * (span - CABLE.rest).max(0.0), 1.0e-4, "member force")?;
                 Refused::near(length, span, 4.0e-5, "member length")
             })?;
             let resultant = input.network.nodes.iter().filter_map(load).sum::<Vector3<f64>>();
-            Refused::near((form.reactions.iter().sum::<Vector3<f64>>() + resultant).norm(), 0.0, input.points.len() as f64 * SETTLED.get(), "global equilibrium")?;
+            Refused::near((form.reactions.iter().sum::<Vector3<f64>>() + resultant).norm(), 0.0, input.expected.len() as f64 * SETTLED.get(), "global equilibrium")?;
             let sagged = form.positions.iter().filter(|point| point.z < 0.0).count();
-            Refused::equal(sagged, input.points.iter().filter(|(_, anchored)| !anchored).count(), "free nodes sag and supports hold")?;
+            Refused::equal(sagged, input.expected.iter().filter(|(_, anchor)| anchor.is_none()).count(), "free nodes sag and supports hold")?;
             Ok(digest([form.positions.len(), form.forces.len(), sagged].map(|length| length.strict_cast::<u64>().to_le_bytes())))
         },
     )

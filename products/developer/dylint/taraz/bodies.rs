@@ -17,7 +17,7 @@ use rustc_hir::{
 use rustc_index::IndexVec;
 use rustc_lint::LateContext;
 use rustc_middle::ty::{self, FieldDef, Ty, TyCtxt, TypeckResults, TypingEnv, VariantDef};
-use rustc_span::Span;
+use rustc_span::{DesugaringKind, Span};
 
 use crate::definitions::associated_trait;
 use crate::types::signature;
@@ -69,13 +69,16 @@ pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, S
             });
             Some((depth?, expr.span))
         })
-        .max_by_key(|&(levels, _)| levels)
+        .max_by_key(|&(levels, span)| (levels, !span.from_expansion()))
 }
 
 fn nested(tcx: TyCtxt<'_>, child: HirId, parent: HirId) -> bool {
     match tcx.hir_node(parent) {
+        Node::Expr(&Expr { kind: ExprKind::If(_, then, _), span, .. }) if span.is_desugaring(DesugaringKind::WhileLoop) =>
+            then.hir_id == child && span.parent_callsite().is_some_and(|written| !written.from_expansion()),
         Node::Expr(&Expr { kind: ExprKind::If(_, then, otherwise), span, .. }) =>
             !span.from_expansion() && (then.hir_id == child || matches!(otherwise, Some(branch) if branch.hir_id == child && !matches!(branch.kind, ExprKind::If(..)))),
+        Node::Expr(&Expr { kind: ExprKind::Loop(_, _, LoopSource::While, _), .. }) => false,
         Node::Expr(&Expr { kind: ExprKind::Loop(_, _, LoopSource::Loop, _), span, .. }) => !span.from_expansion(),
         Node::Expr(&Expr { kind: ExprKind::Loop(..), span, .. }) =>
             iter::successors(Some(span), |held| held.desugaring_kind().and(held.parent_callsite())).last().is_some_and(|written| !written.from_expansion()),

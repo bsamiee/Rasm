@@ -1,5 +1,6 @@
 use core::f64::consts::{PI, TAU};
 use core::iter;
+use core::ops::RangeInclusive;
 use core::panic::Location;
 
 use approx::assert_abs_diff_eq;
@@ -24,38 +25,36 @@ use crate::fixtures::cuboid;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
-#[case::sphere(0, (0..=24).map(|index| {
-    let angle = -PI / 2.0 + PI * f64::from(index) / 24.0;
-    Point2::new(
-        match index {
-            0 | 24 => 0.0,
-            _ => angle.cos(),
-        },
-        angle.sin(),
-    )
-}).collect::<Vec<_>>(), 4.0 * PI, 2.0, false)]
-#[case::torus(1, (0..24).map(|index| {
-    let angle = TAU * f64::from(index) / 24.0;
-    Point2::new(3.0 + angle.cos(), angle.sin())
-}).collect::<Vec<_>>(), 0.0, 1.0, true)]
+#[case::sphere(0, (-12..=12, PI / 24.0, 0.0), 4.0 * PI, 2.0, false)]
+#[case::torus(1, (0..=23, TAU / 24.0, 3.0), 0.0, 1.0, true)]
 fn gauss_bonnet_integrates_discrete_curvature_over_closed_surfaces(
     #[case] genus: i32,
-    #[case] profile: Vec<Point2<f64>>,
+    #[case] circle: (RangeInclusive<i32>, f64, f64),
     #[case] integrated_gaussian: f64,
     #[case] average_mean: f64,
     #[case] has_negative_gaussian: bool,
 ) -> Result<(), Failure> {
+    let (samples, angular_step, radial_offset) = circle;
+    let profile = samples.map(|index| {
+        let (height, radius) = (f64::from(index) * angular_step).sin_cos();
+        let radius = match radius {
+            pole if pole.abs() <= f64::EPSILON => 0.0,
+            position => position,
+        };
+        Point2::new(radial_offset + radius, height)
+    });
     let solid = Solid::revolve([profile], BoundedU16::const_new::<48>(), Angle::FULL_TURN, None)?.ok_or(Location::caller())?;
     assert_eq!(measure(&solid).genus, genus);
     let (mesh, values) = curvature(&solid)?;
     assert_eq!(mesh.vertices().len(), values.len());
     assert!(values.iter().all(|value| value.gaussian.is_finite() && value.mean.is_finite()), "non-finite curvature");
-    let mut weights = vec![None; values.len()];
+    let mut weights = vec![0.0; values.len()];
     iter::zip(mesh.indices(), mesh.triangles()).for_each(|(indices, triangle)| {
         let third_area = triangle.area() / 3.0;
-        indices.iter().for_each(|index| *weights[index.strict_cast::<usize>()].get_or_insert(0.0) += third_area);
+        indices.iter().for_each(|index| weights[index.strict_cast::<usize>()] += third_area);
     });
-    let integral = iter::zip(weights, &values).map(|(weight, value)| weight.map(|weight| weight * Vector::new(value.gaussian, value.mean, 1.0))).sum::<Option<Vector>>().ok_or(Location::caller())?;
+    let integral =
+        iter::zip(weights, &values).map(|(weight, value)| (weight > 0.0).then_some(weight * Vector::new(value.gaussian, value.mean, 1.0))).sum::<Option<Vector>>().ok_or(Location::caller())?;
     assert_abs_diff_eq!(integral.x, integrated_gaussian, epsilon = 1.0e-7);
     assert_abs_diff_eq!(integral.y / integral.z, average_mean, epsilon = 0.05);
     assert!(values.iter().any(|value| value.gaussian > 0.0), "convex outer surface must have positive Gaussian curvature");
@@ -75,9 +74,8 @@ fn decompose_preserves_cavities_and_separates_matryoshka_shells() -> Result<(), 
     let matryoshka = Csg::op(OpType::Add, [Csg::leaf(hollow), Csg::leaf(core)]).evaluate(None, None)?.ok_or(Location::caller())?;
     let parts = matryoshka.decompose();
     assert_eq!(parts.len(), 2, "nested solid inside cavity decomposes into two solids");
-    let volumes = parts.iter().map(|part| measure(part).mass_properties.mass()).sorted_by(f64::total_cmp).collect_vec();
-    assert_abs_diff_eq!(volumes[0], 8.0, epsilon = 1.0e-8);
-    assert_abs_diff_eq!(volumes[1], 152.0, epsilon = 1.0e-8);
+    let volumes = parts.iter().map(|part| measure(part).mass_properties.mass()).sorted_unstable_by(f64::total_cmp);
+    assert_abs_diff_eq!(volumes.as_slice(), &[8.0, 152.0][..], epsilon = 1.0e-8);
     Ok(())
 }
 

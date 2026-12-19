@@ -1,28 +1,40 @@
 use core::num::NonZero;
 use core::panic::Location;
 use core::range::RangeInclusive;
-use core::{assert_matches, iter};
+use core::{array, assert_matches, iter};
 
 use approx::{abs_diff_eq, assert_abs_diff_eq};
 use fidget::context::Tree;
-use fidget::render::{CancelToken, ThreadPool};
+use fidget::render::ThreadPool;
 use fidget::shape::{MissingVar, ShapeBulkEvalError, ShapeVars};
 use fidget::var::Var;
-use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
+use nalgebra::{Isometry3, Point3, Vector3};
 use proptest::prelude::Just;
+use proptest::test_runner::Config;
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, property_test};
+use rasm_implicit_modeling::domain::{Classification, bounds, classify};
 use rasm_implicit_modeling::expressions::{distance, shell};
-use rasm_implicit_modeling::{Classification, Domain, Evaluation, Field, ImplicitError, Shape, bounds, classify, place, project, sample};
+use rasm_implicit_modeling::projection::project;
+use rasm_implicit_modeling::sampling::sample;
+use rasm_implicit_modeling::{Domain, Evaluation, Field, ImplicitError, Shape};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::{at_origin, centered_domain, sphere_tree};
+use crate::{at_origin, cancelled, centered_domain, sphere_tree};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(16).unwrap(), threads: None, .. };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[track_caller]
+fn assert_samples<const N: usize>(observed: &[(f64, Vector3<f64>)], expected: [(f64, Vector3<f64>); N]) -> Result<(), Failure> {
+    let components = |(value, gradient): (f64, Vector3<f64>)| [value, gradient.x, gradient.y, gradient.z];
+    let samples = observed.as_array::<N>().ok_or(Location::caller())?;
+    assert_abs_diff_eq!(samples.map(components), expected.map(components), epsilon = 1.0e-5);
+    Ok(())
+}
 
 #[rstest]
 #[case::outside(Point3::new(0.0, -4.0, 3.0), 3.0, Vector3::new(0.0, -0.8, 0.6))]
@@ -32,10 +44,8 @@ fn sphere_signed_distance_and_gradient(#[case] point: Point3<f64>, #[case] value
     let shape = at_origin(sphere_tree(2.0));
     let scalar = sample::<f64>(&shape, &EVALUATION, [point])?;
     let differentiated = sample::<(f64, Vector3<f64>)>(&shape, &EVALUATION, [point])?;
-    assert_abs_diff_eq!(scalar[0], value, epsilon = 1.0e-5);
-    assert_abs_diff_eq!(differentiated[0].0, value, epsilon = 1.0e-5);
-    assert_abs_diff_eq!(differentiated[0].1.as_slice(), gradient.as_slice(), epsilon = 1.0e-5);
-    Ok(())
+    assert_abs_diff_eq!(scalar.as_slice(), [value].as_slice(), epsilon = 1.0e-5);
+    assert_samples(&differentiated, [(value, gradient)])
 }
 
 #[test]
@@ -46,20 +56,15 @@ fn plane_samples_follow_signed_orthogonal_distance() -> Result<(), Failure> {
     let distances = [-2.5, 0.0, 3.25];
     let shape = at_origin((3.0 * x - 4.0 * y + 12.0 * z - 13.0) / 13.0_f32);
     let values = sample::<(f64, Vector3<f64>)>(&shape, &EVALUATION, distances.map(|distance| on_plane + distance * normal))?;
-    assert_eq!(values.len(), distances.len());
-    iter::zip(&values, distances).for_each(|((value, gradient), want)| {
-        assert_abs_diff_eq!(*value, want, epsilon = 1.0e-5);
-        assert_abs_diff_eq!(gradient.as_slice(), normal.as_slice(), epsilon = 1.0e-5);
-    });
-    Ok(())
+    assert_samples(&values, distances.map(|distance| (distance, normal)))
 }
 
-#[property_test(config = proptest::test_runner::Config::with_cases(48))]
+#[property_test(config = Config::with_cases(48))]
 fn differentiated_sphere_matches_central_finite_differences(
     #[strategy = 0.5_f64..4.0] px: f64,
     #[strategy = -4.0_f64..4.0] py: f64,
     #[strategy = -4.0_f64..4.0] pz: f64,
-) -> Result<(), proptest::test_runner::TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let point = Point3::new(px, py, pz);
     let shape = at_origin(sphere_tree(2.0));
     let step = 2.0e-3;
@@ -76,12 +81,7 @@ fn world_shifted_field_keeps_precision_far_from_origin() -> Result<(), Failure> 
     let shape = Shape::from(Field { origin, tree: sphere_tree(1.5) });
     let offsets = [Vector3::new(1.5, 0.0, 0.0), Vector3::new(0.0, 2.5, 0.0), Vector3::new(0.0, 0.0, -0.5)];
     let values = sample::<(f64, Vector3<f64>)>(&shape, &EVALUATION, offsets.map(|offset| origin + offset))?;
-    assert_eq!(values.len(), 3);
-    iter::zip(&values, [(0.0, Vector3::x()), (1.0, Vector3::y()), (-1.0, -Vector3::z())]).for_each(|((value, gradient), (want, normal))| {
-        assert_abs_diff_eq!(*value, want, epsilon = 1.0e-5);
-        assert_abs_diff_eq!(gradient.as_slice(), normal.as_slice(), epsilon = 1.0e-5);
-    });
-    Ok(())
+    assert_samples(&values, [(0.0, Vector3::x()), (1.0, Vector3::y()), (-1.0, -Vector3::z())])
 }
 
 #[test]
@@ -203,10 +203,7 @@ fn nonfinite_sample_reports_original_batch_index(#[case] tree: Tree, #[case] x: 
 #[test]
 fn cancelled_evaluation_refuses_samples() {
     let shape = at_origin(Tree::x());
-    let token = CancelToken::new();
-    token.cancel();
-    let evaluation = Evaluation { cancel: Some(token), ..EVALUATION };
-    assert_matches!(sample::<f64>(&shape, &evaluation, [Point3::origin()]), Err(ImplicitError::Cancelled));
+    assert_matches!(sample::<f64>(&shape, &cancelled(EVALUATION), [Point3::origin()]), Err(ImplicitError::Cancelled));
 }
 
 #[test]
@@ -236,17 +233,17 @@ fn bounds_rejects_unresolvable_cell_size(#[case] size: f64) -> Result<(), Failur
     Ok(())
 }
 
-#[property_test(config = proptest::test_runner::Config::with_cases(48))]
+#[property_test(config = Config::with_cases(48))]
 fn place_is_equivariant_under_rigid_isometries(
     #[strategy = (-4.0_f64..4.0, -4.0_f64..4.0, -4.0_f64..4.0)] translation: (f64, f64, f64),
     #[strategy = (-3.0_f64..3.0, -3.0_f64..3.0, -3.0_f64..3.0)] rotation: (f64, f64, f64),
     #[strategy = (-2.0_f64..2.0, -2.0_f64..2.0, -2.0_f64..2.0)] probe: (f64, f64, f64),
-) -> Result<(), proptest::test_runner::TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let (x, y, z) = Tree::axes();
     let tree = (x.clone() * 1.5_f32 + y * 0.7_f32 - z * 0.4_f32).sin() + x.square() * 0.2_f32;
     let base = Field { origin: Point3::new(0.5, -0.3, 0.2), tree };
-    let pose = Isometry3::from_parts(Translation3::new(translation.0, translation.1, translation.2), UnitQuaternion::from_scaled_axis(Vector3::new(rotation.0, rotation.1, rotation.2)));
-    let moved = place(&base, pose);
+    let pose = Isometry3::new(Vector3::new(translation.0, translation.1, translation.2), Vector3::new(rotation.0, rotation.1, rotation.2));
+    let moved = base.place(pose);
     let point = Point3::new(probe.0, probe.1, probe.2);
     let (value, gradient) = sample::<(f64, Vector3<f64>)>(&Shape::from(base), &EVALUATION, [point])?[0];
     let (transformed_value, transformed_gradient) = sample::<(f64, Vector3<f64>)>(&Shape::from(moved), &EVALUATION, [pose * point])?[0];
@@ -256,11 +253,8 @@ fn place_is_equivariant_under_rigid_isometries(
     Ok(())
 }
 
-#[property_test(config = proptest::test_runner::Config::with_cases(32))]
-fn shell_order_does_not_affect_signed_band(
-    #[strategy = -1.5_f32..1.5] inner: f32,
-    #[strategy = prop_oneof![Just(0.0_f32), 0.1_f32..1.5]] width: f32,
-) -> Result<(), proptest::test_runner::TestCaseError> {
+#[property_test(config = Config::with_cases(32))]
+fn shell_order_does_not_affect_signed_band(#[strategy = -1.5_f32..1.5] inner: f32, #[strategy = prop_oneof![Just(0.0_f32), 0.1_f32..1.5]] width: f32) -> proptest::test_runner::TestCaseResult {
     let outer = inner + width;
     let points = [Point3::new(0.0, 0.0, f64::from(inner) - 0.4), Point3::new(0.0, 0.0, f64::from(inner + width / 2.0)), Point3::new(0.0, 0.0, f64::from(outer) + 0.25)];
     let values = |first, second| sample::<f64>(&at_origin(shell(Tree::z(), first, second)), &EVALUATION, points);
@@ -272,8 +266,8 @@ fn shell_order_does_not_affect_signed_band(
     Ok(())
 }
 
-#[property_test(config = proptest::test_runner::Config::with_cases(32))]
-fn taubin_distance_has_unit_gradient_on_zero_set(#[strategy = 0.5_f32..5.0] scale: f32, #[strategy = 0.0_f64..core::f64::consts::TAU] theta: f64) -> Result<(), proptest::test_runner::TestCaseError> {
+#[property_test(config = Config::with_cases(32))]
+fn taubin_distance_has_unit_gradient_on_zero_set(#[strategy = 0.5_f32..5.0] scale: f32, #[strategy = 0.0_f64..core::f64::consts::TAU] theta: f64) -> proptest::test_runner::TestCaseResult {
     let (x, y, z) = Tree::axes();
     let quadratic = (x.square() + y.square() + z.square() - 1.0) * scale;
     let shape = at_origin(distance(quadratic, 1.0e-4_f32));
@@ -298,14 +292,14 @@ fn nonpositive_distance_floor_cannot_normalize_zero_gradient() {
     assert_matches!(sample::<f64>(&shape, &EVALUATION, [Point3::origin()]), Err(ImplicitError::NotFinite { index: 0 }));
 }
 
-#[property_test(config = proptest::test_runner::Config::with_cases(32))]
+#[property_test(config = Config::with_cases(32))]
 fn parallel_and_serial_batches_preserve_values_gradients_and_order(
     #[strategy = prop_oneof![Just(1_usize), Just(25), Just(26), 2_usize..25]] chunk: usize,
     #[strategy = -4.0_f64..4.0] start: f64,
-) -> Result<(), proptest::test_runner::TestCaseError> {
+) -> proptest::test_runner::TestCaseResult {
     let (x, y, z) = Tree::axes();
     let shape = at_origin(x + 2.0 * y - 3.0 * z);
-    let points: Vec<_> = (0..25).map(|index| Point3::new(f64::from(index).mul_add(0.25, start), 2.0, 1.5)).collect();
+    let points: [_; 25] = array::from_fn(|index| Point3::new((index as f64).mul_add(0.25, start), 2.0, 1.5));
     let parallel = Evaluation { batch: NonZero::new(chunk).ok_or(Failure::Missing(Location::caller()))?, threads: Some(&ThreadPool::Global), .. };
     let serial = sample::<(f64, Vector3<f64>)>(&shape, &EVALUATION, &points)?;
     let threaded = sample::<(f64, Vector3<f64>)>(&shape, &parallel, &points)?;

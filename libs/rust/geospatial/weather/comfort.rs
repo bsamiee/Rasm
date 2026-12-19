@@ -15,7 +15,7 @@ use thermalcomfort::models::{
     wind_chill_temperature,
 };
 use thermalcomfort::psychrometrics::{PsyTaRhOptions, PsychrometricValues, p_sat, psy_ta_rh};
-use thermalcomfort::{ClothingInsulation, MetabolicRate, PmvPpdResult, Speed, Temperature, pmv_ppd_iso, v_relative};
+use thermalcomfort::{ClothingInsulation, Humidity, MetabolicRate, PmvPpdResult, Speed, Temperature, pmv_ppd_iso, v_relative};
 use uom::ConstZero as _;
 use uom::si::angle::{degree, radian};
 use uom::si::available_energy::joule_per_kilogram;
@@ -30,7 +30,9 @@ use uom::si::velocity::meter_per_second;
 use uom::typenum::P4;
 
 use crate::completion::{cos_zenith, position, stefan_boltzmann};
-use crate::{Hour, Hours, Refusal, WeatherError, atmospheric, humidity, measure, positive, quantity, refused, temperature};
+use crate::errors::refused;
+use crate::series::{measure, positive};
+use crate::{Hour, Hours, Refusal, WeatherError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -125,7 +127,7 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
             0.0.. => (LATENT_HEAT, 2.326, 4.186),
             _ => (2830.0, 0.24, 2.1),
         };
-        let saturated = psy_ta_rh(Temperature::from_celsius(wet_bulb), thermalcomfort::Humidity::from_ratio(1.0), options).hr.as_kilograms_per_kilogram();
+        let saturated = psy_ta_rh(Temperature::from_celsius(wet_bulb), Humidity::from_ratio(1.0), options).hr.as_kilograms_per_kilogram();
         DRY_AIR_HEAT.mul_add(wet_bulb - air, recovered.mul_add(-wet_bulb, latent) * saturated) / condensate.mul_add(-wet_bulb, VAPOUR_HEAT.mul_add(air, latent)) - hr
     };
     let dew_point = dew_point(dry_bulb, relative_humidity)?;
@@ -268,7 +270,15 @@ pub fn adaptive(conditions: Conditions, running_mean: ThermodynamicTemperature, 
     })
 }
 
-fn environment(conditions: Conditions) -> (Temperature, Temperature, Speed, thermalcomfort::Humidity) {
+fn environment(conditions: Conditions) -> (Temperature, Temperature, Speed, Humidity) {
     let Conditions { dry_bulb, mean_radiant, air_speed, relative_humidity, .. } = conditions;
     (temperature(dry_bulb), temperature(mean_radiant), Speed::from_meters_per_second(air_speed.get::<meter_per_second>()), humidity(relative_humidity))
 }
+
+fn temperature(value: ThermodynamicTemperature) -> Temperature { Temperature::from_kelvin(value.get::<kelvin>()) }
+
+pub(crate) fn quantity(value: Temperature) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<kelvin>(value.as_kelvin()) }
+
+fn humidity(value: Ratio) -> Humidity { Humidity::from_ratio(value.get::<ratio>()) }
+
+fn atmospheric(value: Pressure) -> thermalcomfort::Pressure { thermalcomfort::Pressure::from_pascals(value.get::<pascal>()) }

@@ -100,8 +100,8 @@ fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], b
         path.remove(&root);
         kept
     }
-    let numbers = nested(&assembly.structure, tree, &[PARENT_TREE])?
-        .map(|numbers| leaves(&assembly.structure, numbers, NUMS, &Object::as_i64))
+    let mut numbers = nested(&assembly.structure, tree, &[PARENT_TREE])?
+        .map(|numbers| leaves(&assembly.structure, numbers, NUMS, &|key, value| key.as_i64().map(|key| (key, value.clone()))))
         .transpose()?
         .unwrap_or_default()
         .into_iter()
@@ -120,7 +120,7 @@ fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], b
             Object::Dictionary(holder) | Object::Stream(Stream { dict: holder, .. }) if let Some(own) = holder.as_hashmap().get(key).map(Object::as_i64).transpose()? => {
                 let shifted = i64::try_from(i128::from(own) + i128::from(base))?;
                 holder.set(key, shifted);
-                Ok::<_, lopdf::Error>(numbers.get(&own).cloned().map(|value| (shifted, value)))
+                Ok::<_, lopdf::Error>(numbers.remove(&own).map(|value| (shifted, value)))
             }
             _ => Ok(None),
         })

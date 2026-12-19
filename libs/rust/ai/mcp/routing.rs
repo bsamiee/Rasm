@@ -26,7 +26,7 @@ use rmcp::model::{
     ConstString as _, Cursor, ElicitationAction, ErrorCode, GetPromptRequestMethod, GetPromptRequestParams, GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, ListPromptsResult,
     ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams, PromptListChangedNotification, PromptReference, ProtocolVersion,
     ReadResourceRequestMethod, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Reference, ResourceListChangedNotification, ResourceTemplateReference, ResourceUpdatedNotification,
-    ResourceUpdatedNotificationParam, ServerCapabilities, ServerCapabilitiesBuilder, ServerConfig, ServerNotification, Tool, ToolListChangedNotification, UpdateTaskParams,
+    ResourceUpdatedNotificationParam, ServerCapabilities, ServerConfig, ServerNotification, Tool, ToolListChangedNotification, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::task_manager::TaskManager;
@@ -41,7 +41,7 @@ use validated::Validated;
 use self::resources::{ResourceRouter, Resources};
 use self::tools::{ToolCall, Violation};
 use crate::errors::{Next, Remedy, ToolError, fail};
-use crate::{Hub, HubService, McpError};
+use crate::{Hub, McpError, Publisher};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -299,9 +299,7 @@ where A: Server
     ) -> Result<Self, A::Error> {
         let routers = Routers { notifier, tracker: TaskTracker::new(), always_load, tools: Arc::default(), prompts: Arc::default(), resources: Arc::default(), completions: Arc::default() };
         let app = build(routers.clone()).await?;
-        let tools = routers.tools.load().is_some();
-        let resources = routers.resources.load().is_some();
-        let enabled = ServerCapabilities::builder()
+        let capabilities = ServerCapabilities::builder()
             .enable_completions()
             .enable_prompts()
             .enable_prompts_list_changed()
@@ -310,16 +308,9 @@ where A: Server
             .enable_resources_subscribe()
             .enable_tools()
             .enable_tool_list_changed()
-            .enable_tasks();
-        let served = ServerCapabilitiesBuilder {
-            completions: enabled.completions.filter(|_| resources || routers.completions.load().is_some()),
-            prompts: enabled.prompts.filter(|_| routers.prompts.load().is_some()),
-            resources: enabled.resources.filter(|_| resources),
-            tools: enabled.tools.filter(|_| tools),
-            extensions: enabled.extensions.filter(|_| tools && task_after.is_some()),
-            ..enabled
-        };
-        let info = instructions.into_iter().fold(ServerConfig::new(served.build()).with_server_info(identity), ServerConfig::with_instructions);
+            .enable_tasks()
+            .build();
+        let info = instructions.into_iter().fold(ServerConfig::new(capabilities).with_server_info(identity), ServerConfig::with_instructions);
         let ttl_ms = cache_ttl.map(|ttl| ttl.as_millis().saturating_cast());
         Ok(Self { app, info, routers, page, retention, task_after, versions, ttl_ms, cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
     }
@@ -337,14 +328,25 @@ where A: Server
 impl<A> ServerHandler for Router<A>
 where A: Server
 {
-    fn get_info(&self) -> ServerConfig { self.info.clone() }
+    fn get_info(&self) -> ServerConfig {
+        let tools = self.routers.tools.load().is_some();
+        let resources = self.routers.resources.load().is_some();
+        let mut config = self.info.clone();
+        let capabilities = &mut config.capabilities;
+        capabilities.completions.take_if(|_| !resources && self.routers.completions.load().is_none());
+        capabilities.prompts.take_if(|_| self.routers.prompts.load().is_none());
+        capabilities.resources.take_if(|_| !resources);
+        capabilities.tools.take_if(|_| !tools);
+        capabilities.extensions.take_if(|_| !tools || self.task_after.is_none());
+        config
+    }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { Cow::Borrowed(self.versions) }
 
     async fn complete(&self, request: CompleteRequestParams, _: RequestContext<RoleServer>) -> Result<CompleteResult, ErrorData> {
-        self.info.capabilities.completions.is_some().ok_or_else(ErrorData::method_not_found::<CompleteRequestMethod>)?;
         let completions = self.routers.completions.load_full();
         let resources = self.routers.resources.load_full();
+        (completions.is_some() || resources.is_some()).ok_or_else(ErrorData::method_not_found::<CompleteRequestMethod>)?;
         let completer = match &request.r#ref {
             Reference::Prompt(PromptReference { name, .. }) => completions.as_deref().and_then(|router| router.prompts.get(name)),
             Reference::Resource(ResourceTemplateReference { uri, .. }) => resources.as_deref().and_then(|resources| resources.templates.get(uri)).map(|(_, complete)| complete),
@@ -418,9 +420,14 @@ where A: Server
     fn cancel_task(&self, request: CancelTaskParams, _: RequestContext<RoleServer>) -> impl Future<Output = Result<(), ErrorData>> + Send { ready(self.tasks.cancel_task(&request.task_id)) }
 }
 
-impl<A> HubService for Router<A>
+impl<A> Publisher for Router<A>
 where A: Server
 {
+    fn accepts(&self, uri: &str) -> Result<(), McpError> {
+        let resources = self.routers.resources.load();
+        resources.as_ref().ok_or_else(|| McpError::ResourceNotFound { uri: uri.to_owned() })?.resolve(self.app.clone(), uri, |route| &route.accepts)
+    }
+
     fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> {
         let resources = self.routers.resources.load_full().ok_or_else(|| McpError::ResourceNotFound { uri: uri.to_owned() })?;
         let subscribing = resources.resolve(self.app.clone(), uri, |route| &route.subscribe)?;

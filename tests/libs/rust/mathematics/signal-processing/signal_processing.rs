@@ -1,10 +1,10 @@
-#![feature(default_field_values, integer_casts)]
+#![feature(array_try_map, default_field_values, integer_casts)]
 
 use core::fmt::Debug;
 use core::iter;
 use core::range::RangeInclusive;
 
-use approx::{AbsDiffEq, assert_abs_diff_eq};
+use approx::AbsDiffEq;
 use ndarray::Array1;
 use rasm_signal_processing::{Band, Rate, Samples, Series, SpectraError};
 use uom::si::f64::Frequency;
@@ -23,7 +23,8 @@ fn close<T>(actual: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>, ex
 where T: AbsDiffEq<Epsilon = f64> + Debug {
     let (actual, expected) = (actual.into_iter(), expected.into_iter());
     assert_eq!(actual.len(), expected.len(), "value count");
-    iter::zip(actual, expected).for_each(|(got, want)| assert_abs_diff_eq!(got, want, epsilon = epsilon));
+    let mismatch = iter::zip(actual, expected).enumerate().find(|(_, (got, want))| !got.abs_diff_eq(want, epsilon));
+    assert_eq!(mismatch, None, "(index, (actual, expected)) exceeds epsilon {epsilon}");
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

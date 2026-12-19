@@ -3,41 +3,24 @@ use core::ops::ControlFlow;
 
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
-use clippy_utils::source::snippet_with_applicability;
+use clippy_utils::source::{snippet_opt, snippet_with_applicability};
+use clippy_utils::sugg::Sugg;
 use clippy_utils::ty::is_copy;
-use clippy_utils::{get_parent_expr, sym};
+use clippy_utils::{fn_def_id_with_node_args, get_parent_expr, sym};
 use rustc_data_structures::fx::FxHashSet;
+use rustc_data_structures::smallvec::SmallVec;
 use rustc_errors::Applicability;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{BorrowKind, Expr, ExprKind, Mutability};
+use rustc_hir::{BorrowKind, Expr, ExprKind, GenericArg, Mutability, QPath};
 use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::adjustment::{Adjust, AutoBorrow};
-use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ClauseKind, EarlyBinder, FnSig, GenericArg, GenericArgs, ParamTy, ProjectionClause, Ty, Unnormalized};
-use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt as _;
-use rustc_trait_selection::traits::{Obligation, ObligationCause};
+use rustc_middle::ty::{self, CallerBoundsIterator as _, ClauseKind, EarlyBinder, Ty};
+use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
 use crate::definitions::{item_path, path, paths};
 use crate::origins::expanded_externally;
 use crate::report::{emit, suggest};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Slot<'tcx> {
-    signature: FnSig<'tcx>,
-    arguments: GenericArgs<'tcx>,
-    position: usize,
-    parameter: ParamTy,
-    projections: Vec<ProjectionClause<'tcx>>,
-    clauses: Vec<Clause<'tcx>>,
-}
-
-struct Stripped<'tcx> {
-    inner: &'tcx Expr<'tcx>,
-    borrows: Vec<Mutability>,
-    prefix: String,
-    conversion: Option<DefId>,
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -90,12 +73,26 @@ lint!(|tcx, _| Pass {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn called<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(DefId, GenericArgs<'tcx>, Vec<&'tcx Expr<'tcx>>)> {
-    let typeck = cx.typeck_results();
-    match expr.kind {
-        ExprKind::Call(callee, arguments) if let ty::FnDef(called, _) = *typeck.expr_ty(callee).kind() => Some((called, typeck.node_args(callee.hir_id), arguments.iter().collect())),
-        ExprKind::MethodCall(_, receiver, arguments, _) => Some((typeck.type_dependent_def_id(expr.hir_id)?, typeck.node_args(expr.hir_id), iter::once(receiver).chain(arguments).collect())),
-        _ => None,
+impl Pass {
+    fn conversion<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(DefId, &'tcx Expr<'tcx>)> {
+        let argument = match expr.kind {
+            ExprKind::Call(_, [argument]) | ExprKind::MethodCall(_, argument, [], _) => Some(argument),
+            _ => None,
+        }?;
+        let conversion = fn_def_id_with_node_args(cx, expr).map(|(item, _)| item).or_else(|| match expr.kind {
+            ExprKind::Call(callee @ Expr { kind: ExprKind::Path(_), .. }, _) if let ty::FnDef(called, _) = *cx.typeck_results().expr_ty(callee).kind() => Some(called),
+            _ => None,
+        })?;
+        (self.conversions.contains(&conversion) || conversion.is_diag_item(cx, sym::box_assume_init_into_vec_unsafe)).then(|| {
+            let operand = match argument.kind {
+                ExprKind::Call(callee, [_, array @ Expr { kind: ExprKind::Array(_), .. }])
+                    if let ty::FnDef(called, _) = *cx.typeck_results().expr_ty(callee).kind()
+                        && self.boxed == Some(called) =>
+                    array,
+                _ => argument,
+            };
+            (conversion, operand)
+        })
     }
 }
 
@@ -103,54 +100,69 @@ fn called<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(DefId
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        fn substituted<'tcx>(
-            cx: &LateContext<'tcx>,
-            slot: &Slot<'tcx>,
-            replaced: FxHashSet<u32>,
-            arguments: Vec<GenericArg<'tcx>>,
-            (parameter, replacement): (ParamTy, Ty<'tcx>),
-        ) -> Option<Vec<GenericArg<'tcx>>> {
-            let tcx = cx.tcx;
-            let held = parameter.to_ty(tcx);
-            slot.signature.inputs_and_output.iter().enumerate().all(|(index, input)| (replaced.is_empty() && index == slot.position) || !input.contains(held)).then_some(())?;
-            let arguments = arguments.into_iter().enumerate().map(|(index, argument)| if index == parameter.index as usize { GenericArg::from(replacement) } else { argument }).collect::<Vec<_>>();
-            let pending = if replaced.contains(&parameter.index) { &[][..] } else { &*slot.projections };
-            let replaced = replaced.into_iter().chain([parameter.index]).collect::<FxHashSet<_>>();
-            pending
+        let tcx = cx.tcx;
+        let finding: Option<_> = try {
+            let (conversion, first_operand) = self.conversion(cx, expr)?;
+            let borrowing = iter::successors(get_parent_expr(cx, expr), |parent| get_parent_expr(cx, parent))
+                .map_while(|parent| match parent.kind {
+                    ExprKind::AddrOf(BorrowKind::Ref, mutability, _) => Some((parent, mutability)),
+                    _ => None,
+                })
+                .collect::<SmallVec<[_; 4]>>();
+            let written = borrowing.last().map_or(expr, |&(parent, _)| parent);
+            let call = get_parent_expr(cx, written).filter(|call| !expanded_externally(cx, call.span))?;
+            let is_written = |argument: &Expr<'_>| argument.hir_id == written.hir_id;
+            let (segment, position) = match call.kind {
+                ExprKind::Call(Expr { kind: ExprKind::Path(QPath::Resolved(_, path)), .. }, args) => path.segments.last().zip(args.iter().position(is_written)),
+                ExprKind::Call(Expr { kind: ExprKind::Path(QPath::TypeRelative(_, segment)), .. }, args) => Some(*segment).zip(args.iter().position(is_written)),
+                ExprKind::MethodCall(segment, _, args, _) => Some(segment).zip(args.iter().position(is_written).map(|index| index + 1)),
+                _ => None,
+            }?;
+            let (callee, arguments) = fn_def_id_with_node_args(cx, call)?;
+            let signature = tcx.fn_sig(callee).instantiate_identity().skip_normalization().skip_binder();
+            let parameter = match signature.inputs().get(position).copied().map(Ty::kind) {
+                Some(&ty::Param(parameter)) => Some(parameter),
+                _ => None,
+            }?;
+            let generics = tcx.generics_of(callee);
+            let first_type = generics.parent_count + generics.own_params.iter().take_while(|generic| matches!(generic.kind, ty::GenericParamDefKind::Lifetime)).count();
+            let index = parameter.index as usize;
+            let fixed = |slot: usize| {
+                slot < first_type
+                    || segment
+                        .args()
+                        .args
+                        .iter()
+                        .filter(|argument| !matches!(argument, GenericArg::Lifetime(_)))
+                        .nth(slot - first_type)
+                        .is_some_and(|argument| !matches!(argument, GenericArg::Infer(_)))
+            };
+            let used = |ty: Ty<'tcx>| signature.inputs_and_output.iter().enumerate().any(|(slot, input)| slot != position && input.contains(ty));
+            (!fixed(index) && !used(parameter.to_ty(tcx))).then_some(())?;
+            let env = tcx.param_env(callee);
+            let lang = tcx.lang_items();
+            let trivial_bounds = [lang.destruct_trait(), lang.sized_trait(), lang.meta_sized_trait()];
+            env.caller_bounds()
+                .trait_clauses(tcx)
+                .with_self_ty(parameter.to_ty(tcx))
                 .iter()
-                .filter_map(|projection| match projection.term.as_type()?.kind() {
-                    &ty::Param(projected) if projection.projection_term.self_ty() == held => tcx
-                        .try_normalize_erasing_regions(cx.typing_env(), Unnormalized::new(projection.projection_term.with_replaced_self_ty(tcx, replacement).expect_ty().to_ty(tcx, ty::IsRigid::No)))
-                        .ok()
-                        .map(|normalized| (projected, normalized)),
+                .any(|bound| {
+                    let bound = bound.def_id();
+                    !trivial_bounds.contains(&Some(bound)) && !bound.is_diag_item(cx, sym::Any)
+                })
+                .then_some(())?;
+            let is_const = tcx.hir_is_inside_const_context(call.hir_id);
+            let clauses = env.caller_bounds().all_clauses(tcx).iter().filter(|clause| is_const || !matches!(clause.kind().skip_binder(), ClauseKind::HostEffect(_))).collect::<Vec<_>>();
+            let inferred = clauses
+                .iter()
+                .filter_map(|clause| clause.as_projection_clause()?.skip_binder().term.as_type())
+                .filter_map(|projected| match projected.kind() {
+                    ty::Param(projected) if !fixed(projected.index as usize) && !used(projected.to_ty(tcx)) => Some(projected.index as usize),
                     _ => None,
                 })
-                .try_fold((replaced, arguments), |(replaced, arguments), (projected, normalized)| {
-                    if arguments[projected.index as usize] == GenericArg::from(normalized) {
-                        Some((replaced, arguments))
-                    } else {
-                        substituted(cx, slot, replaced.clone(), arguments, (projected, normalized)).map(|arguments| (replaced, arguments))
-                    }
-                })
-                .map(|(_, arguments)| arguments)
-        }
-
-        fn stripped<'tcx>(pass: &Pass, cx: &LateContext<'tcx>, slot: &Slot<'tcx>, held: Stripped<'tcx>) -> Stripped<'tcx> {
-            let tcx = cx.tcx;
+                .collect::<FxHashSet<_>>();
             let typeck = cx.typeck_results();
-            let next: Option<Stripped<'tcx>> = try {
-                let (conversion, _, arguments) = called(cx, held.inner)?;
-                let argument = match arguments[..] {
-                    [argument] if pass.conversions.contains(&conversion) || conversion.is_diag_item(cx, sym::box_assume_init_into_vec_unsafe) => Some(argument),
-                    _ => None,
-                }?;
-                let inner = match argument.kind {
-                    ExprKind::Call(callee, [_, array @ Expr { kind: ExprKind::Array(_), .. }])
-                        if let ty::FnDef(called, _) = *typeck.expr_ty(callee).kind()
-                            && pass.boxed == Some(called) =>
-                        array,
-                    _ => argument,
-                };
+            let accepted = |inner: &'tcx Expr<'tcx>, previous: &[Mutability]| {
                 let borrows = typeck
                     .expr_adjustments(inner)
                     .iter()
@@ -158,84 +170,43 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         Adjust::Borrow(AutoBorrow::Ref(mutability)) => Some(mutability.into()),
                         _ => None,
                     })
-                    .chain(held.borrows.iter().copied())
-                    .collect::<Vec<Mutability>>();
-                let wrapped = borrows.iter().try_fold((typeck.expr_ty(inner), String::new()), |(wrapped, prefix), &mutability| {
-                    if is_copy(cx, wrapped) {
-                        ControlFlow::Break((wrapped, prefix))
-                    } else {
-                        ControlFlow::Continue((Ty::new_ref(tcx, tcx.lifetimes.re_erased, wrapped, mutability), format!("&{}{prefix}", mutability.prefix_str())))
-                    }
+                    .chain(previous.iter().copied())
+                    .collect::<SmallVec<[_; 4]>>();
+                let applied = borrows.iter().try_fold((typeck.expr_ty(inner), 0), |(wrapped, count), &mutability| match wrapped {
+                    copy if is_copy(cx, copy) => ControlFlow::Break((wrapped, count)),
+                    _ => ControlFlow::Continue((Ty::new_ref(tcx, tcx.lifetimes.re_erased, wrapped, mutability), count + 1)),
                 });
-                let (ControlFlow::Break((replacement, prefix)) | ControlFlow::Continue((replacement, prefix))) = wrapped;
-                let substitution = substituted(cx, slot, FxHashSet::default(), slot.arguments.as_slice().to_vec(), (slot.parameter, replacement))?;
-                slot.clauses
-                    .iter()
-                    .all(|&clause| {
-                        tcx.infer_ctxt().build(cx.typing_mode()).predicate_must_hold_modulo_regions(&Obligation::new(
-                            tcx,
-                            ObligationCause::dummy(),
-                            cx.param_env,
-                            EarlyBinder::bind(tcx, clause).instantiate(tcx, &*substitution).skip_normalization(),
-                        ))
-                    })
-                    .then_some(())?;
-                Stripped { inner, borrows, prefix, conversion: held.conversion.or(Some(conversion)) }
+                let (ControlFlow::Break((replacement, count)) | ControlFlow::Continue((replacement, count))) = applied;
+                let infcx = tcx.infer_ctxt().build(cx.typing_mode());
+                let obligations = ObligationCtxt::new(&infcx);
+                let substituted = tcx.mk_args_from_iter(arguments.iter().enumerate().map(|(other, original)| match other {
+                    other if other == index => replacement.into(),
+                    other if inferred.contains(&other) => infcx.next_ty_var(written.span).into(),
+                    _ => original,
+                }));
+                obligations.register_obligations(
+                    clauses.iter().map(|&clause| Obligation::new(tcx, ObligationCause::dummy(), cx.param_env, EarlyBinder::bind(tcx, clause).instantiate(tcx, substituted).skip_normalization())),
+                );
+                obligations.evaluate_obligations_error_on_ambiguity().no_errors().then_some((inner, borrows, count))
             };
-            next.map_or(held, |next| stripped(pass, cx, slot, next))
-        }
-
-        let tcx = cx.tcx;
-        let chain = iter::successors(Some(expr), |held| get_parent_expr(cx, held).filter(|parent| matches!(parent.kind, ExprKind::AddrOf(BorrowKind::Ref, ..)))).collect::<Vec<_>>();
-        let written = chain.last().copied().unwrap_or(expr);
-        let borrows = chain
-            .iter()
-            .skip(1)
-            .filter_map(|parent| match parent.kind {
-                ExprKind::AddrOf(_, mutability, _) => Some(mutability),
-                _ => None,
-            })
-            .collect();
-        if let Some(call) = get_parent_expr(cx, written)
-            && !expanded_externally(cx, call.span)
-            && let Some((callee, arguments, passed)) = called(cx, call)
-            && let Some(position) = passed.iter().position(|argument| argument.hir_id == written.hir_id)
-            && let signature = tcx.fn_sig(callee).instantiate_identity().skip_normalization().skip_binder()
-            && let Some(&ty::Param(parameter)) = signature.inputs().get(position).copied().map(Ty::kind)
-            && let clauses = tcx
-                .param_env(callee)
-                .caller_bounds()
-                .all_clauses(tcx)
-                .iter()
-                .filter(|clause| tcx.hir_is_inside_const_context(call.hir_id) || !matches!(clause.kind().skip_binder(), ClauseKind::HostEffect(_)))
-                .collect::<Vec<_>>()
-            && !clauses
-                .iter()
-                .filter_map(|clause| match clause.kind().skip_binder() {
-                    ClauseKind::Trait(bound) if bound.trait_ref.self_ty() == parameter.to_ty(tcx) => Some(bound.trait_ref.def_id),
-                    _ => None,
-                })
-                .all(|bound| [tcx.lang_items().destruct_trait(), tcx.lang_items().sized_trait(), tcx.lang_items().meta_sized_trait()].contains(&Some(bound)) || bound.is_diag_item(cx, sym::Any))
-            && let slot = (Slot {
-                signature,
-                arguments,
-                position,
-                parameter,
-                projections: clauses
-                    .iter()
-                    .filter_map(|clause| match clause.kind().skip_binder() {
-                        ClauseKind::Projection(projection) => Some(projection),
-                        _ => None,
-                    })
-                    .collect(),
-                clauses,
-            })
-            && let Stripped { inner, prefix, conversion: Some(conversion), .. } = stripped(self, cx, &slot, Stripped { inner: expr, borrows, prefix: String::new(), conversion: None })
-        {
+            let written_borrows = borrowing.into_iter().map(|(_, mutability)| mutability).collect::<SmallVec<[_; 4]>>();
+            let (inner, references, applied) =
+                iter::successors(accepted(first_operand, &written_borrows), |(inner, references, _)| self.conversion(cx, inner).and_then(|(_, next)| accepted(next, references))).last()?;
+            (conversion, callee, written, inner, references, applied)
+        };
+        finding.into_iter().for_each(|(conversion, callee, written, inner, references, applied)| {
             let mut applicability = Applicability::MachineApplicable;
+            let suffix = written.span.with_lo(inner.span.hi());
+            let borrow = |operand: Sugg<'_>, &mutability| match mutability {
+                Mutability::Not => operand.addr(),
+                Mutability::Mut => operand.mut_addr(),
+            };
             let (span, replacement) = match expr.kind {
-                ExprKind::MethodCall(..) if written.hir_id == expr.hir_id && prefix.is_empty() => (written.span.with_lo(inner.span.hi()), String::new()),
-                _ => (written.span, format!("{prefix}{}", snippet_with_applicability(cx, inner.span, "..", &mut applicability))),
+                ExprKind::MethodCall(..)
+                    if written.hir_id == expr.hir_id && applied == 0 && inner.span.ctxt() == written.span.ctxt() && snippet_opt(cx, suffix).is_some_and(|text| text.trim_start().starts_with('.')) =>
+                    (suffix, String::new()),
+                _ if applied == 0 => (written.span, snippet_with_applicability(cx, inner.span, "..", &mut applicability).into_owned()),
+                _ => (written.span, references[..applied].iter().fold(Sugg::hir_with_applicability(cx, inner, "..", &mut applicability), borrow).to_string()),
             };
             emit(
                 cx,
@@ -247,6 +218,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     suggest(cx, written.hir_id, diag, span, "pass the input itself", replacement, applicability);
                 },
             );
-        }
+        });
     }
 }

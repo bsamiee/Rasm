@@ -138,7 +138,11 @@ fn main() -> ExitCode {
                 Scenario::Partial => fixed(vec![Ok(named(1, "before")), Ok(Row::Partial(Partial)), Ok(named(3, "after"))]),
                 Scenario::ItemFailure => fixed(vec![Ok(named(1, "before")), Err(Failure::Item), Ok(named(3, "after"))]),
             };
-            Ok(rows.chain(stream::pending().take(usize::from(matches!(scenario, Scenario::Held)))))
+            let tail = match scenario {
+                Scenario::Held => stream::pending().left_stream(),
+                Scenario::Rows | Scenario::Nested | Scenario::Tuple | Scenario::Nonfinite | Scenario::Columns | Scenario::Partial | Scenario::ItemFailure => stream::empty().right_stream(),
+            };
+            Ok(rows.chain(tail))
         },
     )
 }

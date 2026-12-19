@@ -12,7 +12,7 @@ use rasm_form_finding::{FormError, Network, Node};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct GroundedNet {
     nodes: Vec<Node>,
     edges: Vec<[usize; 2]>,

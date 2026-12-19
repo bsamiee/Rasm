@@ -6,7 +6,7 @@ use std::sync::Arc;
 use color::{OpaqueColor, Srgb};
 use criterion::Throughput;
 use image::RgbaImage;
-use itertools::{iproduct, join};
+use itertools::{Itertools as _, iproduct};
 use jiff::Timestamp;
 use krilla::metadata::Metadata;
 use kurbo::{Affine, Rect, Shape as _, Vec2};
@@ -83,7 +83,7 @@ impl Drawing {
                 let size = must(StrictlyPositiveFinite::new(f64::from(POINTS)));
                 let variations: Arc<[_]> = Arc::from([]);
                 let mark = |sheet, row| {
-                    let text = line(sheet, row);
+                    let text = line(sheet, row, "masonry");
                     let glyphs = text
                         .char_indices()
                         .map(|(start, character)| {
@@ -162,10 +162,30 @@ struct Proofs {
 }
 
 struct Plan {
-    pages: usize,
     document: Document,
     count: usize,
     area: f64,
+}
+
+impl Plan {
+    fn new(count: u32) -> Self {
+        let mut generator = ChaCha8Rng::seed_from_u64(7);
+        let rectangles = (0..count).map(|index| {
+            let origin = (f64::from(24 + 22 * (index % 25)), f64::from(24 + 18 * (index / 25 % 40)));
+            Rect::from_origin_size(origin, (f64::from(generator.random_range(4_u32..20)), f64::from(generator.random_range(4_u32..16))))
+        });
+        let (pages, areas): (Vec<_>, Vec<_>) = rectangles
+            .chunks(1_000)
+            .into_iter()
+            .map(|chunk| {
+                let group = chunk.collect_vec();
+                let area = group.iter().map(Rect::area).sum::<f64>();
+                (sheet_page(group.into_iter().map(filled)), area)
+            })
+            .unzip();
+        let pages = must(NEVec::try_from_vec(pages).ok_or("plan holds a page"));
+        Self { document: must(author(pages, &options())), count: must(usize::try_from(count)), area: areas.into_iter().sum() }
+    }
 }
 
 struct Specification {
@@ -178,12 +198,6 @@ struct Assembly {
     parts: NEVec<Part>,
     pages: usize,
     expected: u64,
-}
-
-struct Revisions {
-    pages: usize,
-    earlier: Document,
-    later: Document,
 }
 
 struct PageMetadata {
@@ -218,11 +232,17 @@ fn sheet_page(elements: impl IntoIterator<Item = Element>) -> Page {
 
 fn filled(rectangle: Rect) -> Element { Element::Fill { region: must(Region::new(rectangle, FillRule::NonZero, TOLERANCE)), color: BLACK, .. } }
 
-fn line(sheet: u32, row: u32) -> String { format!("P{sheet:03}-R{row:02} Section {} masonry tolerance {} mm", row + 1, 5 + row % 7) }
+fn line(sheet: u32, row: u32, material: &str) -> String { format!("P{sheet:03}-R{row:02} Section {} {material} tolerance {} mm", row + 1, 5 + row % 7) }
 
-fn probed(document: &Document, page: usize, probes: &[Probe]) -> Result<Vec<[u8; 3]>, Refused> {
-    let image = render(document, page, &raster(PROBE_DPI)).or_refuse("probe render")?;
-    probes.iter().map(|probe| probe.sampled(PROBE_DPI, &image)).collect::<Result<_, _>>()
+fn probed(document: &Document, probes: &[Probe]) -> Result<u64, Refused> {
+    let raster = raster(PROBE_DPI);
+    [0, document.page_count() - 1]
+        .into_iter()
+        .map(|page| {
+            let image = render(document, page, &raster).or_refuse("probe render")?;
+            probes.iter().map(|probe| probe.sampled(PROBE_DPI, &image)).collect::<Result<Vec<_>, _>>()
+        })
+        .process_results(|pages| digest(pages.flatten()))
 }
 
 fn specification(pages: u32) -> (Document, Vec<String>) {
@@ -231,16 +251,15 @@ fn specification(pages: u32) -> (Document, Vec<String>) {
     let font = must(structure.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier" }));
     let (kids, text): (Vec<_>, Vec<_>) = (0..pages)
         .map(|page| {
-            let mut text = String::new();
             let mut operators = String::new();
-            (0..ROWS).for_each(|row| {
-                let start = text.len();
-                must(write!(text, "P{page:03}-R{row:02} Section {} masonry concrete tolerance {} mm", row + 1, 5 + row % 7));
-                let (_, entry) = text.split_at(start);
-                must(writeln!(operators, "BT /F1 10 Tf 36 {} Td ({entry}) Tj ET", 750 - row * 14));
-                text.push('\n');
-            });
-            text.truncate(text.len() - 1);
+            let text = (0_u32..)
+                .take(ROWS)
+                .map(|row| {
+                    let entry = line(page, row, "masonry concrete");
+                    must(writeln!(operators, "BT /F1 10 Tf 36 {} Td ({entry}) Tj ET", 750 - 14 * row));
+                    entry
+                })
+                .join("\n");
             let mut content = Stream::new(Dictionary::new(), operators.into_bytes());
             must(content.compress());
             let contents = must(structure.try_add_object(content));
@@ -264,7 +283,7 @@ fn specification(pages: u32) -> (Document, Vec<String>) {
 
 fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
     let [width, height] = SHEET.map(|side| side as f32);
-    let pages = spans
+    spans
         .iter()
         .map(|page| {
             Refused::equal(page.len(), ROWS, "each content-stream row extracts as one span")?;
@@ -276,15 +295,14 @@ fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
                 "spans keep the left margin inside the page",
             )?;
             Refused::unless(page.array_windows().all(|[upper, lower]| (12.0..=16.0).contains(&(upper.bbox.y - lower.bbox.y).abs())), "spans keep the 14-point row pitch")
-                .map(|()| join(page.iter().map(|span| span.text.as_str()), "\n"))
+                .map(|()| page.iter().map(|span| span.text.as_str()).join("\n"))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(digest(pages))
+        .process_results(|pages| digest(pages))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Drawing::VARIANTS, PAGES),
         |(&drawing, count)| Id::new("pdf-author", drawing.into(), Size::new(u64::from(count), "pages")),
@@ -297,12 +315,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             match survey.drawing {
                 Drawing::Linework => Ok(()),
                 Drawing::Glyphs => Refused::unless(
-                    extract(document, [0], PdfDocument::extract_text).or_refuse("authored text")?.first().is_some_and(|text| text.contains(&line(0, 0))),
+                    extract(document, [0], PdfDocument::extract_text).or_refuse("authored text")?.first().is_some_and(|text| text.contains(&line(0, 0, "masonry"))),
                     "glyph runs extract to their text",
                 ),
             }?;
-            let colors = [0, pages - 1].into_iter().map(|page| probed(document, page, survey.drawing.probes())).collect::<Result<Vec<_>, _>>()?;
-            Ok(digest(colors.into_iter().flatten()))
+            probed(document, survey.drawing.probes())
         },
     )
     .map(Case::pooled)
@@ -324,27 +341,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(images.len(), proofs.document.page_count(), "rendered page count")?;
             let size = SHEET.map(|side| (side * proofs.dpi).div_ceil(72));
             Refused::unless(images.iter().all(|image| <[u32; 2]>::from(image.dimensions()) == size), "raster size follows the resolution")?;
-            let colors = images.iter().flat_map(|image| proofs.probes.iter().map(|probe| probe.sampled(proofs.dpi, image))).collect::<Result<Vec<_>, _>>()?;
-            Ok(digest(colors))
+            images.iter().flat_map(|image| proofs.probes.iter().map(|probe| probe.sampled(proofs.dpi, image))).process_results(|colors| digest(colors))
         },
     ))
     .chain(
         Case::new(
             [1_000_u32, 100_000],
             |count| Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")),
-            |count| {
-                let mut generator = ChaCha8Rng::seed_from_u64(7);
-                let rectangles = (0..count)
-                    .map(|index| {
-                        let origin = (f64::from(24 + 22 * (index % 25)), f64::from(24 + 18 * (index / 25 % 40)));
-                        Rect::from_origin_size(origin, (f64::from(generator.random_range(4_u32..20)), f64::from(generator.random_range(4_u32..16))))
-                    })
-                    .collect::<Vec<_>>();
-                let sheets = rectangles.chunks(1_000).map(|chunk| sheet_page(chunk.iter().copied().map(filled)));
-                let pages = must(NEVec::try_from_vec(sheets.collect()).ok_or("plan holds a page"));
-                Plan { pages: pages.len().get(), document: must(author(pages, &options())), count: rectangles.len(), area: rectangles.iter().map(Rect::area).sum() }
-            },
-            |plan| paths(&plan.document, 0..plan.pages, None, TOLERANCE),
+            Plan::new,
+            |plan| paths(&plan.document, 0..plan.document.page_count(), None, TOLERANCE),
             |plan, traced| {
                 let (count, area) = traced
                     .as_ref()
@@ -399,22 +404,18 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             PAGES,
             |count| Id::new("pdf-edit", "overlay", Size::new(u64::from(count), "pages")),
-            |count| {
-                let [earlier, later] = [0, 1].map(|revision| must(author(Drawing::Linework.pages(count, revision), &options())));
-                Revisions { pages: earlier.page_count(), earlier, later }
-            },
-            |revisions| overlay(&revisions.earlier, &revisions.later, (0..revisions.pages).map(|page| (page, page)), [OpaqueColor::new([1.0, 0.0, 0.0]), BLUE]),
-            |revisions, overlaid| {
+            |count| [0, 1].map(|revision| must(author(Drawing::Linework.pages(count, revision), &options()))),
+            |[earlier, later]| overlay(earlier, later, (0..earlier.page_count()).map(|page| (page, page)), [OpaqueColor::new([1.0, 0.0, 0.0]), BLUE]),
+            |[earlier, _], overlaid| {
                 let document = overlaid.as_ref().or_refuse("pdf overlay")?;
-                Refused::equal(document.page_count(), revisions.pages, "overlay sheet count")?;
+                Refused::equal(document.page_count(), earlier.page_count(), "overlay sheet count")?;
                 let probes = [TITLE, MARGIN, CELL, Probe { x: 60, y: 102, color: [u8::MAX, 0, 0], fact: "earlier-only marker takes the first revision color" }, Probe {
                     x: 108,
                     y: 102,
                     color: [0, 0, u8::MAX],
                     fact: "later-only marker takes the second revision color",
                 }];
-                let colors = [0, revisions.pages - 1].into_iter().map(|page| probed(document, page, &probes)).collect::<Result<Vec<_>, _>>()?;
-                Ok(digest(colors.into_iter().flatten()))
+                probed(document, &probes)
             },
         )
         .map(Case::pooled),

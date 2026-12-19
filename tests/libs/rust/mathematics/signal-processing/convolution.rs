@@ -2,6 +2,7 @@ use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use ndarray_conv::{ConvMode, PaddingMode};
+use proptest::array::uniform;
 use proptest::collection::vec;
 use proptest::property_test;
 use rasm_signal_processing::SpectraError;
@@ -21,8 +22,8 @@ fn direct(data: &[f64], kernel: &[f64], product: Product, start: i32, count: usi
     };
     (0..count).map(move |output_index| {
         let index = i64::from(start) + (output_index * stride).strict_cast::<i64>();
-        let positions = iter::successors(Some(index), |position| Some(position + direction));
-        iter::zip(kernel, positions).filter_map(|(value, position)| usize::try_from(position).ok().and_then(|sample_index| data.get(sample_index)).map(|sample| sample * value)).sum()
+        let positions = (0_i64..).map(|tap| index + direction * tap);
+        iter::zip(kernel, positions).filter_map(|(value, position)| data.get(usize::try_from(position).ok()?).map(|sample| sample * value)).sum()
     })
 }
 
@@ -57,35 +58,31 @@ fn padded_correlation_reads_the_actual_extended_border(#[case] padding: PaddingM
 }
 
 #[property_test]
-fn full_convolution_is_commutative_and_matches_independent_polynomial_product(
-    #[strategy = vec(-5.0_f64..5.0, 1..20)] first: Vec<f64>,
-    #[strategy = vec(-5.0_f64..5.0, 1..20)] right: Vec<f64>,
-) -> Result<(), proptest::test_runner::TestCaseError> {
-    let first_series = series(20.0, first.iter().copied())?;
-    let right_series = series(20.0, right.iter().copied())?;
-    let expected = direct(&first, &right, Product::Convolution, 0, first.len() + right.len() - 1, 1).collect::<Vec<_>>();
-    let actual = convolve(&first_series, &right_series, Product::Convolution, Boundary { .. })?;
-    let reversed = convolve(&right_series, &first_series, Product::Convolution, Boundary { .. })?;
+fn full_convolution_is_commutative_and_matches_independent_polynomial_product(#[strategy = uniform(vec(-5.0_f64..5.0, 1..20))] [left, right]: [Vec<f64>; 2]) {
+    let [left_series, right_series] = [&left, &right].try_map(|samples| series(20.0, samples.iter().copied()))?;
+    let expected = direct(&left, &right, Product::Convolution, 0, left.len() + right.len() - 1, 1).collect::<Vec<_>>();
+    let actual = convolve(&left_series, &right_series, Product::Convolution, Boundary { .. })?;
+    let reversed = convolve(&right_series, &left_series, Product::Convolution, Boundary { .. })?;
     close(actual.series.samples.iter().copied(), expected.iter().copied(), 1.0e-10);
     close(reversed.series.samples.iter().copied(), expected, 1.0e-10);
     assert_abs_diff_eq!(actual.lag.get::<second>(), 0.0);
     assert_abs_diff_eq!(actual.series.rate.get::<hertz>(), 20.0);
-    Ok(())
 }
 
-#[test]
-fn deconvolution_recovers_known_impulse_response_and_lag() -> Result<(), SpectraError> {
-    let result = deconvolve(&series(100.0, [2.0, -0.6, 2.8, 0.6])?, &series(100.0, [1.0, 0.2])?, 0.0)?;
-    close(result.series.samples.iter().copied(), [0.0, 2.0, -1.0, 3.0, 0.0], 1.0e-11);
-    assert_abs_diff_eq!(result.lag.get::<second>(), -0.01);
-    Ok(())
-}
-
-#[test]
-fn wiener_deconvolution_regularizes_flat_spectrum_by_scalar_gain() -> Result<(), SpectraError> {
-    let result = deconvolve(&series(100.0, [2.0, -1.0, 3.0])?, &series(100.0, [1.0])?, 0.25)?;
-    close(result.series.samples.iter().copied(), [1.6, -0.8, 2.4], 1.0e-11);
-    assert_abs_diff_eq!(result.lag.get::<second>(), 0.0);
+#[rstest]
+#[case::impulse_response(&[2.0, -0.6, 2.8, 0.6], &[1.0, 0.2], 0.0, &[0.0, 2.0, -1.0, 3.0, 0.0], -0.01)]
+#[case::wiener_scalar_gain(&[2.0, -1.0, 3.0], &[1.0], 0.25, &[1.6, -0.8, 2.4], 0.0)]
+fn deconvolution_recovers_impulse_response_and_lag(
+    #[case] recording: &[f64],
+    #[case] excitation: &[f64],
+    #[case] regularization: f64,
+    #[case] expected: &[f64],
+    #[case] lag: f64,
+) -> Result<(), SpectraError> {
+    let [recording, excitation] = [recording, excitation].try_map(|samples| series(100.0, samples.iter().copied()))?;
+    let result = deconvolve(&recording, &excitation, regularization)?;
+    close(result.series.samples.iter().copied(), expected.iter().copied(), 1.0e-11);
+    assert_abs_diff_eq!(result.lag.get::<second>(), lag);
     Ok(())
 }
 
@@ -100,10 +97,7 @@ fn zero_power_excitation_and_unexcited_bins_are_distinguished() -> Result<(), Sp
 }
 
 #[rstest]
-#[case(-0.01)]
-#[case(f64::NAN)]
-#[case(f64::INFINITY)]
-fn invalid_regularization_is_refused(#[case] regularization: f64) -> Result<(), SpectraError> {
+fn invalid_regularization_is_refused(#[values(-0.01, f64::NAN, f64::INFINITY)] regularization: f64) -> Result<(), SpectraError> {
     let input = series(100.0, [1.0, 2.0])?;
     assert_matches!(deconvolve(&input, &input, regularization), Err(SpectraError::Regularization { regularization: reported }) if reported.to_bits() == regularization.to_bits());
     Ok(())

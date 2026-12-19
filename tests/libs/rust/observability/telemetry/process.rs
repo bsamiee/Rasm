@@ -1,7 +1,8 @@
-use core::assert_matches;
 use core::panic::Location;
+use core::{assert_matches, iter};
 use std::ffi::OsStr;
 use std::path::Path;
+use std::process::Output;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Arg, Command};
@@ -10,6 +11,7 @@ use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::any_value;
 use rasm_telemetry::process::{Lenient, Options};
+use rasm_testing::process::isolated;
 use rstest::rstest;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
@@ -17,9 +19,19 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::directory;
 use crate::errors::Failure;
-use crate::logs::ndjson;
+use crate::logs::{bodies, ndjson};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const FIXTURE: &str = env!("CARGO_BIN_EXE_telemetry-fixture");
+const EMISSIONS: [&str; 6] = ["visible before reload", "external warning", "fixed error", "visible after reload", "reported filter", "inside request"];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[track_caller]
+fn assert_success(output: &Output) {
+    assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
+}
 
 #[rstest]
 #[case::empty("", None)]
@@ -43,19 +55,11 @@ fn only_sdk_prefixed_variables_are_exported(#[case] variable: &str, #[case] want
 
 #[tokio::test]
 async fn fixture_reports_refused_env_and_reloads_only_unfixed_scope() -> Result<(), Failure> {
-    let directory = directory()?;
-    let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), directory.path()).args(["--log-target", "stderr"]).env("OTEL_TRACES_EXPORTER", "unknown").output().await?;
-    assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
+    let dir = directory()?;
+    let output = isolated(FIXTURE, dir.path()).args(["--log-target", "stderr"]).env("OTEL_TRACES_EXPORTER", "unknown").output().await?;
+    assert_success(&output);
     let records = ndjson(&output.stderr)?;
-    assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
-        "setting ignored, default stands",
-        "visible before reload",
-        "external warning",
-        "fixed error",
-        "visible after reload",
-        "reported filter",
-        "inside request"
-    ]);
+    assert_eq!(bodies(&records).collect::<Vec<_>>(), iter::chain(["setting ignored, default stands"], EMISSIONS).collect::<Vec<_>>());
     assert_eq!(records[0]["attributes"]["setting"], "OTEL_TRACES_EXPORTER");
     assert_eq!(records[0]["attributes"]["value"], "unknown");
     assert_eq!(records[5]["attributes"]["level"], "debug");
@@ -66,18 +70,11 @@ async fn fixture_reports_refused_env_and_reloads_only_unfixed_scope() -> Result<
 #[tokio::test]
 async fn file_target_flushes_ndjson_and_mirrors_only_warning_text_to_stderr() -> Result<(), Failure> {
     let dir = directory()?;
-    let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).arg("--folder").arg(dir.path()).output().await?;
-    assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
+    let output = isolated(FIXTURE, dir.path()).arg("--folder").arg(dir.path()).output().await?;
+    assert_success(&output);
     let file = fs_err::tokio::read_to_string(dir.path().join("telemetry-fixture.log")).await?;
     let records = file.lines().map(serde_json::from_str::<Value>).collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
-        "visible before reload",
-        "external warning",
-        "fixed error",
-        "visible after reload",
-        "reported filter",
-        "inside request"
-    ]);
+    assert_eq!(bodies(&records).collect::<Vec<_>>(), EMISSIONS);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stderr.lines().count(), 2, "unexpected stderr {stderr}");
     assert!(stderr.contains("external warning") && stderr.contains("fixed error"), "expected both warning and error in stderr {stderr}");
@@ -92,7 +89,7 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
     trace_mock.mount(&server).await;
     log_mock.mount(&server).await;
     let dir = directory()?;
-    let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path())
+    let output = isolated(FIXTURE, dir.path())
         .args(["--log-target", "stderr"])
         .env("OTEL_TRACES_EXPORTER", "otlp")
         .env("OTEL_LOGS_EXPORTER", "otlp")
@@ -102,7 +99,7 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
         .env("TRACEPARENT", "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01")
         .output()
         .await?;
-    assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
+    assert_success(&output);
     let received = server.received_requests().await.ok_or(Location::caller())?;
     let [traces, logs] = routes.map(|route| received.iter().find(|request| request.url.path() == route));
     let trace: ExportTraceServiceRequest = traces.ok_or(Location::caller())?.body_json()?;
@@ -133,10 +130,10 @@ fn lenient_parser_preserves_completion_values_of_underlying_parser() -> Result<(
 #[tokio::test]
 async fn missing_file_target_directory_is_reported_and_work_does_not_run() -> Result<(), Failure> {
     let dir = directory()?;
-    let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).output().await?;
+    let output = isolated(FIXTURE, dir.path()).output().await?;
     assert!(!output.status.success(), "file target unexpectedly started without a log directory");
     let records = ndjson(&output.stderr)?;
-    assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec!["command failed"]);
+    assert_eq!(bodies(&records).collect::<Vec<_>>(), ["command failed"]);
     assert_eq!(records[0]["attributes"]["exception.message"], "log target `file` has no folder, pass a log folder");
     Ok(())
 }
@@ -144,7 +141,7 @@ async fn missing_file_target_directory_is_reported_and_work_does_not_run() -> Re
 #[tokio::test]
 async fn installed_panic_hook_exports_real_panic_as_fatal_with_location_and_stacktrace() -> Result<(), Failure> {
     let dir = directory()?;
-    let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).args(["--log-target", "stderr", "--panic-after-start"]).output().await?;
+    let output = isolated(FIXTURE, dir.path()).args(["--log-target", "stderr", "--panic-after-start"]).output().await?;
     assert!(!output.status.success(), "a panicking fixture exited successfully");
     let records = output.stderr.split(|&byte| byte == b'\n').filter(|line| line.starts_with(b"{")).map(serde_json::from_slice::<Value>).collect::<Result<Vec<_>, _>>()?;
     let fatal = records.iter().find(|record| record["severity_number"] == 21).ok_or(Location::caller())?;

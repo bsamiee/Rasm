@@ -1,16 +1,21 @@
+use core::cmp::Ordering;
 use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use average::{Skewness, Variance};
+use itertools::Itertools as _;
 use nonempty_collections::NESlice;
 use rand::RngExt as _;
 use rand_core::{Rng, SeedableRng};
-use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
-use statrs::distribution::{ContinuousCDF as _, Normal, StudentsT};
-use statrs::statistics::{Data, OrderStatistics as _};
+use rayon::iter::{IntoParallelIterator as _, ParallelBridge as _, ParallelIterator as _};
+use statrs::distribution::{Continuous as _, ContinuousCDF as _, Normal, StudentsT};
+use statrs::function::beta::inv_beta_reg;
+use statrs::function::erf::erf_inv;
 
-use crate::{OpenUnitInterval, Sample, StatsError};
+use crate::descriptive::type8;
+use crate::errors::Sample;
+use crate::{OpenUnitInterval, StatsError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,9 +34,17 @@ fn tails(confidence: OpenUnitInterval) -> [f64; 2] {
 }
 
 pub fn interval(moments: &Variance, confidence: OpenUnitInterval) -> Result<RangeInclusive<f64>, StatsError> {
-    let distribution = StudentsT::new(0.0, 1.0, moments.len() as f64 - 1.0).map_err(|source| StatsError::Observations { found: moments.len(), source })?;
-    let lower = distribution.inverse_cdf(tails(confidence)[0]);
-    let [start, last] = [lower, -lower].map(|quantile| quantile.mul_add(moments.error(), moments.mean()));
+    let freedom = moments.len().saturating_sub(1) as f64;
+    let distribution = StudentsT::new(0.0, 1.0, freedom).map_err(|source| StatsError::Observations { found: moments.len(), source })?;
+    let critical = match confidence.into_inner() {
+        level if level < f64::EPSILON.sqrt() => level / (2.0 * distribution.pdf(0.0)),
+        level if level <= 0.5 => {
+            let beta = inv_beta_reg(0.5, freedom * 0.5, level);
+            (freedom * beta / (1.0 - beta)).sqrt()
+        }
+        _ => -distribution.inverse_cdf(tails(confidence)[0]),
+    };
+    let [start, last] = [-critical, critical].map(|quantile| quantile.mul_add(moments.error(), moments.mean()));
     Ok(RangeInclusive { start, last })
 }
 
@@ -54,22 +67,25 @@ where
         (found == 0).ok_or(StatsError::Degenerate { found, sample: Sample::Resamples })
     }
     let count = sample.len().get();
-    let estimates = iter::repeat_with(|| rng.fork())
+    let mut estimates = iter::repeat_with(|| rng.fork())
         .take(resamples.get())
-        .collect::<Vec<R>>()
-        .into_par_iter()
+        .batching(|forks| {
+            let batch = forks.take(64).collect::<Vec<R>>();
+            (!batch.is_empty()).then_some(batch)
+        })
+        .par_bridge()
+        .flat_map_iter(core::convert::identity)
         .map_init(
             || Vec::with_capacity(count),
             |resample, mut fork| {
-                resample.clear();
-                resample.extend(
+                copy_sample(
+                    resample,
                     iter::repeat_with(|| fork.random_range(0..count))
                         .flat_map(|start| {
                             let (before, after) = sample.as_ref().split_at(start);
                             iter::chain(after, before).take(block.get())
                         })
-                        .take(count)
-                        .cloned(),
+                        .take(count),
                 );
                 statistic(resample)
             },
@@ -91,8 +107,8 @@ where
                     || Vec::with_capacity(count),
                     |leftover, group| {
                         let [start, last] = [group, group + 1].map(edge);
-                        leftover.clear();
-                        leftover.extend(sample.iter().take(start).chain(sample.iter().skip(last)).cloned());
+                        leftover.truncate(count - (last - start));
+                        copy_sample(leftover, iter::chain(&sample.as_ref()[..start], &sample.as_ref()[last..]));
                         (!leftover.is_empty()).then(|| statistic(leftover))
                     },
                 )
@@ -101,10 +117,15 @@ where
             let full = statistic(&mut sample.iter().cloned().collect::<Vec<_>>());
             finite(iter::once(&full).chain(&jackknife))?;
             let twice_below = estimates.iter().map(|&estimate| usize::from(estimate < full) + usize::from(estimate <= full)).sum::<usize>();
-            let below = twice_below as f64 * 0.5 / resamples.get() as f64;
-            (0.0 < below && below < 1.0).ok_or(StatsError::Degenerate { found: resamples.get(), sample: Sample::Bias })?;
+            let twice_above = 2 * resamples.get() - twice_below;
+            let tail = twice_below.min(twice_above);
+            (tail > 0).ok_or(StatsError::Degenerate { found: resamples.get(), sample: Sample::Bias })?;
             let normal = Normal::standard();
-            let bias = normal.inverse_cdf(below);
+            let narrow_tail = normal.inverse_cdf(tail as f64 * 0.5 / resamples.get() as f64);
+            let bias = match twice_below.cmp(&twice_above) {
+                Ordering::Less | Ordering::Equal => narrow_tail,
+                Ordering::Greater => -narrow_tail,
+            };
             let acceleration = match jackknife.iter().map(|estimate| estimate.abs()).reduce(f64::max) {
                 Some(scale) if scale > 0.0 => {
                     let moments = jackknife.into_iter().map(|estimate| estimate / scale).collect::<Skewness>();
@@ -112,7 +133,7 @@ where
                 }
                 _ => 0.0,
             };
-            let critical = -normal.inverse_cdf(tails(confidence)[0]);
+            let critical = core::f64::consts::SQRT_2 * erf_inv(confidence.into_inner());
             let [start, last] = [-critical, critical].map(|quantile| {
                 let shifted = bias + quantile;
                 let denominator = acceleration.mul_add(-shifted, 1.0);
@@ -121,7 +142,22 @@ where
             [start?, last?]
         }
     };
-    let mut ordered = Data::new(estimates);
-    let [start, last] = levels.map(|level| ordered.quantile(level));
+    let [start, last] = levels.map(|level| {
+        type8(resamples.get().strict_cast::<u128>(), level, |lower, upper| {
+            let (_, selected, rest) = estimates.select_nth_unstable_by(lower.strict_cast::<usize>(), f64::total_cmp);
+            let next = match upper.cmp(&lower) {
+                Ordering::Greater => rest.iter().copied().min_by(f64::total_cmp)?,
+                _ => *selected,
+            };
+            Some((*selected, next))
+        })
+        .unwrap_or(f64::NAN)
+    });
     Ok(RangeInclusive { start, last })
+}
+
+fn copy_sample<'sample, T>(buffer: &mut Vec<T>, mut selected: impl Iterator<Item = &'sample T>)
+where T: Clone + 'sample {
+    iter::zip(buffer.iter_mut(), selected.by_ref()).for_each(|(slot, observation)| slot.clone_from(observation));
+    buffer.extend(selected.cloned());
 }

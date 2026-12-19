@@ -1,15 +1,13 @@
 use core::num::NonZero;
 use core::ops::ControlFlow;
-use core::{cmp, iter};
 
-use faer::sparse::SparseColMatRef;
-use faer::{ColRef, Mat, MatRef};
 use itertools::Itertools as _;
+use nalgebra::Vector3;
 use nonempty_collections::NEVec;
-use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Form, FormError, Input, Network, Node, balance, form, spans};
+use crate::network::norm;
+use crate::{Form, FormError, Input, Network};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,82 +27,81 @@ pub struct Member {
     pub response: Response,
 }
 
+impl Response {
+    const fn project(self, axial: f64) -> f64 {
+        match self {
+            Self::Bar => axial,
+            Self::Cable => axial.max(0.0),
+            Self::Strut => axial.min(0.0),
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPositiveFinite, steps: NonZero<u32>) -> Result<Form, NEVec<FormError>> {
     let invalid = members.iter().positions(|&Member { stiffness, rest, .. }| !(stiffness.is_finite() && stiffness > 0.0 && rest.is_finite() && rest >= 0.0));
     network.edge_input(Input::Members, members.len(), invalid)?;
-    let (symbolic, values) = network.free.parts();
-    let values = values.iter().copied().map(f64::abs).collect::<Vec<_>>();
-    let unsigned = SparseColMatRef::new(symbolic, &values);
-    let settle = |step: u32, free: &Mat<f64>| {
-        let spans = spans(network, free.as_ref());
-        let densities = spans
-            .par_row_iter()
-            .zip(members.par_iter())
-            .map(|(span, &Member { stiffness, rest, response })| {
-                let stretch = match rest {
-                    0.0 => 1.0,
-                    _ => {
-                        let length = span.norm_l2();
-                        (length - rest) / length
-                    }
-                };
-                let [compression, tension] = cmp::minmax_by(stretch, 0.0, f64::total_cmp);
-                stiffness
-                    * match response {
-                        Response::Bar => stretch,
-                        Response::Cable => tension,
-                        Response::Strut => compression,
-                    }
-            })
-            .collect::<Vec<_>>();
-        let (residual, weighted) = balance(network, spans.as_ref(), &densities);
-        let peak = residual.row_iter().map(|force| force.norm_l2()).try_fold(0.0_f64, |peak, norm| norm.is_finite().then_some(peak.max(norm)));
+    let moving = || network.ranks.iter().positions(Option::is_some);
+    let observe = |form: &mut Form, mass: &mut [f64], step| {
+        mass.fill(0.0);
+        network.balance(form, |edge, span, length| {
+            let Member { stiffness, rest, response } = members[edge];
+            let stretch = response.project(length - rest);
+            let force = stiffness * stretch;
+            let density = match (length, rest) {
+                (_, 0.0) => response.project(stiffness),
+                (0.0, _) => 0.0,
+                _ => force / length,
+            };
+            let pull = match stretch {
+                0.0 => Vector3::zeros(),
+                _ => (span / length) * force,
+            };
+            network.edges[edge].into_iter().for_each(|node| mass[node] += stiffness + density.abs());
+            (force, pull)
+        });
+        let finite = form.forces.iter().chain(form.lengths.iter()).chain(form.reactions.iter().flatten()).all(|value| value.is_finite());
+        let peak = moving().map(|node| norm(form.reactions[node])).fold(0.0_f64, f64::max);
         match peak {
-            None => ControlFlow::Break(Err(FormError::Diverged { step })),
-            Some(peak) if peak <= tolerance.get() => {
-                let settled = form(network, free.as_ref(), spans.as_ref(), &densities, (residual, weighted));
-                let finite = settled
-                    .lengths
-                    .iter()
-                    .chain(settled.forces.iter())
-                    .chain(settled.reactions.iter().flatten())
-                    .chain(settled.positions.iter().flat_map(|point| point.coords.iter()))
-                    .all(|value| value.is_finite());
-                ControlFlow::Break(finite.then_some(settled).ok_or(FormError::Diverged { step }))
-            }
-            Some(peak) => ControlFlow::Continue((residual, densities, peak)),
+            _ if !finite || !peak.is_finite() => ControlFlow::Break(Err(FormError::Diverged { step })),
+            peak if peak <= tolerance.get() => ControlFlow::Break(Ok(())),
+            peak => ControlFlow::Continue(peak),
         }
     };
-    let start = network
-        .nodes
-        .iter()
-        .filter_map(|&node| match node {
-            Node::Support(_) => None,
-            Node::Free { position, .. } => Some(<[f64; 3]>::from(position)),
-        })
-        .collect::<Vec<_>>();
-    let start = MatRef::from_row_major_slice(start.as_flattened(), start.len(), 3).cloned();
-    let outcome = try bikeshed ControlFlow<Result<Form, FormError>, Result<Form, FormError>> {
-        let (positions, ..) = (0..steps.get()).try_fold((start, Mat::zeros(network.loads.nrows(), 3), 0.0_f64), |(positions, velocity, previous), step| {
-            let (residual, densities, _) = settle(step, &positions)?;
-            let stiffness = iter::zip(members, densities.iter()).map(|(member, density)| member.stiffness + density.abs()).collect::<Vec<_>>();
-            let masses = unsigned.transpose() * ColRef::from_slice(&stiffness);
-            let accelerations = Mat::from_fn(residual.nrows(), 3, |row, axis| residual[(row, axis)] / masses[row]);
+    let mut form = Form::new(network.positions(), members.len());
+    let mut velocity = vec![Vector3::zeros(); network.nodes.len()];
+    let mut mass = vec![0.0; network.nodes.len()];
+    let outcome = try bikeshed ControlFlow<Result<(), FormError>, Result<(), FormError>> {
+        (0..steps.get()).try_fold(0.0, |previous, step| {
+            observe(&mut form, &mut mass, step)?;
             let gain = match previous {
-                moving if moving > 0.0 => 1.0,
-                _ => 0.5,
+                0.0 => 0.5,
+                _ => 1.0,
             };
-            let velocity = velocity + gain * &accelerations;
-            let energy = iter::zip(velocity.row_iter(), masses.iter()).map(|(motion, &mass)| mass * motion.squared_norm_l2()).sum::<f64>();
-            ControlFlow::<Result<Form, FormError>, _>::Continue(match energy {
-                falling if falling < previous => (positions - 0.5 * (velocity - accelerations), Mat::zeros(masses.nrows(), 3), 0.0),
-                rising => (positions + &velocity, velocity, rising),
-            })
+            let energy = moving()
+                .map(|node| {
+                    velocity[node] -= gain * (form.reactions[node] / mass[node]);
+                    norm(velocity[node] * mass[node].sqrt())
+                })
+                .fold(0.0, f64::hypot);
+            match energy {
+                falling if falling < previous => {
+                    moving().for_each(|node| {
+                        form.positions[node] -= 0.5 * (velocity[node] + form.reactions[node] / mass[node]);
+                        velocity[node] = Vector3::zeros();
+                    });
+                    ControlFlow::Continue(0.0)
+                }
+                rising if rising.is_finite() => {
+                    moving().for_each(|node| form.positions[node] += velocity[node]);
+                    ControlFlow::Continue(rising)
+                }
+                _ => ControlFlow::Break(Err(FormError::Diverged { step })),
+            }
         })?;
-        let (.., residual) = settle(steps.get(), &positions)?;
-        Err(FormError::Unconverged { steps, residual })
+        Err(FormError::Unconverged { steps, residual: observe(&mut form, &mut mass, steps.get())? })
     };
-    outcome.into_value().map_err(NEVec::new)
+    outcome.into_value()?;
+    Ok(form)
 }

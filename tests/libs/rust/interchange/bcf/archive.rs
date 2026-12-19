@@ -13,11 +13,12 @@ use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
 use newtype_uuid::TypedUuid;
 use nonempty_collections::nev;
 use proptest::{prop_assert, prop_assert_eq, property_test};
+use rasm_bcf::issues::{Document, Extension, Project};
 use rasm_bcf::markup::{BimSnippet, Comment, DocumentReference, File, Resource, Topic, Viewpoint};
 use rasm_bcf::visualization::{Bitmap, Camera, ClippingPlane, Coloring, Component, Components, FieldOfView, Image, Line, Projection, ViewSetupHint, Visibility, Visualization};
-use rasm_bcf::{Alphabet, BcfError, Collision, Constraint, Document, Extension, Guid, IfcGuid, Issues, Project, Text};
+use rasm_bcf::{Alphabet, BcfError, Collision, Constraint, Guid, IfcGuid, Issues, Text};
 use rasm_drawing::PositiveLength;
-use rasm_testing::PNG_1X1;
+use rasm_testing::fixtures::PNG_1X1;
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use typed_path::CheckedPathError;
@@ -28,7 +29,10 @@ use uuid::Uuid;
 use zip::ZipArchive;
 
 use crate::errors::Failure;
-use crate::fixtures::{JPEG_1X1, VERSION_3, doc_with, markup_entry, minimal_camera, roundtrip, sample_issues, sample_topic, sample_viewpoint, timestamp, viewpoint_fixture, zip_fixture};
+use crate::fixtures::{
+    JPEG_1X1, doc_with, markup_entry, markup_fixture, minimal_camera, perspective_camera_xml, roundtrip, sample_issues, sample_topic, sample_viewpoint, sample_visualization, timestamp,
+    viewpoint_fixture, zip_fixture,
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -204,19 +208,9 @@ fn namespaced_bcf3_xml_archive_decodes_all_parts() -> Result<(), Failure> {
   </Topic>
 </Markup>"#
     );
-    let ns_viewpoint = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo/3" Guid="{vid}">
-  <PerspectiveCamera>
-    <CameraViewPoint><X>1</X><Y>2</Y><Z>3</Z></CameraViewPoint>
-    <CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection>
-    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
-    <FieldOfView>60</FieldOfView>
-    <AspectRatio>1.5</AspectRatio>
-  </PerspectiveCamera>
-</VisualizationInfo>"#
-    );
-    let issues = Issues::read(zip_fixture(&[
+    let camera_xml = perspective_camera_xml(["1", "2", "3"], ["0", "0", "1"], ["0", "1", "0"], Some(1.5));
+    let ns_viewpoint = format!(r#"<?xml version="1.0" encoding="UTF-8"?><VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo/3" Guid="{vid}">{camera_xml}</VisualizationInfo>"#);
+    let issues = Issues::read(zip_fixture(None, &[
         ("bcf.version", ns_version.as_bytes()),
         ("project.bcfp", ns_project.as_bytes()),
         ("extensions.xml", ns_extensions.as_bytes()),
@@ -238,7 +232,7 @@ fn namespaced_bcf3_xml_archive_decodes_all_parts() -> Result<(), Failure> {
 #[case::escape_parent_entry("../evil.xml", b"<x/>", CheckedPathError::PathTraversalAttack)]
 #[case::leading_slash_entry("/etc/passwd", b"root", CheckedPathError::UnexpectedRoot)]
 fn zip_archive_with_path_traversal_entry_is_refused_on_read(#[case] bad_entry: &str, #[case] payload: &[u8], #[case] reason: CheckedPathError) -> Result<(), Failure> {
-    let bytes = zip_fixture(&[("bcf.version", VERSION_3.as_bytes()), (bad_entry, payload)])?;
+    let bytes = zip_fixture(Some("3.0"), &[(bad_entry, payload)])?;
     let got = Issues::read(bytes);
     assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Path { entry, source } if entry.as_ref() == bad_entry && source == &reason), "entry `{bad_entry}`");
     Ok(())
@@ -249,12 +243,14 @@ fn zip_archive_with_path_traversal_entry_is_refused_on_read(#[case] bad_entry: &
 #[case::absolute_path("/etc/passwd", CheckedPathError::UnexpectedRoot)]
 fn resource_reference_escaping_archive_root_is_refused_on_write(#[case] bad_ref: &str, #[case] reason: CheckedPathError) -> Result<(), Failure> {
     let tid = TypedUuid::<Topic>::from_u128(0x7001);
-    let mut topic = sample_topic("Traversal write")?;
-    topic.bim_snippet = Some(BimSnippet {
-        snippet_type: Text::try_new("IFC")?,
-        reference: Resource { reference: Text::try_new(bad_ref)?, content: Some(b"secret".to_vec().into_boxed_slice()) },
-        reference_schema: Text::try_new("https://example.com/schema")?,
-    });
+    let topic = Topic {
+        bim_snippet: Some(BimSnippet {
+            snippet_type: Text::try_new("IFC")?,
+            reference: Resource { reference: Text::try_new(bad_ref)?, content: Some(Box::from(b"secret".as_slice())) },
+            reference_schema: Text::try_new("https://example.com/schema")?,
+        }),
+        ..sample_topic("Traversal write")?
+    };
     let issues = sample_issues(tid, topic)?;
     let got = issues.write(Cursor::new(Vec::new()));
     assert_matches!(got, Err(BcfError::Path { source, .. }) if source == reason, "write traversal `{bad_ref}`");
@@ -282,7 +278,7 @@ fn colliding_archive_entries_with_different_content_are_refused_on_write(#[case]
 
 #[test]
 fn archive_read_refuses_ambiguous_case_insensitive_entry_names() -> Result<(), Failure> {
-    let bytes = zip_fixture(&[("bcf.version", VERSION_3.as_bytes()), ("notes.txt", b"first note"), ("Notes.txt", b"second note")])?;
+    let bytes = zip_fixture(Some("3.0"), &[("notes.txt", b"first note"), ("Notes.txt", b"second note")])?;
     assert_matches!(
         Issues::read(bytes),
         Err(errors) if matches!(errors.split_first(), (BcfError::Duplicate { entry, collision: Collision::Name }, []) if entry.as_ref() == "notes.txt")
@@ -294,8 +290,7 @@ fn archive_read_refuses_ambiguous_case_insensitive_entry_names() -> Result<(), F
 #[case::unsupported_2_0("2.0")]
 #[case::unsupported_4_0("4.0")]
 fn unsupported_bcf_version_is_refused(#[case] version: &str) -> Result<(), Failure> {
-    let xml = format!(r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="{version}"/>"#);
-    let bytes = zip_fixture(&[("bcf.version", xml.as_bytes())])?;
+    let bytes = zip_fixture(Some(version), &[])?;
     let got = Issues::read(bytes);
     assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Version { found } if found.as_ref() == version), "version `{version}`");
     Ok(())
@@ -304,7 +299,7 @@ fn unsupported_bcf_version_is_refused(#[case] version: &str) -> Result<(), Failu
 #[test]
 fn corrupt_zip_and_missing_version_return_archive_error() -> Result<(), Failure> {
     assert_matches!(Issues::read(Cursor::new(b"not a zip archive")), Err(errors) if matches!(errors.first(), BcfError::Archive { entry, .. } if entry.as_ref() == "central directory"));
-    let missing_version = zip_fixture(&[("extensions.xml", b"<Extensions/>")])?;
+    let missing_version = zip_fixture(None, &[("extensions.xml", b"<Extensions/>")])?;
     assert_matches!(
         Issues::read(missing_version),
         Err(errors) if matches!(errors.first(), BcfError::Archive { entry, source: zip::result::ZipError::FileNotFound } if entry.as_ref() == "bcf.version")
@@ -314,7 +309,7 @@ fn corrupt_zip_and_missing_version_return_archive_error() -> Result<(), Failure>
 
 #[test]
 fn malformed_xml_returns_xml_error() -> Result<(), Failure> {
-    let bytes = zip_fixture(&[("bcf.version", b"<Version VersionId=\"3.0\"><unclosed>")])?;
+    let bytes = zip_fixture(None, &[("bcf.version", b"<Version VersionId=\"3.0\"><unclosed>")])?;
     assert_matches!(Issues::read(bytes), Err(errors) if matches!(errors.first(), BcfError::Xml { entry, .. } if entry.as_ref() == "bcf.version"));
     Ok(())
 }
@@ -322,10 +317,8 @@ fn malformed_xml_returns_xml_error() -> Result<(), Failure> {
 #[test]
 fn duplicate_topic_guids_return_duplicate_error() -> Result<(), Failure> {
     let tid = TypedUuid::<Topic>::from_u128(0x8001);
-    let markup = format!(
-        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Dup</Title><CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor></Topic></Markup>"#
-    );
-    let bytes = zip_fixture(&[("bcf.version", VERSION_3.as_bytes()), ("folder_a/markup.bcf", markup.as_bytes()), ("folder_b/markup.bcf", markup.as_bytes())])?;
+    let markup = markup_fixture(tid, "Dup", "2026-03-15T10:30:00Z", "");
+    let bytes = zip_fixture(Some("3.0"), &[("folder_a/markup.bcf", markup.as_bytes()), ("folder_b/markup.bcf", markup.as_bytes())])?;
     assert_matches!(Issues::read(bytes), Err(errors) if matches!(errors.first(), BcfError::Duplicate { collision: Collision::Guid(Guid::Topic(duplicate)), .. } if *duplicate == tid));
     Ok(())
 }
@@ -362,15 +355,11 @@ fn dangling_comment_viewpoint_and_document_reference_are_accumulated() -> Result
 fn coloring_decodes_rgb_and_argb_or_reports_the_malformed_color(#[case] hex: &str, #[case] expected: Result<Rgba8, Either<Constraint, ()>>) -> Result<(), Failure> {
     let tid = TypedUuid::<Topic>::from_u128(0x8100);
     let vid = TypedUuid::<Viewpoint>::from_u128(0x8101);
+    let camera = perspective_camera_xml(["0"; 3], ["0", "0", "1"], ["0", "1", "0"], Some(1.0));
     let bcfv = format!(
         r#"<VisualizationInfo Guid="{vid}">
   <Components><Coloring><Color Color="{hex}"><Components><Component IfcGuid="0000000000000000000001"/></Components></Color></Coloring></Components>
-  <PerspectiveCamera>
-    <CameraViewPoint><X>0</X><Y>0</Y><Z>0</Z></CameraViewPoint>
-    <CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection>
-    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
-    <FieldOfView>60</FieldOfView><AspectRatio>1</AspectRatio>
-  </PerspectiveCamera>
+  {camera}
 </VisualizationInfo>"#
     );
     let actual = match Issues::read(viewpoint_fixture(tid, vid, "Color", &bcfv)?) {
@@ -394,9 +383,8 @@ fn coloring_decodes_rgb_and_argb_or_reports_the_malformed_color(#[case] hex: &st
 #[case::date_only("2026-06-01", Either::Right(civil::date(2026, 6, 1).at(0, 0, 0, 0)))]
 fn datetime_preserves_offset_vs_civil_representation(#[case] raw: &str, #[case] expected: Either<&str, civil::DateTime>) -> Result<(), Failure> {
     let tid = TypedUuid::<Topic>::from_u128(0x8200);
-    let markup =
-        format!(r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Dates</Title><CreationDate>{raw}</CreationDate><CreationAuthor>a@b.c</CreationAuthor></Topic></Markup>"#);
-    let bytes = zip_fixture(&[("bcf.version", VERSION_3.as_bytes()), (&markup_entry(tid), markup.as_bytes())])?;
+    let markup = markup_fixture(tid, "Dates", raw, "");
+    let bytes = zip_fixture(Some("3.0"), &[(&markup_entry(tid), markup.as_bytes())])?;
     let issues = Issues::read(bytes)?;
     let date = issues.topics[&tid].creation_date;
     assert_eq!(
@@ -427,11 +415,7 @@ fn camera_frame_roundtrips_within_machine_tolerance(
     let camera = Camera { placement, projection, aspect_ratio: StrictlyPositiveFinite::new(aspect)? };
     let tid = TypedUuid::<Topic>::from_u128(0xAA01);
     let vid = TypedUuid::<Viewpoint>::from_u128(0xAA02);
-    let mut topic = sample_topic("Prop")?;
-    topic.viewpoints.insert(vid, Viewpoint {
-        visualization: Some(Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() }),
-        snapshot: None,
-    });
+    let topic = Topic { viewpoints: IndexMap::from([(vid, Viewpoint { visualization: Some(sample_visualization(camera)), snapshot: None })]), ..sample_topic("Prop")? };
     let issues = sample_issues(tid, topic)?;
     let read_camera =
         |archive: &Issues| archive.topics.get(&tid).and_then(|found| found.viewpoints.get(&vid)).and_then(|viewpoint| viewpoint.visualization.as_ref()).map(|visualization| visualization.camera);
@@ -439,19 +423,19 @@ fn camera_frame_roundtrips_within_machine_tolerance(
     let pass2 = roundtrip(&pass1)?;
     let cam1 = read_camera(&pass1).ok_or(Failure::from(Location::caller()))?;
     let cam2 = read_camera(&pass2).ok_or(Failure::from(Location::caller()))?;
-    prop_assert_eq!(cam1.aspect_ratio, camera.aspect_ratio);
     let projection_error = match (camera.projection, cam1.projection) {
         (Projection::Orthogonal(expected), Projection::Orthogonal(actual)) => (expected.get::<meter>() - actual.get::<meter>()).abs(),
         (Projection::Perspective(expected), Projection::Perspective(actual)) => (expected.into_inner().get::<degree>() - actual.into_inner().get::<degree>()).abs(),
         (Projection::Orthogonal(_), Projection::Perspective(_)) | (Projection::Perspective(_), Projection::Orthogonal(_)) => f64::INFINITY,
     };
     prop_assert!(projection_error <= 1.0e-12, "projection {:?} did not preserve {:?}", cam1.projection, camera.projection);
-    prop_assert!((cam1.placement.translation.vector - placement.translation.vector).norm() <= 1.0e-12);
-    prop_assert!((cam1.placement.rotation.transform_vector(&Vector3::z()) - placement.rotation.transform_vector(&Vector3::z())).norm() <= 1.0e-12);
-    prop_assert!((cam1.placement.rotation.transform_vector(&Vector3::y()) - placement.rotation.transform_vector(&Vector3::y())).norm() <= 1.0e-12);
-    prop_assert!((cam2.placement.translation.vector - cam1.placement.translation.vector).norm() <= 1.0e-12);
-    prop_assert!((cam2.placement.rotation.transform_vector(&Vector3::z()) - cam1.placement.rotation.transform_vector(&Vector3::z())).norm() <= 1.0e-12);
-    prop_assert!((cam2.placement.rotation.transform_vector(&Vector3::y()) - cam1.placement.rotation.transform_vector(&Vector3::y())).norm() <= 1.0e-12);
-    prop_assert_eq!(cam2.aspect_ratio, cam1.aspect_ratio);
     prop_assert_eq!(cam2.projection, cam1.projection);
+    [(camera, cam1), (cam1, cam2)].into_iter().enumerate().try_for_each(|(pass, (expected, actual))| {
+        prop_assert_eq!(actual.aspect_ratio, expected.aspect_ratio, "pass {} aspect ratio", pass + 1);
+        prop_assert!((actual.placement.translation.vector - expected.placement.translation.vector).norm() <= 1.0e-12, "pass {} translation", pass + 1);
+        [Vector3::z(), Vector3::y()].into_iter().try_for_each(|axis| {
+            prop_assert!((actual.placement.rotation.transform_vector(&axis) - expected.placement.rotation.transform_vector(&axis)).norm() <= 1.0e-12, "pass {} rotation of {axis:?}", pass + 1);
+            Ok(())
+        })
+    })?;
 }

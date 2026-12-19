@@ -5,7 +5,7 @@ use approx::assert_abs_diff_eq;
 use itertools::Itertools as _;
 use kurbo::{BezPath, ParamCurve as _, PathEl, Point, Rect, Shape as _, Vec2};
 use manatee::{Anchor, NoopWorkControl};
-use petgraph::stable_graph::NodeIndex;
+use petgraph::stable_graph::{EdgeIndex, NodeIndex};
 use rasm_graphs::layout::{CurveStyle, Interpolation, Shape, force};
 use rstest::rstest;
 use strict_num::NormalizedF64;
@@ -31,12 +31,11 @@ fn on_boundary(shape: Shape, frame: Rect, point: Point) {
 #[case::ellipse(Shape::Ellipse)]
 #[case::diamond(Shape::Diamond)]
 fn routed_endpoints_lie_on_shape_outline_including_loops(#[case] shape: Shape) -> Result<(), Failure> {
-    let mut graph = graph(2)?;
-    let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
+    let mut graph = graph(2, [(0, 1), (0, 0)])?;
+    let [source, target] = [0, 1].map(NodeIndex::new);
     graph[source].shape = shape;
     graph[target].shape = shape;
-    let outgoing = graph.add_edge(source, target, ());
-    let self_loop = graph.add_edge(source, source, ());
+    let [outgoing, self_loop] = [0, 1].map(EdgeIndex::new);
     let label = extent(12.0, 8.0)?;
     let drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { label: Some(label), .. }, graph)?;
     let (start, finish) = endpoints(&drawing.graph[outgoing].path)?;
@@ -54,12 +53,11 @@ fn routed_endpoints_lie_on_shape_outline_including_loops(#[case] shape: Shape) -
 
 #[test]
 fn opposite_anchor_ports_are_exact_edge_endpoints() -> Result<(), Failure> {
-    let mut graph = graph(2)?;
-    let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
-    let edge = graph.add_edge(source, target, ());
+    let graph = graph(2, [(0, 1)])?;
+    let [source, target] = [0, 1].map(NodeIndex::new);
     let drawing =
         force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { source_anchor: Some(Anchor::Right), target_anchor: Some(Anchor::Top), .. }, graph)?;
-    let (start, finish) = endpoints(&drawing.graph[edge].path)?;
+    let (start, finish) = endpoints(&drawing.graph[EdgeIndex::new(0)].path)?;
     let (source_frame, target_frame) = (drawing.graph[source].frame, drawing.graph[target].frame);
     assert_eq!(start, Point::new(source_frame.x1, source_frame.center().y));
     assert_eq!(finish, Point::new(target_frame.center().x, target_frame.y0));
@@ -67,17 +65,11 @@ fn opposite_anchor_ports_are_exact_edge_endpoints() -> Result<(), Failure> {
 }
 
 #[rstest]
-#[case::even(4, &[-45.0, -15.0, 15.0, 45.0])]
-#[case::odd(3, &[-30.0, 0.0, 30.0])]
-fn parallel_and_reversed_edges_fan_symmetrically(#[case] count: usize, #[case] expected: &[f64]) -> Result<(), Failure> {
-    let mut graph = graph(2)?;
-    let (source, target) = (NodeIndex::new(0), NodeIndex::new(1));
-    (0..count).for_each(|index| {
-        _ = match index % 2 {
-            0 => graph.add_edge(source, target, ()),
-            _ => graph.add_edge(target, source, ()),
-        };
-    });
+#[case::even(&[-45.0, -15.0, 15.0, 45.0])]
+#[case::odd(&[-30.0, 0.0, 30.0])]
+fn parallel_and_reversed_edges_fan_symmetrically(#[case] expected: &[f64]) -> Result<(), Failure> {
+    let graph = graph(2, [(0, 1), (1, 0)].into_iter().cycle().take(expected.len()))?;
+    let [source, target] = [0, 1].map(NodeIndex::new);
     let drawing = force::layout(
         &force::Options { control_point_step_size: 30.0.try_into()?, .. },
         &mut NoopWorkControl,
@@ -103,10 +95,8 @@ fn parallel_and_reversed_edges_fan_symmetrically(#[case] count: usize, #[case] e
 }
 
 fn looping(interpolation: Interpolation) -> Result<BezPath, Failure> {
-    let mut graph = graph(1)?;
-    let edge = graph.add_edge(NodeIndex::new(0), NodeIndex::new(0), ());
-    let drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { interpolation, .. }, graph)?;
-    Ok(drawing.graph[edge].path.clone())
+    let mut drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { interpolation, .. }, graph(1, [(0, 0)])?)?;
+    Ok(drawing.graph.remove_edge(EdgeIndex::new(0)).ok_or(Location::caller())?.path)
 }
 
 fn linear_points() -> Result<Vec<Point>, Failure> {

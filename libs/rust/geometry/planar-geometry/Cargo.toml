@@ -29,6 +29,7 @@ fixedbitset          = { workspace = true }
 typed_floats         = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
 cavalier_contours    = { workspace = true, public = true }
+static_aabb2d_index  = { workspace = true, public = true }
 spade                = { workspace = true, public = true }
 geo-types            = { workspace = true, public = true }
 either               = { workspace = true, public = true }

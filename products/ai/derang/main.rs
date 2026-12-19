@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, error_reporter, integer_casts, iter_order_by, lock_value_accessors, nonpoison_mutex, sync_nonpoison, type_changing_struct_update)]
+#![feature(const_trait_impl, default_field_values, deref_patterns, error_reporter, integer_casts, iter_order_by, lock_value_accessors, nonpoison_mutex, sync_nonpoison, type_changing_struct_update)]
 
 use std::io;
 use std::process::ExitCode;

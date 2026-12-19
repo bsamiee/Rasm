@@ -1,7 +1,7 @@
 use std::path::Path;
-use std::process::Stdio;
 
-use rasm_testing::{Scope, isolated, scoped};
+use rasm_testing::process::isolated;
+use rasm_testing::scope::{Scope, scoped};
 use rmcp::transport::StreamableHttpServerConfig;
 use rstest::rstest;
 
@@ -24,7 +24,6 @@ async fn server_passes_conformance_except_listed_checks(#[case] revision: &str) 
                 .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("expected-failures.json"))
                 .arg("--output-dir")
                 .arg(folder)
-                .stdin(Stdio::null())
                 .output()
                 .await?)
         })

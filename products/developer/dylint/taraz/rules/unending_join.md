@@ -15,8 +15,12 @@ let (seen, ()) = tokio::join!(BroadcastStream::new(received).count(), work(&send
 
 ```rust
 let (sender, received) = broadcast::channel::<u32>(4);
-let raced = future::select(pin!(BroadcastStream::new(received).count()), pin!(work(&sender))).await;
+let (seen, ()) = tokio::join!(
+    BroadcastStream::new(received).count(),
+    async move { work(&sender).await },
+);
 ```
 
-- Joins race the draining call against the pinned remaining futures through `futures::future::select`
+- Move the last sender into the producer so the drain sees channel closure after the producer returns
+- Race the drain against completion only when the consumer can discard pending values
 - Diagnostics state the rewrite in their help, with no automatic fix

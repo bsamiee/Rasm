@@ -145,6 +145,15 @@ pub(crate) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> 
 }
 
 pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut Resizer) -> Result<Image, PdfError> {
+    fn encoded(bytes: Vec<u8>) -> Data {
+        #[cfg(target_endian = "little")]
+        let bytes = {
+            let mut payload = bytes;
+            payload.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.reverse());
+            payload
+        };
+        Data::from(bytes)
+    }
     match raster {
         Raster::Encoded { image, .. } if image.size() == (across, down) => Ok(image.clone()),
         Raster::Encoded { bytes, .. } => image(&Raster::Pixels(image::load_from_memory(bytes)?.into_rgba8()), (across, down), resizer),
@@ -171,7 +180,7 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
                     BitsPerComponent::Eight => scaled(byte, channel.as_ref()).map(Data::from),
                     BitsPerComponent::Sixteen => {
                         let samples = channel.as_ref().as_chunks::<2>().0.iter().copied().map(u16::from_be_bytes).collect::<Vec<_>>();
-                        Ok(Data::from(bytemuck::cast_slice::<_, u16>(&scaled(word, bytemuck::cast_slice(&samples))?).iter().copied().flat_map(u16::to_be_bytes).collect::<Vec<_>>()))
+                        scaled(word, bytemuck::cast_slice(&samples)).map(encoded)
                     }
                 }
             };

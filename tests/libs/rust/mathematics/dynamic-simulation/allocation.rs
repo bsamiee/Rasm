@@ -1,4 +1,5 @@
 use std::alloc::System;
+use std::borrow::Cow;
 
 use approx::assert_relative_eq;
 use diffsol::{FaerVec, NonLinearOp as _, OdeEquations as _, Vector as _};
@@ -27,7 +28,7 @@ fn right_hand_side_writes_its_rates_without_allocating() -> Result<(), NEVec<Dyn
     let edge = |source, target| Element::Edge { source, target, weight: ThermalConductance::new::<watt_per_kelvin>(1.0) };
     let network = Network::new(UnGraph::from_elements([capacity(0.0001), Element::Node { weight: Node::Boundary }, capacity(100.0), edge(0, 1), edge(2, 1)]))?;
     let initial = [280.0, 330.0, 290.0].map(ThermodynamicTemperature::new::<kelvin>);
-    let plant = network.problem(&initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), Options::default())?;
+    let plant = Network::problem(Cow::Borrowed(&network), Cow::Borrowed(&initial), Time::new::<second>(0.0), |_, _| (), |_, _| (), Options::default())?;
     let context = *plant.context();
     let rhs = plant.eqn.rhs();
     let state = FaerVec::from_slice(&[initial[0].get::<kelvin>(), initial[2].get::<kelvin>()], context);

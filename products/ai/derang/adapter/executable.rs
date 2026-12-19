@@ -15,8 +15,8 @@ use tokio::task;
 
 use super::Language;
 use super::attach::TargetProcess;
+use super::target::{AttachTarget, Launch, LaunchTarget, Target};
 use crate::errors::{DerangError, Fault};
-use crate::tools::{AttachTarget, Launch, LaunchTarget, Target};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -117,8 +117,8 @@ pub(super) fn rustc_commit<'data>(image: &object::File<'data, ReadCacheRange<'da
     let constants = image.sections().filter(|section| matches!(section.kind(), SectionKind::ReadOnlyData | SectionKind::ReadOnlyString));
     let commits = constants.map(|section| {
         let bytes = section.data()?;
-        let hashes = memmem::find_iter(bytes, RUSTC).filter_map(|at| bytes.get(at.strict_add(RUSTC.len())..)?.get(..40));
-        Ok::<_, object::Error>(hashes.filter(|hash| hash.iter().all(u8::is_ascii_hexdigit)).map(|hash| String::from_utf8_lossy(hash).into_owned()).next())
+        let mut hashes = memmem::find_iter(bytes, RUSTC).filter_map(|at| bytes.get(at.strict_add(RUSTC.len())..)?.get(..40));
+        Ok::<_, object::Error>(hashes.find(|hash| hash.iter().all(u8::is_ascii_hexdigit)).map(|hash| String::from_utf8_lossy(hash).into_owned()))
     });
     commits.process_results(|mut found| found.find_map(identity))
 }

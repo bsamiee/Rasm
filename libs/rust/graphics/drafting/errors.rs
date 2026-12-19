@@ -120,11 +120,8 @@ pub(crate) fn within<T>(subject: &Subject, result: Result<T, NEVec<DraftingError
     result.map_or_else(|errors| Validated::Fail(errors.into_nonempty_iter().map(|source| DraftingError::Within { subject: subject.clone(), source: Box::new(source) }).collect()), Validated::Good)
 }
 
-pub(crate) fn indexed<T, C, I>(results: I) -> Result<C, NEVec<DraftingError>>
-where
-    C: FromIterator<T>,
-    I: IntoIterator<Item = Result<T, NEVec<DraftingError>>>,
-{
+pub(crate) fn indexed<T, C>(results: impl IntoIterator<Item = Result<T, NEVec<DraftingError>>>) -> Result<C, NEVec<DraftingError>>
+where C: FromIterator<T> {
     results.into_iter().enumerate().map(|(index, result)| within(&Subject::Item(index), result)).collect::<Validated<C, _>>().ok()
 }
 

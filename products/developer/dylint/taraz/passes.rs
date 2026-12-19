@@ -2,6 +2,8 @@ use std::rc::Rc;
 
 use clippy_utils::macros::FormatArgsStorage;
 use rustc_attr_ir::RustcVersion;
+use rustc_data_structures::unord::UnordSet;
+use rustc_lint::{Lint, LintId};
 
 use crate::duplication::Bodies;
 use crate::renderings::Renderings;
@@ -9,10 +11,15 @@ use crate::renderings::Renderings;
 // --- [MODELS] --------------------------------------------------------------------------
 
 pub(crate) struct Shared<'tcx> {
+    pub(crate) skippable: &'tcx UnordSet<LintId>,
     pub(crate) msrv: Option<RustcVersion>,
     pub(crate) format_args: FormatArgsStorage,
     pub(crate) renderings: Renderings,
     pub(crate) bodies: Rc<Bodies<'tcx>>,
+}
+
+impl Shared<'_> {
+    pub(crate) fn active(&self, lint: &'static Lint) -> bool { !self.skippable.contains(&LintId::of(lint)) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -21,9 +28,9 @@ macro_rules! lint {
     (= $value:expr) => { $value };
     (=) => { ::core::default::Default::default() };
     (@ $context:lifetime [$($life:tt)*] |$tcx:pat_param, $shared:pat_param| { $($prelude:tt)* } { $($field:ident: $held:ty $(= $value:expr)?),+ $(,)? }) => {
-        pub(crate) struct Pass $($life)* { $($field: $held),+ }
+        pub(super) struct Pass $($life)* { $($field: $held),+ }
         impl $($life)* Pass $($life)* {
-            pub(crate) fn new($tcx: ::rustc_middle::ty::TyCtxt<$context>, $shared: &$crate::passes::Shared<$context>) -> Self { $($prelude)* Self { $($field: lint!(= $($value)?)),+ } }
+            pub(super) fn new($tcx: ::rustc_middle::ty::TyCtxt<$context>, $shared: &$crate::passes::Shared<$context>) -> Self { $($prelude)* Self { $($field: lint!(= $($value)?)),+ } }
         }
     };
     (|$tcx:pat_param, $shared:pat_param| $({ $($prelude:tt)+ })? Pass<$life:lifetime> { $($state:tt)+ }; $($lints:tt)+) => {
@@ -41,8 +48,8 @@ macro_rules! lint {
     };
     ($($lints:tt)+) => {
         lint!(Pass; $($lints)+);
-        pub(crate) struct Pass;
-        impl Pass { pub(crate) const fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::passes::Shared<'_>) -> Self { Self } }
+        pub(super) struct Pass;
+        impl Pass { pub(super) const fn new(_: ::rustc_middle::ty::TyCtxt<'_>, _: &$crate::passes::Shared<'_>) -> Self { Self } }
     };
 }
 
@@ -68,8 +75,7 @@ macro_rules! combined_pass {
 
         impl$(<$lt>)? $combined$(<$lt>)? {
             $visibility fn new(tcx: ::rustc_middle::ty::TyCtxt<$context>, shared: &$crate::passes::Shared<$context>) -> Self {
-                let skippable = tcx.skippable_lints(());
-                Self { $($field: ::rustc_lint::is_lint_pass_required(skippable, &$field::LINTS).then(|| <$pass>::new(tcx, shared)),)+ }
+                Self { $($field: ::rustc_lint::is_lint_pass_required(shared.skippable, &$field::LINTS).then(|| <$pass>::new(tcx, shared)),)+ }
             }
         }
 
@@ -92,7 +98,7 @@ macro_rules! combined_pass {
 
 macro_rules! rules {
     ($combined:ident $(<$lt:lifetime>)?; $($rule:ident $(<$borrow:lifetime>)?),+ $(,)?) => {
-        combined_pass!(pub(crate) $combined$(<$lt>)?; $($rule: $rule::Pass$(<$borrow>)?),+);
+        combined_pass!(pub(super) $combined$(<$lt>)?; $($rule: $rule::Pass$(<$borrow>)?),+);
     };
 }
 

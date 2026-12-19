@@ -17,7 +17,7 @@ use typed_floats::InvalidNumber;
 use uuid::Uuid;
 
 use crate::errors::Failure;
-use crate::fixtures::viewpoint_fixture;
+use crate::fixtures::{perspective_camera_xml, viewpoint_fixture};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -82,20 +82,11 @@ fn visibility_builder_roundtrips_through_presentation(default: bool, #[strategy 
     })?;
 }
 
-fn perspective_viewpoint([dx, dy, dz]: [&str; 3], [ux, uy, uz]: [&str; 3], aspect_ratio: f64) -> Result<Cursor<Vec<u8>>, Failure> {
+fn perspective_viewpoint(direction: [&str; 3], up: [&str; 3], aspect_ratio: f64) -> Result<Cursor<Vec<u8>>, Failure> {
     let tid = TypedUuid::<Topic>::from_u128(0x8300);
     let vid = TypedUuid::<Viewpoint>::from_u128(0x8301);
-    let bcfv = format!(
-        r#"<VisualizationInfo Guid="{vid}">
-  <PerspectiveCamera>
-    <CameraViewPoint><X>0</X><Y>0</Y><Z>0</Z></CameraViewPoint>
-    <CameraDirection><X>{dx}</X><Y>{dy}</Y><Z>{dz}</Z></CameraDirection>
-    <CameraUpVector><X>{ux}</X><Y>{uy}</Y><Z>{uz}</Z></CameraUpVector>
-    <FieldOfView>60</FieldOfView>
-    <AspectRatio>{aspect_ratio}</AspectRatio>
-  </PerspectiveCamera>
-</VisualizationInfo>"#
-    );
+    let camera = perspective_camera_xml(["0"; 3], direction, up, Some(aspect_ratio));
+    let bcfv = format!(r#"<VisualizationInfo Guid="{vid}">{camera}</VisualizationInfo>"#);
     viewpoint_fixture(tid, vid, "Cam", &bcfv)
 }
 

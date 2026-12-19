@@ -6,12 +6,17 @@ use core::range::RangeInclusive;
 use fidget::context::Tree;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Matrix3, Point3, Vector3};
+use parry3d_f64::bounding_volume::{Aabb, BoundingVolume as _};
+use parry3d_f64::math::Vector;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_implicit_modeling::domain::bounds;
 use rasm_implicit_modeling::expressions::{Lattice, UnitCell, lattice};
 use rasm_implicit_modeling::meshing::{Boundary, mesh};
-use rasm_implicit_modeling::{Domain, Evaluation, Field, Shape, bounds, project, sample};
+use rasm_implicit_modeling::projection::project;
+use rasm_implicit_modeling::sampling::sample;
+use rasm_implicit_modeling::{Domain, Evaluation, Field, Shape};
 use strum::{IntoStaticStr, VariantArray};
 
 use super::{closed_euler, surface_area, volume_and_centroid};
@@ -65,7 +70,7 @@ struct Enclosure {
     shape: Shape,
     size: f64,
     search: Domain,
-    inside: Vec<Point3<f64>>,
+    inside: Aabb,
 }
 
 struct Probes {
@@ -177,14 +182,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             shape: shape((gyroid_tree().abs() - SHEET).max(ball(RADIUS))),
             size: 2.0 * EXTENT / f64::from(resolution),
             search: domain(),
-            inside: lattice_points(64).filter(|point| (gyroid(point).0.abs() - f64::from(SHEET)).max(point.coords.norm() - f64::from(RADIUS)) < -1.0e-4).collect(),
+            inside: Aabb::from_points(
+                lattice_points(64).filter(|point| (gyroid(point).0.abs() - f64::from(SHEET)).max(point.coords.norm() - f64::from(RADIUS)) < -1.0e-4).map(|point| Vector::from(point.coords)),
+            ),
         },
         |input| bounds(&input.shape, &EVALUATION, input.size, input.search),
         |input, output| {
             let RangeInclusive { start, last }: RangeInclusive<Point3<f64>> = (*output.as_ref().or_refuse("bounds refused")?.as_ref().or_refuse("bounds found no surface")?).into();
             let limit = f64::from(RADIUS) + input.size + SLACK;
-            Refused::unless((0..3).all(|axis| -limit <= start[axis] && last[axis] <= limit), "bounds reach past the clipping sphere by more than one cell")?;
-            Refused::unless(iproduct!(&input.inside, 0..3).all(|(point, axis)| (start[axis] - SLACK..=last[axis] + SLACK).contains(&point[axis])), "bounds exclude an inside sample")?;
+            let measured = Aabb::new(Vector::from(start.coords), Vector::from(last.coords));
+            Refused::unless(Aabb::from_half_extents(Vector::ZERO, Vector::splat(limit)).contains(&measured), "bounds reach past the clipping sphere by more than one cell")?;
+            Refused::unless(measured.loosened(SLACK).contains(&input.inside), "bounds exclude an inside sample")?;
             Ok(digest(iter::chain(start.iter(), last.iter()).map(|bound| bound.to_bits().to_le_bytes())))
         },
     ))

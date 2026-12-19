@@ -12,7 +12,6 @@ use pdf_oxide::editor::{EncryptionAlgorithm, EncryptionConfig, Permissions, Save
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
 use rasm_drawing::Visibility;
-use rasm_drawing::pages::Layer;
 use rasm_pdf::authoring::author;
 use rasm_pdf::layers::{Group, groups, set};
 use rasm_pdf::metadata::{fields, set_fields};
@@ -21,13 +20,13 @@ use rstest::rstest;
 use secrecy::SecretString;
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, rect_fill, simple_page};
+use crate::fixtures::{base_options, filled_layer, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn sample_doc() -> Result<Document, Failure> {
-    let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Base"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 50.0, 50.0), [0.2, 0.4, 0.6])?], .. }])?;
-    Ok(author(nev![page], &base_options()?)?)
+    let page = simple_page(Size::new(100.0, 100.0), vec![filled_layer("Base".into(), [(Rect::new(10.0, 10.0, 50.0, 50.0), [0.2, 0.4, 0.6])])?])?;
+    Ok(author(nev![page], base_options()?)?)
 }
 
 fn encrypt_doc(document: &Document, algorithm: EncryptionAlgorithm) -> Result<Document, Failure> {

@@ -2,13 +2,11 @@ use core::num::NonZero;
 use core::ops::ControlFlow;
 use core::pin::pin;
 use core::time::Duration;
-use core::{convert, fmt, future, iter};
-use std::error::Report;
+use core::{convert, fmt, future};
 use std::io::{self, IsTerminal as _};
-use std::sync::nonpoison::Mutex;
-use std::sync::{Arc, OnceLock};
+use std::process;
+use std::sync::Arc;
 use std::time::Instant;
-use std::{panic, process, thread};
 
 use anstream::{AutoStream, ColorChoice};
 use clap::builder::Styles;
@@ -19,18 +17,17 @@ use futures::{StreamExt as _, executor, stream};
 use futures_channel::mpsc::{self, SendError, UnboundedSender};
 use futures_core::Stream;
 use futures_core::stream::{BoxStream, LocalBoxStream};
-use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
-use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_telemetry::process::Layer;
-use ratatui::backend::CrosstermBackend;
+use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::{Frame, Terminal};
 use sysexits::ExitCode;
 use tokio::runtime::Builder;
 use tokio::time::{self, MissedTickBehavior};
 use tokio_stream::wrappers::IntervalStream;
 use tracing_log::AsLog as _;
 use tui_logger::{TuiTracingSubscriberLayer, TuiWidgetState};
+use validated::Validated;
 
 use self::session::{Held, Session};
 use crate::command::{self, Failure, Invocation};
@@ -128,40 +125,26 @@ where
     S: Stream<Item = Result<P::Item, P::Error>>,
 {
     const BATCH: usize = 256;
-    let held = Arc::new(Held { lines: Mutex::default(), depth: P::HISTORY, owner: OnceLock::new() });
-    let hooked = held.clone();
-    panic::update_hook(move |hook, info| {
-        (cfg!(panic = "abort") || hooked.owner.get() == Some(&thread::current_id()))
-            .then_some(())
-            .into_iter()
-            .flat_map(|()| session::left(P::MODES, &hooked))
-            .for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed"));
-        hook(info);
-    });
-    command::run(telemetry, held.clone(), TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation: Invocation<A>, mut signals: BoxStream<'static, ()>| {
-        crate::blocking(move || {
-            let styles = match AutoStream::choice(&io::stdout()) {
-                ColorChoice::Never => Styles::plain(),
-                ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => invocation.styles.clone(),
-            };
-            let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
-            tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
-            tui_logger::set_buffer_depth(P::HISTORY.get());
-            held.owner.get_or_init(thread::current_id);
-            let started = match io::stdout().is_terminal().then(|| executor::block_on(select(Box::pin(start(invocation)), signals.next()))) {
-                None => Err(Err(NEVec::new(P::Error::from(ScreenError::Detached)))),
-                Some(Either::Left((started, _))) => started.map_err(Err),
-                Some(Either::Right(_)) => Err(Ok(ExitCode::TempFail)),
-            };
-            let (program, items) = started?;
-            let mut ticks = time::interval(
-                const {
-                    assert!(!P::REFRESH.is_zero(), "refresh period is zero, set `Program::REFRESH` to a nonzero duration");
-                    P::REFRESH
-                },
-            );
-            ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            let entering = session::entered(P::MODES, &held).and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
+    let held = Arc::new(Held::new(P::HISTORY, P::MODES));
+    let subscriber = held.clone();
+    let interact = move |invocation: Invocation<A>, mut signals: BoxStream<'static, ()>| {
+        let styles = match AutoStream::choice(&io::stdout()) {
+            ColorChoice::Never => Styles::plain(),
+            ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => invocation.styles.clone(),
+        };
+        let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
+        tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
+        tui_logger::set_buffer_depth(P::HISTORY.get());
+        let started = match io::stdout().is_terminal().then(|| executor::block_on(select(Box::pin(start(invocation)), signals.next()))) {
+            None => Err(Err(NEVec::new(P::Error::from(ScreenError::Detached)))),
+            Some(Either::Left((started, _))) => started.map_err(Err),
+            Some(Either::Right(_)) => Err(Ok(true)),
+        };
+        let (program, items) = started?;
+        let mut ticks = time::interval(P::REFRESH);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let (mut screen, entering) = held.open(&filter, level);
+        let outcome = entering.map_err(|source| NEVec::new(P::Error::from(session::failed(Operation::Enter)(source)))).and_then(|terminal| {
             let (effects, requested) = mpsc::unbounded();
             let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
             let mut inputs = pin!(
@@ -175,37 +158,27 @@ where
                 .take_until(signals.next())
                 .ready_chunks(BATCH)
             );
-            let failures = match entering {
-                Err(source) => vec![P::Error::from(session::failed(Operation::Enter)(source))],
-                Ok(terminal) =>
-                    executor::block_on_stream(inputs.as_mut())
-                        .try_fold(
-                            Session {
-                                terminal,
-                                program,
-                                pane: None,
-                                level,
-                                logs: TuiWidgetState::new().set_default_display_level(level),
-                                filter: filter.clone(),
-                                styles,
-                                effects: Effects(effects),
-                                #[cfg(unix)]
-                                held: held.clone(),
-                                failures: Vec::new(),
-                            },
-                            session::batched,
-                        )
-                        .into_value()
-                        .failures,
-            };
-            session::reloaded(&filter, level);
-            let status = if inputs.get_ref().is_stopped() { ExitCode::TempFail } else { ExitCode::Ok };
-            Ok::<_, Result<_, NEVec<P::Error>>>(
-                iter::chain(failures, session::left(P::MODES, &held).map(P::Error::from)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(status), Err),
-            )
-        })
-        .await
-        .unwrap_or_else(convert::identity)
+            Session {
+                terminal,
+                program,
+                pane: None,
+                level,
+                logs: TuiWidgetState::new().set_default_display_level(level),
+                filter: &filter,
+                styles,
+                effects: Effects(effects),
+                #[cfg(unix)]
+                held: &held,
+                failures: Vec::new(),
+            }
+            .run(inputs.as_mut())?;
+            Ok(inputs.get_ref().is_stopped())
+        });
+        let released = screen.close().map_err(|sources| sources.into_nonempty_iter().map(P::Error::from).collect());
+        Ok::<_, Result<_, NEVec<P::Error>>>(outcome.map_or_else(Validated::Fail, Validated::Good).map2(released.map_or_else(Validated::Fail, Validated::Good), |status, ()| status).ok())
+    };
+    command::run(telemetry, subscriber, TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation, signals| {
+        crate::worker::blocking(move || interact(invocation, signals)).await.unwrap_or_else(convert::identity).map(|interrupted| if interrupted { ExitCode::TempFail } else { ExitCode::Ok })
     })
 }
 

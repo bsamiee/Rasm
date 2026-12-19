@@ -1,5 +1,4 @@
 use core::cell::{Cell, LazyCell};
-use core::cmp::Ordering;
 use core::fmt::Debug;
 use core::iter;
 use core::ops::ControlFlow;
@@ -10,18 +9,19 @@ use itertools::Itertools as _;
 use nalgebra::{DMatrix, DMatrixView};
 use nonempty_collections::{NEBTreeMap, NEVec, NonEmptyIterator as _};
 use num_complex::Complex64;
-use nuts_rs::{Chain as _, CpuLogpFunc, CpuMath, CpuMathError, EuclideanAdaptOptions, HasDims, NutsSettings, Progress, Settings};
+use nuts_rs::{Chain as _, CpuLogpFunc, CpuMath, CpuMathError, EuclideanAdaptOptions, HasDims, LogpError, NutsSettings, Progress, Settings};
 use rand::rngs::ChaCha8Rng;
 use rand_core::{Rng, SeedableRng as _};
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
-use rustfft::FftPlanner;
+use rustfft::{Fft, FftPlanner};
 use serde_core::Serialize;
 use statrs::distribution::{ContinuousCDF as _, Normal};
-use statrs::statistics::{Data, OrderStatistics as _, RankTieBreaker};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use crate::{Bounds, Moment, Sample, StatsError};
+use crate::descriptive::type8;
+use crate::errors::{Moment, Sample};
+use crate::{Bounds, StatsError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -57,6 +57,10 @@ struct Posterior<'call, F> {
     jacobians: Vec<(f64, f64)>,
 }
 
+impl LogpError for StatsError {
+    fn is_recoverable(&self) -> bool { matches!(self, Self::NotFinite) }
+}
+
 impl<F> HasDims for Posterior<'_, F>
 where F: Fn(&[f64], &mut [f64]) -> f64
 {
@@ -81,7 +85,10 @@ where F: Fn(&[f64], &mut [f64]) -> f64
         let density = (self.density)(&self.constrained, gradient);
         iter::zip(gradient, &self.jacobians)
             .try_fold(0.0_f64, |total, (slope, &(jacobian, change))| {
-                *slope = slope.mul_add(jacobian.exp(), change);
+                *slope = match jacobian.exp() {
+                    scale if scale.is_normal() => slope.mul_add(scale, change),
+                    _ => (slope.abs().ln() + jacobian).exp().copysign(*slope) + change,
+                };
                 slope.is_finite().then_some(total + jacobian)
             })
             .map(|jacobian| density + jacobian)
@@ -115,8 +122,8 @@ where
     Settings::validate(settings).map_err(StatsError::Settings)?;
     let dimensions = space.len().get();
     [(dimensions, starts.nrows()), (settings.num_chains(), starts.ncols())]
-        .map(|(expected, found)| (expected == found).ok_or(StatsError::Shape { expected, found }))
         .into_iter()
+        .map(|(expected, found)| (expected == found).ok_or(StatsError::Shape { expected, found }))
         .collect::<Validated<(), StatsError>>()
         .ok()?;
     let positions = iter::zip(0_u64.., starts.column_iter())
@@ -160,9 +167,19 @@ where
 fn bounded(z: f64, bounds: Bounds, log_span: f64) -> (f64, f64, f64) {
     let magnitude = z.abs();
     let odds = (-magnitude).exp();
-    let denominator = 1.0 + odds;
-    let [rising, falling] = if z.is_sign_negative() { [odds, 1.0] } else { [1.0, odds] }.map(|side| side / denominator);
-    (rising.mul_add(bounds.last, falling * bounds.start).clamp(bounds.start.next_up(), bounds.last.next_down()), log_span - odds.ln_1p().mul_add(2.0, magnitude), falling - rising)
+    let log_denominator = odds.ln_1p();
+    let (edge, opposite) = match z {
+        value if value.is_sign_negative() => (bounds.start, bounds.last),
+        _ => (bounds.last, bounds.start),
+    };
+    let x = match odds {
+        odds if odds.is_normal() => {
+            let tail = odds / (1.0 + odds);
+            tail.mul_add(opposite, (1.0 - tail) * edge)
+        }
+        _ => edge + (log_span - magnitude - log_denominator).exp().copysign(opposite - edge),
+    };
+    (x.clamp(bounds.start.next_up(), bounds.last.next_down()), log_span - log_denominator.mul_add(2.0, magnitude), (-0.5 * z).tanh())
 }
 
 // --- [DIAGNOSTICS]
@@ -179,65 +196,116 @@ where K: Ord {
     let chains = traces.len() * 2;
     let padded = (half * 2 - 1).next_power_of_two();
     let stages = padded.ilog2().strict_cast::<usize>();
-    let [split_length, size, bins] = [half, half * chains, padded].map(|count| count as f64);
+    let total = half * chains;
+    let size = total as f64;
     let normal = Normal::standard();
-    let scores = |data: &mut Data<Vec<f64>>| data.ranks(RankTieBreaker::Average).into_iter().map(|rank| normal.inverse_cdf((rank - 0.375) / (size + 0.25))).collect::<Vec<_>>();
-    let split = |values: Vec<f64>| {
-        let moments = values.chunks_exact(half).map(|chain| chain.iter().collect::<Variance>()).collect::<Vec<_>>();
-        let within = moments.iter().map(Variance::sample_variance).collect::<Mean>().mean();
-        let plus = within.mul_add((split_length - 1.0) / split_length, moments.iter().map(Variance::mean).collect::<Variance>().sample_variance());
-        (Some((plus / within).sqrt()).filter(|rhat| !rhat.is_nan()), (within > 0.0).then_some((values, moments, within, plus)))
-    };
-    let transform = LazyCell::new(|| FftPlanner::<f64>::new().plan_fft_forward(padded));
-    let squared_spectrum = |centered: &DMatrix<f64>| {
-        let [mut buffer, mut power] = core::array::from_fn(|_| vec![Complex64::ZERO; padded]);
-        let mut scratch = vec![Complex64::ZERO; transform.get_inplace_scratch_len()];
-        centered.column_iter().for_each(|chain| {
-            buffer.iter_mut().set_from(chain.iter().copied().map(Complex64::from).chain(iter::repeat(Complex64::ZERO)));
-            transform.process_with_scratch(&mut buffer, &mut scratch);
-            iter::zip(&mut power, &buffer).for_each(|(sum, sample)| sum.re += sample.norm_sqr());
-        });
-        transform.process_with_scratch(&mut power, &mut scratch);
-        power
-    };
-    let ess = |(values, moments, within, plus): (Vec<f64>, Vec<Variance>, f64, f64)| {
-        let mut centered = DMatrix::from_vec(half, chains, values);
-        centered.column_iter_mut().zip(moments).for_each(|(mut chain, moment)| chain.add_scalar_mut(-moment.mean()));
-        let spectrum = LazyCell::new(|| squared_spectrum(&centered));
-        let autocorrelation = |lag: usize| {
-            let lagged = match lag.cmp(&stages) {
-                Ordering::Less | Ordering::Equal => centered.rows_range(..half - lag).dot(&centered.rows_range(lag..)),
-                Ordering::Greater => spectrum[lag].re / bins,
-            };
-            1.0 - (within - lagged / size) / plus
-        };
-        let pairs = iter::once(1.0 + autocorrelation(1))
-            .chain((1..half / 2).map(|pair| autocorrelation(pair * 2) + autocorrelation(pair * 2 + 1)))
-            .scan(f64::INFINITY, |floor, sum| {
-                *floor = floor.min(sum);
-                (sum > 0.0).then_some(*floor)
+    let split = |scores: &mut [f64]| {
+        let (within, between): (Mean, Variance) = scores
+            .chunks_exact_mut(half)
+            .map(|chain| {
+                let moments = chain.iter().collect::<Variance>();
+                chain.iter_mut().for_each(|draw| *draw -= moments.mean());
+                (moments.sample_variance(), moments.mean())
             })
-            .sum::<f64>();
-        size / 2.0_f64.mul_add(pairs, -1.0).max(size.log10().recip())
+            .collect();
+        let within = within.mean();
+        (within, within.mul_add((half - 1) as f64 / half as f64, between.sample_variance()))
     };
+    let rank = |ordered: &mut [(usize, f64)], scores: &mut [f64]| {
+        ordered.sort_unstable_by(|(_, left), (_, right)| left.total_cmp(right));
+        ordered
+            .chunk_by(|(_, left), (_, right)| left.partial_cmp(right).is_some_and(core::cmp::Ordering::is_eq))
+            .filter_map(|group| ordered.subslice_range(group).map(|range| (group, range)))
+            .for_each(|(group, range)| {
+                let average = f64::midpoint((range.start + 1) as f64, range.end as f64);
+                let score = normal.inverse_cdf((average - 0.375) / (size + 0.25));
+                group.iter().for_each(|&(index, _)| scores[index] = score);
+            });
+        split(scores)
+    };
+    let mut workspace = None;
+    let mut effective = |values: &[f64], (within, plus)| {
+        let centered = DMatrixView::from_slice(values, half, chains);
+        let workspace = &mut workspace;
+        let spectrum = LazyCell::new(move || {
+            let (fft, storage) = workspace.get_or_insert_with(|| {
+                let fft = FftPlanner::<f64>::new().plan_fft_forward(padded);
+                let storage = vec![Complex64::ZERO; 2 * padded + fft.get_inplace_scratch_len()];
+                (fft, storage)
+            });
+            let (power, work) = storage.split_at_mut(padded);
+            let (buffer, scratch) = work.split_at_mut(padded);
+            power.fill(Complex64::ZERO);
+            values.chunks_exact(2 * half).for_each(|pair| add_power(fft.as_ref(), pair, buffer, power, scratch));
+            fft.process_with_scratch(power, scratch);
+            &*power
+        });
+        let autocorrelation = |lag: usize| {
+            let lagged = match lag {
+                lag if lag <= stages => centered.rows_range(..half - lag).dot(&centered.rows_range(lag..)),
+                lag => spectrum[lag].re / padded as f64,
+            };
+            (plus - within + lagged / size) / plus
+        };
+        match within {
+            variance if variance > 0.0 => {
+                let pairs = iter::once(1.0).chain((1..half).map(autocorrelation)).tuples().take(half / 2).scan(f64::INFINITY, |minimum, (even, odd)| {
+                    let pair = even + odd;
+                    *minimum = minimum.min(pair);
+                    (pair > 0.0).then_some(*minimum)
+                });
+                size / 2.0_f64.mul_add(pairs.sum::<f64>(), -1.0).max(size.log10().recip())
+            }
+            _ => 0.0,
+        }
+    };
+    let mut sorted = Vec::with_capacity(total);
+    let mut centered = vec![0.0; total];
     space
         .keys()
         .enumerate()
         .map(|(dimension, key)| {
-            let values = traces
+            sorted.clear();
+            traces
                 .iter()
                 .enumerate()
                 .cartesian_product(iter::chain(0..half, length - half..length))
-                .map(|((trace, Trace { draws, .. }), draw)| Some(draws[(dimension, draw)]).filter(|value| value.is_finite()).ok_or(StatsError::Draw { trace, dimension, draw }))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut ordered = Data::new(values.clone());
-            let (rhat, bulk) = split(scores(&mut ordered));
-            let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| ordered.quantile(tail));
-            let (folded, _) = split(scores(&mut Data::new(values.iter().map(|value| (value - median).abs()).collect())));
-            let [below, above] = [low, high].map(|quantile| split(values.iter().map(|&value| f64::from(value <= quantile)).collect()).1.map_or(0.0, ess));
-            Ok((key, Convergence { rhat: rhat.map_or(f64::INFINITY, |rhat| folded.map_or(rhat, |folded| rhat.max(folded))), ess_bulk: bulk.map_or(0.0, ess), ess_tail: below.min(above) }))
+                .enumerate()
+                .map(|(index, ((trace, Trace { draws, .. }), draw))| {
+                    let value = draws[(dimension, draw)];
+                    value.is_finite().then_some((index, value)).ok_or(StatsError::Draw { trace, dimension, draw })
+                })
+                .process_results(|draws| sorted.extend(draws))?;
+            let bulk = rank(&mut sorted, &mut centered);
+            let ess_bulk = effective(&centered, bulk);
+            let neighbors = |lower: u128, upper: u128| Some((sorted[lower.strict_cast::<usize>()].1, sorted[upper.strict_cast::<usize>()].1));
+            let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| type8(total.strict_cast::<u128>(), tail, neighbors).unwrap_or(f64::NAN));
+            let [below, above] = [low, high].map(|quantile| {
+                sorted.iter().for_each(|&(index, value)| centered[index] = f64::from(value <= quantile));
+                let moments = split(&mut centered);
+                effective(&centered, moments)
+            });
+            let scale = match (sorted[0].1 - median).abs().max((sorted[total - 1].1 - median).abs()) {
+                f64::INFINITY => 0.5,
+                _ => 1.0,
+            };
+            sorted.iter_mut().for_each(|(_, value)| *value = value.mul_add(scale, -median * scale).abs());
+            let [bulk_rhat, folded_rhat] = [bulk, rank(&mut sorted, &mut centered)].map(|(within, plus)| (plus / within).sqrt());
+            let rhat = match bulk_rhat.max(folded_rhat) {
+                value if value.is_nan() => f64::INFINITY,
+                value => value,
+            };
+            Ok((key, Convergence { rhat, ess_bulk, ess_tail: below.min(above) }))
         })
         .collect()
+}
+
+fn add_power(fft: &dyn Fft<f64>, pair: &[f64], buffer: &mut [Complex64], power: &mut [Complex64], scratch: &mut [Complex64]) {
+    let (real, imaginary) = pair.split_at(pair.len() / 2);
+    let samples = iter::zip(real, imaginary).map(|(&re, &im)| Complex64::new(re, im));
+    buffer.iter_mut().set_from(samples.chain(iter::repeat(Complex64::ZERO)));
+    fft.process_with_scratch(buffer, scratch);
+    iter::zip(power, buffer).for_each(|(sum, sample)| sum.re += sample.norm_sqr());
 }
 
 // --- [GRADING]
@@ -257,6 +325,6 @@ pub fn fit(pairs: impl IntoIterator<Item = (f64, f64)>, parameters: u32) -> Resu
     let scale = measurements.mean().abs();
     (scale > 0.0).ok_or(StatsError::Zero(Moment::Mean))?;
     let count = measurements.len() as f64;
-    let correction = count / (count - f64::from(parameters));
+    let correction = count / (measurements.len() - u64::from(parameters)) as f64;
     Ok(Fit { nmbe: residuals.mean() / scale * correction, cv_rmse: squares.mean().sqrt() / scale * correction.sqrt(), non_finite: inspected.get() - measurements.len() })
 }

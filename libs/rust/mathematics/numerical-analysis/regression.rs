@@ -2,7 +2,7 @@ use core::cell::LazyCell;
 use core::iter;
 use core::num::NonZero;
 
-use basin::ConstraintSolveError;
+use basin::{ConstraintSolveError, TerminationReport};
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DVector, Dyn, MatrixView1xX, U1};
 use nonempty_collections::NEVec;
@@ -64,7 +64,7 @@ impl Estimate {
     pub fn rank(&self) -> usize { self.null_space.nrows() - self.null_space.ncols() }
 
     #[must_use]
-    pub fn freedom(&self) -> f64 { self.leverage.len() as f64 - self.leverage.sum() }
+    pub fn freedom(&self) -> f64 { self.leverage.iter().map(|leverage| 1.0 - leverage).sum() }
 
     pub fn uncertainty(&self, estimator: Estimator) -> Result<Vec<Uncertainty>, NEVec<EstimationError>> {
         let (pseudoinverse, points, freedom) = (&self.pseudoinverse, self.leverage.len(), self.freedom());
@@ -161,6 +161,8 @@ pub enum EstimationError {
     Influence { response: usize, point: usize },
     #[error("least-squares search refused its problem")]
     Search(#[source] Box<ConstraintSolveError<Self>>),
+    #[error("least-squares search stopped: {0:?}")]
+    Stopped(TerminationReport<f64>),
     #[error(transparent)]
     Analysis(#[from] AnalysisError),
 }

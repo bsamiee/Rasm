@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use futures::future::{self, BoxFuture, Either, OptionFuture};
+use futures::future::{BoxFuture, Either, OptionFuture};
 use futures::{FutureExt as _, StreamExt as _, TryFutureExt as _, stream};
 use itertools::Itertools as _;
 use jsonschema::error::ValidationErrorKind;
@@ -13,7 +13,7 @@ use jsonschema::paths::Location;
 use jsonschema::{ValidationError, validator_for};
 use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rmcp::handler::server::tool::{IntoCallToolResult as _, ToolCallContext, ToolRoute};
+use rmcp::handler::server::tool::{IntoCallToolResult as _, ToolCallContext, ToolRoute, ToolRouter};
 use rmcp::handler::server::tool_name_validation::validate_and_warn_tool_name;
 use rmcp::model::{
     CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, CreateTaskResult, ElicitRequest, ElicitRequestParams, ElicitationAction, ElicitationSchema, InputRequest,
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time;
-use tokio_stream::wrappers::{UnboundedReceiverStream, WatchStream};
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::AbortOnDropHandle;
 use tracing::Instrument as _;
@@ -142,15 +142,60 @@ pub(super) struct ToolCall {
 }
 
 impl ToolCall {
+    fn start<A>(server: &Router<A>, tools: Arc<ToolRouter<A>>, request: CallToolRequestParams, context: &RequestContext<RoleServer>, destructive: bool) -> Self
+    where A: Server {
+        let progress = Progress::default();
+        let (asked, questions) = mpsc::unbounded_channel();
+        let mut called = context.clone();
+        called.ct = CancellationToken::new();
+        called.extensions.insert(progress.clone());
+        called.extensions.insert(Elicitation { context: called.clone(), asked: (!crate::hub::uses_legacy_lifecycle(context)).then_some(asked) });
+        let released = called.ct.clone().drop_guard();
+        let left = destructive.then(|| called.ct.clone());
+        let app = server.app.clone();
+        let tool = request.name.clone();
+        let arguments = request.arguments.clone();
+        let operation = async move { tools.call(ToolCallContext::new(&app, request, called)).await };
+        let call = match left {
+            None => operation.boxed(),
+            Some(cancellation) => {
+                let reported = operation.inspect(move |outcome| match outcome {
+                    _ if !cancellation.is_cancelled() => (),
+                    Ok(CallToolResponse::Complete(CallToolResult { is_error, .. })) => tracing::info!(failed = is_error.unwrap_or_default(), "destructive call finished after its caller left"),
+                    Ok(response) => tracing::info!(?response, "destructive call ended after its caller left"),
+                    Err(error) => tracing::info!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "destructive call failed after its caller left"),
+                });
+                server.routers.tracker.spawn(reported.in_current_span()).map_err(fail).and_then(ready).boxed()
+            }
+        };
+        Self { call, tool, arguments, questions, pending: BTreeMap::new(), progress, destructive, released }
+    }
+
+    fn pause<A>(mut self, server: &Router<A>, asked: Vec<(String, Question)>) -> InputRequiredResult
+    where A: Server {
+        self.pending.extend(asked);
+        let state = Uuid::new_v4().to_string();
+        let inputs = self.pending.iter().map(|(key, Question { request, .. })| (key.clone(), request.clone())).collect();
+        let required = InputRequiredResult::new(Some(inputs), Some(state.clone()));
+        let calls = Arc::downgrade(&server.paused);
+        let expiring = state.clone();
+        let expire = time::sleep(server.retention).map(move |()| drop(calls.upgrade().and_then(|calls| calls.with_mut(|held| held.remove(&expiring)))));
+        server.paused.with_mut(|waiting| {
+            let timeout = AbortOnDropHandle::new(server.routers.tracker.spawn(expire));
+            drop(waiting.insert(state, (self, timeout)));
+        });
+        required
+    }
+
     async fn tasked(self, task: TaskContext) -> Result<CallToolResult, TaskExit> {
         let Self { mut call, questions, pending, progress, destructive, released, .. } = self;
         let questioned = stream::iter(pending).chain(UnboundedReceiverStream::new(questions)).map(Either::Left);
-        let reported = WatchStream::new(progress.0.subscribe()).filter_map(|latest| ready(latest.and_then(|update| update.message))).map(Either::Right);
+        let reported = progress.messages().map(Either::Right);
         let side = stream::select(questioned, reported).for_each_concurrent(None, async |item| match item {
             Either::Left((key, Question { request: input, responder })) => deliver(&key, responder, task.request_input(key.clone(), input).await),
             Either::Right(message) => task.set_status_message(message),
         });
-        let settled = async {
+        let mut settled = pin!(async {
             let completed = tokio::select! {
                 biased;
                 completed = &mut call => completed,
@@ -164,10 +209,11 @@ impl ToolCall {
                 CallToolResponse::Complete(result) => Ok(result),
                 _ => Err(TaskExit::Error(fail(ServiceError::UnexpectedResponse))),
             }
-        };
-        match future::select(pin!(settled), pin!(side)).await {
-            Either::Left((settled, _)) => settled,
-            Either::Right(((), settled)) => settled.await,
+        });
+        tokio::select! {
+            biased;
+            result = &mut settled => result,
+            () = side => settled.await,
         }
     }
 }
@@ -245,7 +291,10 @@ where A: Send + Sync + 'static {
             ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } => unexpected
                 .iter()
                 .map(|key| {
-                    let violation = if parameters.contains(key) { Violation::Excluded } else { Violation::Unexpected { nearest: rank_nearest(key, parameters.iter().cloned()) } };
+                    let violation = match parameters.get(key) {
+                        Some(_) => Violation::Excluded,
+                        None => Violation::Unexpected { nearest: rank_nearest(key, parameters.iter().map(String::as_str)).into_iter().map(str::to_owned).collect() },
+                    };
                     (error.instance_path().join(key), violation)
                 })
                 .collect(),
@@ -281,14 +330,15 @@ where A: Send + Sync + 'static {
             let parameters = properties.keys().cloned().collect::<BTreeSet<_>>();
             let required = parameters.iter().filter(|&name| branches.iter().all(|branch| branch.required.contains(name))).cloned().collect();
             let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest, .. };
-            let definitions = jsonschema::dereference(&serde_path_to_error::serialize(&bare, serde_json::value::Serializer)?).map_or_else(
-                |circular| {
+            let advertised = serde_path_to_error::serialize(&bare, serde_json::value::Serializer)?;
+            let advertised = match jsonschema::dereference(&advertised) {
+                Err(circular) => {
                     tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(&circular), tool = %attr.name, "tool input keeps its definitions for circular references");
-                    node.definitions
-                },
-                |_| None,
-            );
-            Ok((parameters, serde_path_to_error::deserialize::<_, JsonObject>(serde_path_to_error::serialize(&Node { definitions, ..bare }, serde_json::value::Serializer)?)?))
+                    serde_path_to_error::serialize(&Node { definitions: node.definitions, ..bare }, serde_json::value::Serializer)?
+                }
+                Ok(_) => advertised,
+            };
+            Ok((parameters, object(advertised)))
         })
         .and_then(|advertised| advertised.map_err(|source| DeclarationError::Properties { tool: attr.name.clone(), source }));
     let keywords = attr.input_schema.iter().filter(|(keyword, _)| *keyword != "additionalProperties").map(|(keyword, value)| (keyword.clone(), value.clone()));
@@ -323,9 +373,10 @@ where A: Send + Sync + 'static {
 pub(super) async fn call<A>(server: &Router<A>, mut request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData>
 where A: Server {
     let tools = server.routers.tools.load_full().ok_or_else(ErrorData::method_not_found::<CallToolRequestMethod>)?;
-    let declared = tools
-        .get(&request.name)
-        .ok_or_else(|| RouterError::ToolNotFound { tool: request.name.clone(), nearest: rank_nearest(&request.name, tools.map.keys().filter(|name| tools.has_route(name)).cloned()) })?;
+    let declared = tools.get(&request.name).ok_or_else(|| RouterError::ToolNotFound {
+        tool: request.name.clone(),
+        nearest: rank_nearest(&request.name, tools.map.keys().filter(|name| tools.has_route(name))).into_iter().cloned().collect(),
+    })?;
     let destructive = declared.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive());
     let resuming = request.request_state.is_some();
     let responses = request.input_responses.take_if(|_| resuming);
@@ -333,60 +384,26 @@ where A: Server {
         let held = server.paused.with_mut(|waiting| waiting.extract_if(state..=state, |_, (held, _)| (&held.tool, &held.arguments) == (&request.name, &request.arguments)).next());
         held.map(|(_, (held, _))| held).ok_or(RouterError::RequestState)
     });
-    let mut running = resumed.transpose()?.unwrap_or_else(|| {
-        let progress = Progress::default();
-        let (asked, questions) = mpsc::unbounded_channel();
-        let mut called = context.clone();
-        called.ct = CancellationToken::new();
-        called.extensions.insert(progress.clone());
-        called.extensions.insert(Elicitation { context: called.clone(), asked: (!crate::uses_legacy_lifecycle(&context)).then_some(asked) });
-        let released = called.ct.clone().drop_guard();
-        let left = destructive.then(|| called.ct.clone());
-        let app = server.app.clone();
-        let tool = request.name.clone();
-        let arguments = request.arguments.clone();
-        let reported =
-            async move { tools.call(ToolCallContext::new(&app, request, called)).await }.inspect(move |outcome| match (left.as_ref().is_some_and(CancellationToken::is_cancelled), outcome) {
-                (false, Ok(_) | Err(_)) => (),
-                (true, Ok(CallToolResponse::Complete(CallToolResult { is_error, .. }))) => tracing::info!(failed = is_error.unwrap_or_default(), "destructive call finished after its caller left"),
-                (true, Ok(response)) => tracing::info!(?response, "destructive call ended after its caller left"),
-                (true, Err(error)) => tracing::info!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "destructive call failed after its caller left"),
-            });
-        ToolCall {
-            call: if destructive { server.routers.tracker.spawn(reported.in_current_span()).map_err(fail).and_then(ready).boxed() } else { reported.boxed() },
-            tool,
-            arguments,
-            questions,
-            pending: BTreeMap::new(),
-            progress,
-            destructive,
-            released,
-        }
-    });
+    let mut running = resumed.transpose()?.unwrap_or_else(|| ToolCall::start(server, tools, request, &context, destructive));
     let answered = responses.into_iter().flatten().filter_map(|(key, answer)| running.pending.remove(&key).map(|Question { responder, .. }| (key, responder, answer)));
     answered.for_each(|(key, responder, answer)| deliver(&key, responder, Ok(answer)));
     let mut asked = Vec::new();
     let task_after = server.task_after.filter(|_| running.pending.is_empty() && context.client_capabilities().is_some_and(|capabilities| capabilities.supports_tasks()));
-    tokio::select! {
-        biased;
-        Some(()) = OptionFuture::from(task_after.map(time::sleep)) => {
-            let options = TaskOptions::default().with_ttl_ms(server.retention.as_millis().saturating_cast::<u64>());
-            Ok(CreateTaskResult::new(server.tasks.spawn(options, |task: TaskContext| server.routers.tracker.track_future(running.tasked(task)).boxed())).into())
-        }
-        None | Some(1..) = OptionFuture::from(running.pending.is_empty().then_some(running.questions.recv_many(&mut asked, usize::MAX))) => {
-            running.pending.extend(asked);
-            let state = Uuid::new_v4().to_string();
-            let inputs = running.pending.iter().map(|(key, Question { request: input, .. })| (key.clone(), input.clone())).collect();
-            let required = InputRequiredResult::new(Some(inputs), Some(state.clone()));
-            let calls = server.paused.clone();
-            let expiring = state.clone();
-            let expiry = AbortOnDropHandle::new(server.routers.tracker.spawn(time::sleep(server.retention).map(move |()| drop(calls.with_mut(|held| held.remove(&expiring))))));
-            drop(server.paused.with_mut(|waiting| waiting.insert(state, (running, expiry))));
-            Ok(required.into())
-        }
-        completed = running.progress.relay(&context, &mut running.call) => completed,
-        () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
-    }
+    let progress = running.progress.clone();
+    progress
+        .relay(&context, async {
+            tokio::select! {
+                biased;
+                Some(()) = OptionFuture::from(task_after.map(time::sleep)) => {
+                    let options = TaskOptions::default().with_ttl_ms(server.retention.as_millis().saturating_cast::<u64>());
+                    Ok(CreateTaskResult::new(server.tasks.spawn(options, |task: TaskContext| server.routers.tracker.track_future(running.tasked(task)).boxed())).into())
+                }
+                None | Some(1..) = OptionFuture::from(running.pending.is_empty().then_some(running.questions.recv_many(&mut asked, usize::MAX))) => Ok(running.pause(server, asked).into()),
+                completed = &mut running.call => completed,
+                () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
+            }
+        })
+        .await
 }
 
 fn rank_nearest<T>(given: &str, names: impl IntoIterator<Item = T>) -> Vec<T>

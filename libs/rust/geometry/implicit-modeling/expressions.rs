@@ -10,7 +10,8 @@ use itertools::{Itertools as _, iproduct};
 use nalgebra::{Affine3, Matrix3, Point3, Vector3};
 use rayon::slice::ParallelSliceMut as _;
 
-use crate::{Evaluation, Field, ImplicitError, Shape, sample};
+use crate::sampling::sample;
+use crate::{Evaluation, Field, ImplicitError, Shape};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

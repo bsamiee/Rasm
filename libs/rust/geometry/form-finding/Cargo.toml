@@ -18,7 +18,7 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon                = { workspace = true }
+rayon                = { workspace = true, optional = true }
 nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
@@ -29,14 +29,14 @@ nlopt                = { workspace = true, optional = true }
 faer                 = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
 petgraph             = { workspace = true }
-rasm-stats           = { workspace = true, public = true }
+rasm-stats           = { workspace = true, public = true, optional = true }
 rasm-optimization    = { workspace = true, public = true, features = ["nonlinear"], optional = true }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
 default = ["inverse"]
-inverse = ["dep:nlopt", "dep:rasm-optimization"]
+inverse = ["dep:nlopt", "dep:rasm-optimization", "dep:rasm-stats", "dep:rayon"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

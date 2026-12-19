@@ -1,6 +1,6 @@
 use core::iter;
 
-use itertools::{Itertools as _, iproduct};
+use itertools::{Itertools as _, iproduct, izip};
 use kurbo::{Affine, BezPath, Join, Line, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Point, Rect, Shape as _, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::nev;
@@ -18,7 +18,7 @@ use uom::ConstZero as _;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
 
-use super::{INK, TOLERANCE, grid_origin, key, stroke, stroke_paths};
+use super::{INK, TOLERANCE, grid_origin, key, key_digest, ordered_keys, stroke, stroke_paths};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,11 +77,6 @@ impl Notched {
     }
 }
 
-struct Footprints {
-    region: Region,
-    rooms: u32,
-}
-
 struct Dashing {
     path: BezPath,
     linetype: Linetype,
@@ -103,7 +98,7 @@ fn points(elements: &[Element]) -> Vec<Point> {
         branch.iter().for_each(|element| match element {
             Element::Stroke { path, .. } => path_points.extend(path.elements().iter().filter_map(PathEl::end_point)),
             Element::Clip { region, elements, .. } => {
-                path_points.extend(region.contours.iter().flat_map(|contour| contour.path.elements().iter().filter_map(PathEl::end_point)));
+                path_points.extend(region.path_elements(0.0).filter_map(|segment| segment.end_point()));
                 visit(elements, path_points);
             }
             Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => (),
@@ -116,7 +111,7 @@ fn points(elements: &[Element]) -> Vec<Point> {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     const SEGMENTS: [u32; 2] = [1_000, 100_000];
     const STROKES: [u32; 2] = [800, 80_000];
     const ROOMS: [u32; 2] = [50, 5_000];
@@ -124,35 +119,31 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         iproduct!(Accuracy::VARIANTS, SEGMENTS),
         |(&accuracy, count)| Id::new("coincident", accuracy.into(), Size::new(u64::from(count), "segments")),
         |(&accuracy, count)| {
-            let originals = (0..count / 2)
-                .map(|index| {
-                    let origin = grid_origin(index, PITCH);
-                    Line::new(origin, origin + Vec2::new(8.0, 0.0))
-                })
-                .collect::<Vec<_>>();
             let mut generator = ChaCha8Rng::seed_from_u64(0x00FA_CADE);
             let jitter = match accuracy {
                 Accuracy::Exact => 0.0,
                 Accuracy::MicroGap => MICRO_GAP,
             };
-            let offsets = iter::repeat_with(move || jitter * (1.0 + generator.random::<f64>()));
-            Duplicates {
-                elements: iter::zip(&originals, offsets)
-                    .flat_map(|(&line, offset)| [line, Line::new(line.p0 + Vec2::new(0.0, offset), line.p1 + Vec2::new(0.0, offset * 1.5))])
-                    .map(|line| stroke(&line, PEN))
-                    .collect(),
-                originals: originals.iter().map(|line| must(key([line.p0, line.p1]).ok_or("fixture span off the grid"))).sorted_unstable().collect(),
-            }
+            let (elements, mut originals): (Vec<_>, Vec<_>) = (0..count / 2)
+                .map(|index| {
+                    let start = grid_origin(index, PITCH);
+                    let end = start + Vec2::new(8.0, 0.0);
+                    let offset = jitter * (1.0 + generator.random::<f64>());
+                    let pair = [Line::new(start, end), Line::new(start + Vec2::new(0.0, offset), end + Vec2::new(0.0, offset * 1.5))];
+                    (pair.map(|line| stroke(&line, PEN)), must(key([start, end]).ok_or("fixture span off the grid")))
+                })
+                .unzip();
+            originals.sort_unstable();
+            Duplicates { elements: elements.into_flattened(), originals }
         },
         |duplicates| duplicates.elements.clone(),
         |_, elements| cleanup::coincident(elements, |_| (), TOLERANCE),
         |duplicates, kept| {
             let mut segments = stroke_paths(kept.as_ref().map_err(Refused::joining("coincident refused the strokes"))?).flat_map(|path| path.segments());
-            let mut keys = segments.clone().map(|segment| key([segment.start(), segment.end()])).collect::<Option<Vec<_>>>().or_refuse("kept span off the fixture grid")?;
+            let keys = ordered_keys(segments.clone().map(|segment| key([segment.start(), segment.end()])), "kept span off the fixture grid")?;
             Refused::unless(segments.all(|segment| (segment.end().distance(segment.start()) - 8.0).abs() < TOLERANCE.get()), "cleanup keeps each full span")?;
-            keys.sort_unstable();
             Refused::unless(keys == duplicates.originals, "one stroke remains per near-coincident pair")?;
-            Ok(digest(duplicates.originals.iter().flatten().map(|word| word.to_le_bytes())))
+            Ok(key_digest(&duplicates.originals))
         },
     )
     .map(Case::pooled)
@@ -230,12 +221,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |(rooms, pattern, _)| hatches::expand(&rooms.region, pattern, Placement::default(), TOLERANCE),
             |(rooms, _, expected), expanded| {
                 let rows = expanded.as_ref().map_err(Refused::joining("hatch expansion refused the rooms"))?;
-                let mut keys = rows.segments().map(|segment| key([segment.start(), segment.end()])).collect::<Option<Vec<_>>>().or_refuse("hatch span off the fixture grid")?;
+                let keys = ordered_keys(rows.segments().map(|segment| key([segment.start(), segment.end()])), "hatch span off the fixture grid")?;
                 let length = 96.0 * f64::from(rooms.count);
                 Refused::near(rows.perimeter(TOLERANCE.get()), length, 1.0e-6 * length, "hatch spans sum to the clipped row length")?;
-                keys.sort_unstable();
                 Refused::unless(&keys == expected, "the concavity splits each upper row in two")?;
-                Ok(digest(expected.iter().flatten().map(|word| word.to_le_bytes())))
+                Ok(key_digest(expected))
             },
         )
         .map(Case::pooled),
@@ -245,14 +235,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |count| Id::new("region-offset", "rooms", Size::new(u64::from(count), "rooms")),
         |count| {
             let rectangles = (0..count).flat_map(|index| Rect::from_origin_size(grid_origin(index, PITCH), (8.0, 4.0)).path_elements(0.0)).collect::<BezPath>();
-            Footprints { region: must(Region::new(rectangles, FillRule::NonZero, TOLERANCE)), rooms: count }
+            (must(Region::new(rectangles, FillRule::NonZero, TOLERANCE)), count)
         },
-        |footprints| regions::offset(&footprints.region, OFFSET, Side::Outside, Join::Miter, MiterLimit::DEFAULT, TOLERANCE),
-        |footprints, grown| {
+        |(region, _)| regions::offset(region, OFFSET, Side::Outside, Join::Miter, MiterLimit::DEFAULT, TOLERANCE),
+        |(_, rooms), grown| {
             let region = grown.as_ref().or_refuse("offset refused the rooms")?;
             let margin = 2.0 * OFFSET.get();
-            let expected = (8.0 + margin) * (4.0 + margin) * f64::from(footprints.rooms);
-            Refused::equal(region.contours.len(), footprints.rooms.strict_cast::<usize>(), "each room grows into one footprint")?;
+            let expected = (8.0 + margin) * (4.0 + margin) * f64::from(*rooms);
+            Refused::equal(region.contours.len(), rooms.strict_cast::<usize>(), "each room grows into one footprint")?;
             Refused::near(region.area().abs(), expected, 1.0e-6 * expected, "mitred offset area equals the grown rectangles")?;
             Ok(digest([region.contours.len().to_le_bytes()]))
         },
@@ -280,7 +270,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([dashed.elements().len().to_le_bytes()]))
         },
     ))
-    .chain(Case::per_call(
+    .chain(Case::consumed_per_call(
         SEGMENTS,
         |count| Id::new("drawing-transform", "nested", Size::new(u64::from(count), "elements")),
         |count| {
@@ -304,10 +294,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |nested| nested.elements.clone(),
         |nested, elements| transform(elements, nested.placement),
         |nested, moved| {
-            let moved = moved.as_ref().map_err(Refused::joining("transform refused the elements"))?;
-            let returned = points(&transform(moved.clone(), nested.inverse).map_err(Refused::joining("inverse transform refused the elements"))?);
-            Refused::equal(returned.len(), nested.original.len(), "every point survives the round trip")?;
-            Refused::unless(iter::zip(&returned, &nested.original).all(|(found, &wanted)| found.distance(wanted) < 1.0e-7), "the inverse returns the input")?;
+            let moved = moved.map_err(Refused::joining("transform refused the elements"))?;
+            let transformed = points(&moved);
+            let returned = points(&transform(moved, nested.inverse).map_err(Refused::joining("inverse transform refused the elements"))?);
+            Refused::unless(transformed.len() == nested.original.len() && returned.len() == nested.original.len(), "every point survives both transforms")?;
+            Refused::unless(
+                izip!(transformed, &returned, &nested.original).all(|(placed, restored, &source)| placed.distance(*nested.placement * source) < 1.0e-7 && restored.distance(source) < 1.0e-7),
+                "the forward transform places each point and the inverse restores it",
+            )?;
             Ok(digest([returned.len().to_le_bytes()]))
         },
     ))

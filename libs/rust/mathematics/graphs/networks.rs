@@ -67,9 +67,7 @@ where G: Network {
 
 fn indexed<G>(graph: G) -> IndexSet<G::NodeId>
 where G: Network {
-    let mut nodes = graph.node_identifiers().collect::<IndexSet<_>>();
-    nodes.sort_unstable();
-    nodes
+    graph.node_identifiers().sorted_unstable().collect()
 }
 
 fn arcs<G>(graph: G, nodes: &IndexSet<G::NodeId>) -> impl Iterator<Item = (usize, usize, G::EdgeRef)>

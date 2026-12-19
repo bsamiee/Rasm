@@ -10,6 +10,7 @@ use rand::SeedableRng as _;
 use rand::distr::{Alphanumeric, SampleString as _};
 use rand::rngs::ChaCha8Rng;
 use rasm_bench::{Case, Refuse as _, Refused, decoded, digest, must};
+use rasm_testing::process::isolated;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue};
 use reqwest::{Client, StatusCode};
 use rmcp::model::{
@@ -86,20 +87,12 @@ impl Request {
 const ECHO: &str = "echo";
 const ASSET: &str = "memory://asset";
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Deserialize)]
-struct Envelope {
-    id: Option<IgnoredAny>,
-    method: Option<IgnoredAny>,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn runtime() -> io::Result<Runtime> { Builder::new_current_thread().enable_all().build() }
 
 fn fixture(executable: &str, folder: &TempDir) -> Command {
-    let mut command = rasm_testing::isolated(executable, folder.path());
+    let mut command = isolated(executable, folder.path());
     command.arg("--output-dir").arg(folder.path()).stderr(std::process::Stdio::null());
     command
 }
@@ -128,10 +121,16 @@ async fn post(http: &Client, endpoint: &Url, body: &Bytes) -> reqwest::Result<(S
 
 async fn ask<S>(wire: &mut Framed<S, LinesCodec>, request: &str) -> Result<String, LinesCodecError>
 where S: AsyncRead + AsyncWrite + Unpin {
+    #[derive(Deserialize)]
+    struct Envelope {
+        id: Option<IgnoredAny>,
+        method: Option<IgnoredAny>,
+    }
+
     wire.send(request).await?;
     wire.try_filter_map(|line| {
-        let envelope = decoded::<Envelope>(line.as_bytes(), "message envelope").map_err(|error| LinesCodecError::from(io::Error::other(error)));
-        ready(envelope.map(|Envelope { id, method }| (id.is_some() && method.is_none()).then_some(line)))
+        let envelope = decoded(line.as_bytes(), "message envelope").map_err(io::Error::other);
+        ready(envelope.map(|Envelope { id, method }| (id.is_some() && method.is_none()).then_some(line)).map_err(LinesCodecError::from))
     })
     .try_next()
     .await?

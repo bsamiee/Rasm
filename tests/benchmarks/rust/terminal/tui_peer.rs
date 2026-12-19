@@ -69,25 +69,17 @@ impl Program for Session {
             Input::Action(REPORT) => {
                 _ = self.report.insert(self.dispatched.digest());
                 self.dispatched.reset();
-                ControlFlow::Continue(())
             }
-            Input::Action(action) => {
-                self.dispatched.update(&action.to_le_bytes());
-                ControlFlow::Continue(())
-            }
-            Input::Event(Event::Key(key)) if key.is_press() => {
-                self.dispatched.update(&(u16::MAX - 1).to_le_bytes());
-                ControlFlow::Continue(())
-            }
-            Input::Event(_) | Input::Item(()) | Input::Tick(_) | Input::End => ControlFlow::Continue(()),
+            Input::Action(action) => self.dispatched.update(&action.to_le_bytes()),
+            Input::Event(Event::Key(key)) if key.is_press() => self.dispatched.update(&(REPORT - 1).to_le_bytes()),
+            Input::Event(_) | Input::Item(()) | Input::Tick(_) | Input::End => {}
         }
+        ControlFlow::Continue(())
     }
 
     fn view(&mut self, frame: &mut Frame<'_>, area: Rect, _styles: &Styles) {
         frame.render_widget(Paragraph::new("keys-ready"), area);
-        self.report.take().and_then(|digest| writeln!(io::stderr(), "{digest:016x}").err()).into_iter().for_each(|failure| {
-            _ = self.failure.insert(failure);
-        });
+        self.failure = self.report.take().and_then(|digest| writeln!(io::stderr(), "{digest:016x}").err()).or(self.failure.take());
     }
 }
 

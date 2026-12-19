@@ -7,12 +7,13 @@ use nalgebra::{DMatrix, DVector, DVectorView, Matrix5};
 use nonempty_collections::NEBTreeMap;
 use num_dual::DualNum;
 use proptest::{prop_assert, prop_assert_eq, property_test};
+use rasm_numerical_analysis::Prediction;
+use rasm_numerical_analysis::prediction::Band;
 use rasm_numerical_analysis::regression::diagnostics::{Estimator, Uncertainty, observed_information};
 use rasm_numerical_analysis::regression::nonlinear::{Model, least_squares};
 use rasm_numerical_analysis::regression::polynomial::{fit, predict};
 use rasm_numerical_analysis::regression::{EstimationError, Loss, Options};
 use rasm_numerical_analysis::roots::SearchControl;
-use rasm_numerical_analysis::{Band, Prediction};
 use rasm_stats::{Bounds, OpenUnitInterval};
 use rstest::rstest;
 use typed_floats::as_const;
@@ -132,7 +133,7 @@ fn known_noise_prediction_band_uses_normal_quantile_and_weights() -> Result<(), 
 
 #[test]
 fn finite_freedom_confidence_band_uses_student_quantile() -> Result<(), Failure> {
-    let prediction = Prediction { mean: DVector::from_element(1, 5.0), variance: DVector::from_element(1, 4.0), noise: DVector::from_element(1, 5.0), freedom: 1.0 };
+    let prediction = Prediction::new(DVector::from_element(1, 5.0), DVector::from_element(1, 4.0), DVector::from_element(1, 5.0), 1.0)?;
     let level = const { OpenUnitInterval::try_new(0.5).ok().unwrap() };
     let confidence = prediction.bands(level, Band::Confidence)?[0];
     let predicted = prediction.bands(level, Band::Prediction)?[0];

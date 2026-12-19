@@ -7,7 +7,7 @@ use geographiclib_rs::{Geodesic, InverseGeodesic as _};
 use nalgebra::{Matrix4, Point3};
 use proptest::{prop_assert, property_test};
 use rasm_site::crs::{Context, Crs, Transformation};
-use rasm_site::frame::{Anchor, Frame, North, Scale, Toward};
+use rasm_site::frame::{Anchor, Direction, Frame, North, Scale};
 use rasm_site::{Elevation, Position, SiteError};
 use rstest::rstest;
 use uom::si::angle::degree;
@@ -30,9 +30,9 @@ fn grid_and_site_frame_matrices_are_inverses(
 ) {
     let position = Position::try_new(Angle::new::<degree>(latitude), Angle::new::<degree>(longitude))?;
     let elevation = Elevation::try_new(Length::new::<meter>(height))?;
-    let frame = Frame::from_anchor(Crs::universal(position), Anchor::Site { position, elevation }, north, Angle::new::<degree>(rotation), Scale::Stated(Ratio::new::<ratio>(scale)))?;
-    let grid = frame.matrix(Toward::Grid);
-    let site = frame.matrix(Toward::Site);
+    let anchor = Anchor::Site { position, elevation };
+    let frame = Frame::from_anchor(Crs::universal(position), anchor, north, Angle::new::<degree>(rotation), Scale::Stated(Ratio::new::<ratio>(scale)), Context::default())?;
+    let [grid, site] = [Direction::Grid, Direction::Site].map(|direction| frame.matrix(direction));
     prop_assert!((grid * site - Matrix4::identity()).norm() < 1.0e-7, "grid then site");
     prop_assert!((site * grid - Matrix4::identity()).norm() < 1.0e-7, "site then grid");
 }
@@ -45,8 +45,9 @@ fn grid_and_site_frame_matrices_are_inverses(
 fn local_true_north_ground_metres_match_geodesic_azimuth_and_distance(#[case] latitude: f64, #[case] longitude: f64) -> Result<(), Failure> {
     let position = Position::try_new(Angle::new::<degree>(latitude), Angle::new::<degree>(longitude))?;
     let crs = Crs::universal(position);
-    let frame = Frame::from_anchor(crs.clone(), Anchor::Site { position, elevation: Elevation::try_new(Length::default())? }, North::True, Angle::default(), Scale::Ground)?;
-    let endpoint = frame.matrix(Toward::Grid).transform_point(&Point3::new(0.0, 100.0, 0.0));
+    let anchor = Anchor::Site { position, elevation: Elevation::try_new(Length::default())? };
+    let frame = Frame::from_anchor(crs.clone(), anchor, North::True, Angle::default(), Scale::Ground, Context::default())?;
+    let endpoint = frame.matrix(Direction::Grid).transform_point(&Point3::new(0.0, 100.0, 0.0));
     let reverse = Transformation::new(crs, Crs::WGS84, Context::default())?;
     let destination = reverse.apply(Point::new(endpoint.x, endpoint.y))?;
     let (length, azimuth, ..): (f64, f64, f64, f64) = Geodesic::wgs84().inverse(latitude, longitude, destination.y(), destination.x());
@@ -63,11 +64,12 @@ fn grid_frame_rotation_and_stated_scale_apply_to_horizontal_not_height() -> Resu
         North::Grid,
         Angle::new::<degree>(90.0),
         Scale::Stated(Ratio::new::<ratio>(2.0)),
+        Context::default(),
     )?;
     let local = Point3::new(3.0, 8.0, 7.0);
-    let endpoint = frame.matrix(Toward::Grid).transform_point(&local);
+    let endpoint = frame.matrix(Direction::Grid).transform_point(&local);
     assert_abs_diff_eq!((endpoint - Point3::new(499_984.0, 1_000_006.0, 97.0)).norm(), 0.0, epsilon = 1.0e-8);
-    let planar = frame.affine(Toward::Grid).apply(Coord { x: local.x, y: local.y });
+    let planar = frame.affine(Direction::Grid).apply(Coord { x: local.x, y: local.y });
     assert_abs_diff_eq!(planar.x, endpoint.x, epsilon = 1.0e-8);
     assert_abs_diff_eq!(planar.y, endpoint.y, epsilon = 1.0e-8);
     Ok(())
@@ -85,7 +87,8 @@ fn refuses_invalid_anchor_rotation_or_scale(#[case] rotation: f64, #[case] scale
             Anchor::Grid(Point3::new(500_000.0, 1_000_000.0, 0.0)),
             North::Grid,
             Angle::new::<degree>(rotation),
-            Scale::Stated(Ratio::new::<ratio>(scale))
+            Scale::Stated(Ratio::new::<ratio>(scale)),
+            Context::default(),
         ),
         Err(SiteError::Anchor { .. })
     );

@@ -4,14 +4,22 @@ use core::panic::Location;
 use core::range::RangeInclusive;
 
 use fidget::context::Tree;
+use fidget::render::CancelToken;
 use nalgebra::{Point3, Vector3};
-use rasm_implicit_modeling::{Domain, Field, Shape};
+use rasm_implicit_modeling::{Domain, Evaluation, Field, Shape};
 
 use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn at_origin(tree: Tree) -> Shape { Shape::from(Field { origin: Point3::origin(), tree }) }
+
+fn cancelled(mut evaluation: Evaluation<'_>) -> Evaluation<'_> {
+    let token = CancelToken::new();
+    token.cancel();
+    evaluation.cancel = Some(token);
+    evaluation
+}
 
 fn sphere_tree(radius: f32) -> Tree {
     let (x, y, z) = Tree::axes();

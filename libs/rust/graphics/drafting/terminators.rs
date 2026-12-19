@@ -9,7 +9,7 @@ use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
-use crate::error::{DraftingError, Geometry};
+use crate::errors::{DraftingError, Geometry};
 use crate::graphics::{filled, oriented, stroked};
 use crate::paths::{measured, polyline};
 
@@ -80,13 +80,9 @@ pub(crate) fn terminated(terminator: &Terminator, head: Head, tip: Point, toward
 pub(crate) fn tipped(terminator: &Terminator, head: Head, segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPositiveFinite) -> Result<Element, DraftingError> {
     let accuracy = tolerance.get();
     let reach = terminator.size.get().max(accuracy);
-    let mut measured = measured(segments, accuracy);
-    let (first, from, to) = measured.next().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-    let tip = first.eval(first.inv_arclen(0.0, accuracy));
-    let (segment, start, end) = match to {
-        to if to >= reach => (first, from, to),
-        _ => measured.filter(|&(_, start, end)| end > start).find_or_last(|&(_, _, end)| end >= reach).unwrap_or((first, from, to)),
-    };
+    let mut segments = measured(segments, accuracy).peekable();
+    let &(initial, ..) = segments.peek().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+    let (segment, start, end) = segments.find_or_last(|&(_, _, end)| end >= reach).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
     let base = segment.eval(segment.inv_arclen((reach - start).min(end - start), accuracy));
-    terminated(terminator, head, tip, tip - base, tolerance)
+    terminated(terminator, head, initial.start(), initial.start() - base, tolerance)
 }

@@ -10,10 +10,10 @@ fn directory() -> io::Result<TempDir> { tempfile::tempdir_in(env!("CARGO_TARGET_
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod carrier;
 mod errors;
 mod export;
 mod logs;
 mod metrics;
 mod process;
+mod propagation;
 mod rotation;

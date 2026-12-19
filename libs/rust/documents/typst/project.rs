@@ -7,7 +7,7 @@ use jiff::{SignedDuration, ZonedDateTime};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rayon::iter::{IntoParallelIterator, ParallelIterator as _};
 use serde::Serialize;
-use typst::foundations::{Bytes, Datetime, Dict, Duration, Output};
+use typst::foundations::{Binding, Bytes, Datetime, Dict, Duration, Output, sys};
 use typst::text::{Font, FontBook};
 use typst::{Features, Library, LibraryExt as _, World};
 use typst_kit::diagnostics::DiagnosticWorld;
@@ -39,7 +39,8 @@ where L: FileLoader
 {
     pub fn new<I>(inputs: &I, features: Features, fonts: Arc<FontStore>, files: L, main: VirtualPath, now: ZonedDateTime) -> Result<Self, TypstError>
     where I: Serialize + ?Sized {
-        let library = library(inputs, features, &mut Vec::new())?;
+        let inputs = transfer(inputs, &mut Vec::new(), None)?;
+        let library = LazyHash::new(Library::builder().with_inputs(inputs).with_features(features).build());
         Ok(Self { library, fonts, files: Box::new(FileStore::new(files)), main: RootedPath::new(VirtualRoot::Project, main).intern(), now })
     }
 }
@@ -47,7 +48,7 @@ where L: FileLoader
 impl<F> Project<F> {
     pub fn set_inputs<I>(&mut self, inputs: &I) -> Result<(), TypstError>
     where I: Serialize + ?Sized {
-        library(inputs, self.library.features.clone(), &mut Vec::new()).map(|library| self.library = library)
+        transfer(inputs, &mut Vec::new(), None).map(|inputs| set_inputs(&mut self.library, inputs))
     }
 }
 
@@ -64,16 +65,9 @@ where
         records
             .into_par_iter()
             .map_init(
-                || (Vec::new(), None::<Project<&FileStore<L>>>),
-                |(encoded, cached), record| {
-                    let library = library(&record, self.library.features.clone(), encoded)?;
-                    let world = match cached {
-                        Some(world) => {
-                            world.library = library;
-                            world
-                        }
-                        slot @ None => slot.insert(Project { library, fonts: self.fonts.clone(), files: &*self.files, main: self.main, now: self.now.clone() }),
-                    };
+                || (Vec::new(), Project { library: self.library.clone(), fonts: self.fonts.clone(), files: &*self.files, main: self.main, now: self.now.clone() }),
+                |(encoded, world), record| {
+                    set_inputs(&mut world.library, transfer(&record, encoded, None)?);
                     compile(world)
                 },
             )
@@ -124,7 +118,13 @@ where
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn library<I>(inputs: &I, features: Features, encoded: &mut Vec<u8>) -> Result<LazyHash<Library>, TypstError>
-where I: Serialize + ?Sized {
-    transfer(inputs, encoded, None).map(|dict: Dict| LazyHash::new(Library::builder().with_inputs(dict).with_features(features).build()))
+fn set_inputs(library: &mut Library, inputs: Dict) {
+    let system = sys::module(inputs.clone());
+    match system.name().cloned() {
+        Some(name) => {
+            library.global.scope_mut().bind(name, Binding::detached(system));
+            library.std = Binding::detached(library.global.clone());
+        }
+        None => *library = Library::builder().with_inputs(inputs).with_features(library.features.clone()).build(),
+    }
 }

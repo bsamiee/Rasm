@@ -1,18 +1,40 @@
 use core::iter;
 
-use itertools::{Itertools as _, izip};
-use nalgebra::{DMatrix, DVector};
+use itertools::{Itertools as _, iproduct, izip};
+use nalgebra::{DMatrix, DMatrixView, DVector};
 use nonempty_collections::NEVec;
 use num_dual::DualNum;
+use serde::{Deserialize, Serialize};
 use statrs::function::factorial::binomial;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
 use super::diagnostics::Uncertainty;
-use super::least_squares::{refused_slopes, robust, scaled, scales};
+use super::least_squares::{refused_slopes, robust, scaled};
 use super::{Estimate, EstimationError, Options};
+use crate::errors::{AnalysisError, Input, finite};
 use crate::roots::SearchControl;
-use crate::{AnalysisError, Input, Observations, Polynomial, Prediction, design};
+use crate::{Observations, Prediction};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Polynomial {
+    pub exponents: DMatrix<u8>,
+    pub coefficients: DMatrix<f64>,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn design<T>(exponents: &DMatrix<u8>, sites: &DMatrixView<'_, T>) -> Result<DMatrix<T>, AnalysisError>
+where T: DualNum<Primitive = f64> {
+    Input::Sites.expects(exponents.nrows(), sites.nrows())?;
+    Ok(DMatrix::from_iterator(
+        sites.ncols(),
+        exponents.ncols(),
+        iproduct!(exponents.column_iter(), sites.column_iter()).map(|(term, site)| iter::zip(site.iter(), term.iter()).map(|(value, &exponent)| value.powi(i32::from(exponent))).product::<T>()),
+    ))
+}
 
 #[must_use]
 pub fn total_degree(dimensions: usize, degree: u8) -> DMatrix<u8> {
@@ -27,13 +49,9 @@ pub fn total_degree(dimensions: usize, degree: u8) -> DMatrix<u8> {
 
 pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options, hooks: SearchControl<'_>) -> Result<(Polynomial, Estimate), NEVec<EstimationError>> {
     let Observations { sites, values, .. } = observations;
-    let (dimensions, points) = sites.shape();
+    let dimensions = sites.nrows();
     let terms = exponents.ncols();
-    [(exponents.nrows() == dimensions).ok_or(AnalysisError::Shape { input: Input::Exponents, expected: dimensions, found: exponents.nrows() }), observations.determines(terms)]
-        .into_iter()
-        .map(|check| check.map_err(EstimationError::from))
-        .collect::<Validated<(), _>>()
-        .ok()?;
+    [Input::Exponents.expects(dimensions, exponents.nrows()), observations.determines(terms)].into_iter().map(|check| check.map_err(EstimationError::from)).collect::<Validated<(), _>>().ok()?;
     let powers = exponents.column_iter().map(<&[u8]>::from).collect_vec();
     let indexed = powers.iter().copied().sorted_unstable().collect_vec();
     let mut derivatives = indexed.iter().flat_map(|&term| term.iter().positions(|&exponent| exponent > 0).map(move |axis| (term, axis)));
@@ -46,28 +64,34 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
         .map(|coordinates| {
             let limits = can_center.then(|| (coordinates.min(), coordinates.max()));
             let (offset, span) = match limits {
-                Some((min, max)) => (f64::midpoint(min, max), max / 2.0 - min / 2.0),
+                Some((min, max)) => {
+                    let offset = f64::midpoint(min, max);
+                    (offset, (max - offset).max(offset - min))
+                }
                 None => (0.0, coordinates.amax()),
             };
             (offset, Some(span).filter(|&value| value > 0.0).unwrap_or(1.0))
         })
         .unzip();
-    let weights = scales(observations);
-    let conditioned = design(&exponents, &sites.map_with_location(|axis, _, value| (value - offsets[axis]) / spans[axis]).as_view());
-    let target = DMatrix::from_fn(points, values.nrows(), |row, column| values[(column, row)] * weights[row]);
+    let weights = observations.scales();
+    let conditioned = design(&exponents, &sites.map_with_location(|axis, _, value| (value - offsets[axis]) / spans[axis]).as_view()).map_err(EstimationError::from)?;
+    let target = DMatrix::from_fn(sites.ncols(), values.nrows(), |point, response| values[(response, point)] * weights[point]);
     let solved = robust(&scaled(&conditioned, &weights), &target, options, hooks)?.estimate();
     let multiplicities = powers.iter().map(|term| indexed.partition_point(|other| other <= term) - indexed.partition_point(|other| other < term)).collect_vec();
-    let raw = DMatrix::from_fn(terms, terms, |lower, upper| match (lower == upper, powers[lower] == powers[upper]) {
-        (false, true) => 0.0,
-        (diagonal, _) => {
-            let multiplicity = if diagonal { 1 } else { multiplicities[lower] };
-            izip!(powers[lower], powers[upper], &offsets, &spans)
-                .try_fold(1.0 / multiplicity as f64, |factor, (&held, &exponent, &offset, &span)| {
+    let raw = DMatrix::from_fn(terms, terms, |lower, upper| {
+        let share = match (powers[lower], powers[upper]) {
+            _ if lower == upper => Some(1.0),
+            (term, source) if term != source => Some((multiplicities[lower] as f64).recip()),
+            _ => None,
+        };
+        share
+            .and_then(|share| {
+                izip!(powers[lower], powers[upper], &offsets, &spans).try_fold(share, |factor, (&held, &exponent, &offset, &span)| {
                     let rest = exponent.checked_sub(held)?;
                     Some(factor * binomial(u64::from(exponent), u64::from(held)) * (-offset / span).powi(i32::from(rest)) * span.recip().powi(i32::from(held)))
                 })
-                .unwrap_or_default()
-        }
+            })
+            .unwrap_or_default()
     });
     let null_space = &raw * &solved.null_space;
     (raw.iter().chain(null_space.iter()).all(|entry| entry.is_finite()))
@@ -96,7 +120,7 @@ where T: DualNum<Primitive = f64> {
         .chain(refusals)
         .collect::<Validated<(), _>>()
         .ok()?;
-    let terms = design(exponents, &sites.as_view());
+    let terms = design(exponents, &sites.as_view()).map_err(EstimationError::from)?;
     refused_slopes(&terms).collect::<Validated<(), _>>().ok()?;
     Ok(terms)
 }
@@ -104,11 +128,12 @@ where T: DualNum<Primitive = f64> {
 pub fn evaluate<T>(polynomial: &Polynomial, sites: &DMatrix<T>) -> Result<DMatrix<T>, NEVec<EstimationError>>
 where T: DualNum<Primitive = f64> {
     let Polynomial { exponents, coefficients } = polynomial;
-    let refusals = iter::once((coefficients.nrows() == exponents.ncols()).ok_or(AnalysisError::Shape { input: Input::Coefficients, expected: exponents.ncols(), found: coefficients.nrows() }.into()))
-        .chain(coefficients.iter().positions(|coefficient| !coefficient.is_finite()).map(|entry| {
+    let refusals = iter::once(Input::Coefficients.expects(exponents.ncols(), coefficients.nrows()))
+        .chain(finite(coefficients.iter(), |entry| {
             let (term, response) = coefficients.vector_to_matrix_index(entry);
-            Err(AnalysisError::Value { index: vec![term, response] }.into())
-        }));
+            AnalysisError::Value { index: vec![term, response] }
+        }))
+        .map(|result| result.map_err(EstimationError::from));
     terms(exponents, sites, refusals).map(|terms| (&terms * coefficients.map(T::from)).transpose())
 }
 

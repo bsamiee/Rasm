@@ -4,9 +4,9 @@ use jiff::tz::Offset;
 use jiff::{SignedDuration, Timestamp};
 use nalgebra::{Unit, UnitQuaternion, UnitVector3, Vector3};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
-use solar_positioning::{Location, PreparedPositions, RefractionCorrection, SolarPosition, SolarPositions};
+use solar_positioning::{ElevationTarget, Location, PreparedPositions, RefractionCorrection, SolarPosition, SolarPositions};
 use uom::si::angle::{degree, radian};
-use uom::si::f64::{Angle, Length, Ratio, ThermodynamicTemperature};
+use uom::si::f64::{Angle, Length, Ratio, TemperatureInterval, ThermodynamicTemperature};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
@@ -77,7 +77,24 @@ impl Sun {
         Ok(Self { place, refraction, delta_t })
     }
 
-    pub fn position(&self, at: Timestamp) -> Result<(PreparedPositions, SolarPosition), SiteError> { prepared(self, at, delta_t(self, at)?).map_err(positioning(Operation::Position(at))) }
+    pub fn position(&self, at: Timestamp) -> Result<(PreparedPositions, SolarPosition), SiteError> { self.prepared(at, self.delta_t(at)?).map_err(positioning(Operation::Position(at))) }
+
+    fn prepared(&self, at: Timestamp, delta_t: f64) -> Result<(PreparedPositions, SolarPosition), solar_positioning::Error> {
+        let prepared = SolarPositions::new().for_time(at, delta_t)?;
+        Ok((prepared, prepared.at(self.location(), self.place.elevation.get::<meter>(), self.refraction)?))
+    }
+
+    fn target(&self, angle: Angle) -> ElevationTarget { ElevationTarget { angle: angle.get::<degree>(), height: self.place.elevation.get::<meter>(), refraction: self.refraction } }
+
+    fn location(&self) -> Location {
+        let (longitude, latitude) = self.place.position.0.x_y();
+        Location { latitude, longitude }
+    }
+
+    fn delta_t(&self, at: Timestamp) -> Result<f64, SiteError> {
+        self.delta_t
+            .map_or_else(|| solar_positioning::delta_t::estimate_from_civil_date(Offset::UTC.to_datetime(at).date()).map_err(positioning(Operation::DeltaT(at))), |stated| Ok(stated.as_secs_f64()))
+    }
 }
 
 impl From<NEVec<Input>> for SiteError {
@@ -97,24 +114,17 @@ pub fn direction(azimuth: Angle, altitude: Angle, north: UnitQuaternion<f64>) ->
 pub fn lapsed(temperature: ThermodynamicTemperature, rise: Length) -> (ThermodynamicTemperature, Ratio) {
     const LAPSE_RATE: f64 = 0.0065;
     const BAROMETRIC_EXPONENT: f64 = 5.25588;
-    let base = temperature.get::<kelvin>();
-    let lifted = (-LAPSE_RATE).mul_add(rise.get::<meter>(), base);
-    (ThermodynamicTemperature::new::<kelvin>(lifted), Ratio::new::<ratio>((lifted / base).powf(BAROMETRIC_EXPONENT)))
+    let fall = TemperatureInterval::new::<uom::si::temperature_interval::kelvin>(LAPSE_RATE * rise.get::<meter>());
+    let lifted = temperature - fall;
+    (lifted, Ratio::new::<ratio>((lifted.get::<kelvin>() / temperature.get::<kelvin>()).powf(BAROMETRIC_EXPONENT)))
 }
 
 pub fn at(interval: Range<Timestamp>, share: f64) -> Result<Timestamp, SiteError> {
-    SignedDuration::try_from_secs_f64(interval.end.duration_since(interval.start).as_secs_f64() * share).and_then(|offset| interval.start.checked_add(offset)).map_err(SiteError::Time)
-}
-
-fn prepared(sun: &Sun, at: Timestamp, delta_t: f64) -> Result<(PreparedPositions, SolarPosition), solar_positioning::Error> {
-    let prepared = SolarPositions::new().for_time(at, delta_t)?;
-    Ok((prepared, prepared.at(location(sun), sun.place.elevation.get::<meter>(), sun.refraction)?))
-}
-
-fn location(sun: &Sun) -> Location { Location { latitude: sun.place.position.latitude().get::<degree>(), longitude: sun.place.position.longitude().get::<degree>() } }
-
-fn delta_t(sun: &Sun, at: Timestamp) -> Result<f64, SiteError> {
-    sun.delta_t.map_or_else(|| solar_positioning::delta_t::estimate_from_civil_date(Offset::UTC.to_datetime(at).date()).map_err(positioning(Operation::DeltaT(at))), |stated| Ok(stated.as_secs_f64()))
+    match share {
+        0.0 => Ok(interval.start),
+        1.0 => Ok(interval.end),
+        _ => SignedDuration::try_from_secs_f64(interval.end.duration_since(interval.start).as_secs_f64() * share).and_then(|offset| interval.start.checked_add(offset)).map_err(SiteError::Time),
+    }
 }
 
 const fn positioning(operation: Operation) -> impl Fn(solar_positioning::Error) -> SiteError + Copy { move |source| SiteError::Positioning { operation, source } }

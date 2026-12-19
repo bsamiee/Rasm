@@ -10,7 +10,6 @@ use num_complex::Complex;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use uom::si::f64::Frequency;
 use uom::si::frequency::hertz;
-use uom::si::ratio::ratio;
 
 use crate::{Band, Rate, Samples, Series, SpectraError};
 
@@ -64,17 +63,14 @@ where I: IntoIterator<Item: Borrow<Stage>> {
     let mut chain = sections.iter().copied().map(DirectForm2Transposed::<f64>::new).collect::<Vec<_>>();
     let signal = &*series.samples;
     let length = signal.len();
+    let mut one_way = |stride| {
+        let mut output = signal.to_owned();
+        run(&mut chain, output.slice_axis_mut(Axis(0), Slice::new(0, None, stride)).iter_mut());
+        output
+    };
     let filtered = match direction {
-        Direction::Forward => {
-            let mut output = signal.to_owned();
-            run(&mut chain, output.iter_mut());
-            output
-        }
-        Direction::Reverse => {
-            let mut output = signal.to_owned();
-            run(&mut chain, output.iter_mut().rev());
-            output
-        }
+        Direction::Forward => one_way(1),
+        Direction::Reverse => one_way(-1),
         Direction::ZeroPhase => {
             let radius = |&Coefficients { a1, a2, .. }: &Coefficients<f64>| match a1.mul_add(a1, -4.0 * a2) {
                 discriminant if discriminant < 0.0 => a2.sqrt(),
@@ -122,7 +118,9 @@ where
     Ok(frequencies
         .into_iter()
         .map(|frequency| {
-            let gain = gain(&sections, (*frequency.borrow() / *rate).get::<ratio>());
+            let frequency = frequency.borrow().get::<hertz>();
+            let sampling = rate.get::<hertz>();
+            let gain = gain(&sections, frequency.abs().rem_euclid(sampling).copysign(frequency) / sampling);
             match direction {
                 Direction::Forward => gain,
                 Direction::Reverse => gain.conj(),
@@ -133,15 +131,15 @@ where
 }
 
 pub fn bands(fraction: NonZero<u8>, span: Band) -> Result<Vec<Band>, SpectraError> {
-    let (reference, octave) = (1000.0, 10.0_f64.powf(0.3));
+    let (reference, octave) = (3.0, 0.3);
     let count = f64::from(fraction.get());
     let offset = 0.5 * f64::from(fraction.get().is_multiple_of(2));
-    let edge = octave.powf(0.5 / count);
+    let edge = octave / (2.0 * count);
     (span.start.get::<hertz>() > 0.0).ok_or(SpectraError::Band { band: *span })?;
-    let [lowest, highest] = [span.start, span.last].map(|frequency| count.mul_add((frequency.get::<hertz>() / reference).log(octave), -offset).round().to_int_saturating::<i32>());
+    let [lowest, highest] = [span.start, span.last].map(|frequency| count.mul_add((frequency.get::<hertz>().log10() - reference) / octave, -offset).round().to_int_saturating::<i32>());
     (lowest..=highest)
-        .map(|index| reference * octave.powf((f64::from(index) + offset) / count))
-        .map(|midband| Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(midband / edge), last: Frequency::new::<hertz>(midband * edge) }))
+        .map(|index| octave.mul_add((f64::from(index) + offset) / count, reference))
+        .map(|centre| Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(10.0_f64.powf(centre - edge)), last: Frequency::new::<hertz>(10.0_f64.powf(centre + edge)) }))
         .collect()
 }
 

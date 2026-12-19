@@ -1,4 +1,4 @@
-use core::{iter, mem};
+use core::{fmt, iter};
 use std::io::{Cursor, Write as _};
 
 use itertools::{Either, Itertools as _, iproduct};
@@ -24,6 +24,33 @@ enum View {
     Clipping,
 }
 
+impl View {
+    fn viewpoint_file(self, index: u32, shot: u32) -> (String, String) {
+        let id = viewpoint_id(index, shot);
+        let component = IfcGuid::from(component_id(index, shot));
+        let (camera, projection, direction) = match shot {
+            0 => ("PerspectiveCamera", "<FieldOfView>60</FieldOfView>", "<X>0</X><Y>0</Y><Z>1</Z>"),
+            _ => ("OrthogonalCamera", "<ViewToWorldScale>10</ViewToWorldScale>", "<X>2</X><Y>0</Y><Z>0</Z>"),
+        };
+        let clipping = fmt::from_fn(|output| match self {
+            Self::Camera => Ok(()),
+            Self::Clipping => write!(
+                output,
+                "<ClippingPlanes><ClippingPlane><Location><X>{index}</X><Y>0</Y><Z>0</Z></Location><Direction><X>2</X><Y>0</Y><Z>0</Z></Direction></ClippingPlane>\
+                 <ClippingPlane><Location><X>{index}</X><Y>10</Y><Z>20</Z></Location><Direction><X>0</X><Y>-3</Y><Z>0</Z></Direction></ClippingPlane></ClippingPlanes>"
+            ),
+        });
+        (
+            format!("{}/{id}.bcfv", topic_id(index)),
+            format!(
+                "<VisualizationInfo Guid=\"{id}\"><Components><Selection><Component IfcGuid=\"{component}\"/></Selection></Components><{camera}>\
+                 <CameraViewPoint><X>{index}</X><Y>{shot}</Y><Z>30</Z></CameraViewPoint><CameraDirection>{direction}</CameraDirection>\
+                 <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>{projection}<AspectRatio>1.5</AspectRatio></{camera}>{clipping}</VisualizationInfo>"
+            ),
+        )
+    }
+}
+
 #[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Overlap {
@@ -40,7 +67,7 @@ impl Overlap {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
+#[derive(Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Side {
     Held,
@@ -48,7 +75,12 @@ enum Side {
 }
 
 impl Side {
-    const fn newer(index: u32) -> Self { if index.is_multiple_of(2) { Self::Incoming } else { Self::Held } }
+    const fn newer(index: u32) -> Self {
+        match index {
+            even if even.is_multiple_of(2) => Self::Incoming,
+            _ => Self::Held,
+        }
+    }
 
     fn viewpoints(self, index: u32) -> impl Iterator<Item = TypedUuid<Viewpoint>> {
         let first = match self {
@@ -61,14 +93,16 @@ impl Side {
     fn description(self, index: u32) -> String { format!("Floor {index} as {} states it", <&str>::from(self)) }
 
     fn stated(self, first: u32, issues: &Issues) -> Issues {
-        let dates = ["2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z"].map(|date| Either::Left(must(date.parse())));
+        let [earlier, later] = ["2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z"].map(|date| Either::Left(must(date.parse())));
         let topics = iter::zip(first.., issues.topics.values())
             .map(|(index, topic)| {
-                let mut stated = topic.clone();
-                stated.description = Some(must(self.description(index).parse()));
-                stated.modified_date = Some(dates[usize::from(Self::newer(index) == self)]);
-                stated.viewpoints = iter::zip(self.viewpoints(index), mem::take(&mut stated.viewpoints).into_values()).collect();
-                (topic_id(index), stated)
+                let topic = topic.clone();
+                let modified_date = match self {
+                    side if Self::newer(index) == side => later,
+                    Self::Held | Self::Incoming => earlier,
+                };
+                let viewpoints = iter::zip(self.viewpoints(index), topic.viewpoints.into_values()).collect();
+                (topic_id(index), Topic { description: Some(must(self.description(index).parse())), modified_date: Some(modified_date), viewpoints, ..topic })
             })
             .collect();
         must(Issues::new(issues.project.clone(), issues.extensions.clone(), issues.documents.clone(), topics).map_err(Refused::joining("restated issues")))
@@ -94,40 +128,16 @@ impl Review<Vec<u8>> {
     fn archive(view: View, topics: u32) -> Self {
         let entries = (0..topics).flat_map(|index| {
             let topic = topic_id(index);
-            let references = (0..VIEWPOINTS)
-                .format_with("", |shot, line| {
-                    let id = viewpoint_id(index, shot);
-                    line(&format_args!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#))
-                })
-                .to_string();
+            let references = (0..VIEWPOINTS).format_with("", |shot, line| {
+                let id = viewpoint_id(index, shot);
+                line(&format_args!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#))
+            });
             let markup = format!(
                 "<Markup><Topic Guid=\"{topic}\" TopicType=\"Clash\" TopicStatus=\"Open\"><Title>Façade &amp; structure 東京</Title>\
                  <CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor>\
                  <Description>{DESCRIPTION}{index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"
             );
-            iter::once((format!("{topic}/markup.bcf"), markup)).chain((0..VIEWPOINTS).map(move |shot| {
-                let id = viewpoint_id(index, shot);
-                let component = IfcGuid::from(component_id(index, shot));
-                let (camera, projection, direction) = match shot {
-                    0 => ("PerspectiveCamera", "<FieldOfView>60</FieldOfView>", "<X>0</X><Y>0</Y><Z>1</Z>"),
-                    _ => ("OrthogonalCamera", "<ViewToWorldScale>10</ViewToWorldScale>", "<X>2</X><Y>0</Y><Z>0</Z>"),
-                };
-                let clipping = match view {
-                    View::Camera => String::new(),
-                    View::Clipping => format!(
-                        "<ClippingPlanes><ClippingPlane><Location><X>{index}</X><Y>0</Y><Z>0</Z></Location><Direction><X>2</X><Y>0</Y><Z>0</Z></Direction></ClippingPlane>\
-                         <ClippingPlane><Location><X>{index}</X><Y>10</Y><Z>20</Z></Location><Direction><X>0</X><Y>-3</Y><Z>0</Z></Direction></ClippingPlane></ClippingPlanes>"
-                    ),
-                };
-                (
-                    format!("{topic}/{id}.bcfv"),
-                    format!(
-                        "<VisualizationInfo Guid=\"{id}\"><Components><Selection><Component IfcGuid=\"{component}\"/></Selection></Components><{camera}>\
-                     <CameraViewPoint><X>{index}</X><Y>{shot}</Y><Z>30</Z></CameraViewPoint><CameraDirection>{direction}</CameraDirection>\
-                     <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>{projection}<AspectRatio>1.5</AspectRatio></{camera}>{clipping}</VisualizationInfo>"
-                    ),
-                )
-            }))
+            iter::once((format!("{topic}/markup.bcf"), markup)).chain((0..VIEWPOINTS).map(move |shot| view.viewpoint_file(index, shot)))
         });
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         iter::once(("bcf.version".to_owned(), r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#.to_owned())).chain(entries).for_each(|(name, xml)| {
@@ -152,7 +162,7 @@ struct Exchange {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(View::VARIANTS, TOPICS),
         |(&view, topics)| Id::new("bcf-read", view.into(), Size::new(u64::from(topics), "topics")),
@@ -160,8 +170,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |archive| Issues::read(Cursor::new(archive.source.as_slice())),
         |archive, found| {
             let issues = found.as_ref().map_err(Refused::joining("BCF read"))?;
-            let rewritten = issues.write(Cursor::new(Vec::new())).or_refuse("BCF write of the read archive")?.into_inner();
-            Refused::unless(Issues::read(Cursor::new(rewritten.as_slice())).map_err(Refused::joining("BCF read of the written archive"))? == *issues, "read of write equals the source")?;
+            let rewritten = issues.write(Cursor::new(Vec::new())).or_refuse("BCF write of the read archive")?;
+            Refused::unless(Issues::read(Cursor::new(rewritten.get_ref().as_slice())).map_err(Refused::joining("BCF read of the written archive"))? == *issues, "read of write equals the source")?;
             verified(archive.topics, archive.view, issues)
         },
     )
@@ -192,14 +202,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(merged.topics.keys().copied().eq((0..total).map(topic_id)), "topics are the union by GUID, held ones first")?;
             iter::zip(0.., merged.topics.values())
                 .map(|(index, topic)| {
-                    let held = index < exchange.topics;
-                    let incoming = (first..total).contains(&index);
-                    let description = held.then_some(Side::Held).xor(incoming.then_some(Side::Incoming)).unwrap_or_else(|| Side::newer(index)).description(index);
+                    let (sides, author): (&[Side], _) = match exchange.overlap {
+                        Overlap::Shared => (Side::VARIANTS, Side::newer(index)),
+                        Overlap::Disjoint if index < first => (&[Side::Held], Side::Held),
+                        Overlap::Disjoint => (&[Side::Incoming], Side::Incoming),
+                    };
                     let stated = topic.description.as_deref().or_refuse("later modification states the topic")?;
-                    Refused::unless(*stated == description, "later modification states the topic")?;
-                    let mut viewpoints = iter::chain(held.then(|| Side::Held.viewpoints(index)), incoming.then(|| Side::Incoming.viewpoints(index))).flatten();
+                    Refused::unless(*stated == author.description(index), "later modification states the topic")?;
                     Refused::unless(
-                        topic.viewpoints.len() == must(usize::try_from(VIEWPOINTS)) * (usize::from(held) + usize::from(incoming)) && viewpoints.all(|id| topic.viewpoints.contains_key(&id)),
+                        topic.viewpoints.len() == must(usize::try_from(VIEWPOINTS)) * sides.len() && sides.iter().flat_map(|side| side.viewpoints(index)).all(|id| topic.viewpoints.contains_key(&id)),
                         "viewpoints of every side stating the topic",
                     )?;
                     Ok::<_, Refused>(stated.as_bytes())
@@ -220,17 +231,14 @@ fn verified(topics: u32, view: View, issues: &Issues) -> Result<u64, Refused> {
     (0..topics)
         .map(|index| {
             let topic = issues.topics.get(&topic_id(index)).or_refuse("topic of every markup GUID")?;
-            let floor = topic
-                .description
-                .as_ref()
-                .and_then(|text| text.as_str().strip_prefix(DESCRIPTION))
-                .filter(|suffix| u32::try_from(suffix.len()).ok() == Some(index.checked_ilog10().map_or(1, |power| power + 1)));
+            let floor = topic.description.as_ref().and_then(|text| text.as_str().strip_prefix(DESCRIPTION)).or_refuse("topic markup")?;
             Refused::unless(
                 topic.title.as_str() == "Façade & structure 東京"
                     && topic.r#type.as_ref().map(|kind| kind.as_str()) == Some("Clash")
                     && topic.status.as_ref().map(|status| status.as_str()) == Some("Open")
                     && topic.creation_author.as_str() == "coordinator@example.com"
-                    && floor.or_refuse("floor suffix")?.parse::<u32>().or_refuse("floor index")? == index,
+                    && floor.parse::<u32>() == Ok(index)
+                    && u32::try_from(floor.len()) == Ok(index.max(1).ilog10() + 1),
                 "topic markup",
             )?;
             Refused::equal(u32::try_from(topic.viewpoints.len()).or_refuse("viewpoint count")?, VIEWPOINTS, "viewpoints per topic")?;

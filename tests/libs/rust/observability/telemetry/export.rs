@@ -13,15 +13,17 @@ use opentelemetry_sdk::metrics::data::ResourceMetrics;
 use opentelemetry_sdk::metrics::reader::MetricReader;
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, InstrumentKind, Pipeline, SdkMeterProvider, Temporality};
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, Span, SpanData, SpanProcessor};
-use rasm_telemetry::export::{self, Providers};
-use rasm_telemetry::{ObservabilityError, Signal};
+use rasm_telemetry::ObservabilityError;
+use rasm_telemetry::events::PANIC;
+use rasm_telemetry::export::{self, Providers, Signal};
+use rstest::rstest;
 use tokio::runtime::Builder;
 use tokio::time::Instant;
 use tracing::subscriber;
 use tracing_subscriber::layer::SubscriberExt as _;
 
 use crate::errors::Failure;
-use crate::logs::Capture;
+use crate::logs::{Capture, bodies};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -82,7 +84,7 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
         tracing::debug!(target: "hyper", "transport debug");
         tracing::warn!(target: "hyper", "transport warning");
         tracing::error!(target: "opentelemetry::sdk", "recursive error");
-        tracing::event!(name: "panic", target: "fixture", tracing::Level::ERROR, "panicked");
+        tracing::event!(name: PANIC, target: "fixture", tracing::Level::ERROR, "panicked");
         tracing::error!(target: "fixture", "ordinary error");
     });
     providers.tracer.force_flush()?;
@@ -113,29 +115,18 @@ fn diagnostics_deduplicate_sdk_per_callsite_not_per_message_or_non_sdk_events() 
         tracing::warn!(target: "opentelemetry::sdk", "different callsite");
     });
     let records = output.records()?;
-    assert_eq!(records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(), vec![
-        "sdk warning",
-        "application warning",
-        "application warning",
-        "application warning",
-        "different callsite"
-    ]);
+    assert_eq!(bodies(&records).collect::<Vec<_>>(), ["sdk warning", "application warning", "application warning", "application warning", "different callsite"]);
     Ok(())
 }
 
-#[test]
-fn resource_does_not_leak_command_line_arguments_when_exporting() {
-    let exported = enum_map! { Signal::Traces => true, _ => false };
-    let resource = export::resource(exported, [KeyValue::new("fixture.id", 41_i64)]).build();
-    assert_eq!(resource.get(&Key::new("process.command_args")), None);
-    assert_eq!(resource.get(&Key::new("process.pid")), Some(i64::from(std::process::id()).into()));
-    assert_eq!(resource.get(&Key::new("fixture.id")), Some(41_i64.into()));
-}
-
-#[test]
-fn disabled_exporters_keep_program_resource_without_process_detection() {
-    let resource = export::resource(enum_map! { _ => false }, [KeyValue::new("fixture.id", 42_i64)]).build();
-    assert_eq!((resource.get(&Key::new("fixture.id")), resource.get(&Key::new("process.pid")), resource.get(&Key::new("process.command_args"))), (Some(42_i64.into()), None, None));
+#[rstest]
+#[case::enabled(true, 41)]
+#[case::disabled(false, 42)]
+fn resource_keeps_program_attributes_and_detects_process_without_arguments(#[case] exporting: bool, #[case] id: i64) {
+    let exported = enum_map! { Signal::Traces => exporting, _ => false };
+    let resource = export::resource(exported, [KeyValue::new("fixture.id", id)]).build();
+    let process = exporting.then(|| i64::from(std::process::id()).into());
+    assert_eq!(["fixture.id", "process.pid", "process.command_args"].map(|key| resource.get(&Key::new(key))), [Some(id.into()), process, None]);
 }
 
 #[test]
@@ -162,14 +153,7 @@ fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen() -> 
         .iter()
         .filter_map(|error| match error {
             ObservabilityError::Provider { signal, source: OTelSdkError::Timeout(duration) } if *duration == limit => Some(*signal),
-            ObservabilityError::Provider { .. }
-            | ObservabilityError::Exporter { .. }
-            | ObservabilityError::Thread { .. }
-            | ObservabilityError::Scope { .. }
-            | ObservabilityError::Reload(_)
-            | ObservabilityError::Dispatch
-            | ObservabilityError::Forward
-            | ObservabilityError::Folder => None,
+            _ => None,
         })
         .collect::<HashSet<_>>();
     assert_eq!(signals, expected);

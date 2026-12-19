@@ -10,9 +10,10 @@ use ndarray::{Array2, aview1};
 use nonempty_collections::nev;
 use proptest::property_test;
 use proptest::strategy::Just;
+use rasm_numerical_analysis::AnalysisError;
+use rasm_numerical_analysis::errors::Placement;
 use rasm_numerical_analysis::roots::SearchControl;
 use rasm_numerical_analysis::splines::{Extrapolation, GridAxis, Method, Reading, Spline};
-use rasm_numerical_analysis::{AnalysisError, Placement};
 use rstest::rstest;
 use strict_num::NormalizedF64;
 
@@ -134,14 +135,12 @@ fn spline_refuses_unordered_sites_bad_period_invalid_weights_and_outside_sites()
 fn monotone_spline_through_rising_and_plateau_data_stays_monotone_with_exact_cubic_calculus(
     #[strategy = proptest::collection::vec((0.2_f64..2.0, proptest::prop_oneof![Just(0.0), 0.1_f64..3.0]), 1..8)] steps: Vec<(f64, f64)>,
 ) {
-    let sites = Vec::from_iter(iter::once(0.0).chain(steps.iter().scan(0.0, |held, (width, _)| {
-        *held += width;
-        Some(*held)
-    })));
-    let values = Vec::from_iter(iter::once(1.0).chain(steps.iter().scan(1.0, |held, (_, rise)| {
-        *held += rise;
-        Some(*held)
-    })));
+    let knots = steps.into_iter().scan((0.0, 1.0), |(site, value), (width, rise)| {
+        *site += width;
+        *value += rise;
+        Some((*site, *value))
+    });
+    let (sites, values): (Vec<_>, Vec<_>) = iter::once((0.0, 1.0)).chain(knots).unzip();
     let spline = spline_through(&sites, &values, Method::Monotone)?;
     let at_breaks = read(&spline, Reading::Value, &sites, Extrapolation::Refuse)?;
     proptest::prop_assert_eq!(at_breaks.len(), values.len());

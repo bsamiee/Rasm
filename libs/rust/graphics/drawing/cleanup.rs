@@ -1,7 +1,6 @@
 use core::cell::Cell;
 use core::ops::RangeInclusive;
 use core::{cmp, iter};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -96,9 +95,17 @@ pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep:
                 (false, false) => Some(Vec::new()),
             };
             let stroke = |path: Path| {
-                let parts = path.subpaths().map(|subpath| clipped(subpath).map_or(Cow::Borrowed(subpath), Cow::Owned)).collect::<Vec<_>>();
-                let reworked = parts.iter().any(|part| matches!(part, Cow::Owned(_))).then(|| parts.iter().flat_map(|part| part.iter().copied()).collect::<BezPath>());
-                Ok(Some(reworked.map(Path::try_new).transpose()?.unwrap_or(path)).filter(|remaining| !remaining.is_empty()))
+                let mut subpaths = path.subpaths().enumerate();
+                let first = subpaths.find_map(|(index, subpath)| clipped(subpath).map(|replacement| (index, replacement)));
+                let reworked = first.map(|(index, replacement)| {
+                    let prefix = path.subpaths().take(index).flatten().copied();
+                    let suffix = subpaths.flat_map(|(_, subpath)| match clipped(subpath) {
+                        Some(pieces) => Either::Left(pieces.into_iter()),
+                        None => Either::Right(subpath.iter().copied()),
+                    });
+                    Path::try_new(prefix.chain(replacement).chain(suffix).collect())
+                });
+                Ok(Some(reworked.transpose()?.unwrap_or(path)).filter(|remaining| !remaining.is_empty()))
             };
             let area = |shape: Region| match (shape.contours.is_empty(), bounds.overlaps(shape.bounding_box()), invert) {
                 (true, ..) | (false, false, false) => Ok(None),
@@ -144,7 +151,7 @@ where K: Ord + Send {
             element @ Element::Stroke { path, .. } => Some((element, path)),
             Element::Clip { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => None,
         })
-        .map(|(element, path)| (path.subpaths().map(|subpath| regions::flattened(subpath.iter().copied(), tolerance).lines().collect::<Vec<_>>()).collect::<Vec<_>>(), priority(element)))
+        .map(|(element, path)| (path.subpaths().map(|subpath| regions::flattened(subpath.iter().copied(), tolerance)).collect::<Vec<_>>(), priority(element)))
         .unzip();
     let overlap = |upper: &Line<f64>, lower: &Line<f64>| {
         lower.line_locate_point(&upper.start_point()).zip(lower.line_locate_point(&upper.end_point())).map(|(start, end)| cmp::minmax_by(start, end, f64::total_cmp)).filter(|&[start, end]| {
@@ -157,25 +164,27 @@ where K: Ord + Send {
             .enumerate()
             .flat_map(|(stroke, subpaths)| {
                 subpaths.iter().enumerate().flat_map(move |(subpath, segments)| {
-                    segments.iter().enumerate().filter(|(_, line)| line.start != line.end).map(move |(segment, line)| {
+                    segments.lines().enumerate().filter(|(_, line)| line.start != line.end).map(move |(segment, line)| {
                         let [start, end] = [line.start, line.end].map(|Coord { x, y }| [x, y]);
-                        GeomWithData::new(rstar::primitives::Line::new(start, end), ([stroke, subpath, segment], line))
+                        GeomWithData::new(rstar::primitives::Line::new(start, end), [stroke, subpath, segment])
                     })
                 })
             })
             .collect(),
     );
+    let geometry = |line: &rstar::primitives::Line<[f64; 2]>| Line::new(line.from, line.to);
     let removed = tree
         .iter()
         .filter_map(|lower| {
-            let (key, line) = lower.data;
+            let key = lower.data;
+            let line = geometry(lower.geom());
             let bounds = lower.envelope();
             let reach = AABB::from_corners(bounds.lower().map(|coordinate| (coordinate - grid).max(f64::MIN)), bounds.upper().map(|coordinate| (coordinate + grid).min(f64::MAX)));
             let covered = tree
                 .locate_in_envelope_intersecting(reach)
                 .filter_map(|upper| {
-                    let (candidate, other) = upper.data;
-                    ranks[key[0]].cmp(&ranks[candidate[0]]).then(candidate.cmp(&key)).is_lt().then(|| overlap(other, line)).flatten()
+                    let candidate = upper.data;
+                    ranks[key[0]].cmp(&ranks[candidate[0]]).then(candidate.cmp(&key)).is_lt().then(|| overlap(&geometry(upper.geom()), &line)).flatten()
                 })
                 .sorted_unstable_by(|[left, _], [right, _]| left.total_cmp(right))
                 .collect::<Vec<_>>();
@@ -183,9 +192,9 @@ where K: Ord + Send {
         })
         .collect::<BTreeMap<_, _>>();
     let touched = |stroke: usize, subpaths: RangeInclusive<usize>| removed.range([stroke, *subpaths.start(), 0]..=[stroke, *subpaths.end(), usize::MAX]).next();
-    let kept = |stroke: usize, subpath: usize, segments: &[Line<f64>]| {
+    let kept = |stroke: usize, subpath: usize, segments: &LineString<f64>| {
         rebuilt(
-            segments.iter().enumerate().flat_map(|(segment, line)| {
+            segments.lines().enumerate().flat_map(|(segment, line)| {
                 iter::chain(removed.get(&[stroke, subpath, segment]).into_iter().flatten().copied(), iter::once([1.0_f64, 1.0_f64]))
                     .scan(0.0_f64, |reach, [start, end]| {
                         let gap = (*reach, start);
@@ -228,7 +237,7 @@ pub fn chain(segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPos
 
 pub(crate) fn chains<M>(segments: impl IntoIterator<Item = (PathSeg, M)>, tolerance: StrictlyPositiveFinite, combine: impl Fn(M, M) -> M) -> Vec<(BezPath, M)>
 where M: Copy {
-    let segments = segments.into_iter().filter_map(|(segment, value)| crate::tangents(&segment).map(|tangents| (segment, tangents, value))).collect::<Vec<_>>();
+    let segments = segments.into_iter().filter_map(|(segment, value)| crate::paths::tangents(&segment).map(|tangents| (segment, tangents, value))).collect::<Vec<_>>();
     let vertex = |point: kurbo::Point| [point.x, point.y];
     let tree = RTree::bulk_load(
         segments.iter().enumerate().flat_map(|(index, &(segment, ..))| [GeomWithData::new(vertex(segment.start()), (index, 0)), GeomWithData::new(vertex(segment.end()), (index, 1))]).collect(),
@@ -245,7 +254,7 @@ where M: Copy {
         let end = vertex(segment.end());
         tree.locate_within_distance(end, reach)
             .filter(|hit| free[hit.data.0].get())
-            .map(|hit| (crate::deflection(incoming, oriented(hit.data).1).get::<radian>(), hit))
+            .map(|hit| (crate::paths::deflection(incoming, oriented(hit.data).1).get::<radian>(), hit))
             .min_by(|(left, near), (right, far)| left.total_cmp(right).then_with(|| near.distance_2(&end).total_cmp(&far.distance_2(&end))).then(near.data.cmp(&far.data)))
             .inspect(|(_, hit)| free[hit.data.0].set(false))
             .map(|(_, hit)| hit.data)

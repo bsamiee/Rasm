@@ -110,7 +110,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
             let drawn = iter::chain(paper.iter().flatten(), &page.layers)
                 .map(|layer| {
                     let mut leaves = Leaves::default();
-                    let subjects = Subject::element(index, layer.name.clone());
+                    let subjects = Subject::element(index, &layer.name);
                     let mut draw = |marked: &mut Surface<'_>| content::draw(marked, &layer.elements, page.size.to_rect(), &mut drawing, &mut leaves, &subjects);
                     let (group, outcome) = match (layering, layer.view) {
                         (Ordering::Less, Visibility::Visible) => (None, draw(&mut surface)),

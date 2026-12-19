@@ -17,7 +17,7 @@ use super::{Failure, graph};
 #[case::cycle(&[(0, 1), (1, 2), (2, 0)], &[(0, Refusal::Nesting), (1, Refusal::Nesting), (2, Refusal::Nesting)])]
 #[case::accumulated(&[(0, 1), (1, 0), (2, 9)], &[(0, Refusal::Nesting), (1, Refusal::Nesting), (9, Refusal::Missing)])]
 fn invalid_parent_hierarchy_refuses_all_offending_nodes(#[case] parents: &[(usize, usize)], #[case] expected: &[(usize, Refusal)]) -> Result<(), Failure> {
-    let mut graph = graph(3)?;
+    let mut graph = graph(3, [])?;
     parents.iter().for_each(|&(child, parent)| graph[NodeIndex::new(child)].parent = Some(NodeIndex::new(parent)));
     let result = layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph);
     let expected = expected.iter().map(|&(index, refusal)| (NodeIndex::new(index), refusal)).collect::<BTreeSet<_>>();
@@ -27,7 +27,7 @@ fn invalid_parent_hierarchy_refuses_all_offending_nodes(#[case] parents: &[(usiz
 
 #[test]
 fn invalid_force_inputs_accumulate_missing_starts_constraints_and_cluster_constraints() -> Result<(), Failure> {
-    let mut graph = graph(3)?;
+    let mut graph = graph(3, [])?;
     let cluster = NodeIndex::new(0);
     graph[NodeIndex::new(1)].parent = Some(cluster);
     graph[NodeIndex::new(2)].parent = Some(NodeIndex::new(6));

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
-use petgraph::visit::{Dfs, NodeIndexable as _, Reversed, VisitMap as _, Visitable, Walker as _};
+use petgraph::visit::{Dfs, NodeIndexable as _, Reversed, VisitMap as _, Visitable};
 
 use super::{DependencyError, acyclic, at, dense, entries, present};
 
@@ -101,7 +101,7 @@ pub fn propagate<'graph, N, E, R>(
         evaluation.node_bound(),
         downstream.ones().map(NodeIndex::new).filter(|&node| member(node)).map(|node| {
             let inputs = evaluation.neighbors_directed(node, Direction::Incoming).filter(|&source| member(source)).count();
-            (node, (inputs, if dirty.contains(&node) { Outcome::Changed } else { Outcome::Unchanged }))
+            (node, (inputs, dirty.get(&node).map_or(Outcome::Unchanged, |_| Outcome::Changed)))
         }),
     );
     let released = entries(&pending).filter_map(|(node, &(inputs, _))| (inputs == 0).then_some(node)).collect();
@@ -112,9 +112,10 @@ pub fn propagate<'graph, N, E, R>(
 }
 
 fn walk<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> <StableDiGraph<N, E> as Visitable>::Map {
-    let search = Dfs::from_parts(nodes.into_iter().collect(), graph.visit_map());
+    let mut search = Dfs::from_parts(nodes.into_iter().collect(), graph.visit_map());
     match direction {
-        Direction::Outgoing => search.iter(graph).map(NodeIndex::index).collect(),
-        Direction::Incoming => search.iter(Reversed(graph)).map(NodeIndex::index).collect(),
+        Direction::Outgoing => iter::from_fn(|| search.next(graph)).for_each(drop),
+        Direction::Incoming => iter::from_fn(|| search.next(Reversed(graph))).for_each(drop),
     }
+    search.discovered
 }

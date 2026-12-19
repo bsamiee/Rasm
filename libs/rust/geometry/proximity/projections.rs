@@ -7,6 +7,7 @@ use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, Pa
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
+use crate::errors::bounded;
 use crate::{Assembly, ProximityError};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,20 +23,20 @@ pub struct Projection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn project(assembly: &Assembly, points: &[Point3<f64>], max_distance: Option<PositiveFinite>) -> Result<Vec<Option<Projection>>, NEVec<ProximityError>> {
-    crate::bounded(points)?;
+    bounded(points)?;
     points.par_iter().enumerate().map(|(index, &point)| nearest_surface(assembly, index, point, max_distance)).collect::<Validated<Vec<_>, _>>().ok()
 }
 
 pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: PositiveFinite) -> Result<Vec<Vec<Projection>>, ProximityError> {
     let tolerance = tolerance.get();
-    crate::bounded(points)?;
+    bounded(points)?;
     Ok(points
         .par_iter()
         .copied()
         .map(Vector::from)
         .map(|target| {
             let mut projections = assembly
-                .bvh
+                .as_ref()
                 .leaves(|node| node.aabb().distance_to_local_point(target, true) <= tolerance)
                 .filter_map(|leaf| {
                     let (element, pose, shape) = assembly.element(leaf)?;
@@ -49,7 +50,7 @@ pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: Positi
         .collect())
 }
 
-pub(crate) fn nearest_surface(assembly: &Assembly, index: usize, point: Point3<f64>, max_distance: Option<PositiveFinite>) -> Result<Option<Projection>, ProximityError> {
+pub(super) fn nearest_surface(assembly: &Assembly, index: usize, point: Point3<f64>, max_distance: Option<PositiveFinite>) -> Result<Option<Projection>, ProximityError> {
     let target = Vector::from(point);
     assembly
         .nearest(

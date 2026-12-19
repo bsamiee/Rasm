@@ -13,7 +13,7 @@ use rasm_drawing::{Element, Visibility};
 use rstest::rstest;
 use typed_floats::as_const;
 
-use super::{TOLERANCE, body_area, box_solid, class_length, move_solid, quad_surface, rigid_motion, view};
+use super::{TOLERANCE, body_area, box_solid, class_length, move_solid, quad_surface, rigid_motion, square_projection, unit_cube, view};
 use crate::{Failure, line_path, pen};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,9 +39,9 @@ fn covered_length(items: &[Edge], class: Class, span: Line) -> f64 {
 
 #[test]
 fn isometric_unit_cube_has_classified_silhouette_and_crease_perimeters() -> Result<(), Failure> {
-    let cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+    let cube = unit_cube()?;
     let eye = Isometry3::look_at_rh(&Point3::new(5.0, 5.0, 5.0), &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-3.0, 3.0, -3.0, 3.0, 0.5, 20.0), receding: None };
+    let proj = square_projection(3.0, 0.5, 20.0);
     let view = view(eye, proj, [Body::Solid(cube)], TOLERANCE)?;
     let got = view.edges()?;
     let frame = view.window().inflate(1.0e-2, 1.0e-2);
@@ -60,7 +60,7 @@ fn occluding_front_cube_splits_rear_wall_and_hides_occluded_spans() -> Result<()
     let rear = box_solid([0.0, 0.0, 0.0], [2.0, 2.0, 0.2])?;
     let front = box_solid([0.5, 1.5, 1.0], [1.0, 1.0, 0.5])?;
     let eye = Isometry3::look_at_rh(&Point3::new(1.0, 1.0, 5.0), &Point3::new(1.0, 1.0, 0.0), &Vector3::y());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 0.5, 10.0), receding: None };
+    let proj = square_projection(2.0, 0.5, 10.0);
     let view = view(eye, proj, [Body::Solid(rear), Body::Solid(front)], TOLERANCE)?;
     let visible_faces = view.faces()?;
     assert_abs_diff_eq!(body_area(&visible_faces, 1), 1.0, epsilon = 2.0e-2);
@@ -80,7 +80,7 @@ fn intersecting_boxes_generate_meeting_crease_and_piercing_splits() -> Result<()
     let first = box_solid([0.0, 0.0, 0.0], [2.0, 2.0, 2.0])?;
     let second = box_solid([1.0, 0.5, 0.5], [2.0, 1.0, 1.0])?;
     let eye = Isometry3::look_at_rh(&Point3::new(4.0, 4.0, 4.0), &Point3::new(1.0, 1.0, 1.0), &Vector3::z());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-4.0, 4.0, -4.0, 4.0, 0.5, 20.0), receding: None };
+    let proj = square_projection(4.0, 0.5, 20.0);
     let view = view(eye, proj, [Body::Solid(first), Body::Solid(second)], TOLERANCE)?;
     let got = view.edges()?;
     let screen = |point: Point3<f64>| {
@@ -127,7 +127,7 @@ fn surface_in_front_of_near_plane_does_not_occlude_visible_cube() -> Result<(), 
     let out_of_frustum_quad = quad_surface([[-2.0, -2.0, 3.025], [2.0, -2.0, 3.025], [2.0, 2.0, 3.025], [-2.0, 2.0, 3.025]])?;
     let cube = box_solid([-0.5, -0.5, 0.0], [1.0, 1.0, 1.0])?;
     let eye = Isometry3::look_at_rh(&Point3::new(0.0, 0.0, 5.0), &Point3::origin(), &Vector3::y());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 2.0, 10.0), receding: None };
+    let proj = square_projection(2.0, 2.0, 10.0);
     let view = view(eye, proj, [Body::Surface(out_of_frustum_quad), Body::Solid(cube)], tolerance)?;
 
     let got_faces = view.faces()?;
@@ -144,9 +144,9 @@ fn hlr_and_faces_are_equivariant_under_3d_rigid_isometry(
     #[strategy = proptest::array::uniform3(-10.0_f64..10.0)] shift: [f64; 3],
     #[strategy = proptest::array::uniform3(-PI..PI)] axis: [f64; 3],
 ) -> proptest::test_runner::TestCaseResult {
-    let base_cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+    let base_cube = unit_cube()?;
     let base_eye = Isometry3::look_at_rh(&Point3::new(4.3, 2.9, 5.1), &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
-    let proj = Projection::Parallel { volume: Orthographic3::new(-3.0, 3.0, -3.0, 3.0, 0.5, 20.0), receding: None };
+    let proj = square_projection(3.0, 0.5, 20.0);
 
     let rigid = rigid_motion(shift, axis);
     let view = view(base_eye * rigid.inverse(), proj, [Body::Solid(move_solid(&base_cube, rigid)?)], TOLERANCE)?;
@@ -167,7 +167,7 @@ fn hlr_and_faces_are_equivariant_under_3d_rigid_isometry(
 }
 
 #[rstest]
-#[case::parallel(Projection::Parallel { volume: Orthographic3::new(-1.0, 1.0, -1.0, 1.0, 1.0, 5.0), .. }, 2.0)]
+#[case::parallel(square_projection(1.0, 1.0, 5.0), 2.0)]
 #[case::perspective(Projection::Perspective { volume: nalgebra::Perspective3::new(1.0, core::f64::consts::FRAC_PI_2, 1.0, 5.0), .. }, 1.0)]
 fn partially_visible_surface_is_clipped_to_window(#[case] projection: Projection, #[case] expected_area: f64) -> Result<(), Failure> {
     let sheet = quad_surface([[-3.0, -0.5, -2.0], [3.0, -0.5, -2.0], [3.0, 0.5, -2.0], [-3.0, 0.5, -2.0]])?;

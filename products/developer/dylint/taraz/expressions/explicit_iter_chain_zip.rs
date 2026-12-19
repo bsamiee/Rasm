@@ -45,12 +45,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let (_, argument, _) = receiver_and_arguments(collected)?;
             let suffix = chained.first()?;
             let collector = fn_def_id(cx, collected)?;
-            let source = match receiver.kind {
-                ExprKind::MethodCall(_, converted, [], _) | ExprKind::Call(_, [converted])
-                    if fn_def_id(cx, receiver).and_then(|method| associated_trait(tcx, method)).is_diag_item(cx, sym::IntoIterator) =>
-                    converted,
-                _ => receiver,
-            };
+            let source = receiver_and_arguments(receiver)
+                .filter(|(_, _, args)| args.is_empty() && fn_def_id(cx, receiver).and_then(|method| associated_trait(tcx, method)).is_diag_item(cx, sym::IntoIterator))
+                .map_or(receiver, |(_, converted, _)| converted);
             let held = typeck.expr_ty(source);
             let (vector, arguments) = match *held.kind() {
                 ty::Adt(vector, arguments) => Some((vector, arguments)),

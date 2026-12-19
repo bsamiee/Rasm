@@ -15,6 +15,7 @@ use typed_floats::InvalidNumber;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
 use super::edges::Feature;
+use super::projection::crossing;
 use super::{EdgeKind, Frame, Prepared, Scene, ViewError};
 use crate::Visibility;
 
@@ -36,33 +37,11 @@ pub(super) struct Piece {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolerance: StrictlyPositiveFinite) -> Result<Lines, ViewError> {
+pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::ParallelIterator<Item = Feature>, tolerance: StrictlyPositiveFinite) -> Result<Lines, ViewError> {
     let tolerance = tolerance.get();
     let squared = tolerance.powi(2);
     let assembly: &Bvh = Assembly::as_ref(&scene.assembly);
     let cell = |point: Point| (point.to_vec2() / (tolerance * FRAC_1_SQRT_2)).round();
-    let margins = |point: &Point3<f64>| {
-        let homogeneous = frame.clip(point);
-        [homogeneous.w - homogeneous.x, homogeneous.w + homogeneous.x, homogeneous.w - homogeneous.y, homogeneous.w + homogeneous.y, homogeneous.w - homogeneous.z, frame.depth(point) + tolerance]
-    };
-    let clipped = |Feature { ends: [start, end], kind }: Feature| {
-        iter::zip(margins(&start), margins(&end))
-            .try_fold([0.0_f64, 1.0_f64], |[enter, leave], (from, to)| {
-                let crossing = from / (from - to);
-                match (from < 0.0, to < 0.0) {
-                    (true, true) => None,
-                    (true, false) => Some([enter.max(crossing), leave]),
-                    (false, true) => Some([enter, leave.min(crossing)]),
-                    (false, false) => Some([enter, leave]),
-                }
-            })
-            .filter(|[enter, leave]| enter < leave)
-            .map(|stations| Feature { ends: stations.map(|station| start.lerp(&end, station)), kind })
-    };
-    let sight = |point: &Point3<f64>| {
-        let normalized = frame.clip.transform_point(point);
-        frame.ray(Point::new(normalized.x, normalized.y))
-    };
     let overlapping = |left: &BvhNode, right: &BvhNode| left.aabb().intersects(&right.aabb());
     let meetings = assembly
         .traverse_bvtt_single_tree_parallel::<false>()
@@ -71,14 +50,12 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
         .chain((0..scene.bodies.len()).into_par_iter().map(|body| [body.strict_cast::<u32>(); 2]))
         .flat_map_iter(|[left, right]| {
             let [near, far] = [left, right].map(|body| &scene.bodies[body.strict_cast::<usize>()].mesh);
-            near.bvh()
-                .leaf_pairs(far.bvh(), overlapping)
-                .filter(move |&(first, second)| left < right || first < second)
-                .filter_map(move |(first, second)| meeting(near.triangle(first), far.triangle(second)).and_then(clipped))
+            near.bvh().leaf_pairs(far.bvh(), overlapping).filter(move |&(first, second)| left < right || first < second).filter_map(move |(first, second)| {
+                let Feature { ends, kind } = meeting(near.triangle(first), far.triangle(second))?;
+                frame.segment(ends, 0.0, 0.0).map(|ends| Feature { ends, kind })
+            })
         });
     let segments = &features
-        .into_par_iter()
-        .filter_map(clipped)
         .chain(meetings)
         .filter_map(|Feature { ends: [start, end], kind }| Unit::try_new_and_get(end - start, 0.0).map(|(direction, length)| (start, end, kind, direction, length)))
         .flat_map_iter(|(start, end, kind, direction, length)| {
@@ -117,8 +94,16 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
             (false, false) => None,
         }))
     };
-    let position =
-        |&(Feature { ends: [start, end], .. }, [entering, leaving], _): &(Feature, [f64; 2], Line), station: f64| start.lerp(&end, station * entering / station.mul_add(entering - leaving, leaving));
+    let position = |&(Feature { ends: [start, end], .. }, weights, _): &(Feature, [f64; 2], Line), station: f64| match station {
+        0.0 => start,
+        1.0 => end,
+        _ => {
+            let scale = weights[0].max(weights[1]);
+            let [entering, leaving] = weights.map(|weight| weight / scale);
+            let numerator = station * entering;
+            start.lerp(&end, numerator / (1.0 - station).mul_add(leaving, numerator))
+        }
+    };
     let bounds = |line: &Line| {
         let Rect { x0, y0, x1, y1 } = line.bounding_box();
         Aabb::new(Vector::new(x0, y0, 0.0), Vector::new(x1, y1, 0.0))
@@ -180,7 +165,7 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
                 })
         })
         .partition_map(|(piece, middle)| {
-            let (start, _) = sight(&middle);
+            let (start, _) = frame.sight(&middle);
             match Unit::try_new_and_get(middle - start, 0.0).filter(|_| frame.depth(&middle) > tolerance).map(|(direction, length)| (direction, PositiveFinite::new(length - tolerance))) {
                 Some((direction, Ok(reach))) => Either::Right((piece, (start, direction, ..reach))),
                 None | Some((_, Err(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite))) => Either::Left(piece),
@@ -203,12 +188,12 @@ fn meeting(left: Triangle, right: Triangle) -> Option<Feature> {
         let flush = 64.0 * f64::EPSILON * shifted.iter().map(Vector3::amax).fold(0.0, f64::max);
         let corners = core::array::from_fn::<_, 3, _>(|index| (triangle[index], normal.dot(&shifted[index])));
         let straddles = corners.iter().any(|&(_, side)| side > flush) && corners.iter().any(|&(_, side)| side < -flush);
-        let crossing = |[&(from, before), &(to, after)]: [&(Point3<f64>, f64); 2]| {
+        let intersection = |[&(from, before), &(to, after)]: [&(Point3<f64>, f64); 2]| {
             let crosses = before.is_sign_positive() != after.is_sign_positive() && after.abs() > flush;
             let touching = before.abs() <= flush;
-            touching.then_some(from).or((!touching && crosses).then(|| from.lerp(&to, before / (before - after))))
+            touching.then_some(from).or((!touching && crosses).then(|| from.lerp(&to, crossing(before, after))))
         };
-        corners.iter().circular_array_windows().filter_map(crossing).collect_array::<2>().filter(|_| straddles).map(|[from, to]| cmp::minmax_by(from, to, order))
+        corners.iter().circular_array_windows().filter_map(intersection).collect_array::<2>().filter(|_| straddles).map(|[from, to]| cmp::minmax_by(from, to, order))
     };
     let [enter, leave] = span(left_corners, right_anchor, right_normal)?;
     let [entering, leaving] = span(right_corners, left_anchor, left_normal)?;

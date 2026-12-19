@@ -1,11 +1,14 @@
 use core::time::Duration;
 use std::path::Path;
-use std::process::Output;
 
-use rasm_testing::isolated;
+use rasm_testing::process::isolated;
 use tokio::process::Command;
 
 use crate::errors::Failure;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const LIMIT: Duration = Duration::from_secs(15);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,10 +18,14 @@ fn command(directory: &Path, args: &[&str]) -> Command {
     command
 }
 
-async fn output(args: &[&str]) -> Result<Output, Failure> {
+async fn stdout(args: &[&str], code: i32) -> Result<Vec<u8>, Failure> {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
-    Ok(tokio::time::timeout(Duration::from_secs(15), command(directory.path(), args).output()).await??)
+    let output = tokio::time::timeout(LIMIT, command(directory.path(), args).output()).await??;
+    assert_eq!(output.status.code(), Some(code), "{}", String::from_utf8_lossy(&output.stderr));
+    Ok(output.stdout)
 }
+
+fn csv_records(bytes: &[u8]) -> Result<Vec<csv::StringRecord>, csv::Error> { csv::ReaderBuilder::new().has_headers(false).from_reader(bytes).into_records().collect() }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

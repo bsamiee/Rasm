@@ -30,13 +30,9 @@ impl Downloader for Offline {
 
 pub(super) fn file_id(text: &str) -> Result<FileId, Failure> { Ok(RootedPath::new(VirtualRoot::Project, VirtualPath::new(text)?).intern()) }
 
-pub(super) fn project<T>(source: T) -> Result<Project, Failure>
-where T: AsRef<str> + Send + Sync + 'static {
-    project_at("main.typ", source, Features::default())
-}
+pub(super) fn project(source: impl AsRef<str> + Send + Sync + 'static) -> Result<Project, Failure> { project_at("main.typ", source, Features::default()) }
 
-pub(super) fn project_at<T>(path: &str, source: T, features: Features) -> Result<Project, Failure>
-where T: AsRef<str> + Send + Sync + 'static {
+pub(super) fn project_at(path: &str, source: impl AsRef<str> + Send + Sync + 'static, features: Features) -> Result<Project, Failure> {
     let main = file_id(path)?;
     let files = Files { overlay: HashMap::from([(main, Bytes::from_string(source))]), ..Files::default() };
     let now: ZonedDateTime = "2026-06-15T14:30:00+02:00[Europe/Berlin]".parse()?;

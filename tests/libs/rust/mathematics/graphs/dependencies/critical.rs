@@ -132,49 +132,45 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
         Event::Start => node_start,
         Event::Finish => node_start + durations[node],
     };
-    let early = graph.node_indices().fold(Vec::with_capacity(count), |mut early: Vec<i64>, id| {
+    let mut early = vec![start; count];
+    graph.node_indices().for_each(|id| {
         let node = graph[id];
         let (es, _, ef, _) = constraints[node];
-        let date = iter::chain(es, ef.map(|finish| finish - durations[node]))
+        early[node] = iter::chain(es, ef.map(|finish| finish - durations[node]))
             .chain(graph.edges_directed(id, Direction::Incoming).map(|edge| {
                 let source = graph[edge.source()];
                 let prec = edge.weight();
                 at(early[source], source, prec.predecessor) + prec.lag - at(0, node, prec.successor)
             }))
             .fold(start, i64::max);
-        early.push(date);
-        early
     });
-    let completion = (0..durations.len()).map(|node| early[node] + durations[node]).max();
-    let close = deadline.unwrap_or_else(|| completion.unwrap_or(start));
-    let expected_makespan = completion.map_or(0, |finish| finish - start);
-    let latest = graph.node_indices().rev().fold(Vec::with_capacity(count), |mut later: Vec<i64>, id| {
+    let completion = iter::zip(&early, &durations).map(|(early, duration)| early + duration).max().unwrap_or(start);
+    let close = deadline.unwrap_or(completion);
+    let mut latest = vec![close; count];
+    graph.node_indices().rev().for_each(|id| {
         let node = graph[id];
         let (_, ls, _, lf) = constraints[node];
-        let date = iter::chain(ls.map(|bound| bound + durations[node]), lf)
+        latest[node] = iter::chain(ls.map(|bound| bound + durations[node]), lf)
             .chain(graph.edges(id).map(|edge| {
                 let target = graph[edge.target()];
                 let prec = edge.weight();
-                at(later[count - 1 - target] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor)
+                at(latest[target] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor)
             }))
             .fold(close, i64::min);
-        later.push(date);
-        later
     });
-    let late = |node| latest[count - 1 - node];
     let expected_relationships = graph
         .edge_references()
         .map(|edge| {
             let (source, target, prec) = (graph[edge.source()], graph[edge.target()], edge.weight());
             let opened = at(early[source], source, prec.predecessor) + prec.lag;
-            (edge.id(), EnumMap::<Float, _>::from_array([at(late(target) - durations[target], target, prec.successor) - opened, at(early[target], target, prec.successor) - opened]))
+            (edge.id(), EnumMap::<Float, _>::from_array([at(latest[target] - durations[target], target, prec.successor) - opened, at(early[target], target, prec.successor) - opened]))
         })
         .collect::<BTreeMap<_, _>>();
     let expected_activities: BTreeMap<_, _> = graph
         .node_indices()
         .map(|id| {
             let node = graph[id];
-            let (node_start, node_late_finish, length) = (early[node], late(node), durations[node]);
+            let (node_start, node_late_finish, length) = (early[node], latest[node], durations[node]);
             let free = graph.edges(id).map(|edge| expected_relationships[&edge.id()][Float::Free]).min().unwrap_or(close - node_start - length);
             (id, Activity {
                 early: EnumMap::from_array([node_start, node_start + length]),
@@ -184,7 +180,7 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
         })
         .collect();
     let planned = schedule(&evaluation(graph)?, |&idx: &usize| durations[idx], bound_map, |prec: &Precedence<i64>| *prec, start, deadline)?;
-    proptest::prop_assert_eq!(planned.makespan, expected_makespan, "makespan matches CPM oracle");
+    proptest::prop_assert_eq!(planned.makespan, completion - start, "makespan matches CPM oracle");
     proptest::prop_assert_eq!(planned.activities, expected_activities, "activities match CPM oracle");
     proptest::prop_assert_eq!(planned.relationships, expected_relationships, "relationships match CPM oracle");
 }

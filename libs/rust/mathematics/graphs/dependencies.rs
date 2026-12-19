@@ -6,7 +6,6 @@ use itertools::Itertools as _;
 use nonempty_collections::{NEBTreeSet, NEVec};
 use petgraph::Direction;
 use petgraph::acyclic::{Acyclic, AcyclicEdgeError};
-use petgraph::graph::DiGraph;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, NodeIndexable as _};
 
@@ -138,8 +137,6 @@ where T: Copy {
 fn entries<T>(slots: &[Option<T>]) -> impl Iterator<Item = (NodeIndex, &T)> { slots.iter().enumerate().filter_map(|(index, value)| value.as_ref().map(|value| (NodeIndex::new(index), value))) }
 
 fn unweighted<N, E>(graph: &StableDiGraph<N, E>, kept: impl Fn(EdgeIndex) -> bool) -> StableDiGraph<(), ()> { graph.filter_map(|_, _| Some(()), |edge, _| kept(edge).then_some(())) }
-
-fn compact<N, E>(graph: &StableDiGraph<N, E>) -> DiGraph<NodeIndex, EdgeIndex> { DiGraph::from(graph.map(|node, _| node, |edge, _| edge)) }
 
 fn indices<'nodes>(nodes: impl IntoIterator<Item = &'nodes NodeIndex>, separator: &'static str) -> impl fmt::Display { nodes.into_iter().map(|node| node.index()).format(separator) }
 

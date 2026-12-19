@@ -36,7 +36,7 @@ pub struct Decay {
     energy: Array1<f64>,
     total: f64,
     remainder: f64,
-    attenuation: f64,
+    attenuation: Option<f64>,
     peak: f64,
     moment: f64,
 }
@@ -96,19 +96,19 @@ impl Decay {
         };
         let fitted = truncation.map(truncated).transpose()?;
         let last = squared.len() - 1;
-        let (end, [end_power, attenuation]) = fitted.map_or((last, [0.0; 2]), |(noise, decay @ [intercept, slope])| {
-            let end = crossing(noise, decay).round().to_int_saturating::<usize>().min(last);
-            (end, [slope.mul_add(end as f64, intercept), slope].map(|decibels| 10.0_f64.powf(decibels / 10.0)))
-        });
+        let end = fitted.map_or(last, |(noise, decay)| crossing(noise, decay).round().to_int_saturating::<usize>().min(last));
+        let nepers = core::f64::consts::LN_10 / 10.0;
+        let attenuation = fitted.map(|(_, [_, slope])| slope * nepers);
+        let tail = attenuation.map_or(0.0, |slope| slope.exp() / -slope.exp_m1());
+        let remainder = fitted.map_or(0.0, |(_, [intercept, slope])| (slope.mul_add(end as f64, intercept) * nepers).exp() * tail);
         let energy = squared.slice_axis_move(Axis(0), Slice::from(..=end));
-        let remainder = end_power * attenuation / (1.0 - attenuation);
         let mut integral = energy.clone();
         integral.invert_axis(Axis(0));
         integral.accumulate_axis_inplace(Axis(0), |&later, sum| *sum += later);
         integral.invert_axis(Axis(0));
         let total = integral[0] + remainder;
-        let moment = energy.iter().enumerate().map(|(index, &power)| (index as f64).algebraic_mul(power)).fold(0.0, f64::algebraic_add);
-        let moment = remainder.mul_add(energy.len() as f64 + attenuation / (1.0 - attenuation), moment);
+        let moment = energy.iter().enumerate().map(|(index, &power)| index as f64 * power).sum::<f64>();
+        let moment = remainder.mul_add(energy.len() as f64 + tail, moment);
         Ok(Self {
             curve: Lagged { lag: onset as f64 / *response.rate, series: Series { rate: response.rate, samples: Samples::try_new(integral.mapv_into(|sum| (sum + remainder) / total))? } },
             noise: fitted.map(|(noise, _)| Ratio::new::<ratio>(noise)),
@@ -134,7 +134,7 @@ impl Decay {
 
     pub fn clarity(&self, early: Time) -> Result<f64, SpectraError> {
         match split(self, early)? {
-            [early_energy, late_energy] if early_energy > 0.0 && late_energy > 0.0 => Ok(level(early_energy / late_energy)),
+            [early_energy, late_energy] if early_energy > 0.0 && late_energy > 0.0 => Ok(level(early_energy) - level(late_energy)),
             [_, _] => Err(SpectraError::Split { early }),
         }
     }
@@ -152,17 +152,15 @@ impl Decay {
 
     pub fn lateral(&self, figure: &Series, reference: &Series, window: Range<Time>) -> Result<Lateral, SpectraError> {
         self.curve.series.rate.matched(figure.rate)?;
+        let [start, end] = window_offsets(self, window)?;
         let free = energy_level(reference.samples.iter(), reference.rate).ok_or(SpectraError::Silent)?;
-        let [start, end] = [window.start, window.end].map(|time| offset(self, time));
         let [omni, _] = split(self, window.end)?;
         let late = energy_level(figure.samples.iter().skip(end), figure.rate).ok_or(SpectraError::Split { early: window.end })?;
         (omni > 0.0).ok_or(SpectraError::Split { early: window.end })?;
         let segment = figure.samples.iter().enumerate().take(end).skip(start).map(|(index, sample)| (index, sample / self.peak));
         Ok(Lateral {
-            fraction: Ratio::new::<ratio>(segment.clone().map(|(_, sample)| sample.algebraic_mul(sample)).fold(0.0, f64::algebraic_add) / omni),
-            cosine: Ratio::new::<ratio>(
-                segment.filter_map(|(index, sample)| self.energy.get(index - self.onset).map(|power| sample.algebraic_mul(power.sqrt()).abs())).fold(0.0, f64::algebraic_add) / omni,
-            ),
+            fraction: Ratio::new::<ratio>(segment.clone().map(|(_, sample)| sample.powi(2)).sum::<f64>() / omni),
+            cosine: Ratio::new::<ratio>(segment.filter_map(|(index, sample)| self.energy.get(index - self.onset).map(|power| (sample * power.sqrt()).abs())).sum::<f64>() / omni),
             level: late - free,
         })
     }
@@ -170,8 +168,7 @@ impl Decay {
     pub fn interaural(&self, left: &Series, right: &Series, window: Range<Time>, maximum_lag: Duration) -> Result<Ratio, SpectraError> {
         let rate = self.curve.series.rate.matched(left.rate)?.matched(right.rate)?;
         let count = left.samples.len().min(right.samples.len());
-        let [start, end] = [window.start, window.end].map(|time| offset(self, time).min(count));
-        let end = end.max(start);
+        let [start, end] = window_offsets(self, window)?.map(|index| index.min(count));
         let [(left, left_norm), (right, right_norm)] = [left, right].try_map(|series| {
             let samples = series.samples.slice_axis(Axis(0), Slice::from(start..end));
             let energy = samples.dot(&samples);
@@ -199,22 +196,33 @@ impl Decay {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn offset(decay: &Decay, time: Time) -> usize { decay.onset.saturating_add((time * *decay.curve.series.rate).get::<ratio>().round().to_int_saturating::<usize>()) }
+fn window_offsets(decay: &Decay, window: Range<Time>) -> Result<[usize; 2], SpectraError> {
+    (window.start <= window.end).ok_or(SpectraError::Split { early: window.start })?;
+    [window.start, window.end].try_map(|time| sample_offset(decay, time).map(|offset| decay.onset.saturating_add(offset.to_int_saturating::<usize>())))
+}
+
+fn sample_offset(decay: &Decay, time: Time) -> Result<f64, SpectraError> {
+    (time.is_finite() && time >= Time::default()).ok_or(SpectraError::Split { early: time })?;
+    Ok((time * *decay.curve.series.rate).get::<ratio>().round())
+}
 
 fn energy_level<'sample>(samples: impl Iterator<Item = &'sample f64> + Clone, rate: Rate) -> Option<f64> {
     let peak = samples.clone().map(|sample| sample.abs()).fold(0.0, f64::max);
     (peak > 0.0).then(|| {
-        let energy = samples.map(|sample| sample / peak).map(|sample| sample.algebraic_mul(sample)).fold(0.0, f64::algebraic_add);
+        let energy = samples.map(|sample| (sample / peak).powi(2)).sum();
         2.0_f64.mul_add(level(peak), level(energy)) - level(rate.get::<hertz>())
     })
 }
 
 fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
-    (early.is_finite() && early >= Time::default()).ok_or(SpectraError::Split { early })?;
-    let boundary = (early * *decay.curve.series.rate).get::<ratio>().round();
-    boundary.is_finite().ok_or(SpectraError::Split { early })?;
+    let boundary = sample_offset(decay, early)?;
     let index = boundary.to_int_saturating::<usize>();
-    let late = decay.curve.series.samples.get(index).map_or_else(|| decay.remainder * decay.attenuation.powf(boundary - decay.energy.len() as f64), |fraction| fraction * decay.total);
+    let late = decay
+        .curve
+        .series
+        .samples
+        .get(index)
+        .map_or_else(|| decay.attenuation.map_or(0.0, |slope| decay.remainder * (slope * (boundary - decay.energy.len() as f64)).exp()), |fraction| fraction * decay.total);
     let prior = if late > decay.total / 2.0 && index < decay.energy.len() { decay.energy.slice_axis(Axis(0), Slice::from(..index)).sum() } else { decay.total - late };
     Ok([prior, late])
 }

@@ -31,8 +31,8 @@ use {
 };
 
 use crate::completion::{cos_zenith, extraterrestrial};
-use crate::series::length;
-use crate::{Hour, HourDefect, Hours, Refusal, WeatherError, local};
+use crate::series::{length, local};
+use crate::{Hour, HourDefect, Hours, Refusal, WeatherError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

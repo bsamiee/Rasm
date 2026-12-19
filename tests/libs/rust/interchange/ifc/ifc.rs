@@ -44,7 +44,7 @@ fn definitions<'id>(entries: impl IntoIterator<Item = (&'id str, ValueDescriptio
 
 fn schemas<'id>(entries: impl IntoIterator<Item = (&'id str, DataType)>) -> IndexMap<Box<str>, Schema> { definitions(entries.into_iter().map(|(id, data_type)| (id, described(data_type)))) }
 
-fn object_schemas<'id>(ids: impl IntoIterator<Item = &'id str>) -> IndexMap<Box<str>, Schema> { schemas(ids.into_iter().map(|id| (id, DataType::Object { restrictions: None }))) }
+fn objects<'id>(ids: impl IntoIterator<Item = &'id str>) -> impl Iterator<Item = (&'id str, DataType)> { ids.into_iter().map(|id| (id, DataType::Object { restrictions: None })) }
 
 fn node<'id, V>(path: Path, attributes: impl IntoIterator<Item = (&'id str, V)>) -> Node<V> {
     Node { attributes: attributes.into_iter().map(|(id, value)| (id.into(), Some(value))).collect(), ..Node::new(path) }

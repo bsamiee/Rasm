@@ -14,6 +14,10 @@ use std::process::Stdio;
 #[cfg(unix)]
 use rasm_cli::process::environment::shell;
 use rasm_cli::process::exited;
+#[cfg(unix)]
+use rasm_testing::process::isolated;
+#[cfg(unix)]
+use rstest::rstest;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt as _;
 #[cfg(unix)]
@@ -32,7 +36,7 @@ use crate::errors::Failure;
 
 #[cfg(unix)]
 fn fixture_shell(directory: &Path) -> Command {
-    let mut command = rasm_testing::isolated("bash", directory);
+    let mut command = isolated("bash", directory);
     command.args(["--noprofile", "--norc"]).envs([("SHELL", "bash"), ("USER", "fixture"), ("LOGNAME", "fixture")]);
     command
 }
@@ -57,19 +61,13 @@ async fn watching_live_process_waits_for_actual_exit() -> Result<(), Failure> {
 }
 
 #[cfg(unix)]
+#[rstest]
+#[case::without_controlling_terminal("detach", Stdio::null())]
+#[case::with_controlling_terminal("detach-tty", Stdio::inherit())]
 #[tokio::test]
-async fn terminal_detach_is_safe_for_process_without_controlling_terminal() -> Result<(), Failure> {
+async fn terminal_detach_succeeds_with_or_without_a_controlling_terminal(#[case] mode: &str, #[case] stderr: Stdio) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut child = peer(folder.path(), "detach").stdin(Stdio::null()).stdout(Stdio::null()).spawn()?;
-    assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn terminal_detach_releases_the_peers_own_controlling_terminal() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut child = peer(folder.path(), "detach-tty").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn()?;
+    let mut child = peer(folder.path(), mode).stdout(Stdio::null()).stderr(stderr).spawn()?;
     let status = timeout(BOUND, child.wait()).await??;
     assert_eq!(status.code(), Some(0), "{status}");
     Ok(())

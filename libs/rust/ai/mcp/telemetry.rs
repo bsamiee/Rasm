@@ -11,7 +11,7 @@ use opentelemetry_semantic_conventions::attribute::{
     ERROR_TYPE, GEN_AI_OPERATION_NAME, GEN_AI_PROMPT_NAME, GEN_AI_TOOL_NAME, JSONRPC_REQUEST_ID, MCP_METHOD_NAME, MCP_PROTOCOL_VERSION, MCP_RESOURCE_URI, RPC_RESPONSE_STATUS_CODE,
 };
 use opentelemetry_semantic_conventions::metric::{MCP_SERVER_OPERATION_DURATION, MCP_SERVER_SESSION_DURATION};
-use rasm_telemetry::Call;
+use rasm_telemetry::spans::{Call, duration};
 use rmcp::model::{ErrorCode, InitializeResult, MetaObject, ProtocolVersion};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer};
@@ -23,13 +23,15 @@ use tracing::field::Empty;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+pub const TARGET: &str = env!("CARGO_CRATE_NAME");
+
 const BOUNDARIES: [f64; 14] = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(crate) enum Target {
-    Tool(String),
+    Tool(Cow<'static, str>),
     Prompt(String),
     Resource(String),
 }
@@ -87,7 +89,7 @@ impl Instrumentation {
     }
 
     pub(crate) fn finish(self, refused: Option<&ErrorData>) {
-        static OPERATION: LazyLock<Histogram<f64>> = LazyLock::new(|| rasm_telemetry::duration(env!("CARGO_PKG_NAME"), MCP_SERVER_OPERATION_DURATION, BOUNDARIES.to_vec()));
+        static OPERATION: LazyLock<Histogram<f64>> = LazyLock::new(|| duration(env!("CARGO_PKG_NAME"), MCP_SERVER_OPERATION_DURATION, BOUNDARIES.to_vec()));
         let Self { mut call, cancelled, version, failed } = self;
         call.attributes.extend(version.map(|version| {
             call.span.record(MCP_PROTOCOL_VERSION, version.as_str());
@@ -113,7 +115,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        static SESSION: LazyLock<Histogram<f64>> = LazyLock::new(|| rasm_telemetry::duration(env!("CARGO_PKG_NAME"), MCP_SERVER_SESSION_DURATION, BOUNDARIES.to_vec()));
+        static SESSION: LazyLock<Histogram<f64>> = LazyLock::new(|| duration(env!("CARGO_PKG_NAME"), MCP_SERVER_SESSION_DURATION, BOUNDARIES.to_vec()));
         self.0.take().into_iter().for_each(|(opened, version)| SESSION.record(opened.elapsed().as_secs_f64(), &[KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned())]));
     }
 }

@@ -21,7 +21,7 @@ Express ownership in the signature. Read through a borrow, consume an input to r
 - Pass behavior as a function or closure. Use a trait when callers supply a family of related operations with shared invariants
 - Accept `IntoIterator` for one pass and a slice when the calculation needs indexed access or repeated traversal
 - Select an algorithm once before the traversal. Bind shared work once or use `LazyCell` when a branch may skip an expensive calculation
-- Return `impl Iterator` for a lazy sequence and `impl Display` for immediate rendering. Own a result that must outlive its inputs
+- Return `impl Iterator` for lazy sequences and `impl Display` for rendering. Capture only the required borrows with `use<..>`
 - Keep the original state on failure by borrowing it through the fallible step. Consume the old state when a transition always succeeds
 
 ## [03]-[BRANCHING]
@@ -29,21 +29,26 @@ Express ownership in the signature. Read through a borrow, consume an input to r
 Match the information that decides an outcome. A slice pattern binds the available elements, an ordering names a comparison and a tuple can describe a transition.
 
 ```rust
-fn advance(current: Option<u64>, received: u64) -> Option<u64> {
-    match current {
-        None => Some(received),
-        Some(previous) if previous.checked_add(1) == Some(received) => Some(received),
-        Some(_) => None,
+use std::collections::btree_map::Entry;
+use std::sync::Weak;
+
+fn retire<K, T>(slot: Entry<'_, K, Weak<T>>, finished: &Weak<T>) -> Option<Weak<T>>
+where K: Ord {
+    match slot {
+        Entry::Occupied(entry) if Weak::ptr_eq(entry.get(), finished) => Some(entry.remove()),
+        _ => None,
     }
 }
 ```
+
+Capture the allocation's identity before awaiting. Compare and remove under one write guard so a late completion leaves a replacement at the same key intact.
 
 - Match owned variants exhaustively so extending the model identifies the decisions that need to change
 - Use the predicate itself for a truth value, `then` for a deferred optional value and `bool::ok_or` for a failed requirement
 - Tuples evaluate every component before matching. Put a destructive read or dependent calculation in the arm that needs it
 - `then_some`, `and`, `or` and `unwrap_or` evaluate arguments eagerly. Their closure forms defer work until selected
 - Compose independent optional steps in order. An array of already executed calls starts every effect before iteration
-- Leave an irreducible boolean choice as a lazy value expression. An option built just to branch hides the same choice
+- Match the state that produced a flag when a branch needs its data. Keep the predicate itself for a yes or no answer
 
 ## [04]-[ITERATION]
 
@@ -97,7 +102,7 @@ fn weights(text: &str) -> (Vec<u64>, Vec<(usize, ParseIntError)>) {
 
 - `flatten` over results drops errors. Use `collect::<Result<_, _>>()` to stop on the first failure or `partition_result` to retain all outcomes
 - Propagate the original error when it explains the operation. Add typed context only where the caller needs a path, position or recovery choice
-- `thiserror` treats `#[from]` as a source. For a group of failures, derive `From` independently. A collection retains all causes while `Error::source` names a single cause
+- `thiserror` treats `#[from]` as a source. Derive `From` separately for a group of failures. `Error::source` names one cause
 - Match `ErrorKind::NotFound` at the file boundary when absence is valid. Preserve permission, encoding and transport failures
 
 ## [06]-[EFFECTS]
@@ -114,8 +119,8 @@ Compute the next state and requested work from the current state, input and supp
 
 Measure costs at the caller's input sizes, including construction and retained storage.
 
-- Build an index once for repeated lookups. Keep positions or borrowed keys when the source already owns them, and state which duplicate wins
-- Borrowed substrings and shared byte slices can retain a large allocation. Copy a small surviving part when its lifetime dominates
+- Index each layout once. Resolve keys to dense slots or ordered positions to skip counts. State which duplicate wins
+- Borrowed slices and drained buffers can retain large allocations. Copy a small survivor that will outlive the rest
 - Borrow unescaped strings from stable input. Use an owned fallback for escape processing or streamed input
 - `size_hint` describes remaining items. The collector decides how much to reserve. Reuse bounded scratch across repeated transforms
 - Keep caches with the traversal, compilation or session that owns their inputs. Include every input that changes the answer in the key

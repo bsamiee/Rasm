@@ -1,5 +1,6 @@
+use core::cell::Cell;
+use core::fmt;
 use core::num::ParseFloatError;
-use core::{fmt, iter};
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 
@@ -121,27 +122,25 @@ fn drawn<N, E, Ty>(
 where
     Ty: EdgeType,
 {
-    let canvas = frames
-        .values()
-        .flat_map(|&(frame, title)| iter::once(frame).chain(title))
-        .chain(routes.values().flat_map(|(path, label)| iter::once(path.bounding_box()).chain(*label)))
-        .chain(margins)
-        .reduce(|whole, rect| whole.union(rect))
-        .unwrap_or_default();
-    match (graph.node_indices().find(|index| !frames.contains_key(index)), graph.edge_indices().find(|index| !routes.contains_key(index))) {
-        (Some(node), _) => Err(DrawingError::Absent { element: Either::Left(node) }),
-        (None, Some(edge)) => Err(DrawingError::Absent { element: Either::Right(edge) }),
-        (None, None) => Ok(Drawing {
-            graph: graph.filter_map_owned(
-                |index, weight| {
-                    let ((frame, label), &Node { parent, shape, .. }) = frames.remove(&index).zip(nodes.get(&index))?;
-                    Some(Placed { weight, frame, shape, parent, label })
-                },
-                |index, weight| routes.remove(&index).map(|(path, label)| Routed { weight, path, label }),
-            ),
-            canvas,
-        }),
-    }
+    let (canvas, absent) = (Cell::new(margins), Cell::new(None));
+    let include = |frame: Rect, label: Option<Rect>| {
+        let frame = label.map_or(frame, |label| frame.union(label));
+        canvas.set(Some(canvas.get().map_or(frame, |prior| prior.union(frame))));
+    };
+    let remember = |&element: &Either<NodeIndex, EdgeIndex>| absent.set(absent.get().or(Some(element)));
+    let graph = graph.filter_map_owned(
+        |index, weight| {
+            let ((frame, label), &Node { parent, shape, .. }) = frames.remove(&index).zip(nodes.get(&index)).ok_or(Either::Left(index)).inspect_err(remember).ok()?;
+            include(frame, label);
+            Some(Placed { weight, frame, shape, parent, label })
+        },
+        |index, weight| {
+            let (path, label) = routes.remove(&index).ok_or(Either::Right(index)).inspect_err(remember).ok()?;
+            include(path.bounding_box(), label);
+            Some(Routed { weight, path, label })
+        },
+    );
+    absent.into_inner().map_or_else(|| Ok(Drawing { graph, canvas: canvas.into_inner().unwrap_or_default() }), |element| Err(DrawingError::Absent { element }))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

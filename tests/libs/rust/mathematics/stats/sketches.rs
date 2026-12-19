@@ -1,7 +1,7 @@
 use approx::assert_abs_diff_eq;
 use average::Variance;
 use datasketches::tdigest::TDigest;
-use itertools::Itertools as _;
+use itertools::{Itertools as _, process_results};
 use proptest::property_test;
 use rasm_stats::sketches::Summary;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
@@ -40,19 +40,17 @@ fn shard_merge_and_serialization_preserve_exact_moments_and_counts(#[strategy = 
 
 #[test]
 fn merged_custom_compression_retains_resolution_and_quantiles() -> Result<(), Failure> {
-    let shards = (0..8)
-        .map(|block| {
-            let mut summary = Summary::new(400)?;
+    let shards = (0..8).map(|block| {
+        Summary::new(400).map(|mut summary| {
             summary.extend((block * 500..(block + 1) * 500).map(f64::from));
-            Ok::<_, Failure>(summary)
+            summary
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let merged = TDigest::from(shards.into_iter().collect::<Summary>());
+    });
+    let merged = TDigest::from(process_results(shards, |summaries| summaries.collect::<Summary>())?);
     assert_eq!(merged.k(), 400, "equal custom compression must not be reduced by collection");
-    [0.1, 0.5, 0.9].into_iter().try_for_each(|rank| -> Result<(), Failure> {
+    [0.1, 0.5, 0.9].into_iter().try_for_each(|rank| {
         let quantile = merged.quantile(rank)?.ok_or(core::panic::Location::caller())?;
         assert_abs_diff_eq!(quantile, rank * 3999.0, epsilon = 5.0);
         Ok(())
-    })?;
-    Ok(())
+    })
 }

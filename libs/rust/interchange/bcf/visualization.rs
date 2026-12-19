@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use color::{AlphaColor, Rgba8, Srgb};
 use data_encoding::{HEXLOWER, HEXUPPER, HEXUPPER_PERMISSIVE};
 use imagesize::{ImageError, ImageType};
-use itertools::{Either, EitherOrBoth};
+use itertools::{Either, EitherOrBoth, Itertools as _};
 use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
 use nonempty_collections::NEVec;
 use rasm_drawing::{PositiveLength, PositiveLengthError};
@@ -21,7 +21,7 @@ use xot::{Node, Xot};
 use zip::CompressionMethod;
 
 use crate::markup::REFERENCE;
-use crate::xml::{Codec, Reader, Simple, Writer, codec, holds_text, named, resolve, sides};
+use crate::xml::{AndThen as _, Codec, Reader, Simple, Writer, codec, holds_text, named, sides};
 use crate::{Alphabet, BcfError, Constraint, IfcGuid, Text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -178,7 +178,7 @@ impl Codec for Image {
         let held = Sha256::digest(content);
         let name = format!("{}.{}", HEXLOWER.encode_display(held.as_ref()), <&str>::from(format));
         writer.xot.append_text(node, &name).map_err(writer.xml())?;
-        (writer.store)(&resolve(writer.entry, &name)?, content, held, CompressionMethod::Stored)
+        writer.file(&name, content, Some(held), CompressionMethod::Stored)
     }
 
     fn present(xot: &Xot, node: Node) -> bool { holds_text(xot, node) }
@@ -271,10 +271,10 @@ impl Codec for Camera {
             };
             placement(reader, camera, CAMERA).map3(projection, ratio, |placement, projection, aspect_ratio| Self { placement, projection, aspect_ratio })
         };
-        match (named(reader.xot, node, ORTHOGONAL_CAMERA).next(), named(reader.xot, node, PERSPECTIVE_CAMERA).next()) {
-            (Some(camera), _) => projected(camera, reader.element(camera, &[], VIEW_TO_WORLD_SCALE).map(Projection::Orthogonal)),
-            (None, Some(camera)) => projected(camera, reader.element(camera, &[], FIELD_OF_VIEW).map(Projection::Perspective)),
-            (None, None) => Validated::fail(reader.refused(ORTHOGONAL_CAMERA, None)),
+        match named(reader.xot, node, ORTHOGONAL_CAMERA).map(Either::Left).chain(named(reader.xot, node, PERSPECTIVE_CAMERA).map(Either::Right)).exactly_one() {
+            Ok(Either::Left(camera)) => projected(camera, reader.element(camera, &[], VIEW_TO_WORLD_SCALE).map(Projection::Orthogonal)),
+            Ok(Either::Right(camera)) => projected(camera, reader.element(camera, &[], FIELD_OF_VIEW).map(Projection::Perspective)),
+            Err(_) => Validated::fail(reader.refused(ORTHOGONAL_CAMERA, None)),
         }
     }
 
@@ -339,9 +339,8 @@ impl Codec for Vector3<f64> {
 
 impl Codec for Unit<Vector3<f64>> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        Vector3::read(reader, node).ok().map_or_else(Validated::Fail, |vector| {
-            unit(vector).map_or_else(|| Validated::fail(reader.local_name(node).map_or_else(convert::identity, |element| reader.refused(element, None))), Validated::Good)
-        })
+        Vector3::read(reader, node)
+            .and_then(|vector| unit(vector).map_or_else(|| Validated::fail(reader.local_name(node).map_or_else(convert::identity, |element| reader.refused(element, None))), Validated::Good))
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.as_ref().write(writer, node) }
@@ -370,8 +369,9 @@ impl Components {
         let exceptions = visibility.as_ref().map(|stated| (stated, keyed(&stated.exceptions)));
         let colors = coloring
             .iter()
+            .enumerate()
             .rev()
-            .flat_map(|colored| colored.components.iter().flat_map(|component| identities(&component.reference)).map(move |identity| (identity, colored.color)))
+            .flat_map(|(order, colored)| colored.components.iter().flat_map(|component| identities(&component.reference)).map(move |identity| (identity, (order, colored.color))))
             .collect::<HashMap<_, _>>();
         move |reference, hint| {
             let found = || reference.into_iter().flat_map(identities);
@@ -379,7 +379,7 @@ impl Components {
             exceptions
                 .as_ref()
                 .is_none_or(|(stated, listed)| stated.shows(hint) != matched(listed))
-                .then(|| Presentation { selected: matched(&selected), color: found().find_map(|identity| colors.get(&identity).copied()) })
+                .then(|| Presentation { selected: matched(&selected), color: found().filter_map(|identity| colors.get(&identity)).min_by_key(|&(order, _)| order).map(|&(_, color)| color) })
         }
     }
 }
@@ -405,8 +405,7 @@ fn placement(reader: &Reader<'_>, node: Node, [location, direction, up]: [&'stat
     reader
         .element::<Point3<f64>>(node, &[], location)
         .map3(reader.element::<Vector3<f64>>(node, &[], direction), reader.element::<Vector3<f64>>(node, &[], up), |origin, toward, upward| (origin, toward, upward))
-        .ok()
-        .map_or_else(Validated::Fail, |(origin, toward, upward)| {
+        .and_then(|(origin, toward, upward)| {
             unit(toward)
                 .zip(unit(upward))
                 .and_then(|(forward, upward)| {

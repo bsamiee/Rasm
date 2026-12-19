@@ -104,8 +104,7 @@ impl StateMachineTest for GraphHarness {
                 let batch = edges.iter().map(|&(source, target, id)| (state.handles[source], state.handles[target], id));
                 match connect(&mut state.eval, batch, inputs) {
                     Ok(connected) => {
-                        let replaced_ids: BTreeSet<usize> = connected.replaced.into_iter().map(|(_, _, id)| id).collect();
-                        state.edge_ids.retain(|id, _| !replaced_ids.contains(id));
+                        connected.replaced.into_iter().for_each(|(_, _, id)| _ = state.edge_ids.remove(&id));
                         state.edge_ids.extend(iter::zip(edges, connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
                     }
                     Err(DependencyError::Cycle { .. } | DependencyError::Refused { .. }) => assert_eq!(state.snapshot_edges(), before_edges, "failed connect rolls back completely"),
@@ -119,8 +118,7 @@ impl StateMachineTest for GraphHarness {
                 },
             Step::Remove(node) =>
                 if let Some((_, incident)) = remove(&mut state.eval, state.handles[node]) {
-                    let removed_ids: BTreeSet<usize> = incident.into_iter().map(|(_, _, id)| id).collect();
-                    state.edge_ids.retain(|id, _| !removed_ids.contains(id));
+                    incident.into_iter().for_each(|(_, _, id)| _ = state.edge_ids.remove(&id));
                 },
         }
         state

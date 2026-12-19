@@ -1,9 +1,10 @@
 use core::array;
 
 use nalgebra::{ArrayStorage, DMatrix, DVector, Matrix2, Matrix5x2, Vector2, Vector5, matrix, vector};
+use rasm_numerical_analysis::Observations;
+use rasm_numerical_analysis::regression::polynomial::Polynomial;
 use rasm_numerical_analysis::regression::{Estimate, Options, polynomial};
 use rasm_numerical_analysis::roots::SearchControl;
-use rasm_numerical_analysis::{Observations, Polynomial};
 
 use crate::{Failure, observations};
 

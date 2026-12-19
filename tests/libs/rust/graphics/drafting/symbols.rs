@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
 use kurbo::{Axis, Point, Shape as _};
+use nonempty_collections::NEVec;
+use rasm_drafting::errors::{Feature, Lookup};
 use rasm_drafting::symbols::{Base, Instance};
-use rasm_drafting::{Annotation, DraftingError, Feature, Lookup};
+use rasm_drafting::{Annotation, DraftingError};
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
@@ -40,16 +42,19 @@ fn symbol_definition_parses_slots_anchors_by_base_and_substitutes_on_instance() 
     assert_eq!(glyph_texts(&drawn.graphics[0].elements).collect::<Vec<_>>(), ["W04"]);
     let region = drawn.graphics[0].elements.iter().find_map(fill_region).ok_or(Location::caller())?;
     let center = region.bounding_box().center();
-    assert_abs_diff_eq!(center.x, 50.0, epsilon = 1.0e-3);
-    assert_abs_diff_eq!(center.y, 25.0, epsilon = 1.0e-3);
+    assert_abs_diff_eq!([center.x, center.y], [50.0, 25.0], epsilon = 1.0e-3);
     assert_abs_diff_eq!(region.area().abs(), 32.0 * 12.0 * (25.4_f64 / 96.0 * 1.5).powi(2), epsilon = 1.0e-3);
 
     let bad_slot = Instance { definition: def, at: Point::ORIGIN, slots: BTreeMap::from([(Arc::from("absent"), Arc::from("X"))]), .. };
-    let slot_errs = drafting.draw([Annotation::Symbol(bad_slot)]).err().ok_or(Location::caller())?;
-    assert_matches!(slot_errs.first(), DraftingError::Within { source: DraftingError::Unknown { lookup: Lookup::Slot, name }, .. } if name.as_ref() == "absent");
+    assert_matches!(
+        drafting.draw([Annotation::Symbol(bad_slot)]).as_ref().map_err(NEVec::first),
+        Err(DraftingError::Within { source: DraftingError::Unknown { lookup: Lookup::Slot, name }, .. }) if name.as_ref() == "absent"
+    );
 
-    let id_errs = drafting.define(svg, &Base::Id(Arc::from("missing_id"))).err().ok_or(Location::caller())?;
-    assert_matches!(id_errs.first(), DraftingError::Unknown { lookup: Lookup::Element, name } if name.as_ref() == "missing_id");
+    assert_matches!(
+        drafting.define(svg, &Base::Id(Arc::from("missing_id"))).as_ref().map_err(NEVec::first),
+        Err(DraftingError::Unknown { lookup: Lookup::Element, name }) if name.as_ref() == "missing_id"
+    );
     Ok(())
 }
 

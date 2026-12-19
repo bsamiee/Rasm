@@ -7,7 +7,7 @@ use acadrust::entities::{
     BoundaryEdge, BoundaryPath, CircularArcEdge, Ellipse, EllipticArcEdge, EntityType, Face3D, Hatch, HatchStyleType, InvisibleEdgeFlags, LineEdge, LwPolyline, LwVertex, PolylineEdge, Solid, Spline,
     SplineEdge, SplineFlags,
 };
-use acadrust::{CadDocument, Vector2, Vector3};
+use acadrust::{Vector2, Vector3};
 use approx::assert_abs_diff_eq;
 use kurbo::{BezPath, ParamCurve as _, ParamCurveNearest as _, PathEl, Point, Shape as _};
 use proptest::test_runner::TestCaseError;
@@ -18,20 +18,24 @@ use rasm_dwg::{CadError, Projection, Refusal};
 use rstest::rstest;
 use typed_floats::as_const;
 
-use crate::{Failure, PROJECTION, drawing, only, projected_elements, stroke_paths};
+use crate::{Failure, PROJECTION, drawing, exact_count, projected_elements, stroke_paths};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CURVE_PROJECTION: Projection = Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-4), .. };
+const ARC_PROJECTION: Projection = Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-5), .. };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn fill_regions(doc: &mut CadDocument, projection: &Projection) -> Result<impl Iterator<Item = Region> + use<>, Failure> {
-    Ok(projected_elements(doc, projection)?.filter_map(|element| match element {
+fn fill_regions(entity: EntityType, projection: &Projection) -> Result<impl Iterator<Item = Region> + use<>, Failure> {
+    Ok(projected_elements(&mut drawing(entity)?, projection)?.filter_map(|element| match element {
         Element::Fill { region, .. } => Some(region),
         Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
     }))
 }
+
+#[track_caller]
+fn projected_stroke(entity: EntityType, projection: &Projection) -> Result<BezPath, Failure> { exact_count(stroke_paths(&mut drawing(entity)?, projection)?).map(|[path]| path) }
 
 fn rational_quadratic(control_points: Vec<Vector3>, weights: Vec<f64>) -> Spline {
     Spline { flags: SplineFlags { rational: true, planar: true, ..SplineFlags::new() }, weights, ..Spline::from_control_points(2, control_points) }
@@ -39,8 +43,7 @@ fn rational_quadratic(control_points: Vec<Vector3>, weights: Vec<f64>) -> Spline
 
 fn quarter_circle(weights: [f64; 3]) -> Result<BezPath, Failure> {
     let poles = vec![Vector3::UNIT_X, Vector3::new(1.0, 1.0, 0.0), Vector3::UNIT_Y];
-    let mut doc = drawing(EntityType::Spline(rational_quadratic(poles, weights.to_vec())))?;
-    Ok(only(stroke_paths(&mut doc, &CURVE_PROJECTION)?).ok_or(Location::caller())?)
+    projected_stroke(EntityType::Spline(rational_quadratic(poles, weights.to_vec())), &CURVE_PROJECTION)
 }
 
 fn path_distance(path: &BezPath, point: Point) -> f64 { path.segments().map(|segment| segment.nearest(point, 1.0e-8).distance_sq).fold(f64::INFINITY, f64::min).sqrt() }
@@ -56,11 +59,8 @@ fn rational_quadratic_nurbs_quarter_circle_matches_unit_radius_within_tolerance(
     let path = quarter_circle([1.0, FRAC_1_SQRT_2, 1.0])?;
     let points = path.elements().iter().filter_map(PathEl::end_point).collect::<Vec<_>>();
     assert!(points.len() >= 4, "quarter circle must subdivide smoothly");
-    assert_abs_diff_eq!(points[0].x, 1.0, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(points[0].y, 0.0, epsilon = 1.0e-12);
-    let last = *points.last().ok_or(Location::caller())?;
-    assert_abs_diff_eq!(last.x, 0.0, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(last.y, 1.0, epsilon = 1.0e-12);
+    let (first, last) = points.first().zip(points.last()).ok_or(Location::caller())?;
+    assert_abs_diff_eq!([first.x, first.y, last.x, last.y], [1.0, 0.0, 0.0, 1.0], epsilon = 1.0e-12);
     points.iter().for_each(|point| assert_abs_diff_eq!(point.to_vec2().hypot(), 1.0, epsilon = 2.0 * CURVE_PROJECTION.tolerance.get()));
     Ok(())
 }
@@ -96,14 +96,12 @@ fn projective_reparameterization_preserves_quarter_circle(#[case] weights: [f64;
 fn extreme_rational_nurbs_weights_terminate_without_infinite_loop_or_nan(#[case] control_points: Vec<Vector3>, #[case] weights: Vec<f64>) -> Result<(), Failure> {
     let scale = control_points.iter().map(|point| point.x.abs().max(point.y.abs())).fold(0.0, f64::max);
     let endpoints = [0, 2].map(|index| Point::new(control_points[index].x / scale, control_points[index].y / scale));
-    let mut doc = drawing(EntityType::Spline(rational_quadratic(control_points, weights)))?;
-    let path = only(stroke_paths(&mut doc, &PROJECTION)?).ok_or(Location::caller())?;
+    let path = projected_stroke(EntityType::Spline(rational_quadratic(control_points, weights)), &PROJECTION)?;
     assert!(path.is_finite(), "{path:?}");
     let inverse_scale = scale.recip();
     iter::zip([path.elements().first(), path.elements().last()], endpoints).try_for_each(|(element, want)| {
         let got = element.and_then(PathEl::end_point).ok_or(Location::caller())?;
-        assert_abs_diff_eq!(got.x * inverse_scale, want.x, epsilon = 1.0e-12);
-        assert_abs_diff_eq!(got.y * inverse_scale, want.y, epsilon = 1.0e-12);
+        assert_abs_diff_eq!([got.x * inverse_scale, got.y * inverse_scale], [want.x, want.y], epsilon = 1.0e-12);
         Ok(())
     })
 }
@@ -136,8 +134,7 @@ fn face3d_with_all_edges_invisible_produces_empty_output_without_error() -> Resu
 #[case::opposite_edges_hidden(1 | 4, vec![(Point::new(8.0, 0.0), Point::new(8.0, 5.0)), (Point::new(0.0, 5.0), Point::ORIGIN)])]
 fn face3d_omits_only_the_invisible_edges(#[case] hidden: u8, #[case] expected: Vec<(Point, Point)>) -> Result<(), Failure> {
     let face = Face3D::new(Vector3::ZERO, Vector3::new(8.0, 0.0, 0.0), Vector3::new(8.0, 5.0, 0.0), Vector3::new(0.0, 5.0, 0.0)).with_invisible_edges(InvisibleEdgeFlags::from_bits(hidden));
-    let mut doc = drawing(EntityType::Face3D(face))?;
-    let path = only(stroke_paths(&mut doc, &PROJECTION)?).ok_or(Location::caller())?;
+    let path = projected_stroke(EntityType::Face3D(face), &PROJECTION)?;
     assert_eq!(path.segments().map(|segment| (segment.start(), segment.end())).collect::<Vec<_>>(), expected);
     Ok(())
 }
@@ -145,8 +142,7 @@ fn face3d_omits_only_the_invisible_edges(#[case] hidden: u8, #[case] expected: V
 #[test]
 fn solid_reorders_corners_1_2_4_3_into_convex_unit_square() -> Result<(), Failure> {
     let solid = Solid::new(Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0), Vector3::new(0.0, 10.0, 0.0), Vector3::new(10.0, 10.0, 0.0));
-    let mut doc = drawing(EntityType::Solid(solid))?;
-    let region = only(fill_regions(&mut doc, &PROJECTION)?).ok_or(Location::caller())?;
+    let [region] = exact_count(fill_regions(EntityType::Solid(solid), &PROJECTION)?)?;
     assert_abs_diff_eq!(region.area(), 100.0, epsilon = 1.0e-6);
     Ok(())
 }
@@ -161,8 +157,7 @@ fn solid_reorders_corners_1_2_4_3_into_convex_unit_square() -> Result<(), Failur
 #[case::straight(0.0, 2.0, 0.0)]
 fn lwpolyline_bulge_arc_length_matches_analytical_formula(#[case] bulge: f64, #[case] want_len: f64, #[case] sagitta: f64) -> Result<(), Failure> {
     let polyline = LwPolyline { vertices: vec![LwVertex::with_bulge(Vector2::new(-1.0, 0.0), bulge), LwVertex::from_coords(1.0, 0.0)], ..LwPolyline::new() };
-    let mut doc = drawing(EntityType::LwPolyline(polyline))?;
-    let path = only(stroke_paths(&mut doc, &Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-5), .. })?).ok_or(Location::caller())?;
+    let path = projected_stroke(EntityType::LwPolyline(polyline), &ARC_PROJECTION)?;
     let got_len = path.perimeter(1.0e-7);
     assert_abs_diff_eq!(got_len, want_len, epsilon = 1.0e-3);
     let bounds = path.bounding_box();
@@ -176,8 +171,7 @@ fn lwpolyline_bulge_arc_length_matches_analytical_formula(#[case] bulge: f64, #[
 #[case::subnormal_span(1.0e-310)]
 fn tapered_lwpolyline_ribbon_matches_trapezoid_area_and_survives_zero_span(#[case] span: f64) -> Result<(), Failure> {
     let vertices = [(0.0, 1.0, 2.0), (span, 2.0, 6.0), (10.0, 0.0, 0.0)].into_iter().map(|(x, start_width, end_width)| LwVertex { start_width, end_width, ..LwVertex::from_coords(x, 0.0) }).collect();
-    let mut doc = drawing(EntityType::LwPolyline(LwPolyline { vertices, ..LwPolyline::new() }))?;
-    let region = only(fill_regions(&mut doc, &PROJECTION)?).ok_or(Location::caller())?;
+    let [region] = exact_count(fill_regions(EntityType::LwPolyline(LwPolyline { vertices, ..LwPolyline::new() }), &PROJECTION)?)?;
     assert_abs_diff_eq!(region.area(), 40.0, epsilon = 1.0e-2);
     Ok(())
 }
@@ -188,16 +182,12 @@ fn tapered_lwpolyline_ribbon_matches_trapezoid_area_and_survives_zero_span(#[cas
 #[case::tilted(Vector3::new(0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2), Point::new(-2.0, FRAC_1_SQRT_2), Point::new(-7.0, -7.0 * FRAC_1_SQRT_2))]
 fn lightweight_polyline_projects_object_axes_and_elevation(#[case] normal: Vector3, #[case] start: Point, #[case] end: Point) -> Result<(), Failure> {
     let polyline = LwPolyline { normal, elevation: 4.0, ..LwPolyline::from_points(vec![Vector2::new(2.0, 3.0), Vector2::new(7.0, 11.0)]) };
-    let mut doc = drawing(EntityType::LwPolyline(polyline))?;
-    let path = only(stroke_paths(&mut doc, &PROJECTION)?).ok_or(Location::caller())?;
+    let path = projected_stroke(EntityType::LwPolyline(polyline), &PROJECTION)?;
     let (got_start, got_end) = match path.elements() {
         [PathEl::MoveTo(first), PathEl::LineTo(last)] => Ok((first, last)),
         _ => Err(Location::caller()),
     }?;
-    assert_abs_diff_eq!(got_start.x, start.x, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(got_start.y, start.y, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(got_end.x, end.x, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(got_end.y, end.y, epsilon = 1.0e-12);
+    assert_abs_diff_eq!([got_start.x, got_start.y, got_end.x, got_end.y], [start.x, start.y, end.x, end.y], epsilon = 1.0e-12);
     Ok(())
 }
 
@@ -213,8 +203,7 @@ fn hatch_island_styles_compute_exact_nested_areas(#[case] style: HatchStyleType,
             external_boundary([BoundaryEdge::Polyline(PolylineEdge::new(vertices, true))])
         })
         .collect();
-    let mut doc = drawing(EntityType::Hatch(Box::new(Hatch { paths, style, ..Hatch::solid() })))?;
-    let region = only(fill_regions(&mut doc, &PROJECTION)?).ok_or(Location::caller())?;
+    let [region] = exact_count(fill_regions(EntityType::Hatch(Box::new(Hatch { paths, style, ..Hatch::solid() })), &PROJECTION)?)?;
     assert_abs_diff_eq!(region.area(), want_area, epsilon = 1.0e-4);
     Ok(())
 }
@@ -246,8 +235,7 @@ fn hatch_supports_line_circular_elliptic_and_spline_boundary_edges() -> Result<(
             }),
         ]),
     ];
-    let mut doc = drawing(EntityType::Hatch(Box::new(Hatch { paths, ..Hatch::solid() })))?;
-    let region = only(fill_regions(&mut doc, &CURVE_PROJECTION)?).ok_or(Location::caller())?;
+    let [region] = exact_count(fill_regions(EntityType::Hatch(Box::new(Hatch { paths, ..Hatch::solid() })), &CURVE_PROJECTION)?)?;
     let want = 33.0_f64.mul_add(PI, 8.0);
     assert_abs_diff_eq!(region.area(), want, epsilon = 0.05);
     Ok(())
@@ -255,7 +243,7 @@ fn hatch_supports_line_circular_elliptic_and_spline_boundary_edges() -> Result<(
 
 #[rstest]
 #[case::counterclockwise(0.0, FRAC_PI_2, true)]
-#[case::clockwise(FRAC_PI_2, 0.0, false)]
+#[case::clockwise(-FRAC_PI_2, 0.0, false)]
 fn elliptic_hatch_arc_orientation_preserves_the_quarter_sector(#[case] start_angle: f64, #[case] end_angle: f64, #[case] counter_clockwise: bool) -> Result<(), Failure> {
     let boundary = external_boundary([BoundaryEdge::EllipticArc(EllipticArcEdge {
         center: Vector2::ZERO,
@@ -265,14 +253,10 @@ fn elliptic_hatch_arc_orientation_preserves_the_quarter_sector(#[case] start_ang
         end_angle,
         counter_clockwise,
     })]);
-    let mut doc = drawing(EntityType::Hatch(Box::new(Hatch { paths: vec![boundary], ..Hatch::solid() })))?;
-    let region = fill_regions(&mut doc, &Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-5), .. })?.next().ok_or(Location::caller())?;
+    let region = fill_regions(EntityType::Hatch(Box::new(Hatch { paths: vec![boundary], ..Hatch::solid() })), &ARC_PROJECTION)?.next().ok_or(Location::caller())?;
     let bounds = region.bounding_box();
     assert_abs_diff_eq!(region.area(), 2.0_f64.mul_add(PI, -4.0), epsilon = 1.0e-4);
-    assert_abs_diff_eq!(bounds.x0, 0.0, epsilon = 1.0e-5);
-    assert_abs_diff_eq!(bounds.y0, 0.0, epsilon = 1.0e-5);
-    assert_abs_diff_eq!(bounds.x1, 4.0, epsilon = 1.0e-5);
-    assert_abs_diff_eq!(bounds.y1, 2.0, epsilon = 1.0e-5);
+    assert_abs_diff_eq!([bounds.x0, bounds.y0, bounds.x1, bounds.y1], [0.0, 0.0, 4.0, 2.0], epsilon = 1.0e-5);
     Ok(())
 }
 
@@ -286,10 +270,7 @@ fn nurbs_knot_insertion_preserves_curve_geometry(
 ) {
     let poles = [Vector3::ZERO, Vector3::new(x1, y1, 0.0), Vector3::new(x2, y2, 0.0), Vector3::new(10.0, 0.0, 0.0)];
     let inserted = iter::once(poles[0]).chain(poles.array_windows().map(|&[left, right]| left * (1.0 - knot) + right * knot)).chain(iter::once(poles[3])).collect();
-    let projected = |spline| {
-        let mut doc = drawing(EntityType::Spline(spline))?;
-        only(stroke_paths(&mut doc, &CURVE_PROJECTION)?).ok_or(Failure::Missing(Location::caller()))
-    };
+    let projected = |spline| projected_stroke(EntityType::Spline(spline), &CURVE_PROJECTION);
     let pa = projected(Spline::from_control_points(3, poles.to_vec()))?;
     let pb = projected(Spline { knots: vec![0.0, 0.0, 0.0, 0.0, knot, 1.0, 1.0, 1.0, 1.0], control_points: inserted, ..Spline::new() })?;
     let (len_a, len_b) = (pa.perimeter(1.0e-6), pb.perimeter(1.0e-6));
@@ -317,7 +298,7 @@ fn rational_quadratic_knot_insertion_preserves_bernstein_curve(#[strategy = 0.05
     .into_iter()
     .try_for_each(|spline| {
         let mut doc = drawing(EntityType::Spline(spline))?;
-        let path = only(stroke_paths(&mut doc, &CURVE_PROJECTION)?).ok_or_else(|| TestCaseError::fail("one rational spline expected"))?;
+        let [path] = exact_count(stroke_paths(&mut doc, &CURVE_PROJECTION)?).map_err(|failure| TestCaseError::fail(format!("expected one rational spline, {failure}")))?;
         (0..=32).map(|index| f64::from(index) / 32.0).try_for_each(|parameter| {
             let basis = [(1.0 - parameter).powi(2), 2.0 * parameter * (1.0 - parameter) * weight, 0.5 * parameter.powi(2)];
             let numerator = iter::zip(poles, basis).fold(Vector3::ZERO, |sum, (pole, basis)| sum + pole * basis);

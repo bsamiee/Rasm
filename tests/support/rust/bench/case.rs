@@ -1,25 +1,26 @@
+use core::cell::LazyCell;
 use core::fmt::{self, Display};
 use core::hint::black_box;
 use core::time::Duration;
-use std::borrow::Cow;
 use std::io;
 
-use criterion::{BatchSize, Bencher, Throughput};
+use criterion::measurement::WallTime;
+use criterion::{BatchSize, Bencher, BenchmarkGroup, BenchmarkId, Throughput};
 use itertools::Itertools as _;
 use serde::Serialize;
 use tokio::runtime::Runtime;
 use validated::Validated;
 
-use crate::error::{Fault, InvalidCase};
-use crate::{BenchError, must};
+use crate::errors::Fault;
+use crate::{BenchError, Refused, must};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub(crate) trait Workload {
+trait Workload {
     fn time(&mut self, bencher: &mut Bencher<'_>);
-    fn stage(&mut self) {}
+    fn stage(&mut self);
     fn call(&mut self);
-    fn check(&mut self) -> Result<u64, Refused>;
+    fn digest(&mut self) -> Result<u64, Refused>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -31,20 +32,6 @@ pub enum Threads {
 
 pub trait Label {
     fn parts(self) -> (Id, Throughput);
-}
-
-pub trait Refuse<T> {
-    fn or_refuse(self, fact: &'static str) -> Result<T, Refused>;
-}
-
-impl<T, E> Refuse<T> for Result<T, E>
-where E: Display
-{
-    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.map_err(|error| Refused::from(format!("{fact}: {error}"))) }
-}
-
-impl<T> Refuse<T> for Option<T> {
-    fn or_refuse(self, fact: &'static str) -> Result<T, Refused> { self.ok_or_else(|| Refused::from(fact)) }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -117,7 +104,7 @@ pub struct Case {
     pub throughput: Throughput,
     pub threads: Threads = Threads::One,
     pub measurement_time: Option<Duration> = None,
-    prepare: Box<dyn Fn() -> Result<Box<dyn Workload>, Fault>>,
+    prepare: Box<dyn FnOnce(Id) -> Result<Held, BenchError>>,
 }
 
 impl Case {
@@ -131,30 +118,35 @@ impl Case {
     {
         points.into_iter().map(move |point| {
             let (id, throughput) = label(point).parts();
-            Self { id, throughput, prepare: Box::new(move || Ok(Box::new(prepare(id, point)?))), .. }
+            let prepare = Box::new(move |case_id| -> Result<Held, BenchError> {
+                let mut workload = prepare(case_id, point)?;
+                workload.stage();
+                workload.call();
+                let digest = workload.digest().map_err(|refusal| Fault::Refused { id: case_id, refusal })?;
+                Ok(Held { id: case_id, digest, workload: Box::new(workload) })
+            });
+            Self { id, throughput, prepare, .. }
         })
     }
 
-    fn batched<P, L, S, R, O, F>(
+    fn batched<P, L, S, M, R, O>(
         points: impl IntoIterator<Item = P>,
         label: fn(P) -> L,
-        prepare: impl Fn(P) -> (S, F) + Copy + 'static,
+        input: impl Fn(P) -> (S, M) + Copy + 'static,
         setup: fn(&S) -> R,
-        check: impl Fn(&S, O) -> Result<u64, Refused> + Copy + 'static,
+        run: impl FnMut(&S, &mut M, R) -> O + Copy + 'static,
+        check: impl Fn(&S, &M, O) -> Result<u64, Refused> + Copy + 'static,
         batch: BatchSize,
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
         L: Label,
         S: 'static,
+        M: 'static,
         R: 'static,
         O: 'static,
-        F: FnMut(&S, R) -> O + 'static,
     {
-        Self::family(points, label, move |_, point| {
-            let (input, run) = prepare(point);
-            Ok(Staged::new(input, setup, run, check, batch, ()))
-        })
+        Self::family(points, label, move |_, point| Ok(Staged::new(input(point), setup, run, check, batch, ())))
     }
 
     pub fn new<P, L, I, O>(points: impl IntoIterator<Item = P>, label: fn(P) -> L, input: fn(P) -> I, run: fn(&I) -> O, check: fn(&I, &O) -> Result<u64, Refused>) -> impl Iterator<Item = Self>
@@ -164,7 +156,7 @@ impl Case {
         I: 'static,
         O: 'static,
     {
-        Self::batched(points, label, move |point| (input(point), move |subject: &I, ()| run(subject)), |_| (), move |subject, output| check(subject, &output), BatchSize::SmallInput)
+        Self::batched(points, label, move |point| (input(point), ()), |_| (), move |subject, (), ()| run(black_box(subject)), move |subject, (), output| check(subject, &output), BatchSize::SmallInput)
     }
 
     pub fn mutating<P, L, I, O>(
@@ -183,9 +175,10 @@ impl Case {
         Self::batched(
             points,
             label,
-            move |point| (input(point), move |_: &I, mut staged: I| (run(black_box(&mut staged)), staged)),
+            move |point| (input(point), ()),
             I::clone,
-            move |_, (output, staged)| check(&staged, &output),
+            move |_, (), mut staged| (run(black_box(&mut staged)), staged),
+            move |_, (), (output, staged)| check(&staged, &output),
             BatchSize::LargeInput,
         )
     }
@@ -203,7 +196,7 @@ impl Case {
         I: 'static,
         O: 'static,
     {
-        Self::family(points, label, move |_, point| Ok(Stateful { input: input(point), output: None, run, check }))
+        Self::batched(points, label, move |point| ((), input(point)), |()| (), move |(), state, ()| run(black_box(state)), move |(), state, output| check(state, &output), BatchSize::SmallInput)
     }
 
     pub fn per_call<P, L, S, R, O>(
@@ -221,7 +214,7 @@ impl Case {
         R: 'static,
         O: 'static,
     {
-        Self::batched(points, label, move |point| (input(point), run), setup, move |subject, output| check(subject, &output), BatchSize::PerIteration)
+        Self::consumed_per_call(points, label, input, setup, run, move |subject, output| check(subject, &output))
     }
 
     pub fn consumed_per_call<P, L, S, R, O>(
@@ -230,7 +223,7 @@ impl Case {
         input: fn(P) -> S,
         setup: fn(&S) -> R,
         run: fn(&S, R) -> O,
-        check: fn(&S, O) -> Result<u64, Refused>,
+        check: impl Fn(&S, O) -> Result<u64, Refused> + Copy + 'static,
     ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
@@ -239,7 +232,15 @@ impl Case {
         R: 'static,
         O: 'static,
     {
-        Self::batched(points, label, move |point| (input(point), run), setup, check, BatchSize::PerIteration)
+        Self::batched(
+            points,
+            label,
+            move |point| (input(point), ()),
+            setup,
+            move |subject, (), ready| run(black_box(subject), ready),
+            move |subject, (), output| check(subject, output),
+            BatchSize::PerIteration,
+        )
     }
 
     pub fn warm_per_call<P, L, S, M, R, O>(
@@ -261,12 +262,10 @@ impl Case {
         Self::batched(
             points,
             label,
-            move |point| {
-                let (fixture, mut state) = input(point);
-                (fixture, move |subject: &S, ready: R| run(black_box(&mut state), subject, ready))
-            },
+            input,
             setup,
-            move |subject, output| check(subject, &output),
+            move |subject, state, ready| run(black_box(state), black_box(subject), ready),
+            move |subject, _, output| check(subject, &output),
             BatchSize::PerIteration,
         )
     }
@@ -330,7 +329,8 @@ impl Case {
     {
         Self::family(points, label, move |id, point| {
             let engine = runtime().map_err(Fault::host(id))?;
-            Ok(Staged::new(engine.block_on(input(point)).map_err(|refusal| Fault::Refused { id, refusal })?, setup, run, move |subject: &S, output| check(subject, &output), batch, engine))
+            let subject = engine.block_on(async { input(point).await }).map_err(|refusal| Fault::Refused { id, refusal })?;
+            Ok(Staged::new((subject, ()), setup, run, move |subject, (), output| check(subject, &output), batch, engine))
         })
     }
 
@@ -348,12 +348,7 @@ impl Case {
 
     // --- [PREPARATION]
 
-    pub(crate) fn prepared(&self) -> Result<Held, BenchError> {
-        let mut workload = (self.prepare)()?;
-        workload.stage();
-        workload.call();
-        workload.check().map(|digest| Held { id: self.id, digest, workload }).map_err(|source| Fault::Refused { id: self.id, refusal: source }.into())
-    }
+    pub(crate) fn prepared(self) -> Result<Held, BenchError> { (self.prepare)(self.id) }
 
     #[track_caller]
     #[must_use]
@@ -368,11 +363,20 @@ impl Case {
         cases
             .iter()
             .duplicates_by(|(name, _)| name)
-            .map(|(_, case)| Err::<(), _>(BenchError::from(Fault::Case { id: case.id, reason: InvalidCase::Repeated })))
+            .map(|(_, case)| Err::<(), _>(BenchError::from(Fault::Repeated { id: case.id })))
             .collect::<Validated<(), _>>()
             .ok()
             .map(|()| cases)
             .map_err(BenchError::from)
+    }
+
+    pub(crate) fn time(self, group: &mut BenchmarkGroup<'_, WallTime>) -> Result<(), BenchError> {
+        let mut prepared = LazyCell::new(|| (self.prepare)(self.id));
+        group.throughput(self.throughput).bench_function(BenchmarkId::new(self.id.regime, self.id.size), |bencher| match LazyCell::force_mut(&mut prepared) {
+            Ok(held) => held.workload.time(bencher),
+            Err(_) => bencher.iter(|| ()),
+        });
+        LazyCell::into_inner(prepared).ok().transpose()?.map_or(Ok(()), |mut held| held.recheck())
     }
 }
 
@@ -385,17 +389,16 @@ impl fmt::Debug for Case {
 pub struct Held {
     id: Id,
     pub(crate) digest: u64,
-    pub(crate) workload: Box<dyn Workload>,
+    workload: Box<dyn Workload>,
 }
 
 impl Held {
     pub fn call(&mut self) { self.workload.call() }
 
     fn verify(&mut self) -> Result<(), BenchError> {
-        match self.workload.check() {
-            Ok(digest) if digest == self.digest => Ok(()),
-            Ok(actual) => Err(Fault::Digest { id: self.id, expected: self.digest, actual }.into()),
-            Err(source) => Err(Fault::Refused { id: self.id, refusal: source }.into()),
+        match self.workload.digest().map_err(|refusal| Fault::Refused { id: self.id, refusal })? {
+            digest if digest == self.digest => Ok(()),
+            actual => Err(Fault::Digest { id: self.id, expected: self.digest, actual }.into()),
         }
     }
 
@@ -420,53 +423,11 @@ impl fmt::Debug for Held {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Held").field("id", &self.id).field("digest", &self.digest).finish_non_exhaustive() }
 }
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-pub enum Refused {
-    #[error("check ran with no output of a call")]
-    Uncalled,
-    #[error("{fact}")]
-    Predicate { fact: Cow<'static, str> },
-    #[error("{fact}: {actual} is not within {tolerance} of {expected}")]
-    Approximation { fact: &'static str, actual: f64, expected: f64, tolerance: f64 },
-}
-
-impl Refused {
-    pub fn unless(holds: bool, fact: &'static str) -> Result<(), Self> { holds.ok_or(Self::from(fact)) }
-
-    pub fn near(actual: f64, expected: f64, tolerance: f64, fact: &'static str) -> Result<(), Self> {
-        ((actual - expected).abs() <= tolerance).ok_or(Self::Approximation { fact, actual, expected, tolerance })
-    }
-
-    pub fn equal<T>(actual: T, expected: T, fact: &'static str) -> Result<(), Self>
-    where T: PartialEq + Display {
-        (actual == expected).ok_or_else(move || Self::from(format!("{fact}: {actual} in place of {expected}")))
-    }
-
-    pub fn joined<E>(fact: &'static str, errors: impl IntoIterator<Item = E>) -> Self
-    where E: Display {
-        Self::from(format!("{fact}: {}", errors.into_iter().format("; ")))
-    }
-
-    pub fn joining<E>(fact: &'static str) -> impl FnOnce(E) -> Self
-    where E: IntoIterator<Item: Display> {
-        move |errors| Self::joined(fact, errors)
-    }
-}
-
-impl From<&'static str> for Refused {
-    fn from(value: &'static str) -> Self { Self::Predicate { fact: value.into() } }
-}
-
-impl From<String> for Refused {
-    fn from(value: String) -> Self { Self::Predicate { fact: value.into() } }
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-struct Staged<S, E, R, O, F, C> {
+struct Staged<S, M, R, O, F, C, E> {
     input: S,
+    state: M,
     ready: Option<R>,
     output: Option<O>,
     setup: fn(&S) -> R,
@@ -476,52 +437,35 @@ struct Staged<S, E, R, O, F, C> {
     engine: E,
 }
 
-impl<S, E, R, O, F, C> Staged<S, E, R, O, F, C>
-where C: Fn(&S, O) -> Result<u64, Refused>
+impl<S, M, R, O, F, C, E> Staged<S, M, R, O, F, C, E>
+where C: Fn(&S, &M, O) -> Result<u64, Refused>
 {
-    fn new(input: S, setup: fn(&S) -> R, run: F, check: C, batch: BatchSize, engine: E) -> Self { Self { input, ready: None, output: None, setup, run, check, batch, engine } }
+    fn new((input, state): (S, M), setup: fn(&S) -> R, run: F, check: C, batch: BatchSize, engine: E) -> Self { Self { input, state, ready: None, output: None, setup, run, check, batch, engine } }
 
-    fn invoke(&mut self, run: impl FnOnce(&mut F, &S, &mut E, R) -> O) {
-        let staged = self.ready.take().unwrap_or_else(|| (self.setup)(&self.input));
-        self.output = Some(run(&mut self.run, black_box(&self.input), &mut self.engine, staged));
-    }
-
-    fn inspect(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, output)) }
+    fn inspect(&mut self) -> Result<u64, Refused> { (self.check)(&self.input, &self.state, self.output.take().ok_or(Refused::Uncalled)?) }
 }
 
-impl<S, R, O, F, C> Workload for Staged<S, (), R, O, F, C>
+impl<S, M, R, O, F, C> Workload for Staged<S, M, R, O, F, C, ()>
 where
-    F: FnMut(&S, R) -> O,
-    C: Fn(&S, O) -> Result<u64, Refused>,
+    F: FnMut(&S, &mut M, R) -> O,
+    C: Fn(&S, &M, O) -> Result<u64, Refused>,
 {
-    fn time(&mut self, bencher: &mut Bencher<'_>) { bencher.iter_batched(|| (self.setup)(&self.input), |staged| (self.run)(black_box(&self.input), staged), self.batch) }
+    fn time(&mut self, bencher: &mut Bencher<'_>) { bencher.iter_batched(|| (self.setup)(&self.input), |staged| (self.run)(&self.input, &mut self.state, staged), self.batch) }
 
     fn stage(&mut self) { self.ready = Some((self.setup)(&self.input)) }
 
-    fn call(&mut self) { self.invoke(|run, input, (), staged| run(input, staged)) }
+    fn call(&mut self) {
+        let staged = self.ready.take().unwrap_or_else(|| (self.setup)(&self.input));
+        self.output = Some((self.run)(&self.input, &mut self.state, staged));
+    }
 
-    fn check(&mut self) -> Result<u64, Refused> { self.inspect() }
+    fn digest(&mut self) -> Result<u64, Refused> { self.inspect() }
 }
 
-struct Stateful<I, O> {
-    input: I,
-    output: Option<O>,
-    run: fn(&mut I) -> O,
-    check: fn(&I, &O) -> Result<u64, Refused>,
-}
-
-impl<I, O> Workload for Stateful<I, O> {
-    fn time(&mut self, bencher: &mut Bencher<'_>) { bencher.iter_with_large_drop(|| (self.run)(black_box(&mut self.input))) }
-
-    fn call(&mut self) { self.output = Some((self.run)(black_box(&mut self.input))) }
-
-    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, &output)) }
-}
-
-impl<S, R, O, F, C> Workload for Staged<S, Runtime, R, O, F, C>
+impl<S, R, O, F, C> Workload for Staged<S, (), R, O, F, C, Runtime>
 where
     F: AsyncFn(&S, R) -> O,
-    C: Fn(&S, O) -> Result<u64, Refused>,
+    C: Fn(&S, &(), O) -> Result<u64, Refused>,
 {
     fn time(&mut self, bencher: &mut Bencher<'_>) { bencher.to_async(&self.engine).iter_batched(|| (self.setup)(&self.input), |staged| (self.run)(black_box(&self.input), staged), self.batch) }
 
@@ -530,7 +474,13 @@ where
         self.ready = Some((self.setup)(&self.input))
     }
 
-    fn call(&mut self) { self.invoke(|run, input, runtime, staged| runtime.block_on(run(input, staged))) }
+    fn call(&mut self) {
+        let Self { input, ready, output, setup, run, engine, .. } = self;
+        *output = Some(engine.block_on(async {
+            let staged = ready.take().unwrap_or_else(|| setup(input));
+            run(black_box(input), staged).await
+        }));
+    }
 
-    fn check(&mut self) -> Result<u64, Refused> { self.inspect() }
+    fn digest(&mut self) -> Result<u64, Refused> { self.inspect() }
 }

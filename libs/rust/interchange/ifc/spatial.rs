@@ -1,5 +1,6 @@
-use core::iter;
 use core::num::NonZero;
+use core::{iter, ptr};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use itertools::{Either, Itertools as _};
@@ -145,28 +146,24 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
             targets.into_iter().flatten().map(|target| Ok::<_, IfcError>((&node.path, resolved(target)?, Relation::Link(link)))).collect::<Validated<Vec<_>, _>>()
         })
     };
-    let classified = model.holding(Class::ID).map(|node| kind(node).map(|spatial| (&node.path, (node, spatial)))).collect::<Validated<IndexMap<_, _>, _>>();
+    let classified = model.holding(Class::ID).map(|node| kind(node).map(|spatial| (ptr::from_ref(node), (node, spatial)))).collect::<Validated<IndexMap<_, _>, _>>();
     let stated = model.nodes().flat_map(|node| iter::once(bounded(node)).chain(Link::VARIANTS.iter().map(move |&link| linked(node, link)))).collect::<Validated<Vec<Vec<_>>, _>>();
     classified
         .map2(stated, |classified, stated| {
             let decomposed = classified.values().flat_map(|&(node, parent)| node.children.values().map(move |child| (node, parent, child))).filter_map(|(node, parent, child)| {
-                match (parent, classified.get(&child.path)) {
+                match (parent, classified.get(&Arc::as_ptr(child))) {
                     (_, None) => None,
                     (Some(_), Some(&(_, None))) => Some((&node.path, &child.path, Relation::Contains)),
                     (None, Some(_)) | (Some(_), Some(&(_, Some(_)))) => Some((&node.path, &child.path, Relation::Aggregates)),
                 }
             });
-            let placed = classified.keys().fold(DiGraphMap::<_, NESet<_>>::new(), |mut graph, &path| {
-                graph.add_node(path);
-                graph
+            let mut graph = DiGraphMap::<_, NESet<_>>::new();
+            classified.values().for_each(|(node, _)| _ = graph.add_node(&node.path));
+            decomposed.chain(stated.into_iter().flatten()).for_each(|(from, to, relation)| match graph.edge_weight_mut(from, to) {
+                Some(relations) => _ = relations.insert(relation),
+                None => drop(graph.add_edge(from, to, NESet::new(relation))),
             });
-            decomposed.chain(stated.into_iter().flatten()).fold(placed, |mut graph, (from, to, relation)| {
-                match graph.edge_weight_mut(from, to) {
-                    Some(relations) => _ = relations.insert(relation),
-                    None => drop(graph.add_edge(from, to, NESet::new(relation))),
-                }
-                graph
-            })
+            graph
         })
         .ok()
 }

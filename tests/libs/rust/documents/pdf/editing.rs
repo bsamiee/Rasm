@@ -36,7 +36,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, raster, raw_pdf, rect_fill, serialize, simple_page, text_widget};
+use crate::fixtures::{base_options, filled_layer, raster, raw_pdf, rect_fill, serialize, simple_page, text_widget};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -140,12 +140,9 @@ fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
 
 #[test]
 fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), Failure> {
-    let page = simple_page(Size::new(100.0, 100.0), vec![Layer {
-        name: Arc::from("Content"),
-        elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.9, 0.1, 0.1])?, rect_fill(Rect::new(60.0, 60.0, 90.0, 90.0), [0.1, 0.1, 0.9])?],
-        ..
-    }])?;
-    let doc = author(&[page], &base_options()?)?;
+    let layer = filled_layer("Content".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.9, 0.1, 0.1]), (Rect::new(60.0, 60.0, 90.0, 90.0), [0.1, 0.1, 0.9])])?;
+    let page = simple_page(Size::new(100.0, 100.0), vec![layer])?;
+    let doc = author(&[page], base_options()?)?;
 
     let (redacted, report) = redact(&doc, [Redaction { page: 0, area: Rect::new(5.0, 5.0, 45.0, 45.0), fill: Some(OpaqueColor::new([0.0, 0.0, 0.0])) }], RedactionOptions::default())?;
     assert_eq!(report.regions, 1);
@@ -165,10 +162,8 @@ fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), 
 #[test]
 fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result<(), Failure> {
     let doc = {
-        let base = author(
-            &[simple_page(Size::new(120.0, 120.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 110.0, 110.0), [0.95, 0.95, 0.95])?], .. }])?],
-            &base_options()?,
-        )?;
+        let layer = filled_layer("L".into(), [(Rect::new(10.0, 10.0, 110.0, 110.0), [0.95; 3])])?;
+        let base = author([simple_page(Size::new(120.0, 120.0), vec![layer])?], base_options()?)?;
         let mut structure = lopdf::Document::load_mem(base.bytes())?;
         let page = structure.page_iter().next().ok_or(Location::caller())?;
         let font = structure.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" })?;
@@ -231,8 +226,8 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
         assert_eq!(verify_signer_detached(&contents[..contents.len() - padding.len()], data)?, SignerVerify::Valid);
         Ok(())
     };
-    let doc =
-        author(&[simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 50.0, 50.0), [0.2, 0.4, 0.6])?], .. }])?], &base_options()?)?;
+    let layer = filled_layer("L".into(), [(Rect::new(10.0, 10.0, 50.0, 50.0), [0.2, 0.4, 0.6])])?;
+    let doc = author([simple_page(Size::new(100.0, 100.0), vec![layer])?], base_options()?)?;
     let credentials = self_signed_credentials()?;
 
     let signed_once = sign(&doc, &credentials, SignOptions::default(), &Level::Basic)?;
@@ -294,10 +289,8 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
 
     let base = server.uri();
     tokio::task::spawn_blocking(move || -> Result<(), Failure> {
-        let doc = author(
-            &[simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.3, 0.3, 0.3])?], .. }])?],
-            &base_options()?,
-        )?;
+        let layer = filled_layer("L".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.3; 3])])?;
+        let doc = author([simple_page(Size::new(100.0, 100.0), vec![layer])?], base_options()?)?;
         let credentials = self_signed_credentials()?;
         let authority = |suffix: &str| -> Result<Authority, Failure> {
             let url = Url::parse(&format!("{base}/{suffix}")).map_err(Failure::ParseUrl)?;
@@ -344,7 +337,7 @@ fn overlay_separates_differences_by_color_and_darkens_matching_geometry() -> Res
     let [earlier, later] = [10.0, 55.0].try_map(|y| {
         let distinct = rect_fill(Rect::new(55.0, y, 85.0, y + 30.0), [0.0; 3])?;
         let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![common.clone(), distinct], .. }])?;
-        Ok::<_, Failure>(author([page], &options)?)
+        Ok::<_, Failure>(author([page], options)?)
     })?;
 
     let overlaid = overlay(&earlier, &later, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
@@ -363,8 +356,8 @@ fn overlay_separates_differences_by_color_and_darkens_matching_geometry() -> Res
 
 #[test]
 fn overlay_respects_user_unit_scaling() -> Result<(), Failure> {
-    let base =
-        author(&[simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 50.0, 50.0), [0.0, 0.0, 0.0])?], .. }])?], &base_options()?)?;
+    let layer = filled_layer("L".into(), [(Rect::new(10.0, 10.0, 50.0, 50.0), [0.0; 3])])?;
+    let base = author([simple_page(Size::new(100.0, 100.0), vec![layer])?], base_options()?)?;
     let mut structure = lopdf::Document::load_mem(base.bytes())?;
     let page = structure.page_iter().next().ok_or(Location::caller())?;
     structure.get_dictionary_mut(page)?.set(USER_UNIT, Object::Real(2.0));

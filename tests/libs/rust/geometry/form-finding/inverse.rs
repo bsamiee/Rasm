@@ -3,7 +3,7 @@ use core::range::RangeInclusive;
 
 use approx::assert_abs_diff_eq;
 use bounded_integer::BoundedU32;
-use nalgebra::{DMatrixView, Isometry3, Point3, UnitQuaternion, Vector2, Vector3};
+use nalgebra::{Isometry3, Point3, UnitQuaternion, Vector2, Vector3, matrix};
 use nlopt::Algorithm;
 use nonempty_collections::{NEBTreeMap, nebtm};
 use rasm_form_finding::inverse::{Goal, Measure, optima};
@@ -35,8 +35,8 @@ const UNIFORM_TENT_CENTER: Point3<f64> = Point3::new(0.05, -0.025, -0.375);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn reference_geometry(left: f64, right: f64) -> (Point3<f64>, [f64; 4], [f64; 4]) {
-    let weights = [left, right, right, left];
+fn reference_geometry(densities: Vector2<f64>) -> (Point3<f64>, [f64; 4], [f64; 4]) {
+    let weights = [densities.x, densities.y, densities.y, densities.x];
     let weighted_supports = iter::zip(TENT_SUPPORTS, weights).map(|(support, weight)| support.coords * weight).sum::<Vector3<f64>>();
     let center = Point3::from((weighted_supports + TENT_LOAD) / weights.into_iter().sum::<f64>());
     let lengths = TENT_SUPPORTS.map(|support| (center - support).norm());
@@ -45,7 +45,7 @@ fn reference_geometry(left: f64, right: f64) -> (Point3<f64>, [f64; 4], [f64; 4]
 }
 
 fn reference_cost(densities: Vector2<f64>, goals: &[Goal]) -> f64 {
-    let (center, lengths, forces) = reference_geometry(densities.x, densities.y);
+    let (center, lengths, forces) = reference_geometry(densities);
     goals
         .iter()
         .map(|goal| {
@@ -82,9 +82,7 @@ fn every_measure_recovers_known_density_and_is_stationary_at_nonzero_residual(#[
     let network = star_network(TENT_SUPPORTS, TENT_LOAD)?;
     let bounds = Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?;
     let space = NEBTreeMap::new("all", bounds);
-    let starts = DMatrixView::from_slice(&[1.0, 4.5], 1, 2);
-    let outcomes = optima(&network, &goals, &space, &["all"; TENT_SUPPORTS.len()], starts, &LBFGS)?;
-    assert_eq!(outcomes.len(), 2);
+    let outcomes = Failure::start_outcomes::<_, 2>(optima(&network, &goals, &space, &["all"; TENT_SUPPORTS.len()], matrix![1.0, 4.5].as_view(), &LBFGS)?)?;
     outcomes.into_iter().try_for_each(|outcome| -> Result<(), Failure> {
         let optimum = outcome?;
         let density = optimum.solution.point[0];
@@ -92,8 +90,7 @@ fn every_measure_recovers_known_density_and_is_stationary_at_nonzero_residual(#[
         assert_abs_diff_eq!(optimum.solution.objective, expected_cost, epsilon = 1.0e-12);
         let densities = Vector2::repeat(density);
         assert_abs_diff_eq!(reference_cost(densities, &goals), optimum.solution.objective, epsilon = 1.0e-12);
-        let slope = directional_derivative(densities, Vector2::repeat(1.0), &goals);
-        assert_abs_diff_eq!(slope, 0.0, epsilon = 1.0e-7);
+        assert_abs_diff_eq!(directional_derivative(densities, Vector2::repeat(1.0), &goals), 0.0, epsilon = 1.0e-7);
         assert_abs_diff_eq!(optimum.form.positions[TENT_SUPPORTS.len()].coords.as_slice(), UNIFORM_TENT_CENTER.coords.as_slice(), epsilon = 1.0e-6);
         Ok(())
     })
@@ -102,7 +99,8 @@ fn every_measure_recovers_known_density_and_is_stationary_at_nonzero_residual(#[
 #[test]
 fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> Result<(), Failure> {
     let network = star_network(TENT_SUPPORTS, TENT_LOAD)?;
-    let (center, lengths, forces) = reference_geometry(2.2, 3.1);
+    let expected_densities = Vector2::new(2.2, 3.1);
+    let (center, lengths, forces) = reference_geometry(expected_densities);
     let goals = [
         Goal { weight: 3.0, measure: Measure::Position { node: TENT_SUPPORTS.len(), target: center } },
         Goal { weight: 2.0, measure: Measure::Plane { node: TENT_SUPPORTS.len(), plane: inclined_plane(center, 0.0) } },
@@ -111,22 +109,16 @@ fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> R
     ];
     let bounds = Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?;
     let space = nebtm! {"left" => bounds, "right" => bounds};
-    let starts = DMatrixView::from_slice(&[1.5, 4.5], 2, 1);
-    let [optimum]: [_; 1] =
-        optima(&network, &goals, &space, &["left", "right", "right", "left"], starts, &LBFGS)?.try_into().map_err(|found: Vec<_>| Failure::Optima { expected: 1, found: found.len() })?;
+    let [optimum] = Failure::start_outcomes(optima(&network, &goals, &space, &["left", "right", "right", "left"], matrix![1.5; 4.5].as_view(), &LBFGS)?)?;
     let optimum = optimum?;
-    let (left, right) = (optimum.solution.point[0], optimum.solution.point[1]);
-    assert_abs_diff_eq!(left, 2.2, epsilon = 1.0e-6);
-    assert_abs_diff_eq!(right, 3.1, epsilon = 1.0e-6);
+    let densities = Vector2::new(optimum.solution.point[0], optimum.solution.point[1]);
+    assert_abs_diff_eq!(densities.as_slice(), expected_densities.as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.solution.objective, 0.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(optimum.form.positions[TENT_SUPPORTS.len()].coords.as_slice(), center.coords.as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.form.lengths.as_slice(), lengths.as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.form.forces.as_slice(), forces.as_slice(), epsilon = 1.0e-6);
-    let densities = Vector2::new(left, right);
-    let left_slope = directional_derivative(densities, Vector2::x(), &goals);
-    let right_slope = directional_derivative(densities, Vector2::y(), &goals);
-    assert_abs_diff_eq!(left_slope, 0.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(right_slope, 0.0, epsilon = 1.0e-7);
+    let slopes = [Vector2::x(), Vector2::y()].map(|direction| directional_derivative(densities, direction, &goals));
+    assert_abs_diff_eq!(slopes.as_slice(), [0.0; 2].as_slice(), epsilon = 1.0e-7);
     Ok(())
 }
 
@@ -139,8 +131,7 @@ fn collapsed_edge_goals_have_zero_directional_derivative() -> Result<(), Failure
         measure: Measure::Force { edge: 0, target: 2.0 },
     }];
     let space = NEBTreeMap::new("all", Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?);
-    let starts = DMatrixView::from_slice(&[1.0], 1, 1);
-    let [optimum]: [_; 1] = optima(&network, &goals, &space, &["all"; 2], starts, &LBFGS)?.try_into().map_err(|found: Vec<_>| Failure::Optima { expected: 1, found: found.len() })?;
+    let [optimum] = Failure::start_outcomes(optima(&network, &goals, &space, &["all"; 2], matrix![1.0].as_view(), &LBFGS)?)?;
     let optimum = optimum?;
     assert_abs_diff_eq!(optimum.solution.point[0], 2.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.solution.objective, 5.0, epsilon = 1.0e-12);

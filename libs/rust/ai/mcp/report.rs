@@ -66,11 +66,12 @@ impl Row {
             .try_fold((Vec::new(), None, 0), |(mut shown, cursor, used), (key, row)| {
                 let call = next(Some(&key));
                 let total = print(slice::from_ref(&row), 1, 0, None, used, &mut |_| {});
-                if shown.is_empty() || total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) <= BUDGET {
-                    shown.push(row);
-                    ControlFlow::Continue((shown, Some((key, call)), total))
-                } else {
-                    ControlFlow::Break((shown, cursor, used))
+                match cursor {
+                    Some(_) if total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) > BUDGET => ControlFlow::Break((shown, cursor, used)),
+                    _ => {
+                        shown.push(row);
+                        ControlFlow::Continue((shown, Some((key, call)), total))
+                    }
                 }
             })
             .into_value();

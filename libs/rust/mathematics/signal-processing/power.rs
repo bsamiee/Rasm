@@ -1,16 +1,18 @@
+use core::alloc::Layout;
 use core::borrow::Borrow;
+use core::f64::consts::SQRT_2;
 use core::num::NonZero;
 use core::{array, iter};
 
 use apodize::{blackman_iter, cosine_iter, hamming_iter, hanning_iter, nuttall_iter, triangular_iter};
-use ndarray::{Array1, Array2, ArrayView1, Axis, Slice, Zip};
+use ndarray::{Array1, Array2, ArrayView1, ArrayViewMut1, Axis, Slice, Zip};
 use num_complex::Complex;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use realfft::{FftError, RealFftPlanner};
 use uom::si::f64::{Frequency, Time};
 use uom::si::frequency::hertz;
 
-use crate::transforms::{Transform, frequencies};
+use crate::transforms::{Transform, frequencies, positive_bins};
 use crate::{Band, Rate, Samples, Series, SpectraError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -81,7 +83,6 @@ pub struct Transfer {
 
 struct Frames<T> {
     values: Array2<T>,
-    factors: Array1<f64>,
     frequencies: Array1<Frequency>,
     hop: NonZero<usize>,
     count: usize,
@@ -90,26 +91,25 @@ struct Frames<T> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn estimate(series: &Series, welch: Welch) -> Result<Spectrum, SpectraError> {
-    let Frames { values, factors, frequencies, count, .. } = frames(series.rate, [&series.samples], welch, Some(welch.average), power)?;
-    let (powers, _) = averaged::<_, 1>(&values, welch.average, count, &factors, |&value, _| value).into_raw_vec_and_offset();
+    let Frames { values, frequencies, count, .. } = frames(series.rate, [&series.samples], welch, Some(welch.average), power)?;
+    let (powers, _) = averaged::<_, 1>(&values, welch.average, count, |&value, _| value).into_raw_vec_and_offset();
     Ok(Spectrum { frequencies, powers: powers.into_flattened().into(), scaling: welch.scaling })
 }
 
 pub fn spectrogram(series: &Series, welch: Welch) -> Result<Spectrogram, SpectraError> {
-    let Frames { values: mut powers, factors, frequencies, hop, count } = frames(series.rate, [&series.samples], welch, None, power)?;
+    let Frames { values: powers, frequencies, hop, count } = frames(series.rate, [&series.samples], welch, None, power)?;
     let centre = welch.segment.get() as f64 / 2.0;
-    powers.zip_mut_with(&factors, |power, &factor| *power *= factor);
     Ok(Spectrogram { times: Array1::from_shape_fn(count, |frame| ((frame * hop.get()) as f64 + centre) / *series.rate), frequencies, powers })
 }
 
 pub fn transfer(input: &Series, output: &Series, welch: Welch) -> Result<Transfer, SpectraError> {
     let rate = input.rate.matched(output.rate)?;
-    let Frames { values, factors, frequencies, count, .. } = frames(rate, [&input.samples, &output.samples], welch, Some(welch.average), |sum: [f64; 4], [from, to]| {
+    let Frames { values, frequencies, count, .. } = frames(rate, [&input.samples, &output.samples], welch, Some(welch.average), |sum: [f64; 4], [from, to]| {
         let product = from.conj() * to;
         let terms = [from.norm_sqr(), to.norm_sqr(), product.re, product.im];
-        array::from_fn(|term| sum[term].algebraic_add(terms[term]))
+        array::from_fn(|term| sum[term] + terms[term])
     })?;
-    let estimated = averaged(&values, welch.average, count, &factors, |terms, term| terms[term]);
+    let estimated = averaged(&values, welch.average, count, |terms, term| terms[term]);
     drop(values);
     let (coherence, response, cross): (Vec<_>, Vec<_>, Vec<_>) = iter::zip(&frequencies, estimated)
         .map(|(&frequency, [from, to, re, im])| {
@@ -145,7 +145,7 @@ impl Spectrum {
                         let end = start + frequencies[start..].partition_point(|&frequency| frequency <= band.last);
                         self.powers.slice_axis(Axis(0), Slice::from(start..end)).sum()
                     }
-                    None => iter::zip(&self.frequencies, &self.powers).filter(|(frequency, _)| band.contains(*frequency)).map(|(_, power)| *power).fold(0.0, f64::algebraic_add),
+                    None => iter::zip(&self.frequencies, &self.powers).filter(|(frequency, _)| band.contains(*frequency)).map(|(_, power)| *power).sum(),
                 };
                 sum * width
             })
@@ -153,13 +153,14 @@ impl Spectrum {
     }
 }
 
-fn power(sum: f64, [bin]: [Complex<f64>; 1]) -> f64 { sum.algebraic_add(bin.norm_sqr()) }
+fn power(sum: f64, [bin]: [Complex<f64>; 1]) -> f64 { sum + bin.norm_sqr() }
 
 fn frames<T, const N: usize>(rate: Rate, series: [&Samples; N], welch: Welch, average: Option<Average>, accumulate: impl Fn(T, [Complex<f64>; N]) -> T + Sync) -> Result<Frames<T>, SpectraError>
 where T: Copy + Default + Send {
     let Welch { segment, hop, padding, taper, detrend, scaling, .. } = welch;
     let (length, samples) = (segment.get(), series.iter().map(|samples| samples.len()).min().unwrap_or_default());
-    let transform = segment.checked_add(padding).filter(|_| (2..=samples).contains(&length)).ok_or(SpectraError::Segment { segment, padding, samples })?;
+    let refused = || SpectraError::Segment { segment, padding, samples };
+    let transform = segment.checked_add(padding).filter(|size| (2..=samples).contains(&length) && Layout::array::<Complex<f64>>(size.get()).is_ok()).ok_or_else(refused)?;
     let periodic = length + 1;
     let (weights, overlap): (Array1<f64>, NonZero<usize>) = match taper {
         Taper::Rectangular => (Array1::ones(length), NonZero::<usize>::MIN),
@@ -176,25 +177,39 @@ where T: Copy + Default + Send {
         Some(Average::Mean) => count.div_ceil(rayon::current_num_threads()),
         Some(Average::Median) | None => 1,
     };
+    let normalization = match scaling {
+        Scaling::Density => weights.dot(&weights).sqrt() * rate.get::<hertz>().sqrt(),
+        Scaling::Spectrum => weights.sum(),
+    };
+    let weights = weights / normalization;
     let width = length as f64;
-    let ramp = Array1::from_shape_fn(length, |index| index as f64 - (width - 1.0) / 2.0);
+    let position = |index: usize| index as f64 - (width - 1.0) / 2.0;
     let spread = width * width.mul_add(width, -1.0) / 12.0;
     let handler = RealFftPlanner::<f64>::new().plan_fft_forward(transform.get());
     let bins = handler.complex_len();
-    let accumulated = |spectra: &[Vec<Complex<f64>>; N], bin: usize, sum: T| accumulate(sum, array::from_fn(|channel| spectra[channel][bin]));
+    let positive = positive_bins(transform.get());
+    let accumulate_bin = |spectra: &[Vec<Complex<f64>>; N], bin, sum| {
+        let sides = if positive.contains(&bin) { SQRT_2 } else { 1.0 };
+        accumulate(sum, array::from_fn(|channel| spectra[channel][bin] * sides))
+    };
     let prepare = |channel: &Samples, start, frame: &mut [f64]| {
         let window = channel.slice_axis(Axis(0), Slice::from(start..start + length));
         let (offset, slope) = match detrend {
             None => (0.0, 0.0),
             Some(Trend::Constant) => (window.sum() / width, 0.0),
-            Some(Trend::Linear) => (window.sum() / width, window.dot(&ramp) / spread),
+            Some(Trend::Linear) => {
+                let moment = iter::zip(window.iter(), window.iter().rev()).take(length / 2).enumerate().map(|(index, (&first, &last))| (first - last) * position(index)).sum::<f64>();
+                (window.sum() / width, moment / spread)
+            }
         };
         frame[length..].fill(0.0);
-        Zip::from(&mut frame[..length]).and(&window).and(&weights).and(&ramp).for_each(|tapered, &sample, &weight, &position| {
-            *tapered = slope.mul_add(-position, sample - offset) * weight;
+        Zip::indexed(ArrayViewMut1::from(&mut frame[..length])).and(&window).and(&weights).for_each(|index, tapered, &sample, &weight| {
+            *tapered = slope.mul_add(-position(index), sample - offset) * weight;
         });
     };
-    let mut values = Array2::default((count.div_ceil(group), bins));
+    let groups = count.div_ceil(group);
+    groups.checked_mul(bins).filter(|&len| Layout::array::<T>(len).is_ok()).ok_or_else(refused)?;
+    let mut values = Array2::default((groups, bins));
     Zip::indexed(values.rows_mut()).into_par_iter().try_for_each_init(
         || (handler.make_input_vec(), array::from_fn::<_, N, _>(|_| handler.make_output_vec()), handler.make_scratch_vec()),
         |(frame, spectra, scratch), (block, mut row)| {
@@ -205,29 +220,18 @@ where T: Copy + Default + Send {
                     prepare(channel, start, frame);
                     handler.process_with_scratch(frame, spectrum, scratch)
                 })?;
-                row.iter_mut().enumerate().for_each(|(bin, sum)| *sum = accumulated(spectra, bin, *sum));
+                row.iter_mut().enumerate().for_each(|(bin, sum)| *sum = accumulate_bin(spectra, bin, *sum));
                 Ok::<_, FftError>(())
             })
         },
     )?;
-    let (normalization, bandwidth) = match scaling {
-        Scaling::Density => (weights.dot(&weights), rate.get::<hertz>()),
-        Scaling::Spectrum => (weights.sum().powi(2), 1.0),
-    };
-    let sides = transform.get().div_ceil(2);
-    Ok(Frames {
-        values,
-        factors: Array1::from_shape_fn(bins, |bin| (1.0 + f64::from((1..sides).contains(&bin))) / normalization / bandwidth),
-        frequencies: frequencies(rate, transform, Transform::Real),
-        hop,
-        count,
-    })
+    Ok(Frames { values, frequencies: frequencies(rate, transform, Transform::Real), hop, count })
 }
 
-fn averaged<T, const P: usize>(values: &Array2<T>, average: Average, count: usize, factors: &Array1<f64>, project: impl Fn(&T, usize) -> f64 + Sync) -> Array1<[f64; P]>
+fn averaged<T, const P: usize>(values: &Array2<T>, average: Average, count: usize, project: impl Fn(&T, usize) -> f64 + Sync) -> Array1<[f64; P]>
 where T: Sync {
-    let lanes = Zip::from(values.columns()).and(factors);
-    let sum_frame = |sum: [f64; P], frame: &T| array::from_fn(|term| sum[term].algebraic_add(project(frame, term)));
+    let lanes = Zip::from(values.columns());
+    let sum_frame = |sum: [f64; P], frame: &T| array::from_fn(|term| sum[term] + project(frame, term));
     let median = |ordered: &mut Vec<f64>, lane: ArrayView1<'_, T>, term| {
         ordered.clear();
         ordered.extend(lane.iter().map(|entry| project(entry, term)));
@@ -235,17 +239,17 @@ where T: Sync {
         count.is_multiple_of(2).then_some(lower).and_then(|lower| lower.iter().copied().max_by(f64::total_cmp)).map_or(upper, |below| below.midpoint(upper))
     };
     match average {
-        Average::Mean => lanes.par_map_collect(|lane, &factor| {
+        Average::Mean => lanes.par_map_collect(|lane| {
             let sum = lane.iter().fold([0.0_f64; P], sum_frame);
-            sum.map(|value| factor * (value / count as f64))
+            sum.map(|value| value / count as f64)
         }),
         Average::Median => {
             let bias = (1..=(count - 1) / 2).map(|term| (term * 2) as f64).map(|even| (even + 1.0).recip() - even.recip()).sum::<f64>() + 1.0;
-            let mut powers = Array1::from_elem(factors.len(), [0.0_f64; P]);
+            let mut powers = Array1::from_elem(values.ncols(), [0.0_f64; P]);
             lanes.and(&mut powers).into_par_iter().for_each_init(
                 || Vec::with_capacity(count),
-                |ordered, (lane, &factor, power)| {
-                    *power = array::from_fn(|term| factor * (median(ordered, lane, term) / bias));
+                |ordered, (lane, power)| {
+                    *power = array::from_fn(|term| median(ordered, lane, term) / bias);
                 },
             );
             powers

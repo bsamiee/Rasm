@@ -5,19 +5,16 @@ use std::collections::BTreeSet;
 use indexmap::IndexSet;
 use itertools::{Either, EitherOrBoth};
 use newtype_uuid::TypedUuid;
+use rasm_bcf::issues::Extension;
 use rasm_bcf::markup::{Comment, File, Topic, Viewpoint};
 use rasm_bcf::visualization::ViewSetupHint;
-use rasm_bcf::{Extension, IfcGuid, Issues, Text};
-use rasm_testing::PNG_1X1;
+use rasm_bcf::{IfcGuid, Issues, Text};
+use rasm_testing::fixtures::PNG_1X1;
 use rstest::rstest;
 use uuid::Uuid;
 
 use crate::errors::Failure;
-use crate::fixtures::{markup_entry, zip_fixture};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VERSION_21: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="2.1"/>"#;
+use crate::fixtures::{markup_entry, perspective_camera_xml, zip_fixture};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,19 +83,9 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
   </Viewpoints>
 </Markup>"#
     );
-    let bcfv = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<VisualizationInfo Guid="{vid}">
-  <PerspectiveCamera>
-    <CameraViewPoint><X>0</X><Y>0</Y><Z>10</Z></CameraViewPoint>
-    <CameraDirection><X>0</X><Y>0</Y><Z>-1</Z></CameraDirection>
-    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
-    <FieldOfView>60</FieldOfView>
-  </PerspectiveCamera>
-</VisualizationInfo>"#
-    );
-    let issues = Issues::read(zip_fixture(&[
-        ("bcf.version", VERSION_21.as_bytes()),
+    let camera = perspective_camera_xml(["0", "0", "10"], ["0", "0", "-1"], ["0", "1", "0"], None);
+    let bcfv = format!(r#"<?xml version="1.0" encoding="UTF-8"?><VisualizationInfo Guid="{vid}">{camera}</VisualizationInfo>"#);
+    let issues = Issues::read(zip_fixture(Some("2.1"), &[
         ("project.bcfp", project_xml.as_bytes()),
         ("extensions.xsd", xsd.as_bytes()),
         ("doc.pdf", b"%PDF-1.4\n"),
@@ -154,21 +141,17 @@ fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] state
   </Viewpoints>
 </Markup>"#
     );
+    let camera = perspective_camera_xml(["0", "0", "5"], ["0", "0", "-1"], ["0", "1", "0"], None);
     let bcfv = format!(
         r#"<VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo/2" Guid="{vid}">
   <Components>
     <ViewSetupHints SpacesVisible="true" OpeningsVisible="false"/>
     {stated}
   </Components>
-  <PerspectiveCamera>
-    <CameraViewPoint><X>0</X><Y>0</Y><Z>5</Z></CameraViewPoint>
-    <CameraDirection><X>0</X><Y>0</Y><Z>-1</Z></CameraDirection>
-    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
-    <FieldOfView>60</FieldOfView>
-  </PerspectiveCamera>
+  {camera}
 </VisualizationInfo>"#
     );
-    let issues = Issues::read(zip_fixture(&[("bcf.version", VERSION_21.as_bytes()), (&markup_entry(tid), markup.as_bytes()), (&format!("{tid}/view.bcfv"), bcfv.as_bytes())])?)?;
+    let issues = Issues::read(zip_fixture(Some("2.1"), &[(&markup_entry(tid), markup.as_bytes()), (&format!("{tid}/view.bcfv"), bcfv.as_bytes())])?)?;
     let vis = issues.topics[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Location::caller())?;
     let visibility = vis.components.visibility.as_ref().ok_or(Location::caller())?;
     assert_eq!(visibility.default, expected_default, "BCF 2.1 default for {stated}");
@@ -193,7 +176,7 @@ fn bcf21_topic_without_optional_type_and_status_decodes_cleanly() -> Result<(), 
   </Topic>
 </Markup>"#
     );
-    let issues = Issues::read(zip_fixture(&[("bcf.version", VERSION_21.as_bytes()), (&markup_entry(tid), markup.as_bytes())])?)?;
+    let issues = Issues::read(zip_fixture(Some("2.1"), &[(&markup_entry(tid), markup.as_bytes())])?)?;
     let topic = &issues.topics[&tid];
     assert_eq!(topic.title.as_str(), "Optional attrs omitted");
     assert_eq!(topic.r#type, None);

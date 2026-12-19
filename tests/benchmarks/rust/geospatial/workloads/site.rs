@@ -10,11 +10,11 @@ use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_site::Position;
 use rasm_site::boundary::Boundary;
-use rasm_site::crs::Crs;
+use rasm_site::crs::{Context, Crs};
 use strum::VariantArray as _;
 use uom::si::angle::degree;
 use uom::si::area::square_meter;
-use uom::si::f64::{Angle, Ratio};
+use uom::si::f64::Angle;
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 
@@ -51,7 +51,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         [10_000, 1_000_000],
         |points| Id::new("scale-factors", "utm", Size::new(points, "points")),
         |points| {
-            let (_, factors) = must(Crs::universal(must(Position::try_new(Angle::new::<degree>(LATITUDE), Angle::new::<degree>(LONGITUDE)))).factors());
+            let position = must(Position::try_new(Angle::new::<degree>(LATITUDE), Angle::new::<degree>(LONGITUDE)));
+            let projection = must(Crs::universal(position).projection(Context::default()));
             let mut rng = ChaCha8Rng::seed_from_u64(points);
             let grid = (0..points)
                 .map(|index| {
@@ -62,10 +63,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     Point3::new(easting, rng.random_range(4_000_000.0..4_800_000.0), rng.random_range(0.0..500.0))
                 })
                 .collect_vec();
-            (factors, grid)
+            (projection, grid)
         },
-        |(factors, grid)| grid.iter().copied().map(factors).collect::<Result<Vec<_>, _>>(),
-        |(_, grid), found| {
+        |(projection, grid)| grid.iter().map(|&point| projection.factors(point)).collect::<Result<Vec<_>, _>>(),
+        |(projection, grid), found| {
             let found = found.as_ref().or_refuse("scale factors")?;
             Refused::equal(found.len(), grid.len(), "one factor set per grid point")?;
             let ellipsoid = Geodesic::wgs84();
@@ -75,9 +76,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let rectification = (1.0 + third) / (radius * third.powi(2).mul_add(0.25, 1.0));
             let harmonics = [(151.0 / 96.0) * third.powi(3), (21.0 / 16.0) * third.powi(2), (-27.0 / 32.0_f64).mul_add(third.powi(3), 1.5 * third)];
             let eccentricity = flattening * (2.0 - flattening);
+            let easting = projection.units().easting.get::<meter>();
             iter::zip(grid, found)
                 .map(|(point, factors)| {
-                    let [meridional, parallel, areal, elevation] = [factors.meridional_scale, factors.parallel_scale, factors.areal_scale, factors.elevation_scale].each_ref().map(Ratio::get::<ratio>);
+                    let [meridional, parallel, areal, elevation] = [factors.meridional_scale, factors.parallel_scale, factors.areal_scale, factors.elevation_scale].map(|scale| scale.get::<ratio>());
                     Refused::near(meridional, parallel, 1.0e-9, "conformal scale alike along both axes")?;
                     Refused::near(areal, meridional * parallel, 1.0e-9, "areal scale the product of both axis scales")?;
                     Refused::unless((f64::MIN_POSITIVE..=1.0).contains(&elevation), "elevation scale within 0 to 1 above the ellipsoid")?;
@@ -85,7 +87,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     let footpoint = iter::zip(harmonics, [6.0, 4.0, 2.0]).rfold(rectified, |latitude, (coefficient, order)| coefficient.mul_add((order * rectified).sin(), latitude));
                     let (sin, cos) = footpoint.sin_cos();
                     let flattened = eccentricity.mul_add(-sin.powi(2), 1.0);
-                    let offset = ((point.x - MERIDIAN_EASTING) * flattened / radius).powi(2) / (1.0 - eccentricity);
+                    let offset = (point.x.mul_add(easting, -MERIDIAN_EASTING) * flattened / radius).powi(2) / (1.0 - eccentricity);
                     let second = eccentricity / (1.0 - eccentricity) * cos.powi(2);
                     let expected = MERIDIAN_SCALE * (offset.powi(2) / 24.0).mul_add(second.mul_add(4.0, 1.0), offset.mul_add(0.5, 1.0));
                     Refused::near(meridional, expected, 1.0e-9, "scale of the Redfearn series, 0.9996 on the central meridian").map(|()| [meridional, elevation])
@@ -117,10 +119,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(survey.courses.len(), surveyed.edges, "one course per edge off the antimeridian seam")?;
             Refused::near(survey.perimeter.get::<meter>(), surveyed.perimeter, surveyed.perimeter * 1.0e-9, "perimeter equals the Karney inverse sum")?;
             Refused::near(survey.area.get::<square_meter>(), surveyed.area, surveyed.area * 1.0e-9, "area equals the Karney polygon area")?;
-            survey.courses.iter().try_for_each(|&(_, bearing, length)| {
-                Refused::unless((0.0..360.0).contains(&bearing.get::<degree>()) && length.get::<meter>() > 0.0, "each course holds a bearing within one turn and a positive length")
-            })?;
-            Ok(digest(survey.courses.iter().flat_map(|&(_, bearing, length)| [(bearing.get::<degree>() * 1.0e9).round(), (length.get::<meter>() * 1.0e6).round()]).map(f64::to_le_bytes)))
+            survey
+                .courses
+                .iter()
+                .map(|&(_, bearing, length)| {
+                    let (bearing, length) = (bearing.get::<degree>(), length.get::<meter>());
+                    Refused::unless((0.0..360.0).contains(&bearing) && length > 0.0, "each course holds a bearing within one turn and a positive length")
+                        .map(|()| [(bearing * 1.0e9).round(), (length * 1.0e6).round()])
+                })
+                .process_results(|courses| digest(courses.flatten().map(f64::to_le_bytes)))
         },
     ))
 }

@@ -10,7 +10,8 @@ use nuts_rs::DiagNutsSettings;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_stats::calibration::{Convergence, Fit, Trace, calibrate, convergence, fit};
-use rasm_stats::{Bounds, BoundsError, Moment, Sample, StatsError};
+use rasm_stats::errors::{Moment, Sample};
+use rasm_stats::{Bounds, BoundsError, StatsError};
 use rstest::rstest;
 use typed_floats::as_const;
 
@@ -73,19 +74,12 @@ fn split_diagnostics_refuse_short_and_nonfinite_traces() -> Result<(), Failure> 
     Ok(())
 }
 
-#[test]
-fn ashrae_fit_uses_degrees_of_freedom_and_measured_mean() -> Result<(), Failure> {
-    let found = fit([(100.0, 90.0), (120.0, 125.0), (80.0, 65.0), (f64::NAN, 90.0)], 1)?;
-    assert_eq!(found.non_finite, 1);
-    assert_abs_diff_eq!(found.nmbe, 0.1, epsilon = 1.0e-14);
-    assert_abs_diff_eq!(found.cv_rmse, 175.0_f64.sqrt() / 100.0, epsilon = 1.0e-14);
-    Ok(())
-}
-
-#[test]
-fn overflowed_residuals_cannot_poison_fit_metrics() -> Result<(), Failure> {
-    let found = fit([(100.0, 90.0), (120.0, 125.0), (80.0, 65.0), (1.0e308, -1.0e308), (100.0, -1.0e200)], 1)?;
-    assert_eq!(found.non_finite, 2, "finite inputs can still produce unrepresentable residuals or squares");
+#[rstest]
+#[case::nonfinite_input(&[(f64::NAN, 90.0)])]
+#[case::overflowed_residual_and_square(&[(1.0e308, -1.0e308), (100.0, -1.0e200)])]
+fn ashrae_fit_uses_finite_residual_degrees_of_freedom_and_measured_mean(#[case] omitted: &[(f64, f64)]) -> Result<(), Failure> {
+    let found = fit(core::iter::chain([(100.0, 90.0), (120.0, 125.0), (80.0, 65.0)], omitted.iter().copied()), 1)?;
+    assert_eq!(found.non_finite, omitted.len().strict_cast::<u64>(), "excluded pairs {omitted:?}");
     assert_abs_diff_eq!(found.nmbe, 0.1, epsilon = 1.0e-14);
     assert_abs_diff_eq!(found.cv_rmse, 175.0_f64.sqrt() / 100.0, epsilon = 1.0e-14);
     Ok(())

@@ -12,7 +12,7 @@ use fmi::fmi2::schema::{ScalarVariableElement, SimpleTypeElement};
 use fmi::fmi2::{self, Fmi2Error, Fmi2Res};
 use fmi::fmi3::import::Fmi3Import;
 use fmi::fmi3::schema::{ArrayableVariableTrait, FloatVariableAlias, InitializableVariableTrait as _, TypeDefinition, TypedVariableTrait as _, Variable, VariableAlias};
-use fmi::fmi3::{self, CoSimulation as _, Fmi3Model as _, GetSet};
+use fmi::fmi3::{self, CoSimulation as _, Fmi3Error, Fmi3Model as _, GetSet};
 use fmi::import::{from_path, peek_descr_path};
 use fmi::traits::{FmiImport as _, FmiInstance, FmiStatus};
 use fmi_schema::traits::{DefaultExperiment, FmiModelDescription as _};
@@ -21,7 +21,8 @@ use nonempty_collections::NEVec;
 use uom::si::f64::Time;
 use uom::si::time::second;
 
-use crate::{BaseUnit, Causality, DynamicsError, Grid, Kind, Operation, Port};
+use crate::ports::{BaseUnit, Causality, Kind, Port};
+use crate::{DynamicsError, Grid};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,18 +40,31 @@ macro_rules! typed {
             $($boolean,)+
         }
 
-        impl $name {
-            fn stored(self, instance: &mut $instance, held: &[u32], written: Vec<f64>) -> Result<(), DynamicsError> {
+        enum ${concat($name, Write)} {
+            $($float(Vec<$float_type>),)+
+            $($integer(Vec<$integer_type>),)+
+            $($boolean(Vec<$boolean_type>),)+
+        }
+
+        impl ${concat($name, Write)} {
+            fn store(self, instance: &mut $instance, references: &[u32]) -> Result<(), DynamicsError> {
                 match self {
-                    $(Self::$float => stored(
-                        instance,
-                        held,
-                        written,
-                        |value| Some(value.cast::<$float_type>()).filter(|narrowed| narrowed.is_finite() || !value.is_finite()),
-                        $access::${concat(set_, $float_name)},
-                    ),)+
-                    $(Self::$integer => stored(instance, held, written, |value| value.round().to_int_checked::<$integer_type>(), $access::${concat(set_, $integer_name)}),)+
-                    $(Self::$boolean => stored(instance, held, written, |value| Some(<$boolean_type>::from(value != 0.0)), $access::${concat(set_, $boolean_name)}),)+
+                    $(Self::$float(values) => $access::${concat(set_, $float_name)}(instance, references, &values).map(drop).map_err(failure(Operation::Set)),)+
+                    $(Self::$integer(values) => $access::${concat(set_, $integer_name)}(instance, references, &values).map(drop).map_err(failure(Operation::Set)),)+
+                    $(Self::$boolean(values) => $access::${concat(set_, $boolean_name)}(instance, references, &values).map(drop).map_err(failure(Operation::Set)),)+
+                }
+            }
+        }
+
+        impl $name {
+            fn prepare(self, references: &[u32], written: Vec<f64>) -> Result<${concat($name, Write)}, DynamicsError> {
+                match self {
+                    $(Self::$float => narrowed(references, written, |value| {
+                        let narrowed = value.cast::<$float_type>();
+                        (narrowed.is_finite() || !value.is_finite()).then_some(narrowed)
+                    }).map(${concat($name, Write)}::$float),)+
+                    $(Self::$integer => narrowed(references, written, |value| value.round().to_int_checked::<$integer_type>()).map(${concat($name, Write)}::$integer),)+
+                    $(Self::$boolean => Ok(${concat($name, Write)}::$boolean(written.into_iter().map(|value| <$boolean_type>::from(value != 0.0)).collect())),)+
                 }
             }
 
@@ -142,6 +156,20 @@ fmi3! {
     boolean { Boolean(boolean: bool) }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
+#[display(rename_all = "lowercase")]
+pub enum Operation {
+    #[display("import {}", _0.display())]
+    Import(PathBuf),
+    #[display("instantiate {}", _0.display())]
+    Instantiate(PathBuf),
+    Initialize,
+    Set,
+    Get,
+    Step,
+    Terminate,
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 enum Instance {
@@ -149,57 +177,11 @@ enum Instance {
     Fmi3 { instance: Box<fmi3::instance::InstanceCS>, import: Fmi3Import, variables: Vec<(Fmi3Type, u32)> },
 }
 
-#[derive(derive_more::Debug, derive_more::AsRef)]
-pub struct Fmu {
-    #[debug(skip)]
-    instance: Instance,
-    tolerance: Option<f64>,
-    #[as_ref([Port])]
-    ports: Vec<Port>,
-}
-
-impl Fmu {
-    #[must_use]
-    pub fn default_experiment(&self) -> &dyn DefaultExperiment { versioned!(&self.instance, import => import.model_description()) }
-
-    pub(crate) fn set(&mut self, references: &[usize], values: &[f64]) -> Result<(), DynamicsError> {
-        let members = iter::zip(references.iter().copied(), values.iter().copied());
-        versioned!(&mut self.instance, instance, variables => grouped(variables, members)?.try_for_each(|(typed, held, written)| typed.stored(instance, &held, written)))
-    }
-
-    pub(crate) fn get(&mut self, references: &[usize], values: &mut [f64]) -> Result<(), DynamicsError> {
-        versioned!(&mut self.instance, instance, variables => grouped(variables, iter::zip(references.iter().copied(), values))?
-            .try_for_each(|(typed, held, slots)| typed.fetched(instance, &held, slots)))
-    }
-
-    pub(crate) fn initialize(&mut self, grid: &Grid) -> Result<(), DynamicsError> {
-        let variable = versioned!(&self.instance, import => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size));
-        let (start, stop) = (grid.first().get::<second>(), grid.last().get::<second>());
-        let magnitude = start.abs().max(stop.abs());
-        let resolution = Time::new::<second>(2.0 * (magnitude - magnitude.next_down()));
-        match variable {
-            Some(true) => Ok(()),
-            Some(false) | None => grid
-                .as_ref()
-                .array_windows()
-                .map(|&[time, next]| next - time)
-                .minmax()
-                .into_option()
-                .filter(|&(shortest, longest)| !longest.is_finite() || longest - shortest > resolution)
-                .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest })),
-        }?;
-        let (stop, tolerance) = (Some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
-        versioned!(&mut self.instance, instance => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)))
-    }
-
-    pub(crate) fn exit(&mut self) -> Result<(), DynamicsError> {
-        versioned!(&mut self.instance, instance => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)))
-    }
-
-    pub(crate) fn step(&mut self, time: Time, next: Time, cancel: &AtomicBool) -> Result<ControlFlow<Option<Time>>, DynamicsError> {
+impl Instance {
+    fn step(&mut self, time: Time, next: Time, cancel: &AtomicBool) -> Result<ControlFlow<Option<Time>>, DynamicsError> {
         let (time, requested, step) = (time.get::<second>(), next.get::<second>(), (next - time).get::<second>());
-        match &mut self.instance {
-            Instance::Fmi2 { instance, .. } => {
+        match self {
+            Self::Fmi2 { instance, .. } => {
                 let settled = iter::chain(
                     [Ok(instance.do_step(time, step, true))],
                     iter::from_fn(|| {
@@ -224,7 +206,7 @@ impl Fmu {
                 }
                 .map_err(failure(Operation::Step))
             }
-            Instance::Fmi3 { instance, .. } => {
+            Self::Fmi3 { instance, .. } => {
                 let (mut event_handling_needed, mut terminate_simulation, mut early_return, mut last_successful_time) = (false, false, false, f64::NAN);
                 instance.do_step(time, step, true, &mut event_handling_needed, &mut terminate_simulation, &mut early_return, &mut last_successful_time).map_err(failure(Operation::Step))?;
                 last_successful_time.is_finite().ok_or(DynamicsError::Diverged { time: Some(Time::new::<second>(time)) })?;
@@ -236,9 +218,90 @@ impl Fmu {
             }
         }
     }
+}
+
+#[derive(derive_more::Debug, derive_more::AsRef)]
+pub struct Fmu {
+    #[debug(skip)]
+    instance: Instance,
+    tolerance: Option<f64>,
+    stepping: bool,
+    #[as_ref([Port])]
+    ports: Vec<Port>,
+}
+
+impl Fmu {
+    #[must_use]
+    pub fn default_experiment(&self) -> &dyn DefaultExperiment { versioned!(&self.instance, import => import.model_description()) }
+
+    pub(crate) fn set(&mut self, references: &[usize], values: &[f64]) -> Result<(), DynamicsError> {
+        let members = iter::zip(references.iter().copied(), values.iter().copied());
+        self.transact(|native| {
+            versioned!(native, instance, variables => grouped(variables, members)?
+            .try_map(|typed, (held, written)| {
+                let prepared = typed.prepare(&held, written)?;
+                Ok::<_, DynamicsError>((held, prepared))
+            })?
+            .into_iter()
+            .filter(|(_, (held, _))| !held.is_empty())
+            .try_for_each(|(_, (held, prepared))| prepared.store(instance, &held)))
+        })
+    }
+
+    fn get(&mut self, references: &[usize], values: &mut [f64]) -> Result<(), DynamicsError> {
+        self.transact(|native| {
+            versioned!(native, instance, variables => grouped(variables, iter::zip(references.iter().copied(), values))?
+            .into_iter().filter(|(_, (held, _))| !held.is_empty())
+            .try_for_each(|(typed, (held, slots))| typed.fetched(instance, &held, slots)))
+        })
+    }
+
+    pub(crate) fn initialize(&mut self, grid: &Grid, (references, values): (&[usize], &[f64]), (outgoing, outputs): (&[usize], &mut [f64])) -> Result<(), DynamicsError> {
+        let variable = versioned!(&self.instance, import => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size));
+        let (start, stop) = (grid.first().get::<second>(), grid.last().get::<second>());
+        let magnitude = start.abs().max(stop.abs());
+        let resolution = Time::new::<second>(2.0 * (magnitude - magnitude.next_down()));
+        grid.as_ref()
+            .array_windows()
+            .map(|&[time, next]| next - time)
+            .minmax()
+            .into_option()
+            .filter(|&(shortest, longest)| !longest.is_finite() || (variable != Some(true) && longest - shortest > resolution))
+            .map_or(Ok(()), |(shortest, longest)| Err(DynamicsError::StepSizes { shortest, longest }))?;
+        let (stop, tolerance) = ((start < stop).then_some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
+        versioned!(&mut self.instance, instance => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)))?;
+        self.set(references, values)?;
+        versioned!(&mut self.instance, instance => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)))?;
+        self.stepping = true;
+        self.get(outgoing, outputs)
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        time: Time,
+        next: Time,
+        cancel: &AtomicBool,
+        (inputs, written): (&[usize], &[f64]),
+        (outputs, read): (&[usize], &mut [f64]),
+    ) -> Result<ControlFlow<Option<Time>>, DynamicsError> {
+        self.set(inputs, written)?;
+        let reached = self.transact(|native| native.step(time, next, cancel))?;
+        reached.is_continue().then(|| self.get(outputs, read)).transpose()?;
+        Ok(reached)
+    }
+
+    fn transact<T>(&mut self, transfer: impl FnOnce(&mut Instance) -> Result<T, DynamicsError>) -> Result<T, DynamicsError> {
+        let result = transfer(&mut self.instance);
+        self.stepping &=
+            !matches!(result, Err(DynamicsError::Fmi { source: fmi::Error::Fmi2Error(Fmi2Error::Error | Fmi2Error::Fatal) | fmi::Error::Fmi3Error(Fmi3Error::Error | Fmi3Error::Fatal), .. }));
+        result
+    }
 
     pub(crate) fn terminate(&mut self) -> Result<(), DynamicsError> {
-        versioned!(&mut self.instance, instance => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)))
+        core::mem::take(&mut self.stepping)
+            .then(|| versioned!(&mut self.instance, instance => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate))))
+            .transpose()
+            .map(drop)
     }
 
     pub fn open(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Self, DynamicsError> {
@@ -273,7 +336,7 @@ impl Fmu {
                     Some(((typed, variable.value_reference), variable.name.clone(), causality, kind, start))
                 }));
                 let instance = import.instantiate_cs(&description.model_name, false, false).map_err(failed(Operation::Instantiate))?;
-                Ok(Self { instance: Instance::Fmi2 { instance: Box::new(instance), import, variables }, tolerance, ports })
+                Ok(Self { instance: Instance::Fmi2 { instance: Box::new(instance), import, variables }, tolerance, stepping: false, ports })
             }
             3 => {
                 let import = from_path::<Fmi3Import>(path).map_err(failed(Operation::Import))?;
@@ -304,11 +367,15 @@ impl Fmu {
                         .flatten(),
                 );
                 let instance = import.instantiate_cs(&description.model_name, false, false, false, true, &[]).map_err(failed(Operation::Instantiate))?;
-                Ok(Self { instance: Instance::Fmi3 { instance: Box::new(instance), import, variables }, tolerance, ports })
+                Ok(Self { instance: Instance::Fmi3 { instance: Box::new(instance), import, variables }, tolerance, stepping: false, ports })
             }
             major => Err(DynamicsError::Version { path: path.to_path_buf(), major }),
         }
     }
+}
+
+impl Drop for Fmu {
+    fn drop(&mut self) { let _termination = self.terminate(); }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -318,18 +385,9 @@ where T: Copy + Into<f64> {
     start?.first().copied().map(Into::into)
 }
 
-fn stored<I, T, R, E>(
-    instance: &mut I,
-    value_references: &[u32],
-    written: Vec<f64>,
-    narrow: impl Fn(f64) -> Option<T>,
-    setter: impl FnOnce(&mut I, &[u32], &[T]) -> Result<R, E>,
-) -> Result<(), DynamicsError>
-where
-    E: Into<fmi::Error>,
-{
+fn narrowed<T>(value_references: &[u32], written: Vec<f64>, narrow: impl Fn(f64) -> Option<T>) -> Result<Vec<T>, DynamicsError> {
     let (narrowed, refused): (Vec<_>, Vec<_>) = iter::zip(value_references, written).partition_map(|(&reference, value)| narrow(value).map_or(Either::Right((reference, value)), Either::Left));
-    NEVec::try_from_vec(refused).map_or_else(|| setter(instance, value_references, &narrowed).map(drop).map_err(failure(Operation::Set)), |values| Err(DynamicsError::Narrowed { values }))
+    NEVec::try_from_vec(refused).map_or(Ok(narrowed), |values| Err(DynamicsError::Narrowed { values }))
 }
 
 fn fetched<I, T, R, E>(instance: &mut I, value_references: &[u32], slots: Vec<&mut f64>, getter: impl FnOnce(&mut I, &[u32], &mut [T]) -> Result<R, E>) -> Result<(), DynamicsError>
@@ -344,7 +402,7 @@ where
     Ok(())
 }
 
-fn grouped<S, M>(variables: &[(S, u32)], members: impl IntoIterator<Item = (usize, M)>) -> Result<impl Iterator<Item = (S, Vec<u32>, Vec<M>)>, DynamicsError>
+fn grouped<S, M>(variables: &[(S, u32)], members: impl IntoIterator<Item = (usize, M)>) -> Result<EnumMap<S, (Vec<u32>, Vec<M>)>, DynamicsError>
 where S: Copy + Enum {
     let mut groups = EnumMap::<S, (Vec<u32>, Vec<M>)>::default();
     members.into_iter().try_for_each(|(reference, member)| -> Result<(), DynamicsError> {
@@ -354,7 +412,7 @@ where S: Copy + Enum {
         values.push(member);
         Ok(())
     })?;
-    Ok(groups.into_iter().filter_map(|(typed, (references, values))| (!references.is_empty()).then_some((typed, references, values))))
+    Ok(groups)
 }
 
 const fn failure<E>(operation: Operation) -> impl FnOnce(E) -> DynamicsError

@@ -1,5 +1,3 @@
-use core::cell::Cell;
-use core::ops::ControlFlow;
 use core::{iter, str};
 use std::io::{self, PipeReader};
 use std::os::fd::{AsFd as _, OwnedFd};
@@ -34,8 +32,9 @@ struct Session {
 impl Session {
     fn exchanged(&self) -> io::Result<u64> {
         let (mut chunk, mut report) = ([0_u8; CHUNK], [0_u8; 2 * size_of::<u64>() + 1]);
+        let (mut keys, mut response) = (self.keys.as_bytes(), report.as_mut_slice());
         let mut polled = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN | PollFlags::POLLOUT), PollFd::new(self.report.as_fd(), PollFlags::POLLIN)];
-        let mut exchange = |keys: usize, received: usize, bytes: &mut [u8]| -> io::Result<(usize, usize)> {
+        iter::repeat_with(|| -> io::Result<Option<()>> {
             wait(&mut polled)?;
             let [terminal, reported] = polled.each_ref().map(|descriptor| descriptor.revents().unwrap_or_else(PollFlags::empty));
             match terminal.contains(PollFlags::POLLIN).then(|| read(&self.master, &mut chunk)) {
@@ -45,37 +44,31 @@ impl Session {
                 None if terminal.intersects(PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL) => Err(io::ErrorKind::BrokenPipe.into()),
                 None => Ok(()),
             }?;
-            let sent = match terminal.contains(PollFlags::POLLOUT).then(|| write(&self.master, &self.keys.as_bytes()[keys..])) {
+            match terminal.contains(PollFlags::POLLOUT).then(|| write(&self.master, keys)) {
                 Some(Ok(count)) => {
-                    (keys + count == self.keys.len()).then(|| polled[0].set_events(PollFlags::POLLIN));
-                    Ok(count)
+                    _ = keys.split_off(..count);
+                    keys.is_empty().then(|| polled[0].set_events(PollFlags::POLLIN));
+                    Ok(())
                 }
-                Some(Err(Errno::EAGAIN | Errno::EINTR)) | None => Ok(0),
+                Some(Err(Errno::EAGAIN | Errno::EINTR)) | None => Ok(()),
                 Some(Err(errno)) => Err(io::Error::from(errno)),
             }?;
-            let count = match reported.intersects(PollFlags::POLLIN | PollFlags::POLLHUP).then(|| read(&self.report, &mut bytes[received..])) {
+            match reported.intersects(PollFlags::POLLIN | PollFlags::POLLHUP).then(|| read(&self.report, response)) {
                 Some(Ok(0)) => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-                Some(Ok(count)) => Ok(count),
-                Some(Err(Errno::EINTR)) | None => Ok(0),
-                Some(Err(errno)) => Err(errno.into()),
-            }?;
-            Ok((keys + sent, received + count))
-        };
-        iter::repeat(())
-            .try_fold((0, 0), |(keys, received), ()| match exchange(keys, received, &mut report) {
-                Ok((_, total)) if total == report.len() => {
-                    let result = report
-                        .strip_suffix(b"\n")
-                        .ok_or(io::Error::from(io::ErrorKind::InvalidData))
-                        .and_then(|line| str::from_utf8(line).map_err(io::Error::other))
-                        .and_then(|text| u64::from_str_radix(text, 16).map_err(io::Error::other));
-                    ControlFlow::Break(result)
+                Some(Ok(count)) => {
+                    _ = response.split_off_mut(..count);
+                    Ok(response.is_empty().then_some(()))
                 }
-                Ok(progress) => ControlFlow::Continue(progress),
-                Err(error) => ControlFlow::Break(Err(error)),
-            })
-            .break_value()
-            .unwrap_or_else(|| Err(io::ErrorKind::UnexpectedEof.into()))
+                None if reported.intersects(PollFlags::POLLERR | PollFlags::POLLNVAL) => Err(io::ErrorKind::BrokenPipe.into()),
+                Some(Err(Errno::EINTR)) | None => Ok(None),
+                Some(Err(errno)) => Err(errno.into()),
+            }
+        })
+        .find_map(Result::transpose)
+        .unwrap_or_else(|| Err(io::ErrorKind::UnexpectedEof.into()))?;
+        let line = report.strip_suffix(b"\n").ok_or(io::ErrorKind::InvalidData)?;
+        let text = str::from_utf8(line).map_err(io::Error::other)?;
+        u64::from_str_radix(text, 16).map_err(io::Error::other)
     }
 }
 
@@ -90,19 +83,17 @@ fn wait(polled: &mut [PollFd<'_>]) -> io::Result<()> {
 
 fn ready(master: &OwnedFd) -> io::Result<()> {
     const READY: &[u8] = b"keys-ready";
-    let mut transcript = [0_u8; CHUNK + READY.len() - 1];
-    let retained = Cell::<usize>::default();
+    const OVERLAP: usize = READY.len() - 1;
+    let mut transcript = [!READY[0]; CHUNK + OVERLAP];
     let mut polled = [PollFd::new(master.as_fd(), PollFlags::POLLIN)];
     iter::repeat_with(|| -> io::Result<Option<()>> {
         wait(&mut polled)?;
-        match read(master, &mut transcript[retained.get()..]) {
+        match read(master, &mut transcript[OVERLAP..]) {
             Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(count) => {
-                let end = retained.get() + count;
+                let end = OVERLAP + count;
                 let seen = transcript[..end].array_windows::<{ READY.len() }>().any(|window| window == READY);
-                let tail = end.min(READY.len() - 1);
-                transcript.copy_within(end - tail..end, 0);
-                retained.set(tail);
+                transcript.copy_within(count..end, 0);
                 Ok(seen.then_some(()))
             }
             Err(Errno::EINTR) => Ok(None),

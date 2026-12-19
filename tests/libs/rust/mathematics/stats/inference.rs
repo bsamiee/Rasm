@@ -6,8 +6,9 @@ use average::Variance;
 use nonempty_collections::NESlice;
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
+use rasm_stats::errors::Sample;
 use rasm_stats::inference::{Interval, bootstrap, interval};
-use rasm_stats::{OpenUnitInterval, OpenUnitIntervalError, Sample, StatsError};
+use rasm_stats::{OpenUnitInterval, OpenUnitIntervalError, StatsError};
 use rstest::rstest;
 
 use crate::errors::Failure;

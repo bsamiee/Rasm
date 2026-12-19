@@ -31,6 +31,7 @@ strum                = { workspace = true, public = true }
 enum-map             = { workspace = true }
 indexmap             = { workspace = true }
 itertools            = { workspace = true }
+smallvec             = { workspace = true }
 rasn                 = { workspace = true, public = true }
 rasn-cms             = { workspace = true, public = true }
 strict-num           = { workspace = true }

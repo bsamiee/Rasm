@@ -3,14 +3,14 @@ use std::collections::BTreeSet;
 use itertools::EitherOrBoth;
 use rasm_bcf::IfcGuid;
 use rasm_bcf::visualization::{Component, Components, Presentation, ViewSetupHint, Visibility};
-use rasm_ifc::schemas::Attribute;
+use rasm_ifc::schemas::Attribute as _;
 use rasm_ifc::spatial::{Class, SpaceBoundary};
 use rasm_ifc::viewpoints::{hint, node_presentation, reference, referent};
 use rstest::rstest;
-use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Failure, composed, layer, node, object_schemas, path};
+use crate::spatial::class_attribute;
+use crate::{Failure, composed, layer, node, objects, path, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,14 +30,12 @@ fn reference_recognizes_guids_and_treats_non_guid_names_as_none(#[case] head_nam
 fn referent_hint_and_node_presentation_integrate_with_bcf_components() -> Result<(), Failure> {
     let uuid = Uuid::from_u128(0x9808_FD7F_DC48_478E_9217_628E_833D_5611);
     let guid = IfcGuid::from(uuid);
-    let definitions = object_schemas([<Class as Attribute>::ID, SpaceBoundary::ID]);
+    let definitions = schemas(objects([Class::ID, SpaceBoundary::ID]));
     let space = path(&uuid.hyphenated().to_string())?;
     let opening = path(&guid.to_string())?;
     let plain = path("MainEntranceDoorFrame1")?;
-    let nodes = [(&space, "IfcSpace"), (&opening, "IfcOpeningElement"), (&plain, "IfcDoor")]
-        .into_iter()
-        .map(|(at, code)| node(at.clone(), [(Class::ID, json!({ "code": code, "uri": "https://example.com/ifc" }))]))
-        .collect();
+    let nodes =
+        [(&space, "IfcSpace"), (&opening, "IfcOpeningElement"), (&plain, "IfcDoor")].into_iter().map(|(at, code)| node(at.clone(), [class_attribute(code, "https://example.com/ifc")])).collect();
     let model = composed(layer("vp", definitions, nodes))?;
 
     let space_ref = EitherOrBoth::Left(guid);

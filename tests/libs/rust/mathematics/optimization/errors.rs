@@ -4,7 +4,6 @@ use itertools::Either;
 use nonempty_collections::NEVec;
 use rasm_optimization::OptimizeError;
 use rasm_optimization::linear::CoverageError;
-use rasm_stats::BoundsError;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -13,7 +12,6 @@ pub(super) enum Failure {
     Optimize(OptimizeError),
     #[display("optimization failures: {_0:?}")]
     Many(#[error(not(source))] NEVec<OptimizeError>),
-    Bounds(BoundsError),
     Coverage(CoverageError),
     #[display("missing expected value at {_0}")]
     Missing(#[error(not(source))] &'static Location<'static>),

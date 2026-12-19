@@ -66,7 +66,6 @@ process  = [
     "dep:bstr",
     "dep:derive_more",
     "dep:futures",
-    "dep:itertools",
     "dep:nix",
     "dep:opentelemetry-semantic-conventions",
     "dep:process-wrap",
@@ -113,7 +112,7 @@ tui      = [
 anstream                           = { workspace = true, optional = true }
 anstyle                            = { workspace = true, optional = true }
 annotate-snippets                  = { workspace = true, optional = true }
-bstr                               = { workspace = true, optional = true }
+bstr                               = { workspace = true, optional = true, features = ["alloc"] }
 camino                             = { workspace = true, optional = true, public = true }
 clap                               = { workspace = true, optional = true, public = true, features = ["string"] }
 clap_complete                      = { workspace = true, optional = true }

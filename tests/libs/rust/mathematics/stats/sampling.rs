@@ -4,7 +4,6 @@ use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use itertools::Itertools as _;
-use nalgebra::{DMatrix, DMatrixView};
 use nonempty_collections::{NEBTreeMap, nebtm};
 use proptest::property_test;
 use rand::SeedableRng as _;
@@ -40,12 +39,11 @@ fn reversed_sobol_window_is_refused() {
 #[case::single_level(NonZero::<u16>::MIN, &[[-1.0, 13.0]])]
 #[case::three_levels(const { NonZero::new(3).unwrap() }, &[[-4.0, 10.0], [-4.0, 13.0], [-4.0, 16.0], [-1.0, 10.0], [-1.0, 13.0], [-1.0, 16.0], [2.0, 10.0], [2.0, 13.0], [2.0, 16.0]])]
 fn factorial_spans_the_entire_cartesian_grid(#[case] levels: NonZero<u16>, #[case] expected: &[[f64; 2]]) -> Result<(), Failure> {
-    let points = sample(&space()?, Design::Factorial { levels }, &mut StdRng::seed_from_u64(42))?;
-    let expected = DMatrixView::from_slice(expected.as_flattened(), 2, expected.len());
-    assert_eq!(points.shape(), expected.shape());
-    let columns = points.as_slice().as_chunks::<2>().0.iter().sorted_by(|left, right| left[0].total_cmp(&right[0]).then_with(|| left[1].total_cmp(&right[1])));
-    let actual = DMatrix::from_iterator(points.nrows(), points.ncols(), columns.flatten().copied());
-    assert_abs_diff_eq!((actual - expected).norm(), 0.0, epsilon = 1.0e-12);
+    let mut points = sample(&space()?, Design::Factorial { levels }, &mut StdRng::seed_from_u64(42))?;
+    assert_eq!(points.shape(), (2, expected.len()));
+    points.as_mut_slice().as_chunks_mut::<2>().0.sort_unstable_by(|left, right| left[0].total_cmp(&right[0]).then_with(|| left[1].total_cmp(&right[1])));
+    let squared_error = iter::zip(points.as_slice(), expected.as_flattened()).map(|(actual, expected)| (actual - expected).powi(2)).sum::<f64>();
+    assert_abs_diff_eq!(squared_error.sqrt(), 0.0, epsilon = 1.0e-12);
     Ok(())
 }
 
@@ -78,7 +76,7 @@ fn latin_hypercube_covers_each_stratum_exactly_once(#[strategy = (0_usize..127).
 fn sobol_inclusive_window_is_a_repeatable_subsequence_independent_of_rng() -> Result<(), Failure> {
     let space = space()?;
     let draw = |start, last, seed, rng_seed| -> Result<_, Failure> {
-        Ok(sample(&space, Design::Sobol { window: Window::try_new(RangeInclusive { start, last })?, seed }, &mut StdRng::seed_from_u64(rng_seed))?)
+        sample(&space, Design::Sobol { window: Window::try_new(RangeInclusive { start, last })?, seed }, &mut StdRng::seed_from_u64(rng_seed)).map_err(Failure::from)
     };
     let all = draw(7, 21, 93, 4)?;
     let middle = draw(13, 17, 93, 8)?;

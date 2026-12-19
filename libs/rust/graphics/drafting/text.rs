@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fontdb::{Database, Source};
 use fontique::{Attributes, Collection, CollectionOptions, FallbackKey, QueryFamily, SourceCache};
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use kurbo::{Affine, BezPath, Circle, Line, PathEl, Point, Rect, Shape as _, Triangle, Vec2};
 use linebender_resource_handle::{Blob, FontData};
 use linesweeper::FillRule;
@@ -25,9 +25,9 @@ use uom::ConstZero;
 use uom::si::f64::Angle;
 use validated::Validated;
 
-use crate::error::{indexed, validated};
-use crate::graphics::{located, oriented, readable, stroked};
-use crate::{Defect, DraftingError, Geometry, Graphics, Lookup, Style};
+use crate::errors::{Defect, Geometry, Lookup, indexed, validated};
+use crate::graphics::{located, oriented, readable};
+use crate::{DraftingError, Graphics, Style};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -140,17 +140,16 @@ impl Typesetter {
             .enumerate()
             .map(|(position, blob)| {
                 let key = blob.id();
+                let data = blob.clone().into_raw_parts().0;
                 let faces = collection
-                    .register_fonts(blob.clone(), None)
+                    .register_fonts(blob, None)
                     .into_iter()
                     .flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index())))
-                    .map(|(family, index)| {
-                        collection.family_name(family).map(Arc::<str>::from).zip(Font::new(blob.clone().into_raw_parts().0, index)).map(|(name, font)| ((key, index), Face { family: name, font }))
-                    })
+                    .map(|(family, index)| collection.family_name(family).map(Arc::<str>::from).zip(Font::new(data.clone(), index)).map(|(name, font)| ((key, index), Face { family: name, font })))
                     .collect::<Option<Vec<_>>>()
-                    .and_then(NEVec::try_from_vec)
+                    .filter(|faces| !faces.is_empty())
                     .ok_or(DraftingError::Font { position });
-                database.load_font_source(Source::Binary(blob.into_raw_parts().0));
+                database.load_font_source(Source::Binary(data));
                 faces
             })
             .collect::<Validated<Vec<_>, _>>();
@@ -170,25 +169,24 @@ impl Typesetter {
             | GenericFamily::Math
             | GenericFamily::FangSong => (),
         };
-        let assigned = generics
-            .into_iter()
-            .map(|(generic, name)| {
+        let assignments = generics.into_iter().map(|(generic, name)| (Either::Left(generic), name)).chain(fallbacks.into_iter().map(|(script, name)| (Either::Right(script), name)));
+        let assigned = assignments
+            .map(|(designation, name)| {
                 let id = collection.family_id(&name).ok_or_else(|| unknown(&name))?;
-                collection.generic_families(generic).next().is_none().then(|| named(generic, &name));
-                collection.append_generic_families(generic, iter::once(id));
-                Ok::<_, DraftingError>(())
-            })
-            .collect::<Validated<(), _>>();
-        let fallen = fallbacks
-            .into_iter()
-            .map(|(script, name)| {
-                collection.family_id(&name).ok_or_else(|| unknown(&name)).map(|id| {
-                    collection.append_fallbacks(FallbackKey::new(script, None), iter::once(id));
-                })
+                match designation {
+                    Either::Left(generic) => {
+                        collection.generic_families(generic).next().is_none().then(|| named(generic, &name));
+                        collection.append_generic_families(generic, iter::once(id));
+                    }
+                    Either::Right(script) => {
+                        collection.append_fallbacks(FallbackKey::new(script, None), iter::once(id));
+                    }
+                }
+                Ok(())
             })
             .collect::<Validated<(), _>>();
         registered
-            .map3(assigned, fallen, |faces, (), ()| Self {
+            .map2(assigned, |faces, ()| Self {
                 fonts: FontContext { collection, source_cache: SourceCache::default() },
                 context: LayoutContext::new(),
                 layout: Layout::new(),
@@ -222,39 +220,45 @@ impl Typesetter {
     }
 
     pub fn typeset(&mut self, text: &Text) -> Result<Block, NEVec<DraftingError>> {
-        let families = match &text.family {
+        self.layout(
+            (&text.content, &text.spans),
+            (&text.family, attributes(text.width, text.style, text.weight), text.size, &text.features),
+            (text.max_advance, text.line_height),
+            (text.placement, text.anchor, text.baseline, text.target),
+        )
+    }
+
+    fn layout(
+        &mut self,
+        (content, spans): (&Arc<str>, &[Span]),
+        (family, attributes, cap_height, default_features): (&FontFamily<'static>, Attributes, StrictlyPositiveFinite, &[FontFeature]),
+        (max_advance, line_height): (Option<PositiveFinite>, Option<PositiveFinite>),
+        (placement, anchor, baseline, target): (Placement, Anchor, Baseline, Target),
+    ) -> Result<Block, NEVec<DraftingError>> {
+        let families = match family {
             FontFamily::Source(source) =>
                 Cow::Owned(FontFamilyName::parse_css_list(source).collect::<Result<Vec<_>, _>>().map_err(|parse| DraftingError::Stack { list: Arc::from(source.as_ref()), source: parse })?),
             FontFamily::Single(name) => Cow::Borrowed(slice::from_ref(name)),
             FontFamily::List(names) => Cow::Borrowed(names.as_ref()),
         };
-        let attributes = Attributes::new(parlance::FontWidth::from_ratio(text.width.get()), text.style.into(), text.weight.into());
         let (index, ratio) = self.cap_scale(&families, attributes)?;
-        let size = StrictlyPositiveFinite::new(text.size.get() * ratio).map_err(
-            |(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| DraftingError::Face { index, defect: Defect::CapHeight },
-        )?;
-        let clustered = |cluster: &Cluster<'_, ()>| {
-            let range = cluster.text_range();
-            let end = cluster
-                .is_ligature_start()
-                .then(|| iter::successors(cluster.next_logical(), Cluster::next_logical).take_while(Cluster::is_ligature_continuation).last())
-                .flatten()
-                .map_or(range.end, |continuation| continuation.text_range().end);
-            Range { start: range.start, end }
-        };
+        let invalid =
+            |(InvalidNumber::NaN | InvalidNumber::Infinite | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Zero)| DraftingError::Face { index, defect: Defect::CapHeight };
+        let size = StrictlyPositiveFinite::new(cap_height.get() * ratio).map_err(invalid)?;
+        let em = tf32::StrictlyPositiveFinite::new(size.get().cast()).map_err(invalid)?;
         let Self { fonts, context, layout, faces, .. } = self;
-        let mut builder = context.ranged_builder(fonts, &text.content, 1.0, false);
+        let mut builder = context.ranged_builder(fonts, content, 1.0, false);
         let defaults = [
             Some(StyleProperty::FontFamily(families.as_ref().into())),
-            Some(StyleProperty::FontSize(size.get().cast::<f32>())),
+            Some(StyleProperty::FontSize(em.get())),
             Some(StyleProperty::FontWeight(attributes.weight)),
             Some(StyleProperty::FontWidth(attributes.width)),
             Some(StyleProperty::FontStyle(attributes.style)),
-            Some(StyleProperty::FontFeatures(FontFeatures::List(Cow::Borrowed(&text.features)))),
-            text.line_height.map(|pitch| StyleProperty::LineHeight(LineHeight::Absolute(pitch.get().cast::<f32>()))),
+            Some(StyleProperty::FontFeatures(FontFeatures::List(Cow::Borrowed(default_features)))),
+            line_height.map(|pitch| StyleProperty::LineHeight(LineHeight::Absolute(pitch.get().cast::<f32>()))),
         ];
         defaults.into_iter().flatten().for_each(|property| builder.push_default(property));
-        text.spans
+        spans
             .iter()
             .flat_map(|Span { range, weight, style, features }| {
                 let bounds = range.start..range.end;
@@ -268,10 +272,10 @@ impl Typesetter {
                 .map(move |property| (property, bounds.clone()))
             })
             .for_each(|(property, bounds)| builder.push(property, bounds));
-        builder.build_into(layout, &text.content);
-        let max_advance = text.max_advance.map(|advance| advance.get().cast::<f32>());
+        builder.build_into(layout, content);
+        let max_advance = max_advance.map(|advance| advance.get().cast::<f32>());
         layout.set_alignment(
-            match text.anchor {
+            match anchor {
                 Anchor::Start => Alignment::Start,
                 Anchor::Middle => Alignment::Center,
                 Anchor::End => Alignment::End,
@@ -281,31 +285,36 @@ impl Typesetter {
         layout.break_all_lines(max_advance);
         let rtl = layout.is_rtl();
         let line_length = f64::from(max_advance.unwrap_or_else(|| layout.width()));
-        let along = match fraction(text.anchor) {
+        let along = match fraction(anchor) {
             fraction if rtl => 1.0 - fraction,
             fraction => fraction,
         };
-        let down = match text.baseline {
+        let down = match baseline {
             Baseline::Top => 0.0,
-            Baseline::Middle => layout.first_baseline().zip(layout.last_baseline()).map_or_default(|(first, last)| (f64::from(first) - text.size.get()).midpoint(f64::from(last))),
+            Baseline::Middle => layout.first_baseline().zip(layout.last_baseline()).map_or_default(|(first, last)| (f64::from(first) - cap_height.get()).midpoint(f64::from(last))),
             Baseline::Alphabetic => layout.first_baseline().map_or_default(f64::from),
             Baseline::Bottom => f64::from(layout.height()),
         };
         let origin = Affine::translate((-line_length * along, -down));
         let extent = layout.lines().fold(Rect::new(0.0, 0.0, line_length, f64::from(layout.height())), |bounds, line| {
             let metrics = line.metrics();
-            let [left, right] = match [metrics.offset, metrics.advance, metrics.hanging_advance].map(f64::from) {
-                [offset, advance, hanging] if rtl => [offset + hanging, offset + advance],
-                [offset, advance, hanging] => [offset, offset + advance - hanging],
+            let [left, right] = match [metrics.inline_min_coord + metrics.offset, metrics.advance, metrics.hanging_advance].map(f64::from) {
+                [left, advance, hanging] if rtl => [left + hanging, left + advance],
+                [left, advance, hanging] => [left, left + advance - hanging],
             };
-            bounds.union_pt((left, 0.0)).union_pt((right, 0.0))
+            bounds.union(Rect::new(left, f64::from(metrics.content_block_min_coord), right, f64::from(metrics.content_block_max_coord)))
         });
         let runs = layout
             .lines()
             .flat_map(|line| {
                 let mut clusters = line.runs().flat_map(|run| run.visual_clusters()).flat_map(|cluster| {
-                    let range = clustered(&cluster);
-                    cluster.glyphs().map(move |_| range)
+                    let range = cluster.text_range();
+                    let end = cluster
+                        .is_ligature_start()
+                        .then(|| iter::successors(cluster.next_logical(), Cluster::next_logical).take_while(Cluster::is_ligature_continuation).last())
+                        .flatten()
+                        .map_or(range.end, |continuation| continuation.text_range().end);
+                    cluster.glyphs().map(move |_| Range { start: range.start, end })
                 });
                 let positioned = |item| match item {
                     PositionedLayoutItem::GlyphRun(run) => Some(run),
@@ -325,16 +334,16 @@ impl Typesetter {
                 let font = run.font();
                 let synthesis = run.synthesis();
                 let skew = synthesis.skew().map_or(Affine::IDENTITY, |angle| Affine::skew(-f64::from(angle).to_radians().tan(), 0.0));
-                let placement = Placement::try_new(*text.placement * origin * Affine::translate((f64::from(glyph_run.offset()), f64::from(glyph_run.baseline()))) * skew).map_err(DraftingError::from);
+                let placement = Placement::try_new(*placement * origin * Affine::translate((f64::from(glyph_run.offset()), f64::from(glyph_run.baseline()))) * skew).map_err(DraftingError::from);
                 Validated::from(registered(faces, font)).map2(Validated::from(placement), |face, placement| GlyphRun {
                     font: font.clone(),
                     family: face.family.clone(),
                     size,
                     variations: synthesis.variation_settings().map(|(tag, value)| FontVariation { tag, value }).collect(),
                     glyphs,
-                    text: text.content.clone(),
+                    text: content.clone(),
                     placement,
-                    target: text.target,
+                    target,
                 })
             })
             .collect::<Validated<Vec<_>, _>>()
@@ -347,13 +356,14 @@ impl Typesetter {
         fn outlined(faces: &HashMap<(u64, u32), Face>, memory: &mut Vec<u8>, run: &GlyphRun, tolerance: StrictlyPositiveFinite) -> Result<Region, NEVec<DraftingError>> {
             let font = instance(&registered(faces, &run.font)?.font, run.variations.iter().map(|variation| (variation.tag, variation.value)));
             let em = run.size.get() / f64::from(font.units_per_em());
+            let scale = Affine::scale_non_uniform(em, -em);
             let scaler = ScalerFont::unhinted(font, None);
             let mut path = BezPath::new();
             run.glyphs
                 .iter()
-                .scan(Affine::IDENTITY, |pen, glyph| {
-                    let origin = pen.then_translate(glyph.offset);
-                    *pen = pen.then_translate(glyph.advance);
+                .scan(Vec2::ZERO, |pen, glyph| {
+                    let origin = *pen + glyph.offset;
+                    *pen += glyph.advance;
                     Some((glyph, origin))
                 })
                 .map(|(glyph, origin)| {
@@ -363,7 +373,7 @@ impl Typesetter {
                         .ok_or(ScaleError::GlyphNotFound(id))
                         .and_then(|outline| {
                             memory.resize(memory.len().max(outline.required_memory_size()), 0);
-                            outline.draw(DrawMemory::Buffer(memory), &mut Outline { path: &mut path, affine: *run.placement * origin * Affine::scale_non_uniform(em, -em) })
+                            outline.draw(DrawMemory::Buffer(memory), &mut Outline { path: &mut path, affine: *run.placement * Affine::translate(origin) * scale })
                         })
                         .map(|_metrics| ())
                         .map_err(|source| DraftingError::Outline { glyph: glyph.id, source })
@@ -378,7 +388,7 @@ impl Typesetter {
             Output::Outlines(tolerance) => validated(outlined(&typesetter.faces, &mut typesetter.glyph_memory, &run, tolerance)).map(|region| Element::Fill { region, color, opacity }),
         };
         let mut shaped = Vec::with_capacity(elements.len());
-        indexed::<_, (), _>(elements.into_iter().map(|source| match source {
+        indexed::<_, ()>(elements.into_iter().map(|source| match source {
             Element::Text { text, color, opacity } => {
                 let Block { runs, .. } = self.typeset(&text)?;
                 runs.into_iter().map(|run| painted(self, run, color.clone(), opacity).map(|element| shaped.push(element))).collect::<Validated<(), _>>().ok()
@@ -418,33 +428,21 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
         (true, Baseline::Middle | Baseline::Alphabetic) | (false, Baseline::Top | Baseline::Middle | Baseline::Alphabetic | Baseline::Bottom) => baseline,
     };
     let placement = Placement::try_new(oriented(at, upright)).map_err(DraftingError::from)?;
-    let Lettering { family, size, weight, width, style: slant, line_height, features, color, opacity } = label.lettering.as_ref().unwrap_or(&style.lettering);
-    let block = typesetter.typeset(&Text {
-        content: label.content.clone(),
-        family: family.clone(),
-        size: *size,
-        placement,
-        weight: *weight,
-        width: *width,
-        style: *slant,
-        anchor,
-        baseline,
-        max_advance: label.max_advance,
-        line_height: *line_height,
-        features: features.clone(),
-        spans: label.spans.clone(),
-        target: Target::Drafting,
-    })?;
-    let (runs, extent) = match label.fit.map(|fit| fit.get() / block.extent.width()).filter(|&ratio| ratio < 1.0) {
-        None => Ok((Ok(block.runs), block.extent)),
+    let lettering = label.lettering.as_ref().unwrap_or(&style.lettering);
+    let Block { runs, extent } = typesetter.layout(
+        (&label.content, &label.spans),
+        (&lettering.family, attributes(lettering.width, lettering.style, lettering.weight), lettering.size, &lettering.features),
+        (label.max_advance, lettering.line_height),
+        (placement, anchor, baseline, Target::Drafting),
+    )?;
+    let (runs, extent) = match label.fit.map(|fit| fit.get() / extent.width()).filter(|&ratio| ratio < 1.0) {
+        None => Ok((Ok(runs), extent)),
         Some(ratio) if ratio <= 0.0 => Err(DraftingError::Geometry(Geometry::Extent)),
         Some(ratio) => {
             let squeeze = Affine::scale_non_uniform(ratio, 1.0);
             let compression = *placement * squeeze * placement.inverse();
-            Ok((
-                block.runs.into_iter().map(|run| Placement::try_new(compression * *run.placement).map(|moved| GlyphRun { placement: moved, ..run })).collect::<Result<Vec<_>, _>>(),
-                squeeze.transform_rect_bbox(block.extent),
-            ))
+            let fitted = runs.into_iter().map(|run| Placement::try_new(compression * *run.placement).map(|moved| GlyphRun { placement: moved, ..run })).collect();
+            Ok((fitted, squeeze.transform_rect_bbox(extent)))
         }
     }?;
     let accuracy = style.tolerance.get();
@@ -457,17 +455,16 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
         Some(Frame::Hexagon) => {
             let reach = rect.height() * 0.5 * FRAC_PI_6.tan();
             let middle = rect.center().y;
-            [
-                PathEl::MoveTo(Point::new(rect.x0 - reach, middle)),
-                PathEl::LineTo(Point::new(rect.x0, rect.y0)),
-                PathEl::LineTo(Point::new(rect.x1, rect.y0)),
-                PathEl::LineTo(Point::new(rect.x1 + reach, middle)),
-                PathEl::LineTo(Point::new(rect.x1, rect.y1)),
-                PathEl::LineTo(Point::new(rect.x0, rect.y1)),
-                PathEl::ClosePath,
-            ]
-            .into_iter()
-            .collect()
+            let mut outline = crate::paths::polyline([
+                Point::new(rect.x0 - reach, middle),
+                rect.origin(),
+                Point::new(rect.x1, rect.y0),
+                Point::new(rect.x1 + reach, middle),
+                Point::new(rect.x1, rect.y1),
+                Point::new(rect.x0, rect.y1),
+            ]);
+            outline.close_path();
+            outline
         }
         Some(Frame::Triangle) => {
             let half = rect.height().mul_add(FRAC_PI_6.tan(), rect.width() * 0.5);
@@ -476,15 +473,15 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
         }
     };
     let boundary = *placement * outline;
-    let mask = Region::new(&boundary, FillRule::NonZero, style.tolerance).map_err(DraftingError::from);
+    let mask = style.mask(&boundary);
     let rule = match label.frame {
         None => None,
         Some(Frame::Underline) => Some(*placement * Line::new((rect.x0, rect.y1), (rect.x1, rect.y1)).to_path(accuracy)),
         Some(Frame::Rectangle | Frame::Capsule | Frame::Circle | Frame::Hexagon | Frame::Triangle) => Some(boundary),
     };
-    Validated::from(rule.map(|rule_path| stroked(rule_path, &style.pen, None)).transpose())
+    Validated::from(rule.map(|rule_path| style.stroke(rule_path)).transpose())
         .map3(Validated::from(mask), Validated::from(runs.map_err(DraftingError::from)), |stroke, mask, runs| Graphics {
-            elements: runs.into_iter().map(|run| Element::Glyphs { run, color: color.clone(), opacity: *opacity }).chain(stroke).collect(),
+            elements: runs.into_iter().map(|run| Element::Glyphs { run, color: lettering.color.clone(), opacity: lettering.opacity }).chain(stroke).collect(),
             masks: vec![mask],
         })
         .ok()
@@ -502,4 +499,8 @@ pub(crate) const fn fraction(anchor: Anchor) -> f64 {
         Anchor::Middle => 0.5,
         Anchor::End => 1.0,
     }
+}
+
+pub(crate) fn attributes(width: tf32::StrictlyPositiveFinite, style: FontStyle, weight: FontWeight) -> Attributes {
+    Attributes::new(parlance::FontWidth::from_ratio(width.get()), style.into(), weight.into())
 }

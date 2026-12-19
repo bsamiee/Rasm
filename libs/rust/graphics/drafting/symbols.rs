@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use color::{OpaqueColor, Srgb};
 use fontdb::Family;
-use fontique::Attributes;
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use kurbo::{Affine, Axis, BezPath, Cap, Join, PathEl, Point, Rect, Shape as _, Vec2};
 use linesweeper::{BinaryOp, FillRule};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
@@ -28,11 +27,11 @@ use usvg::{
 };
 use validated::Validated;
 
-use crate::error::{validated, within};
+use crate::errors::{Feature, Lookup, Subject, validated, within};
 use crate::graphics::{colored, directed, filled, located, oriented, transformed};
 use crate::paths::units;
-use crate::text::{Label, Lettering, Typesetter, labelled};
-use crate::{DraftingError, Feature, Graphics, Lookup, Subject};
+use crate::text::{Label, Lettering, Typesetter, attributes, labelled};
+use crate::{DraftingError, Graphics};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,6 +50,7 @@ struct Slot {
     anchor: Anchor,
     baseline: Baseline,
     fit: Option<PositiveFinite>,
+    clips: Vec<Region>,
 }
 
 #[derive(Default)]
@@ -102,23 +102,16 @@ impl Lowered {
             };
             let line_width = f64::from(stroke.width().get());
             let reach = stroke.dasharray().map_or(line_width * 0.5, |_| local.perimeter(tolerance.get() / major).max(line_width * 0.5));
-            match (major - minor) * reach {
-                spread if spread > tolerance.get() => validated(
-                    pen(stroke, cap, join, 1.0)
-                        .map3(linetype(stroke, 1.0), Validated::from(StrictlyPositiveFinite::new(tolerance.get() / major).map_err(DraftingError::from)), |pen, linetype, accuracy| {
-                            (pen, linetype, accuracy)
-                        })
-                        .ok()
-                        .and_then(|(pen, linetype, accuracy)| {
-                            filled(basis * strokes::outline(&local, &pen, linetype.as_ref(), accuracy), FillRule::NonZero, pen.color, pen.opacity, tolerance).map_err(NEVec::from)
-                        }),
-                ),
-                _ => pen(stroke, cap, join, scale).map3(
-                    linetype(stroke, scale),
-                    Validated::from(Path::try_new(basis * &local).map_err(|error| DraftingError::from(LineworkError::from(error)))),
-                    |pen, linetype, traced| Element::Stroke { path: traced, pen, linetype },
-                ),
-            }
+            let (factor, geometry) = match (major - minor) * reach {
+                spread if spread > tolerance.get() => (1.0, StrictlyPositiveFinite::new(tolerance.get() / major).map(Either::Left).map_err(DraftingError::from)),
+                _ => (scale, Path::try_new(basis * &local).map(Either::Right).map_err(|error| DraftingError::from(LineworkError::from(error)))),
+            };
+            validated(pen(stroke, cap, join, factor).map3(linetype(stroke, factor), Validated::from(geometry), |pen, linetype, geometry| (pen, linetype, geometry)).ok().and_then(
+                |(pen, linetype, geometry)| match geometry {
+                    Either::Left(accuracy) => filled(basis * strokes::outline(&local, &pen, linetype.as_ref(), accuracy), FillRule::NonZero, pen.color, pen.opacity, tolerance).map_err(NEVec::from),
+                    Either::Right(outline) => Ok(Element::Stroke { path: outline, pen, linetype }),
+                },
+            ))
         });
         match path.paint_order() {
             PaintOrder::FillAndStroke => [fill, stroke],
@@ -138,23 +131,27 @@ impl Lowered {
         )
     }
 
-    fn lettered(typesetter: &mut Typesetter, text: &usvg::Text, chunk: &TextChunk, rest: &[TextChunk], span: &usvg::TextSpan, fill: &usvg::Fill, basis: Affine) -> Validated<Self, DraftingError> {
+    fn lettered(typesetter: &mut Typesetter, text: &usvg::Text, chunk: &TextChunk, span: &usvg::TextSpan, fill: &usvg::Fill, basis: Affine) -> Validated<Self, DraftingError> {
         let scale = basis.determinant().abs().sqrt();
         let spans = text.chunks().iter().flat_map(|part| part.spans().iter().map(move |piece| (part, piece)));
         let beyond_first = |shifts: &[f32]| shifts.iter().skip(1).any(|&shift| shift != 0.0);
         let mut pitches = text.chunks().array_windows().map(|[above, below]| above.y().zip(below.y()).map(|(top, bottom)| bottom - top));
         let pitch = pitches.next();
-        let stroked = spans.clone().any(|(_, piece)| piece.stroke().is_some());
-        let styled = spans.clone().any(|(_, piece)| piece.small_caps() || !piece.apply_kerning() || !piece.font().variations().is_empty());
-        let vertical = text.writing_mode() == WritingMode::TopToBottom;
-        let rotated = text.rotate().iter().any(|&rotation| rotation != 0.0);
-        let shifted = beyond_first(text.dx()) || beyond_first(text.dy());
-        let pathed = text.chunks().iter().any(|part| matches!(part.text_flow(), TextFlow::Path(_)));
-        let spaced = spans.clone().any(|(_, piece)| piece.letter_spacing() != 0.0 || piece.word_spacing() != 0.0);
-        let decorated = spans.clone().any(|(_, piece)| {
-            let decoration = piece.decoration();
-            [decoration.underline(), decoration.overline(), decoration.line_through()].iter().any(Option::is_some) || piece.baseline_shift().iter().any(|&shift| shift != BaselineShift::Baseline)
-        });
+        let (stroked, styled, decorated) = spans
+            .clone()
+            .map(|(_, piece)| {
+                let decoration = piece.decoration();
+                (
+                    piece.stroke().is_some(),
+                    piece.small_caps() || !piece.apply_kerning() || !piece.font().variations().is_empty(),
+                    piece.letter_spacing() != 0.0
+                        || piece.word_spacing() != 0.0
+                        || [decoration.underline(), decoration.overline(), decoration.line_through()].iter().any(Option::is_some)
+                        || piece.baseline_shift().iter().any(|&shift| shift != BaselineShift::Baseline),
+                )
+            })
+            .reduce(|(stroke, style, decoration), (stroked, styled, decorated)| (stroke || stroked, style || styled, decoration || decorated))
+            .unwrap_or_default();
         let mixed = !spans
             .clone()
             .map(|(part, piece)| {
@@ -173,8 +170,10 @@ impl Lowered {
                 )
             })
             .all_equal();
-        let unstacked = rest.iter().any(|part| part.x() != chunk.x()) || pitch.is_some_and(|first| first.is_none_or(|step| step <= 0.0 || !pitches.all(|next| next == first)));
-        let declined = refused(&[(stroked, Feature::Stroke), (styled, Feature::Font), (vertical || rotated || shifted || pathed || spaced || decorated || mixed || unstacked, Feature::Layout)]);
+        let displaced = text.writing_mode() == WritingMode::TopToBottom || text.rotate().iter().any(|&rotation| rotation != 0.0) || beyond_first(text.dx()) || beyond_first(text.dy());
+        let unstacked = text.chunks().iter().any(|part| part.x() != chunk.x() || matches!(part.text_flow(), TextFlow::Path(_)))
+            || pitch.is_some_and(|first| first.is_none_or(|step| step <= 0.0 || !pitches.all(|next| next == first)));
+        let declined = refused(&[(stroked, Feature::Stroke), (styled, Feature::Font), (decorated || mixed || displaced || unstacked, Feature::Layout)]);
         let font = span.font();
         let origin = Vec2::new(
             chunk.x().map_or_default(f64::from) + text.dx().first().copied().map_or_default(f64::from),
@@ -237,7 +236,7 @@ impl Lowered {
         .map2(Validated::from(font_size(em)), |weight, _| weight)
         .ok()
         .and_then(|weight| {
-            let (_, ratio) = typesetter.cap_scale(&families, Attributes::new(parlance::FontWidth::from_ratio(stretch.get()), slant.into(), weight.into()))?;
+            let (_, ratio) = typesetter.cap_scale(&families, attributes(stretch, slant, weight))?;
             font_size(em / ratio).map(|capital| (weight, capital)).map_err(NEVec::from)
         });
         declined
@@ -249,6 +248,7 @@ impl Lowered {
                     anchor,
                     baseline,
                     fit,
+                    clips: Vec::new(),
                 })
             })
             .map(|named| Self { elements: Vec::new(), slots: BTreeMap::from([named]) })
@@ -272,41 +272,40 @@ impl Definition {
                 (group.blend_mode() != BlendMode::Normal, Feature::Blend),
                 (group.opacity() < usvg::Opacity::ONE, Feature::Opacity),
             ]);
+            let mut contents = Lowered::default();
             let parts = group
                 .children()
                 .iter()
-                .filter(|node| match node {
-                    Node::Path(path) => path.is_visible(),
-                    Node::Image(image) => image.is_visible(),
-                    Node::Group(_) | Node::Text(_) => true,
-                })
-                .map(|node| match node {
-                    Node::Group(inner) => lowered(inner, basis, tolerance, typesetter),
-                    Node::Path(path) => Lowered::shaped(path, basis, tolerance),
-                    Node::Image(image) => match image.kind() {
+                .filter_map(|node| match node {
+                    Node::Group(inner) => Some(lowered(inner, basis, tolerance, typesetter)),
+                    Node::Path(path) if path.is_visible() => Some(Lowered::shaped(path, basis, tolerance)),
+                    Node::Image(image) if image.is_visible() => Some(match image.kind() {
                         ImageKind::SVG(tree) => lowered(tree.root(), basis, tolerance, typesetter),
                         ImageKind::JPEG(bytes) | ImageKind::PNG(bytes) | ImageKind::GIF(bytes) | ImageKind::WEBP(bytes) => Lowered::raster(image, bytes.as_slice(), basis),
-                    },
-                    Node::Text(text) => match (text.id().is_empty(), text.chunks()) {
-                        (false, [chunk, rest @ ..])
-                            if let [span, ..] = chunk.spans()
-                                && let (Some(fill), true) = (span.fill(), span.is_visible()) =>
-                            Lowered::lettered(typesetter, text, chunk, rest, span, fill, basis),
+                    }),
+                    Node::Text(text) => Some(match text.chunks() {
+                        [chunk, ..]
+                            if !text.id().is_empty()
+                                && let [span, ..] = chunk.spans()
+                                && let Some(fill) = span.fill().filter(|_| span.is_visible()) =>
+                            Lowered::lettered(typesetter, text, chunk, span, fill, basis),
                         _ => lowered(text.flattened(), basis, tolerance, typesetter),
-                    },
+                    }),
+                    Node::Path(_) | Node::Image(_) => None,
                 })
-                .collect::<Validated<Vec<_>, _>>();
-            refusals.map3(parts, validated(clipped(group.clip_path(), basis, tolerance)), |(), children, clip| {
-                let mut children = children.into_iter();
-                let Lowered { mut elements, mut slots } = children.next().unwrap_or_default();
-                children.for_each(|child| {
-                    elements.extend(child.elements);
-                    slots.extend(child.slots);
-                });
-                match clip {
-                    Some(region) => Lowered { elements: vec![Element::Clip { region, keep: Side::Inside, elements: elements.into() }], slots },
-                    None => Lowered { elements, slots },
+                .map(|part| {
+                    part.map(|child| {
+                        contents.elements.extend(child.elements);
+                        contents.slots.extend(child.slots);
+                    })
+                })
+                .collect::<Validated<(), _>>();
+            refusals.map3(parts, validated(clipped(group.clip_path(), basis, tolerance)), |(), (), clip| match clip {
+                Some(region) => {
+                    contents.slots.values_mut().for_each(|slot| slot.clips.push(region.clone()));
+                    Lowered { elements: vec![Element::Clip { region, keep: Side::Inside, elements: contents.elements.into() }], ..contents }
                 }
+                None => contents,
             })
         }
 
@@ -374,7 +373,7 @@ pub(crate) fn draw(
     let basis = positioned * Affine::scale(*scale) * reflection;
     let factor = basis.determinant().abs().sqrt();
     let scaled = |distance: PositiveFinite| width(distance.get() * factor, Feature::Font);
-    let mut filled_slot = |Slot { lettering, content: authored, basis: local, anchor, baseline, fit }: &Slot, content: Option<&Arc<str>>| -> Result<Graphics, NEVec<DraftingError>> {
+    let mut filled_slot = |Slot { lettering, content: authored, basis: local, anchor, baseline, fit, clips }: &Slot, content: Option<&Arc<str>>| -> Result<Graphics, NEVec<DraftingError>> {
         let label = Validated::from(font_size(lettering.size.get() * factor))
             .map3(Validated::from(lettering.line_height.map(scaled).transpose()), Validated::from(fit.map(scaled).transpose()), |size, line_height, fit| Label {
                 content: content.unwrap_or(authored).clone(),
@@ -384,7 +383,13 @@ pub(crate) fn draw(
             })
             .ok()?;
         let anchored = basis * *local;
-        labelled(typesetter, style, &label, anchored * Point::ORIGIN, directed(anchored, Vec2::new(1.0, 0.0)).normalize(), *anchor, *baseline)
+        let graphics = labelled(typesetter, style, &label, anchored * Point::ORIGIN, directed(anchored, Vec2::new(1.0, 0.0)).normalize(), *anchor, *baseline)?;
+        let instance_placement = Placement::try_new(basis).map_err(DraftingError::from)?;
+        clips.iter().try_fold(graphics, |Graphics { elements, masks }, clip| {
+            let region = clip.transform(instance_placement).map_err(DraftingError::from)?;
+            let masks = masks.iter().map(|mask| regions::boolean(mask, [&region], BinaryOp::Intersection, style.tolerance).map_err(DraftingError::from)).collect::<Validated<_, _>>().ok()?;
+            Ok(Graphics { elements: vec![Element::Clip { region, keep: Side::Inside, elements: elements.into() }], masks })
+        })
     };
     let replaced = |name: &Arc<str>| replacement.filter(|&(key, _)| key == name).map(|(_, content)| content);
     let unknown = slots
@@ -394,9 +399,7 @@ pub(crate) fn draw(
         .filter(|&name| !definition.slots.contains_key(name))
         .map(|name| Err::<(), _>(DraftingError::Unknown { lookup: Lookup::Slot, name: name.clone() }))
         .collect::<Validated<(), _>>();
-    let placed = Region::new(definition.extent, FillRule::NonZero, style.tolerance)
-        .map_err(|error| NEVec::from(DraftingError::from(error)))
-        .and_then(|mask| transformed(Graphics { elements: definition.elements.clone(), masks: vec![mask] }, basis));
+    let placed = style.mask(definition.extent).map_err(NEVec::from).and_then(|mask| transformed(Graphics { elements: definition.elements.clone(), masks: vec![mask] }, basis));
     let set = definition
         .slots
         .iter()
@@ -405,9 +408,7 @@ pub(crate) fn draw(
     unknown.map3(validated(placed), set, |(), drawn, texts| [drawn, texts].into_iter().collect()).ok()
 }
 
-fn refused(refusals: &[(bool, Feature)]) -> Validated<(), DraftingError> {
-    refusals.iter().filter_map(|&(present, feature)| present.then_some(feature)).unique().map(|feature| Err::<(), _>(DraftingError::Unsupported(feature))).collect()
-}
+fn refused(refusals: &[(bool, Feature)]) -> Validated<(), DraftingError> { refusals.iter().filter_map(|&(present, feature)| present.then_some(Err(DraftingError::Unsupported(feature)))).collect() }
 
 fn width(value: f64, feature: Feature) -> Result<PositiveFinite, DraftingError> {
     PositiveFinite::new(value).map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| DraftingError::Unsupported(feature))

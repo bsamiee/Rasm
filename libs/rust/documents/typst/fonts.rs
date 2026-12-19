@@ -1,5 +1,7 @@
-use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator as _};
-use read_fonts::{FileRef, ReadError};
+use core::iter;
+
+use rayon::iter::{Either, IndexedParallelIterator, IntoParallelIterator, ParallelIterator as _};
+use read_fonts::{FileRef, FontRef};
 use typst::foundations::Bytes;
 use typst::text::{Font, FontInfo};
 use validated::Validated;
@@ -14,26 +16,26 @@ where
     B: IntoParallelIterator<Item = Bytes>,
     B::Iter: IndexedParallelIterator,
 {
+    fn read_face(data: &Bytes, index: usize, face: u32) -> Result<(Font, FontInfo), TypstError> {
+        Font::new(data.clone(), face)
+            .map(|font| {
+                let info = font.info().clone();
+                (font, info)
+            })
+            .ok_or_else(|| TypstError::Font { index, face, source: FontRef::from_index(data, face).err() })
+    }
     buffers
         .into_par_iter()
         .enumerate()
-        .map(|(index, data)| {
-            let refused = |face: u32, source: Option<ReadError>| TypstError::Font { index, face, source };
-            FileRef::new(&data)
-                .map_err(|source| refused(0, Some(source)))?
-                .fonts()
-                .zip(0_u32..)
-                .map(|(read, face)| {
-                    read.map_err(|source| refused(face, Some(source)))?;
-                    Font::new(data.clone(), face)
-                        .map(|font| {
-                            let info = font.info().clone();
-                            (font, info)
-                        })
-                        .ok_or_else(|| refused(face, None))
-                })
-                .collect::<Result<Vec<_>, _>>()
+        .flat_map_iter(|(index, data)| {
+            let count = FileRef::new(&data).map(|file| match file {
+                FileRef::Font(_) => 1,
+                FileRef::Collection(collection) => collection.len(),
+            });
+            match count {
+                Ok(count) => Either::Right((0..count).map(move |face| read_face(&data, index, face))),
+                Err(source) => Either::Left(iter::once(Err(TypstError::Font { index, face: 0, source: Some(source) }))),
+            }
         })
-        .collect::<Validated<Vec<_>, _>>()
-        .map(|buffers| buffers.into_iter().flatten().collect())
+        .collect()
 }

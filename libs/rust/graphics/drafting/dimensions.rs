@@ -14,13 +14,13 @@ use uom::si::angle::radian;
 use uom::si::f64::{Angle, Length};
 use uom::si::{self, Quantity, SI};
 
-use crate::error::indexed;
-use crate::graphics::{directed, joined, oriented, readable, stroked, transformed};
+use crate::errors::{Geometry, indexed};
+use crate::graphics::{directed, joined, oriented, readable, transformed};
 use crate::notation::{self, Sign};
-use crate::paths::{polyline, tangent};
+use crate::paths::polyline;
 use crate::terminators::{Head, Terminator, terminated};
 use crate::text::{Frame, Label, Lettering, Typesetter, fraction, labelled};
-use crate::{DraftingError, Geometry, Graphics, symbols};
+use crate::{DraftingError, Graphics, symbols};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -144,12 +144,12 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     fn written<D, N, V>(
         style: &crate::Style,
         dimension: &Dimension,
-        symbol: Option<&str>,
+        symbol: Option<&dyn fmt::Display>,
         tolerancing: Option<&Tolerancing<Quantity<D, SI<f64>, f64>>>,
         measured: Quantity<D, SI<f64>, f64>,
         nominal: impl Fn(Quantity<D, SI<f64>, f64>) -> N,
         deviation: impl Fn(Quantity<D, SI<f64>, f64>, Sign) -> V,
-    ) -> Vec<Label>
+    ) -> [Option<Label>; 4]
     where
         D: si::Dimension + ?Sized,
         D::Kind: marker::Add + marker::Neg,
@@ -158,7 +158,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     {
         let ordered = |[first, second]: [Quantity<D, SI<f64>, f64>; 2]| cmp::minmax_by(first, second, |left, right| left.value.total_cmp(&right.value));
         let framed = |content: String| Label { content: content.into(), frame: dimension.frame, .. };
-        let plain = |content: &str| Label { content: content.into(), .. };
+        let plain = |content: Arc<str>| Label { content, .. };
         let nominal = &nominal;
         let base = || fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.iter().format(""), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)));
         let (head, stack) = match tolerancing {
@@ -176,92 +176,97 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             },
             Some(Tolerancing::Limits(deviations)) => {
                 let [lower, upper] = ordered(*deviations);
-                (symbol.map(plain), Some(framed(format!("{}\n{}", nominal(measured + upper), nominal(measured + lower)))))
+                (symbol.map(|symbol| plain(symbol.to_string().into())), Some(framed(format!("{}\n{}", nominal(measured + upper), nominal(measured + lower)))))
             }
         };
-        [dimension.prefix.as_deref().map(plain), head, stack, dimension.suffix.as_deref().map(plain)].into_iter().flatten().collect()
+        [dimension.prefix.clone().map(plain), head, stack, dimension.suffix.clone().map(plain)]
     }
-    fn spanned<C>(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Label], curve: &C, heads: EitherOrBoth<(), ()>, position: Option<Point>) -> Result<Graphics, NEVec<DraftingError>>
-    where C: ParamCurve + Shape {
+    fn spanned<C>(
+        typesetter: &mut Typesetter,
+        style: &crate::Style,
+        labels: &[Option<Label>],
+        curve: &C,
+        heads: EitherOrBoth<(), ()>,
+        position: Option<Point>,
+    ) -> Result<Graphics, NEVec<DraftingError>>
+    where
+        C: Span,
+    {
         let accuracy = style.tolerance.get();
         let settings = &style.dimension;
         let [size, overshoot] = [settings.terminator.size, settings.overshoot].each_ref().map(PositiveFinite::get);
-        let direction = |at: f64| curve.subsegment(at..at + 1.0).path_segments(accuracy).next().and_then(|segment| tangent(segment, 0.0));
-        let [opening, along, closing] = [0.0, 0.5, 1.0].try_map(direction).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-        let length = curve.path_segments(accuracy).map(|segment| segment.arclen(accuracy)).sum::<f64>();
-        let (start, end) = heads.left_and_right();
-        let ends = f64::from(u8::from(start.is_some())) + f64::from(u8::from(end.is_some()));
-        let strip = row(typesetter, style, labels, along)?;
-        let width = strip.bounds(oriented(Point::ORIGIN, along).inverse()).width();
+        let length = curve.span_length(accuracy);
+        (length.is_finite() && length > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+        let endpoints = <[_; 2]>::from(heads.left_and_right());
+        let arrow_count = endpoints.into_iter().flatten().map(|()| 1.0).sum::<f64>();
+        let along = curve.direction(0.5);
+        let strip = row(typesetter, style, labels)?;
+        let width = strip.bounds(Affine::rotate(reading(settings.orientation, along).atan2() - along.atan2())).width();
         let text_inside = width <= length;
         let tail = (size + overshoot) / length;
         let overrun = settings.overrun.map_or_default(|overrun| overrun.get() / length);
-        let (turn, head, extent) = match (ends.mul_add(size, width) <= length, settings.substitute) {
-            (true, None | Some(_)) => (1.0, settings.terminator.head, overrun),
-            (false, Some(substitute)) => (1.0, substitute, overrun),
-            (false, None) => (-1.0, settings.terminator.head, tail),
+        let (turn, head, extent) = match settings.substitute {
+            _ if arrow_count.mul_add(size, width) <= length => (1.0, settings.terminator.head, overrun),
+            Some(substitute) => (1.0, substitute, overrun),
+            None => (-1.0, settings.terminator.head, tail),
         };
-        let reach = |held: Option<()>| held.map_or_default(|()| extent);
-        let outer = curve.subsegment(0.0..end.map_or_default(|()| tail) + 1.0).end();
-        let text = match (position, text_inside) {
-            (Some(at), true | false) => placed(style, strip, at, along, Anchor::Middle)?,
-            (None, true) => placed(style, strip, curve.eval(0.5), along, Anchor::Middle)?,
-            (None, false) => {
-                let rotation = reading(settings.orientation, closing).atan2() - reading(settings.orientation, along).atan2();
-                placed(style, transformed(strip, Affine::rotate(rotation))?, outer, closing, Anchor::Start)?
-            }
+        let [before, after] = endpoints.map(|arrow| arrow.map_or_default(|()| extent));
+        let end = 1.0 + after;
+        let [middle, outer] = [0.5, end].map(|at| curve.eval(at));
+        let closing = curve.direction(end);
+        let (origin, direction, anchor) = match position {
+            Some(at) => (at, along, Anchor::Middle),
+            None if text_inside => (middle, along, Anchor::Middle),
+            None => (outer, closing, Anchor::Start),
         };
-        let (underline, crossing) = match (position, text_inside, settings.orientation) {
-            (None, false, Orientation::Aligned) => (Some(PathEl::LineTo(outer + closing * text.bounds(oriented(outer, closing).inverse()).x1)), false),
-            (None, true, Orientation::Unidirectional) => (None, true),
-            (Some(_), true | false, Orientation::Aligned | Orientation::Unidirectional) | (None, true, Orientation::Aligned) | (None, false, Orientation::Unidirectional) => (None, false),
-        };
-        let leader = position.map(|at| Line::new(curve.eval(0.5), at));
+        let text = placed(style, strip, origin, direction, anchor)?;
+        let underline =
+            (position.is_none() && !text_inside && settings.orientation == Orientation::Aligned).then(|| PathEl::LineTo(outer + closing * text.bounds(oriented(outer, closing).inverse()).x1));
+        let crossing = position.is_none() && text_inside && settings.orientation == Orientation::Unidirectional;
+        let leader = position.map(|at| Line::new(middle, at));
         let region = (crossing || leader.is_some()).then(|| Region::union(&text.masks, style.tolerance)).transpose().map_err(DraftingError::from)?;
         let outside = |element: Element| match &region {
             Some(kept) => Element::Clip { region: kept.clone(), keep: Side::Outside, elements: vec![element].into() },
             None => element,
         };
-        let line = stroked(iter::chain(curve.subsegment(-reach(start)..reach(end) + 1.0).to_path(accuracy), underline).collect(), &style.pen, None).map(|stroke| match stroke {
+        let mut path = curve.subsegment(-before..end).into_path(accuracy);
+        path.extend(underline);
+        let line = style.stroke(path).map(|stroke| match stroke {
             stroke if crossing => outside(stroke),
             stroke => stroke,
         });
-        let leg = leader.map(|segment| stroked(segment.to_path(accuracy), &style.pen, None).map(outside));
-        let arrows = [start.map(|()| (curve.start(), -opening)), end.map(|()| (curve.end(), closing))]
-            .into_iter()
-            .flatten()
-            .map(|(tip, outward)| terminated(&settings.terminator, head, tip, outward * turn, style.tolerance));
+        let leg = leader.map(|segment| style.stroke(segment).map(outside));
+        let arrows = iter::zip(endpoints, [(0.0, -turn), (1.0, turn)])
+            .filter_map(|(arrow, (at, sign))| arrow.map(|()| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * sign, style.tolerance)));
         joined(iter::once(line).chain(leg).chain(arrows), [Ok(text)])
     }
     let nominal = |length: Length| {
-        fmt::from_fn(move |formatter| match &style.dimension.alternate {
-            Some(alternate) => write!(formatter, "{} [{}]", notation::linear(&style.linear, length, Sign::Negative), notation::linear(alternate, length, Sign::Negative)),
-            None => write!(formatter, "{}", notation::linear(&style.linear, length, Sign::Negative)),
+        fmt::from_fn(move |formatter| {
+            write!(formatter, "{}", notation::linear(&style.linear, length, Sign::Negative))?;
+            style.dimension.alternate.as_ref().map_or(Ok(()), |alternate| write!(formatter, " [{}]", notation::linear(alternate, length, Sign::Negative)))
         })
     };
-    let lengths = |symbol: Option<&str>, tolerancing: Option<&Tolerancing<Length>>, measured: Length| {
+    let lengths = |symbol: Option<&dyn fmt::Display>, tolerancing: Option<&Tolerancing<Length>>, measured: Length| {
         written(style, dimension, symbol, tolerancing, measured, nominal, |length, sign| notation::linear(&style.linear, length, sign))
     };
+    let position = dimension.position.map(|at| *placement * at);
+    let [gap, overshoot] = [style.gap, style.dimension.overshoot].each_ref().map(PositiveFinite::get);
     let extended = |extension: Extension, feature: Point, foot: Point| {
-        let [gap, overshoot] = [style.gap, style.dimension.overshoot].each_ref().map(PositiveFinite::get);
         let reach = feature.distance(foot);
         let start = match extension {
             Extension::Suppressed => None,
             Extension::Drawn => (reach > gap).then_some(gap / reach),
             Extension::Fixed(length) => (reach > 0.0).then_some(1.0 - (length.get() - overshoot) / reach),
         }?;
-        Some(stroked(Line::new(feature, foot).subsegment(start..overshoot / reach + 1.0).to_path(style.tolerance.get()), &style.pen, None))
+        Some(style.stroke(Line::new(feature, foot).subsegment(start..overshoot / reach + 1.0)))
     };
-    let beside = |shaper: &mut Typesetter, labels: &[Label], at: Point, direction: Vec2| row(shaper, style, labels, direction).and_then(|strip| placed(style, strip, at, direction, Anchor::Start));
+    let beside = |shaper: &mut Typesetter, labels: &[Option<Label>], at: Point, direction: Vec2| row(shaper, style, labels).and_then(|strip| placed(style, strip, at, direction, Anchor::Start));
     match &dimension.measure {
         Measure::Linear { origin, ends, direction, oblique, offset, arrangement, tolerancing } => {
-            let accuracy = style.tolerance.get();
-            let overshoot = style.dimension.overshoot.get();
             let measuring = direction.map_or_else(|| (*ends.last() - *origin).normalize(), |angle| Vec2::from_angle(angle.get::<radian>()));
             let paper = directed(*placement, measuring).normalize();
             paper.is_finite().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             let start = *placement * *origin;
-            let basis = oriented(start, paper);
             let normal = paper.turn_90();
             let leaning = oblique.map_or(normal, |angle| directed(*placement, Vec2::from_angle(angle.get::<radian>())).normalize());
             let lean = normal.dot(leaning);
@@ -270,27 +275,26 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let at = *placement * point;
                 at + leaning * ((level - normal.dot(at - start)) / lean)
             };
-            let position = dimension.position.map(|at| *placement * at);
             let labels = |first: Point, second: Point| lengths(None, tolerancing.as_ref(), *style.unit * measuring.dot(second - first).abs());
             let mut span =
                 |first: Point, second: Point, level: f64| spanned(typesetter, style, &labels(first, second), &Line::new(foot(first, level), foot(second, level)), EitherOrBoth::Both((), ()), position);
             let points = iter::once(*origin).chain(ends.iter().copied());
-            let flush = || points.clone().map(|point| (point, *offset)).collect::<Vec<_>>();
+            let flush = || Either::Left(points.clone().map(|point| (point, *offset)));
             let (reaches, spans) = match arrangement {
                 Arrangement::Chain => (flush(), indexed(points.clone().array_windows().map(|[first, second]| span(first, second, *offset)))),
                 Arrangement::Parallel { spacing } => {
-                    let levels = iter::successors(Some(*offset), |level| Some(spacing.get().copysign(*offset) + level)).take(ends.len().get()).collect::<Vec<_>>();
+                    let step = spacing.get().copysign(*offset);
+                    let levels = iter::successors(Some(*offset), move |level| Some(level + step)).take(ends.len().get());
                     (
-                        iter::chain(levels.last().map(|&outermost| (*origin, outermost)), ends.iter().copied().zip(levels.iter().copied())).collect(),
-                        indexed(iter::zip(ends.iter(), &levels).map(|(&end, &level)| span(*origin, end, level))),
+                        Either::Right(iter::once((*origin, levels.clone().last().unwrap_or(*offset))).chain(ends.iter().copied().zip(levels.clone()))),
+                        indexed(iter::zip(ends.iter(), levels).map(|(&end, level)| span(*origin, end, level))),
                     )
                 }
                 Arrangement::Running => {
                     let base = foot(*origin, *offset);
                     let outward = normal * 1.0_f64.copysign(*offset);
-                    let local = basis.inverse();
                     let terminator = &style.dimension.terminator;
-                    let zero = beside(typesetter, &[Label { content: nominal(*style.unit * 0.0).to_string().into(), .. }], base + outward * overshoot, outward);
+                    let zero = beside(typesetter, &[Some(Label { content: nominal(*style.unit * 0.0).to_string().into(), .. })], base + outward * overshoot, outward);
                     let mut marked = |end: Point| {
                         let tip = foot(end, *offset);
                         joined([terminated(terminator, terminator.head, tip, (tip - base).normalize(), style.tolerance)], [beside(
@@ -300,21 +304,15 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                             outward,
                         )])
                     };
-                    let first = (local * base).x;
-                    let [low, high] = iter::once(first).chain(ends.iter().map(|&point| (local * foot(point, *offset)).x)).minmax_by(f64::total_cmp).into_option().map_or([first; 2], <[f64; 2]>::from);
-                    let spans = joined(
-                        [
-                            stroked(Line::new(basis * Point::new(low, *offset), basis * Point::new(high, *offset)).to_path(accuracy), &style.pen, None),
-                            terminated(terminator, Head::Origin, base, paper, style.tolerance),
-                        ],
-                        [zero, indexed(ends.iter().map(|&end| marked(end)))],
-                    );
+                    let ranges = iter::once(0.0).chain(ends.iter().map(|&point| paper.dot(foot(point, *offset) - base)));
+                    let [low, high] = ranges.minmax_by(f64::total_cmp).into_option().map_or_default(<[f64; 2]>::from).map(|distance| base + paper * distance);
+                    let spans = joined([style.stroke(Line::new(low, high)), terminated(terminator, Head::Origin, base, paper, style.tolerance)], [zero, indexed(ends.iter().map(|&end| marked(end)))]);
                     (flush(), spans)
                 }
             };
             let [first, rest] = dimension.extensions;
             joined(
-                reaches.into_iter().enumerate().filter_map(|(index, (point, level))| {
+                reaches.enumerate().filter_map(|(index, (point, level))| {
                     extended(
                         match index {
                             0 => first,
@@ -358,7 +356,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                     let [low, high] = cmp::minmax_by(direction.dot(*placement * line.p0 - center), direction.dot(*placement * line.p1 - center), f64::total_cmp);
                     extended(extension, center + direction * reach.clamp(low, high), center + direction * reach)
                 }),
-                [spanned(typesetter, style, &labels, &curve, EitherOrBoth::Both((), ()), dimension.position.map(|at| *placement * at))],
+                [spanned(typesetter, style, &labels, &curve, EitherOrBoth::Both((), ()), position)],
             )
         }
         Measure::Radial { circle, at, size, jog, tolerancing } => {
@@ -369,19 +367,19 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 Size::Radius | Size::ControlledRadius | Size::SphericalRadius => circle.radius,
                 Size::Diameter | Size::SphericalDiameter => circle.radius * 2.0,
             };
-            let labels = lengths(Some(&size.to_string()), tolerancing.as_ref(), *style.unit * measured.abs());
-            let position = dimension.position.map(|point| *placement * point);
-            match (size, jog) {
-                (Size::Radius | Size::ControlledRadius | Size::SphericalRadius, None) => spanned(typesetter, style, &labels, &Line::new(center, rim), EitherOrBoth::Right(()), position),
+            let labels = lengths(Some(size), tolerancing.as_ref(), *style.unit * measured.abs());
+            let (start, heads, jog) = match (size, jog) {
+                (Size::Radius | Size::ControlledRadius | Size::SphericalRadius, None) => (center, EitherOrBoth::Right(()), None),
                 (Size::Radius | Size::ControlledRadius | Size::SphericalRadius, Some(relocated)) => {
                     let stand_in = *placement * *relocated;
                     let direction = (rim - center).normalize();
                     let shift = direction * ((rim - stand_in).dot(direction) * 0.4);
                     let knee = rim - shift;
-                    joined([stroked(polyline([stand_in, stand_in + shift, knee]), &style.pen, None)], [spanned(typesetter, style, &labels, &Line::new(knee, rim), EitherOrBoth::Right(()), position)])
+                    (knee, EitherOrBoth::Right(()), Some(style.stroke(polyline([stand_in, stand_in + shift, knee]))))
                 }
-                (Size::Diameter | Size::SphericalDiameter, None | Some(_)) => spanned(typesetter, style, &labels, &Line::new(opposite, rim), EitherOrBoth::Both((), ()), position),
-            }
+                (Size::Diameter | Size::SphericalDiameter, None | Some(_)) => (opposite, EitherOrBoth::Both((), ()), None),
+            };
+            joined(jog, [spanned(typesetter, style, &labels, &Line::new(start, rim), heads, position)])
         }
         Measure::ArcLength { arc, offset, tolerancing } => {
             let accuracy = style.tolerance.get();
@@ -389,8 +387,17 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let [start, middle, end] = [arc.start(), arc.eval(0.5), arc.end()].map(|point| *placement * point);
             let radius = center.distance(start) + offset;
             (radius.is_finite() && radius > 0.0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let sweep = arc.sweep_angle * placement.determinant().signum();
-            let bisector = (middle - center).normalize();
+            let [from, to] = [start, end].map(|point| point - center);
+            let side = arc.sweep_angle.signum() * arc.radii.x.signum() * arc.radii.y.signum() * placement.determinant().signum();
+            let tail = match arc.sweep_angle.rem_euclid(TAU) {
+                0.0 => 0.0,
+                _ => (side * from.cross(to).atan2(from.dot(to))).rem_euclid(TAU),
+            };
+            let sweep = arc.sweep_angle.abs().div_euclid(TAU).mul_add(TAU, tail).copysign(side);
+            let bisector = match (end - start).normalize().turn_90() {
+                across if across.is_finite() => across * across.dot(middle - center).signum(),
+                _ => (middle - center).normalize(),
+            };
             bisector.is_finite().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             let discriminant = |point: Point| {
                 let relative = point - center;
@@ -406,21 +413,13 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let [opening, closing] = [near, far].map(|point| point - center);
             let amount = parallel.map_or(sweep, |_| opening.cross(closing).atan2(opening.dot(closing)));
             let curve = kurbo::Arc::new(center, Vec2::splat(radius), opening.atan2(), amount, 0.0);
-            let model_accuracy = accuracy / placement.determinant().abs().sqrt();
-            let length = arc.path_segments(model_accuracy).map(|segment| segment.arclen(model_accuracy)).sum::<f64>();
-            let labels = lengths(Some("⌒"), tolerancing.as_ref(), *style.unit * length);
+            let model_accuracy = accuracy / placement.spectral_norm();
+            let length = arc.span_length(model_accuracy);
+            let labels = lengths(Some(&"⌒"), tolerancing.as_ref(), *style.unit * length);
             let [first, rest] = dimension.extensions;
-            joined([extended(first, start, near), extended(rest, end, far)].into_iter().flatten(), [spanned(
-                typesetter,
-                style,
-                &labels,
-                &curve,
-                EitherOrBoth::Both((), ()),
-                dimension.position.map(|at| *placement * at),
-            )])
+            joined([extended(first, start, near), extended(rest, end, far)].into_iter().flatten(), [spanned(typesetter, style, &labels, &curve, EitherOrBoth::Both((), ()), position)])
         }
         Measure::Ordinate { origin, feature, axis, end, tolerancing } => {
-            let gap = style.gap.get();
             let [base, tip] = [feature, end].map(|&point| *placement * point);
             let [measuring, leading] = [axis.pack_vec2(1.0, 0.0), axis.pack_vec2(0.0, 1.0)].map(|direction| directed(*placement, direction).normalize());
             let basis = Affine::new([measuring.x, measuring.y, leading.x, leading.y, base.x, base.y]);
@@ -435,7 +434,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             );
             let outward = leading * 1.0_f64.copysign(offset.y);
             let labels = lengths(None, tolerancing.as_ref(), *style.unit * (feature.get_coord(*axis) - origin.get_coord(*axis)));
-            joined([stroked(leader, &style.pen, None)], [beside(typesetter, &labels, tip, outward)])
+            joined([style.stroke(leader)], [beside(typesetter, &labels, tip, outward)])
         }
         Measure::Level { datum, instance, slot } => {
             let content = Arc::<str>::from(format!(
@@ -456,29 +455,55 @@ fn reading(orientation: Orientation, line: Vec2) -> Vec2 {
     }
 }
 
-fn row(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Label], line: Vec2) -> Result<Graphics, NEVec<DraftingError>> {
-    let direction = reading(style.dimension.orientation, line);
-    let gap = style.gap.get();
+fn row(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label>]) -> Result<Graphics, NEVec<DraftingError>> {
     labels
         .iter()
-        .scan(Point::ORIGIN, |cursor, label| {
-            let position = *cursor;
-            Some(labelled(typesetter, style, label, position, direction, Anchor::Start, Baseline::Middle).inspect(|set| {
-                *cursor += direction * (set.bounds(oriented(position, direction).inverse()).x1 + gap);
+        .flatten()
+        .scan(0.0, |cursor, label| {
+            Some(labelled(typesetter, style, label, Point::ORIGIN, Vec2::new(1.0, 0.0), Anchor::Start, Baseline::Middle).and_then(|set| {
+                let extent = set.bounds(Affine::IDENTITY);
+                let shift = *cursor - extent.x0;
+                *cursor += extent.width();
+                transformed(set, Affine::translate((shift, 0.0)))
             }))
         })
         .collect()
 }
 
 fn placed(style: &crate::Style, graphics: Graphics, at: Point, line: Vec2, anchor: Anchor) -> Result<Graphics, NEVec<DraftingError>> {
-    let spanning = graphics.bounds(oriented(Point::ORIGIN, line).inverse());
+    let reading = reading(style.dimension.orientation, line);
+    let rotation = Affine::rotate(reading.atan2());
+    let spanning = graphics.bounds(Affine::rotate(-line.atan2()) * rotation);
     let along = -(spanning.width().mul_add(fraction(anchor), spanning.x0));
     let (across, rise) = match style.dimension.orientation {
-        Orientation::Aligned => {
-            let direction = readable(line);
-            (direction.turn_90(), -graphics.bounds(oriented(Point::ORIGIN, direction).inverse()).y1)
-        }
+        Orientation::Aligned => (reading.turn_90(), -graphics.bounds(Affine::IDENTITY).y1),
         Orientation::Unidirectional => (line.turn_90(), -spanning.center().y),
     };
-    transformed(graphics, Affine::translate((at + line * along + across * rise).to_vec2()))
+    transformed(graphics, rotation.then_translate((at + line * along + across * rise).to_vec2()))
+}
+
+trait Span: ParamCurve + Shape {
+    fn span_length(&self, accuracy: f64) -> f64;
+    fn direction(&self, at: f64) -> Vec2;
+}
+
+impl Span for Line {
+    fn span_length(&self, _: f64) -> f64 { self.length() }
+
+    fn direction(&self, _: f64) -> Vec2 { (self.p1 - self.p0).normalize() }
+}
+
+impl Span for kurbo::Arc {
+    fn span_length(&self, accuracy: f64) -> f64 {
+        let sweep = self.sweep_angle.abs();
+        match (self.radii.x.abs(), self.radii.y.abs()) {
+            (major, minor) if (major - minor).abs() * sweep <= 2.0 * accuracy => major.midpoint(minor) * sweep,
+            _ => self.path_segments(accuracy).map(|segment| segment.arclen(accuracy)).sum(),
+        }
+    }
+
+    fn direction(&self, at: f64) -> Vec2 {
+        let (sine, cosine) = self.sweep_angle.mul_add(at, self.start_angle).sin_cos();
+        Vec2::from_angle(self.x_rotation).rotate_scale(Vec2::new(-self.radii.x * sine, self.radii.y * cosine).normalize()) * self.sweep_angle.signum()
+    }
 }

@@ -2,7 +2,7 @@ use core::iter;
 
 use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
 use clippy_utils::visitors::is_local_used;
-use clippy_utils::{get_parent_expr, is_from_proc_macro, sym};
+use clippy_utils::{get_parent_expr, is_from_proc_macro, peel_hir_expr_while, sym};
 use itertools::Itertools as _;
 use rustc_attr_ir::LangItem;
 use rustc_hir::def::DefKind;
@@ -71,12 +71,12 @@ lint!(STATEMENT_CONTROL_FLOW: "loops, `if` without `else`, empty match arms, `ma
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn prunes<'tcx>(cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>, body: &'tcx Expr<'tcx>, updated: HirId, local: HirId) -> bool {
-    fn outcome<'tcx>(expr: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
-        match expr.kind {
-            ExprKind::Block(&Block { expr: Some(value), .. }, _) | ExprKind::DropTemps(value) => outcome(value),
-            _ => expr,
-        }
-    }
+    let outcome = |expr| {
+        peel_hir_expr_while(expr, |expr| match expr.kind {
+            ExprKind::Block(&Block { expr: Some(value), .. }, _) | ExprKind::DropTemps(value) => Some(value),
+            _ => None,
+        })
+    };
     let tcx = cx.tcx;
     let visitor = get_parent_expr(cx, closure)
         .filter(|borrow| matches!(borrow.kind, ExprKind::AddrOf(BorrowKind::Ref, Mutability::Mut, argument) if argument.hir_id == closure.hir_id))
@@ -92,17 +92,31 @@ fn prunes<'tcx>(cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>, body: &'tcx E
         .ctor_parent(cx)
         .filter(|&variant| tcx.def_kind(variant) == DefKind::Variant)
     };
-    let advances = |branch: &'tcx Expr<'tcx>| verdict(branch).filter(|_| tcx.hir_parent_id_iter(updated).any(|held| held == branch.hir_id));
     let stops = |branch: &'tcx Expr<'tcx>, advanced: DefId| verdict(branch).is_some_and(|variant| variant != advanced && tcx.parent(variant) == tcx.parent(advanced));
-    let guarded = |guard: Option<&'tcx Expr<'tcx>>| guard.is_some_and(|guard| is_local_used(cx, guard, local));
+    let body = outcome(body);
+    let ancestry = || iter::once(updated).chain(tcx.hir_parent_id_iter(updated));
+    let reads_local = |expr| is_local_used(cx, expr, local);
     visitor
-        && match outcome(body).kind {
-            ExprKind::Match(subject, branches, MatchSource::Normal | MatchSource::Postfix) => branches
-                .iter()
-                .filter_map(|branch| advances(branch.body))
-                .any(|advanced| branches.iter().any(|branch| stops(branch.body, advanced) && (is_local_used(cx, subject, local) || guarded(branch.guard)))),
-            ExprKind::If(test, yes, Some(no)) =>
-                is_local_used(cx, test, local) && (advances(no).is_some_and(|advanced| stops(yes, advanced)) || advances(yes).is_some_and(|advanced| stops(no, advanced))),
+        && match body.kind {
+            ExprKind::Match(subject, branches, MatchSource::Normal | MatchSource::Postfix) => ancestry()
+                .tuple_windows()
+                .find_map(|(child, arm, parent)| match tcx.hir_node(arm) {
+                    Node::Arm(arm) if parent == body.hir_id && arm.body.hir_id == child => verdict(arm.body),
+                    _ => None,
+                })
+                .is_some_and(|advanced| {
+                    let reads = reads_local(subject);
+                    branches.iter().any(|branch| stops(branch.body, advanced) && (reads || branch.guard.is_some_and(reads_local)))
+                }),
+            ExprKind::If(test, yes, Some(no)) => {
+                let taken = ancestry().tuple_windows().find_map(|(child, parent)| (parent == body.hir_id).then_some(child));
+                reads_local(test)
+                    && [(yes, no), (no, yes)]
+                        .into_iter()
+                        .find(|(branch, _)| Some(branch.hir_id) == taken)
+                        .and_then(|(branch, other)| verdict(branch).map(|advanced| (advanced, other)))
+                        .is_some_and(|(advanced, other)| stops(other, advanced))
+            }
             _ => false,
         }
 }

@@ -1,38 +1,77 @@
-use core::future::ready;
 use core::num::NonZero;
 use core::str::{self, Utf8Error};
 use core::time::Duration;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Report;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
-use axum::extract::FromRequestParts;
+use axum::extract::Request;
 use axum::response::{IntoResponse, Response};
+use clap::{Args, Parser};
 use file_id::FileId;
-use http::request::Parts;
+use http::uri::Authority;
 use http::{HeaderName, StatusCode};
 use jiff::Timestamp;
+use jiff::fmt::friendly::{SpanParser, SpanPrinter};
 use percent_encoding::percent_decode_str;
 use rasm_cli::process::{Group, ProgramError};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task;
 
-use crate::Daemon;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-pub(crate) const DIRECTORY: HeaderName = HeaderName::from_static("mcp-muxer-directory");
+const DIRECTORY: HeaderName = HeaderName::from_static("mcp-muxer-directory");
 pub(crate) const GRACE: Duration = Duration::from_millis(500);
+
+pub(crate) const PORT: u16 = 7492;
+const IDLE_RATIO: u32 = 300;
+const IDLE_FLOOR: Duration = Duration::from_mins(1);
+const IDLE_CEILING: Duration = Duration::from_hours(2);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Parser)]
+#[command(version, about, long_about = None)]
+#[command(after_help = format!("A request path names the program and its arguments, one percent-encoded segment each, and its query names each variable the server receives.\n\
+Requests with the same program, arguments, variables and working directory share one server process.\n\
+For servers that load a checkout, send its absolute path in {DIRECTORY} on every request, starting with initialization. Omit it to run in the home folder.\n\
+A server starts on the first request it gets, in the variables a login of the user's account yields under the declared ones.\n\
+The daemon replaces a server once its program resolves to another file and no call is in flight, and exits for the service manager to restart it once its own executable changes.\n\
+GET / prints the daemon state as JSON."))]
+pub(crate) struct Cli {
+    #[arg(long, value_name = "HOST[:PORT]", default_value_t = Authority::from_static("127.0.0.1"), help = format!("Address the daemon listens on, port {PORT} unless stated"))]
+    pub(crate) listen: Authority,
+    #[command(flatten)]
+    pub(crate) timeouts: Timeouts,
+}
+
+#[derive(Debug, Clone, Copy, Args)]
+pub(crate) struct Timeouts {
+    #[arg(long, value_name = "DURATION", value_parser = Self::duration, default_value = "5m", help = "Time allowed for a server to complete MCP initialization")]
+    pub(crate) startup_timeout: Duration,
+    #[arg(long, value_name = "DURATION", value_parser = Self::duration)]
+    #[arg(help = format!(
+        "Time a server stays up after its last call, default {IDLE_RATIO} times its start cost between {} and {}",
+        SpanPrinter::new().unsigned_duration_to_string(&IDLE_FLOOR),
+        SpanPrinter::new().unsigned_duration_to_string(&IDLE_CEILING),
+    ))]
+    idle: Option<Duration>,
+}
+
+impl Timeouts {
+    fn duration(text: &str) -> Result<Duration, jiff::Error> { SpanParser::new().parse_unsigned_duration(text) }
+
+    pub(crate) fn linger(self, cost: Duration) -> Duration { self.idle.unwrap_or_else(|| cost.saturating_mul(IDLE_RATIO).clamp(IDLE_FLOOR, IDLE_CEILING)) }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Binary {
     pub(crate) path: PathBuf,
     id: FileId,
@@ -58,13 +97,13 @@ impl Binary {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct Launch {
-    pub(crate) binary: Option<Binary>,
+    pub(crate) binary: Option<Arc<Binary>>,
     pub(crate) pid: Option<u32>,
     #[serde(skip)]
-    pub(crate) search: Option<OsString>,
+    pub(crate) search: Option<Arc<OsStr>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub(crate) struct Command {
     pub(crate) program: PathBuf,
     arguments: Vec<String>,
@@ -74,37 +113,33 @@ pub(crate) struct Command {
     environment: BTreeMap<String, String>,
 }
 
-impl FromRequestParts<Arc<Daemon>> for Command {
-    type Rejection = RequestError;
-
-    fn from_request_parts(parts: &mut Parts, state: &Arc<Daemon>) -> impl Future<Output = Result<Self, RequestError>> + Send {
-        ready(try bikeshed Result<Self, RequestError> {
-            let mut segments = parts
-                .uri
-                .path()
-                .split('/')
-                .filter(|segment| !segment.is_empty())
-                .map(|segment| percent_decode_str(segment).decode_utf8().map(String::from).map_err(|source| RequestError::Encoding { source }));
-            let program = segments.next().ok_or(RequestError::Program)??;
-            let directory = match parts.headers.get(DIRECTORY) {
-                None => state.home.clone(),
-                Some(value) => str::from_utf8(value.as_bytes())
-                    .map_err(|source| RequestError::Encoding { source })
-                    .and_then(|text| Some(Path::new(text)).filter(|path| path.is_absolute()).map(Arc::from).ok_or_else(|| RequestError::Directory { value: text.to_owned() }))?,
-            };
-            Self {
-                program: program.into(),
-                arguments: segments.collect::<Result<_, _>>()?,
-                directory,
-                home: state.home.clone(),
-                environment: parts.uri.query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect()),
-            }
+impl Command {
+    pub(crate) fn from_request(request: &Request, home: &Arc<Path>) -> Result<Self, RequestError> {
+        let mut segments = request
+            .uri()
+            .path()
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .map(|segment| percent_decode_str(segment).decode_utf8().map(Cow::into_owned).map_err(|source| RequestError::Encoding { source }));
+        let program = segments.next().ok_or(RequestError::Program)??.into();
+        let directory = request.headers().get(DIRECTORY).map_or_else(
+            || Ok(home.clone()),
+            |value| {
+                let text = str::from_utf8(value.as_bytes()).map_err(|source| RequestError::Encoding { source })?;
+                let path = Path::new(text);
+                path.is_absolute().then(|| Arc::from(path)).ok_or_else(|| RequestError::Directory { value: text.to_owned() })
+            },
+        )?;
+        Ok(Self {
+            program,
+            arguments: segments.collect::<Result<_, _>>()?,
+            directory,
+            home: home.clone(),
+            environment: request.uri().query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect()),
         })
     }
-}
 
-impl Command {
-    pub(crate) async fn locate(&self, search: Option<OsString>) -> Result<Binary, LaunchError> {
+    pub(crate) async fn locate(&self, search: Option<Arc<OsStr>>) -> Result<Binary, LaunchError> {
         let (program, directory) = (self.program.clone(), self.directory.clone());
         task::spawn_blocking(move || {
             let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source })?;
@@ -127,14 +162,20 @@ impl Command {
                     _ => name == "PATH",
                 }
             })
-            .map(|(_, value)| value.to_owned());
-        let binary = self.locate(search.clone()).await;
-        launch.set(Launch { binary: binary.as_ref().ok().cloned(), pid: None, search });
-        let mut command = tokio::process::Command::new(binary?.path);
-        command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
-        let spawned = Group::connected(command, BUFFER, GRACE)?;
-        launch.with_mut(|held| held.pid = spawned.0.id());
-        Ok(spawned)
+            .map(|(_, value)| Arc::from(value));
+        match self.locate(search.clone()).await {
+            Ok(binary) => {
+                let mut command = tokio::process::Command::new(&binary.path);
+                command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
+                let spawned = Group::connected(command, BUFFER, GRACE);
+                launch.set(Launch { binary: Some(Arc::new(binary)), pid: spawned.as_ref().ok().and_then(|(child, ..)| child.id()), search });
+                Ok(spawned?)
+            }
+            Err(error) => {
+                launch.set(Launch { binary: None, pid: None, search });
+                Err(error)
+            }
+        }
     }
 }
 

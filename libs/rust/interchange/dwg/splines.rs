@@ -2,7 +2,7 @@ use core::{array, iter};
 
 use kurbo::{BezPath, Line, ParamCurveNearest as _, PathEl, Point};
 
-use crate::NOISE;
+use crate::curves::NOISE;
 
 pub(crate) fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64], tolerance: f64) -> Option<BezPath> {
     fn polynomial<T>(piece: &[T], point: impl Fn(&T) -> Point) -> Option<PathEl> {
@@ -67,13 +67,17 @@ pub(crate) fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, k
     let pole = |work: &mut Vec<[f128; 3]>, points: &[[f128; 3]], span_knots: &[f64], [low, high]: [f64; 2], pole: usize| {
         work.clear();
         work.extend_from_slice(points);
-        (0..degree).for_each(|step| {
-            let argument = if step < degree - pole { low } else { high };
+        let arguments = iter::repeat_n(low, degree - pole).chain(iter::repeat_n(high, pole));
+        arguments.enumerate().for_each(|(step, argument)| {
             (0..degree - step).for_each(|index| {
                 work[index] = blended(work[index], work[index + 1], [span_knots[index + step], argument, span_knots[index + degree]]);
             });
         });
         work[0]
+    };
+    let extract = |piece: &mut Vec<_>, work: &mut Vec<_>, local_points: &[_], local_knots: &[_], bounds| {
+        piece.clear();
+        piece.extend((0..=degree).map(|index| pole(work, local_points, local_knots, bounds, index)));
     };
     let converted = || {
         let points = iter::zip(control, weights.into_iter().flatten().copied().chain(iter::repeat(1.0)))
@@ -87,10 +91,13 @@ pub(crate) fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, k
         let mut work = Vec::with_capacity(width);
         iter::zip(domain.array_windows(), iter::zip(points.windows(width), knots[1..].windows(2 * degree))).filter(|(span, _)| span[0] < span[1]).try_for_each(
             |(&[low, high], (local_points, local_knots))| {
-                let direct = clamped(local_knots, low, high);
-                piece.clear();
-                piece.extend((!direct).then_some(0..=degree).into_iter().flatten().map(|index| pole(&mut work, local_points, local_knots, [low, high], index)));
-                let poles = if direct { local_points } else { piece.as_slice() };
+                let poles = match local_knots {
+                    interval if clamped(interval, low, high) => local_points,
+                    interval => {
+                        extract(&mut piece, &mut work, local_points, interval, [low, high]);
+                        piece.as_slice()
+                    }
+                };
                 let start = cartesian(&poles[0]);
                 (!path.current_position().is_some_and(|end| end.distance(start) <= tolerance)).then(|| path.move_to(start));
                 subdivided(&mut path, poles, rational, tolerance)

@@ -3,10 +3,12 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hayro_syntax::object::dict::keys::{ID, STD_CF};
+use hayro_interpret::TransformExt as _;
+use hayro_syntax::object::dict::keys::{ID, STD_CF, USER_UNIT};
 use hayro_syntax::page::Page;
 use hayro_syntax::{LoadPdfError, Pdf, PdfData};
 use krilla::pdf;
+use kurbo::{Affine, Size};
 use lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, CryptFilter};
 use lopdf::{EncryptionState, EncryptionVersion, IncrementalDocument, LoadOptions, Object, ObjectId, Permissions, StringFormat};
 use pdf_oxide::PdfDocument;
@@ -89,11 +91,7 @@ impl Document {
 
     fn plain(&self) -> Result<Cow<'_, [u8]>, PdfError> {
         match lopdf::Document::load_metadata_mem(self.bytes())? {
-            lopdf::PdfMetadata { encrypted: true, .. } => {
-                let mut bytes = Vec::new();
-                self.structure()?.save_to(&mut bytes).map_err(lopdf::Error::from)?;
-                Ok(Cow::Owned(bytes))
-            }
+            lopdf::PdfMetadata { encrypted: true, .. } => serialize(self.structure()?).map(Cow::Owned),
             lopdf::PdfMetadata { encrypted: false, .. } => Ok(Cow::Borrowed(self.bytes())),
         }
     }
@@ -102,11 +100,7 @@ impl Document {
 
     pub(crate) fn editor(&self) -> Result<DocumentEditor, PdfError> { DocumentEditor::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
 
-    pub(crate) fn from_structure(mut structure: lopdf::Document) -> Result<Self, PdfError> {
-        let mut bytes = Vec::new();
-        structure.save_to(&mut bytes).map_err(lopdf::Error::from)?;
-        Self::new(bytes, None)
-    }
+    pub(crate) fn from_structure(structure: lopdf::Document) -> Result<Self, PdfError> { Self::new(serialize(structure)?, None) }
 
     pub(crate) fn revised(&self, prior: lopdf::Document, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
         let changed = edits.into_iter().filter(|(id, object)| prior.objects.get(id) != Some(object)).collect();
@@ -130,12 +124,15 @@ impl Document {
         pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })
     }
 
-    pub(crate) fn embedded(&self) -> Result<pdf::PdfDocument, PdfError> {
+    pub(crate) fn embedded(&self) -> Result<(pdf::PdfDocument, usize), PdfError> {
         match self.plain()? {
             Cow::Borrowed(_) => pdf::Pdf::new(Arc::new(self.pdf.data().clone())),
             Cow::Owned(bytes) => pdf::Pdf::new(bytes),
         }
-        .map(|source| pdf::PdfDocument::new(Arc::new(source)))
+        .map(|source| {
+            let count = source.pages().len();
+            (pdf::PdfDocument::new(Arc::new(source)), count)
+        })
         .map_err(|_| PdfError::Load(LoadPdfError::Invalid))
     }
 }
@@ -146,12 +143,22 @@ impl AsRef<Pdf> for Document {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub(crate) fn frame(page: &Page<'_>) -> (Affine, Size) {
+    let unit = page.raw().get::<f64>(USER_UNIT).filter(|unit| unit.is_normal() && unit.is_sign_positive()).unwrap_or(1.0);
+    let (width, height) = page.render_dimensions();
+    (page.initial_transform(true).to_kurbo().then_scale(unit), Size::new(f64::from(width), f64::from(height)) * unit)
+}
+
 fn encrypted(bytes: &[u8], identifier: Option<&Object>, state: impl FnOnce(&lopdf::Document) -> Result<EncryptionState, lopdf::Error>) -> Result<Vec<u8>, PdfError> {
     let mut structure = lopdf::Document::load_mem(bytes)?;
     structure.trailer.set(ID, identifier.cloned().unwrap_or_else(|| Object::Array(<[_; 2]>::from(generate_file_id()).map(|part| Object::String(part, StringFormat::Hexadecimal)).into())));
     let state = state(&structure)?;
     structure.encrypt(&state)?;
-    let mut encrypted = Vec::new();
-    structure.save_to(&mut encrypted).map_err(lopdf::Error::from)?;
-    Ok(encrypted)
+    serialize(structure)
+}
+
+pub(crate) fn serialize(mut structure: lopdf::Document) -> Result<Vec<u8>, PdfError> {
+    let mut bytes = Vec::new();
+    structure.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+    Ok(bytes)
 }

@@ -1,20 +1,18 @@
+use core::assert_matches;
 use core::panic::Location;
-use core::{assert_matches, mem};
 
-use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range};
+use calamine::{Cell, CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range};
 use jiff::{SignedDuration, civil};
 use proptest::arbitrary::any;
 use proptest::strategy::Strategy;
-use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, property_test};
 use rasm_workbooks::cells::Value;
-use rasm_workbooks::reading::open;
 use rasm_workbooks::{WorkbooksError, writing};
 use rstest::rstest;
 use rust_xlsxwriter::{Workbook, XlsxError};
 
 use crate::errors::Failure;
-use crate::fixtures::{first_sheet, grid};
+use crate::fixtures::{grid, xlsx_sheet};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,7 +30,7 @@ fn writing_block_round_trips_every_value_kind_including_datetime_at_nonzero_orig
 
     let mut book = Workbook::new();
     writing::block(book.add_worksheet(), (3, 2), &block)?;
-    let loaded = first_sheet(open(book.save_to_buffer()?, None)?)?;
+    let loaded = xlsx_sheet(book.save_to_buffer()?)?;
     let expected = [
         ((3, 2), Value::Number(42.0)),
         ((3, 3), Value::Number(3.25)),
@@ -61,7 +59,7 @@ fn writing_block_refuses_overflowing_coordinates_and_keeps_sheet_unchanged_on_mi
     let invalid_block = grid((0, 0), [["should-not-commit".into()], [Data::DateTime(ExcelDateTime::new(60.0, ExcelDateTimeType::DateTime, false))]])?;
     let mut atomic_book = Workbook::new();
     assert_matches!(writing::block(atomic_book.add_worksheet(), (0, 0), &invalid_block), Err(WorkbooksError::Moment { cell: (1, 0), .. }));
-    assert_eq!(first_sheet(open(atomic_book.save_to_buffer()?, None)?)?, Range::empty());
+    assert_eq!(xlsx_sheet(atomic_book.save_to_buffer()?)?, Range::empty());
     Ok(())
 }
 
@@ -83,21 +81,21 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
     #[strategy = proptest::collection::vec(cell_strategy(), 16)] pool: Vec<Data>,
 ) -> proptest::test_runner::TestCaseResult {
     let mut block = Range::new((7, 9), (6 + height, 8 + width));
-    let mut values = pool.iter().cloned();
+    let mut values = pool.into_iter();
     (0..block.height()).for_each(|row| {
         core::iter::zip(&mut block[row], &mut values).for_each(|(cell, value)| *cell = value);
     });
     let mut book = Workbook::new();
     writing::block(book.add_worksheet(), (row_origin, col_origin), &block)?;
-    let loaded = first_sheet(open(book.save_to_buffer()?, None)?)?;
-    let coordinates = (0..height).flat_map(|row| (0..width).map(move |column| (row, column)));
-    coordinates.zip(&pool).try_for_each(|((row, column), expected)| {
-        let target = (row_origin + row, u32::from(col_origin) + column);
-        let actual = loaded.get_value(target).ok_or_else(|| TestCaseError::fail(format!("missing cell ({}, {})", target.0, target.1)))?;
+    let loaded = xlsx_sheet(book.save_to_buffer()?)?;
+    let origin = (row_origin, u32::from(col_origin));
+    prop_assert_eq!((loaded.start(), loaded.get_size()), (Some(origin), block.get_size()));
+    loaded.cells().zip(block.rows().flatten()).try_for_each(|((row, column, actual), expected)| {
+        let at = (row, column);
         match (expected, actual) {
-            (Data::Int(integer), Data::Float(actual)) => prop_assert_eq!(actual.to_bits(), f64::from(i32::try_from(*integer)?).to_bits(), "cell ({}, {})", target.0, target.1),
-            (Data::Float(expected), Data::Float(actual)) => prop_assert!((actual - expected).abs() < 1.0e-9, "cell ({}, {}): {} != {}", target.0, target.1, actual, expected),
-            (expected, actual) => prop_assert_eq!(actual, expected, "cell ({}, {})", target.0, target.1),
+            (Data::Int(integer), Data::Float(actual)) => prop_assert_eq!(actual.to_bits(), f64::from(i32::try_from(*integer)?).to_bits(), "cell {:?} in range at {:?}", at, origin),
+            (Data::Float(expected), Data::Float(actual)) => prop_assert!((actual - expected).abs() < 1.0e-9, "cell {at:?} in range at {origin:?}: {actual} != {expected}"),
+            (expected, actual) => prop_assert_eq!(actual, expected, "cell {:?} in range at {:?}", at, origin),
         }
         Ok(())
     })
@@ -107,29 +105,25 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
 #[case::row((1_048_575, 3), (1, 0), (1_048_576, 3))]
 #[case::column((7, 16_383), (0, 1), (7, 16_384))]
 fn writing_block_does_not_commit_earlier_cells_when_later_cell_exceeds_excel_limits(#[case] origin: (u32, u16), #[case] end: (u32, u32), #[case] refused: (u32, u32)) -> Result<(), Failure> {
-    let mut block = Range::new((0, 0), end);
-    block.set_value((0, 0), Data::Int(9));
-    block.set_value(end, Data::Int(12));
+    let block = Range::from_sparse(vec![Cell::new((0, 0), Data::Int(9)), Cell::new(end, Data::Int(12))])?;
     let mut workbook = Workbook::new();
     let sheet = workbook.add_worksheet();
     sheet.write(origin.0, origin.1, "untouched")?;
     assert_matches!(writing::block(sheet, origin, &block), Err(WorkbooksError::Write { cell, source: XlsxError::RowColumnLimitError }) if cell == refused);
 
-    let range = first_sheet(open(workbook.save_to_buffer()?, None)?)?;
-    assert_eq!(range, grid((origin.0, u32::from(origin.1)), [["untouched".into()]])?);
+    assert_eq!(xlsx_sheet(workbook.save_to_buffer()?)?, grid((origin.0, u32::from(origin.1)), [["untouched".into()]])?);
     Ok(())
 }
 
 #[rstest]
-#[case::before_excel_epoch(Data::DateTimeIso("-000001-01-01T00:00:00".to_owned()), XlsxError::DateTimeRangeError(String::new()))]
-#[case::oversized_utf16(Data::String("😀".repeat(16_384)), XlsxError::MaxStringLengthExceeded)]
-fn writing_block_is_atomic_when_a_later_cell_is_not_encodable_in_excel(#[case] unsupported: Data, #[case] expected_error: XlsxError) -> Result<(), Failure> {
+#[case::before_excel_epoch(Data::DateTimeIso("-000001-01-01T00:00:00".to_owned()), |error: &XlsxError| matches!(error, XlsxError::DateTimeRangeError(_)))]
+#[case::oversized_utf16(Data::String("😀".repeat(16_384)), |error: &XlsxError| matches!(error, XlsxError::MaxStringLengthExceeded))]
+fn writing_block_is_atomic_when_a_later_cell_is_not_encodable_in_excel(#[case] unsupported: Data, #[case] expected_error: fn(&XlsxError) -> bool) -> Result<(), Failure> {
     let block = grid((0, 0), [["changed".into()], [unsupported]])?;
     let mut workbook = Workbook::new();
     let sheet = workbook.add_worksheet();
     sheet.write(2, 4, "original")?;
-    assert_matches!(writing::block(sheet, (2, 4), &block), Err(WorkbooksError::Write { cell: (3, 4), source }) if mem::discriminant(&source) == mem::discriminant(&expected_error));
-    let range = first_sheet(open(workbook.save_to_buffer()?, None)?)?;
-    assert_eq!(range, grid((2, 4), [["original".into()]])?);
+    assert_matches!(writing::block(sheet, (2, 4), &block), Err(WorkbooksError::Write { cell: (3, 4), source }) if expected_error(&source));
+    assert_eq!(xlsx_sheet(workbook.save_to_buffer()?)?, grid((2, 4), [["original".into()]])?);
     Ok(())
 }

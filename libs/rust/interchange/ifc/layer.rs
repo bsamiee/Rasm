@@ -52,14 +52,18 @@ impl<V> Node<V> {
     #[must_use]
     pub fn new(path: Path) -> Self { Self { path, children: IndexMap::new(), inherits: IndexMap::new(), attributes: IndexMap::new() } }
 
-    pub(crate) fn apply(&mut self, Self { children, inherits, attributes, path: _ }: Self) {
+    pub(crate) fn apply(&mut self, Self { children, mut inherits, attributes, path: _ }: Self) {
         self.children.extend(children);
         self.attributes.extend(attributes);
-        inherits.into_iter().for_each(|(name, target)| {
-            let present = target.is_some();
-            let (index, previous) = self.inherits.insert_full(name, target);
-            (!present || previous.flatten().is_none()).then(|| self.inherits.move_index(index, self.inherits.len() - 1));
+        inherits.retain(|name, target| match self.inherits.get_mut(name) {
+            Some(stated @ Some(_)) if target.is_some() => {
+                *stated = target.take();
+                false
+            }
+            Some(_) | None => true,
         });
+        inherits.keys().any(|name| self.inherits.contains_key(name)).then(|| self.inherits.retain(|name, _| !inherits.contains_key(name)));
+        self.inherits.extend(inherits);
     }
 }
 

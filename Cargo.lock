@@ -1535,6 +1535,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cap-tempfile"
+version = "4.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "038b3f6a5d4b5641b1bb99d638eb7a22013de84f81c528d8930de06d7383fbd5"
+dependencies = [
+ "cap-std",
+ "rand 0.9.5",
+ "rustix",
+ "rustix-linux-procfs",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cargo-platform"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6103,6 +6117,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
+name = "iri-string"
+version = "0.7.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63dd64ed620602c31575791a8799dec37451f7787ac6c191be72d74719caa4b4"
+dependencies = [
+ "memchr",
+ "serde",
+]
+
+[[package]]
 name = "ironcalc"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7261,6 +7285,7 @@ name = "mcp-muxer-tests"
 version = "0.0.0"
 dependencies = [
  "backon",
+ "camino",
  "clap",
  "derive_more",
  "fs-err",
@@ -7283,7 +7308,6 @@ dependencies = [
  "serde_path_to_error",
  "sysinfo",
  "tokio",
- "tokio-stream",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -11457,6 +11481,7 @@ dependencies = [
  "futures-core",
  "http",
  "http-body-util",
+ "iri-string",
  "itertools 0.16.0",
  "jiff 1.1.1",
  "jsonschema",
@@ -11474,7 +11499,6 @@ dependencies = [
  "serde_path_to_error",
  "serde_urlencoded",
  "strsim 0.11.1",
- "strum 0.28.0",
  "sysexits",
  "thiserror 2.0.21",
  "tokio",
@@ -11579,7 +11603,6 @@ dependencies = [
  "nonempty-collections",
  "num-complex 0.4.6",
  "num-dual",
- "num-traits",
  "nutype",
  "ordered-float",
  "rasm-stats",
@@ -11628,7 +11651,6 @@ dependencies = [
  "nutype",
  "openblas-src",
  "ordered-float",
- "rasm-stats",
  "rayon",
  "thiserror 2.0.21",
  "typed_floats",
@@ -11650,9 +11672,7 @@ dependencies = [
  "nonempty-collections",
  "proptest",
  "rasm-optimization",
- "rasm-stats",
  "rstest",
- "thiserror 2.0.21",
  "typed_floats",
 ]
 
@@ -11692,6 +11712,7 @@ dependencies = [
  "reqwest",
  "rsa",
  "secrecy",
+ "smallvec 1.16.6",
  "stacksafe",
  "strict-num 0.2.0",
  "strum 0.28.0",
@@ -11759,6 +11780,7 @@ dependencies = [
  "nonempty-collections",
  "num-complex 0.4.6",
  "spade",
+ "static_aabb2d_index",
  "thiserror 2.0.21",
  "typed_floats",
  "validated",
@@ -11786,7 +11808,6 @@ dependencies = [
 name = "rasm-proximity"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
  "derive-where",
  "derive_more",
  "glamx",
@@ -11864,6 +11885,7 @@ name = "rasm-site"
 version = "0.1.0"
 dependencies = [
  "derive_more",
+ "fs-err",
  "gauss-quad",
  "geo",
  "geo-types",
@@ -11981,10 +12003,10 @@ dependencies = [
  "enum-map",
  "file-id",
  "fs-err",
+ "indexmap 2.15.0",
  "itertools 0.16.0",
  "jiff 1.1.1",
  "libproc",
- "log",
  "nix",
  "nonempty-collections",
  "nutype",
@@ -12003,7 +12025,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-appender",
  "tracing-core",
  "tracing-log",
  "tracing-opentelemetry",
@@ -12071,6 +12092,7 @@ name = "rasm-typst"
 version = "0.1.0"
 dependencies = [
  "cap-std",
+ "cap-tempfile",
  "derive_more",
  "ecow",
  "indexmap 2.15.0",
@@ -14256,12 +14278,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "symlink"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7973cce6668464ea31f176d85b13c7ab3bba2cb3b77a2ed26abd7801688010a"
-
-[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15035,19 +15051,6 @@ dependencies = [
  "pin-project-lite",
  "tracing-attributes",
  "tracing-core",
-]
-
-[[package]]
-name = "tracing-appender"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "050686193eb999b4bb3bc2acfa891a13da00f79734704c4b8b4ef1a10b368a3c"
-dependencies = [
- "crossbeam-channel",
- "symlink",
- "thiserror 2.0.21",
- "time",
- "tracing-subscriber",
 ]
 
 [[package]]

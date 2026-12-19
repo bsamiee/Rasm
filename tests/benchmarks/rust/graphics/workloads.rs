@@ -1,7 +1,7 @@
 use core::cmp;
 
 use kurbo::{Point, Shape};
-use rasm_bench::{Case, must};
+use rasm_bench::{Case, Refuse as _, Refused, digest, must};
 use rasm_drawing::strokes::Pen;
 use rasm_drawing::{Cmyk, Color, Element, Path};
 use typed_floats::as_const;
@@ -26,6 +26,14 @@ fn key(ends: [Point; 2]) -> Option<[u64; 4]> {
     let [[x0, y0], [x1, y1]] = cmp::minmax(first, second);
     Some([x0, y0, x1, y1])
 }
+
+fn ordered_keys<const N: usize>(keys: impl IntoIterator<Item = Option<[u64; N]>>, fact: &'static str) -> Result<Vec<[u64; N]>, Refused> {
+    let mut keys = keys.into_iter().collect::<Option<Vec<_>>>().or_refuse(fact)?;
+    keys.sort_unstable();
+    Ok(keys)
+}
+
+fn key_digest<const N: usize>(keys: &[[u64; N]]) -> u64 { digest(keys.iter().flatten().map(|word| word.to_le_bytes())) }
 
 fn stroke_paths(elements: &[Element]) -> impl Iterator<Item = &Path> + Clone {
     elements.iter().filter_map(|element| match element {

@@ -12,6 +12,7 @@ use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::pty::{Winsize, openpty};
 use nix::sys::termios::{LocalFlags, SetArg, Termios, tcgetattr, tcsetattr};
+use rasm_testing::process::isolated;
 use rstest::rstest;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -40,7 +41,7 @@ struct Pty {
 
 impl Pty {
     #[expect(unsafe_code, reason = "the registered File owns the PTY master for the lifetime of AsyncFd")]
-    fn started(columns: u16, args: &[&str]) -> io::Result<Self> {
+    async fn started(columns: u16, args: &[&str]) -> io::Result<Self> {
         let terminal = openpty(&Winsize { ws_row: ROWS.get(), ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 }, None)?;
         fcntl(&terminal.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
         let master = unsafe { AsyncFd::register(File::from(terminal.master)) }?;
@@ -49,7 +50,21 @@ impl Pty {
         tcsetattr(&terminal.slave, SetArg::TCSANOW, &cooked)?;
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
         let child = fixture(directory.path()).args(args).stdin(Stdio::from(terminal.slave.try_clone()?)).stdout(Stdio::from(terminal.slave.try_clone()?)).stderr(Stdio::piped()).spawn()?;
-        Ok(Self { child, master, slave: terminal.slave, cooked, parser: Parser::new(ROWS, NonZero::try_from(columns).map_err(io::Error::other)?, 0), transcript: Vec::new(), _directory: directory })
+        let parser = Parser::new(ROWS, NonZero::try_from(columns).map_err(io::Error::other)?, 0);
+        let mut pty = Self { child, master, slave: terminal.slave, cooked, parser, transcript: Vec::new(), _directory: directory };
+        pty.awaited("first complete frame", |screen| {
+            screen.alternate_screen() && {
+                let contents = screen.contents();
+                contents.contains("fixture:ready") && contents.contains("F2 logs")
+            }
+        })
+        .await?;
+        let raw = tcgetattr(&pty.slave)?;
+        assert_eq!(raw.local_flags.intersection(LocalFlags::ECHO | LocalFlags::ICANON), LocalFlags::empty());
+        let stderr = pty.child.stderr.as_ref().ok_or_else(|| io::Error::other("fixture stderr not piped"))?;
+        let mut descriptors = [PollFd::new(stderr.as_fd(), PollFlags::POLLIN)];
+        assert_eq!(poll(&mut descriptors, PollTimeout::ZERO)?, 0, "held telemetry must not reach stderr while alternate screen is active");
+        Ok(pty)
     }
 
     async fn awaited(&mut self, description: &str, reached: impl Fn(&Screen) -> bool) -> io::Result<()> {
@@ -70,22 +85,6 @@ impl Pty {
         timeout(LIMIT, read.try_collect::<()>()).await.map_err(|_| stalled(io::ErrorKind::TimedOut, self.parser.screen()))?
     }
 
-    async fn ready(&mut self) -> io::Result<()> {
-        self.awaited("first complete frame", |screen| {
-            screen.alternate_screen() && {
-                let contents = screen.contents();
-                contents.contains("fixture:ready") && contents.contains("F2 logs")
-            }
-        })
-        .await?;
-        let raw = tcgetattr(&self.slave)?;
-        assert_eq!(raw.local_flags.intersection(LocalFlags::ECHO | LocalFlags::ICANON), LocalFlags::empty());
-        let stderr = self.child.stderr.as_ref().ok_or_else(|| io::Error::other("fixture stderr not piped"))?;
-        let mut descriptors = [PollFd::new(stderr.as_fd(), PollFlags::POLLIN)];
-        assert_eq!(poll(&mut descriptors, PollTimeout::ZERO)?, 0, "held telemetry must not reach stderr while alternate screen is active");
-        Ok(())
-    }
-
     async fn send(&mut self, input: &[u8], description: &str, reached: impl Fn(&Screen) -> bool) -> io::Result<()> {
         let writes = stream::try_unfold(input, async |rest| match rest {
             [] => Ok::<_, io::Error>(None),
@@ -99,7 +98,7 @@ impl Pty {
         self.awaited(description, reached).await
     }
 
-    async fn finished(mut self, input: &[u8]) -> io::Result<Output> {
+    async fn finished(mut self, input: &[u8], code: i32) -> io::Result<Output> {
         self.send(input, "alternate screen release", |screen| !screen.alternate_screen()).await?;
         let output = timeout(LIMIT, self.child.wait_with_output()).await.map_err(io::Error::other)??;
         assert_eq!(tcgetattr(&self.slave)?, self.cooked, "terminal must regain its original cooked attributes");
@@ -110,6 +109,7 @@ impl Pty {
             "alternate screen, paste, focus and mouse modes must be entered and left once"
         );
         assert!(!self.parser.screen().hide_cursor(), "terminal cursor must be restored");
+        assert_eq!(output.status.code(), Some(code), "{}", String::from_utf8_lossy(&output.stderr));
         Ok(output)
     }
 }
@@ -117,7 +117,7 @@ impl Pty {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn fixture(directory: &Path) -> Command {
-    let mut command = rasm_testing::isolated(env!("CARGO_BIN_EXE_tui-fixture"), directory);
+    let mut command = isolated(env!("CARGO_BIN_EXE_tui-fixture"), directory);
     command.env("TERM", "xterm-256color").args(["--log-target", "stderr", "--sdk-disabled", "true", "--color", "never"]);
     command
 }
@@ -151,21 +151,18 @@ async fn detached_stdout_refuses_to_enter_terminal() -> io::Result<()> {
 #[case::narrow(45, 46, vec!["m mark  p fail  q stop  Control+c quit", "Control+z suspend  F1 keys  F2 logs"])]
 #[tokio::test]
 async fn footer_coalesces_hints_without_losing_actions(#[case] columns: u16, #[case] body: u16, #[case] footer: Vec<&str>) -> io::Result<()> {
-    let mut pty = Pty::started(columns, &[])?;
-    pty.ready().await?;
+    let pty = Pty::started(columns, &[]).await?;
     let rows = pty.parser.screen().rows(0, columns).collect::<Vec<_>>();
     assert_eq!(rows.first().map(String::as_str), Some(format!("fixture:ready | level:info | body:{body}").as_str()));
     assert_eq!(rows[usize::from(body)..], footer);
-    let output = pty.finished(b"\x03").await?;
-    assert_eq!(output.status.code(), Some(0));
+    let output = pty.finished(b"\x03", 0).await?;
     assert_eq!(bodies(&output)?, ["held-session-record"]);
     Ok(())
 }
 
 #[tokio::test]
 async fn builtin_panes_toggle_and_log_actions_only_apply_in_logs() -> io::Result<()> {
-    let mut pty = Pty::started(160, &[])?;
-    pty.ready().await?;
+    let mut pty = Pty::started(160, &[]).await?;
     pty.send(b"\x1b[1;2A", "Shift+Up forwarded with no pane", |screen| screen.contents().contains("fixture:unbound-up | level:info")).await?;
 
     pty.send(b"\x1bOP", "key pane and key table", |screen| {
@@ -200,16 +197,14 @@ async fn builtin_panes_toggle_and_log_actions_only_apply_in_logs() -> io::Result
     pty.send(b"\x1b[5;2~", "Shift+PageUp forwarded after closing logs", |screen| screen.contents().contains("fixture:unbound-older | level:info")).await?;
     pty.send(b"\x1b[6;2~", "Shift+PageDown forwarded after closing logs", |screen| screen.contents().contains("fixture:unbound-newer | level:info")).await?;
     pty.send(b"\x1b[1;2F", "Shift+End forwarded after closing logs", |screen| screen.contents().contains("fixture:unbound-newest | level:info")).await?;
-    let output = pty.finished(b"\x03").await?;
-    assert_eq!(output.status.code(), Some(0));
+    let output = pty.finished(b"\x03", 0).await?;
     assert_eq!(bodies(&output)?, ["held-session-record", "debug-session-record"]);
     Ok(())
 }
 
 #[tokio::test]
 async fn program_overrides_shadow_default_quit_and_keys_actions() -> io::Result<()> {
-    let mut pty = Pty::started(100, &["--override-bindings"])?;
-    pty.ready().await?;
+    let mut pty = Pty::started(100, &["--override-bindings"]).await?;
     let footer = pty.parser.screen().contents();
     assert!(footer.contains("Control+c override-quit"), "override must be listed in the footer: {footer}");
     assert!(!footer.contains("Control+c quit"), "shadowed builtin must not be listed: {footer}");
@@ -219,18 +214,14 @@ async fn program_overrides_shadow_default_quit_and_keys_actions() -> io::Result<
         contents.contains("fixture:overrode-help") && !contents.contains("┌keys")
     })
     .await?;
-    let output = pty.finished(b"q").await?;
-    assert_eq!(output.status.code(), Some(0));
+    let output = pty.finished(b"q", 0).await?;
     assert_eq!(bodies(&output)?, ["held-session-record"]);
     Ok(())
 }
 
 #[tokio::test]
 async fn update_panic_restores_terminal_and_flushes_held_telemetry_once() -> io::Result<()> {
-    let mut pty = Pty::started(100, &[])?;
-    pty.ready().await?;
-    let output = pty.finished(b"p").await?;
-    assert_eq!(output.status.code(), Some(101));
+    let output = Pty::started(100, &[]).await?.finished(b"p", 101).await?;
     assert_eq!(bodies(&output)?.iter().filter(|&body| body == "held-session-record").count(), 1);
     assert!(String::from_utf8_lossy(&output.stderr).contains("fixture deliberate panic"), "panic must originate in Program::update");
     Ok(())
@@ -251,8 +242,7 @@ async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()
             .map(|index| (index, index))
             .reduce(|(low, high), (index, _)| (low.min(index), high.max(index)))
     };
-    let mut pty = Pty::started(160, &["--history-count", "40"])?;
-    pty.ready().await?;
+    let mut pty = Pty::started(160, &["--history-count", "40"]).await?;
     pty.send(b"\x1bOQ", "latest records initially visible", |screen| {
         let contents = screen.contents();
         contents.contains("history: 39") && contents.contains("held-session-record")
@@ -265,16 +255,13 @@ async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()
     pty.send(b"\x1b[6;2~", "newer page", |screen| history_bounds(screen).is_some_and(|(first, last)| first > older.0 && last > older.1)).await?;
     pty.send(b"\x1b[5;2~", "older page again", is_older).await?;
     pty.send(b"\x1b[1;2F", "newest page restored", |screen| screen.contents().contains("held-session-record")).await?;
-    assert_eq!(pty.finished(b"q").await?.status.code(), Some(0));
+    pty.finished(b"q", 0).await?;
     Ok(())
 }
 
 #[tokio::test]
 async fn history_retains_the_most_recent_records_in_order() -> io::Result<()> {
-    let mut pty = Pty::started(100, &["--history-count", "300"])?;
-    pty.ready().await?;
-    let output = pty.finished(b"q").await?;
-    assert_eq!(output.status.code(), Some(0));
+    let output = Pty::started(100, &["--history-count", "300"]).await?.finished(b"q", 0).await?;
     let expected = (45..300).map(|index| format!("history-{index:03}")).chain(iter::once("held-session-record".to_owned())).collect::<Vec<_>>();
     assert_eq!(bodies(&output)?, expected);
     Ok(())

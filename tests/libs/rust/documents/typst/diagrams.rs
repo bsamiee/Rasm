@@ -70,19 +70,14 @@ totally_invalid_mermaid_keyword ???
         .output
         .pages()
         .par_iter()
-        .flat_map_iter(|page| page.frame.items().map(|(_, item)| item))
+        .flat_map_iter(|page| page.frame.items())
         .flat_map(|root| {
-            walk_tree_prefix(root, |&item| {
-                match item {
-                    FrameItem::Group(group) => Some(group.frame.items()),
-                    _ => None,
-                }
-                .into_iter()
-                .flatten()
-                .map(|(_, child)| child)
+            walk_tree_prefix(root, |(_, item)| match item {
+                FrameItem::Group(group) => group.frame.items(),
+                _ => [].iter(),
             })
         })
-        .filter_map(|item| match item {
+        .filter_map(|(_, item)| match item {
             FrameItem::Image(image, ..) => image.alt().map(Either::Left),
             FrameItem::Text(text) => Some(Either::Right(text.text.as_str())),
             _ => None,

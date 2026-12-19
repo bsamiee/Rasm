@@ -1,5 +1,7 @@
 use core::num::NonZero;
-use core::pin::pin;
+use core::pin::{Pin, pin};
+use core::str;
+use core::task::{Poll, ready};
 use core::time::Duration;
 use std::error::Report;
 use std::ffi::OsString;
@@ -17,8 +19,6 @@ use std::{env, thread};
 use bstr::ByteSlice as _;
 use futures::{TryStreamExt as _, stream};
 #[cfg(unix)]
-use itertools::iproduct;
-#[cfg(unix)]
 use nix::sys::signal::{SIGHUP, SIGINT, SIGTERM, SigSet, SigmaskHow, pthread_sigmask};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 #[cfg(windows)]
@@ -29,9 +29,9 @@ use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 #[cfg(unix)]
 use rustix::process::Signal;
 #[cfg(unix)]
-use socket2::{SockRef, Socket};
+use socket2::SockRef;
 use thiserror::Error;
-use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, BufReader};
+use tokio::io::{AsyncBufRead as _, AsyncRead, AsyncWrite, BufReader};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::process::Command;
@@ -54,15 +54,12 @@ static LEADER: extern "C" fn() = {
                 (Some(Ok(nanos)), Ok(_)) => Duration::from_nanos(nanos),
                 (Some(Err(_)) | None, _) | (_, Err(_)) => Duration::ZERO,
             };
-            let status = [Signal::TERM, Signal::KILL]
-                .map(|signal| {
-                    thread::sleep(pause);
-                    rustix::process::kill_current_process_group(signal)
-                })
-                .into_iter()
-                .rev()
-                .find_map(Result::err)
-                .map_or(rustix::process::EXIT_SUCCESS, rustix::io::Errno::raw_os_error);
+            let signal = |signal| {
+                thread::sleep(pause);
+                rustix::process::kill_current_process_group(signal)
+            };
+            let terminated = signal(Signal::TERM);
+            let status = signal(Signal::KILL).and(terminated).err().map_or(rustix::process::EXIT_SUCCESS, rustix::io::Errno::raw_os_error);
             unsafe { nix::libc::_exit(status) }
         });
     }
@@ -122,8 +119,11 @@ impl Group {
             unix =>
                 try bikeshed io::Result<_> {
                     let (near, far) = net::UnixStream::pair()?;
-                    iproduct!([&near, &far], [Socket::set_send_buffer_size as fn(&Socket, usize) -> io::Result<()>, Socket::set_recv_buffer_size])
-                        .try_for_each(|(socket, size)| size(&SockRef::from(socket), buffer.get()))?;
+                    [&near, &far].into_iter().try_for_each(|socket| {
+                        let socket = SockRef::from(socket);
+                        socket.set_send_buffer_size(buffer.get())?;
+                        socket.set_recv_buffer_size(buffer.get())
+                    })?;
                     near.set_nonblocking(true)?;
                     let (reader, writer) = UnixStream::from_std(near)?.into_split();
                     command.stdin(OwnedFd::from(far.try_clone()?)).stdout(OwnedFd::from(far));
@@ -204,30 +204,41 @@ pub async fn lines<R>(input: R, limit: u64, mut each: impl FnMut(&str))
 where R: AsyncRead + Unpin {
     let budget = limit.saturating_cast::<usize>();
     let kept = budget.checked_sub(1).map_or(0, |last| last.saturating_add(char::MAX_LEN_UTF8));
-    let emit = |bytes: &[u8]| {
-        let bounded = &bytes[..bytes.len().min(kept)];
-        (!bounded.is_empty()).then(|| {
-            let text = String::from_utf8_lossy(bounded.strip_suffix(b"\n").map_or(bounded, |text| text.strip_suffix(b"\r").unwrap_or(text)));
+    let (mut reader, mut carried, mut lossy) = (BufReader::new(input), Vec::new(), String::new());
+    let mut emit = |line: &[u8]| {
+        (!line.is_empty()).then(|| {
+            let bytes = line.strip_suffix(b"\n").map_or(line, |text| text.strip_suffix(b"\r").unwrap_or(text));
+            let text = match str::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(_) => {
+                    lossy.clear();
+                    bytes.to_str_lossy_into(&mut lossy);
+                    &lossy
+                }
+            };
             each(text.split_at(text.floor_char_boundary(budget)).0);
         });
     };
-    stream::try_unfold((BufReader::new(input), Vec::new(), emit, kept), async |(mut reader, mut line, mut deliver, capacity)| {
-        let chunk = reader.fill_buf().await?;
-        let count = chunk.len();
-        chunk.lines_with_terminator().chain((count == 0).then_some(&[][..])).for_each(|part| {
-            let bounded = &part[..part.len().min(capacity.saturating_sub(line.len()))];
-            match (line.is_empty(), part.is_empty() || part.ends_with(b"\n")) {
-                (true, true) => deliver(part),
-                (false, true) => {
-                    line.extend_from_slice(bounded);
-                    deliver(&line);
-                    line.clear();
+    let mut scanned = |chunk: &[u8]| {
+        chunk.lines_with_terminator().chain(chunk.is_empty().then_some(&[][..])).for_each(|part| {
+            let bounded = &part[..part.len().min(kept.saturating_sub(carried.len()))];
+            match part {
+                [] | [.., b'\n'] if carried.is_empty() => emit(bounded),
+                [] | [.., b'\n'] => {
+                    carried.extend_from_slice(bounded);
+                    emit(&carried);
+                    carried.clear();
                 }
-                (_, false) => line.extend_from_slice(bounded),
+                _ => carried.extend_from_slice(bounded),
             }
         });
-        reader.consume(count);
-        Ok::<_, io::Error>((count != 0).then_some(((), (reader, line, deliver, capacity))))
+    };
+    stream::poll_fn(|context| {
+        let chunk = ready!(Pin::new(&mut reader).poll_fill_buf(context))?;
+        scanned(chunk);
+        let count = chunk.len();
+        Pin::new(&mut reader).consume(count);
+        Poll::Ready((count != 0).then_some(Ok::<_, io::Error>(())))
     })
     .try_collect::<()>()
     .await

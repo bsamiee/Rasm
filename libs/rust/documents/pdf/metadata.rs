@@ -45,8 +45,7 @@ where
         .into_iter()
         .map(|(index, fields)| sheets.get(index).copied().map(|sheet| (sheet, fields)).ok_or((Subject::Page(index), PdfError::Page { index, count: sheets.len() })))
         .collect::<Validated<Vec<_>, _>>()
-        .ok()
-        .map_err(PdfError::Refused)?;
+        .ok()?;
     let changed = placed.into_iter().try_fold(BTreeMap::<ObjectId, Dictionary>::new(), |mut changed, (page, fields)| {
         let reference = Object::Reference(page);
         let (resolved, original) = prior.dereference(&reference)?;

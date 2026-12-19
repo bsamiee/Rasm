@@ -9,8 +9,9 @@ use linesweeper::topology::{BinaryWindingNumber, Contour, ContourIdx, OneOfTwo, 
 use linesweeper::{BinaryOp, Error, FillRule};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
+use crate::paths::finite;
 use crate::strokes::MiterLimit;
-use crate::{LineworkError, Placement, Side, finite};
+use crate::{LineworkError, Placement, Side};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

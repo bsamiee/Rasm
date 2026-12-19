@@ -1,6 +1,6 @@
 use core::time::Duration;
 use std::collections::HashSet;
-use std::sync::mpsc::{self, RecvTimeoutError, SendError};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::nonpoison::Mutex;
 use std::thread;
 use std::time::Instant;
@@ -29,11 +29,20 @@ use tracing_subscriber::layer::Filter;
 use tracing_subscriber::registry::LookupSpan;
 use validated::Validated;
 
-use crate::{ObservabilityError, PANIC, Signal};
+use crate::events::PANIC;
+use crate::{ObservabilityError, spans};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SDK: &str = "opentelemetry";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, derive_more::Display, enum_map::Enum)]
+#[display(rename_all = "lowercase")]
+pub enum Signal {
+    Traces,
+    Metrics,
+    Logs,
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -56,7 +65,7 @@ impl Providers {
         Self {
             tracer: match spans {
                 Some(exporter) => tracer.with_batch_exporter(exporter),
-                None => tracer.with_sampler(Sampler::ParentBased(Box::new(Sampler::AlwaysOff))),
+                None => tracer.with_sampler(Sampler::parent_based(Sampler::AlwaysOff)),
             }
             .build(),
             meter: metrics.map(|exporter| SdkMeterProvider::builder().with_resource(resource.clone()).with_periodic_exporter(exporter).build()),
@@ -66,8 +75,8 @@ impl Providers {
     }
 
     pub fn otlp(exported: EnumMap<Signal, bool>, resource: &Resource) -> Result<Self, NEVec<ObservabilityError>> {
-        fn built<B>(exported: EnumMap<Signal, bool>, signal: Signal, build: impl FnOnce() -> Result<B, ExporterBuildError>) -> Validated<Option<B>, ObservabilityError> {
-            exported[signal].then(build).transpose().map_err(|source| ObservabilityError::Exporter { signal, source }).into()
+        fn built<B>(selected: EnumMap<Signal, bool>, signal: Signal, build: impl FnOnce() -> Result<B, ExporterBuildError>) -> Validated<Option<B>, ObservabilityError> {
+            selected[signal].then(build).transpose().map_err(|source| ObservabilityError::Exporter { signal, source }).into()
         }
         built(exported, Signal::Traces, || SpanExporter::builder().build())
             .map3(built(exported, Signal::Metrics, || MetricExporter::builder().build()), built(exported, Signal::Logs, || LogExporter::builder().build()), |spans, metrics, records| {
@@ -85,39 +94,43 @@ impl Providers {
             .with_targets(TRANSPORT.map(|target| (target, LevelFilter::WARN)))
             .with_target("tower_http", LevelFilter::TRACE)
             .with_target(SDK, LevelFilter::OFF);
-        let tracer = self.tracer.tracer_with_scope(crate::scope(env!("CARGO_PKG_NAME")));
+        let tracer = self.tracer.tracer_with_scope(spans::scope(env!("CARGO_PKG_NAME")));
         let spans = tracing_opentelemetry::layer().with_tracer(tracer).with_filter(filter_fn(|metadata| metadata.is_span() || *metadata.level() <= Level::WARN));
         spans.and_then(self.logger.as_ref().map(OpenTelemetryTracingBridge::new)).with_filter(exported)
     }
 
-    #[expect(clippy::disallowed_methods, reason = "Synchronous recv_timeout measures real monotonic time even when the Tokio clock is paused")]
+    #[expect(clippy::disallowed_methods, reason = "Synchronous shutdown uses the real deadline even when the Tokio clock is paused")]
     pub fn shutdown(&self, limit: Duration) -> Result<(), NEVec<ObservabilityError>> {
         let started = Instant::now();
-        let stops = EnumMap::<Signal, fn(&Self, Duration) -> OTelSdkResult>::from_array([
-            |providers, timeout| providers.tracer.shutdown_with_timeout(timeout),
-            |providers, timeout| providers.meter.as_ref().map_or(Ok(()), |meter| meter.shutdown_with_timeout(timeout)),
-            |providers, timeout| providers.logger.as_ref().map_or(Ok(()), |logger| logger.shutdown_with_timeout(timeout)),
-        ]);
-        self.exported
-            .map(|signal, exported| {
-                exported.then(|| {
-                    let (providers, (sent, stopped)) = (self.clone(), mpsc::sync_channel(1));
-                    thread::Builder::new()
-                        .spawn(move || {
-                            let (Ok(()) | Err(SendError(_))) = sent.send(stops[signal](&providers, limit));
-                        })
-                        .map(|_detached| stopped)
+        let remaining = move || limit.saturating_sub(started.elapsed());
+        let stop = move |providers: Self, signal| {
+            let timeout = remaining();
+            match signal {
+                Signal::Traces => providers.tracer.shutdown_with_timeout(timeout),
+                Signal::Metrics => providers.meter.as_ref().map_or(Ok(()), |meter| meter.shutdown_with_timeout(timeout)),
+                Signal::Logs => providers.logger.as_ref().map_or(Ok(()), |logger| logger.shutdown_with_timeout(timeout)),
+            }
+        };
+        let start = |signal| {
+            let (providers, (sent, stopped)) = (self.clone(), mpsc::channel());
+            thread::Builder::new()
+                .spawn(move || {
+                    let _completion = sent;
+                    stop(providers, signal)
                 })
-            })
+                .map(|worker| (worker, stopped))
+        };
+        self.exported
+            .map(|signal, exported| exported.then(|| start(signal)))
             .into_iter()
             .filter_map(|(signal, spawned)| Some((signal, spawned?)))
             .map(|(signal, spawned)| {
-                let stopped = spawned.map_err(|source| ObservabilityError::Thread { signal, source })?;
-                let outcome = stopped.recv_timeout(limit.saturating_sub(started.elapsed())).map_err(|source| match source {
-                    RecvTimeoutError::Timeout => OTelSdkError::Timeout(limit),
-                    RecvTimeoutError::Disconnected => OTelSdkError::InternalFailure(source.to_string()),
-                });
-                outcome.flatten().map_err(|source| ObservabilityError::Provider { signal, source })
+                let (worker, stopped) = spawned.map_err(|source| ObservabilityError::Thread { signal, source })?;
+                match stopped.recv_timeout(remaining()) {
+                    Err(RecvTimeoutError::Timeout) => Err(OTelSdkError::Timeout(limit)),
+                    Ok(()) | Err(RecvTimeoutError::Disconnected) => worker.join().unwrap_or_else(|_| Err(OTelSdkError::InternalFailure(format!("{signal} shutdown thread panicked")))),
+                }
+                .map_err(|source| ObservabilityError::Provider { signal, source })
             })
             .collect::<Validated<(), _>>()
             .ok()

@@ -12,11 +12,10 @@ use uom::si::angle::degree;
 use uom::si::f64::Angle;
 use validated::Validated;
 
-use super::{Cell, RESOLUTION};
+use super::{Cell, GRID_RELATIVE, RESOLUTION};
 use crate::Malformed;
 
 pub(super) fn rotated(grid: &Grid, rotation: &Rotation) -> Result<(Rotation3<f64>, bool), Malformed> {
-    const GRID_RELATIVE: u8 = 0b0000_1000;
     let unit = match (grid.initial_production_domain_basic_angle, grid.basic_angle_subdivisions) {
         (0, _) => Some(RESOLUTION),
         (_, 0 | u32::MAX) => None,
@@ -30,7 +29,7 @@ pub(super) fn rotated(grid: &Grid, rotation: &Rotation) -> Result<(Rotation3<f64
     Ok((basis, grid.resolution_and_component_flags.0 & GRID_RELATIVE != 0))
 }
 
-pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTemplate, relative: bool, locations: &[(f64, f64)]) -> Result<Vec<Option<Cell<(usize, usize)>>>, Malformed> {
+pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTemplate, relative: bool, locations: &[(f64, f64)]) -> Result<Vec<Cell<(usize, usize)>>, Malformed> {
     const ANGLE: f64 = 1.0e-6;
     const SPACING: f64 = 1.0e-3;
     (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
@@ -39,13 +38,21 @@ pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTempl
         [(dx, scanning.scans_positively_for_i()), (dy, scanning.scans_positively_for_j())].map(|(step, positive)| f64::from(step) * SPACING * directed(positive))
     };
     let radians = |longitude: f64, latitude: f64| (longitude.to_radians(), latitude.to_radians());
-    let locate = |projection: &dyn Project, first: (f64, f64), [dx, dy]: [f64; 2]| -> Result<Vec<Option<Cell<(usize, usize)>>>, Malformed> {
+    let locate = |projection: &dyn Project, first: (f64, f64), [dx, dy]: [f64; 2]| -> Result<Vec<Cell<(usize, usize)>>, Malformed> {
+        ([dx, dy].into_iter().all(|step| step.is_finite() && step != 0.0)).ok_or(Malformed::Grid)?;
         let forward = |point: (f64, f64)| projection.project(&point, false).map_err(Malformed::Projection);
         let origin = forward(first)?;
         let cell = |at: f64, count: usize| {
-            (0.0..=(count - 1) as f64).contains(&at).then(|| {
-                let lower = at.floor().to_int_saturating::<usize>().min(count - 2);
-                (lower, at - lower as f64)
+            let last = (count - 1) as f64;
+            let nearest = at.round();
+            let relative_error = 8.0 * f64::EPSILON * last;
+            let position = match nearest {
+                node if (at - node).abs() <= relative_error => node,
+                _ => at,
+            };
+            (0.0..=last).contains(&position).then(|| {
+                let lower = position.floor().to_int_saturating::<usize>().min(count - 2);
+                ([lower, lower + 1], position - lower as f64)
             })
         };
         let meridian = |longitude| -> Result<_, Malformed> {
@@ -58,11 +65,9 @@ pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTempl
             .map(|&(latitude, longitude)| -> Result<_, Malformed> {
                 let site = radians(longitude, latitude);
                 let (x, y) = forward(site)?;
+                let (rows, columns) = cell((y - origin.1) / dy, nj).zip(cell((x - origin.0) / dx, ni)).ok_or(Malformed::Outside)?;
                 let rotation = relative.then(|| meridian(site.0)).transpose()?;
-                Ok(cell((y - origin.1) / dy, nj).zip(cell((x - origin.0) / dx, ni)).map(|((south, row_at), (west, column_at))| {
-                    let (upper, right) = (south + 1, west + 1);
-                    Cell::new([(south, west), (south, right), (upper, west), (upper, right)], [row_at, column_at], rotation)
-                }))
+                Ok(Cell::new(rows, columns, rotation))
             })
             .collect()
     };
@@ -107,7 +112,7 @@ pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTempl
     }
 }
 
-pub(super) fn geographic<G>(grid: &G, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Option<Cell<(usize, usize)>>>, Malformed>
+pub(super) fn geographic<G>(grid: &G, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Cell<(usize, usize)>>, Malformed>
 where G: GridPointIndex + LatLons {
     let full = Angle::FULL_TURN.get::<degree>();
     let (ni, nj) = grid.grid_shape();
@@ -123,24 +128,27 @@ where G: GridPointIndex + LatLons {
     latitudes.sort_by(|south, north| south.1.total_cmp(&north.1));
     meridians.iter_mut().for_each(|(_, longitude)| *longitude = sign.mul_add((sign * (*longitude - origin)).rem_euclid(full), origin));
     meridians.sort_by(|west, east| west.1.total_cmp(&east.1));
-    meridians.dedup_by(|east, west| east.1 - west.1 < RESOLUTION);
+    let angular_error = 8.0 * f64::EPSILON * full;
+    meridians.dedup_by(|east, west| east.1 - west.1 <= angular_error);
     let closing = meridians.first().zip(meridians.get(1)).zip(meridians.last()).and_then(|((&(column, first), &(_, next)), &(_, last))| {
         let step = next - first;
         ((first + full - last - step).abs() < step / 2.0).then_some((column, first + full))
     });
     meridians.extend(closing);
     let bracket = |axis: &[(usize, f64)], at: f64| {
-        (axis.first()?.1..=axis.last()?.1)
-            .contains(&at)
-            .then(|| {
-                let index = axis.partition_point(|&(_, node)| node < at).saturating_sub(1).min(axis.len().saturating_sub(2));
-                let &[(lower, start), (upper, end)] = axis.get(index..)?.first_chunk()?;
-                (start < end).then_some(([lower, upper], (at - start) / (end - start)))
-            })
-            .flatten()
+        let (first, last) = (axis.first()?.1, axis.last()?.1);
+        let aligned = (first - angular_error..=last + angular_error).contains(&at).then(|| at.clamp(first, last))?;
+        let index = axis.partition_point(|&(_, node)| node < aligned).saturating_sub(1).min(axis.len().saturating_sub(2));
+        let &[(lower, start), (upper, end)] = axis.get(index..)?.first_chunk()?;
+        let share = match aligned {
+            node if node - start <= angular_error => 0.0,
+            node if end - node <= angular_error => 1.0,
+            node => (node - start) / (end - start),
+        };
+        Some(([lower, upper], share))
     };
     (latitudes.len() >= 2 && meridians.len() >= 2 && latitudes.is_sorted_by(|south, north| south.1 < north.1)).ok_or(Malformed::Grid)?;
-    Ok(locations
+    locations
         .iter()
         .map(|&(latitude, longitude)| {
             let (latitude, longitude, rotation) = basis.map_or((latitude, longitude, None), |(basis, relative)| {
@@ -158,12 +166,16 @@ where G: GridPointIndex + LatLons {
                 });
                 (native_latitude.to_degrees(), native_longitude.to_degrees(), rotation)
             });
-            let longitude = meridians.first().map_or(longitude, |&(_, first)| first + (longitude - first).rem_euclid(full));
-            bracket(&latitudes, latitude)
-                .zip(bracket(&meridians, longitude))
-                .map(|(([south, north], row), ([west, east], column))| Cell::new([(south, west), (south, east), (north, west), (north, east)], [row, column], rotation))
+            let longitude = meridians.first().map_or(longitude, |&(_, first)| {
+                let displacement = (longitude - first).rem_euclid(full);
+                match displacement {
+                    wrapped if full - wrapped <= angular_error => first,
+                    _ => first + displacement,
+                }
+            });
+            bracket(&latitudes, latitude).zip(bracket(&meridians, longitude)).map(|(rows, columns)| Cell::new(rows, columns, rotation)).ok_or(Malformed::Outside)
         })
-        .collect())
+        .collect()
 }
 
 fn directed(positive: bool) -> f64 { f64::from(positive).mul_add(2.0, -1.0) }

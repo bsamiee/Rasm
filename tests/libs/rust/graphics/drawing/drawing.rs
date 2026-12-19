@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, default_field_values, deref_patterns)]
+#![feature(array_try_map, cmp_minmax, default_field_values, deref_patterns)]
 
 use std::sync::Arc;
 

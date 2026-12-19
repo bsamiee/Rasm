@@ -3,7 +3,7 @@ use core::assert_matches;
 use proptest::{prop_assert_eq, property_test};
 use rasm_bcf::visualization::{FieldOfView, Image, ImageFormat};
 use rasm_bcf::{Alphabet, BcfError, Constraint, IfcGuid, Text};
-use rasm_testing::PNG_1X1;
+use rasm_testing::fixtures::PNG_1X1;
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;

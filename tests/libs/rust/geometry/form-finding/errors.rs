@@ -15,3 +15,7 @@ pub(super) enum Failure {
         found: usize,
     },
 }
+
+impl Failure {
+    pub(super) fn start_outcomes<T, const N: usize>(outcomes: Vec<T>) -> Result<[T; N], Self> { <[T; N]>::try_from(outcomes).map_err(|found| Self::Optima { expected: N, found: found.len() }) }
+}

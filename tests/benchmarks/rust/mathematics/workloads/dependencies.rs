@@ -94,12 +94,6 @@ struct Critical {
     chain: usize,
 }
 
-struct Tearing {
-    graph: StableDiGraph<(), u8>,
-    nodes: usize,
-    rings: usize,
-}
-
 struct Condensing {
     graph: StableDiGraph<(), ()>,
     members: usize,
@@ -229,10 +223,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |condensing| cycles::condensed(&condensing.graph),
         |condensing, condensed| {
             let planted = |node: NodeIndex| node.index() / condensing.members;
-            let held = condensed.node_weights().map(|members| members.iter().copied().map(NodeIndex::index).sorted_unstable().collect::<Vec<_>>()).sorted_unstable().collect::<Vec<_>>();
-            Refused::equal(held.len(), condensing.components, "one node per planted component")?;
-            Refused::unless(held.iter().flatten().copied().eq(0..condensing.graph.node_count()), "components partition the nodes in planted runs")?;
-            Refused::unless(held.iter().all(|members| members.len() == condensing.members), "each component holds one planted run")?;
+            Refused::equal(condensed.node_count(), condensing.components, "one node per planted component")?;
+            let mut unassigned = vec![Some(()); condensing.graph.node_count()];
+            let mut assignments = condensed.node_weights().flat_map(|members| {
+                let component = planted(*members.first());
+                members.iter().map(move |&node| (node, component))
+            });
+            Refused::unless(
+                condensed.node_weights().all(|members| members.len().get() == condensing.members)
+                    && assignments.all(|(node, component)| planted(node) == component && unassigned.get_mut(node.index()).and_then(Option::take).is_some()),
+                "components partition the nodes in planted runs",
+            )?;
             Refused::equal(condensed.edge_count(), condensing.components - 1, "one edge per link between components")?;
             Refused::unless(
                 condensed.inner().edge_references().all(|edge| {
@@ -255,18 +256,22 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .map(|(node, cost)| (node, node - node % RING + (node + 1) % RING, cost))
                 .chain((CLOSING..count - 1).step_by(RING).map(|node| (node, node + 1, 2)))
                 .map(|(source, target, cost)| (NodeIndex::new(source), NodeIndex::new(target), cost));
-            Tearing { graph: StableDiGraph::from_edges(edges), nodes: count, rings: count / RING }
+            StableDiGraph::<(), _>::from_edges(edges)
         },
-        |tearing| tearing.graph.clone(),
+        StableDiGraph::clone,
         |_, graph| cycles::tear(graph, |&cost| cost),
-        |tearing, torn| {
+        |original, torn| {
             let Torn { evaluation, blocks } = torn;
-            let cut = blocks.iter().flat_map(|block| &block.torn).collect::<Vec<_>>();
-            Refused::equal(evaluation.node_count(), tearing.nodes, "tearing keeps every node")?;
+            let nodes = original.node_count();
+            Refused::equal(evaluation.node_count(), nodes, "tearing keeps every node")?;
             Refused::unless(!is_cyclic_directed(evaluation.inner()), "the remaining graph is acyclic")?;
-            Refused::equal(cut.len(), tearing.rings, "one torn edge per ring")?;
-            Refused::unless(cut.iter().all(|&&(source, target, cost)| cost == 0 && source.index() == target.index() + CLOSING), "each torn edge closes its ring")?;
-            Ok(digest([cut.len(), evaluation.edge_count()].map(usize::to_le_bytes)))
+            let count = blocks
+                .iter()
+                .flat_map(|block| &block.torn)
+                .map(|&(source, target, cost)| Refused::unless(cost == 0 && source.index() == target.index() + CLOSING, "each torn edge closes its ring").map(|()| 1))
+                .sum::<Result<usize, Refused>>()?;
+            Refused::equal(count, nodes / RING, "one torn edge per ring")?;
+            Ok(digest([count, evaluation.edge_count()].map(usize::to_le_bytes)))
         },
     ))
 }

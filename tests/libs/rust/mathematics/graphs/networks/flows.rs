@@ -19,16 +19,6 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[test]
-fn roundoff_does_not_open_a_saturated_source_cut() -> Result<(), Failure> {
-    let network = positive_graph::<Directed>(3, [(0, 1, 1.7), (1, 2, 0.4), (1, 2, 0.7), (1, 2, 0.5), (1, 2, 0.1)])?;
-    let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
-    assert_relative_eq!(result.cut.value, 1.7, epsilon = 1.0e-15);
-    assert_eq!(result.cut.side, BTreeSet::from([NodeIndex::new(0)]));
-    assert_eq!(result.cut.edges, BTreeSet::from([EdgeIndex::new(0)]));
-    Ok(())
-}
-
-#[test]
 fn fractional_parallel_supply_has_cut_capacity_equal_to_flow() -> Result<(), Failure> {
     let network = positive_graph::<Directed>(3, [(0, 1, 0.1), (0, 1, 0.2), (1, 2, 0.1 + 0.2)])?;
     let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
@@ -156,37 +146,28 @@ fn matching_maps_compacted_solver_indices_back_to_sparse_nodes() -> Result<(), F
     Ok(())
 }
 
-#[test]
-fn residual_reachability_retains_unsaturated_tiny_capacities() -> Result<(), Failure> {
-    let network = positive_graph::<Directed>(3, [(0, 1, 1.0e-300), (0, 2, 0.3)])?;
-    let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
-    assert_eq!(result.cut.side, BTreeSet::from([NodeIndex::new(0), NodeIndex::new(1)]));
-    assert_eq!(result.cut.edges, BTreeSet::from([EdgeIndex::new(1)]));
-    Ok(())
-}
+const FRACTIONAL_CAPACITY: f64 = 0.1 + 0.2;
 
-#[test]
-fn saturated_fractional_arc_does_not_leak_when_small_augmentations_round_away() -> Result<(), Failure> {
-    let capacity = 0.1_f64 + 0.2;
-    let large = capacity.next_down();
-    let small = (capacity - large) / 4.0;
-    let edges = iter::chain([(0, 1, capacity), (1, 2, large)], (3..8).flat_map(|node| [(1, node, small), (node, 2, small)]));
-    let network = positive_graph::<Directed>(8, edges)?;
+#[rstest]
+#[case::roundoff_cannot_open_a_saturated_cut(vec![(0, 1, 1.7), (1, 2, 0.4), (1, 2, 0.7), (1, 2, 0.5), (1, 2, 0.1)], &[0], 0, 1.7)]
+#[case::unsaturated_tiny_arc(vec![(0, 1, 1.0e-300), (0, 2, 0.3)], &[0, 1], 1, 0.3)]
+#[case::unsaturated_one_ulp(vec![(0, 1, FRACTIONAL_CAPACITY), (1, 2, FRACTIONAL_CAPACITY.next_down())], &[0, 1], 1, FRACTIONAL_CAPACITY.next_down())]
+#[case::saturated_by_small_augmentations({
+    let large = FRACTIONAL_CAPACITY.next_down();
+    let small = (FRACTIONAL_CAPACITY - large) / 4.0;
+    iter::chain([(0, 1, FRACTIONAL_CAPACITY), (1, 2, large)], (3..8).flat_map(|node| [(1, node, small), (node, 2, small)])).collect()
+}, &[0], 0, FRACTIONAL_CAPACITY)]
+fn residual_reachability_distinguishes_tiny_capacity_from_roundoff(
+    #[case] edges: Vec<(usize, usize, f64)>,
+    #[case] side: &[usize],
+    #[case] crossing: usize,
+    #[case] value: f64,
+) -> Result<(), Failure> {
+    let count = edges.iter().flat_map(|&(source, target, _)| [source, target]).max().map_or(0, |index| index + 1);
+    let network = positive_graph::<Directed>(count, edges)?;
     let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
-    assert_eq!(result.cut.value.to_bits(), capacity.to_bits());
-    assert_eq!(result.cut.side, BTreeSet::from([NodeIndex::new(0)]));
-    assert_eq!(result.cut.edges, BTreeSet::from([EdgeIndex::new(0)]));
-    Ok(())
-}
-
-#[test]
-fn residual_reachability_keeps_one_ulp_of_real_unsaturated_capacity() -> Result<(), Failure> {
-    let capacity = 0.1_f64 + 0.2;
-    let downstream = capacity.next_down();
-    let network = positive_graph::<Directed>(3, [(0, 1, capacity), (1, 2, downstream)])?;
-    let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
-    assert_eq!(result.cut.value.to_bits(), downstream.to_bits());
-    assert_eq!(result.cut.side, BTreeSet::from([NodeIndex::new(0), NodeIndex::new(1)]));
-    assert_eq!(result.cut.edges, BTreeSet::from([EdgeIndex::new(1)]));
+    assert_eq!(result.cut.value.to_bits(), value.to_bits());
+    assert_eq!(result.cut.side, side.iter().copied().map(NodeIndex::new).collect());
+    assert_eq!(result.cut.edges, BTreeSet::from([EdgeIndex::new(crossing)]));
     Ok(())
 }

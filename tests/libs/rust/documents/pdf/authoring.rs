@@ -32,7 +32,7 @@ use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::errors::Failure;
-use crate::fixtures::{TOLERANCE, base_options, has_name, raster, rect_fill, simple_page};
+use crate::fixtures::{TOLERANCE, base_options, filled_layer, has_name, raster, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -91,7 +91,7 @@ fn authored_glyph_clusters_preserve_unicode_text_in_independent_pdf_extraction()
     };
     let mark = Element::Glyphs { run, color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. };
     let page = simple_page(Size::new(120.0, 80.0), vec![Layer { name: Arc::from("Text"), elements: vec![mark], .. }])?;
-    let pdf = author([page], &base_options()?)?;
+    let pdf = author([page], base_options()?)?;
     let independent = pdf_oxide::PdfDocument::from_bytes(pdf.bytes().to_vec())?;
     assert_eq!(independent.extract_text(0)?.trim(), text);
     Ok(())
@@ -108,7 +108,7 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
     let dashed_stroke = stroke(Line::new((10.0, 10.0), (90.0, 10.0)), pen, Some(linetype))?;
     let cmyk_fill = Element::Fill { region, color: Color::Cmyk(cmyk), opacity: NormalizedF64::new(0.75).ok_or(Location::caller())? };
     let page = simple_page(Size::new(200.0, 150.0), vec![Layer { name: Arc::from("Art"), elements: vec![cmyk_fill, dashed_stroke], .. }])?;
-    let document = author([page], &base_options()?)?;
+    let document = author([page], base_options()?)?;
     let pdf = lopdf::Document::load_mem(document.bytes())?;
     let forms = pdf
         .objects
@@ -155,7 +155,7 @@ fn authored_clip_only_paints_retained_side(#[case] keep: Side, #[case] expected:
     let clipped =
         Element::Clip { region: Region::new(Rect::new(30.0, 30.0, 70.0, 70.0), FillRule::NonZero, TOLERANCE)?, keep, elements: vec![stroke(Line::new((0.0, 0.0), (100.0, 100.0)), pen, None)?].into() };
     let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("Clipped"), elements: vec![clipped], .. }])?;
-    let pdf = author([page], &base_options()?)?;
+    let pdf = author([page], base_options()?)?;
     let image = render(&pdf, 0, &raster(72.0)?)?;
     assert_eq!([(10, 10), (50, 50), (83, 83)].map(|(x, y)| image.get_pixel(x, y).0), expected);
     Ok(())
@@ -168,10 +168,10 @@ fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failu
             area: Rect::new(50.0, 10.0, 80.0, 25.0),
             destination: Destination::Page { index: 1, area: None },
         }],
-        ..simple_page(Size::new(200.0, 150.0), Vec::new())?
+        ..simple_page(Size::new(200.0, 150.0), vec![])?
     };
-    let page_two = simple_page(Size::new(90.0, 130.0), vec![Layer { name: Arc::from("Second"), elements: vec![rect_fill(Rect::new(20.0, 20.0, 60.0, 60.0), [0.2, 0.7, 0.3])?], .. }])?;
-    let options = Options { attachments: vec![attachment("spec.txt", b"attachment-body")], ..base_options()? };
+    let page_two = simple_page(Size::new(90.0, 130.0), vec![filled_layer("Second".into(), [(Rect::new(20.0, 20.0, 60.0, 60.0), [0.2, 0.7, 0.3])])?])?;
+    let options = Options { attachments: vec![attachment("spec.txt", b"attachment-body")], ..base_options()?.clone() };
     let document = author([page_one, page_two], &options)?;
     let pdf = lopdf::Document::load_mem(document.bytes())?;
     let pages = pdf.page_iter().collect::<Vec<_>>();
@@ -214,16 +214,16 @@ fn unshaped_text_reports_element_location_and_source_text() -> Result<(), Failur
     };
     let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("TextLayer"), elements: vec![unshaped], .. }])?;
     let subject = Subject::Element { page: 0, layer: Arc::from("TextLayer"), index: 0 };
-    assert_matches!(author([page], &base_options()?).err(), Some(PdfError::Refused(errors)) if
+    assert_matches!(author([page], base_options()?).err(), Some(PdfError::Refused(errors)) if
         matches!(errors.first(), (found, PdfError::Named { name, refusal: Refusal::Unshaped }) if found == &subject && name.as_ref() == "raw-text"));
     Ok(())
 }
 
 #[test]
 fn author_refuses_link_to_absent_page() -> Result<(), Failure> {
-    let page = Page { links: vec![Link { area: Rect::new(0.0, 0.0, 10.0, 10.0), destination: Destination::Page { index: 5, area: None } }], ..simple_page(Size::new(100.0, 100.0), Vec::new())? };
+    let page = Page { links: vec![Link { area: Rect::new(0.0, 0.0, 10.0, 10.0), destination: Destination::Page { index: 5, area: None } }], ..simple_page(Size::new(100.0, 100.0), vec![])? };
     assert_matches!(
-        author([page], &base_options()?),
+        author([page], base_options()?),
         Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(0), PdfError::Page { index: 5, count: 1 }))
     );
     Ok(())
@@ -231,15 +231,15 @@ fn author_refuses_link_to_absent_page() -> Result<(), Failure> {
 
 #[test]
 fn author_refuses_duplicate_attachment_path() -> Result<(), Failure> {
-    let options = Options { attachments: vec![attachment("dup.txt", b"a"), attachment("dup.txt", b"b")], ..base_options()? };
-    assert_matches!(author([simple_page(Size::new(100.0, 100.0), Vec::new())?], &options), Err(PdfError::Named { name, refusal: Refusal::Attachment }) if name.as_ref() == "dup.txt");
+    let options = Options { attachments: vec![attachment("dup.txt", b"a"), attachment("dup.txt", b"b")], ..base_options()?.clone() };
+    assert_matches!(author([simple_page(Size::new(100.0, 100.0), vec![])?], &options), Err(PdfError::Named { name, refusal: Refusal::Attachment }) if name.as_ref() == "dup.txt");
     Ok(())
 }
 
 #[test]
 fn author_refuses_unrepresentable_negative_creation_year() -> Result<(), Failure> {
-    let options = Options { created: "-000005-01-01T00:00:00Z[UTC]".parse()?, ..base_options()? };
-    assert_matches!(author([simple_page(Size::new(100.0, 100.0), Vec::new())?], &options), Err(PdfError::Year(-5)));
+    let options = Options { created: "-000005-01-01T00:00:00Z[UTC]".parse()?, ..base_options()?.clone() };
+    assert_matches!(author([simple_page(Size::new(100.0, 100.0), vec![])?], &options), Err(PdfError::Year(-5)));
     Ok(())
 }
 
@@ -269,7 +269,7 @@ fn scan_preserves_multi_frame_tiff_physical_extent_sample_depth_and_pixels() -> 
     write_frame::<RGB8>(&mut encoder, [4, 6], 36, &rgb)?;
     write_frame::<RGB16>(&mut encoder, [2, 3], 144, &rgb16)?;
     write_frame::<CMYK8>(&mut encoder, [4, 2], 72, &cmyk)?;
-    let document = scan(&buffer.into_inner(), &base_options()?)?;
+    let document = scan(&buffer.into_inner(), base_options()?)?;
     let dimensions = document.as_ref().pages().iter().flat_map(|page| <[_; 2]>::from(page.render_dimensions())).collect::<Vec<_>>();
     approx::assert_abs_diff_eq!(dimensions.as_slice(), &[5.0, 2.0, 6.0, 4.0, 8.0, 12.0, 1.0, 1.5, 4.0, 2.0][..], epsilon = 1.0e-5);
     let expected = [(5, 2, 8, vec![255, 0, 255, 0, 255, 0, 255, 0, 255, 0]), (6, 4, 8, gray), (4, 6, 8, rgb), (2, 3, 16, rgb16.into_iter().flat_map(u16::to_be_bytes).collect()), (4, 2, 8, cmyk)];
@@ -290,7 +290,7 @@ fn scan_preserves_multi_frame_tiff_physical_extent_sample_depth_and_pixels() -> 
 fn scan_refuses_tagged_standard_without_tag_tree() -> Result<(), Failure> {
     let mut buffer = Cursor::new(Vec::new());
     TiffEncoder::new(&mut buffer)?.write_image::<Gray8>(2, 2, &[128_u8; 4])?;
-    let base = base_options()?;
+    let base = base_options()?.clone();
     let options = Options { standards: Standards { accessibility: Some(Accessibility::UA1), .. }, metadata: base.metadata.language("en".to_owned()), ..base };
     assert_matches!(scan(&buffer.into_inner(), &options).err(), Some(PdfError::Writer(KrillaError::Validation(errors))) if matches!(&errors, [(ValidationError::MissingTagging, _)]));
     Ok(())

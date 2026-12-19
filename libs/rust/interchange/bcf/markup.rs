@@ -8,9 +8,10 @@ use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
 use validated::Validated;
 use xot::Node;
 
+use crate::issues::Document;
 use crate::visualization::{Image, Visualization};
-use crate::xml::{Codec, GUID, Keyed, Reader, Writer, codec, document, holds_text, required, resolve, sides, stored};
-use crate::{BcfError, Document, IfcGuid, Text};
+use crate::xml::{AndThen as _, Codec, GUID, Keyed, Reader, Writer, codec, holds_text, sides};
+use crate::{BcfError, IfcGuid, Text};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,8 +20,10 @@ pub(crate) const FILE: &str = "File";
 pub(crate) const IS_EXTERNAL: &str = "IsExternal";
 pub(crate) const REFERENCE: &str = "Reference";
 const COMMENT: &str = "Comment";
-pub(crate) const DOCUMENT_GUID: &str = "DocumentGuid";
-pub(crate) const URL: &str = "Url";
+pub(crate) const DOCUMENT_REFERENCE: &str = "DocumentReference";
+pub(crate) const DOCUMENT_REFERENCES: &str = "DocumentReferences";
+const DOCUMENT_GUID: &str = "DocumentGuid";
+const URL: &str = "Url";
 const VIEWPOINT: &str = "Viewpoint";
 const SNAPSHOT: &str = "Snapshot";
 const VISUALIZATION_INFO: &str = "VisualizationInfo";
@@ -78,10 +81,9 @@ pub struct Resource<const EXTERNAL: bool> {
 impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         reader
-            .attribute::<Option<bool>>(reader.xot.parent(node).unwrap_or(node), &[], IS_EXTERNAL)
+            .external(reader.xot.parent(node).unwrap_or(node))
             .map2(Text::read(reader, node), |external, reference| (!external.unwrap_or(EXTERNAL)).then(|| reader.file(&reference)).transpose().map(|content| Self { reference, content }))
-            .ok()
-            .map_or_else(Validated::Fail, Validated::from)
+            .and_then(Validated::from)
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -89,7 +91,7 @@ impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
         let external = content.is_none();
         writer.attribute(writer.xot.parent(node).unwrap_or(node), &[], IS_EXTERNAL, &(external != EXTERNAL).then_some(external))?;
         reference.write(writer, node)?;
-        content.iter().try_for_each(|content| writer.file(reference, content, zip::CompressionMethod::Deflated))
+        content.iter().try_for_each(|content| writer.file(reference, content, None, zip::CompressionMethod::Deflated))
     }
 
     fn present(xot: &xot::Xot, node: Node) -> bool { holds_text(xot, node) }
@@ -152,7 +154,7 @@ codec! {
         element stage(&[TOPIC], "Stage"),
         element description(&[TOPIC], "Description"),
         element bim_snippet(&[TOPIC], "BimSnippet"),
-        keyed document_references(&[TOPIC, "DocumentReferences"], "DocumentReference", None),
+        keyed document_references(&[TOPIC, DOCUMENT_REFERENCES], DOCUMENT_REFERENCE, None),
         set related_topics(&[TOPIC, "RelatedTopics"], "RelatedTopic"),
         keyed comments(&[TOPIC, "Comments"], COMMENT, None),
         keyed viewpoints(&[TOPIC, "Viewpoints"], "ViewPoint", Some("Index")),
@@ -184,11 +186,25 @@ codec! {
 
 impl Codec for Either<TypedUuid<Document>, Text> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        const REFERENCED: &str = "ReferencedDocument";
         reader
             .element::<Option<TypedUuid<Document>>>(node, &[], DOCUMENT_GUID)
-            .map2(reader.element::<Option<Text>>(node, &[], URL), |guid, link| guid.map(Self::Left).or_else(|| link.map(Self::Right)).ok_or_else(|| reader.refused(DOCUMENT_GUID, None)))
-            .ok()
-            .map_or_else(Validated::Fail, Validated::from)
+            .map4(
+                reader.element::<Option<Text>>(node, &[], URL),
+                reader.upgrade.map_or(Validated::Good(None), |_| reader.element::<Option<Text>>(node, &[], REFERENCED)),
+                reader.upgrade.map_or(Validated::Good(None), |_| reader.external(node)),
+                |guid, link, legacy, external| (guid, link, legacy, external),
+            )
+            .and_then(|target| {
+                Validated::from(match target {
+                    (Some(guid), None, None, _) => Ok(Self::Left(guid)),
+                    (None, Some(link), None, _) | (None, None, Some(link), Some(true)) => Ok(Self::Right(link)),
+                    (Some(_), Some(link), None, _) => Err(reader.refused(URL, Some(&link))),
+                    (None, None, Some(name), _) => reader.upgrade.ok_or_else(|| reader.refused(REFERENCED, None)).and_then(|held| reader.attachment(held, &name)).map(Self::Left),
+                    (_, _, Some(name), _) => Err(reader.refused(REFERENCED, Some(&name))),
+                    (None, None, None, _) => Err(reader.refused(DOCUMENT_GUID, None)),
+                })
+            })
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -209,18 +225,30 @@ impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
     }
 }
 
-impl Keyed<TypedUuid<Self>> for Viewpoint {
-    fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> {
-        reader
-            .element::<Option<Text>>(node, &[], VIEWPOINT)
-            .ok()
-            .map_or_else(Validated::Fail, |file| {
-                file.map_or(Validated::Good(None), |name| {
-                    resolve(reader.entry, &name)
-                        .map_or_else(Validated::fail, |entry| required(document(reader.open, reader.upgrade, (&entry, VISUALIZATION_INFO), Visualization::read), &entry).map(Some))
-                })
-            })
-            .map2(reader.element(node, &[], SNAPSHOT), |visualization, snapshot| Self { visualization, snapshot })
+impl Keyed for Comment {
+    fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> { Self::read(reader, node) }
+
+    fn write_keyed(&self, _: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.write(writer, node) }
+}
+
+impl Keyed for DocumentReference {
+    fn key(reader: &Reader<'_>, node: Node, position: usize) -> Validated<TypedUuid<Self>, BcfError> { reader.legacy_key(node, position) }
+
+    fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> { Self::read(reader, node) }
+
+    fn write_keyed(&self, _: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.write(writer, node) }
+}
+
+impl Keyed for Viewpoint {
+    fn read_keyed(reader: &Reader<'_>, node: Node, key: TypedUuid<Self>) -> Validated<Self, BcfError> {
+        let read = |nested: &Reader<'_>, root| {
+            nested.attribute(root, &[], GUID).and_then(|found| nested.identifies(found, Some(key))).map2(Visualization::read(nested, root), |_, visualization| visualization)
+        };
+        let visualization = reader.element::<Option<Text>>(node, &[], VIEWPOINT).and_then(|file| match file {
+            Some(name) => reader.document(&name, VISUALIZATION_INFO, read).map(Some),
+            None => Validated::Good(None),
+        });
+        visualization.map2(reader.element(node, &[], SNAPSHOT), |visualization, snapshot| Self { visualization, snapshot })
     }
 
     fn write_keyed(&self, key: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -228,7 +256,7 @@ impl Keyed<TypedUuid<Self>> for Viewpoint {
         visualization.iter().try_for_each(|shown| {
             let name = format!("{key}.bcfv");
             writer.text(node, VIEWPOINT, &name)?;
-            stored(writer.store, (&resolve(writer.entry, &name)?, VISUALIZATION_INFO), |nested, root| {
+            writer.document(&name, VISUALIZATION_INFO, |nested, root| {
                 shown.write(nested, root)?;
                 nested.attribute(root, &[], GUID, &key)
             })

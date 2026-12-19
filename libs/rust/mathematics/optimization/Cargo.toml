@@ -33,7 +33,6 @@ nalgebra             = { workspace = true, public = true }
 clarabel             = { workspace = true, public = true, optional = true }
 good_lp              = { workspace = true, public = true, optional = true }
 nlopt                = { workspace = true, public = true, optional = true }
-rasm-stats           = { workspace = true, public = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 openblas-src = { workspace = true, optional = true }
@@ -47,7 +46,7 @@ clarabel = { workspace = true, public = true, optional = true, features = ["sdp-
 default   = ["conic", "linear", "nonlinear"]
 conic     = ["dep:clarabel", "dep:itertools", "dep:openblas-src", "dep:validated"]
 linear    = ["dep:good_lp", "dep:itertools", "dep:nutype", "dep:validated"]
-nonlinear = ["dep:bounded-integer", "dep:either", "dep:itertools", "dep:nlopt", "dep:nutype", "dep:rasm-stats", "dep:typed_floats", "dep:validated"]
+nonlinear = ["dep:bounded-integer", "dep:either", "dep:itertools", "dep:nlopt", "dep:nutype", "dep:typed_floats", "dep:validated"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 
