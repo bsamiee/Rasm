@@ -219,10 +219,10 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
         try RenderingError.require(source.device === graph.commandQueue.device && destination.device === source.device && session.device === source.device, .sameDevice)
         try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
 
-        switch active.isEmpty {
-        case true where source === destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return
-        case true where source.canCopy(to: destination) && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: try graph.encode(.copy(from: source, to: destination))
-        case true where !aliases:
+        switch active.first {
+        case nil where source === destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return
+        case nil where source.canCopy(to: destination) && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: try graph.encode(.copy(from: source, to: destination))
+        case nil where !aliases:
             let mapping = ImagePresentation.ColorMapping(from: sourceColor, to: finalColor, highlights: highlights)
             try graph.encode(Self.transfer(source, into: destination, color: mapping, renderOnly: renderOnly))
         default:

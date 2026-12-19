@@ -191,8 +191,8 @@ public struct ImageHalftone: Sendable {
     public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try ImageGPU.match([source], target)
         try RenderingError.require(
-            pitch.isFinite && pitch > 0 && (0...1).contains(crossOnset) && (0...0.25).contains(dotGain) && (0...1).contains(blackReplacement) && (1...4).contains(inkLimit)
-                && inkGamma.isFinite && inkGamma > 0 && centerOffset.x.isFinite && centerOffset.y.isFinite && (1...2).contains(inks.count) && inks.texture.height == 1, .parameters)
+            pitch.isFinite && pitch > 0 && (0...1).contains(crossOnset) && (0...0.25).contains(dotGain) && (0...1).contains(blackReplacement) && (1...4).contains(inkLimit) && inkGamma.isFinite
+                && inkGamma > 0 && centerOffset.x.isFinite && centerOffset.y.isFinite && (1...2).contains(inks.count) && inks.texture.height == 1, .parameters)
         let plates: (code: HalftoneSeparation, cyan: Plate, magenta: Plate, yellow: Plate, key: Plate) =
             switch separation {
             case .monochrome(let key): (.monochrome, key, key, key, key)

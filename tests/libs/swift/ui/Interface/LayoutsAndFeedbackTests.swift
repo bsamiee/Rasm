@@ -44,7 +44,7 @@ struct LayoutsAndFeedbackTests {
         }
 
         let host = ViewRendering().host(adaptive.frame(width: width))
-        #expect(host.bounds.size == CGSize(width: width, height: height))
+        expectNoDifference(host.bounds.size, CGSize(width: width, height: height))
     }
 
     @MainActor @Test(arguments: [ColorScheme.light, .dark]) func appKitCapturePreservesFlippedBoundsAppearanceAndTransparency(scheme: ColorScheme) throws {
@@ -62,16 +62,16 @@ struct LayoutsAndFeedbackTests {
         #expect(NSGraphicsContext.current === previousContext)
         let raster = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let bitmap = NSBitmapImageRep(cgImage: try #require(raster))
-        #expect(image.size == host.bounds.size)
-        #expect(bitmap.pixelsWide == 26)
-        #expect(bitmap.pixelsHigh == 18)
+        expectNoDifference(image.size, host.bounds.size)
+        expectNoDifference(bitmap.pixelsWide, 26)
+        expectNoDifference(bitmap.pixelsHigh, 18)
 
         let textPixel = try #require(bitmap.colorAt(x: 6, y: 4)?.usingColorSpace(.sRGB))
         let clearPixel = try #require(bitmap.colorAt(x: 6, y: 13))
         let childPixel = try #require(bitmap.colorAt(x: 19, y: 13)?.usingColorSpace(.sRGB))
-        #expect(textPixel.alphaComponent == 1)
-        #expect((textPixel.redComponent > 0.5) == (scheme == .dark))
-        #expect(clearPixel.alphaComponent == 0)
+        expectNoDifference(textPixel.alphaComponent, 1)
+        expectNoDifference(textPixel.redComponent > 0.5, scheme == .dark)
+        expectNoDifference(clearPixel.alphaComponent, 0)
         #expect(childPixel.blueComponent > childPixel.greenComponent + childPixel.redComponent)
         #expect(abs(childPixel.alphaComponent - 0.5) <= 1 / CGFloat(UInt8.max))
     }
@@ -85,23 +85,23 @@ struct LayoutsAndFeedbackTests {
         var capture: Result<NSImage, any Error>?
         ambient.performAsCurrentDrawingAppearance {
             capture = Result { try rendering.image(of: AppearanceSample(), size: size) }
-            #expect(NSAppearance.currentDrawing().name == ambient.name)
+            expectNoDifference(NSAppearance.currentDrawing().name, ambient.name)
         }
 
         let image = try #require(capture).get()
         let raster = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let bitmap = NSBitmapImageRep(cgImage: try #require(raster))
-        #expect(image.size == size)
-        #expect(bitmap.pixelsWide == resolution.width)
-        #expect(bitmap.pixelsHigh == resolution.height)
+        expectNoDifference(image.size, size)
+        expectNoDifference(bitmap.pixelsWide, resolution.width)
+        expectNoDifference(bitmap.pixelsHigh, resolution.height)
 
         let centerY = bitmap.pixelsHigh / 2
         let appKitPixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 4, y: centerY)?.usingColorSpace(.sRGB))
         let swiftUIPixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide * 3 / 4, y: centerY)?.usingColorSpace(.sRGB))
-        #expect(appKitPixel.alphaComponent == 1)
-        #expect(swiftUIPixel.alphaComponent == 1)
-        #expect((appKitPixel.redComponent > 0.5) == (scheme == .dark))
-        #expect((swiftUIPixel.redComponent > 0.5) == (scheme == .dark))
+        expectNoDifference(appKitPixel.alphaComponent, 1)
+        expectNoDifference(swiftUIPixel.alphaComponent, 1)
+        expectNoDifference(appKitPixel.redComponent > 0.5, scheme == .dark)
+        expectNoDifference(swiftUIPixel.redComponent > 0.5, scheme == .dark)
     }
 
     @MainActor @Test func swiftUICaptureKeepsTheIntrinsicPointSize() throws {
@@ -109,9 +109,9 @@ struct LayoutsAndFeedbackTests {
         let image = try ViewRendering(scale: 0.75).image(of: Color.blue.frame(width: size.width, height: size.height))
         let representation = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let raster = try #require(representation)
-        #expect(image.size == size)
-        #expect(raster.width == 10)
-        #expect(raster.height == 6)
+        expectNoDifference(image.size, size)
+        expectNoDifference(raster.width, 10)
+        expectNoDifference(raster.height, 6)
     }
 
     @MainActor @Test(arguments: [CGSize(width: 0, height: 12), CGSize(width: 1 << 32, height: 1 << 31)]) func captureRejectsUnrepresentableBounds(size: CGSize) {

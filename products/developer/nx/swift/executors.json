@@ -1,6 +1,10 @@
 {
     "executors": {
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Measures Swift Release benchmarks in isolated process rounds and gates count and paired timing regressions" },
+        "bench": {
+            "implementation": "./dist/executors/bench/executor#bench",
+            "schema": "./executors/bench/schema.json",
+            "description": "Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics"
+        },
         "codegen": { "implementation": "./dist/executors/codegen/executor#codegen", "schema": "./executors/codegen/schema.json", "description": "Replaces each Icon Composer document with the one IconComposer builds from the master in the masters folder" },
         "install": { "implementation": "./dist/executors/install/executor#install", "schema": "./executors/install/schema.json", "description": "Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch" },
         "pack": {
@@ -8,7 +12,7 @@
             "schema": "./executors/pack/schema.json",
             "description": "Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and runs codesign, notarytool, stapler, and syspolicy_check when ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set"
         },
-        "run": { "implementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "description": "Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failed run, then every check, failing with each failed check" },
+        "run": { "implementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "description": "Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks" },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",

@@ -15,9 +15,9 @@ struct ContainersAndPickersTests {
         let content = ScrollView { Color.clear.frame(width: 120, height: 88) }
         let panel = content.safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 16) }.safeAreaBar(edge: .bottom, spacing: 0) { Color.clear.frame(height: 20) }
         let renderer = ViewRendering()
-        #expect(renderer.host(content.fittedScrollHeight(maxHeight: 960)).bounds.height == 88)
-        #expect(renderer.host(panel.fittedScrollHeight(maxHeight: 960)).bounds.height == 124)
-        #expect(renderer.host(panel.fittedScrollHeight(maxHeight: 100)).bounds.height == 100)
+        expectNoDifference(renderer.host(content.fittedScrollHeight(maxHeight: 960)).bounds.height, 88)
+        expectNoDifference(renderer.host(panel.fittedScrollHeight(maxHeight: 960)).bounds.height, 124)
+        expectNoDifference(renderer.host(panel.fittedScrollHeight(maxHeight: 100)).bounds.height, 100)
     }
 
     @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {

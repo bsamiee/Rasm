@@ -190,9 +190,7 @@ public struct ThemeEditor<Preview: View>: View {
     private func colorPicker(_ title: LocalizedStringResource, selection: Binding<PerceptualColor>) -> some View {
         let (scheme, contrast) = appearance
         let resolvedAppearance = ResolvedAppearance(colorScheme: scheme, contrast: contrast)
-        return ColorPicker(
-            title,
-            selection: Binding(get: { selection.wrappedValue.swiftUIColor }, set: { color in selection.wrappedValue = resolvedAppearance.resolvePerceptual(color) }))
+        return ColorPicker(title, selection: Binding(get: { selection.wrappedValue.swiftUIColor }, set: { color in selection.wrappedValue = resolvedAppearance.resolvePerceptual(color) }))
     }
 }
 

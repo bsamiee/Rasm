@@ -529,29 +529,36 @@ extension ApplicationSession {
     }
 
     private func queryPoint(_ point: CGPoint, in number: CGWindowID?) async throws(AutomationError) -> ScopedQueryElement {
-        guard Float(point.x).isFinite, Float(point.y).isFinite else { throw .init(.outsideDisplays) }
         let absent = AutomationError(.absent)
         let scope = instance.process
         let records = number == nil ? [] : connection.windows(reading: [.title])
         let window: WindowRecord? =
-            switch number {
-            case let number?:
+            switch (Float(point.x).isFinite && Float(point.y).isFinite, number) {
+            case (false, _): throw .init(.outsideDisplays)
+            case (true, let number?):
                 switch records.first(where: { $0.id == number }) {
                 case let record? where record.bounds.contains(point): record
                 case .some: throw AutomationError(.outsideWindow)
                 case nil: throw absent
                 }
-            case nil: nil
+            case (true, nil): nil
             }
-        let root = window.map { AXUIElementCreateApplication($0.ownerPID) } ?? applicationElement
-        guard let application = ScopedQueryElement(root, in: scope) else { throw absent }
+        let application: ScopedQueryElement =
+            switch ScopedQueryElement(window.map { AXUIElementCreateApplication($0.ownerPID) } ?? applicationElement, in: scope) {
+            case let application?: application
+            case nil: throw absent
+            }
         let reached = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> AXUIElement? in
             try await application.read(in: scope, via: axWorkers) { target throws(WindowServerError) -> AXUIElement? in
                 let result = (window == nil ? AXUIElementCreateSystemWide() : target).element(at: point)
                 return try result.answer.answered(result.element, process: target.process)
             }
         }
-        guard let reached, let hit = ScopedQueryElement(reached, in: scope) else { throw absent }
+        let hit: ScopedQueryElement =
+            switch reached.flatMap({ element in ScopedQueryElement(element, in: scope) }) {
+            case let hit?: hit
+            case nil: throw absent
+            }
         switch window {
         case nil: return hit
         case let window?:
@@ -566,9 +573,10 @@ extension ApplicationSession {
                     }
                 }
             }
-            let current = connection.window(id: window.id, reading: [])
-            guard matches, current?.ownerPID == window.ownerPID, current?.bounds == window.bounds else { throw absent }
-            return hit
+            return switch connection.window(id: window.id, reading: []) {
+            case let current? where matches && current.ownerPID == window.ownerPID && current.bounds == window.bounds: hit
+            case .some, nil: throw absent
+            }
         }
     }
 

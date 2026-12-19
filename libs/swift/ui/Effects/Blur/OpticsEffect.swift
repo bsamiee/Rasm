@@ -188,7 +188,8 @@ public enum OpticsEffect: DrawnEffect {
             let group = MTLSize(width: tile / 16, height: lines, depth: 1)
 
             var psfPasses: [Pass] = []
-            let spectrum = try session.resources(of: DiffractionRecord.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) { allocator throws(RenderingError) in
+            let spectrum = try session.resources(of: DiffractionRecord.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) {
+                allocator throws(RenderingError) in
                 let spectrum = try allocator.texture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Spectrum", slices: 2)
                 let device = session.device
                 let pupil = try session.makeTexture(width: tile, height: tile, pixelFormat: .r32Float, label: "Diffraction.Pupil")

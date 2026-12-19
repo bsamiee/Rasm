@@ -69,7 +69,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             }
         }
 
-        fileprivate func joining(_ first: Node, _ second: Node, ratio: Double? = nil, collapse: Branch?) -> Node {
+        fileprivate func joining(_ first: Node, _ second: Node, collapse: Branch?, ratio: Double? = nil) -> Node {
             switch (first, second) {
             case (.empty, _): second
             case (_, .empty): first
@@ -77,7 +77,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             }
         }
 
-        fileprivate func joining(_ first: Node, _ second: Node, ratio: Double? = nil) -> Node { joining(first, second, ratio: ratio, collapse: collapsedBranch) }
+        fileprivate func joining(_ first: Node, _ second: Node, ratio: Double? = nil) -> Node { joining(first, second, collapse: collapsedBranch, ratio: ratio) }
 
         fileprivate func partition(_ bounds: CGRect) -> (slice: CGRect, remainder: CGRect) {
             let horizontal = axis == .horizontal
@@ -236,7 +236,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             admitted: root.fold(
                 empty: .empty, leaf: Node.leaf,
                 split: { split, first, second in
-                    split.id == splitID ? split.joining(first, second, ratio: collapsedBranch == nil ? ratio : nil, collapse: collapsedBranch) : split.joining(first, second)
+                    split.id == splitID ? split.joining(first, second, collapse: collapsedBranch, ratio: collapsedBranch == nil ? ratio : nil) : split.joining(first, second)
                 }), zoomedPane: zoomedPane)
     }
 

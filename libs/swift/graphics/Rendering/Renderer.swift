@@ -362,7 +362,7 @@ public final class Renderer: Sendable {
             switch measurePasses && !ordered.isEmpty {
             case true:
                 let measurements = try graph.measurePasses(labels: ordered.map(\.label))
-                for (index, pass) in ordered.enumerated() {
+                _ = try ordered.enumerated().map { index, pass throws(RenderingError) in
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2)
                     try pass.encode(into: &graph)
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2 + 1)

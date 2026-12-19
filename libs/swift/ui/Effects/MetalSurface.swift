@@ -8,6 +8,7 @@ public import Interface
 public import Rendering
 public import SwiftUI
 internal import Synchronization
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

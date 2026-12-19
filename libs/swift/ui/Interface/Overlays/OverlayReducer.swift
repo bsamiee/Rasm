@@ -383,6 +383,13 @@ public struct OverlayReducerState: Equatable, Sendable {
 
     fileprivate func location(of id: UUID) -> (route: OverlayRoute, slotID: UUID)? { routes.firstNonNil { route, state in state.slot(containing: id).map { (route, $0) } } }
 
+    fileprivate func isBeingReplaced(_ id: UUID) -> Bool {
+        let location = location(of: id)
+        let queue = location.flatMap { address in routes[address.route] }
+        let successors = location.flatMap { address in queue?.slots[address.slotID] }?.reversed().prefix { entry in entry.id != id }
+        return queue?.waitingReplacement(of: id) != nil || successors?.contains(where: \.phase.isLive) == true
+    }
+
     fileprivate mutating func replace(_ entry: OverlaySlotEntry, at location: (route: OverlayRoute, slotID: UUID)) { routes[location.route]?.slots[location.slotID]?[id: entry.id] = entry }
 
     fileprivate mutating func activate(_ active: Bool) {
@@ -449,14 +456,7 @@ public enum OverlayReducer: Sendable {
                     }
                 default: break
                 }
-            case .requestDismissUnlessBeingReplaced(let id, _):
-                let location = state.location(of: id)
-                let queue = location.flatMap { state.routes[$0.route] }
-                let successors = location.flatMap { queue?.slots[$0.slotID] }?.reversed().prefix { $0.id != id }
-                switch queue?.waitingReplacement(of: id) != nil || successors?.contains(where: \.phase.isLive) == true {
-                case true: break
-                case false: requestDismiss(id: id, reason: .programmatic)
-                }
+            case .requestDismissUnlessBeingReplaced(let id, _) where !state.isBeingReplaced(id): requestDismiss(id: id, reason: .programmatic)
             case .cancel(let id, let disablesAnimations, _): cancel(id: id, disablesAnimations: disablesAnimations)
             case .dismissAll(let lane, let disablesAnimations, _): dismissAll(in: lane, disablesAnimations: disablesAnimations)
             case .escapePressed(let mountID, _) where state.mountID == mountID && state.acceptsInput: escape(state.topInteractiveEntry)
@@ -527,7 +527,9 @@ public enum OverlayReducer: Sendable {
                 retireAll(reason: .invalidated)
                 effects.append(.publishEvent(.invalidated))
             case .ownerReleased: retireAll(reason: .ownerReleased)
-            case .install, .didPresent, .didRemove, .interact, .escapePressed, .hoverChanged, .attach, .setActive, .detach, .setSuspended, .setRenderActivity, .acquireLease, .invalidate: break
+            case .install, .didPresent, .didRemove, .interact, .requestDismissUnlessBeingReplaced, .escapePressed, .hoverChanged, .attach, .setActive, .detach, .setSuspended, .setRenderActivity,
+                .acquireLease, .invalidate:
+                break
             }
         }
 

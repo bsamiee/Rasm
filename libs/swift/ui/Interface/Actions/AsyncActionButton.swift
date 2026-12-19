@@ -452,7 +452,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             default: break
             }
             switch (current.id, current.center) {
-            case (let id?, let center?): center.register(id, owner: owner) { [weak runner] in runner?.triggerAction?() ?? false }
+            case (let id?, let center?): center.register(id, owner: owner) { runner?.triggerAction?() ?? false }
             default: break
             }
         }.onDisappear {

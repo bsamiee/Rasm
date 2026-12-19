@@ -82,7 +82,14 @@ extension MTLTexture {
     }
 }
 
-extension SIMD4 where Scalar == UInt8 { package func maximumDifference(from other: Self) -> UInt8 { (pointwiseMax(self, other) &- pointwiseMin(self, other)).max() } }
+extension SIMD4 where Scalar == UInt8 {
+    package func maximumDifference(from other: Self) -> UInt8 { (pointwiseMax(self, other) &- pointwiseMin(self, other)).max() }
+    package func snapped(to reference: Self, within tolerance: UInt8) -> Self { maximumDifference(from: reference) > tolerance ? self : reference }
+}
+
+extension SIMD where Scalar: FloatingPoint {
+    package func snapped(to reference: Self, within tolerance: Scalar) -> Self { all(((self - reference) .<= tolerance) .& ((reference - self) .<= tolerance)) ? reference : self }
+}
 
 extension Collection where Element == any MTLBinding {
     package func expectBuffer<Layout>(_: Layout.Type, at index: Int, fields: [PartialKeyPath<Layout>]? = nil, sourceLocation: SourceLocation = #Testing::sourceLocation) throws {

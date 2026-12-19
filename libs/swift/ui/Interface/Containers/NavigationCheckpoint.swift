@@ -148,15 +148,11 @@ extension View {
                         default: break
                         }
                     }
-                },
-                install: { context, claim in
-                    context.registry.register(checkpoint, token: claim.token, context: context) { [weak claim] value in claim?.handler?(value) }
-                }))
+                }, install: { context, claim in context.registry.register(checkpoint, token: claim.token, context: context) { [weak claim] value in claim?.handler?(value) } }))
     }
 
     public func navigationLocked(_ isLocked: Bool) -> some View {
-        modifier(
-            NavigationClaimModifier(revision: isLocked, sync: { _ in }, install: { context, claim in context.registry.lock(claim.token, at: isLocked ? context.address : nil) }))
+        modifier(NavigationClaimModifier(revision: isLocked, sync: { _ in }, install: { context, claim in context.registry.lock(claim.token, at: isLocked ? context.address : nil) }))
     }
 }
 

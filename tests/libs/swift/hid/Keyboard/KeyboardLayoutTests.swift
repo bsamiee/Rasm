@@ -40,7 +40,7 @@ struct KeyboardLayoutTests {
             #expect(native.text == text, "\(source)")
             let translated = try #require(try selected.translate(CGKeyCode(key), modifiers: modifiers), "\(source)")
             #expect(translated.text == text, "\(source)")
-            #expect(translated.deadKey == nil, "\(source)")
+            expectNoDifference(translated.deadKey, nil, "\(source)")
         }
 
         let a = CGKeyCode(kVK_ANSI_A)
@@ -59,7 +59,7 @@ struct KeyboardLayoutTests {
         #expect(composed.deadKey == nil)
         let terminated = try #require(try layout.translate(x, after: acute))
         #expect(terminated.text == "´x")
-        #expect(terminated.deadKey == nil)
+        expectNoDifference(terminated.deadKey, nil)
         let refused = try #require(throws: KeyboardError.self) { try fallback.translate(a, after: acute) }
         #expect(refused.reason[case: \.mismatchedDeadKey] != nil)
         #expect(try layout.translate(.max) == nil)

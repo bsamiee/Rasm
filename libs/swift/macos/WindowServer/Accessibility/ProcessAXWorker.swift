@@ -359,32 +359,41 @@ package final class ProcessAXWorker: Sendable {
     package func performBatch<Key: Hashable & Sendable, Value: Sendable>(
         of subjects: [Key], priority: AXCallPriority = .medium, maxConcurrent: Int? = nil, _ operation: @escaping @Sendable (Key) throws(WindowServerError) -> Value
     ) async -> [Result<Value, WindowServerError>] {
-        guard !subjects.isEmpty else { return [] }
-        if let refusal = preflight() {
+        let gate: WindowServerError?? = subjects.isEmpty ? nil : .some(preflight())
+        switch gate {
+        case nil: return []
+        case let refusal??:
             recordCircuit(observeCircuitFailure(refusal, elapsed: .zero))
             return subjects.map { _ in .failure(refusal) }
-        }
-        let unique = OrderedSet(subjects)
-        let failures = Atomic<Int>(0)
-        let settled: [(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation)] = await unique.concurrentMap(
-            maxConcurrent: max(1, maxConcurrent ?? policy.maxConcurrentRequests)
-        ) { [self] subject in
-            let scheduled = await schedule(priority: priority) { [self] () -> Result<(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation), WindowServerError> in
-                guard failures.load(ordering: .relaxed) < policy.circuitBreakerFailureThreshold else { return .success((.failure(WindowServerError(.unresponsive(stall: .zero))), .ignored)) }
-                let started = currentInstant()
-                let outcome = Result(catching: { () throws(WindowServerError) in try operation(subject) })
-                let observation = observeCircuit(outcome, elapsed: started.duration(to: currentInstant()))
-                if case .failed(let count) = observation { failures.add(count, ordering: .relaxed) }
-                return .success((outcome, observation))
+        case .some(nil):
+            let unique = OrderedSet(subjects)
+            let failures = Atomic<Int>(0)
+            let settled: [(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation)] = await unique.concurrentMap(
+                maxConcurrent: max(1, maxConcurrent ?? policy.maxConcurrentRequests)
+            ) { [self] subject in
+                let scheduled = await schedule(priority: priority) { [self] () -> Result<(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation), WindowServerError> in
+                    switch failures.load(ordering: .relaxed) {
+                    case policy.circuitBreakerFailureThreshold...: return .success((.failure(WindowServerError(.unresponsive(stall: .zero))), .ignored))
+                    default:
+                        let started = currentInstant()
+                        let outcome = Result(catching: { () throws(WindowServerError) in try operation(subject) })
+                        let observation = observeCircuit(outcome, elapsed: started.duration(to: currentInstant()))
+                        switch observation {
+                        case .failed(let count): failures.add(count, ordering: .relaxed)
+                        case .answered, .ignored: ()
+                        }
+                        return .success((outcome, observation))
+                    }
+                }
+                return switch scheduled {
+                case .success(let entry): entry
+                case .failure(let error): (.failure(error), .ignored)
+                }
             }
-            return switch scheduled {
-            case .success(let entry): entry
-            case .failure(let error): (.failure(error), .ignored)
-            }
+            recordCircuit(settled.reduce(Circuit.Observation.ignored) { observation, entry in observation.combined(with: entry.observation) })
+            let outcomes = Dictionary(zip(unique, settled.map(\.outcome))) { first, _ in first }
+            return subjects.compactMap { subject in outcomes[subject] }
         }
-        recordCircuit(settled.reduce(Circuit.Observation.ignored) { observation, entry in observation.combined(with: entry.observation) })
-        let outcomes = Dictionary(zip(unique, settled.map(\.outcome))) { first, _ in first }
-        return subjects.compactMap { subject in outcomes[subject] }
     }
 
     private func dispatch<Value: Sendable>(priority: AXCallPriority, _ work: @escaping @Sendable () -> Result<Value, WindowServerError>) async -> Result<Value, WindowServerError> {

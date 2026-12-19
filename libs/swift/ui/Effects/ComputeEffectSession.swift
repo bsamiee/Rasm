@@ -38,8 +38,13 @@ public final class ComputeEffectSession: Sendable {
             case sealed
         }
 
+        private struct Ledger: Sendable {
+            var allocations: [any MTLAllocation] = []
+            var lifecycle = Lifecycle.open
+        }
+
         public let device: any MTLDevice
-        private let recorded = Mutex<(allocations: [any MTLAllocation], lifecycle: Lifecycle)>(([], .open))
+        private let recorded = Mutex(Ledger())
 
         fileprivate init(device: any MTLDevice) { self.device = device }
 
@@ -104,8 +109,8 @@ public final class ComputeEffectSession: Sendable {
         fileprivate func seal() -> [any MTLAllocation] {
             recorded.withLock { held in
                 held.lifecycle = .sealed
-                return held.allocations
-            }
+                return held
+            }.allocations
         }
     }
 

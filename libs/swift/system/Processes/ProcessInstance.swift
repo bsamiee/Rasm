@@ -136,11 +136,9 @@ extension ProcessInstance {
             try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
             defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }
 
-            for (descriptor, access) in [(STDIN_FILENO, O_RDONLY), (STDOUT_FILENO, O_WRONLY), (STDERR_FILENO, O_WRONLY)] {
+            _ = try [(STDIN_FILENO, O_RDONLY), (STDOUT_FILENO, O_WRONLY), (STDERR_FILENO, O_WRONLY)].map { descriptor, access throws(Errno) in
                 let status =
-                    if discardStandardIO {
-                        unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0)
-                    } else {
+                    if discardStandardIO { unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0) } else {
                         unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor)
                     }
                 try checkPOSIX(status)

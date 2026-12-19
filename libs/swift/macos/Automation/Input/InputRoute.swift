@@ -240,8 +240,7 @@ extension InputRoute {
     // --- [DELIVERY]
 
     func post<Proof: Sendable>(
-        _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>,
-        landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
+        _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
         onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { activation, _ in Self.promote(activation) },
         beforeKeyboard: () async throws(AutomationError) -> Void = {}, matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
         onReleased: (Input.Control) -> Void = { _ in }, onPosted: (Release?) -> Void = { _ in }
@@ -299,10 +298,7 @@ extension InputRoute {
             var delivery = DeliveryState(start: clock.now)
             do throws(AutomationError) {
                 for (index, sample) in timeline.indexed() {
-                    let deadline = delivery.start.advanced(by: sample.offset)
-                    if clock.now < deadline {
-                        try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: deadline, tolerance: .zero) })
-                    }
+                    try await Self.pace(clock, until: delivery.start.advanced(by: sample.offset))
                     try AutomationError.checkCancellation()
                     var start = delivery.start
                     switch keyboard {
@@ -332,9 +328,7 @@ extension InputRoute {
                     delivery.start = start
                     delivery.sent += 1
                 }
-                if dwell > .zero {
-                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(for: dwell, tolerance: .zero) })
-                }
+                try await Self.pace(clock, until: clock.now.advanced(by: dwell))
             } catch { delivery.stopped = error }
             let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
             let last = sent > 0 ? id(sent - 1) : nil
@@ -374,6 +368,13 @@ extension InputRoute {
 
     // --- [RESOLUTION]
 
+    private static func pace<Pacing: Clock<Duration>>(_ clock: Pacing, until deadline: Pacing.Instant) async throws(AutomationError) {
+        switch clock.now.duration(to: deadline) {
+        case ...Duration.zero: ()
+        default: try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: deadline, tolerance: .zero) })
+        }
+    }
+
     private static func aimed(
         window number: CGWindowID, host: pid_t, focusing: Bool, pointing points: [CGPoint], landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, authenticating keyboard: Int?,
         connection: ServerConnection
@@ -383,11 +384,13 @@ extension InputRoute {
             case let described?: described
             case nil: throw .init(.absent)
             }
-        if let landing {
-            let actual = described.bounds
-            let expected = landing.frame
-            let drift = max(abs(actual.minX - expected.minX), abs(actual.minY - expected.minY), abs(actual.maxX - expected.maxX), abs(actual.maxY - expected.maxY))
-            guard described.ownerPID == landing.owner, drift <= landing.tolerance else { throw .init(.notOpen(nearest: nil)) }
+        let drift = landing.map { landing in
+            let (actual, expected) = (described.bounds, landing.frame)
+            return max(abs(actual.minX - expected.minX), abs(actual.minY - expected.minY), abs(actual.maxX - expected.maxX), abs(actual.maxY - expected.maxY))
+        }
+        switch (landing, drift) {
+        case (let landing?, let drift?) where described.ownerPID != landing.owner || !(drift <= landing.tolerance): throw .init(.notOpen(nearest: nil))
+        default: ()
         }
         switch points.allSatisfy({ point in described.bounds.contains(point) }) {
         case true: ()

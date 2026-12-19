@@ -112,10 +112,10 @@ public struct Theme: Equatable, Sendable {
                     let validPixelLength = appearance.pixelLength.isFinite && appearance.pixelLength > 0 ? appearance.pixelLength : 1.0
                     let hairline = hairlineStrokeWidth(pixelLength: validPixelLength, contrast: appearance.contrast)
                     let uniforms = ThemeUniforms(
-                        canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary),
-                        secondaryInk: channel(.secondary), mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent),
-                        selection: channel(.selection), scrim: channel(.scrim), shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(hairline),
-                        contrastScale: appearance.contrast == .increased ? 1.5 : 1.0, pixelScale: Float(1.0 / validPixelLength))
+                        canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
+                        mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent), selection: channel(.selection), scrim: channel(.scrim),
+                        shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(hairline), contrastScale: appearance.contrast == .increased ? 1.5 : 1.0,
+                        pixelScale: Float(1.0 / validPixelLength))
                     let resolved = ResolvedTheme(
                         appearance: appearance, palette: palette, uniforms: uniforms, spacing: spacing, radii: radii, elevation: values.elevation, motion: values.motion, surface: values.surface,
                         controls: values.controls, panels: values.panels, typography: values.typography, hairlineWidth: hairline,

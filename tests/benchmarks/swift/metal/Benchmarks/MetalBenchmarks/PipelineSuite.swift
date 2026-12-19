@@ -94,7 +94,7 @@ internal enum PipelineSuite {
             "hillshade": MetalMetrics.passNs("hillshade")
         ]
         let expectedPasses = Set(passMetrics.keys)
-        let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { $0.key < $1.key }.map(\.value)
+        let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { left, right in left.key < right.key }.map(\.value)
         Resolution.hdOnly.forEach { resolution in
             let last = Mutex<(scene: PassTimingScene, frame: Int)?>(nil)
             Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": resolution.label], timing: metrics)) { (benchmark: Benchmark, scene: PassTimingScene) in
@@ -108,7 +108,7 @@ internal enum PipelineSuite {
                 try result.passTimings.forEach { timing throws(WorkloadFailure) in
                     let nanoseconds = timing.duration.flatMap { Int(exactly: ($0 / .nanoseconds(1)).rounded(.towardZero)) }
                     switch (passMetrics[timing.label], nanoseconds) {
-                    case let (metric?, value?) where value > 0: benchmark.measurement(metric, value)
+                    case (let metric?, let value?) where value > 0: benchmark.measurement(metric, value)
                     default: throw .intervalMissing("\(benchmark.name): invalid duration for \(timing.label), \(timing.sample.elapsedTicks) ticks at \(timing.timestampFrequency) Hz")
                     }
                 }

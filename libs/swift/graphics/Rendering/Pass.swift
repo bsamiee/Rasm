@@ -323,12 +323,12 @@ public struct Pass: Sendable {
         let command = RenderCommand.draw(
             .functions(vertex: vertex, fragment: fragment, library: library, constants: constants, blendModes: [blend]), .primitives(primitive, vertexCount: vertexCount, instances: instances),
             vertexBindings: vertexBindings, fragmentBindings: fragmentBindings, sharedBindings: sharedBindings)
-        self = .render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolveTarget), label: "\(vertex)+\(fragment)", rasterization: rasterization, [command])
+        self = .render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolveTarget), label: "\(vertex)+\(fragment)", [command], rasterization: rasterization)
     }
 
     private init(_ operation: Operation) { self.operation = operation }
 
-    public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, rasterization: Rasterization = .init(), _ commands: [RenderCommand]) -> Self {
+    public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, _ commands: [RenderCommand], rasterization: Rasterization = .init()) -> Self {
         Self(.render(Render(descriptor: descriptor, label: label, rasterization: rasterization), commands))
     }
 

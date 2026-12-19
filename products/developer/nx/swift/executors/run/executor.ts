@@ -11,22 +11,24 @@ const run = executor(
         runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists, run in order, continuing past failures in test and benchmark suites' }),
         checks: executor.defaulted(Schema.String.pipe(Schema.NonEmptyArray, Schema.Array), [], 'Invocations run in order after successful prerequisites, collecting all failures'),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index over runs then checks, replaced by each run' }),
+        stage: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
         log: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file receiving the standard output of every xcodebuild invocation beside the terminal, emptied before the first run' }),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
     }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
-    function* ({ runs, checks, results = [], sdk, log, dryRun, __unparsed__: unparsed }, { root, launch }) {
+    function* ({ runs, checks, results = [], stage, sdk, log, dryRun, __unparsed__: unparsed }, { root, launch }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const logged = Array.fromNullishOr(log).map((at) => resolve(root, at));
         const bundles = yield* Effect.forEach(results, (at, index) => {
             const kept = resolve(root, at);
+            const staging = resolve(root, stage ?? dirname(kept));
             return dryRun
                 ? Effect.succeed({ written: kept, kept })
-                : fs.makeDirectory(dirname(kept), { recursive: true }).pipe(
-                      Effect.andThen(fs.makeTempDirectoryScoped({ directory: dirname(kept) })),
-                      Effect.map((stage) => ({ written: join(stage, `${index}.xcresult`), kept })),
+                : Effect.forEach(Array.dedupe([dirname(kept), staging]), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true }).pipe(
+                      Effect.andThen(fs.makeTempDirectoryScoped({ directory: staging })),
+                      Effect.map((scoped) => ({ written: join(scoped, `${index}.xcresult`), kept })),
                   );
         });
         const sdkFlags =

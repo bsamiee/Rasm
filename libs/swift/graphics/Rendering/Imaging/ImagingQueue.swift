@@ -205,15 +205,17 @@ public final class ImagingQueue: Sendable {
         let headroom = displayHeadroom ?? colorContract.dynamicRange.effectiveHeadroom
         let supported: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
         try RenderingError.require(supported.contains(headroom), .headroom(supported))
-        let measured: CIImage? = switch (image.contentHeadroom, image.contentAverageLightLevel) {
-        case (supported, let mean) where mean > 0 && mean.isFinite: image
-        default: ciContext.calculateHDRStats(for: image)
-        }
+        let measured: CIImage? =
+            switch (image.contentHeadroom, image.contentAverageLightLevel) {
+            case (supported, let mean) where mean > 0 && mean.isFinite: image
+            default: ciContext.calculateHDRStats(for: image)
+            }
         let filter = CIFilter.systemToneMap()
-        filter.inputImage = switch measured {
-        case let source?: source
-        case nil: throw RenderingError(.unmet(.region))
-        }
+        filter.inputImage =
+            switch measured {
+            case let source?: source
+            case nil: throw RenderingError(.unmet(.region))
+            }
         filter.displayHeadroom = headroom
         filter.preferredDynamicRange = preferredDynamicRange ?? (colorContract.dynamicRange.isExtended ? .high : .standard)
         return switch filter.outputImage {

@@ -38,8 +38,12 @@ internal import Testing
             group.cancelAll()
             return await group.next(isolation: #isolation)
         }
-        let failure = try #require(outcome?[case: \.failure])
-        #expect(failure.reason.is(\.cancelled))
+        let failure: ProcessError? =
+            switch outcome {
+            case .failure(let failure)?: failure
+            case .success?, nil: nil
+            }
+        #expect(try #require(failure).reason.is(\.cancelled))
         #expect(clock.now == start)
     }
 

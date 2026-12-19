@@ -195,9 +195,7 @@ public struct Typography: Codable, Hashable, Sendable {
         let selected: Font =
             switch choice {
             case .custom(let name):
-                Self.validatedFont(named: name, for: role).map { validated in
-                    Font.custom(validated, size: Self.rolePointSizes[role] ?? role.defaultPointSize, relativeTo: style)
-                } ?? semantic
+                Self.validatedFont(named: name, for: role).map { validated in Font.custom(validated, size: Self.rolePointSizes[role] ?? role.defaultPointSize, relativeTo: style) } ?? semantic
             case .system: semantic
             case nil: inherited ?? semantic
             }

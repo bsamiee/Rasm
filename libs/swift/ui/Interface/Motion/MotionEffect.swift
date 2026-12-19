@@ -319,9 +319,7 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
         let segment = current.map { playback in playback.segment(at: playback.cursor) }
         let boundary = segment?.boundary
         TimelineView(.animation(minimumInterval: effectiveActivity.frameInterval, paused: segment?.start == nil || effectiveActivity.isPaused)) { _ in
-            let phase =
-                current?.frame(at: .now, policy: policy, activity: effectiveActivity)
-                ?? MotionEffectPhase(progress: 0, isActive: input.isStatic, policy: policy, activity: effectiveActivity)
+            let phase = current?.frame(at: .now, policy: policy, activity: effectiveActivity) ?? MotionEffectPhase(progress: 0, isActive: input.isStatic, policy: policy, activity: effectiveActivity)
             content.modifier(effect.makeModifier(phase: phase))
         }.onChange(of: input, initial: true, update).onDisappear {
             playback = nil

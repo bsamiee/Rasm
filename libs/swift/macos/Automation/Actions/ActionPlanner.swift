@@ -434,11 +434,12 @@ extension ActionStep {
 
         func select(_ range: TextRange, replacing text: String?) throws(AutomationError) -> Planned {
             let parameterized = try element.readParameterizedAttributes()
-            let value = switch read.text(.value) {
-            case let text?: text
-            case nil where !masked: try element.textViaMarkers() ?? ""
-            case nil: ""
-            }
+            let value =
+                switch read.text(.value) {
+                case let text?: text
+                case nil where !masked: try element.textViaMarkers() ?? ""
+                case nil: ""
+                }
             let unmatched = { AutomationError(.unmatched(SearchError(subject: "text", query: "\(range)", candidates: []))) }
             let found: NSRange? =
                 switch range {
@@ -458,17 +459,18 @@ extension ActionStep {
                 let criteria = [kAXSelectTextSearchStrings: [sought]] as CFDictionary
                 let returned: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, criteria)
                 let selected = try element.value(.selectedText)?.text
-                guard (returned as? String) == sought || selected == sought else { throw unmatched() }
-                guard selected == sought else { throw .init(.readBack(selected.map(AttributeValue.Scalar.text))) }
-                return switch text {
-                case nil: planned(.proven(.value))
-                case let text?:
+                return switch (selected, text) {
+                case (sought?, nil): planned(.proven(.value))
+                case (sought?, let text?):
                     switch try element.value(.selectedTextRange)?.range {
-                    case let actual? where actual.length == sought.utf16.count && actual.location + actual.length <= value.utf16.count
+                    case let actual?
+                    where actual.length == sought.utf16.count && actual.location + actual.length <= value.utf16.count
                         && (value as NSString).substring(with: NSRange(location: actual.location, length: actual.length)) == sought:
                         try replaceSelection(with: text, at: NSRange(location: actual.location, length: actual.length), in: value)
                     case .some, nil: try replaceSelected(text, readBack: .change)
                     }
+                case _ where (returned as? String) == sought: throw .init(.readBack(selected.map(AttributeValue.Scalar.text)))
+                default: throw unmatched()
                 }
             case (_, .failure(let failure)?): throw failure
             case (_, nil): throw unmatched()
@@ -479,13 +481,14 @@ extension ActionStep {
             let marked = try parameterized.contains(.textMarkerRangeForUIElement) ? !element.settable(.selectedTextRange) : false
             let whole: CFTypeRef? = try marked ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
             let origin: Int? = try whole.flatMap(AXTextMarkerRange.decode).map(AXTextMarkerRangeCopyStartMarker).flatMap(element.index(of:))
-            let offsets = origin.flatMap { origin -> [Int]? in
-                let end = origin.addingReportingOverflow(NSMaxRange(span))
-                return origin >= 0 && !end.overflow ? [origin + span.location, end.partialValue] : nil
-            } ?? []
-            let ends: [AXTextMarker] = try offsets.map { offset throws(AutomationError) -> CFTypeRef? in
-                try element.parameterized(.textMarkerForIndex, offset as NSNumber)
-            }.compactMap { raw in raw.flatMap(AXTextMarker.decode) }
+            let offsets =
+                origin.flatMap { origin -> [Int]? in
+                    let end = origin.addingReportingOverflow(NSMaxRange(span))
+                    return origin >= 0 && !end.overflow ? [origin + span.location, end.partialValue] : nil
+                } ?? []
+            let ends: [AXTextMarker] = try offsets.map { offset throws(AutomationError) -> CFTypeRef? in try element.parameterized(.textMarkerForIndex, offset as NSNumber) }.compactMap { raw in
+                raw.flatMap(AXTextMarker.decode)
+            }
             let marking: (range: AXTextMarkerRange, origin: Int)? = origin.flatMap { origin in ends.count == 2 ? (AXTextMarkerRangeCreate(nil, ends[0], ends[1]), origin) : nil }
             let selected: AXError =
                 switch marking {

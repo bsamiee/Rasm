@@ -18,13 +18,14 @@ public struct ImagePresentation: Sendable {
 
         fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor {
             let allowed: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
-            let peaks: (source: Float, destination: Float) = switch highlights {
-            case nil: (0, 0)
-            case .clip(let peak): (0, peak ?? 1)
-            case .compress(let source?, let peak) where allowed.contains(source): (source, peak ?? 1)
-            case .compress(nil, _): throw RenderingError(.unmet(.requiredInput))
-            case .compress: throw RenderingError(.unmet(.headroom(allowed)))
-            }
+            let peaks: (source: Float, destination: Float) =
+                switch highlights {
+                case nil: (0, 0)
+                case .clip(let peak): (0, peak ?? 1)
+                case .compress(let source?, let peak) where allowed.contains(source): (source, peak ?? 1)
+                case .compress(nil, _): throw RenderingError(.unmet(.requiredInput))
+                case .compress: throw RenderingError(.unmet(.headroom(allowed)))
+                }
             try RenderingError.require(highlights == nil || allowed.contains(peaks.destination) && (peaks.source == 0 || allowed.contains(peaks.source)), .headroom(allowed))
             let peak = peaks.source == 0 || peaks.source > peaks.destination ? peaks.destination : 0
             return PresentationColor(source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), sourcePeak: peaks.source, destinationPeak: peak)
@@ -80,8 +81,8 @@ public struct ImagePresentation: Sendable {
         let fragment = "present_projected_\(conversion == nil ? "fragment" : "color_fragment")"
         let fragmentBindings: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(source), .buffer(1): conversion.map { .value($0) }].compactMapValues(\.self)
         return Pass(
-            vertex: "present_projected_vertex", fragment: fragment, into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load,
-            library: .rendering, vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings, sharedBindings: [.buffer(0): .value(record)])
+            vertex: "present_projected_vertex", fragment: fragment, into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load, library: .rendering,
+            vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings, sharedBindings: [.buffer(0): .value(record)])
     }
 
     private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor? {

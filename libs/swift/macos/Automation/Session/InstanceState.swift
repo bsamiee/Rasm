@@ -43,10 +43,11 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
             init(ready: Bool) { self = ready ? .responding : .launching }
 
             init(stall source: StallSource, thread: Result<MainThread.Status, Errno>) {
-                self = switch thread {
-                case .success(let state): .unresponsive(thread: state, source: source)
-                case .failure(let cause): .unresponsive(thread: nil, source: source, threadFailure: AutomationError(.system(cause)))
-                }
+                self =
+                    switch thread {
+                    case .success(let state): .unresponsive(thread: state, source: source)
+                    case .failure(let cause): .unresponsive(thread: nil, source: source, threadFailure: AutomationError(.system(cause)))
+                    }
             }
         }
 

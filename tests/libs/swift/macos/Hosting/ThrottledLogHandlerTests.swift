@@ -71,7 +71,7 @@ struct ThrottledLogHandlerTests {
         logger.error("alpha 4", error: alpha)
         logger.error("beta after eviction", error: beta)
 
-        expectNoDifference(store.entries.map { entry in entry.message.description }, ["alpha 1", "beta 1", "alpha 2", "beta 2", "gamma 1", "alpha 4", "beta after eviction"])
+        expectNoDifference(store.entries.map(\.message.description), ["alpha 1", "beta 1", "alpha 2", "beta 2", "gamma 1", "alpha 4", "beta after eviction"])
         expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, nil, "2", "2", nil, "4", nil])
     }
 

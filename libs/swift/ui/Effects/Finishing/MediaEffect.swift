@@ -130,8 +130,8 @@ public enum MediaEffect: DrawnEffect {
             let radii = layers * (Float(max(0, grainSize)) / 1080)
             let luma = PerceptualColor.rec709LuminanceWeightsFloat
             let record = GrainParameters(
-                draws: .init(), mix: SIMD4(separate, separate, separate, deviation * (1 - chroma).squareRoot()), luminance: .init(x: luma.x, y: luma.y, z: luma.z),
-                shadows: weights.x, midtones: weights.y, highlights: weights.z, slopes: SIMD2(1 / max(shadowEdge, .ulpOfOne), 1 / max(highlightSpan, .ulpOfOne)), onset: shadowEdge + midtoneSpan,
+                draws: .init(), mix: SIMD4(separate, separate, separate, deviation * (1 - chroma).squareRoot()), luminance: .init(x: luma.x, y: luma.y, z: luma.z), shadows: weights.x,
+                midtones: weights.y, highlights: weights.z, slopes: SIMD2(1 / max(shadowEdge, .ulpOfOne), 1 / max(highlightSpan, .ulpOfOne)), onset: shadowEdge + midtoneSpan,
                 sizes: .init(x: radii.x, y: radii.y, z: radii.z), seed: .init(seed: Int32(bitPattern: seed), period: period(rate), stream: SeedStream.filmGrain.rawValue),
                 window: window.map { .init(start: $0.centerOffset, shortSide: $0.shortSide) } ?? .init())
             return EffectDraw(MediaFunction.grain, record)

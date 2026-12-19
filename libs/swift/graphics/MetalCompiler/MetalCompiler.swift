@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import CryptoKit
 internal import Darwin
+internal import Files
 internal import Foundation
 internal import Subprocess
 internal import System
@@ -132,13 +133,7 @@ private struct Library: Codable, Equatable, Sendable {
         let lockFile = cache.appending(component: "Library.lock").path(percentEncoded: false)
         let lock = try CompilerError.catching { try FileDescriptor.open(FilePath(lockFile), .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite) }
         defer { _ = try? lock.close() }
-        while flock(lock.rawValue, LOCK_EX) != 0 {
-            let failure = Errno(rawValue: errno)
-            switch failure {
-            case .interrupted: continue
-            default: throw .system(failure)
-            }
-        }
+        do throws(Errno) { try await lock.lock(.exclusive) } catch { throw .system(error) }
         let manifest = cache.appending(component: "Library.plist")
         let previous: Library? =
             switch manager.fileExists(atPath: manifest.path(percentEncoded: false)) {
@@ -225,10 +220,9 @@ private struct Library: Codable, Equatable, Sendable {
         let members = Dictionary(uniqueKeysWithValues: zip(sources, compiled))
         let dependenciesToHash = Set(compiled.flatMap(\.headers)).union(declared)
         let captured = previous?.objects == members ? inputs.filter { dependenciesToHash.contains($0.key) } : try fingerprints(dependenciesToHash)
-        let changed = dependenciesToHash.filter { path in inputs[path].map { $0 != captured[path] } ?? false }
-        switch changed.isEmpty {
-        case false: throw .modifiedInputs(changed.sorted())
-        case true: ()
+        switch dependenciesToHash.filter({ path in inputs[path].map { $0 != captured[path] } ?? false }).sorted() {
+        case []: ()
+        case let changed: throw .modifiedInputs(changed)
         }
         let existingOutput = manager.fileExists(atPath: output.path(percentEncoded: false)) ? try digest(output) : nil
         let signature: Data? =

@@ -161,8 +161,8 @@ public actor SessionRegistry {
                         case .success(let thread):
                             .running(
                                 InstanceState.Activity(
-                                    status: thread.map { .init(stall: .windowServer, thread: $0) } ?? .init(ready: instance.isFinishedLaunching),
-                                    active: instance.isActive, windows: owned[instance.process.pid] ?? [], usage: nil, statusItems: counts.map { counts in counts[instance.process.pid, default: 0] }))
+                                    status: thread.map { .init(stall: .windowServer, thread: $0) } ?? .init(ready: instance.isFinishedLaunching), active: instance.isActive,
+                                    windows: owned[instance.process.pid] ?? [], usage: nil, statusItems: counts.map { counts in counts[instance.process.pid, default: 0] }))
                         case .failure(let failure): .failed(failure: failure)
                         }
                     })

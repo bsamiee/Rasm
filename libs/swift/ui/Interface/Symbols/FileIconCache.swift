@@ -146,12 +146,14 @@ public actor FileIconCache {
         return max(1, represented > 0 ? represented : fallback)
     }
 
-    private static func estimatedCost(of source: SymbolSource) -> Int {
-        switch source {
-        case .drawing(let drawing): max(1, drawing.layers.count * 256)
-        case .image: 4096
-        case .system, .resource, .file, .contentType: 64
-        }
+    private static func cachedIcon(of source: SymbolSource) -> CachedIcon {
+        let cost =
+            switch source {
+            case .drawing(let drawing): max(1, drawing.layers.count * 256)
+            case .image: 4096
+            case .system, .resource, .file, .contentType: 64
+            }
+        return CachedIcon(source: source, cost: cost)
     }
 
     // --- [LOOKUP]

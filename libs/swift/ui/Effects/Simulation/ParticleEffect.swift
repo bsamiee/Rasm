@@ -394,10 +394,7 @@ public enum ParticleEffect: DrawnEffect {
         let cellSize = max(radius, (extent.x * extent.y / Float(4 * count)).squareRoot(), 1)
         let size = SIMD2<UInt32>((extent / cellSize).rounded(.up))
         let (points, neighbors) = try session.resources(of: Dynamics.Flocking.self, for: count, in: graph) { allocator throws(RenderingError) in
-            (
-                try allocator.buffer(of: SIMD2<Float>.self, count: count, label: "Effects.ParticlePoints"),
-                try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Effects.ParticleNeighbors")
-            )
+            (try allocator.buffer(of: SIMD2<Float>.self, count: count, label: "Effects.ParticlePoints"), try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Effects.ParticleNeighbors"))
         }
         let grid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         try EffectLibrary.encode([EffectLibrary.pass(pointsFunction, buffers: [.buffer(particles), .buffer(points)], grid: grid)], into: &graph)

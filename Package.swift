@@ -185,8 +185,9 @@ let exported: [(target: Target, suite: [String]?)] = [
     ),
     (
         library(
-            "Effects", "libs/swift/ui/Effects", ["Color", "Concurrency", "EffectsLayout", "Encoding", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras"],
-            exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "Interface", "Rendering"]
+            "Effects", "libs/swift/ui/Effects",
+            ["Color", "Concurrency", "EffectsLayout", "Encoding", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Algorithms", "ConcurrencyExtras", "Tagged"], exclude: ["Metal"],
+            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), ["EffectsLayout", "Encoding", "Interface", "Rendering"]
     ),
     (
         library("Canvas", "libs/swift/ui/Canvas", ["Color", "Desktop", "Effects", "Encoding", "Interface", "Pointer", "Rendering", "Algorithms", "OrderedCollections"], swift: resourceSwiftSettings),
@@ -242,8 +243,8 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     (
         .executableTarget(
-            name: "MetalCompiler", dependencies: ["Concurrency", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
-        nil
+            name: "MetalCompiler", dependencies: ["Concurrency", "Files", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings,
+            linkerSettings: linkerSettings), nil
     ),
     (
         .macro(
@@ -254,7 +255,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [SUPPORT]
 
-    (library("TestSupport", "tests/support/swift/TestSupport", ["Files", "ImagingLayout"], swift: suiteSwiftSettings), nil)
+    (library("TestSupport", "tests/support/swift/TestSupport", ["Algorithms", "Files", "ImagingLayout"], swift: suiteSwiftSettings), nil)
 ]
 
 let package = Package(

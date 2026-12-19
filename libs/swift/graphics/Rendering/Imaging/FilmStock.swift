@@ -29,11 +29,12 @@ public struct FilmCharacteristic: Sendable {
     public func transmission(for light: Float) -> Float {
         let film = parameters
         let exposure = min(max(0, (log2(max(light, 0) + film.fog) - film.logFloor) * film.inverseLatitude), 1)
-        let response: Float = switch exposure {
-        case ..<film.toe.x: film.toe.y * pow(exposure / film.toe.x, film.toePower)
-        case ..<film.shoulder.x: film.toe.y.addingProduct(film.slope, exposure - film.toe.x)
-        default: 1 - (1 - film.shoulder.y) * pow((1 - exposure) / (1 - film.shoulder.x), film.shoulderPower)
-        }
+        let response: Float =
+            switch exposure {
+            case ..<film.toe.x: film.toe.y * pow(exposure / film.toe.x, film.toePower)
+            case ..<film.shoulder.x: film.toe.y.addingProduct(film.slope, exposure - film.toe.x)
+            default: 1 - (1 - film.shoulder.y) * pow((1 - exposure) / (1 - film.shoulder.x), film.shoulderPower)
+            }
         return exp2(-film.density * response)
     }
 }
@@ -42,9 +43,9 @@ public struct FilmStock: Equatable, Sendable {
     public let parameters: FilmParameters
 
     public init(
-        negative: FilmCharacteristic, print: FilmCharacteristic, exposureStops: Float, printStops: Float, primaries: simd_float3x3 = matrix_identity_float3x3,
-        preFilter: SIMD3<Float> = .one, backlight: SIMD3<Float> = .one, postFilter: SIMD3<Float> = .one, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat,
-        blackPoint: Float? = nil, midtoneSaturation: Float = 1, midtoneWindow: ClosedRange<Float> = 0...1
+        negative: FilmCharacteristic, print: FilmCharacteristic, exposureStops: Float, printStops: Float, primaries: simd_float3x3 = matrix_identity_float3x3, preFilter: SIMD3<Float> = .one,
+        backlight: SIMD3<Float> = .one, postFilter: SIMD3<Float> = .one, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat, blackPoint: Float? = nil, midtoneSaturation: Float = 1,
+        midtoneWindow: ClosedRange<Float> = 0...1
     ) throws(RenderingError) {
         let energy = exp2(exposureStops)
         let enlarger = exp2(printStops)
@@ -65,8 +66,7 @@ public struct FilmStock: Equatable, Sendable {
         let printScale = SIMD3<Float>.one / printWhite
         let black = blackPoint ?? simd_dot(SIMD3(print.transmission(for: lamp.x), print.transmission(for: lamp.y), print.transmission(for: lamp.z)) * printScale, weights)
         let vectors = [lamp, printScale, exposed.columns.0, exposed.columns.1, exposed.columns.2, returned.columns.0, returned.columns.1, returned.columns.2]
-        try RenderingError.require(
-            black.isFinite && (0..<3).allSatisfy { lamp[$0] > 0 } && vectors.allSatisfy { vector in (0..<3).allSatisfy { vector[$0].isFinite } }, .parameters)
+        try RenderingError.require(black.isFinite && (0..<3).allSatisfy { lamp[$0] > 0 } && vectors.allSatisfy { vector in (0..<3).allSatisfy { vector[$0].isFinite } }, .parameters)
         parameters = FilmParameters(
             negative: negative.parameters, print: print.parameters, backlight: .init(x: lamp.x, y: lamp.y, z: lamp.z), printScale: .init(x: printScale.x, y: printScale.y, z: printScale.z),
             weights: .init(x: weights.x, y: weights.y, z: weights.z), blackPoint: min(black, Float(1).nextDown), midtoneSaturation: midtoneSaturation,
@@ -78,7 +78,5 @@ public struct FilmStock: Equatable, Sendable {
         return .init(rows: (SIMD4(red, 0), SIMD4(green, 0), SIMD4(blue, 0), SIMD4(0, 0, 0, 1)))
     }
 
-    public static func == (left: Self, right: Self) -> Bool {
-        withUnsafeBytes(of: left.parameters) { lhs in withUnsafeBytes(of: right.parameters) { rhs in unsafe lhs.elementsEqual(rhs) } }
-    }
+    public static func == (left: Self, right: Self) -> Bool { withUnsafeBytes(of: left.parameters) { lhs in withUnsafeBytes(of: right.parameters) { rhs in unsafe lhs.elementsEqual(rhs) } } }
 }

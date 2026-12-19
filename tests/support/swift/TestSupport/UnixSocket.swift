@@ -154,14 +154,6 @@ package enum UnixSocket: Sendable {
                 } onCancel: {
                     _ = Darwin.shutdown(descriptor, SHUT_RDWR)
                 }
-                return .client
-            }
-            switch try await tasks.next() {
-            case .client:
-                tasks.cancelAll()
-                try await tasks.waitForAll()
-            case .server: try await tasks.waitForAll()
-            case nil: preconditionFailure("A socket fixture has a server and a client")
             }
         }
     }

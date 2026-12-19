@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import CustomDump
 internal import Darwin
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import JSONRPC
 internal import Synchronization
@@ -34,7 +35,7 @@ private enum SocketRequest: Decodable, Sendable {
         } client: { client in
             var info = stat()
             let statResult = unsafe socketPath.withPlatformString { path in unsafe Darwin.lstat(path, &info) }
-            try #require(statResult == 0)
+            expectNoDifference(statResult, 0)
             expectNoDifference(info.st_mode & 0o777, 0o600)
             let request = #"{"jsonrpc":"2.0","id":1,"method":"add","params":{"left":19,"right":23}}"# + "\n"
             try await client.write(Data(request.utf8))
@@ -66,11 +67,11 @@ private enum SocketRequest: Decodable, Sendable {
                 }
             ).run()
         } client: { client in
-            #expect(try await client.readLine() == nil)
+            let closed = try await client.readLine()
+            expectNoDifference(closed, nil)
         }
         let failures = dropped.withLock { $0 }
-        #expect(failures.count == 1)
-        expectNoDifference(try #require(failures.first).reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
+        expectNoDifference(failures.map(\.reason[case: \.peer]), [UserID(rawValue: Darwin.geteuid())])
     }
 
     @Test func dropsLineOverflowAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
@@ -85,11 +86,11 @@ private enum SocketRequest: Decodable, Sendable {
         } client: { client in
             let oversized = String(repeating: "x", count: 64) + "\n"
             try await client.write(Data(oversized.utf8))
-            #expect(try await client.readLine() == nil)
+            let closed = try await client.readLine()
+            expectNoDifference(closed, nil)
         }
         let failures = dropped.withLock { $0 }
-        #expect(failures.count == 1)
-        expectNoDifference(try #require(failures.first).reason[case: \.overflow], 32)
+        expectNoDifference(failures.map(\.reason[case: \.overflow]), [32])
     }
 
     @Test func refusesSymlinkAtSocketPathWithoutUnlinkingTarget() async throws {

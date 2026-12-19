@@ -231,7 +231,7 @@ struct ImagingUnitTests {
         let bottom = pixels[10, pixels.height - 10]
         #expect(top.x > top.z)
         #expect(bottom.z > bottom.x)
-        expectSimilar(pixels, previewPixels)
+        expectNoDifference(pixels.snapped(to: previewPixels, within: 2), previewPixels)
 
         let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
         let translucentRevision = try RasterRevision(translucent)
@@ -245,7 +245,7 @@ struct ImagingUnitTests {
         let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
         let defaultPixels = try defaultImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
         let customPixels = try customImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
-        expectSimilar(customPixels, defaultPixels)
+        expectNoDifference(customPixels.snapped(to: defaultPixels, within: 2), defaultPixels)
 
         let tiffURL = directory.appending(path: "streamed-hdr.tiff")
         try ImageStreamExporter.export(revision, to: tiffURL, region: CGRect(x: 0, y: 0, width: 32, height: 300), layout: .rgba16Float)

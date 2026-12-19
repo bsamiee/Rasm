@@ -77,7 +77,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let report = try #require(try CrashReport(file))
         let runningAtCapture = try #require(ProcessInstance(rawValue: "637@1735689601211000"))
         let reusedAfterCapture = try #require(ProcessInstance(rawValue: "637@1735689601271000"))
-        #expect(report.kind == .hang)
+        expectNoDifference(report.kind, .hang)
         #expect(report.isWritten(by: runningAtCapture))
         #expect(!report.isWritten(by: reusedAfterCapture))
     }
@@ -86,23 +86,17 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let cutoff = Date.testEpoch
         let generated = "2025-01-01 00:00:09.00 +0000"
         try [
-            (pid: 101, time: "2025-01-01 00:00:00.0000 +0000", modified: 4.0),
-            (pid: 102, time: "2025-01-01 00:00:01.0000 +0000", modified: 3.0),
-            (pid: 103, time: "2025-01-01 00:00:02.0000 +0000", modified: 0.0),
-            (pid: 104, time: "2024-12-31 23:59:59.0000 +0000", modified: 9.0)
+            (pid: 101, time: "2025-01-01 00:00:00.0000 +0000", modified: 4.0), (pid: 102, time: "2025-01-01 00:00:01.0000 +0000", modified: 3.0),
+            (pid: 103, time: "2025-01-01 00:00:02.0000 +0000", modified: 0.0), (pid: 104, time: "2024-12-31 23:59:59.0000 +0000", modified: 9.0)
         ].forEach { row in
             try CrashReportFixture.write(
-                to: folder.appending(component: "\(row.pid).ips"), pid: pid_t(row.pid), captured: row.time, generated: generated,
-                modifiedAt: cutoff.addingTimeInterval(row.modified))
+                to: folder.appending(component: "\(row.pid).ips"), pid: pid_t(row.pid), captured: row.time, generated: generated, modifiedAt: cutoff.addingTimeInterval(row.modified))
         }
         try CrashReportFixture.write(
-            to: folder.appending(component: "Simulated.ips"), pid: 105, captured: "2025-01-01 00:00:03.0000 +0000", isSimulated: true,
-            modifiedAt: cutoff.addingTimeInterval(5))
+            to: folder.appending(component: "Simulated.ips"), pid: 105, captured: "2025-01-01 00:00:03.0000 +0000", isSimulated: true, modifiedAt: cutoff.addingTimeInterval(5))
         try [
-            ("MalformedHeader.ips", #"{"bug_type":309}"#),
-            ("MalformedBody.ips", "{\"bug_type\":\"309\"}\n{"),
-            ("MalformedTime.ips", "{\"bug_type\":\"309\"}\n{\"pid\":106,\"captureTime\":\"2025-01-01 00:00:03.0000 +0000 invalid\"}"),
-            ("Stackshot.ips", "{\"bug_type\":\"288\"}\n{\"snapshot\":[]}")
+            ("MalformedHeader.ips", #"{"bug_type":309}"#), ("MalformedBody.ips", "{\"bug_type\":\"309\"}\n{"),
+            ("MalformedTime.ips", "{\"bug_type\":\"309\"}\n{\"pid\":106,\"captureTime\":\"2025-01-01 00:00:03.0000 +0000 invalid\"}"), ("Stackshot.ips", "{\"bug_type\":\"288\"}\n{\"snapshot\":[]}")
         ].forEach { name, contents in
             let file = folder.appending(component: name)
             try Data(contents.utf8).write(to: file)
@@ -113,11 +107,9 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         expectNoDifference(found.reports.map(\.pid), [103, 102])
         let all = CrashReport.reports(since: cutoff, in: [folder]) { _ in true }
         expectNoDifference(all.reports.map(\.pid), [103, 102, 101])
-        let malformed: [String] = found.failures.compactMap { failure in
-            failure.reason[case: \.at].flatMap { file, cause in cause.reason.is(\.decoding) ? file.lastPathComponent : nil }
-        }
+        let malformed: [String] = found.failures.compactMap { failure in failure.reason[case: \.at].flatMap { file, cause in cause.reason.is(\.decoding) ? file.lastPathComponent : nil } }
         expectNoDifference(malformed.sorted(), ["MalformedBody.ips", "MalformedHeader.ips", "MalformedTime.ips"])
-        #expect(found.failures.count == malformed.count)
+        expectNoDifference(found.failures.count, malformed.count)
     }
 
     @Test func absentReportExpiresAtTheRequestedDeadline() async throws {

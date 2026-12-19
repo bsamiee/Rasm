@@ -166,21 +166,22 @@ extension CrashReport {
             let header = try DecodingError.converting(at: []) { try decoder.decode(Header.self, from: data[..<end]) }
             let payload = try DecodingError.converting(at: []) { try header.bugType == "309" ? decoder.decode(Body.self, from: data[end...].dropFirst()) : nil }
             return try payload.flatMap { body throws(DecodingError) -> Self? in
-                guard (body.isSimulated ?? 0) == 0 else { return nil }
                 let bundleIdentifier = body.bundleInfo?[kCFBundleIdentifierKey as String]
-                guard header.bundleID == nil || bundleIdentifier == nil || header.bundleID == bundleIdentifier else {
-                    throw .dataCorrupted(.init(codingPath: [Header.CodingKeys.bundleID], debugDescription: "Conflicting bundle identifiers"))
-                }
                 let images = body.usedImages ?? []
-                return Self(
-                    url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch, name: body.procName, executable: body.procPath, coalition: body.coalitionName,
-                    bundleIdentifier: bundleIdentifier ?? header.bundleID, event: nil, exception: body.exception, termination: body.termination,
-                    applicationSpecificInformation: body.asi, virtualMemoryRegionInfo: body.vmRegionInfo,
-                    faultingThread: body.threads?.firstNonNil(\.frames)?.map { frame in
-                        Frame(
-                            image: images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil, imageOffset: frame.imageOffset, symbol: frame.symbol,
-                            symbolLocation: frame.symbolLocation)
-                    })
+                return switch ((body.isSimulated ?? 0) == 0, header.bundleID == nil || bundleIdentifier == nil || header.bundleID == bundleIdentifier) {
+                case (false, _): nil
+                case (true, false): throw .dataCorrupted(.init(codingPath: [Header.CodingKeys.bundleID], debugDescription: "Conflicting bundle identifiers"))
+                case (true, true):
+                    Self(
+                        url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch, name: body.procName, executable: body.procPath, coalition: body.coalitionName,
+                        bundleIdentifier: bundleIdentifier ?? header.bundleID, event: nil, exception: body.exception, termination: body.termination, applicationSpecificInformation: body.asi,
+                        virtualMemoryRegionInfo: body.vmRegionInfo,
+                        faultingThread: body.threads?.firstNonNil(\.frames)?.map { frame in
+                            Frame(
+                                image: images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil, imageOffset: frame.imageOffset, symbol: frame.symbol,
+                                symbolLocation: frame.symbolLocation)
+                        })
+                }
             }
         case (_, let kind?) where kind != .crash:
             let lines = String(decoding: data.prefix(max(1, headerScanLimit)), as: UTF8.self).matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
@@ -221,11 +222,12 @@ extension CrashReport {
     // --- [MATCHING]
 
     package func isWritten(by process: ProcessInstance) -> Bool {
-        guard pid == process.pid, let time = UInt64(exactly: ((launched ?? date).timeIntervalSince1970 * TimeInterval(USEC_PER_SEC)).rounded()) else { return false }
-        return switch (launched, kind) {
-        case (.some, _): max(time, process.started) - min(time, process.started) < Self.launchResolutionInMicroseconds
-        case (nil, .crash): false
-        case (nil, _): time >= process.started
+        let time = UInt64(exactly: ((launched ?? date).timeIntervalSince1970 * TimeInterval(USEC_PER_SEC)).rounded())
+        return switch (pid == process.pid ? time : nil, launched, kind) {
+        case (nil, _, _): false
+        case (let time?, .some, _): max(time, process.started) - min(time, process.started) < Self.launchResolutionInMicroseconds
+        case (_?, nil, .crash): false
+        case (let time?, nil, _): time >= process.started
         }
     }
 
@@ -234,14 +236,16 @@ extension CrashReport {
         case (let reported?, let path?) where reported.isAbsolute && path.isAbsolute:
             let matchesIdentifier = bundleIdentifier == bundle.bundleIdentifier
             let reportedComponents = reported.components
-            guard let marker = reportedComponents.firstIndex(of: "*") else { return reported == path && (bundleIdentifier == nil || matchesIdentifier) }
-            let prefix = reportedComponents[..<marker]
-            let suffix = reportedComponents[reportedComponents.index(after: marker)...]
-            let components = path.components
-            let anonymizesHome = prefix.starts(with: ["Users", "USER"]) && components.first == "Users"
-            let matchesPrefix = anonymizesHome ? components.dropFirst(2).starts(with: prefix.dropFirst(2)) : components.starts(with: prefix)
-            return bundleIdentifier != nil && matchesIdentifier && !suffix.isEmpty && components.count >= reportedComponents.count && matchesPrefix
-                && path.ends(with: FilePath(root: nil, suffix))
+            switch reportedComponents.firstIndex(of: "*") {
+            case let marker?:
+                let prefix = reportedComponents[..<marker]
+                let suffix = reportedComponents[reportedComponents.index(after: marker)...]
+                let components = path.components
+                let anonymizesHome = prefix.starts(with: ["Users", "USER"]) && components.first == "Users"
+                let matchesPrefix = anonymizesHome ? components.dropFirst(2).starts(with: prefix.dropFirst(2)) : components.starts(with: prefix)
+                return bundleIdentifier != nil && matchesIdentifier && !suffix.isEmpty && components.count >= reportedComponents.count && matchesPrefix && path.ends(with: FilePath(root: nil, suffix))
+            case nil: return reported == path && (bundleIdentifier == nil || matchesIdentifier)
+            }
         default: return false
         }
     }

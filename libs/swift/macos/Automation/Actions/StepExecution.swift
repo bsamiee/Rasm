@@ -958,7 +958,10 @@ extension ActionStep {
         let landing = try samples.first.flatMap { start throws(AutomationError) in
             try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy)
         }
-        guard samples.isEmpty || landing != nil else { throw .init(.outsideWindow) }
+        switch (samples.first, landing) {
+        case (.some, nil): throw .init(.outsideWindow)
+        case (_, .some), (nil, nil): ()
+        }
         let pointedRef: Int? = samples.count == 1 ? path.first?.binding : nil
         let aimed: Int? =
             switch action.ref ?? pointedRef {

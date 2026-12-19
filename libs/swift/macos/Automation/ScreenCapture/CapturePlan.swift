@@ -117,8 +117,7 @@ extension ApplicationSession {
                     }
                 ]
             case .region(let frame, nil): [.success((row: nil, crop: frame))]
-            case .region(let frame, let number?):
-                [rows[number].map { row in .success((row: row, crop: frame)) } ?? .failure(AutomationError(.absent))]
+            case .region(let frame, let number?): [rows[number].map { row in .success((row: row, crop: frame)) } ?? .failure(AutomationError(.absent))]
             }
         let content: Result<SCShareableContent?, AutomationError> =
             switch (targets.first(where: { target in target.map { resolved in resolved.row?.onScreen != false } == .success(true) }), cached) {

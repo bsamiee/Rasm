@@ -498,9 +498,7 @@ package enum StatusItemVisibilityProbe: Sendable {
         }
     }
 
-    @MainActor public static func probeObserved(
-        isItemVisible: Bool, itemFrame: CGRect?, isWindowOccluded: Bool, barHeight: CGFloat = NSStatusBar.system.thickness
-    ) -> StatusItemVisibility {
+    @MainActor public static func probeObserved(isItemVisible: Bool, itemFrame: CGRect?, isWindowOccluded: Bool, barHeight: CGFloat = NSStatusBar.system.thickness) -> StatusItemVisibility {
         let quartzBounds = itemFrame.flatMap { frame in frame.isEmpty ? nil : frame.flippedTopLeft(in: CGDisplayBounds(CGMainDisplayID())) }
         return classifyObserved(isItemVisible: isItemVisible, itemBounds: quartzBounds, isWindowOccluded: isWindowOccluded, menuBarStrips: activeMenuBarStrips(barHeight: barHeight))
     }

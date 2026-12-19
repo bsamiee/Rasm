@@ -19,7 +19,8 @@ package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
             combine: { primary, cleanup in
                 Issue.record(cleanup, "Could not remove the test directory", sourceLocation: test.sourceLocation)
                 return primary
-            }, { folder in
+            },
+            { folder in
                 try Task.checkCancellation()
                 try await Self.$current.withValue(folder) { try await body() }
             })
@@ -40,13 +41,9 @@ package final class MetalDevice: TestTrait, SuiteTrait, TestScoping {
 
     package var isRecursive: Bool { true }
 
-    package static var current: any MTLDevice {
-        get throws { try #require(selected, "Requires a scoped Metal device", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation) }
-    }
+    package static var current: any MTLDevice { get throws { try #require(selected, "Requires a scoped Metal device", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation) } }
 
-    package func scopeProvider(for test: Test, testCase: Test.Case?) -> MetalDevice? {
-        testCase != nil && test.traits.lazy.compactMap({ $0 as? MetalDevice }).first === self ? self : nil
-    }
+    package func scopeProvider(for test: Test, testCase: Test.Case?) -> MetalDevice? { testCase != nil && test.traits.lazy.compactMap({ $0 as? MetalDevice }).first === self ? self : nil }
 
     package func provideScope(for test: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
         let requirements = test.traits.compactMap { $0 as? MetalDevice }
@@ -66,14 +63,10 @@ extension Trait where Self == TemporaryDirectory {
     package static var socketDirectory: Self { Self(root: URL(filePath: "/tmp", directoryHint: .isDirectory)) }
 }
 
-extension Tag {
-    @Tag package static var metal: Self
-}
+extension Tag { @Tag package static var metal: Self }
 
 extension Trait where Self == MetalDevice {
     package static var metal4: Self { Self() }
 
-    package static func metal4(_ capability: Comment, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool) -> Self {
-        Self(capability, supporting: supports)
-    }
+    package static func metal4(_ capability: Comment, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(capability, supporting: supports) }
 }

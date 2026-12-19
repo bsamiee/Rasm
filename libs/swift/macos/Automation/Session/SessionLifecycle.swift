@@ -486,9 +486,7 @@ extension ApplicationSession {
     }
 
     private func pendingInputAge() throws(AutomationError) -> Duration? {
-        try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
-            try (serial ?? ProcessSerial.of(instance.process.pid))?.pendingEventAge()
-        }
+        try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try (serial ?? ProcessSerial.of(instance.process.pid))?.pendingEventAge() }
     }
 
     private func activity(pending: Duration?, thread: Result<MainThread.Status, Errno>) -> InstanceState.Activity {

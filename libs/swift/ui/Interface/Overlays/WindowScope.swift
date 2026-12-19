@@ -72,8 +72,7 @@ private struct InheritedWindowScope: ViewModifier {
             content.environment(scope).environment(\.theme, values.theme).environment(\.themeAccent, values.accent).colorSchemeContrastOverride(values.contrastOverride).environment(
                 \.requestedMotionPolicy, values.motion
             ).environment(\.fieldChrome, values.fieldChrome).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(\.layoutDirection, values.layoutDirection)
-                .environment(\.dynamicTypeSize, values.dynamicTypeSize).environment(\.legibilityWeight, values.legibilityWeight).environment(\.controlSize, values.controlSize)
-                .observingSystemColors()
+                .environment(\.dynamicTypeSize, values.dynamicTypeSize).environment(\.legibilityWeight, values.legibilityWeight).environment(\.controlSize, values.controlSize).observingSystemColors()
         case nil: content
         }
     }

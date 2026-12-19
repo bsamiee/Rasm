@@ -19,9 +19,12 @@ struct Standing: Sendable {
             let before = counting()
             let point = locating()
             let after = counting()
-            guard let point, before == after else { return nil }
-            location = point
-            motion = before
+            switch point {
+            case let point? where before == after:
+                location = point
+                motion = before
+            default: return nil
+            }
         }
     }
 

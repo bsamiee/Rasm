@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Carbon.HIToolbox
 internal import CoreServices.CarbonCore
 package import Foundation

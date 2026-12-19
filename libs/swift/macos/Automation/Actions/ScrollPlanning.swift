@@ -103,65 +103,67 @@ extension ActionStep {
                 }
                 let under = (reached?.owner == process ? nil : reached?.element) ?? aimed ?? reached?.element
                 let window = under?.drawingWindow(using: windowRecords)
-                guard windows.isEmpty || windows.contains(where: { number in number == reached?.number || number == reached?.host || number == window }) else {
-                    return (window: nil, host: nil, position: [], proof: nil, reporting: nil)
+                return switch windows.isEmpty || windows.contains(where: { number in number == reached?.number || number == reached?.host || number == window }) {
+                case false: (window: nil, host: nil, position: [], proof: nil, reporting: nil)
+                case true:
+                    try { () throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) in
+                        let asked = Self.bars.indices.filter { axis in distance[axis] != 0 }
+                        let area = try under.flatMap { under throws(AutomationError) in
+                            try Self.nearest(along: under.parentChain) { ancestor throws(AutomationError) in
+                                try Self.geometry(of: ancestor).flatMap { shape in
+                                    (shape.span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true) ? (element: ancestor, frame: shape.frame, span: shape.span) : nil
+                                }
+                            }
+                        }
+                        return try area.map { area throws(AutomationError) in
+                            let moving = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
+                            let barAttributes = moving.map { axis in Self.bars[axis] }
+                            let barBatch = barAttributes.isEmpty ? nil : area.element.attributeBatch(barAttributes)
+                            let barValues: [NSAccessibility.Attribute: AttributeValue] =
+                                switch barBatch?.answer {
+                                case .success?: barBatch?.values ?? [:]
+                                case let refused? where refused.isAbsent: [:]
+                                case let refused?: throw area.element.failure(refused)
+                                case nil: [:]
+                                }
+                            let scrollers = try moving.map { axis throws(AutomationError) in
+                                try barValues[Self.bars[axis]]?.elements.first.flatMap { id in barBatch?.handles[id.rawValue] }.flatMap { bar throws(AutomationError) in
+                                    try bar.value(.value)?.number.map { before in (axis: axis, bar: bar, before: before) }
+                                }
+                            }.compactMap(\.self)
+                            let pending = (scrollers.count == moving.count ? area.span : nil).map { span in
+                                scrollers.map { scroller in (bar: scroller.bar, before: scroller.before, goal: min(max(scroller.before - distance[scroller.axis] / span[scroller.axis], 0), 1)) }.filter
+                                { scroller in scroller.goal != scroller.before }
+                            }
+                            let moved: Int? =
+                                switch (scrolling, pending) {
+                                case (.writing, let pending?):
+                                    try pending.map { scroller throws(AutomationError) in try scroller.bar.settable(.value) }.allSatisfy(\.self)
+                                        ? pending.count { scroller throws(AutomationError) in try scroller.bar.scroll(to: scroller.goal).map { after in after != scroller.before } ?? false } : nil
+                                case (.reading, _), (.reporting, _), (.writing, nil): nil
+                                }
+                            let proof: StepOutcome.Proof? =
+                                switch (scrolling, pending?.count, moved) {
+                                case (.writing, 0, _): .scrollLimit
+                                case (.writing, _, 0): throw .init(.readBack(nil))
+                                case (.writing, _, _?): .value
+                                default: nil
+                                }
+                            let reporting: (area: AXElementHandle, frame: CGRect?)? =
+                                switch (scrolling, proof) {
+                                case (.reading, _), (.writing, nil): nil
+                                case (.reporting, _), (.writing, _?): (AXElementHandle(area.element), area.frame)
+                                }
+                            let host =
+                                reached?.host
+                                ?? area.frame.flatMap { frame in
+                                    InstanceState.Window.listed(in: session.connection, of: process) { row in row.onScreen && row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.first?.number
+                                }
+                            let position = modifiers.isEmpty && edges == Self.everyEdge ? scrollers.map(\.before) : []
+                            return (window: window, host: host, position: position, proof: proof, reporting: reporting)
+                        } ?? (window: window, host: reached?.host, position: [], proof: nil, reporting: nil)
+                    }()
                 }
-                let asked = Self.bars.indices.filter { axis in distance[axis] != 0 }
-                let area = try under.flatMap { under throws(AutomationError) in
-                    try Self.nearest(along: under.parentChain) { ancestor throws(AutomationError) in
-                        try Self.geometry(of: ancestor).flatMap { shape in
-                            (shape.span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true) ? (element: ancestor, frame: shape.frame, span: shape.span) : nil
-                        }
-                    }
-                }
-                return try area.map { area throws(AutomationError) in
-                    let moving = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
-                    let barAttributes = moving.map { axis in Self.bars[axis] }
-                    let barBatch = barAttributes.isEmpty ? nil : area.element.attributeBatch(barAttributes)
-                    let barValues: [NSAccessibility.Attribute: AttributeValue] =
-                        switch barBatch?.answer {
-                        case .success?: barBatch?.values ?? [:]
-                        case let refused? where refused.isAbsent: [:]
-                        case let refused?: throw area.element.failure(refused)
-                        case nil: [:]
-                        }
-                    let scrollers = try moving.map { axis throws(AutomationError) in
-                        try barValues[Self.bars[axis]]?.elements.first.flatMap { id in barBatch?.handles[id.rawValue] }.flatMap { bar throws(AutomationError) in
-                            try bar.value(.value)?.number.map { before in (axis: axis, bar: bar, before: before) }
-                        }
-                    }.compactMap(\.self)
-                    let pending = (scrollers.count == moving.count ? area.span : nil).map { span in
-                        scrollers.map { scroller in (bar: scroller.bar, before: scroller.before, goal: min(max(scroller.before - distance[scroller.axis] / span[scroller.axis], 0), 1)) }.filter {
-                            scroller in scroller.goal != scroller.before
-                        }
-                    }
-                    let moved: Int? =
-                        switch (scrolling, pending) {
-                        case (.writing, let pending?):
-                            try pending.map { scroller throws(AutomationError) in try scroller.bar.settable(.value) }.allSatisfy(\.self)
-                                ? pending.count { scroller throws(AutomationError) in try scroller.bar.scroll(to: scroller.goal).map { after in after != scroller.before } ?? false } : nil
-                        case (.reading, _), (.reporting, _), (.writing, nil): nil
-                        }
-                    let proof: StepOutcome.Proof? =
-                        switch (scrolling, pending?.count, moved) {
-                        case (.writing, 0, _): .scrollLimit
-                        case (.writing, _, 0): throw .init(.readBack(nil))
-                        case (.writing, _, _?): .value
-                        default: nil
-                        }
-                    let reporting: (area: AXElementHandle, frame: CGRect?)? =
-                        switch (scrolling, proof) {
-                        case (.reading, _), (.writing, nil): nil
-                        case (.reporting, _), (.writing, _?): (AXElementHandle(area.element), area.frame)
-                        }
-                    let host =
-                        reached?.host
-                        ?? area.frame.flatMap { frame in
-                            InstanceState.Window.listed(in: session.connection, of: process) { row in row.onScreen && row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.first?.number
-                        }
-                    let position = modifiers.isEmpty && edges == Self.everyEdge ? scrollers.map(\.before) : []
-                    return (window: window, host: host, position: position, proof: proof, reporting: reporting)
-                } ?? (window: window, host: reached?.host, position: [], proof: nil, reporting: nil)
             }
             let scrolled: StepOutcome.Scrolled? =
                 switch step.reporting {

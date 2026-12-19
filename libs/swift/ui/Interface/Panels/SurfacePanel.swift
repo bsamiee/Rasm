@@ -456,9 +456,8 @@ private struct SurfacePanelRootView<Content: View>: View {
             box.profile.motionPolicy
         ).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
             \.windowObserver, windowObserver
-        ).modifier(WindowStateBridge(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, box.profile.allowsPinning ? pin : nil).onChange(
-            of: direction
-        ) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
+        ).modifier(WindowStateBridge(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, box.profile.allowsPinning ? pin : nil).onChange(of: direction)
+        { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
     @ContentBuilder private func panelContent(in direction: LayoutDirection) -> some View {
@@ -1146,9 +1145,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                             return event
                         }
                     ] : [])
-            inputMonitors =
-                pointerMonitors
-                + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
+            inputMonitors = pointerMonitors + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
             refreshPointer()
         }
     }

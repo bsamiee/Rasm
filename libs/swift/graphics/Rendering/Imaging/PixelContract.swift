@@ -181,29 +181,30 @@ public struct PixelContract: Hashable, Sendable {
             let targetHeadroom = peak ?? dynamicRange.effectiveHeadroom
             let headroom: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
             try RenderingError.require(headroom.contains(sourceHeadroom) && headroom.contains(targetHeadroom), .headroom(headroom))
-            switch targetHeadroom < sourceHeadroom {
-            case false: return image
-            case true:
+            switch (sourceHeadroom, targetHeadroom) {
+            case (let source, let target) where target < source:
                 let filter = CIFilter.toneMapHeadroom()
                 filter.inputImage = image
-                filter.sourceHeadroom = sourceHeadroom
-                filter.targetHeadroom = targetHeadroom
+                filter.sourceHeadroom = source
+                filter.targetHeadroom = target
                 return switch filter.outputImage {
                 case let output?: output
                 case nil: throw RenderingError(.renderFailed(nil))
                 }
+            default: return image
             }
         }
     }
 
     func outputImage(_ image: CIImage, for role: ColorRole, highlights: HighlightMapping?) throws(RenderingError) -> CIImage {
         let source = image.contentHeadroom
-        let mapping: HighlightMapping? = switch (highlights, role) {
-        case (let explicit?, _): explicit
-        case (nil, .drawable) where source.isFinite && source > dynamicRange.effectiveHeadroom: .compress(sourceHeadroom: source)
-        case (nil, .drawable) where !dynamicRange.isExtended && !(source >= 1): .clip()
-        default: nil
-        }
+        let mapping: HighlightMapping? =
+            switch (highlights, role) {
+            case (let explicit?, _): explicit
+            case (nil, .drawable) where source.isFinite && source > dynamicRange.effectiveHeadroom: .compress(sourceHeadroom: source)
+            case (nil, .drawable) where !dynamicRange.isExtended && !(source >= 1): .clip()
+            default: nil
+            }
         return try mapping.map { mode throws(RenderingError) in try mapHighlights(image, using: mode) } ?? image
     }
 

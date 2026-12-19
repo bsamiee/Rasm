@@ -145,8 +145,7 @@ extension Input {
         let dragSteps =
             switch (hold, travelled, timing.dragStepPoints) {
             case (.zero, let distance, let step) where distance > 0 && step > 0:
-                Int(exactly: min(max((distance / step).rounded(.up), Double(timing.dragStepRange.lowerBound)), Double(timing.dragStepRange.upperBound)))
-                    ?? timing.dragStepRange.upperBound
+                Int(exactly: min(max((distance / step).rounded(.up), Double(timing.dragStepRange.lowerBound)), Double(timing.dragStepRange.upperBound))) ?? timing.dragStepRange.upperBound
             default: 0
             }
         let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>], Int, Duration, [Stroke], Duration) =
@@ -244,10 +243,12 @@ extension Input {
                 }
             case .wheel(let by, let unit):
                 presses.flatMap { press -> [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] in
-                    if unit == .pixel, press.edges == [.up] { return [(press.start, .zero, .ended)] }
                     let shares: [SIMD2<Double>] = (0...paced).map { index in (by * Double(index) / Double(paced)).rounded(.toNearestOrAwayFromZero) }.adjacentPairs().map { from, to in to - from }
                     let ended: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = unit == .pixel && press.edges.contains(.up) ? [(press.start + span, .zero, .ended)] : []
-                    return shares.indexed().map { index, share in (press.start + step * index, share, index == 0 && press.edges.contains(.down) ? .began : .changed) } + ended
+                    return switch (unit, press.edges) {
+                    case (.pixel, [.up]): [(press.start, .zero, .ended)]
+                    default: shares.indexed().map { index, share in (press.start + step * index, share, index == 0 && press.edges.contains(.down) ? .began : .changed) } + ended
+                    }
                 }.map { offset, share, phase in
                     let phased: [(CGEventField, Int64)] = unit == .pixel ? [(.scrollWheelEventScrollPhase, Int64(phase.rawValue))] : []
                     return (
@@ -285,8 +286,9 @@ extension Input {
             }
         }
         return try bracket(
-            Modifier.allCases.filter(modifiers.contains), holding: [], releasingAfter: stationaryHover ? (starts.last ?? .zero) + hold : .zero,
-            around: proximity(.down, 1, path.first?.at, .zero) + generated + proximity(.up, 0, path.last?.at, generated.last?.offset ?? .zero), edges: edges, source: source
+            Modifier.allCases.filter(modifiers.contains), holding: [],
+            around: proximity(.down, 1, path.first?.at, .zero) + generated + proximity(.up, 0, path.last?.at, generated.last?.offset ?? .zero), edges: edges, source: source,
+            releasingAfter: stationaryHover ? (starts.last ?? .zero) + hold : .zero
         ).map { offset, event throws(AutomationError) -> TimedEvent in
             switch event {
             case let event?: TimedEvent(offset: offset, event: event, transition: transition(of: event, button: button, up: up))
@@ -334,8 +336,8 @@ extension Input {
     }
 
     private func bracket(
-        _ added: [Modifier], holding base: CGEventFlags, releasingAfter minimum: Duration = .zero, around inner: [(offset: Duration, event: CGEvent?)], edges: Set<ActionStep.Edge>,
-        source: CGEventSource?
+        _ added: [Modifier], holding base: CGEventFlags, around inner: [(offset: Duration, event: CGEvent?)], edges: Set<ActionStep.Edge>, source: CGEventSource?,
+        releasingAfter minimum: Duration = .zero
     ) -> [(offset: Duration, event: CGEvent?)] {
         let pressed: [(offset: Duration, event: CGEvent?)] =
             edges.contains(.down)

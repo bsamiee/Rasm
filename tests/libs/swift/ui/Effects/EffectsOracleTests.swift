@@ -12,6 +12,10 @@ internal import simd
 
 @testable internal import Effects
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let jumpFloodMasks: [(width: Int, height: Int, seeds: [Int])] = [(1, 1, []), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])]
+
 // --- [SUITE] ---------------------------------------------------------------------------
 
 struct EffectsOracleTests {

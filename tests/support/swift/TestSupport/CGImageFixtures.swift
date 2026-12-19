@@ -4,7 +4,7 @@ internal import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct RGBA8Raster: Sendable {
+package struct RGBA8Raster: Equatable, Sendable {
     package let width: Int
     package let height: Int
     package let pixels: [SIMD4<UInt8>]
@@ -12,6 +12,10 @@ package struct RGBA8Raster: Sendable {
     package subscript(x: Int, y: Int) -> SIMD4<UInt8> {
         precondition((0..<width).contains(x) && (0..<height).contains(y))
         return pixels[y * width + x]
+    }
+
+    package func snapped(to reference: Self, within tolerance: UInt8) -> Self {
+        Self(width: width, height: height, pixels: zip(pixels, reference.pixels).map { pixel, target in pixel.snapped(to: target, within: tolerance) })
     }
 }
 

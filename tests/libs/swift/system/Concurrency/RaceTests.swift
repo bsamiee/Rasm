@@ -87,14 +87,12 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
         let start = clock.now
         await withDiscardingTaskGroup { group in
             group.cancelAll()
-            group.addTask {
-                await #expect(throws: CancellationError.self) { try await clock.sleep(until: start.advanced(by: delay), tolerance: nil) }
-            }
+            group.addTask { await #expect(throws: CancellationError.self) { try await clock.sleep(until: start.advanced(by: delay), tolerance: nil) } }
         }
         #expect(clock.now == start)
     }
 
-    @Test(arguments: [false, true]) func cancellationWhileWaitingPreservesManualAdvance(throwsOnWake: Bool) async {
+    @Test(arguments: [Result<Void, Refusal>.success(()), .failure(Refusal(field: "wait"))]) func cancellationWhileWaitingPreservesManualAdvance(wake: Result<Void, Refusal>) async {
         let (registration, registered) = AsyncStream<Duration>.makeStream()
         let blocked = AsyncStream<Never>.makeStream().stream
         let clock = ScheduledClock { remaining in
@@ -102,19 +100,18 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
             registered.finish()
             var wait = blocked.makeAsyncIterator()
             _ = await wait.next(isolation: #isolation)
-            if throwsOnWake { throw Refusal(field: "wait") }
+            try wake.get()
         }
         let start = clock.now
         let delay = Duration.seconds(1)
         await withDiscardingTaskGroup { group in
-            group.addTask {
-                await #expect(throws: CancellationError.self) { try await clock.sleep(for: delay) }
-            }
-            expectNoDifference(await registration.first { _ in true }, delay)
+            group.addTask { await #expect(throws: CancellationError.self) { try await clock.sleep(for: delay) } }
+            let registered = await registration.first { _ in true }
+            expectNoDifference(registered, delay)
             clock.advance(by: delay / 2)
             group.cancelAll()
         }
-        #expect(start.duration(to: clock.now) == delay / 2)
+        expectNoDifference(start.duration(to: clock.now), delay / 2)
     }
 
     @Test func reportsAnUncancelledWaitFailureWithoutAdvancingTime() async {
@@ -132,11 +129,13 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
         let (waiting, announce) = AsyncStream<Duration>.makeStream()
         let (release, resume) = AsyncStream<Never>.makeStream()
         let clock = ScheduledClock { remaining in
-            if remaining == early {
+            switch remaining {
+            case early:
                 announce.yield(remaining)
                 announce.finish()
                 var gate = release.makeAsyncIterator()
                 _ = await gate.next(isolation: #isolation)
+            default: ()
             }
         }
         let start = clock.now

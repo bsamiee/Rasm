@@ -35,25 +35,25 @@ private struct RenderedBand: Equatable, Sendable {
     var width: Int { maxX - minX + 1 }
 }
 
-private extension RGBA8Raster {
-    init(image: NSImage) throws {
+extension RGBA8Raster {
+    fileprivate init(image: NSImage) throws {
         let resolvedImage = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let cgImage = try #require(resolvedImage)
         self = try cgImage.premultipliedRGBA8(in: CGColorSpace.sRGB)
     }
 
-    func isLit(x: Int, y: Int, threshold: UInt8 = 2) -> Bool {
+    fileprivate func isLit(x: Int, y: Int, threshold: UInt8 = 2) -> Bool {
         let pixel = self[x, y]
         return max(pixel.x, pixel.y, pixel.z) > threshold
     }
 
-    func alphaPixelCount(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> Int {
+    fileprivate func alphaPixelCount(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> Int {
         let clampedX = xRange.clamped(to: 0..<width)
         let clampedY = yRange.clamped(to: 0..<height)
         return clampedY.reduce(0) { total, row in total + clampedX.count { column in self[column, row].w > threshold } }
     }
 
-    func meterTrackBands(minimumRunWidth: Int, threshold: UInt8 = 2) -> [RenderedBand] {
+    fileprivate func meterTrackBands(minimumRunWidth: Int, threshold: UInt8 = 2) -> [RenderedBand] {
         let matchingRows: [(y: Int, minX: Int, maxX: Int)] = (0..<height).compactMap { row in
             longestLitRun(inRow: row, threshold: threshold).flatMap { run in run.maxX - run.minX + 1 >= minimumRunWidth ? (row, run.minX, run.maxX) : nil }
         }
@@ -67,7 +67,7 @@ private extension RGBA8Raster {
         }
     }
 
-    func litVerticalBounds(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> (minY: Int, maxY: Int)? {
+    fileprivate func litVerticalBounds(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> (minY: Int, maxY: Int)? {
         let clampedX = xRange.clamped(to: 0..<width)
         let clampedY = yRange.clamped(to: 0..<height)
         let litRows = clampedY.filter { row in clampedX.contains { column in isLit(x: column, y: row, threshold: threshold) } }

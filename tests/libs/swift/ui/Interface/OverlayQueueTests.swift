@@ -28,7 +28,7 @@ internal import Testing
     controller.install(originalEntry, mountID: originalMount)
     controller.didPresent(originalEntry, mountID: originalMount)
     let next = controller.present(descriptor) { Text("Next") }
-    #expect(next.state == .queued)
+    expectNoDifference(next.state, .queued)
 
     controller.detach(originalMount)
     controller.attach(currentMount, active: true)
@@ -37,12 +37,12 @@ internal import Testing
     controller.didPresent(remountedEntry, mountID: currentMount)
     first.dismiss()
     controller.didRemove(originalEntry, mountID: originalMount)
-    #expect(first.state == .dismissing(.dismissed))
-    #expect(next.state == .queued)
+    expectNoDifference(first.state, .dismissing(.dismissed))
+    expectNoDifference(next.state, .queued)
 
     controller.didRemove(remountedEntry, mountID: currentMount)
-    #expect(first.state == .finished(.dismissed))
-    #expect(next.state == .presenting)
+    expectNoDifference(first.state, .finished(.dismissed))
+    expectNoDifference(next.state, .presenting)
 }
 
 @MainActor @Test func priorityClaimsPreemptEntireSlotsWhileAReplacementIsInstalling() throws {

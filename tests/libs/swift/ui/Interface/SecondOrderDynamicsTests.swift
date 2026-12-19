@@ -41,9 +41,7 @@ struct SecondOrderDynamicsTests {
         let target = 12.0
         let duration = 0.25
         let initial = SecondOrderDynamics.State(position: start, velocity: initialVelocity, target: previousTarget)
-        let sampled = (1...frameCount).reduce(initial) { state, frame in
-            system.sample(target: target, at: duration * Double(frame) / Double(frameCount), from: state)
-        }
+        let sampled = (1...frameCount).reduce(initial) { state, frame in system.sample(target: target, at: duration * Double(frame) / Double(frameCount), from: state) }
 
         let angularFrequency = 2 * Double.pi * frequency
         let initialOffset = start - target
@@ -53,7 +51,7 @@ struct SecondOrderDynamicsTests {
         let decay = exp(-angularFrequency * duration)
         #expect(abs(sampled.position - (target + offsetBeforeDecay * decay)) < 1e-6)
         #expect(abs(sampled.velocity - (coefficient - angularFrequency * offsetBeforeDecay) * decay) < 1e-6)
-        #expect(sampled.time == duration)
+        expectNoDifference(sampled.time, duration)
         #expect(!sampled.isAtRest)
     }
 

@@ -69,9 +69,7 @@ public struct Command: Identifiable, Sendable {
         return command
     }
 
-    func replacingAction(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self {
-        Self(id: id, presentation: presentation, target: target, action: action)
-    }
+    func replacingAction(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self { Self(id: id, presentation: presentation, target: target, action: action) }
 
     @MainActor @discardableResult public func perform() async throws(any Error) -> Bool {
         switch (presentation.isEnabled, Task.isCancelled) {
@@ -199,8 +197,7 @@ struct CommandInventory: Sendable {
                 candidates[command.id]
                     ?? {
                         let display = command.presentation
-                        return SearchableCandidate(
-                            title: Self.localized(display.title, in: locale), keywords: display.keywords, subtitle: display.subtitle.map { Self.localized($0, in: locale) })
+                        return SearchableCandidate(title: Self.localized(display.title, in: locale), keywords: display.keywords, subtitle: display.subtitle.map { Self.localized($0, in: locale) })
                     }()
             }
         }

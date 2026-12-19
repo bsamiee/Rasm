@@ -35,26 +35,22 @@ struct LifetimeTests {
         let staged = directory.appending(component: "Worker.partial")
         let reportURL = directory.appending(component: "Worker.ips")
         let staleURL = directory.appending(component: "PreviousWorker.ips")
-        try CrashReportFixture.write(
-            to: staleURL, pid: process.pid, captured: "2025-01-01 00:00:00.2400 +0000", launched: "2025-01-01 00:00:00.1000 +0000", modifiedAt: .testEpoch)
-        try CrashReportFixture.write(
-            to: staged, pid: process.pid, captured: "2025-01-01 00:00:01.0000 +0000", launched: "2025-01-01 00:00:00.2500 +0000", modifiedAt: .testEpoch)
+        try CrashReportFixture.write(to: staleURL, pid: process.pid, captured: "2025-01-01 00:00:00.2400 +0000", launched: "2025-01-01 00:00:00.1000 +0000", modifiedAt: .testEpoch)
+        try CrashReportFixture.write(to: staged, pid: process.pid, captured: "2025-01-01 00:00:01.0000 +0000", launched: "2025-01-01 00:00:00.2500 +0000", modifiedAt: .testEpoch)
         let clock = ScheduledClock { _ in try FileManager.default.moveItem(at: staged, to: reportURL) }
         let started = clock.now
         let lifetime = InstanceState.lifetime(
             exits: exits, terminated: terminated,
-            reportLookup: {
-                CrashReport.reports(since: .testEpoch, limit: 1, in: [directory]) { report in report.kind == .crash && report.isWritten(by: process) }
-                    .reports.first.map(Result.success)
-            }, clock: clock)
+            reportLookup: { CrashReport.reports(since: .testEpoch, limit: 1, in: [directory]) { report in report.kind == .crash && report.isWritten(by: process) }.reports.first.map(Result.success) },
+            clock: clock)
         exitSink.yield(.success(.statusWithheld(detail: [])))
         exitSink.finish()
         let states = await Array(lifetime)
         let ends = states.compactMap { state in state[case: \.exited] }
         expectNoDifference(ends.map(\.exit), [.statusWithheld(detail: []), .statusWithheld(detail: [])])
-        #expect(ends.first?.reportPending == true)
+        expectNoDifference(ends.first?.reportPending, true)
         switch ends.last?.report {
-        case .completed(.success(let report)?)?: #expect(report.url == reportURL)
+        case .completed(.success(let report)?)?: expectNoDifference(report.url.resolvingSymlinksInPath(), reportURL.resolvingSymlinksInPath())
         default: Issue.record("Expected the newly published crash report")
         }
         expectNoDifference(started.duration(to: clock.now), .milliseconds(250))

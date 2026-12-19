@@ -11,8 +11,7 @@ import Testing
     private static let clearTransmission = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
 
     @Test(arguments: [
-        GlassEffect.clearGlass(
-            cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, dispersion: 4, frost: 0, specularStrength: 0, transmission: Self.clearTransmission),
+        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, dispersion: 4, frost: 0, specularStrength: 0, transmission: Self.clearTransmission),
         .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clearTransmission)
     ]) func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: GlassEffect) async throws {
         let device = try MetalDevice.current

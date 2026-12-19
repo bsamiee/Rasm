@@ -378,26 +378,25 @@ private struct PointerLockModifier: ViewModifier {
         enum Transition {
             case acquire(LockHostView)
             case release
-            case none
         }
-        let action: Transition =
+        let action: Transition? =
             switch (shouldLock, lock.isLocked, host.view) {
             case (true, false, let view?)
             where !view.isHiddenOrHasHiddenAncestor && (unsafe view.window).map({ window in window.isVisible && window.isOnActiveSpace && window.occlusionState.contains(.visible) }) == true:
                 .acquire(view)
             case (false, true, _): .release
-            default: .none
+            default: nil
             }
         switch action {
-        case .acquire(let view):
+        case .acquire(let view)?:
             lock.lock(
                 on: view, activity: renderActivity, onDelta: onDelta,
                 onRelease: { reason in
                     isLocked = false
                     onRelease?(reason)
                 })
-        case .release: lock.unlock(reason: .userAction)
-        case .none: break
+        case .release?: lock.unlock(reason: .userAction)
+        case nil: ()
         }
     }
 }

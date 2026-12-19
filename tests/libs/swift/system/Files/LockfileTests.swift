@@ -24,8 +24,9 @@ private struct WorkError: Error, Equatable {}
             _ = await signal.next(isolation: #isolation)
         }
         let policy = Lockfile.Policy(stale: .seconds(2))
+        let epoch = { @Sendable in Date.testEpoch }
         let failure = await #expect(throws: AggregateError<FileError>.self) {
-            _ = try await Lockfile.withLocks([Lockfile(kept, policy: policy), Lockfile(lost, policy: policy)], clock: clock, wallClock: { .testEpoch }) {
+            _ = try await Lockfile.withLocks([Lockfile(kept, policy: policy), Lockfile(lost, policy: policy)], clock: clock, wallClock: epoch) {
                 do { try FileManager.default.removeItem(at: lost) } catch {
                     Issue.record(error)
                     return

@@ -60,11 +60,7 @@ extension ActionStep {
                     layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source,
                     timing: policy.inputTiming)
                 let dwell = input.stationaryHover && (input.modifiers.isEmpty || !input.edges.contains(.up)) ? input.hold : .zero
-                return (
-                    input: input,
-                    events: events,
-                    dwell: dwell
-                )
+                return (input: input, events: events, dwell: dwell)
             }
             let shifts = chunks.reductions(Duration.zero) { shift, chunk in
                 shift + (chunk.events.last?.offset ?? .zero) + chunk.dwell + (chunk.events.isEmpty ? .zero : policy.inputTiming.textStrokeSpacing)

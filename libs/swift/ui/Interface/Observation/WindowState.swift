@@ -80,9 +80,7 @@ public struct WindowVisibility: Equatable, Hashable, Sendable {
         self.isMiniaturized = isMiniaturized
     }
 
-    public init(_ state: WindowState) {
-        self.init(windowNumber: state.windowNumber, isVisible: state.isVisible, isOccluded: state.isOccluded, isMiniaturized: state.isMiniaturized)
-    }
+    public init(_ state: WindowState) { self.init(windowNumber: state.windowNumber, isVisible: state.isVisible, isOccluded: state.isOccluded, isMiniaturized: state.isMiniaturized) }
 
     public var isEffectivelyVisible: Bool { isVisible && !isOccluded && !isMiniaturized }
 }

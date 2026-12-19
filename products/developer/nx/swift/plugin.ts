@@ -706,7 +706,7 @@ const plugin = Plugin({
                           const portableDefaults = Array.match(portable(defaults), { onNonEmpty: Function.identity, onEmpty: () => Record.values(plans).flat() });
                           const configureTests = (rows: readonly { readonly run: Array.NonEmptyReadonlyArray<string>; readonly bundle: readonly string[] }[], added: readonly string[] = [], ...variant: readonly string[]) => ({
                               runs: rows.map((row) => [...row.run, ...added]),
-                              ...(resolvedOutput !== undefined && { results: rows.map(({ bundle }) => join(resolvedOutput, 'results', `${[...bundle, ...variant].join('-')}.xcresult`)) }),
+                              ...(resolvedOutput !== undefined && { results: rows.map(({ bundle }) => join(resolvedOutput, 'results', `${[...bundle, ...variant].join('-')}.xcresult`)), stage: join(xcodeCache, 'Results') }),
                           });
                           const basePaths = [file, markerOf(built), ...container.inputs, lock, ...Array.fromNullishOr(seed)];
                           const buildFiles = Array.dedupe([buildScope, checkScope, testScope, archiveScope].flatMap(Struct.get('buildFiles'))).filter(NxWorkspace.isContained);

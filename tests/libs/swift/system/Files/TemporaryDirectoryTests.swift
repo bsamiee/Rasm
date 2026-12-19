@@ -24,13 +24,11 @@ internal import Testing
     @Test func anAlreadyCancelledCaseDoesNotEnterItsDirectoryScope() async throws {
         let test = try #require(Test.current)
         let testCase = Test.Case.current
-        await withTaskGroup(of: Void.self) { group in
+        await withDiscardingTaskGroup { group in
             group.cancelAll()
             group.addTask {
                 await #expect(throws: CancellationError.self) {
-                    try await TemporaryDirectory.temporaryDirectory.provideScope(for: test, testCase: testCase) {
-                        Issue.record("The cancelled case entered its directory scope")
-                    }
+                    try await TemporaryDirectory.temporaryDirectory.provideScope(for: test, testCase: testCase) { Issue.record("The cancelled case entered its directory scope") }
                 }
             }
         }

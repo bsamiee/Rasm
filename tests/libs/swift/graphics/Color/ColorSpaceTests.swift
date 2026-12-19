@@ -137,8 +137,10 @@ struct ColorSpaceTests {
     @Test func contrastRequiresAnOpaqueBackdropAndCompositesBothLayersInLinearLight() throws {
         let ink = PerceptualColor.black.withAlpha(0.8)
         let paper = PerceptualColor.white.withAlpha(0.5)
-        #expect(ink.contrast(against: paper) == nil)
-        #expect(ink.contrast(against: paper, backing: .black.withAlpha(0.5)) == nil)
+        let unbacked = ink.contrast(against: paper)
+        let translucentlyBacked = ink.contrast(against: paper, backing: .black.withAlpha(0.5))
+        expectNoDifference(unbacked, nil)
+        expectNoDifference(translucentlyBacked, nil)
 
         let overBlack = try #require(ink.contrast(against: paper, backing: .black))
         let overWhite = try #require(ink.contrast(against: paper, backing: .white))

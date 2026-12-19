@@ -297,7 +297,7 @@ struct ProtocolTests {
         let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending)
         let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
         let events = changes.map { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change) }
-        let encoder = JSONEncoder(dateEncodingStrategy: .fractionalISO8601)
+        let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
         let decoder = JSONDecoder()
         let encoded = try events.map { event in try decoder.decode([String: JSONValue].self, from: encoder.encode(event)) }
         let localOnly: [JSONValue] = zip(events, encoded).compactMap { event, fields in
@@ -316,11 +316,12 @@ struct ProtocolTests {
         let announcedPriorities = pushed.filter { $0["_tag"] == .string("announced") }.compactMap { $0["priority"] }
         expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
         let notification = try #require(pushed.first { $0["_tag"] == .string("reported") })
-        let projection = try #require(notification["report"])
-        guard case .object(let fields) = projection else {
-            Issue.record("Expected a crash report object")
-            return
-        }
+        let object: [String: JSONValue]? =
+            switch notification["report"] {
+            case .object(let fields)?: fields
+            default: nil
+            }
+        let fields = try #require(object, "Expected a crash report object")
         expectNoDifference(fields["kind"], .string("crash"))
         expectNoDifference(fields["pid"], .integer(42))
         expectNoDifference(fields["executable"], .string(executable))

@@ -37,7 +37,7 @@ internal enum ColorFunction: String, CaseIterable, EffectFunction {
 
 public enum ColorGradeEffect: DrawnEffect {
     public struct GradientRamp: Equatable, Sendable {
-        fileprivate let count: UInt32
+        fileprivate let stops: UInt32
         fileprivate let payload: Data
 
         public init(_ gradient: ColorGradient, maximumDeltaE: Double = PerceptualColor.jnd / 4) {
@@ -46,7 +46,7 @@ public enum ColorGradeEffect: DrawnEffect {
                 let alpha = Float(stop.color.alpha)
                 return SIMD4(SIMD3<Float>(stop.color.linear(.sRGB)) * alpha, alpha)
             }
-            count = UInt32(stops.count)
+            self.stops = UInt32(stops.count)
             payload = Data(elements: premultiplied) + Data(elements: stops.map { Float($0.location) })
         }
     }
@@ -131,9 +131,10 @@ public enum ColorGradeEffect: DrawnEffect {
     private static let greenScreen = Color(.sRGB, red: 0, green: 1, blue: 0)
     private static let thermal: GradientRamp = {
         let colors: [SIMD3<Double>] = [SIMD3(0.05, 0.08, 0.35), SIMD3(0.10, 0.55, 0.78), SIMD3(0.95, 0.62, 0.12), SIMD3(1, 0.96, 0.85)]
-        return GradientRamp(ColorGradient(
-            stops: colors.enumerated().map { index, encoded in ColorGradient.Stop(color: PerceptualColor(gamut: .sRGB, encoded: encoded), location: Double(index) / Double(colors.count - 1)) },
-            interpolation: .oklab))
+        return GradientRamp(
+            ColorGradient(
+                stops: colors.enumerated().map { index, encoded in ColorGradient.Stop(color: PerceptualColor(gamut: .sRGB, encoded: encoded), location: Double(index) / Double(colors.count - 1)) },
+                interpolation: .oklab))
     }()
 
     public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
@@ -209,8 +210,7 @@ public enum ColorGradeEffect: DrawnEffect {
         case .blend(let color, let opacity, let mode, let seed):
             return EffectDraw(ColorFunction.blend, ColorBlendRecord(seed: seed, mode: mode), colors: [context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))])
         case .gradientMapping(let ramp, let mixAmount):
-            return ramp.count == 0 || mixAmount == 0
-                ? .unchanged : EffectDraw(ColorFunction.gradient, GradientGradeRecord(amount: held(mixAmount, 0...1), stops: ramp.count), payload: ramp.payload)
+            return ramp.stops == 0 || mixAmount == 0 ? .unchanged : EffectDraw(ColorFunction.gradient, GradientGradeRecord(amount: held(mixAmount, 0...1), stops: ramp.stops), payload: ramp.payload)
         case .chromaKey(let keyColor, let tolerance, let softness, let chroma, let spill):
             let record = ChromaKeyRecord(tolerance: held(tolerance, 0...1), softness: held(softness, 0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: held(spill, 0...1))
             return EffectDraw(ColorFunction.chromaKey, record, colors: [context.resolveRGBA(keyColor ?? Self.greenScreen)])
