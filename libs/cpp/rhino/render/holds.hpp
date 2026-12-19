@@ -8,7 +8,6 @@
 
 #include "data/handles/slot_map.hpp"
 #include "rhino/events/events.h"
-#include "rhino/render/windows.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
@@ -23,12 +22,6 @@ inline constexpr auto content_kinds = values::Correspondence{
     values::Row{.encoded = rhino_content_kind_material, .decoded = CRhRdkContent::Kinds::Material},
     values::Row{.encoded = rhino_content_kind_environment, .decoded = CRhRdkContent::Kinds::Environment},
     values::Row{.encoded = rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}
-};
-
-inline constexpr auto focal_blurs = values::Correspondence{
-    values::Row{.encoded = rhino_focal_blur_none, .decoded = ON_FocalBlurModes::None},
-    values::Row{.encoded = rhino_focal_blur_automatic, .decoded = ON_FocalBlurModes::Automatic},
-    values::Row{.encoded = rhino_focal_blur_manual, .decoded = ON_FocalBlurModes::Manual}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

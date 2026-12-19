@@ -1,39 +1,50 @@
 #pragma once
 
 #include <CoreFoundation/CFRunLoop.h>
-#include <boost/scope/scope_exit.hpp>
 #include <opennurbs.h>
 
+#include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <future>
 #include <memory>
+#include <ranges>
+#include <span>
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "rhino/session/display.h"
 #include "rhino/session/library.h"
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
 
 namespace test {
 
+// --- [IDENTITIES] ----------------------------------------------------------------------
+
+inline auto new_uuid() -> rhino_uuid { return std::bit_cast<rhino_uuid>(ON_CreateId()); }
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Library_session {
-    rhino_uuid product = std::bit_cast<rhino_uuid>(ON_CreateId());
+    rhino_uuid product = new_uuid();
     std::unique_ptr<rhino_session, std::constant_wrapper<rhino_close>> ownership{};
     rhino_status opened = rhino_open(product, std::out_ptr(ownership));
 };
 
 class Display_list_registration {
     struct Receipt {
-        std::atomic<unsigned> releases{};
         std::shared_ptr<Receipt> native_owner;
+        std::atomic<unsigned> releases{};
     };
 
 public:
@@ -45,7 +56,7 @@ public:
             .released =
                 [](void* context) static noexcept {
                     auto& completed = *static_cast<Receipt*>(context);
-                    const auto previous = completed.releases.fetch_add(1U, std::memory_order_relaxed);
+                    const auto previous = completed.releases.fetch_add(1U, std::memory_order::relaxed);
                     const auto released = previous == 0U ? std::move(completed.native_owner) : std::shared_ptr<Receipt>{};
                 },
             .context = receipt.get()
@@ -61,26 +72,18 @@ public:
 
     auto handle() const noexcept -> rhino_handle { return handle_; }
 
-    auto releases() const noexcept -> unsigned { return receipt_->releases.load(std::memory_order_relaxed); }
+    auto releases() const noexcept -> unsigned { return receipt_->releases.load(std::memory_order::relaxed); }
 
     auto await_release(CFTimeInterval timeout = 5.0) const noexcept -> unsigned {
-        auto* const loop = CFRunLoopGetMain();
-        const auto stop_when_released = ^(CFRunLoopObserverRef, CFRunLoopActivity) {
-            const auto complete = releases() == 0U ? +[](CFRunLoopRef) static noexcept {} : CFRunLoopStop;
-            complete(loop);
+        const auto pump = [timeout](const auto& count) noexcept {
+            const auto start = std::chrono::steady_clock::now();
+            auto left = timeout;
+            while (count() == 0U && left >= 0.0 && CFRunLoopRunInMode(kCFRunLoopDefaultMode, left, Boolean{1U}) == kCFRunLoopRunHandledSource) {
+                left = timeout - std::chrono::duration<CFTimeInterval>{std::chrono::steady_clock::now() - start}.count();
+            }
+            return count();
         };
-        const bool pending = releases() == 0U && CFRunLoopGetCurrent() == loop;
-        auto* const listener = pending ? CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, Boolean{1U}, 0, stop_when_released) : nullptr;
-        const auto pump = [&] {
-            CFRunLoopAddObserver(loop, listener, kCFRunLoopDefaultMode);
-            const auto remove = boost::scope::scope_exit{[loop, listener] noexcept {
-                CFRunLoopRemoveObserver(loop, listener, kCFRunLoopDefaultMode);
-                CFRelease(listener);
-            }};
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout, Boolean{0U});
-            return releases();
-        };
-        return listener == nullptr ? releases() : pump();
+        return CFRunLoopGetCurrent() == CFRunLoopGetMain() ? pump([held = *this] noexcept { return held.releases(); }) : releases();
     }
 
 private:
@@ -93,13 +96,37 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+constexpr auto counting_rows(unsigned& deliveries [[clang::lifetimebound]]) noexcept -> rhino_rows {
+    return {.context = &deliveries, .receive = [](void* context, const void*, std::size_t) static noexcept { ++*static_cast<unsigned*>(context); }};
+}
+
+template <typename Row, auto Project = std::identity{}, typename Value>
+    requires std::convertible_to<std::invoke_result_t<decltype(Project), const Row&>, Value>
+constexpr auto collecting_rows(std::vector<Value>& output [[clang::lifetimebound]]) noexcept -> rhino_rows {
+    return {.context = &output, .receive = [](void* context, const void* rows, std::size_t count) static {
+                const auto batch = std::views::counted(static_cast<const Row*>(rows), static_cast<std::ptrdiff_t>(count));
+                static_cast<std::vector<Value>*>(context)->append_range(batch | std::views::transform(Project));
+            }};
+}
+
+consteval auto nul_split_text(std::size_t count) noexcept -> rhino_text {
+    static constexpr std::array<std::uint16_t, 3> units{u'a', 0U, u'b'};
+    const auto prefix = std::span{units}.first(count);
+    return {.units = prefix.data(), .count = prefix.size()};
+}
+
 template <typename Work, typename... Arguments>
     requires std::invocable<Work, Arguments...>
 auto off_main_thread(Work&& work, Arguments&&... arguments) -> decltype(auto) {
     std::packaged_task task{[&] -> decltype(auto) { return std::invoke(std::forward<Work>(work), std::forward<Arguments>(arguments)...); }};
-    auto result = task.get_future();
-    const std::jthread worker{std::move(task)};
-    return result.get();
+    std::jthread{std::ref(task)}.join();
+    return task.get_future().get();
+}
+
+template <typename Entry, typename... Arguments>
+    requires std::invocable<Entry&, const Arguments&...>
+auto worker_then_caller(Entry entry, const Arguments&... arguments) -> std::array<rhino_status, 2> {
+    return {off_main_thread(entry, arguments...), std::invoke(entry, arguments...)};
 }
 
 }

@@ -121,14 +121,16 @@ internal static class Sorting {
     internal static IO<Unit> Sorted(CommandScope scope, SortOrder order, MPSImage input, MPSImage destination)
         => input.Colored.Bind(extent => {
             int count = int.Max(2, (int)BitOperations.RoundUpToPowerOf2((uint)extent.Width));
+            int levels = BitOperations.Log2((uint)count);
             nuint storage = (nuint)(count * Unsafe.SizeOf<ulong>());
             IMTLDevice device = scope.Encoder.Device;
             IO<Unit> Rows(MPSImage keys, Option<(int Index, bool Descending)> channel = default)
                 => storage <= device.MaxThreadgroupMemoryLength
                     ? scope.Dispatch(Parameters.Of(channel.Map(static key => key.Descending ? -1 - key.Index : 1 + key.Index).IfNone(0)).Called("sort_rows") with {
-                        Tile = Some(new MTLSize(nint.Min(device.MaxThreadsPerThreadgroup.Width, count / 2), 1, 1)),
+                        GroupLimit = Some(new MTLSize(count / 2, 1, 1)),
                         Block = (extent.Width, 1),
                         ThreadgroupMemory = Some(storage),
+                        WorkUnits = (long)count * levels * (levels + 1) / 4,
                     }, destination, [input, keys])
                     : scope.Execute(new RowSort(extent, channel), channel.IsSome ? [input] : [input, keys], [destination]);
 

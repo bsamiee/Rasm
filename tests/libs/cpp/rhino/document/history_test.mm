@@ -21,7 +21,6 @@
 
 TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down to the requested floor and never below it", "[rhino][document]") {
     REQUIRE(ready());
-    const auto serial = this->serial();
     document()->EnableUndoRecording(true);
     std::ranges::for_each(std::views::indices(3), [&](int index) {
         const auto record = document()->BeginUndoRecordEx(L"Add point");
@@ -37,7 +36,7 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down t
         const auto [floor, kept] = GENERATE_COPY(table<std::uint32_t, std::optional<int>>({{1U, 1}, {2U, 2}, {3U, 3}, {widest, std::nullopt}}));
         CAPTURE(floor);
         const auto remaining = kept.value_or(before);
-        REQUIRE(rhino_undo_cull(serial, floor, 1U, &result) == rhino_status_done);
+        REQUIRE(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_done);
         CHECK(document()->UndoRecordCount() == remaining);
         CHECK(result.records_removed == before - remaining);
         CHECK(result.remaining_bytes == document()->UndoRecordMemorySize());
@@ -45,7 +44,7 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down t
     SECTION("A floor that would narrow to a negative number cannot discard any history") {
         const auto floor = GENERATE_COPY(widest + 1U, std::numeric_limits<std::uint32_t>::max());
         CAPTURE(floor);
-        CHECK(rhino_undo_cull(serial, floor, 1U, &result) == rhino_status_out_of_range);
+        CHECK(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_out_of_range);
         CHECK(result.records_removed == 0);
         CHECK(result.remaining_bytes == 0U);
         CHECK(document()->UndoRecordCount() == before);
@@ -57,10 +56,8 @@ TEST_CASE("History edge batches require Rhino's main thread even when empty", "[
     const auto kind = GENERATE(rhino_history_value_kind_poly_edges, rhino_history_value_kind_subd_edge_chains);
     CAPTURE(kind);
     auto storage = std::make_unique<ON_HistoryRecord>();
-    auto* transfer = storage.get();
-    CRhinoHistory history{transfer};
-    REQUIRE(transfer == nullptr);
-    REQUIRE(storage.release() != nullptr);
+    CRhinoHistory history{*static_cast<ON_HistoryRecord**>(std::inout_ptr(storage))};
+    REQUIRE(storage == nullptr);
     const rhino_object absent{.document = CRhinoDoc::NullRuntimeSerialNumber, .id = {}};
     const rhino_curve_proxy segment{
         .curve = {.object = absent, .component = {}}, .reserved0 = 0U, .real_curve = {}, .sub_curve = {}, .proxy = {}, .segment_edge = {}, .segment_trim = {}, .reversed = false, .reserved1 = {}
@@ -78,19 +75,20 @@ TEST_CASE("History edge batches require Rhino's main thread even when empty", "[
 TEST_CASE("History owns independent geometry copies and a bad replacement cannot destroy the previous slot", "[rhino][document]") {
     ON::Begin();
     auto storage = std::make_unique<ON_HistoryRecord>();
-    auto* transfer = storage.get();
-    CRhinoHistory history{transfer};
-    REQUIRE(transfer == nullptr);
-    const auto* const record = storage.release();
+    const auto* const record = storage.get();
+    CRhinoHistory history{*static_cast<ON_HistoryRecord**>(std::inout_ptr(storage))};
+    REQUIRE(storage == nullptr);
     constexpr int slot = 7;
+    const auto write = [&history](std::span<const ON_Geometry* const> sources) {
+        return rhino_history_values_write(&history, rhino_history_value_kind_geometries, slot, std::as_bytes(sources).data(), sources.size());
+    };
     ON_LineCurve segment{ON_3dPoint::Origin, ON_3dPoint{3.0, 4.0, 0.0}};
     ON_Point point{ON_3dPoint{1.0, 2.0, 3.0}};
-    const std::array<const ON_Geometry*, 2> sources{&segment, &point};
-    REQUIRE(rhino_history_values_write(&history, rhino_history_value_kind_geometries, slot, std::as_bytes(std::span{sources}).data(), sources.size()) == rhino_status_done);
+    REQUIRE(write(std::array<const ON_Geometry*, 2>{&segment, &point}) == rhino_status_done);
     REQUIRE(segment.Scale(2.0));
     std::array<const ON_Geometry*, 3> broken{&point, &segment, &point};
     broken[GENERATE(0UZ, 1UZ, 2UZ)] = nullptr;
-    CHECK(rhino_history_values_write(&history, rhino_history_value_kind_geometries, slot, std::as_bytes(std::span{broken}).data(), broken.size()) == rhino_status_invalid);
+    CHECK(write(broken) == rhino_status_invalid);
     ON_SimpleArray<const ON_Geometry*> preserved;
     REQUIRE(record->GetGeometryValues(slot, preserved) == 2);
     const auto* curve = ON_Curve::Cast(preserved[0]);

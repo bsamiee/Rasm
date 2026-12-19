@@ -68,44 +68,33 @@ TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and
     const float squircle_diagonal = 2.0F * std::pow(0.5F, 0.25F);
     const float triangle_inradius = 8.0F / (4.0F + std::sqrt(13.0F) + std::sqrt(5.0F));
     const float rounded_corner_gap = 0.5F * triangle_inradius * ((1.0F / std::sin(std::atan(2.0F / 3.0F) / 2.0F)) - 1.0F);
-    const auto cases = std::array{
-        std::tuple{primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0}), std::array<float, 2>{3, 0}, std::array<float, 2>{1, 4}},
-        std::tuple{primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0}), std::array<float, 2>{0, 0}, std::array<float, 2>{-2, 4}},
-        std::tuple{primitive(metal_distance_field_code_ellipse, {2, 2, 1, 0}), std::array<float, 2>{1.5F, 1.5F}, std::array<float, 2>{float(1 / std::numbers::sqrt2), 4}},
-        std::tuple{primitive(metal_distance_field_code_ellipse, {2, 3, 0.5F, 0}), std::array<float, 2>{2, 0}, std::array<float, 2>{0, 4}},
-        std::tuple{primitive(metal_distance_field_code_ellipse, {2, 3, 4, 0}), std::array<float, 2>{0, 3}, std::array<float, 2>{0, 4}},
-        std::tuple{primitive(metal_distance_field_code_ellipse, {2, 2, 0.5F, 0}), std::array<float, 2>{0.5F, 0.5F}, std::array<float, 2>{0, 4}},
-        std::tuple{primitive(metal_distance_field_code_ellipse, {2, 2, 4, 0}), std::array<float, 2>{squircle_diagonal, squircle_diagonal}, std::array<float, 2>{0, 4}},
-        std::tuple{primitive(metal_distance_field_code_box, {3, 2, 0, 0}), std::array<float, 2>{4, 3}, std::array<float, 2>{std::numbers::sqrt2_v<float>, 4}},
-        std::tuple{primitive(metal_distance_field_code_box, {3, 2, 0.5F, 0}), std::array<float, 2>{3, 2}, std::array<float, 2>{float(std::numbers::sqrt2 - 1), 4}},
-        std::tuple{primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}), std::array<float, 2>{0, 2}, std::array<float, 2>{0, float(2 + std::numbers::sqrt2)}},
-        std::tuple{primitive(metal_distance_field_code_polygon, {2, 2, 4, 0.5F}), std::array<float, 2>{0.5F, 0.5F}, std::array<float, 2>{0, float(2 + (std::numbers::sqrt2 / 2))}},
-        std::tuple{
-            primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}, {0.25F, 0, 0, 0}),
-            std::array<float, 2>{0, 0},
-            std::array<float, 2>{float(-0.5 - (1.5 / std::numbers::sqrt2)), float(2 + std::numbers::sqrt2)}
-        },
-        std::tuple{primitive(metal_distance_field_code_ring, {2, 2, 2, 0.5F}), std::array<float, 2>{1.5F, 0}, std::array<float, 2>{-0.5F, 1}},
-        std::tuple{primitive(metal_distance_field_code_ring, {2, 2, 2, 0.5F}), std::array<float, 2>{0, 0}, std::array<float, 2>{1, 1}},
-        std::tuple{primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), std::array<float, 2>{2, 0}, std::array<float, 2>{-1, 2}},
-        std::tuple{primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), std::array<float, 2>{2, 2}, std::array<float, 2>{1, 2}},
-        std::tuple{primitive(metal_distance_field_code_heart, {2, 2, 0, 0}), std::array<float, 2>{0, -heart_middle}, std::array<float, 2>{0, float(std::numbers::sqrt2 / 2) * heart_scale}},
-        std::tuple{
-            primitive(metal_distance_field_code_heart, {2, 2, 0, 0}),
-            std::array<float, 2>{0, -heart_middle + (0.25F * heart_scale)},
-            std::array<float, 2>{-0.25F * heart_scale / std::numbers::sqrt2_v<float>, float(std::numbers::sqrt2 / 2) * heart_scale}
-        },
-        std::tuple{primitive(metal_distance_field_code_triangle, {2, 1, 0.5F, 0}), std::array<float, 2>{0, -1.25F}, std::array<float, 2>{0.25F, 2}},
-        std::tuple{primitive(metal_distance_field_code_triangle, {2, 1, 0.5F, 0.5F}), std::array<float, 2>{-2, -1}, std::array<float, 2>{rounded_corner_gap, 2}},
-        std::tuple{primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {1, 1, 0, 0}), std::array<float, 2>{0, 2}, std::array<float, 2>{1, 2}},
-        std::tuple{primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}), std::array<float, 2>{-5, 0}, std::array<float, 2>{1, 4}},
-        std::tuple{
-            primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}),
-            std::array<float, 2>{0, 2},
-            std::array<float, 2>{float((0.5 * std::sqrt(15.0)) - 1.5), float(3 + (1 / std::sqrt(15.0)))}
-        },
-        std::tuple{primitive(metal_distance_field_code_capsule, {0, 0, 0, 0}, {2, 1, 0, 0}), std::array<float, 2>{0, 3}, std::array<float, 2>{1, 4}}
-    };
+    const auto cases = std::to_array<std::tuple<metal_field_instruction_parameters, std::array<float, 2>, std::array<float, 2>>>(
+        {{primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0}), {3, 0}, {1, 4}},
+            {primitive(metal_distance_field_code_ellipse, {2, 2, 2, 0}), {0, 0}, {-2, 4}},
+            {primitive(metal_distance_field_code_ellipse, {2, 2, 1, 0}), {1.5F, 1.5F}, {float(1 / std::numbers::sqrt2), 4}},
+            {primitive(metal_distance_field_code_ellipse, {2, 3, 0.5F, 0}), {2, 0}, {0, 4}},
+            {primitive(metal_distance_field_code_ellipse, {2, 3, 4, 0}), {0, 3}, {0, 4}},
+            {primitive(metal_distance_field_code_ellipse, {2, 2, 0.5F, 0}), {0.5F, 0.5F}, {0, 4}},
+            {primitive(metal_distance_field_code_ellipse, {2, 2, 4, 0}), {squircle_diagonal, squircle_diagonal}, {0, 4}},
+            {primitive(metal_distance_field_code_box, {3, 2, 0, 0}), {4, 3}, {std::numbers::sqrt2_v<float>, 4}},
+            {primitive(metal_distance_field_code_box, {3, 2, 0.5F, 0}), {3, 2}, {float(std::numbers::sqrt2 - 1), 4}},
+            {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}), {0, 2}, {0, float(2 + std::numbers::sqrt2)}},
+            {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0.5F}), {0.5F, 0.5F}, {0, float(2 + (std::numbers::sqrt2 / 2))}},
+            {primitive(metal_distance_field_code_polygon, {2, 2, 4, 0}, {0.25F, 0, 0, 0}), {0, 0}, {float(-0.5 - (1.5 / std::numbers::sqrt2)), float(2 + std::numbers::sqrt2)}},
+            {primitive(metal_distance_field_code_ring, {2, 2, 2, 0.5F}), {1.5F, 0}, {-0.5F, 1}},
+            {primitive(metal_distance_field_code_ring, {2, 2, 2, 0.5F}), {0, 0}, {1, 1}},
+            {primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), {2, 0}, {-1, 2}},
+            {primitive(metal_distance_field_code_cross, {3, 2, 0.5F, 0}), {2, 2}, {1, 2}},
+            {primitive(metal_distance_field_code_heart, {2, 2, 0, 0}), {0, -heart_middle}, {0, float(std::numbers::sqrt2 / 2) * heart_scale}},
+            {primitive(metal_distance_field_code_heart, {2, 2, 0, 0}),
+                {0, -heart_middle + (0.25F * heart_scale)},
+                {-0.25F * heart_scale / std::numbers::sqrt2_v<float>, float(std::numbers::sqrt2 / 2) * heart_scale}},
+            {primitive(metal_distance_field_code_triangle, {2, 1, 0.5F, 0}), {0, -1.25F}, {0.25F, 2}},
+            {primitive(metal_distance_field_code_triangle, {2, 1, 0.5F, 0.5F}), {-2, -1}, {rounded_corner_gap, 2}},
+            {primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {1, 1, 0, 0}), {0, 2}, {1, 2}},
+            {primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}), {-5, 0}, {1, 4}},
+            {primitive(metal_distance_field_code_capsule, {-2, 0, 2, 0}, {2, 1, 0, 0}), {0, 2}, {float((0.5 * std::sqrt(15.0)) - 1.5), float(3 + (1 / std::sqrt(15.0)))}},
+            {primitive(metal_distance_field_code_capsule, {0, 0, 0, 0}, {2, 1, 0, 0}), {0, 3}, {1, 4}}});
     const auto instructions = std::ranges::to<std::vector<metal_field_instruction_parameters>>(cases | std::views::elements<0>);
     const auto points = std::ranges::to<std::vector<std::array<float, 2>>>(cases | std::views::elements<1>);
     const auto actual = probe<std::array<float, 2>>("primitive_probe", cases.size(), instructions, points);

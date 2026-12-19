@@ -105,10 +105,12 @@ internal static class Statistics {
                Measurement.Reach reach => Reach(target, reach),
                Measurement.ChromaticProfile profile => Chromatic(target, profile),
                Measurement.Tones tones =>
-                   IO.lift(Fault.Unless(tones.Low >= 0f && tones.Low <= tones.High && tones.High <= 1f, ImagingReason.Range, (tones.Low, tones.High)))
-                       .Bind(_ => target.Dispatch(Parameters.Of(new Tile_tones_parameters {
-                           luminance = tones.Working.Luminance, columns = (uint)tones.Grid.Width, rows = (uint)tones.Grid.Height, low = tones.Low, high = tones.High,
-                       }).Called("tile_tones") with { Tile = Some(new MTLSize(16, 16, 1)), WorkUnits = (long)extent.Width * extent.Height }, [source])),
+                   from ordered in IO.lift(Fault.Unless(tones.Low >= 0f && tones.Low <= tones.High && tones.High <= 1f, ImagingReason.Range, (tones.Low, tones.High)))
+                   let pixels = ((extent.Width - 1) / tones.Grid.Width + 1) * ((extent.Height - 1) / tones.Grid.Height + 1)
+                   from toned in target.Dispatch(Parameters.Of(new Tile_tones_parameters {
+                       luminance = tones.Working.Luminance, columns = (uint)tones.Grid.Width, rows = (uint)tones.Grid.Height, low = tones.Low, high = tones.High,
+                   }).Called("tile_tones") with { GroupLimit = Some(new MTLSize(pixels, 1, 1)), WorkUnits = pixels }, [source])
+                   select toned,
                Measurement.Comparison comparison =>
                    target.Scope.Image(comparison.Reference).Bind(reference => target.Scope.Execute(new FrameDifference(target.Extent),
                        [target.Source, reference], [target.Destination])),

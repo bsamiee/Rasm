@@ -1,0 +1,57 @@
+#pragma once
+
+#include <array>
+#include <optional>
+
+#include "rhino/interactive/lists.h"
+#include "rhino/interactive/scene/lettering.hpp"
+#include "rhino/interactive/scene/model.hpp"
+
+namespace rhino::interactive::scene {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Lens {
+    ON_2dPoint at;
+    double radius;
+    std::optional<const ON_Curve&> clip;
+
+    auto local(const ON_2dPoint& point) const -> ON_3dPoint { return ON_3dPoint{0.5, 0.5, 0.0} + ON_3dVector{(point - at) / (2.0 * radius)}; }
+
+    auto includes(const ON_2dPoint& point) const -> bool { return clip ? RhinoPointInPlanarClosedCurve(local(point), *clip, ON_xy_plane, ON_ZERO_TOLERANCE) > 0 : point.DistanceTo(at) <= radius; }
+
+    auto rim_toward(const ON_2dPoint& origin) const -> std::optional<ON_2dPoint> {
+        const ON_2dVector away = origin - at;
+        const auto on_curve = [&](const ON_Curve& curve) {
+            const ON_3dPoint point = local(origin);
+            double parameter{};
+            const bool outside = RhinoPointInPlanarClosedCurve(point, curve, ON_xy_plane, ON_ZERO_TOLERANCE) == 0 && curve.GetClosestPoint(point, &parameter);
+            const auto located = [&] {
+                const ON_3dPoint nearest = curve.PointAt(parameter);
+                return at + 2.0 * radius * ON_2dVector{nearest.x - 0.5, nearest.y - 0.5};
+            };
+            return outside ? std::optional{located()} : std::nullopt;
+        };
+        return clip ? on_curve(*clip) : away.Length() > radius ? std::optional{at + radius * away.UnitVector()} : std::nullopt;
+    }
+
+    auto holds(const ON_BoundingBox& box, double margin) const -> bool {
+        const auto on_curve = [&](const ON_Curve& curve) {
+            const ON_3dPoint low = local(ON_2dPoint{box.m_min});
+            const ON_3dPoint high = local(ON_2dPoint{box.m_max});
+            const std::array boundary{low, ON_3dPoint{high.x, low.y, 0.0}, high, ON_3dPoint{low.x, high.y, 0.0}, low};
+            ON_3dPointArray points;
+            points.Append(static_cast<int>(boundary.size()), boundary.data());
+            return RhinoPlanarClosedCurveContainmentTest(ON_PolylineCurve{points}, curve, ON_xy_plane, ON_ZERO_TOLERANCE) == 2;
+        };
+        return clip ? on_curve(*clip) : box.MaximumDistanceTo(ON_3dPoint{at}) < radius - margin;
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto lens_of(const Rows& rows [[clang::lifetimebound]], const rhino_inset& inset, const Candidate& candidate) -> Lens {
+    return {.at = candidate.anchor.at, .radius = 0.5 * candidate.anchor.box.Diagonal().x, .clip = inset_clip(rows, inset)};
+}
+
+}

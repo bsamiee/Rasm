@@ -88,8 +88,10 @@ public closed record ContentEvent {
             EnvironmentChosen { Document: var document } => Some(document),
             Selected or FactoryAdded or FactoriesAdded or FactoryDeleting or FactoryDeleted or DisplayUpdateBegan or DisplayUpdateEnded => Option<RhinoDoc>.None,
         }).Map(static document => document.RuntimeSerialNumber),
-        EventRow.Of<ContentEvent, TextChanged>(rhino_event_kind.content_text_changed,
-            static raised => Some(new TextChanged(raised.Id, raised.Document, (ContentText)raised.Value, raised.Texts.First, raised.Texts.Second))),
+        EventRow.Of<ContentEvent, TextChanged>(rhino_event_kind.content_text_changed, static raised => {
+            (string before, string after) = raised.Texts;
+            return Some(new TextChanged(raised.Id, raised.Document, (ContentText)raised.Value, before, after));
+        }),
         EventRow.Of<ContentEvent, Selected>(rhino_event_kind.content_selection,
             static raised => Some(new Selected(raised.Ids.Take(raised.Split), raised.Ids.Skip(raised.Split), raised.Id))),
         EventRow.Of<ContentEvent, AutoDeletion>(rhino_event_kind.content_auto_deletion,

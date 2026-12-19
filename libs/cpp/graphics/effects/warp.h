@@ -99,7 +99,6 @@ typedef struct shader_pixel_sort {
     shader_sort_metric metric;
 } shader_pixel_sort;
 
-static_assert(sizeof(shader_sort_metric) == 4U && alignof(shader_sort_metric) == 4U);
 static_assert(sizeof(shader_ripple_wave) == 32U && alignof(shader_ripple_wave) == 8U);
 static_assert(sizeof(shader_heat_haze) == 192U && alignof(shader_heat_haze) == 16U);
 static_assert(sizeof(shader_lens_warp) == 44U && alignof(shader_lens_warp) == 4U);

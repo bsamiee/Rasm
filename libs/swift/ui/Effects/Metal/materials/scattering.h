@@ -10,9 +10,9 @@ struct Illuminated_field {
 
     auto studio() const -> const device shader_finish_studio& { return *reinterpret_cast<const device shader_finish_studio*>(payload); }
 
-    auto lights() const -> const device shader_finish_light* { return reinterpret_cast<const device shader_finish_light*>(step_after<shader_finish_studio>(payload)); }
+    auto lights() const -> const device shader_finish_light* { return reinterpret_cast<const device shader_finish_light*>(step_after(studio())); }
 
-    auto material(const bool lit = true) const -> Material_field { return {finish, lit ? reinterpret_cast<const device uchar*>(lights() + studio().lights) : payload}; }
+    auto material(const bool lit = true) const -> Material_field { return {finish, lit ? step_after<shader_finish_light>(lights(), studio().lights) : payload}; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

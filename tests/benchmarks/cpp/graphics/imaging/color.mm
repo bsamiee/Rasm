@@ -4,14 +4,17 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <ranges>
 #include <span>
 #include <string>
-#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "metal/compute.hpp"
@@ -33,7 +36,6 @@ namespace {
 
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
-using test::metal::Dispatch;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -57,25 +59,6 @@ constexpr Gamut_compression_parameters default_gamut{.threshold = {.x = 0.815F, 
 
 constexpr Transfer_gamma_parameters default_gamma{.transfer = {.inverted = 0U}, .exponent = 2.4F, .offset = 0.055F};
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Chain_row {
-    std::string_view name;
-    auto (*build)(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error>;
-};
-
-struct Cube_row {
-    std::string_view name;
-    Lut_interpolation_code interpolation;
-};
-
-struct Composite_row {
-    std::string_view name;
-    Blending_mode_code mode;
-    Pixel_alpha_composition_mode_code alpha;
-    std::uint32_t masks;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std::expected<id<MTLTexture>, Compute_error> {
@@ -87,38 +70,29 @@ auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std:
     return texels_of(harness, MTLSizeMake(NSUInteger{size} * size, size, 1), entries);
 }
 
-auto curve_table_of(const Compute_harness& harness, std::uint32_t rows) -> std::expected<id<MTLTexture>, Compute_error> {
-    constexpr std::uint32_t columns = 8U;
-    const auto entries = std::views::indices(rows * columns) | std::views::transform([](std::uint32_t at) -> std::array<float, 4> {
-        const std::uint32_t column = at % columns;
-        const float knot = (static_cast<float>(column) - 1.0F) / 3.0F;
-        return column == 0U ? std::array{4.0F, 1.0F, 0.0F, 0.0F} : column <= 4U ? std::array{knot, std::pow(knot, 0.9F), 1.0F, 0.0F} : std::array{1.0F, 1.0F, 1.0F, 0.0F};
-    }) | std::ranges::to<std::vector>();
-    return texels_of(harness, MTLSizeMake(columns, rows, 1), entries);
-}
-
-auto zone_table_of(const Compute_harness& harness) -> std::expected<id<MTLTexture>, Compute_error> {
-    constexpr std::uint32_t columns = 8U;
-    constexpr std::uint32_t rows = 4U;
-    const auto entries = std::views::indices(rows * columns) | std::views::transform([](std::uint32_t at) -> std::array<float, 4> {
-        const std::uint32_t column = at % columns;
-        const float knot = (static_cast<float>(column) - 3.0F) * 0.5F;
-        return column == 0U   ? std::array{static_cast<float>(zone_curve_code_forward), 0.5F, 1.0F, 0.0F}
-               : column == 1U ? std::array{1.0F, 0.0F, 0.0F, 0.0F}
-               : column == 2U ? std::array{3.0F, 0.0F, 0.0F, 0.0F}
-               : column <= 5U ? std::array{knot, knot, 1.0F, 0.0F}
-                              : std::array{1.0F, 1.0F, 1.0F, 0.0F};
-    }) | std::ranges::to<std::vector>();
-    return texels_of(harness, MTLSizeMake(columns, rows, 1), entries);
-}
-
-auto grade_chain(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
+auto grade_chain(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return stitched_of(harness,
-        extent,
+        extent_of(state),
         std::array{step("unpremultiply"), step("primary", default_primary), step("gamut_compression", default_gamut), step("aces_fitted"), step("transfer_gamma", default_gamma), step("premultiply")});
 }
 
-auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Gpu_workload, Compute_error> {
+auto grading(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+    const auto row_of = [](std::size_t knots, float gain, auto value, std::span<const std::array<float, 4>> prefix = {}) static {
+        const auto header = std::views::single(std::array{static_cast<float>(knots), gain, 0.0F, 0.0F});
+        const auto offset = prefix.size() + header.size();
+        const auto points = std::views::indices(std::bit_ceil(offset + knots) - offset) | std::views::transform([&](std::size_t at) {
+            const float knot = static_cast<float>(std::min(at, knots - 1U)) / static_cast<float>(knots - 1U);
+            return std::array{knot, value(knot), 1.0F, 0.0F};
+        });
+        return std::views::concat(prefix, header, points) | std::ranges::to<std::vector>();
+    };
+    const auto table = [&](std::uint32_t rows, std::span<const std::array<float, 4>> row) {
+        const auto entries = std::views::repeat(row, rows) | std::views::join | std::ranges::to<std::vector>();
+        return texels_of(harness, MTLSizeMake(row.size(), rows, 1U), entries);
+    };
+    constexpr auto zone_prefix = std::to_array<std::array<float, 4>>({{static_cast<float>(zone_curve_code_forward), 0.5F, 1.0F, 0.0F}, {1.0F}});
+    const auto zone = row_of(3U, 0.0F, std::identity{}, zone_prefix);
+    const auto curve = row_of(4U, 1.0F, [](float knot) static { return std::pow(knot, 0.9F); });
     return lift(
         [&](id<MTLTexture> zones, id<MTLTexture> rgb_curves, id<MTLTexture> hue_curves, id<MTLTexture> shaper, id<MTLTexture> ramp_colors, id<MTLTexture> ramp_opacity) {
             const Cdl_parameters cdl{
@@ -141,14 +115,16 @@ auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Gpu
                 .luminance = rec709_luminance,
                 .saturation = {.x = 1.0F, .y = 1.0F, .z = 1.0F}
             };
+            const auto length = static_cast<std::uint32_t>(shaper.width * shaper.height);
+            const Monotonic_span_parameters channel{.rising = 1U, .start = 0, .end = static_cast<std::int32_t>(length - 1U)};
             const Channel_curve_parameters channel_curve{
                 .table = table_handle(shaper),
                 .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F},
                 .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
-                .red = {.rising = 1U, .start = 0, .end = 255},
-                .green = {.rising = 1U, .start = 0, .end = 255},
-                .blue = {.rising = 1U, .start = 0, .end = 255},
-                .length = 256U,
+                .red = channel,
+                .green = channel,
+                .blue = channel,
+                .length = length,
                 .flags = channel_curve_flag_none,
                 .hue_adjust = 1U
             };
@@ -165,7 +141,7 @@ auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Gpu
                 .isolated = 0U
             };
             return stitched_of(harness,
-                extent,
+                extent_of(state),
                 std::array{
                     step("cdl", cdl),
                     step("primary", default_primary),
@@ -179,31 +155,29 @@ auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Gpu
                         "ramp", Ramp_parameters{.luminance = rec709_luminance, .offset = 0.0F, .colors = table_handle(ramp_colors), .opacity = table_handle(ramp_opacity)}, {ramp_colors, ramp_opacity})
                 });
         },
-        zone_table_of(harness),
-        curve_table_of(harness, 4U),
-        curve_table_of(harness, 8U),
+        table(4U, zone),
+        table(4U, curve),
+        table(8U, curve),
         ramp_of(harness, 256U, 0U),
         ramp_of(harness, 64U, 0U),
         ramp_of(harness, 64U, 1U));
 }
 
-auto built(const Compute_harness& harness, const benchmark::State& state, const Chain_row& row) -> std::expected<Gpu_workload, Compute_error> { return row.build(harness, extent_of(state)); }
-
-auto built(const Compute_harness& harness, const benchmark::State& state, const Cube_row& row) -> std::expected<Gpu_workload, Compute_error> {
+auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_interpolation_code interpolation) -> std::expected<Gpu_workload, Compute_error> {
     const auto size = static_cast<std::uint32_t>(state.range(2));
     return cube_texture_of(harness, size).and_then([&](id<MTLTexture> lattice) {
         const Cube_parameters cube{
-            .interpolation = row.interpolation, .size = size, .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .lattice = table_handle(lattice)
+            .interpolation = interpolation, .size = size, .domain_minimum = {.x = 0.0F, .y = 0.0F, .z = 0.0F}, .domain_maximum = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .lattice = table_handle(lattice)
         };
         return stitched_of(harness, extent_of(state), std::array{step("cube", cube, {lattice})});
     });
 }
 
-auto built(const Compute_harness& harness, const benchmark::State& state, const Composite_row& row) -> std::expected<Gpu_workload, Compute_error> {
+auto composite_of(const Compute_harness& harness, const benchmark::State& state, Composited_parameters composition) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     return lift(
-        [&](id<MTLTexture> first, id<MTLTexture> second, id<MTLTexture> layer, id<MTLTexture> matte, id<MTLTexture> output, id<MTLBuffer> origin) {
-            const auto masks = std::views::indices(row.masks) | std::views::transform([&](std::uint32_t at) {
+        [&](id<MTLTexture> layer, id<MTLTexture> matte, id<MTLBuffer> origin) {
+            const auto masks = std::views::indices(composition.masks) | std::views::transform([&](std::uint32_t at) {
                 return record_bytes(Mask_parameters{
                     .matte = table_handle(matte),
                     .operation = at == 0U ? mask_operation_code_multiply : mask_operation_code_add,
@@ -212,34 +186,26 @@ auto built(const Compute_harness& harness, const benchmark::State& state, const 
                     .levels = {0.1F, 0.9F},
                     .luminance = rec709_luminance
                 });
-            }) | std::ranges::to<std::vector>();
-            const auto record = record_bytes(Composited_parameters{.mode = row.mode, .opacity = 0.78F, .alpha = row.alpha, .masks = row.masks}, concat_records(masks));
-            return harness.upload(std::span{record}.subspan(sizeof(metal_step_header))).transform([&](id<MTLBuffer> settings) {
-                const auto frame = [&](id<MTLTexture> backdrop) {
-                    return Dispatch{
-                        .entry = "composited",
-                        .grid = extent.size(),
+            });
+            const auto record = std::views::concat(std::as_bytes(std::span{&composition, 1U}), masks | std::views::join) | std::ranges::to<std::vector>();
+            return harness.upload(record).and_then([&](id<MTLBuffer> settings) {
+                return filter_of(harness,
+                    extent,
+                    {.entry = "composited",
                         .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = backdrop}, {.index = 2, .texture = layer}},
-                        .indirect_resources = row.masks > 0U ? std::vector<id<MTLAllocation>>{matte} : std::vector<id<MTLAllocation>>{}
-                    };
-                };
-                return Gpu_workload{
-                    .frames = {{frame(first)}, {frame(second)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * (3U + row.masks), .complexity = extent.pixels()
-                };
+                        .textures = {{.index = 2, .texture = layer}},
+                        .indirect_resources = composition.masks > 0U ? std::vector<id<MTLAllocation>>{matte} : std::vector<id<MTLAllocation>>{}},
+                    {.reads = 2UZ + composition.masks});
             });
         },
-        image_of(harness, extent, 0U),
-        image_of(harness, extent, 1U),
         image_of(harness, extent, 2U),
         image_of(harness, extent, 3U),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         harness.upload(std::views::single(metal_grid_origin{})));
 }
 
-template <typename Row>
-[[gnu::aligned(128)]] auto color_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Row row) -> void {
-    run_workload(state, context, [&](const Compute_harness& harness) { return built(harness, state, row); });
+template <typename Build>
+[[gnu::aligned(128)]] auto color_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Build build) -> void {
+    run_workload(state, context, [&](const Compute_harness& harness) { return build(harness, state); });
 }
 
 }
@@ -247,21 +213,20 @@ template <typename Row>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    constexpr std::array chain_rows{Chain_row{.name = "imaging/color/grade_chain", .build = grade_chain}, Chain_row{.name = "imaging/color/grading", .build = grading}};
-    constexpr std::array cube_rows{
-        Cube_row{.name = "imaging/color/cube/trilinear", .interpolation = lut_interpolation_code_trilinear},
-        Cube_row{.name = "imaging/color/cube/tetrahedral", .interpolation = lut_interpolation_code_tetrahedral}
+    const auto add = [&]<typename Build>(std::string name, Build build, const auto&... axes) {
+        sized(*benchmark::RegisterBenchmark(std::move(name), color_case<Build>, context, std::move(build)), resolutions, axes...);
     };
-    constexpr std::array composite_rows{
-        Composite_row{.name = "imaging/color/composited/normal", .mode = blending_mode_code_normal, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U},
-        Composite_row{.name = "imaging/color/composited/hue", .mode = blending_mode_code_hue, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U},
-        Composite_row{.name = "imaging/color/composited/masked", .mode = blending_mode_code_overlay, .alpha = pixel_alpha_composition_mode_code_plus, .masks = 2U}
+    const auto composite = [](Blending_mode_code mode, Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over, std::uint32_t masks = 0U) static {
+        return std::bind_back(composite_of, Composited_parameters{.mode = mode, .opacity = 0.78F, .alpha = alpha, .masks = masks});
     };
-    std::ranges::for_each(chain_rows, [&](const Chain_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, color_case<Chain_row>, context, row), resolutions); });
-    std::ranges::for_each(cube_rows, [&](const Cube_row& row) {
-        sized(*benchmark::RegisterBenchmark(std::string{row.name}, color_case<Cube_row>, context, row), resolutions, Parameter{.name = "lattice", .values = lattice_sizes});
-    });
-    std::ranges::for_each(composite_rows, [&](const Composite_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, color_case<Composite_row>, context, row), resolutions); });
+    constexpr Parameter lattice{.name = "lattice", .values = lattice_sizes};
+    add("imaging/color/grade_chain", grade_chain);
+    add("imaging/color/grading", grading);
+    add("imaging/color/cube/trilinear", std::bind_back(cube_of, lut_interpolation_code_trilinear), lattice);
+    add("imaging/color/cube/tetrahedral", std::bind_back(cube_of, lut_interpolation_code_tetrahedral), lattice);
+    add("imaging/color/composited/normal", composite(blending_mode_code_normal));
+    add("imaging/color/composited/hue", composite(blending_mode_code_hue));
+    add("imaging/color/composited/masked", composite(blending_mode_code_overlay, pixel_alpha_composition_mode_code_plus, 2U));
 }
 
 }

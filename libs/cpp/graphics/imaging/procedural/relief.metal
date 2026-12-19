@@ -4,6 +4,7 @@
 #include "graphics/imaging/grid.h"
 #include "graphics/imaging/procedural/relief.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
 
@@ -22,16 +23,36 @@ inline auto glass_pixel(const Surface_parameters surface, const uint2 position, 
     return float3(pixel_offset(position, extent) * span, span);
 }
 
-inline auto block_profile(const float2 at, const float span) -> float2 {
+}
+
+inline auto block_height(const float3 cell) -> float {
     const auto local = [](const float2 point) { return 2.0F * metal::fract(point) - 1.0F; };
     const auto quartic = [](const float2 x) { return (x * x) * (x * x); };
     const auto primitive = [&](const float2 point) {
         const float2 x = local(point);
         return 0.1F * x * (1.0F - quartic(x));
     };
-    return span >= metal::sqrt(FLT_EPSILON) ? 0.8F + (primitive(at + 0.5F * span) - primitive(at - 0.5F * span)) / span : 1.0F - quartic(local(at));
+    const float2 bevel = cell.z >= metal::sqrt(FLT_EPSILON) ? 0.8F + (primitive(cell.xy + 0.5F * cell.z) - primitive(cell.xy - 0.5F * cell.z)) / cell.z : 1.0F - quartic(local(cell.xy));
+    return bevel.x * bevel.y;
 }
 
+inline auto canvas_height(const float3 cell) -> float {
+    const auto [across, down] = metal::fast::sinpi(2.0F * (cell.xy - metal::rint(cell.xy)));
+    const float visible = safe_div(metal::sinpi(cell.z), M_PI_F * cell.z, 1.0F);
+    return 0.5F + 0.5F * across * down * visible * visible;
+}
+
+inline auto lens_height(const float3 cell) -> float {
+    const auto lens = [&](const float2 offset) {
+        const float2 centered = 2.0F * metal::fract(cell.xy + offset) - 1.0F;
+        return metal::fast::sqrt(metal::max(0.0F, 1.0F - metal::length_squared(centered)));
+    };
+    const auto filtered = [&] {
+        const float tap = 0.5F * cell.z / metal::sqrt(3.0F);
+        return 0.25F * (lens(float2(tap)) + lens(float2(tap, -tap)) + lens(float2(-tap, tap)) + lens(float2(-tap)));
+    };
+    constexpr float mean = M_PI_F / 6.0F;
+    return cell.z >= 1.0F ? mean : metal::mix(filtered(), mean, metal::smoothstep(0.5F, 1.0F, cell.z));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -167,40 +188,20 @@ inline auto block_profile(const float2 at, const float span) -> float2 {
         position);
 }
 
-[[kernel]] void surface_blocks(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]]) {
+template <auto& Height>
+[[kernel]] void surface_height(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float3 cell = glass_pixel(parameters, position, float2(texture_extent(output)));
-    const float2 bevel = block_profile(cell.xy, cell.z);
-    output.write(float4(0.0F, 0.0F, bevel.x * bevel.y, 1.0F), position);
+    output.write(float4(0.0F, 0.0F, Height(cell), 1.0F), position);
 }
 
-[[kernel]] void surface_canvas(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float3 cell = glass_pixel(parameters, position, float2(texture_extent(output)));
-    const auto [across, down] = metal::fast::sinpi(2.0F * (cell.xy - metal::rint(cell.xy)));
-    const float visible = safe_div(metal::sinpi(cell.z), M_PI_F * cell.z, 1.0F);
-    output.write(float4(0.0F, 0.0F, 0.5F + 0.5F * across * down * visible * visible, 1.0F), position);
-}
+INSTANTIATE_KERNEL("surface_blocks", surface_height, block_height);
+INSTANTIATE_KERNEL("surface_canvas", surface_height, canvas_height);
+INSTANTIATE_KERNEL("surface_tiny_lens", surface_height, lens_height);
 
 [[kernel]] void surface_frosted(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_frosted_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float3 cell = glass_pixel(parameters.surface, position, float2(texture_extent(output)));
     const float level = fbm(cell.xy, parameters.octaves, branch(seeded(parameters.surface.seed), 2U), cell.z);
     output.write(float4(0.0F, 0.0F, 0.5F + 0.5F * level, 1.0F), position);
-}
-
-[[kernel]] void surface_tiny_lens(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float3 cell = glass_pixel(parameters, position, float2(texture_extent(output)));
-    const auto lens = [&](const float2 offset) {
-        const float2 centered = 2.0F * metal::fract(cell.xy + offset) - 1.0F;
-        return metal::fast::sqrt(metal::max(0.0F, 1.0F - metal::length_squared(centered)));
-    };
-    const auto filtered = [&] {
-        const float tap = 0.5F * cell.z / metal::sqrt(3.0F);
-        return 0.25F * (lens(float2(tap)) + lens(float2(tap, -tap)) + lens(float2(-tap, tap)) + lens(float2(-tap)));
-    };
-    const float mean = M_PI_F / 6.0F;
-    const float height = cell.z >= 1.0F ? mean : metal::mix(filtered(), mean, metal::smoothstep(0.5F, 1.0F, cell.z));
-    output.write(float4(0.0F, 0.0F, height, 1.0F), position);
 }

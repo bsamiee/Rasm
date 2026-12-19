@@ -22,22 +22,20 @@ auto fail(std::format_string<Args...> message, Args&&... args) -> int {
 }
 
 auto validate(id<MTLCommandQueue> queue) -> int {
-    metal_denoiser* denoiser = nullptr;
-    const metal_error* error = nullptr;
-    const auto opened = metal_denoiser_create(DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, &denoiser, &error);
-    const std::unique_ptr<metal_denoiser, decltype(&metal_denoiser_destroy)> owner{denoiser, metal_denoiser_destroy};
-    const std::unique_ptr<const metal_error, decltype(&metal_error_destroy)> reason{error, metal_error_destroy};
+    std::unique_ptr<metal_denoiser, std::constant_wrapper<metal_denoiser_destroy>> denoiser;
+    std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error;
+    const auto opened = metal_denoiser_create(DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser), std::out_ptr(error));
     const bool supported = oidnIsMetalDeviceSupported(queue.device);
     const auto expected = supported ? metal_status_done : metal_status_unsupported;
     const auto digest = metal_denoiser_interface_digest();
     return digest != DENOISING_INTERFACE_DIGEST ? fail("Installed library digest {:#x} differs from the imported definition {:#x}", digest, DENOISING_INTERFACE_DIGEST)
-           : opened == expected && bool(owner) == supported && bool(reason) != supported ? EXIT_SUCCESS
-                                                                                         : fail("Installed OIDN on {}: expected {}, got {}{}{}",
-                                                                                               queue.device.name.UTF8String,
-                                                                                               std::to_underlying(expected),
-                                                                                               std::to_underlying(opened),
-                                                                                               reason ? ": " : "",
-                                                                                               metal_error_message_read(reason.get()));
+           : opened == expected && bool(denoiser) == supported && bool(error) != supported ? EXIT_SUCCESS
+                                                                                           : fail("Installed OIDN on {}: expected {}, got {}{}{}",
+                                                                                                 queue.device.name.UTF8String,
+                                                                                                 std::to_underlying(expected),
+                                                                                                 std::to_underlying(opened),
+                                                                                                 error ? ": " : "",
+                                                                                                 metal_error_message_read(error.get()));
 }
 
 }

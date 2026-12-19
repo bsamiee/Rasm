@@ -33,23 +33,19 @@ struct Treemap_vertex {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto hex_axial(const float2 local) -> float2 { return float2(local.x * (sqrt_three / 3.0F) - local.y / 3.0F, local.y * (2.0F / 3.0F)); }
-
-static inline auto hex_center(const float2 axial) -> float2 { return float2(sqrt_three * (axial.x + axial.y * 0.5F), axial.y * 1.5F); }
-
-static inline auto heat_cell(const float2 local, const bool hexagonal) -> float2 { return hexagonal ? hexagon_rounded(hex_axial(local)) : metal::floor(local); }
+static inline auto heat_cell(const float2 point, const float4 grid) -> float2 {
+    const float2 local = (point - grid.xy) / grid.z;
+    return grid.w > 0.0F ? hexagon_rounded(float2(local.x * (sqrt_three / 3.0F) - local.y / 3.0F, local.y * (2.0F / 3.0F))) : metal::floor(local);
+}
 
 static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
-    const auto index = [&]() {
-        const uint2 at = uint2(cell);
-        return metal::all(at < extent) ? at.y * extent.x + at.x : ~0U;
-    };
-    return metal::all(cell >= 0.0F) && metal::all(cell < 0x1p32F) ? index() : ~0U;
+    const uint2 at = metal::all((cell >= 0.0F) && (cell < 0x1p32F)) ? uint2(cell) : uint2(~0U);
+    return metal::all(at < extent) ? at.y * extent.x + at.x : ~0U;
 }
 
 static inline auto heat_position(const float2 point) -> float2 { return point; }
 
-static inline auto heat_position(const shader_scatter_mark mark) -> float2 { return mark.location; }
+static inline auto heat_position(const device shader_scatter_mark& mark) -> float2 { return mark.location; }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -62,36 +58,29 @@ static inline auto heat_position(const shader_scatter_mark mark) -> float2 { ret
 #pragma METAL fp math_mode(safe)
     const ulong2 edges = ulong(group) + ulong2(0UL, 1UL);
     const uint2 selected = plan.samples;
-    const uint count = selected.y - selected.x;
     const uint block = plan.bucket_size;
-    const ulong2 bounds = block > 0U ? (selected.x / block + edges) * block : selected.x + edges * count / plan.columns;
-    const uint first = uint(metal::max(ulong(selected.x), bounds.x));
-    const uint length = uint(metal::min(ulong(selected.y), bounds.y)) - first;
-    const device float* const values = input + first;
-    constexpr uint packet = sizeof(float4) / sizeof(float);
-    const float ceiling = metal::precise::sqrt(float(length));
-    const float4 reduced = fold(lane, (length - 1U) / packet + 1U, width, float4(INFINITY, -INFINITY, 0.0F, 0.0F), [&](const uint index, const float4 held) {
-        const uint4 indices = packet * index + uint4(0U, 1U, 2U, 3U);
-        const uint4 bounded = metal::min(indices, length - 1U);
-        const float4 samples(values[bounded.x], values[bounded.y], values[bounded.z], values[bounded.w]);
-        const bool4 finite = (indices < length) && metal::isfinite(samples);
-        const float4 lows = metal::select(float4(INFINITY), samples, finite);
-        const float4 highs = metal::select(float4(-INFINITY), samples, finite);
-        const float4 kept = plan.peak > 0.0F ? metal::min(metal::abs(metal::select(float4(0.0F), samples, finite) / plan.peak), ceiling) : float4(0.0F);
-        const uint4 hits = metal::select(uint4(0U), uint4(1U), finite);
-        return float4(metal::min(held.x, metal::min(metal::min3(lows.x, lows.y, lows.z), lows.w)),
-            metal::max(held.y, metal::max(metal::max3(highs.x, highs.y, highs.z), highs.w)),
-            held.z + metal::dot(kept, kept),
-            as_type<float>(as_type<uint>(held.w) + hits.x + hits.y + hits.z + hits.w));
-    });
-    const float2 extent = float2(metal::simd_min(reduced.x), metal::simd_max(reduced.y));
-    const float energy = metal::simd_sum(reduced.z);
-    const uint hits = metal::simd_sum(as_type<uint>(reduced.w));
-    const auto publish = [&]() {
-        columns[group] = {float2(values[0], values[length - 1U]), extent, metal::saturate(energy / metal::max(1.0F, float(hits))), hits, length};
-        return true;
+    const ulong2 bounds = block > 0U ? (selected.x / block + edges) * block : selected.x + edges * (selected.y - selected.x) / plan.columns;
+    const uint2 range = uint2(metal::clamp(bounds, ulong2(selected.x), ulong2(selected.y)));
+    const uint length = range.y - range.x;
+    const device float* const values = input + range.x;
+
+    struct Summary {
+        float2 extent;
+        float energy;
+        uint count;
     };
-    static_cast<void>(metal::simd_is_first() && publish());
+
+    const uint samples = length / width + uint(lane < length % width);
+    const Summary reduced = fold(0U, samples, 1U, Summary{float2(INFINITY, -INFINITY), 0.0F, 0U}, [&](const uint index, const Summary held) {
+        const float sample = values[index * width + lane];
+        const float level = plan.peak > 0.0F ? sample / plan.peak : 0.0F;
+        const float2 extent(metal::min(held.extent.x, sample), metal::max(held.extent.y, sample));
+        return metal::isfinite(sample) ? Summary{extent, held.energy + metal::min(level * level, float(length)), held.count + 1U} : held;
+    });
+    const float2 extent(metal::simd_min(reduced.extent.x), metal::simd_max(reduced.extent.y));
+    const float energy = metal::simd_sum(reduced.energy);
+    const uint count = metal::simd_sum(reduced.count);
+    each(lane, 1U, width, [&](const uint) { columns[group] = {float2(values[0], values[length - 1U]), extent, metal::saturate(energy / float(metal::max(1U, count))), count, length}; });
 }
 
 [[fragment]] auto series_line(const float4 position [[position]],
@@ -102,45 +91,42 @@ static inline auto heat_position(const shader_scatter_mark mark) -> float2 { ret
 #pragma METAL fp math_mode(safe)
     const float4 viewport = config.viewport;
     const float4 style = config.style;
-    const float4 line = config.line;
     const float2 at = position.xy;
     const float pitch = viewport.x / float(counts.x);
-    const int center = metal::min(int(at.x / pitch), int(counts.x) - 1);
-    const int reach = int(metal::min(float(counts.x), metal::ceil((style.x + 1.0F) / pitch) + 1.0F));
+    const float column = at.x / pitch;
     const auto project = [&](const auto v) { return viewport.y * (1.0F - (v - viewport.z) / viewport.w); };
-    const uint last = uint(metal::min(center + reach + 1, int(counts.x)));
-    const uint opening = uint(metal::max(center - reach, 0));
-    const float3 nearest = fold(opening, last, 1U, float3(columns[opening].endpoints, INFINITY), [&](const uint column, const float3 held) {
-        const float2 endpoints = held.xy;
-        const shader_series_column summary = columns[column];
-        const float2 next = column + 1U < counts.x ? columns[column + 1U].endpoints : float2(NAN);
-        const float4 heights = at.y - project(float4(endpoints, summary.extent));
-        const float across = at.x - (float(column) + 0.5F) * pitch;
-        const auto isolated = [&] {
-            const float2 points = metal::select(float2(INFINITY), heights.xy * heights.xy, metal::isfinite(endpoints));
-            return metal::min(metal::min(points.x, points.y), metal::min(heights.z * heights.z, heights.w * heights.w));
-        };
-        const float outside = metal::max3(0.0F, heights.z, -heights.w);
-        const float envelope = summary.finite_count == summary.sample_count ? outside * outside : summary.finite_count > 0U ? isolated() : INFINITY;
-        const float joined = metal::isfinite(endpoints.y) && metal::isfinite(next.x)
-                                 ? metal::length_squared(segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, project(next.x) - project(endpoints.y))))
-                                 : INFINITY;
-        return float3(next, metal::min3(held.z, across * across + envelope, joined));
-    });
-    const float distance = metal::fast::sqrt(nearest.z);
     const auto fill = [&] {
-        const float sample = at.x / pitch - 0.5F;
+        const float sample = column - 0.5F;
         const int slot = int(metal::floor(sample));
-        const int last_column = int(counts.x) - 1;
-        const float low = columns[metal::clamp(slot, 0, last_column)].endpoints.y;
-        const float high = columns[metal::clamp(slot + 1, 0, last_column)].endpoints.x;
-        const float value = slot < 0 ? high : slot >= last_column ? low : metal::mix(low, high, metal::fract(sample));
-        const float top = project(value);
-        const float bottom = project(style.y);
-        const float coverage = sdf_aa_fill(metal::max(metal::min(top, bottom) - at.y, at.y - metal::max(top, bottom)), 1.0F);
-        return metal::isfinite(value) ? premultiply(visualization_ramp(ramp, counts.y, 1.0F - at.y / viewport.y), coverage * style.z) : float4(0.0F);
+        const int last = int(counts.x) - 1;
+        const uint2 pair = uint2(metal::clamp(slot + int2(0, 1), 0, last));
+        const float2 left = columns[pair.x].endpoints;
+        const float2 right = columns[pair.y].endpoints;
+        const float2 span = metal::select(float2(left.y, right.x), float2(left.x, right.y), bool2(slot < 0, slot >= last));
+        const float fraction = metal::fract(sample);
+        const float value = metal::select(metal::mix(span.x, span.y, fraction), span.x, fraction == 0.0F);
+        const float2 heights = project(float2(value, style.y)) - at.y;
+        const float distance = metal::max(metal::min(heights.x, heights.y), -metal::max(heights.x, heights.y));
+        const float opacity = metal::select(0.0F, style.z, metal::isfinite(value));
+        return premultiply(visualization_ramp(ramp, counts.y, 1.0F - at.y / viewport.y), sdf_aa_fill(distance, 1.0F) * opacity);
     };
-    return blend_normal_premul(style.z > 0.0F ? fill() : float4(0.0F), premultiply(line, sdf_aa_fill(distance - style.x, 1.0F)));
+    const float4 background = style.z > 0.0F ? fill() : float4(0.0F);
+    const uint center = metal::min(uint(column), counts.x - 1U);
+    const uint reach = uint(metal::min(float(counts.x), metal::ceil((style.x + 1.0F) / pitch) + 1.0F));
+    const uint first = metal::subsat(center, reach);
+    const uint end = metal::min(center + reach + 1U, counts.x);
+    const float3 nearest = fold(first, end, 1U, float3(columns[first].endpoints, INFINITY), [&](const uint index, const float3 held) {
+        const shader_series_column summary = columns[index];
+        const float2 next = index + 1U < counts.x ? columns[index + 1U].endpoints : float2(NAN);
+        const float4 heights = at.y - project(float4(held.xy, summary.extent));
+        const float across = at.x - (float(index) + 0.5F) * pitch;
+        const float2 isolated = metal::min(metal::abs(heights.xy), metal::abs(heights.zw));
+        const float vertical = summary.finite_count == summary.sample_count ? metal::max3(0.0F, heights.z, -heights.w) : metal::min(isolated.x, isolated.y);
+        const float joined =
+            present(float2(held.y, next.x)) ? metal::length_squared(segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, project(next.x) - project(held.y)))) : INFINITY;
+        return float3(next, metal::min3(held.z, across * across + vertical * vertical, joined));
+    });
+    return blend_normal_premul(background, premultiply(config.line, sdf_aa_fill(metal::sqrt(nearest.z) - style.x, 1.0F)));
 }
 
 [[fragment]] auto waveform_strip(const float4 position [[position]],
@@ -151,25 +137,25 @@ static inline auto heat_position(const shader_scatter_mark mark) -> float2 { ret
     const float4 settings = config.settings;
     const float pitch = viewport.x / float(count);
     const float2 at = position.xy;
-    const uint index = metal::min(uint(at.x / pitch), count - 1U);
+    const float column = at.x / pitch;
+    const uint index = metal::min(uint(column), count - 1U);
     const shader_series_column bar = columns[index];
-    const float3 bar_levels = float3(bar.extent, bar.mean_square);
-    const auto interpolate = [&]() {
-        const float column = at.x / pitch - 0.5F;
-        const uint left = uint(metal::clamp(metal::floor(column), 0.0F, float(count - 1U)));
-        const uint right = metal::min(left + 1U, count - 1U);
-        const shader_series_column a = columns[left];
-        const shader_series_column b = columns[right];
-        return a.finite_count > 0U && b.finite_count > 0U ? metal::mix(float3(a.extent, a.mean_square), float3(b.extent, b.mean_square), metal::saturate(column - float(left))) : bar_levels;
-    };
-    const float3 level = viewport.w > 0.0F ? interpolate() : bar_levels;
+    const bool envelope = viewport.w > 0.0F;
     const auto shade = [&]() {
-        const float2 span = (0.5F - metal::clamp(float2(level.y, level.x) / viewport.z, -1.0F, 1.0F) * 0.5F) * viewport.y;
+        const float3 current(bar.extent, bar.mean_square);
+        const float offset = column - (float(index) + 0.5F);
+        const auto interpolate = [&] {
+            const uint adjacent = offset < 0.0F ? metal::subsat(index, 1U) : metal::min(index + 1U, count - 1U);
+            const shader_series_column neighbor = columns[adjacent];
+            return neighbor.finite_count > 0U ? metal::mix(current, float3(neighbor.extent, neighbor.mean_square), metal::abs(offset)) : current;
+        };
+        const float3 level = envelope ? interpolate() : current;
+        const float2 span = (0.5F - metal::clamp(level.yx / viewport.z, -1.0F, 1.0F) * 0.5F) * viewport.y;
         const float width = metal::max(metal::min(pitch - settings.y, settings.z), 0.5F);
         const float center = (float(index) + 0.5F) * pitch;
         const float2 half_size = float2(width * 0.5F, metal::max((span.y - span.x) * 0.5F, 0.5F));
         const float2 point = at - float2(center, (span.x + span.y) * 0.5F);
-        const float edge = viewport.w > 0.0F ? metal::abs(point.y) - half_size.y : sdf_rounded_box(point, half_size, metal::min(half_size.x, half_size.y));
+        const float edge = envelope ? metal::abs(point.y) - half_size.y : sdf_rounded_box(point, half_size, metal::min(half_size.x, half_size.y));
         const float peaks = sdf_aa_fill(edge, 1.0F);
         const float rms = metal::fast::sqrt(level.z);
         const float loudness = sdf_aa_fill(metal::abs(at.y - viewport.y * 0.5F) - rms * viewport.y * 0.5F, 1.0F);
@@ -185,7 +171,7 @@ template <typename Point>
     const constant float4& grid [[buffer(2)]],
     const constant uint2& extent [[buffer(3)]],
     const uint index [[thread_position_in_grid]]) -> void {
-    const uint bin = heat_index(heat_cell((heat_position(points[index]) - grid.xy) / grid.z, grid.w > 0.0F), extent);
+    const uint bin = heat_index(heat_cell(heat_position(points[index]), grid), extent);
     static_cast<void>(bin != ~0U ? metal::atomic_fetch_add_explicit(&bins[bin], 1U, metal::memory_order_relaxed) : 0U);
 }
 
@@ -203,34 +189,24 @@ INSTANTIATE_KERNEL("density_accumulate_marks", accumulate_density, shader_scatte
     const float4 style = config.style;
     const float2 pixel = view.zw / float2(texture_extent(output));
     const float2 data = view.xy + (float2(gid) + 0.5F) * pixel;
-    const float2 local = (data - grid.xy) / grid.z;
-    const bool hexagonal = grid.w > 0.0F;
-    const float2 cell = heat_cell(local, hexagonal);
+    const float2 cell = heat_cell(data, grid);
     const uint bin = heat_index(cell, counts.xy);
-    const auto resolve = [&]() {
-        const float intensity = float(bins[bin]);
-        const auto shade = [&]() {
-            const float level = counts.w == 0U ? intensity / style.x : metal::log2(1.0F + intensity) / metal::log2(1.0F + style.x);
+    const float intensity = bin != ~0U ? float(bins[bin]) : 0.0F;
+    const auto shade = [&] {
+        const float level = counts.w == 0U ? intensity / style.x : metal::log2(1.0F + intensity) / metal::log2(1.0F + style.x);
+        const bool hexagonal = grid.w > 0.0F;
+        const auto coverage = [&] {
+            constexpr float inradius = sqrt_three * 0.5F;
             const float scale = metal::mix(1.0F, metal::fast::sqrt(metal::saturate(level)), style.z);
-            const float footprint = metal::max(metal::fast::length(pixel), FLT_MIN);
-            const auto hex_coverage = [&]() {
-                const float2 p = metal::abs(local - hex_center(cell));
-                const float inradius = sqrt_three * 0.5F;
-                const float projection = metal::max(p.x, metal::dot(p, float2(0.5F, inradius)));
-                const float radius = inradius * scale - style.y * 0.5F;
-                return radius > 0.0F ? sdf_aa_fill((projection - radius) * grid.z, footprint) : 0.0F;
-            };
-            const auto rect_coverage = [&]() {
-                const float2 p = metal::abs(local - (cell + 0.5F));
-                const float side = 0.5F * (scale - style.y);
-                return side > 0.0F ? sdf_aa_fill(sdf_rounded_box(p, float2(side), side * style.w) * grid.z, footprint) : 0.0F;
-            };
-            const float coverage = hexagonal ? hex_coverage() : metal::any(style.yzw > 0.0F) ? rect_coverage() : 1.0F;
-            return premultiply(visualization_ramp(ramp, counts.z, level), coverage);
+            const float radius = (hexagonal ? inradius : 0.5F) * scale - 0.5F * style.y;
+            const float2 center = hexagonal ? float2(sqrt_three * (cell.x + cell.y * 0.5F), cell.y * 1.5F) : cell + 0.5F;
+            const float2 p = metal::abs((data - grid.xy) / grid.z - center);
+            const float distance = hexagonal ? metal::max(p.x, metal::dot(p, float2(0.5F, inradius))) - radius : sdf_rounded_box(p, float2(radius), radius * style.w);
+            return radius > 0.0F ? sdf_aa_fill(distance * grid.z, metal::fast::length(pixel)) : 0.0F;
         };
-        return intensity > 0.0F ? shade() : float4(0.0F);
+        return premultiply(visualization_ramp(ramp, counts.z, level), hexagonal || metal::any(style.yzw > 0.0F) ? coverage() : 1.0F);
     };
-    output.write(bin != ~0U ? resolve() : float4(0.0F), gid);
+    output.write(intensity > 0.0F ? shade() : float4(0.0F), gid);
 }
 
 [[vertex]] auto scatter_vertex(const device shader_scatter_mark* const points [[buffer(0)]],
@@ -243,8 +219,7 @@ INSTANTIATE_KERNEL("density_accumulate_marks", accumulate_density, shader_scatte
     const shader_scatter_mark mark = points[item];
     const float4 style = config.style;
     const float4 view = config.view;
-    const float4 grid = config.grid;
-    const uint bin = heat_index(heat_cell((mark.location - grid.xy) / grid.z, grid.w > 0.0F), extent);
+    const uint bin = heat_index(heat_cell(mark.location, config.grid), extent);
     const float neighborhood = bin != ~0U ? float(bins[bin]) : 1.0F;
     const float strength = mark.opacity * metal::min(1.0F, mark.radius * mark.radius * 4.0F) / (1.0F + style.w * metal::max(0.0F, neighborhood - 1.0F));
     const float radius = metal::max(mark.radius, 0.5F);
@@ -278,17 +253,17 @@ INSTANTIATE_KERNEL("density_accumulate_marks", accumulate_density, shader_scatte
     };
     const float d = distance();
     const float aa = metal::max(metal::fwidth(d), 1.0F);
-    const float rim = input.size.y > 0.0F ? sdf_aa_stroke(d, input.size.y, aa) : 0.0F;
-    return blend_normal_premul(input.fill * sdf_aa_fill(d, aa), input.outline * rim);
+    return blend_normal_premul(input.fill * sdf_aa_fill(d, aa), input.outline * sdf_aa_stroke(d, input.size.y, aa));
 }
 
-[[vertex]] auto treemap_vertex(const device float4* const rectangles [[buffer(0)]], const constant float2& extent [[buffer(1)]], const uint corner [[vertex_id]], const uint item [[instance_id]])
-    -> Treemap_vertex {
-    const float4 rect = rectangles[3U * item];
-    const float4 parabola = rectangles[3U * item + 1U];
+[[vertex]] auto treemap_vertex(
+    const device metal::float3x4* const rectangles [[buffer(0)]], const constant float2& extent [[buffer(1)]], const uint corner [[vertex_id]], const uint item [[instance_id]]) -> Treemap_vertex {
+    const auto node = rectangles[item];
+    const float4 rect = node[0];
+    const float4 parabola = node[1];
     const float2 at = rect.xy + strip_corner(corner) * rect.zw;
     const float2 half_size = rect.zw * 0.5F;
-    return {visualization_clip(at, extent), at - rect.xy - half_size, metal::fma(parabola.xy, at / extent, parabola.zw), half_size, rectangles[3U * item + 2U]};
+    return {visualization_clip(at, extent), at - rect.xy - half_size, metal::fma(parabola.xy, at / extent, parabola.zw), half_size, node[2]};
 }
 
 [[fragment]] auto treemap_cushion(const Treemap_vertex input [[stage_in]], const constant float4& lighting [[buffer(0)]]) -> float4 {

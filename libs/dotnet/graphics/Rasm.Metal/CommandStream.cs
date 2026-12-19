@@ -60,8 +60,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
                             pass.SetComputePipelineState(state);
                             pass.SetTexture(texture, 0);
                             pass.SetTexture(source, 1);
-                            pass.DispatchThreads(new MTLSize((nint)source.Width, (nint)source.Height, 1),
-                                new MTLSize((nint)state.ThreadExecutionWidth, (nint)(state.MaxTotalThreadsPerThreadgroup / state.ThreadExecutionWidth), 1));
+                            pass.DispatchThreads(new MTLSize((nint)source.Width, (nint)source.Height, 1), KernelDispatch.Group(state));
                         }, nameof(Commit)),
                         None: () => Encoded(() => root.BlitCommandEncoder, blit => blit.Copy(source, 0, 0, texture, 0, 0, source.ArrayLength, 1), nameof(Commit)));
                     copy.Run();

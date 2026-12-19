@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -10,7 +9,6 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.Render;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
@@ -73,7 +71,7 @@ public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval H
     public double Height { get; init; }
 
     public static IO<Seq<DecalState>> Read(ObjectAttributes attributes)
-        => Scopes.Acquired(IO.lift(() => toSeq(attributes.Decals).Strict())).Map(static decals => decals.Map(Of).Strict()).Bracket();
+        => Scopes.Acquired(IO.lift(() => toSeq(attributes.Decals).Strict())).Map(static decals => decals.Map(Of).Strict()).Bracket().OnMainThread;
 
     private static DecalState Of(Decal decal) {
         decal.HorzSweep(out double horizontalStart, out double horizontalEnd);
@@ -97,12 +95,6 @@ public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval H
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Attributes {
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    internal static extern nint ConstPointer(CommonObject value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
-    internal static extern nint NonConstPointer(CommonObject value);
-
     public static IO<HashMap<Option<Guid>, Guid>> DisplayModeOverrides(ObjectAttributes attributes)
         => IO.lift(() => ReadDisplayModeOverrides(attributes)).OnMainThread;
 
@@ -111,7 +103,7 @@ public static unsafe class Attributes {
             ? Native.Rows<rhino_display_mode_entry, (Option<Guid> Viewport, Guid Mode)>(
                     nameof(DisplayModeOverrides),
                     static entry => (Conversions.Present(entry.viewport), entry.mode),
-                    rows => DocumentNative.rhino_attributes_display_modes_read((void*)ConstPointer(attributes), *rows),
+                    rows => DocumentNative.rhino_attributes_display_modes_read((void*)Native.ConstPointer(attributes), *rows),
                     attributes)
                 .Map(static pairs => toHashMap(pairs))
             : Conversions.Present(attributes.GetDisplayModeOverride(Guid.Empty))
@@ -119,34 +111,35 @@ public static unsafe class Attributes {
                     Some: static mode => HashMap((Option<Guid>.None, mode)),
                     None: static () => HashMap<Option<Guid>, Guid>());
 
-    public static IO<uint> EditDecal(ObjectAttributes staged, DecalEdit edit)
-        => edit switch {
+    public static IO<uint> EditDecal(ObjectAttributes staged, DecalEdit edit) {
+        IO<uint> Apply(Func<rhino_decal_edit> change)
+            => IO.lift(() => Native.Value<uint>(edit, crc => {
+                rhino_decal_edit description = change();
+                return DocumentNative.rhino_attributes_decal_edit((void*)Native.NonConstPointer(staged), &description, crc);
+            }, staged, edit));
+
+        return (edit switch {
             DecalEdit.Add add => use(Calls.Of(() => Decal.Create(add.Value)))
                 .Bind(created => IO.lift(() => {
                     uint crc = staged.Decals.Add(created);
                     return Fault.Unless(crc is not 0u, RhinoReason.Declined, add).Map(_ => crc);
                 }))
                 .Bracket(),
-            DecalEdit.Clear => IO.lift(staged.Decals.RemoveAllDecals).Map(static _ => 0u),
+            DecalEdit.Clear => IO.lift(() => staged.Decals.RemoveAllDecals()).Map(static _ => 0u),
             DecalEdit.Remove remove => Scopes.Acquired(IO.lift(() => toSeq(staged.Decals).Strict()))
                 .Bind(decals => IO.lift(() => decals.Find(decal => unchecked((uint)decal.CRC) == remove.Crc).ToFin(Fault.Of(RhinoReason.Missing, remove.Crc))
                     .Bind(decal => Fault.Unless(staged.Decals.Remove(decal), RhinoReason.Declined, remove.Crc))))
                 .Bracket()
                 .Map(static _ => 0u),
-            DecalEdit.Update update => EditNativeDecal(staged, edit, new() {
+            DecalEdit.Update update => Apply(() => new() {
                 kind = rhino_decal_edit_kind.update, crc = update.Crc, data = new() { decal = (void*)update.Value.ConstPointer() },
-            }, update.Value),
-            DecalEdit.Move move => EditNativeDecal(staged, edit, new() { kind = rhino_decal_edit_kind.transform, crc = move.Crc, data = new() { transform = move.By } }),
-            DecalEdit.Show show => EditNativeDecal(staged, edit, new() { kind = rhino_decal_edit_kind.show, crc = show.Crc, data = new() { visible = show.Visible } }),
-            DecalEdit.Order order => EditNativeDecal(staged, edit, new() { kind = rhino_decal_edit_kind.order, crc = order.Crc, data = new() { position = order.Position } }),
-            DecalEdit.Cull => EditNativeDecal(staged, edit, new() { kind = rhino_decal_edit_kind.cull }),
-        };
-
-    private static IO<uint> EditNativeDecal(ObjectAttributes staged, DecalEdit edit, rhino_decal_edit description, object? keepAlive = null)
-        => IO.lift(() => Native.Value<uint>(edit, crc => {
-            rhino_decal_edit lowered = description;
-            return DocumentNative.rhino_attributes_decal_edit((void*)NonConstPointer(staged), &lowered, crc);
-        }, staged, keepAlive)).OnMainThread;
+            }),
+            DecalEdit.Move move => Apply(() => new() { kind = rhino_decal_edit_kind.transform, crc = move.Crc, data = new() { transform = move.By } }),
+            DecalEdit.Show show => Apply(() => new() { kind = rhino_decal_edit_kind.show, crc = show.Crc, data = new() { visible = show.Visible } }),
+            DecalEdit.Order order => Apply(() => new() { kind = rhino_decal_edit_kind.order, crc = order.Crc, data = new() { position = order.Position } }),
+            DecalEdit.Cull => Apply(static () => new() { kind = rhino_decal_edit_kind.cull }),
+        }).OnMainThread;
+    }
 }
 
 public static unsafe class AttributeSteps {
@@ -264,7 +257,7 @@ public static unsafe class AttributeSteps {
     public static Step<ObjectAttributes> MarkupId(Option<Guid> id) {
         Guid wanted = Conversions.Unset(id);
         return Step.Write<ObjectAttributes>(staged => Native.Available
-            ? IO.lift(() => Native.Value<byte>(wanted, _ => DocumentNative.rhino_attributes_markup_id_set((void*)Attributes.NonConstPointer(staged), wanted), staged)).Map(unit)
+            ? IO.lift(() => Native.Value<byte>(wanted, _ => DocumentNative.rhino_attributes_markup_id_set((void*)Native.NonConstPointer(staged), wanted), staged)).Map(unit)
             : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(MarkupId)))) with {
             Holds = Some<Func<ObjectAttributes, bool>>(row => row.MarkupId == wanted),
         };
@@ -287,30 +280,29 @@ public static unsafe class AttributeSteps {
         Guid id = Conversions.Unset(viewport);
         bool Holds(ObjectAttributes attributes)
             => Native.Available
-                ? Attributes.ReadDisplayModeOverrides(attributes).Exists(overrides => overrides.Find(viewport) == mode)
+                ? Attributes.ReadDisplayModeOverrides(attributes).Exists(overrides => overrides.Find(Conversions.Present(id)) == mode)
                 : attributes.GetDisplayModeOverride(id) switch {
                     var found when id != Guid.Empty && found != Guid.Empty && found == attributes.GetDisplayModeOverride(Guid.Empty)
                         && attributes.Duplicate() is { } copy && SameAfterRemove(attributes, copy, id) => mode.IsNone,
                     var found => Conversions.Present(found) == mode,
                 };
 
-        return Step.Write<ObjectAttributes>(staged => mode.Match(
-            Some: wanted => IO.lift(() => {
-                using DisplayModeDescription? description = DisplayModeDescription.GetDisplayMode(wanted);
-                return Conversions.Required(description, subject: wanted).Bind(value => {
-                    if (Native.Available)
-                        return Native.Value<byte>((wanted, id), _ => DocumentNative.rhino_attributes_display_mode_set(
-                            (void*)Attributes.NonConstPointer(staged), id, wanted, remove_default: false), staged).Map(static _ => unit);
-                    _ = staged.SetDisplayModeOverride(value, id);
-                    return Fault.Unless(Holds(staged), RhinoReason.Declined, (wanted, id));
-                });
-            }),
-            None: () => Native.Available
-                ? IO.lift(() => Native.Value<byte>((nameof(DisplayMode), id), _ => DocumentNative.rhino_attributes_display_mode_set(
-                    (void*)Attributes.NonConstPointer(staged), id, Guid.Empty, remove_default: id == Guid.Empty), staged)).Map(unit)
-                : id == Guid.Empty
-                    ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(DisplayMode)))
-                    : IO.lift(() => staged.RemoveDisplayModeOverride(id)))) with { Holds = Some(Holds) };
+        return Step.Write<ObjectAttributes>(staged => (
+            from description in mode.Traverse(static wanted => wanted == Guid.Empty
+                ? IO.fail<DisplayModeDescription>(Fault.Of(RhinoReason.Invalid, wanted))
+                : use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(wanted)))).As()
+            from written in Native.Available
+                ? IO.lift(() => Native.Value<byte>((mode, id), _ => DocumentNative.rhino_attributes_display_mode_set(
+                    (void*)Native.NonConstPointer(staged), id, Conversions.Unset(mode), remove_default: mode.IsNone && id == Guid.Empty), staged)).Map(unit)
+                : description.Match(
+                    Some: value => IO.lift(() => {
+                        _ = staged.SetDisplayModeOverride(value, id);
+                        return Fault.Unless(Holds(staged), RhinoReason.Declined, (mode, id));
+                    }),
+                    None: () => id == Guid.Empty
+                        ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(DisplayMode)))
+                        : IO.lift(() => staged.RemoveDisplayModeOverride(id)))
+            select written).Bracket().OnMainThread) with { Holds = Some(Holds) };
 
         static bool SameAfterRemove(ObjectAttributes original, ObjectAttributes copy, Guid viewportId) {
             using ObjectAttributes held = copy;

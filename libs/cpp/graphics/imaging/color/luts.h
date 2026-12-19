@@ -129,18 +129,24 @@ template <typename Read>
 }
 
 template <typename Parameters, typename Read>
+[[gnu::always_inline, gnu::flatten]] static inline auto lattice_sampled(const float3 color, const Parameters parameters, const bool tetrahedral, const Read read) -> float3 {
+    const int size = int(parameters.size);
+    const auto interpolated = [&] {
+        const float3 position = lattice_coordinates(color, parameters) * float(size - 1);
+        const int3 node = metal::min(int3(position), int3(size - 2));
+        const float3 fraction = position - float3(node);
+        const auto corner = [&](const int3 offset) { return read(node + offset); };
+        const auto edge = [&](const int3 offset) { return metal::mix(corner(offset), corner(offset + int3(1, 0, 0)), fraction.x); };
+        const auto face = [&](const int depth) { return metal::mix(edge(int3(0, 0, depth)), edge(int3(0, 1, depth)), fraction.y); };
+        return tetrahedral ? tetrahedral_sampled(fraction, corner) : metal::mix(face(0), face(1), fraction.z);
+    };
+    return size <= 1 ? read(int3(0)) : interpolated();
+}
+
+template <typename Parameters, typename Read>
 [[gnu::always_inline, gnu::flatten]] inline auto cube_sampled(const float3 color, const Parameters parameters, const Read read) -> float3 {
     const int size = int(parameters.size);
-    const float3 position = lattice_coordinates(color, parameters) * float(size - 1);
-    const int3 node = metal::min(int3(position), int3(size - 2));
-    const float3 fraction = position - float3(node);
-    const auto corner = [&](const int3 offset) {
-        const int3 at = node + offset;
-        return read(uint(at.x + size * (at.y + size * at.z)));
-    };
-    const auto edge = [&](const int3 offset) { return metal::mix(corner(offset), corner(offset + int3(1, 0, 0)), fraction.x); };
-    const auto face = [&](const int depth) { return metal::mix(edge(int3(0, 0, depth)), edge(int3(0, 1, depth)), fraction.y); };
-    return parameters.interpolation == lut_interpolation_code_tetrahedral ? tetrahedral_sampled(fraction, corner) : metal::mix(face(0), face(1), fraction.z);
+    return lattice_sampled(color, parameters, parameters.interpolation == lut_interpolation_code_tetrahedral, [&](const int3 at) { return read(uint(at.x + size * (at.y + size * at.z))); });
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {
@@ -149,21 +155,7 @@ template <typename Parameters, typename Read>
 
 template <bool Tetrahedral>
 [[gnu::always_inline, gnu::flatten]] inline auto cube3d_sampled(const float3 color, const Cube3d_parameters parameters) -> float3 {
-    const float3 uvw = lattice_coordinates(color, parameters);
-    const auto trilinear = [&] {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const float side = float(metal::max(parameters.size, 1U));
-        const float3 coords = ((side - 1.0F) * uvw + 0.5F) / side;
-        return parameters.lattice.sample(linear, coords, metal::level(0.0F)).rgb;
-    };
-    const auto tetrahedral = [&] {
-        const int size = int(metal::max(parameters.size, 2U));
-        const float3 position = uvw * float(size - 1);
-        const int3 node = metal::min(int3(position), int3(size - 2));
-        const float3 fraction = position - float3(node);
-        return tetrahedral_sampled(fraction, [&](const int3 offset) { return parameters.lattice.read(uint3(node + offset), 0U).rgb; });
-    };
-    return parameters.size <= 1U ? parameters.lattice.read(uint3(0U), 0U).rgb : Tetrahedral ? tetrahedral() : trilinear();
+    return lattice_sampled(color, parameters, Tetrahedral, [&](const int3 at) { return parameters.lattice.read(uint3(at), 0U).rgb; });
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto cube3d_applied(const float3 color, const Cube3d_parameters parameters) -> float3 {

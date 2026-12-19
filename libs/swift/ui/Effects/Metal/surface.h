@@ -12,8 +12,6 @@
 
 static inline auto swiftui_rect_center(const float4 bounds) -> float2 { return bounds.xy + 0.5F * bounds.zw; }
 
-static inline auto swiftui_rect_half_size(const float4 bounds) -> float2 { return metal::max(0.5F * bounds.zw, float2(1e-4F)); }
-
 static inline auto swiftui_normalized_uv(const float2 position, const float4 bounds) -> float2 { return (position - bounds.xy) / metal::max(bounds.zw, float2(1e-4F)); }
 
 static inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::fast::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
@@ -29,15 +27,11 @@ static inline auto swiftui_sample_clamped(const SwiftUI::Layer layer, const floa
 
 static inline auto swiftui_contains(const float2 position, const float4 bounds) -> bool {
     const float2 local = position - bounds.xy;
-    return metal::all(local >= 0.0F) && metal::all(local < bounds.zw);
+    return metal::all(local >= 0.0F && local < bounds.zw);
 }
 
 static inline auto swiftui_sample_inside(const SwiftUI::Layer layer, const float2 position, const float4 bounds) -> half4 {
     return swiftui_contains(position, bounds) ? layer.sample(position) : half4(0.0H);
-}
-
-static inline auto tapped(const SwiftUI::Layer layer, const float2 position, const float4 bounds) {
-    return [=](const float2 offset) __attribute__((always_inline)) { return swiftui_sample_inside(layer, position + offset, bounds); };
 }
 
 static inline auto dithered_bearing(const float2 position) -> float2 {

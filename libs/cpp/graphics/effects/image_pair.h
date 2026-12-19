@@ -57,6 +57,8 @@ static inline auto pair_edge_envelope(const float2 uv, const float2 reach) -> fl
     return metal::saturate(metal::min(inset.x, inset.y));
 }
 
+static inline auto feathered(const float distance, const float feather) -> float { return feather > 0.0F ? metal::smoothstep(-feather, feather, distance) : float(distance >= 0.0F); }
+
 static inline auto pair_aspect_fill(const float2 uv, const float2 source, const float2 destination) -> float2 {
     const float2 fit = destination / metal::max(source, 1e-5F);
     return 0.5F + (uv - 0.5F) * (fit / metal::max(metal::max(fit.x, fit.y), 1e-5F));
@@ -111,10 +113,9 @@ static inline auto paired(const shader_map_wipe wipe, const Pair_location locati
     const float span = metal::max(wipe.softness, wipe.edge);
     const float lead = metal::mix(-span, 1.0F + span, progress);
     const float d = lead - (wipe.inverted == 0U ? value : 1.0F - value);
-    const float alpha = wipe.softness > 0.0F ? metal::smoothstep(-wipe.softness, wipe.softness, d) : float(d >= 0.0F);
     const float rim = wipe.edge > 0.0F ? 1.0F - metal::smoothstep(0.0F, wipe.edge, metal::abs(d)) : 0.0F;
     const float2 bend = wipe.refraction > 0.0F && rim > 0.0F ? bearing(wipe.map.angle) * (rim * wipe.refraction) / location.extent : float2(0.0F);
-    const float4 image = pair_mix(sources, location.uv + bend, location.uv - bend, alpha);
+    const float4 image = pair_mix(sources, location.uv + bend, location.uv - bend, feathered(d, wipe.softness));
     const auto band = [&] {
         const float u = metal::saturate(0.5F + d / (2.0F * wipe.edge));
         const float core = metal::fast::exp(-6.0F * (u - 0.5F) * (u - 0.5F));
@@ -296,10 +297,7 @@ static inline auto paired(const shader_panel_fold fold, const Pair_location loca
 
 // --- [REVEALS]
 
-static inline auto revealed(const float progress, const float feather, const float order) -> float {
-    const float front = metal::mix(-feather, 1.0F + feather, progress);
-    return feather > 0.0F ? metal::smoothstep(order - feather, order + feather, front) : metal::step(order, front);
-}
+static inline auto revealed(const float progress, const float feather, const float order) -> float { return feathered(metal::mix(-feather, 1.0F + feather, progress) - order, feather); }
 
 template <typename Sources>
 static inline auto paired(const shader_liquid_wipe wipe, const Pair_location at, const float p, const Sources sources) -> float4 {
@@ -307,10 +305,9 @@ static inline auto paired(const shader_liquid_wipe wipe, const Pair_location at,
     const float wave = wipe.amplitude * metal::clamp(gradient_noise(uv * wipe.frequency, wipe.seed), -1.0F, 1.0F);
     const float margin = wipe.amplitude + wipe.feather;
     const float distance = metal::dot(uv, metal::abs(wipe.flow)) + wave - metal::mix(-margin, 1.0F + margin, p);
-    const float weight = wipe.feather > 0.0F ? metal::smoothstep(-wipe.feather, wipe.feather, -distance) : float(distance <= 0.0F);
     const float normalized = distance / metal::max(wipe.band, FLT_EPSILON);
     const float2 shift = wipe.flow * wipe.reach * metal::fast::exp(-normalized * normalized) * metal::sinpi(p) / at.extent;
-    return pair_mix(sources, at.uv + shift, at.uv - shift, weight);
+    return pair_mix(sources, at.uv + shift, at.uv - shift, feathered(-distance, wipe.feather));
 }
 
 template <typename Sources>
@@ -334,11 +331,10 @@ static inline auto paired(const shader_crosswarp warp, const Pair_location at, c
     const float envelope = metal::sinpi(p);
     const float bend = envelope * warp.curvature * (at.uv.y - 0.5F);
     const float feather = metal::max(warp.feather * envelope, warp.pixel);
-    const float edge = metal::mix(-feather, 1.0F + feather, p) + bend;
     const float2 offset(warp.direction * (p - warp.compression * along + bend), 0.0F);
     const float2 from = at.uv - offset * p / (1.0F - warp.compression * p);
     const float2 to = at.uv + offset * (1.0F - p) / (1.0F - warp.compression * (1.0F - p));
-    return pair_mix(sources, from, to, metal::smoothstep(-feather, feather, edge - along));
+    return pair_mix(sources, from, to, revealed(p, feather, along - bend));
 }
 
 template <typename Sources>

@@ -51,11 +51,7 @@ public closed record LoftEnd {
             Tangent { Direction: var direction } => new() {
                 condition = rhino_loft_condition.tangent,
                 matches_tangent = true,
-                direction = direction switch {
-                    EdgeTangentMode.Automatic => rhino_tangent_direction.automatic,
-                    EdgeTangentMode.Isocurve => rhino_tangent_direction.isocurve,
-                    EdgeTangentMode.Perpendicular => rhino_tangent_direction.perpendicular,
-                },
+                direction = (rhino_tangent_direction)direction,
             },
             Straight => new() { condition = rhino_loft_condition.straight },
             Loose => new() { condition = rhino_loft_condition.loose },
@@ -178,11 +174,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                         },
                         static (section, plane) => section with { plane = plane, planar = true }));
             }))
-            let simplified = lofted.Fit switch {
-                CurveRebuild.AsIs => (Method: rhino_loft_simplification.none, Accuracy: conditions.Tolerances.Absolute),
-                CurveRebuild.Points => (Method: rhino_loft_simplification.rebuild, Accuracy: conditions.Tolerances.Absolute),
-                CurveRebuild.Refit { Accuracy: var accuracy } => (Method: rhino_loft_simplification.refit, Accuracy: accuracy),
-            }
+            let fit = lofted.Fit.Settings
             from array in use(static () => new SimpleArrayGeometryPointer())
             from made in IO.lift(() => Native.Value<byte>(nameof(Sections), _ => {
                 rhino_loft loft = new() {
@@ -190,10 +182,14 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                     end = lofted.End.Lowered,
                     tolerance = conditions.Tolerances.Absolute,
                     angle_tolerance = conditions.Tolerances.Angle,
-                    refit_tolerance = simplified.Accuracy,
-                    rebuild_points = lofted.Fit.Settings.Points,
+                    refit_tolerance = fit.Accuracy,
+                    rebuild_points = fit.Points,
                     kind = kind,
-                    simplification = simplified.Method,
+                    simplification = lofted.Fit switch {
+                        CurveRebuild.AsIs => rhino_loft_simplification.none,
+                        CurveRebuild.Points => rhino_loft_simplification.rebuild,
+                        CurveRebuild.Refit => rhino_loft_simplification.refit,
+                    },
                     closed = lofted.Closed,
                     solid = lofted.Solid,
                     splits_at_tangents = lofted.SplitsAtTangents,

@@ -84,8 +84,6 @@ typedef struct shader_luma_reduce_result {
 #endif
 } shader_luma_reduce_result;
 
-static_assert(sizeof(shader_texture_channel) == 4U && alignof(shader_texture_channel) == 4U);
-static_assert(sizeof(shader_coverage_kind) == 4U && alignof(shader_coverage_kind) == 4U);
 static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame) == 4U);
 static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U);
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);

@@ -16,8 +16,4 @@ static inline auto particle_flow_step(const Point position, const float travel, 
     return metal::all(metal::isfinite(middle)) ? position + field(middle) * travel : Point(NAN);
 }
 
-static inline auto particle_curl(const float2 position, const float scale, const uint seed) -> float2 {
-    const auto slope = [](const float share, const float along, const float3 heading, const float3 slopes) { return slopes.xy * along + share * heading.xy; };
-    const float2 gradient = gradient_sum(Noise_point(position / scale), seed, float2(0.0F), slope);
-    return float2(gradient.y, -gradient.x);
-}
+static inline auto particle_curl(const float2 position, const float scale, const uint seed) -> float2 { return gradient_noise_slope(position / scale, seed).yx * float2(1.0F, -1.0F); }

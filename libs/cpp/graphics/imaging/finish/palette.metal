@@ -3,21 +3,9 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/instantiation.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto ordered_offset(const Palette_parameters parameters, const float3, const float, const uint2 position) -> float3 {
-    return float3(ordered_threshold(parameters.dither.thresholds, position, parameters.dither.period));
-}
-
-template <auto& Draw>
-inline auto noise_offset(const Palette_parameters parameters, const float3 color, const float spread, const uint2 position) -> float3 {
-    const float max_code = 1.0F / metal::max(spread, 1.0F / 255.0F);
-    return noise_threshold<Draw>(parameters.dither, position, metal::saturate(color) * max_code, max_code);
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template <auto& Offset>
+template <auto& Threshold>
 [[kernel]] void palette_dithered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
@@ -32,15 +20,16 @@ template <auto& Offset>
     const float4 color = unpremultiply_translucent(input.read(position));
     const auto quantized = [&] {
         const float spread = palette_spread(colors);
-        const float3 lift = parameters.strength != 0.0F ? spread * parameters.strength * Offset(parameters, color.rgb, spread, position) : float3(0.0F);
+        const float max_code = 1.0F / metal::max(spread, 1.0F / 255.0F);
+        const float3 lift = parameters.strength != 0.0F ? spread * parameters.strength * Threshold(parameters.dither, position, metal::saturate(color.rgb) * max_code, max_code) : float3(0.0F);
         return premultiply_translucent(float4(nearest_color(entry, colors, color.rgb + lift), color.a));
     };
     output.write(color.a == 0.0F ? color : quantized(), position);
 }
 
 INSTANTIATE_KERNEL("palette_ordered", palette_dithered, ordered_offset);
-INSTANTIATE_KERNEL("palette_white_noise", palette_dithered, noise_offset<white_draws>);
-INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_offset<blue_draws>);
+INSTANTIATE_KERNEL("palette_white_noise", palette_dithered, noise_threshold<white_draws>);
+INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_threshold<blue_draws>);
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void palette_centroids(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> samples [[texture(1)]],

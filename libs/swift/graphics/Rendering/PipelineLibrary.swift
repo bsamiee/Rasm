@@ -102,10 +102,17 @@ public struct FunctionConstants: Hashable, Sendable, ExpressibleByDictionaryLite
     }
 }
 
-private enum ComputeLinkage: Hashable {
+public enum ComputeLinkage: Hashable, Sendable {
     case unlinked
     case staticFunctions([String])
     case binaryFunctions([String])
+
+    fileprivate var functions: [String] {
+        switch self {
+        case .unlinked: []
+        case .staticFunctions(let names), .binaryFunctions(let names): names
+        }
+    }
 }
 
 private struct ComputePipelineKey: Hashable {
@@ -343,13 +350,13 @@ public actor PipelineLibrary {
     // --- [PIPELINES]
 
     public func computePipeline(
-        functionName: String, constantValues: FunctionConstants? = nil, binaryLinkedFunctions: [String] = [], supportIndirectCommandBuffers: Bool = false, reflection: MTL4ShaderReflection = []
+        functionName: String, constantValues: FunctionConstants? = nil, linkage: ComputeLinkage = .unlinked, supportIndirectCommandBuffers: Bool = false, reflection: MTL4ShaderReflection = []
     ) async throws(RenderingError) -> any MTLComputePipelineState {
-        try validateFunctionNames(chain(CollectionOfOne(functionName), binaryLinkedFunctions))
+        try validateFunctionNames(chain(CollectionOfOne(functionName), linkage.functions))
         let linkage: ComputeLinkage =
-            switch binaryLinkedFunctions.count {
-            case 0: .unlinked
-            default: GPUCapture.isCaptureDevice(device) ? .staticFunctions(binaryLinkedFunctions) : .binaryFunctions(binaryLinkedFunctions)
+            switch linkage {
+            case .binaryFunctions(let names) where GPUCapture.isCaptureDevice(device): .staticFunctions(names)
+            default: linkage
             }
         let key = ComputePipelineKey(
             functionName: functionName, linkage: linkage, supportIndirectCommandBuffers: supportIndirectCommandBuffers, reflectionRawValue: reflection.rawValue,

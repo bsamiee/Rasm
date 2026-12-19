@@ -45,11 +45,9 @@ constexpr auto line_winding = [](std::complex<double> start, std::complex<double
 
 constexpr auto winding_reference = [](const std::array<std::array<float, 2>, 4>& curve) static {
     const auto origin = complex_point(curve[3]);
-    return std::ranges::fold_left(std::views::indices(samples) | std::views::transform([&](int step) {
-        return line_winding(bezier_at(curve, double(step) / samples) - origin, bezier_at(curve, double(step + 1) / samples) - origin);
-    }),
-        0,
-        std::plus{});
+    const auto crossings =
+        std::views::indices(samples + 1) | std::views::transform([&](int step) { return bezier_at(curve, double(step) / samples) - origin; }) | std::views::pairwise_transform(line_winding);
+    return std::ranges::fold_left(crossings, 0, std::plus{});
 };
 
 constexpr auto distance_reference = [](const std::array<std::array<float, 2>, 4>& curve) static {
@@ -69,6 +67,15 @@ constexpr auto distance_reference = [](const std::array<std::array<float, 2>, 4>
     return std::min({dist_sq(lo), dist_sq(hi), dist_sq(std::midpoint(lower, upper))});
 };
 
+constexpr auto check_curves = [](const std::vector<std::array<std::array<float, 2>, 4>>& curves, auto check) static {
+    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
+    std::ranges::for_each(std::views::zip(curves, actual), [&check](const auto& entry) {
+        const auto [curve, got] = entry;
+        CAPTURE(curve);
+        check(curve, got);
+    });
+};
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Quadratic winding agrees with independent polyline crossings including half-open vertices", "[gpu][shading][bezier]") {
@@ -77,28 +84,18 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
             std::array<float, 2>{-1, (mask & 1U) ? 1.0F : -1.0F}, std::array<float, 2>{2, (mask & 2U) ? 3.0F : -3.0F}, std::array<float, 2>{3, (mask & 4U) ? 1.0F : -1.0F}, std::array<float, 2>{0, 0}
         };
     });
-    constexpr std::array directions{-1.0F, 1.0F};
-    const auto vertices = std::views::indices(directions.size() * directions.size()) | std::views::transform([&directions](std::size_t index) {
-        const auto direction = directions[index / directions.size()];
-        const auto elevation = directions[index % directions.size()];
-        return std::array{std::array{1.0F, elevation * (1 - direction)}, std::array{2.0F, elevation}, std::array{3.0F, elevation * (1 + direction)}, std::array<float, 2>{}};
-    });
-    const std::array limits{
-        std::array{std::array<float, 2>{1, 0}, std::array<float, 2>{2, 0}, std::array<float, 2>{3, 0}, std::array<float, 2>{0, 0}},
-        std::array{std::array<float, 2>{1, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 0}},
-        std::array{std::array<float, 2>{1, 1}, std::array<float, 2>{2, -1}, std::array<float, 2>{3, 1}, std::array<float, 2>{0, 0}},
-        std::array{std::array<float, 2>{-1, 0.3F}, std::array<float, 2>{0, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 0}}
-    };
-    constexpr std::array starts{0.25F, 2.0F};
-    const auto steep =
-        starts | std::views::transform([](float start) static { return std::array{std::array{start, 1.0F}, std::array{-1e6F, -1e6F}, std::array{-2e6F, -1999999.0F}, std::array<float, 2>{}}; });
-    const auto curves = std::views::concat(signs, vertices, limits, steep) | std::ranges::to<std::vector<std::array<std::array<float, 2>, 4>>>();
-    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
-    std::ranges::for_each(std::views::zip(curves, actual), [](const auto& entry) static {
-        const auto [curve, got] = entry;
-        CAPTURE(curve);
-        CHECK_THAT(got[0], WithinAbs(winding_reference(curve), 0));
-    });
+    constexpr auto limits = std::to_array<std::array<std::array<float, 2>, 4>>(
+        {{{{1, -2}, {2, -1}, {3, -0.0F}, {0, 0}}},
+            {{{1, 2}, {2, 1}, {3, 0}, {0, 0}}},
+            {{{1, -0.0F}, {2, -1}, {3, -2}, {0, 0}}},
+            {{{1, 0}, {2, 1}, {3, 2}, {0, 0}}},
+            {{{1, 0}, {2, 0}, {3, 0}, {0, 0}}},
+            {{{1, 0}, {1, 0}, {1, 0}, {0, 0}}},
+            {{{1, 1}, {2, -1}, {3, 1}, {0, 0}}},
+            {{{-1, 0.3F}, {0, 0}, {1, 0}, {0, 0}}},
+            {{{0.25F, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}, {0, 0}}},
+            {{{2, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}, {0, 0}}}});
+    check_curves(std::views::concat(signs, limits) | std::ranges::to<std::vector>(), [](const auto& curve, const auto& got) static { CHECK_THAT(got[0], WithinAbs(winding_reference(curve), 0)); });
 }
 
 TEST_CASE("A quadratic distance finds the global minimum even on a folded or collapsed segment", "[gpu][shading][bezier]") {
@@ -107,16 +104,9 @@ TEST_CASE("A quadratic distance finds the global minimum even on a folded or col
     const auto arch = std::views::indices(across.size() * above.size()) | std::views::transform([&](std::size_t index) {
         return std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 2}, std::array<float, 2>{1, 0}, std::array{across[index / above.size()], above[index % above.size()]}};
     });
-    const std::array degenerate{
-        std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 2}},
-        std::array{std::array<float, 2>{2, 3}, std::array<float, 2>{2, 3}, std::array<float, 2>{2, 3}, std::array<float, 2>{4, 4}},
-        std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{-1, 0}, std::array<float, 2>{0.05F, 0.01F}}
-    };
-    const auto curves = std::views::concat(arch, degenerate) | std::ranges::to<std::vector<std::array<std::array<float, 2>, 4>>>();
-    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
-    std::ranges::for_each(std::views::zip(curves, actual), [](const auto& entry) static {
-        const auto [curve, got] = entry;
-        CAPTURE(curve);
+    constexpr auto degenerate =
+        std::to_array<std::array<std::array<float, 2>, 4>>({{{{-1, 0}, {0, 0}, {1, 0}, {0, 2}}}, {{{2, 3}, {2, 3}, {2, 3}, {4, 4}}}, {{{-1, 0}, {1, 0}, {-1, 0}, {0.05F, 0.01F}}}});
+    check_curves(std::views::concat(arch, degenerate) | std::ranges::to<std::vector>(), [](const auto& curve, const auto& got) static {
         REQUIRE(std::isfinite(got[1]));
         CHECK_THAT(double(got[1]), WithinAbs(distance_reference(curve), 1e-5));
     });

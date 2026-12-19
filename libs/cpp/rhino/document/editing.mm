@@ -7,13 +7,15 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "rhino/document/editing.hpp"
 #include "rhino/document/holds.hpp"
@@ -28,13 +30,25 @@ namespace rhino::document {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::uint32_t entry_seed{0x9E3779B9U};
-constexpr std::uint8_t absent_tag{0U};
-constexpr std::uint8_t present_tag{1U};
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct User_data_cursor {
+    using difference_type = std::ptrdiff_t;
+    using value_type = ON_UserData;
+
+    const ON_UserData* _Nullable current{};
+
+    auto operator*() const noexcept -> const ON_UserData& { return *current; }
+
+    auto operator++(int) noexcept -> User_data_cursor { return {.current = std::exchange(current, current->Next())}; }
+
+    auto operator++() noexcept -> User_data_cursor& {
+        (*this)++;
+        return *this;
+    }
+
+    friend auto operator==(const User_data_cursor&, const User_data_cursor&) noexcept -> bool = default;
+};
 
 struct Unordered_digest {
     std::uint64_t count{};
@@ -42,73 +56,140 @@ struct Unordered_digest {
     std::uint32_t sum_hash{};
 };
 
+constexpr auto line_profile = [](const ON_Linetype& line) static { return std::tuple{line.LineCapStyle(), line.LineJoinStyle(), line.Width(), line.WidthUnits(), line.AlwaysModelDistances()}; };
+
+auto line_shapes(const ON_Linetype& line) -> ON_SimpleArray<const ON_LinetypeShape*> {
+    ON_SimpleArray<const ON_LinetypeShape*> shapes;
+    line.GetLinetypeShapes(shapes);
+    return shapes;
+}
+
+struct Digest {
+    std::uint32_t crc{0x9E3779B9U};
+
+    auto bytes(std::span<const std::byte> held) const -> Digest { return {held.empty() ? crc : ON_CRC32(crc, held.size(), held.data())}; }
+
+    auto rows(std::ranges::input_range auto&& held) const -> Digest {
+        return std::ranges::fold_left(held, *this, [](Digest digest, const auto& row) static { return digest << row; });
+    }
+
+    // --- [SCALARS]
+
+    template <std::integral Value>
+        requires(!std::same_as<Value, bool>)
+    auto operator<<(Value value) const -> Digest {
+        return bytes(std::bit_cast<std::array<std::byte, sizeof(Value)>>(value));
+    }
+
+    auto operator<<(std::same_as<bool> auto value) const -> Digest { return *this << static_cast<std::uint8_t>(value); }
+
+    template <typename Enum>
+        requires std::is_enum_v<Enum>
+    auto operator<<(Enum value) const -> Digest {
+        return *this << std::to_underlying(value);
+    }
+
+    auto operator<<(double value) const -> Digest { return *this << std::bit_cast<std::uint64_t>(std::isnan(value) ? std::numeric_limits<double>::quiet_NaN() : value + 0.0); }
+
+    auto operator<<(const ON_UUID& id) const -> Digest { return bytes(std::bit_cast<std::array<std::byte, sizeof(ON_UUID)>>(id)); }
+
+    auto operator<<(const ON_Color& color) const -> Digest { return *this << static_cast<std::uint32_t>(static_cast<unsigned int>(color)); }
+
+    auto operator<<(const ON_wString& text) const -> Digest { return {text.DataCRC((*this << text.UnsignedLength()).crc)}; }
+
+    // --- [GEOMETRY]
+
+    auto operator<<(const values::One_of<ON_2dPoint, ON_2dVector> auto& pair) const -> Digest { return *this << pair.x << pair.y; }
+
+    auto operator<<(const values::One_of<ON_3dPoint, ON_3dVector> auto& triple) const -> Digest { return *this << triple.x << triple.y << triple.z; }
+
+    auto operator<<(const ON_Plane& plane) const -> Digest { return *this << plane.origin << plane.xaxis << plane.yaxis << plane.zaxis; }
+
+    auto operator<<(const ON_Xform& xform) const -> Digest { return rows(std::span{xform.m_xform} | std::views::join); }
+
+    // --- [COLLECTIONS]
+
+    template <typename Element>
+    auto operator<<(std::span<const Element> held) const -> Digest {
+        return (*this << held.size()).rows(held);
+    }
+
+    template <std::ranges::input_range Rows>
+        requires requires(const Rows& held) {
+            { held.UnsignedCount() } -> std::same_as<unsigned int>;
+        }
+    auto operator<<(const Rows& held) const -> Digest {
+        return (*this << held.UnsignedCount()).rows(held);
+    }
+
+    template <typename Value>
+    auto operator<<(std::optional<const Value&> held) const -> Digest {
+        return held ? *this << true << *held : *this << false;
+    }
+
+    auto operator<<(const Unordered_digest& held) const -> Digest { return *this << held.count << held.xor_hash << held.sum_hash; }
+
+    auto user_content(const ON_Object& object) const -> Digest;
+
+    // --- [STYLES]
+
+    auto operator<<(const ON_LinetypeSegment& segment) const -> Digest { return *this << segment.m_length << segment.m_seg_type; }
+
+    auto operator<<(const ON_LinetypeShape& shape) const -> Digest {
+        const Digest offset = *this << shape.LocalOffset();
+        return values::borrowed(shape.Geometry()).transform([offset](const ON_Geometry& geometry) { return Digest{geometry.DataCRC(offset.crc)}; }).value_or(offset);
+    }
+
+    auto operator<<(const ON_Linetype& linetype) const -> Digest {
+        const Digest segmented = std::apply([&](const auto&... fields) { return ((*this << linetype.Name()) << ... << fields) << linetype.Segments(); }, line_profile(linetype));
+        const Digest tapered = values::borrowed(linetype.TaperPoints()).transform([segmented](const ON_SimpleArray<ON_2dPoint>& points) { return segmented << points; }).value_or(segmented << 0U);
+        const Digest counted = tapered << linetype.LinetypeShapeCount();
+        const auto with_shapes = [&linetype, counted] {
+            const Digest shaped = counted << linetype.ShapeSpacing() << linetype.ShapeGap() << linetype.ShapeLocalOffset();
+            const ON_BoundingBox bounds = linetype.ShapeBounds();
+            return (shaped << bounds.m_min << bounds.m_max).rows(line_shapes(linetype) | std::views::transform([](const ON_LinetypeShape* shape) static {
+                return values::borrowed(shape);
+            }) | std::views::join);
+        };
+        return (linetype.LinetypeShapeCount() > 0 ? with_shapes() : counted).user_content(linetype);
+    }
+
+    auto operator<<(const ON_SectionStyle& style) const -> Digest {
+        return user_content(style) << style.Name() << style.BackgroundFillMode() << style.BackgroundFillColor(false) << style.BackgroundFillColor(true) << style.BoundaryVisible()
+                                   << style.BoundaryColor(false) << style.BoundaryColor(true) << style.BoundaryWidthScale() << style.BoundaryPlotWeightMillimeters() << style.SectionFillRule()
+                                   << style.HatchIndex() << style.HatchScale() << style.HatchRotation() << style.HatchPatternPlotWeightMillimeters() << style.HatchColor(false)
+                                   << style.HatchColor(true) << style.BoundaryLinetypeIndex() << values::borrowed(style.BoundaryLinetype());
+    }
+
+    auto operator<<(const ON_MeshParameters& parameters) const -> Digest { return {parameters.DataCRC(crc)}; }
+
+    // --- [RENDERING]
+
+    auto operator<<(const ON_DisplayMaterialRef& ref) const -> Digest { return *this << ref.m_viewport_id << ref.m_display_material_id; }
+
+    auto operator<<(const ON_MaterialRef& ref) const -> Digest {
+        return *this << ref.m_plugin_id << ref.m_material_id << ref.m_material_backface_id << ref.m_material_source << ref.m_material_index << ref.m_material_backface_index;
+    }
+
+    auto operator<<(const ON_MappingChannel& channel) const -> Digest { return *this << channel.m_mapping_id << channel.m_mapping_index << channel.m_mapping_channel_id << channel.m_object_xform; }
+
+    auto operator<<(const ON_MappingRef& ref) const -> Digest { return *this << ref.m_plugin_id << ref.m_mapping_channels; }
+
+    auto operator<<(const ON_ObjectRenderingAttributes& rendering) const -> Digest {
+        return *this << rendering.m_bCastsShadows << rendering.m_bReceivesShadows << rendering.AdvancedTexturePreview() << rendering.m_materials << rendering.m_mappings;
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CRC]
-
-auto crc_bytes(std::uint32_t crc, std::span<const std::byte> bytes) -> std::uint32_t {
-    return bytes.empty() ? crc : ON_CRC32(crc, bytes.size(), bytes.data());
-}
-
-auto crc_bool(std::uint32_t crc, bool value) -> std::uint32_t {
-    const std::uint8_t byte{value ? present_tag : absent_tag};
-    return ON_CRC32(crc, sizeof(byte), &byte);
-}
-
-template <std::integral Value>
-    requires(!std::same_as<Value, bool>)
-auto crc_int(std::uint32_t crc, Value value) -> std::uint32_t {
-    return ON_CRC32(crc, sizeof(value), &value);
-}
-
-template <typename Enum>
-    requires std::is_enum_v<Enum>
-auto crc_enum(std::uint32_t crc, Enum value) -> std::uint32_t {
-    return crc_int(crc, std::to_underlying(value));
-}
-
-auto crc_double(std::uint32_t crc, double value) -> std::uint32_t {
-    constexpr std::uint64_t negative_zero{0x8000000000000000ULL};
-    const std::uint64_t bits = std::isnan(value) ? std::bit_cast<std::uint64_t>(std::numeric_limits<double>::quiet_NaN()) : std::bit_cast<std::uint64_t>(value);
-    return crc_int(crc, bits == negative_zero ? 0ULL : bits);
-}
-
-auto crc_uuid(std::uint32_t crc, const ON_UUID& id) -> std::uint32_t {
-    const auto bytes = std::bit_cast<std::array<std::uint8_t, sizeof(ON_UUID)>>(id);
-    return ON_CRC32(crc, bytes.size(), bytes.data());
-}
-
-auto crc_color(std::uint32_t crc, const ON_Color& color) -> std::uint32_t { return crc_int(crc, static_cast<std::uint32_t>(static_cast<unsigned int>(color))); }
-
-auto crc_text(std::uint32_t crc, const ON_wString& text) -> std::uint32_t { return text.DataCRC(crc_int(crc, text.UnsignedLength())); }
-
-auto crc_point(std::uint32_t crc, const ON_3dPoint& point) -> std::uint32_t { return crc_double(crc_double(crc_double(crc, point.x), point.y), point.z); }
-
-auto crc_point2d(std::uint32_t crc, const ON_2dPoint& point) -> std::uint32_t { return crc_double(crc_double(crc, point.x), point.y); }
-
-auto crc_vector(std::uint32_t crc, const ON_3dVector& vector) -> std::uint32_t { return crc_double(crc_double(crc_double(crc, vector.x), vector.y), vector.z); }
-
-auto crc_vector2d(std::uint32_t crc, const ON_2dVector& vector) -> std::uint32_t { return crc_double(crc_double(crc, vector.x), vector.y); }
-
-auto crc_plane(std::uint32_t crc, const ON_Plane& plane) -> std::uint32_t {
-    return crc_vector(crc_vector(crc_vector(crc_point(crc, plane.origin), plane.xaxis), plane.yaxis), plane.zaxis);
-}
-
-auto crc_xform(std::uint32_t crc, const ON_Xform& xform) -> std::uint32_t {
-    return std::ranges::fold_left(std::span{xform.m_xform} | std::views::join, crc, crc_double);
-}
-
-auto mix_unordered(std::uint32_t crc, const Unordered_digest& digest) -> std::uint32_t {
-    return crc_int(crc_int(crc_int(crc, digest.count), digest.xor_hash), digest.sum_hash);
-}
-
-auto accumulate_unordered(Unordered_digest held, std::uint32_t hash) noexcept -> Unordered_digest {
-    return {.count = held.count + 1U, .xor_hash = held.xor_hash ^ hash, .sum_hash = held.sum_hash + hash};
+template <std::ranges::input_range Rows>
+auto unordered(Rows&& rows, std::invocable<std::ranges::range_reference_t<Rows>> auto hash) -> Unordered_digest {
+    return std::ranges::fold_left(std::forward<Rows>(rows) | std::views::transform(hash), Unordered_digest{}, [](Unordered_digest held, Digest entry) static {
+        return Unordered_digest{.count = held.count + 1U, .xor_hash = held.xor_hash ^ entry.crc, .sum_hash = held.sum_hash + entry.crc};
+    });
 }
 
 // --- [USER_DATA]
-
-auto archived_user_data(const ON_UserData& entry) -> bool { return ON_UserStringList::Cast(&entry) == nullptr && entry.Archive(); }
 
 auto user_strings_of(const ON_Object& object [[clang::lifetimebound]]) -> std::span<const ON_UserString> {
     return values::borrowed(ON_UserStringList::FromObject(&object))
@@ -116,23 +197,17 @@ auto user_strings_of(const ON_Object& object [[clang::lifetimebound]]) -> std::s
         .value_or(std::span<const ON_UserString>{});
 }
 
-auto user_strings_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
-    const auto left = user_strings_of(lhs);
-    const auto right = user_strings_of(rhs);
-    const auto contains = [](std::span<const ON_UserString> haystack, const ON_UserString& needle) static {
-        return std::ranges::any_of(haystack, [&needle](const ON_UserString& candidate) {
-            return values::view_of(candidate.m_key) == values::view_of(needle.m_key) && values::view_of(candidate.m_string_value) == values::view_of(needle.m_string_value);
-        });
-    };
-    return left.size() == right.size() && std::ranges::all_of(left, [&](const ON_UserString& entry) { return contains(right, entry); })
-           && std::ranges::all_of(right, [&](const ON_UserString& entry) { return contains(left, entry); });
+auto archived_user_data_of(const ON_Object& object [[clang::lifetimebound]]) {
+    return std::ranges::subrange{User_data_cursor{.current = object.FirstUserData()}, User_data_cursor{}}
+           | std::views::filter([](const ON_UserData& entry) static { return ON_UserStringList::Cast(&entry) == nullptr && entry.Archive(); });
 }
 
-auto crc_user_strings(std::uint32_t crc, const ON_Object& object) -> std::uint32_t {
-    const auto digest = std::ranges::fold_left(user_strings_of(object), Unordered_digest{}, [](Unordered_digest held, const ON_UserString& entry) static {
-        return accumulate_unordered(held, crc_text(crc_text(entry_seed, entry.m_key), entry.m_string_value));
-    });
-    return mix_unordered(crc, digest);
+auto payload_of(const ON_UserData& entry [[clang::lifetimebound]])
+    -> std::variant<std::reference_wrapper<const ON_XMLUserData>, std::reference_wrapper<const ON_UnknownUserData>, std::reference_wrapper<const ON_UserData>> {
+    const auto* const xml = dynamic_cast<const ON_XMLUserData*>(&entry);
+    const auto* const unknown = ON_UnknownUserData::Cast(&entry);
+    const auto held = [](const auto& payload) static -> decltype(payload_of(entry)) { return std::cref(payload); };
+    return xml != nullptr ? held(*xml) : (unknown != nullptr ? held(*unknown) : held(entry));
 }
 
 auto unknown_bytes_of(const ON_UnknownUserData& unknown [[clang::lifetimebound]]) -> std::span<const std::byte> {
@@ -140,147 +215,83 @@ auto unknown_bytes_of(const ON_UnknownUserData& unknown [[clang::lifetimebound]]
 }
 
 auto user_data_entry_same(const ON_UserData& lhs, const ON_UserData& rhs) -> bool {
-    const bool header = ON_UuidCompare(lhs.m_userdata_uuid, rhs.m_userdata_uuid) == 0 && ON_UuidCompare(lhs.m_application_uuid, rhs.m_application_uuid) == 0
-                        && lhs.m_userdata_xform == rhs.m_userdata_xform;
-    return header
-           && values::borrowed(dynamic_cast<const ON_XMLUserData*>(&lhs))
-                  .transform([&rhs](const ON_XMLUserData& left_xml) {
-                      return values::borrowed(dynamic_cast<const ON_XMLUserData*>(&rhs))
-                          .transform([&left_xml](const ON_XMLUserData& right_xml) { return left_xml.XMLRootForRead().DataCRC(0U, true) == right_xml.XMLRootForRead().DataCRC(0U, true); })
-                          .value_or(false);
-                  })
-                  .or_else([&] {
-                      return values::borrowed(ON_UnknownUserData::Cast(&lhs)).transform([&rhs](const ON_UnknownUserData& left_unknown) {
-                          return values::borrowed(ON_UnknownUserData::Cast(&rhs))
-                              .transform([&left_unknown](const ON_UnknownUserData& right_unknown) {
-                                  return ON_UuidCompare(left_unknown.m_unknownclass_uuid, right_unknown.m_unknownclass_uuid) == 0
-                                         && left_unknown.m_sizeof_buffer == right_unknown.m_sizeof_buffer
-                                         && std::ranges::equal(unknown_bytes_of(left_unknown), unknown_bytes_of(right_unknown));
-                              })
-                              .value_or(false);
-                      });
-                  })
-                  .or_else([&] -> std::optional<bool> {
-                      return dynamic_cast<const ON_XMLUserData*>(&rhs) == nullptr && ON_UnknownUserData::Cast(&rhs) == nullptr && lhs.ClassId() == rhs.ClassId()
-                             && lhs.DataCRC(0U) == rhs.DataCRC(0U);
-                  })
-                  .value_or(false);
-}
-
-auto user_data_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
-    auto left = user_data_of(lhs) | std::views::filter(archived_user_data);
-    auto right = user_data_of(rhs) | std::views::filter(archived_user_data);
-    return std::ranges::distance(left) == std::ranges::distance(right)
-           && std::ranges::all_of(left, [&left, &right](const ON_UserData& entry) {
-                  const auto same = [&entry](const ON_UserData& candidate) { return user_data_entry_same(entry, candidate); };
-                  return std::ranges::count_if(left, same) == std::ranges::count_if(right, same);
-              });
-}
-
-auto crc_user_data_entry(const ON_UserData& entry) -> std::uint32_t {
-    const std::uint32_t head = crc_xform(crc_uuid(crc_uuid(entry_seed, entry.m_userdata_uuid), entry.m_application_uuid), entry.m_userdata_xform);
-    return values::borrowed(dynamic_cast<const ON_XMLUserData*>(&entry))
-        .transform([head](const ON_XMLUserData& xml) { return xml.XMLRootForRead().DataCRC(head, true); })
-        .or_else([&] {
-            return values::borrowed(ON_UnknownUserData::Cast(&entry)).transform([head](const ON_UnknownUserData& unknown) {
-                return crc_bytes(crc_int(crc_uuid(head, unknown.m_unknownclass_uuid), unknown.m_sizeof_buffer), unknown_bytes_of(unknown));
-            });
-        })
-        .or_else([&] -> std::optional<std::uint32_t> { return crc_int(crc_uuid(head, entry.UserDataClassUuid()), entry.DataCRC(0U)); })
-        .value_or(head);
-}
-
-auto crc_user_data(std::uint32_t crc, const ON_Object& object) -> std::uint32_t {
-    const auto digest = std::ranges::fold_left(user_data_of(object) | std::views::filter(archived_user_data), Unordered_digest{},
-        [](Unordered_digest held, const ON_UserData& entry) static { return accumulate_unordered(held, crc_user_data_entry(entry)); });
-    return mix_unordered(crc, digest);
-}
-
-// --- [STYLES]
-
-auto crc_linetype(std::uint32_t crc, const ON_Linetype& linetype) -> std::uint32_t {
-    const std::uint32_t head = crc_bool(
-        crc_enum(
-            crc_double(crc_enum(crc_enum(crc_text(crc, linetype.Name()), linetype.LineCapStyle()), linetype.LineJoinStyle()), linetype.Width()),
-            linetype.WidthUnits()),
-        linetype.AlwaysModelDistances());
-    const auto& segments = linetype.Segments();
-    const std::uint32_t segmented = std::ranges::fold_left(segments, crc_int(head, segments.UnsignedCount()),
-        [](std::uint32_t held, const ON_LinetypeSegment& segment) static { return crc_enum(crc_double(held, segment.m_length), segment.m_seg_type); });
-    const std::uint32_t tapered = values::borrowed(linetype.TaperPoints())
-        .transform([segmented](const ON_SimpleArray<ON_2dPoint>& points) {
-            return std::ranges::fold_left(points, crc_int(segmented, points.UnsignedCount()), crc_point2d);
-        })
-        .value_or(crc_int(segmented, 0U));
-    const int shape_count = linetype.LinetypeShapeCount();
-    const std::uint32_t shaped = crc_vector2d(crc_double(crc_double(crc_int(tapered, shape_count), linetype.ShapeSpacing()), linetype.ShapeGap()), linetype.ShapeLocalOffset());
-    const auto hash_shapes = [&linetype](std::uint32_t seed) {
-        const ON_BoundingBox bounds = linetype.ShapeBounds();
-        const std::uint32_t bounded = crc_point(crc_point(seed, bounds.m_min), bounds.m_max);
-        ON_SimpleArray<const ON_LinetypeShape*> shapes;
-        linetype.GetLinetypeShapes(shapes);
-        return std::ranges::fold_left(shapes, bounded, [](std::uint32_t held, const ON_LinetypeShape* shape) static {
-            return values::borrowed(shape)
-                .transform([held](const ON_LinetypeShape& entry) {
-                    const std::uint32_t offset = crc_double(held, entry.LocalOffset());
-                    return values::borrowed(entry.Geometry()).transform([offset](const ON_Geometry& geometry) { return geometry.DataCRC(offset); }).value_or(offset);
-                })
-                .value_or(held);
-        });
+    const auto same_payload = values::Overloaded{
+        [](std::reference_wrapper<const ON_XMLUserData> left, std::reference_wrapper<const ON_XMLUserData> right) static {
+            return left.get().XMLRootForRead().DataCRC(0U, true) == right.get().XMLRootForRead().DataCRC(0U, true);
+        },
+        [](std::reference_wrapper<const ON_UnknownUserData> left, std::reference_wrapper<const ON_UnknownUserData> right) static {
+            return left.get().m_unknownclass_uuid == right.get().m_unknownclass_uuid && left.get().m_sizeof_buffer == right.get().m_sizeof_buffer
+                   && std::ranges::equal(unknown_bytes_of(left.get()), unknown_bytes_of(right.get()));
+        },
+        [](std::reference_wrapper<const ON_UserData> left, std::reference_wrapper<const ON_UserData> right) static {
+            return left.get().ClassId() == right.get().ClassId() && left.get().DataCRC(0U) == right.get().DataCRC(0U);
+        },
+        []<typename Left, typename Right>(std::reference_wrapper<Left>, std::reference_wrapper<Right>) static { return false; }
     };
-    return shape_count <= 0 ? shaped : hash_shapes(shaped);
+    return lhs.m_userdata_uuid == rhs.m_userdata_uuid && lhs.m_application_uuid == rhs.m_application_uuid && lhs.m_userdata_xform == rhs.m_userdata_xform
+           && std::visit(same_payload, payload_of(lhs), payload_of(rhs));
 }
 
-auto crc_section_style(std::uint32_t crc, const ON_SectionStyle& style) -> std::uint32_t {
-    const std::uint32_t head = crc_int(
-        crc_color(
-            crc_color(
-                crc_double(
-                    crc_double(
-                        crc_double(
-                            crc_int(
-                                crc_enum(
-                                    crc_double(
-                                        crc_double(
-                                            crc_color(
-                                                crc_color(
-                                                    crc_bool(
-                                                        crc_color(
-                                                            crc_color(crc_enum(crc_text(crc, style.Name()), style.BackgroundFillMode()), style.BackgroundFillColor(false)),
-                                                            style.BackgroundFillColor(true)),
-                                                        style.BoundaryVisible()),
-                                                    style.BoundaryColor(false)),
-                                                style.BoundaryColor(true)),
-                                            style.BoundaryWidthScale()),
-                                        style.BoundaryPlotWeightMillimeters()),
-                                    style.SectionFillRule()),
-                                style.HatchIndex()),
-                            style.HatchScale()),
-                        style.HatchRotation()),
-                    style.HatchPatternPlotWeightMillimeters()),
-                style.HatchColor(false)),
-            style.HatchColor(true)),
-        style.BoundaryLinetypeIndex());
-    return values::borrowed(style.BoundaryLinetype())
-        .transform([head](const ON_Linetype& linetype) { return crc_linetype(crc_bool(head, true), linetype); })
-        .value_or(crc_bool(head, false));
+auto user_content_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
+    const auto same_string = [](const ON_UserString& left, const ON_UserString& right) static {
+        return values::view_of(left.m_key) == values::view_of(right.m_key) && values::view_of(left.m_string_value) == values::view_of(right.m_string_value);
+    };
+    return std::ranges::is_permutation(user_strings_of(lhs), user_strings_of(rhs), same_string)
+           && std::ranges::is_permutation(archived_user_data_of(lhs), archived_user_data_of(rhs), user_data_entry_same);
 }
 
-auto crc_rendering(std::uint32_t crc, const ON_ObjectRenderingAttributes& rendering) -> std::uint32_t {
-    const std::uint32_t head = crc_bool(crc_bool(crc_bool(crc, rendering.m_bCastsShadows), rendering.m_bReceivesShadows), rendering.AdvancedTexturePreview());
-    const std::uint32_t materials = std::ranges::fold_left(rendering.m_materials, crc_int(head, rendering.m_materials.UnsignedCount()),
-        [](std::uint32_t held, const ON_MaterialRef& ref) static {
-            return crc_int(
-                crc_int(crc_int(crc_uuid(crc_uuid(crc_uuid(held, ref.m_plugin_id), ref.m_material_id), ref.m_material_backface_id), ref.m_material_source), ref.m_material_index),
-                ref.m_material_backface_index);
-        });
-    return std::ranges::fold_left(rendering.m_mappings, crc_int(materials, rendering.m_mappings.UnsignedCount()),
-        [](std::uint32_t held, const ON_MappingRef& ref) static {
-            return std::ranges::fold_left(ref.m_mapping_channels, crc_int(crc_uuid(held, ref.m_plugin_id), ref.m_mapping_channels.UnsignedCount()),
-                [](std::uint32_t channel_crc, const ON_MappingChannel& channel) static {
-                    return crc_xform(crc_int(crc_int(crc_uuid(channel_crc, channel.m_mapping_id), channel.m_mapping_index), channel.m_mapping_channel_id), channel.m_object_xform);
-                });
-        });
+auto linetype_same(const ON_Linetype& lhs, const ON_Linetype& rhs) -> bool {
+    const auto taper = [](const ON_Linetype& line) static {
+        const auto* const points = line.TaperPoints();
+        return points == nullptr ? std::span<const ON_2dPoint>{} : std::span<const ON_2dPoint>{*points};
+    };
+    const auto same_shape = [](const ON_LinetypeShape* left, const ON_LinetypeShape* right) static {
+        const auto same_geometry = [](const ON_Geometry* first, const ON_Geometry* second) static {
+            return first == second || (first != nullptr && second != nullptr && RhinoCompareGeometry(first, second));
+        };
+        return left == right || (left != nullptr && right != nullptr && ON_CompareDouble(left->LocalOffset(), right->LocalOffset()) == 0 && same_geometry(left->Geometry(), right->Geometry()));
+    };
+    return line_profile(lhs) == line_profile(rhs) && std::ranges::equal(lhs.Segments(), rhs.Segments()) && std::ranges::equal(taper(lhs), taper(rhs))
+           && lhs.LinetypeShapeCount() == rhs.LinetypeShapeCount()
+           && (lhs.LinetypeShapeCount() == 0
+               || (ON_CompareDouble(lhs.ShapeSpacing(), rhs.ShapeSpacing()) == 0 && ON_CompareDouble(lhs.ShapeGap(), rhs.ShapeGap()) == 0 && lhs.ShapeLocalOffset() == rhs.ShapeLocalOffset()
+                   && std::ranges::equal(line_shapes(lhs), line_shapes(rhs), same_shape)));
+}
+
+auto attributes_same(const ON_3dmObjectAttributes& lhs, const ON_3dmObjectAttributes& rhs) -> bool {
+    const auto same = [](const auto* first, const auto* second, auto compare) static {
+        return first == second
+               || (first != nullptr && second != nullptr && (first->Id() == second->Id() || ON_UuidIsNil(first->Id()) || ON_UuidIsNil(second->Id()))
+                   && ON_ModelComponent::CompareNameExact(*first, *second) == 0 && compare(*first, *second) && user_content_same(*first, *second));
+    };
+    const auto same_section = [&](const ON_SectionStyle& first, const ON_SectionStyle& second) {
+        return first.SectionAttributesEqual(second) && same(first.BoundaryLinetype(), second.BoundaryLinetype(), linetype_same);
+    };
+    const auto without_styles = [](ON_3dmObjectAttributes held) static {
+        held.RemoveCustomLinetype();
+        held.RemoveCustomSectionStyle();
+        return held;
+    };
+    const bool shared = lhs.CustomLinetype() == rhs.CustomLinetype() && lhs.CustomSectionStyle() == rhs.CustomSectionStyle();
+    return (shared ? lhs == rhs
+                   : same(lhs.CustomLinetype(), rhs.CustomLinetype(), linetype_same) && same(lhs.CustomSectionStyle(), rhs.CustomSectionStyle(), same_section)
+                         && without_styles(lhs) == without_styles(rhs))
+           && user_content_same(lhs, rhs);
+}
+
+auto user_data_digest(const ON_UserData& entry) -> Digest {
+    const Digest head = Digest{} << entry.m_userdata_uuid << entry.m_application_uuid << entry.m_userdata_xform;
+    return payload_of(entry).visit(values::Overloaded{
+        [head](std::reference_wrapper<const ON_XMLUserData> xml) { return Digest{xml.get().XMLRootForRead().DataCRC(head.crc, true)}; },
+        [head](
+            std::reference_wrapper<const ON_UnknownUserData> unknown) { return (head << unknown.get().m_unknownclass_uuid << unknown.get().m_sizeof_buffer).bytes(unknown_bytes_of(unknown.get())); },
+        [head](std::reference_wrapper<const ON_UserData> other) { return head << other.get().UserDataClassUuid() << other.get().DataCRC(0U); }
+    });
+}
+
+auto Digest::user_content(const ON_Object& object) const -> Digest {
+    return *this << unordered(user_strings_of(object), [](const ON_UserString& entry) static { return Digest{} << entry.m_key << entry.m_string_value; })
+                 << unordered(archived_user_data_of(object), user_data_digest);
 }
 
 }
@@ -288,100 +299,36 @@ auto crc_rendering(std::uint32_t crc, const ON_ObjectRenderingAttributes& render
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto attributes_crc(const ON_3dmObjectAttributes& attributes, std::uint32_t seed) -> std::uint32_t {
-    const std::uint32_t core = crc_plane(
-        crc_enum(
-            crc_enum(
-                crc_enum(
-                    crc_enum(
-                        crc_enum(
-                            crc_enum(
-                                crc_bool(
-                                    crc_enum(
-                                        crc_uuid(
-                                            crc_int(
-                                                crc_enum(
-                                                    crc_double(
-                                                        crc_int(
-                                                            crc_color(
-                                                                crc_color(
-                                                                    crc_int(
-                                                                        crc_int(
-                                                                            crc_int(crc_text(crc_text(crc_uuid(seed, attributes.m_uuid), attributes.m_name), attributes.m_url),
-                                                                                attributes.m_layer_index),
-                                                                            attributes.m_linetype_index),
-                                                                        attributes.m_material_index),
-                                                                    attributes.m_color),
-                                                                attributes.m_plot_color),
-                                                            attributes.m_display_order),
-                                                        attributes.m_plot_weight_mm),
-                                                    attributes.m_object_decoration),
-                                                attributes.m_wire_density),
-                                            attributes.m_viewport_id),
-                                        attributes.m_space),
-                                    attributes.IsVisible()),
-                                attributes.Mode()),
-                            attributes.ColorSource()),
-                        attributes.PlotColorSource()),
-                    attributes.PlotWeightSource()),
-                attributes.MaterialSource()),
-            attributes.LinetypeSource()),
-        attributes.ObjectFrame(ON_COMPONENT_INDEX{}));
-    const auto groups = values::elements_of(attributes.GroupList(), static_cast<std::size_t>(std::max(0, attributes.GroupCount()))).value_or(std::span<const int>{});
-    const std::uint32_t grouped = crc_bytes(crc_int(core, groups.size()), std::as_bytes(groups));
-    const std::uint32_t display_refs = std::ranges::fold_left(attributes.m_dmref, crc_int(grouped, attributes.m_dmref.UnsignedCount()),
-        [](std::uint32_t held, const ON_DisplayMaterialRef& ref) static { return crc_uuid(crc_uuid(held, ref.m_viewport_id), ref.m_display_material_id); });
-    const std::uint32_t rendered = crc_rendering(display_refs, attributes.m_rendering_attributes);
-    const std::uint32_t extras = crc_uuid(
-        crc_enum(
-            crc_bool(
-                crc_double(
-                    crc_enum(
-                        crc_enum(
-                            crc_color(
-                                crc_color(
-                                    crc_bool(
-                                        crc_color(
-                                            crc_color(
-                                                crc_double(crc_int(crc_enum(rendered, attributes.SectionAttributesSource()), attributes.SectionStyleIndex()), attributes.LinetypePatternScale()),
-                                                attributes.HatchBackgroundFillColor(false)),
-                                            attributes.HatchBackgroundFillColor(true)),
-                                        attributes.HatchBoundaryVisible()),
-                                    attributes.HatchBoundaryColor(false)),
-                                attributes.HatchBoundaryColor(true)),
-                            attributes.HatchBoundaryColorSource(false)),
-                        attributes.HatchBoundaryColorSource(true)),
-                    attributes.HatchBoundaryPlotWeightMillimeters()),
-                attributes.DetailBackgroundVisible()),
-            attributes.ClippingPlaneLabelStyle()),
-        attributes.MarkupId());
-    const std::uint32_t sectioned = values::borrowed(attributes.CustomSectionStyle())
-        .transform([extras](const ON_SectionStyle& style) { return crc_section_style(crc_bool(extras, true), style); })
-        .value_or(crc_bool(extras, false));
-    const std::uint32_t lined = values::borrowed(attributes.CustomLinetype())
-        .transform([sectioned](const ON_Linetype& linetype) { return crc_linetype(crc_bool(sectioned, true), linetype); })
-        .value_or(crc_bool(sectioned, false));
     bool active_overrides{};
     const ON_UuidList& overrides = attributes.GetActiveInViewportOverrides(active_overrides);
-    const auto override_ids = values::elements_of(overrides.Array(), static_cast<std::size_t>(std::max(0, overrides.Count()))).value_or(std::span<const ON_UUID>{});
-    const std::uint32_t viewport_crc = std::ranges::fold_left(override_ids, crc_int(crc_bool(lined, active_overrides), override_ids.size()), crc_uuid);
-    const std::uint32_t mesh_enabled = crc_bool(viewport_crc, attributes.GetEnableCustomRenderMeshParameters());
-    const std::uint32_t meshed = values::borrowed(attributes.CustomRenderMeshParameters())
-        .transform([mesh_enabled](const ON_MeshParameters& parameters) { return parameters.DataCRC(crc_bool(mesh_enabled, true)); })
-        .value_or(crc_bool(mesh_enabled, false));
-    return crc_user_data(crc_user_strings(meshed, attributes), attributes);
+    const Digest identified = Digest{seed} << attributes.m_uuid << attributes.m_name << attributes.m_url << attributes.m_layer_index << attributes.m_linetype_index << attributes.m_material_index
+                                           << attributes.m_color << attributes.m_plot_color << attributes.m_display_order << attributes.m_plot_weight_mm << attributes.m_object_decoration
+                                           << attributes.m_wire_density << attributes.m_viewport_id << attributes.m_space << attributes.IsVisible() << attributes.Mode() << attributes.ColorSource()
+                                           << attributes.PlotColorSource() << attributes.PlotWeightSource() << attributes.MaterialSource() << attributes.LinetypeSource()
+                                           << attributes.ObjectFrame(ON_COMPONENT_INDEX{});
+    const Digest styled = identified << std::views::counted(attributes.GroupList(), attributes.GroupCount()) << attributes.m_dmref << attributes.m_rendering_attributes
+                                     << attributes.SectionAttributesSource() << attributes.SectionStyleIndex() << attributes.LinetypePatternScale() << attributes.HatchBackgroundFillColor(false)
+                                     << attributes.HatchBackgroundFillColor(true) << attributes.HatchBoundaryVisible() << attributes.HatchBoundaryColor(false) << attributes.HatchBoundaryColor(true)
+                                     << attributes.HatchBoundaryColorSource(false) << attributes.HatchBoundaryColorSource(true) << attributes.HatchBoundaryPlotWeightMillimeters()
+                                     << attributes.DetailBackgroundVisible() << attributes.ClippingPlaneLabelStyle() << attributes.MarkupId();
+    const Digest customized = styled << values::borrowed(attributes.CustomSectionStyle()) << values::borrowed(attributes.CustomLinetype()) << active_overrides
+                                     << std::views::counted(overrides.Array(), overrides.Count()) << attributes.GetEnableCustomRenderMeshParameters()
+                                     << values::borrowed(attributes.CustomRenderMeshParameters());
+    return customized.user_content(attributes).crc;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rhino_undo_result* result) noexcept {
     return values::boundary(values::borrowed(result), [document, minimum, budget] {
-        return values::require(std::in_range<int>(minimum), values::Rhino_error::out_of_range).and_then([=] {
-            return document_at(document).transform([=](CRhinoDoc& found) {
+        return values::build_from(
+            [budget](int kept, CRhinoDoc& found) {
                 const int held = found.UndoRecordCount();
-                found.CullUndoRecords(static_cast<int>(minimum), budget);
+                found.CullUndoRecords(kept, budget);
                 return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = held - found.UndoRecordCount(), .reserved = 0U};
-            });
-        });
+            },
+            values::bounded_count<int>(minimum),
+            document_at(document));
     });
 }
 
@@ -389,9 +336,7 @@ extern "C" rhino_status rhino_undo_stats_read(uint32_t document, rhino_undo_stat
     return values::boundary(values::borrowed(stats), [document] {
         return document_at(document).transform([](const CRhinoDoc& found) static {
             return rhino_undo_stats{
-                .memory_bytes = static_cast<std::uint64_t>(found.UndoRecordMemorySize()),
-                .record_count = static_cast<std::uint32_t>(std::max(0, found.UndoRecordCount())),
-                .reserved = 0U
+                .memory_bytes = static_cast<std::uint64_t>(found.UndoRecordMemorySize()), .record_count = static_cast<std::uint32_t>(std::max(0, found.UndoRecordCount())), .reserved = 0U
             };
         });
     });
@@ -399,19 +344,15 @@ extern "C" rhino_status rhino_undo_stats_read(uint32_t document, rhino_undo_stat
 
 extern "C" rhino_status rhino_attributes_same(const void* lhs, const void* rhs, bool* same) noexcept {
     return values::boundary(values::borrowed(same), [lhs, rhs] {
-        return values::build_from(
-            [](const ON_3dmObjectAttributes& left, const ON_3dmObjectAttributes& right) static {
-                return &left == &right || (left == right && user_strings_same(left, right) && user_data_same(left, right));
-            },
+        return values::build_from([](const ON_3dmObjectAttributes& left, const ON_3dmObjectAttributes& right) static { return &left == &right || attributes_same(left, right); },
             values::as<ON_3dmObjectAttributes>(lhs),
             values::as<ON_3dmObjectAttributes>(rhs));
     });
 }
 
 extern "C" rhino_status rhino_attributes_crc(const void* attributes, uint32_t seed, uint32_t* crc) noexcept {
-    return values::boundary(values::borrowed(crc), [attributes, seed] {
-        return values::as<ON_3dmObjectAttributes>(attributes).transform([seed](const ON_3dmObjectAttributes& found) { return attributes_crc(found, seed); });
-    });
+    return values::boundary(values::borrowed(crc),
+        [attributes, seed] { return values::as<ON_3dmObjectAttributes>(attributes).transform([seed](const ON_3dmObjectAttributes& found) { return attributes_crc(found, seed); }); });
 }
 
 extern "C" rhino_status rhino_dimstyle_hash_read(const void* dimstyle, rhino_sha1* hash) noexcept {
@@ -429,8 +370,7 @@ extern "C" rhino_status rhino_hatchpattern_same(const void* lhs, const void* rhs
             [](const ON_HatchPattern& left, const ON_HatchPattern& right) static {
                 return &left == &right
                        || (ON_HatchPattern::Compare(left, right) == 0 && ON_ModelComponent::CompareNameExact(left, right) == 0
-                           && values::view_of(left.Description()) == values::view_of(right.Description()) && ON_UuidCompare(left.ParentId(), right.ParentId()) == 0
-                           && user_strings_same(left, right) && user_data_same(left, right));
+                           && values::view_of(left.Description()) == values::view_of(right.Description()) && left.ParentId() == right.ParentId() && user_content_same(left, right));
             },
             values::as<ON_HatchPattern>(lhs),
             values::as<ON_HatchPattern>(rhs));
@@ -438,9 +378,8 @@ extern "C" rhino_status rhino_hatchpattern_same(const void* lhs, const void* rhs
 }
 
 extern "C" rhino_status rhino_hatch_loop_count(const void* hatch, int32_t* count) noexcept {
-    return values::boundary(values::borrowed(count), [hatch] {
-        return values::as<ON_Hatch>(hatch).transform([](const ON_Hatch& found) static { return static_cast<std::int32_t>(found.LoopCount()); });
-    });
+    return values::boundary(
+        values::borrowed(count), [hatch] { return values::as<ON_Hatch>(hatch).transform([](const ON_Hatch& found) static { return static_cast<std::int32_t>(found.LoopCount()); }); });
 }
 
 }

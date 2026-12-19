@@ -133,8 +133,8 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     public Angle Shutter { get; init; } = Angle.FromDegrees(180);
     public ShortSideLength MaximumRadius { get; init; } = ShortSideLength.Create(0.06f);
     public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
-    [Range(1, byte.MaxValue)] public int Taps { get; init; } = 24;
-    [Range(1, 64)] public int Tile { get; init; } = 8;
+    [Range(1, int.MaxValue)] public int Taps { get; init; } = 24;
+    [Range(1, 4096)] public int Tile { get; init; } = 8;
 
     [Description("Camera pan used when the render has no previous camera")]
     public Angle Pan { get; init; } = Angle.FromDegrees(1.5);
@@ -161,7 +161,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
               let shutter = (float)(Shutter.Radians / double.Tau)
               let radius = (float)MaximumRadius.Pixels(context.Extent)
               from valid in Fault.Unless(discontinuity is > 0f and < float.PositiveInfinity && shutter is >= 0f and <= 1f
-                  && radius is >= 0f and < float.PositiveInfinity && Taps is > 1 and <= byte.MaxValue && Tile is > 0 and <= 64
+                  && radius is >= 0f and < float.PositiveInfinity && Taps > 1 && Tile is > 0 and <= 4096
                   && float.IsFinite(previous.ViewToWorld.GetDeterminant()), ImagingReason.Range, this)
               from effect in camera == previous
                   ? Option<EffectResult>.None

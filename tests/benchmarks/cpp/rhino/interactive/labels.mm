@@ -51,7 +51,7 @@ struct Candidate_rank {
     std::uint32_t primitive;
     std::uint32_t run;
 
-    auto operator<=>(const Candidate_rank&) const = default;
+    auto operator<=>(const Candidate_rank&) const -> std::partial_ordering = default;
 };
 
 struct Priced_option {

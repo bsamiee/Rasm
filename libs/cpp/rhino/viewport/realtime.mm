@@ -20,7 +20,7 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/render/holds.hpp"
+#include "rhino/render/windows.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -372,35 +372,15 @@ private:
     }
 
     auto event_of(rhino_realtime_event_kind kind, std::invocable<rhino_realtime_event&> auto fill) const -> rhino_realtime_event {
-        rhino_realtime_event event{
-            .pipeline = nullptr,
-            .view = nullptr,
-            .viewport = nullptr,
-            .mesh = nullptr,
-            .material = nullptr,
-            .session = std::bit_cast<rhino_uuid>(ON_nil_uuid),
-            .mode = std::bit_cast<rhino_uuid>(ON_nil_uuid),
-            .document = 0U,
-            .instance = instance_,
-            .width = 0,
-            .height = 0,
-            .maximum_passes = 0,
-            .component = rhino_realtime_status_bar_component_all,
-            .click = rhino_realtime_mouse_click_left,
-            .kind = kind,
-            .enabled = false,
-            .for_capture = false,
-            .reserved = {}
-        };
+        rhino_realtime_event event{};
+        event.instance = instance_;
+        event.kind = kind;
         std::invoke(fill, event);
         return event;
     }
 
     auto raise(rhino_realtime_event_kind kind, std::invocable<rhino_realtime_event&> auto fill) const noexcept -> bool {
-        return values::contain(false, [&] {
-            const std::shared_ptr<const Realtime_mode> live = mode_.lock();
-            return live != nullptr && live->callbacks.ask(event_of(kind, fill)).has_value();
-        });
+        return values::contain(false, [&] { return holds([&](const Realtime_mode& live) { return live.callbacks.ask(event_of(kind, fill)).has_value(); }); });
     }
 
     auto notify(rhino_realtime_event_kind kind, std::invocable<rhino_realtime_event&> auto fill) const noexcept -> void {
@@ -515,11 +495,7 @@ extern "C" rhino_status rhino_realtime_camera_read(const void* view, const void*
                 target = source.m_vp;
                 std::ranges::for_each(values::borrowed(static_cast<const ON_Viewport*>(viewport)),
                     [&read](const ON_Viewport& given) { std::ranges::for_each(values::borrowed(static_cast<ON_Viewport*>(read.viewport)), [&given](ON_Viewport& copied) { copied = given; }); });
-                read.blur = render::focal_blurs.encode(source.FocalBlurMode()).value_or(rhino_focal_blur_none);
-                read.blur_distance = source.FocalBlurDistance();
-                read.blur_aperture = source.FocalBlurAperture();
-                read.blur_jitter = source.FocalBlurJitter();
-                read.blur_samples = source.FocalBlurSampleCount();
+                render::read_focal_blur(source, render::focal_blurs.encode(source.FocalBlurMode()).value_or(rhino_focal_blur_none), read);
             });
         },
         values::borrowed(static_cast<const ON_3dmView*>(view)),

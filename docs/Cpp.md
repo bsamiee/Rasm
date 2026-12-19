@@ -120,7 +120,7 @@ Family toolchains:
 - `xcode.cmake` includes `llvm.cmake` and links the macOS libc++ in place of a hidden copy, as Rhino passes C++ types across its SDK
 - `macos/__config_site` turns on libc++ availability annotations, so `xcode` headers call no symbol the macOS libc++ lacks
 - `macos/project.cmake` runs after each `project()` and sets `-fatal_warnings`, as CMake passes LLD the GNU spelling on macOS
-- `clang.cmake` enables Release ThinLTO under `TOOLCHAIN_LTO` or `TOOLCHAIN_LTO_CACHE_DIR`, defaulting cache path to `$XDG_CACHE_HOME/llvm/lto`
+- `TOOLCHAIN_LTO` enables Release ThinLTO outside sanitizer builds. `TOOLCHAIN_LTO_CACHE_DIR` supplies the linker cache path
 - `package.cmake` prunes LLD ThinLTO caches past 1 day or 8 GiB, and Apple `ld` by `TOOLCHAIN_LTO_CACHE_PERCENT`, during links
 - `unreal.cmake` compiles as the engine at `UNREAL_ENGINE_ROOT` does (`-fvisibility-ms-compat`, `-fno-rtti`), and preset `unreal` sets its standard
 - `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
@@ -239,7 +239,7 @@ Clang tooling:
 - `.clangd` reads `.cache/.build/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.cache/.build/cmake/lint` for `data`
 - `.clangd` routes Swift package C, Objective-C++, and headers to `/usr/bin/clang` without a database, and the Swift plugin lints them
 - `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
-- `.clangd` sets the fixture C++ dialect and template ARC, leaves Metal sources to metal-analyzer, and skips `.hpp` background indexing
+- `.clangd` sets the fixture C++ dialect and template ARC, reads the shared declarations of `tests/libs/cpp/graphics/shading/math.metal` as C23, and skips `.hpp` background indexing
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `.clangd` reads every `.h` of C++ trees as C23 with no forced include, so a header no database holds yet reads as its package builds it
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
@@ -401,6 +401,6 @@ Cases that cost sessions time:
 - `clang-tidy` parsing the SDK's libc++ -> keep `-stdlib++-isystem` in `llvm.cmake`
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
 - Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset
-- Metal source errors in clangd -> leave `.metal` files to metal-analyzer, since `.clangd` routes none
+- Metal source errors -> use metal-analyzer for shader bodies and clangd for the C23 view of the shared `math.metal` fixture
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
 - Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows

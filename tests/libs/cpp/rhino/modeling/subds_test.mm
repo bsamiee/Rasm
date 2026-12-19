@@ -5,15 +5,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <ranges>
 #include <set>
-#include <span>
 #include <vector>
 
 #include "catch2/string_makers.hpp"
+#include "rhino/library_session.hpp"
 #include "rhino/modeling/subds.h"
 #include "rhino/values/arguments.hpp"
 
@@ -28,18 +27,16 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         ON_SimpleArray<int> addresses;
         ON_SimpleArray<ON_Geometry*> surfaces;
         const auto status = rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), &addresses, &surfaces);
-        const auto owned = surfaces | std::views::transform([](ON_Geometry* surface) static { return std::unique_ptr<ON_Geometry>{surface}; }) | std::ranges::to<std::vector>();
+        const std::vector<std::unique_ptr<ON_Geometry>> owned(surfaces.begin(), surfaces.end());
         REQUIRE(status == rhino_status_done);
         constexpr auto stride = 2U + ON_SubDComponentRegionIndex::IndexCapacity;
         REQUIRE(owned.size() >= 6U);
         REQUIRE(addresses.UnsignedCount() == stride * owned.size());
-        const auto faces = std::views::indices(owned.size())
-                           | std::views::transform([&addresses](std::size_t index) { return static_cast<unsigned>(addresses[static_cast<int>(index * stride)]); })
-                           | std::ranges::to<std::set>();
+        const auto faces = addresses | std::views::stride(stride) | std::ranges::to<std::set>();
         CHECK(faces.size() == 6U);
-        std::ranges::for_each(faces, [&subd](unsigned id) {
+        std::ranges::for_each(faces, [&subd](int id) {
             CAPTURE(id);
-            CHECK(subd.FaceFromId(id) != nullptr);
+            CHECK(subd.FaceFromId(static_cast<unsigned>(id)) != nullptr);
         });
         std::ranges::for_each(owned, [](const auto& surface) static {
             const auto* nurbs = ON_NurbsSurface::Cast(surface.get());
@@ -68,12 +65,8 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         const auto vertices = subd.VertexCount();
         const auto edges = subd.EdgeCount();
         std::vector<ON_COMPONENT_INDEX> added;
-        const rhino_rows receive{.context = &added, .receive = [](void* context, const void* rows, std::size_t count) {
-                                     const auto decoded = rhino::values::elements_of(static_cast<const rhino_component_index*>(rows), count).value_or(std::span<const rhino_component_index>{});
-                                     static_cast<decltype(added)*>(context)->append_range(
-                                         decoded | std::views::transform([](rhino_component_index row) static { return std::bit_cast<ON_COMPONENT_INDEX>(row); }));
-                                 }};
-        REQUIRE(rhino_subd_edit_apply(&subd, &edit, receive) == rhino_status_done);
+        constexpr auto component = [](rhino_component_index row) static noexcept { return std::bit_cast<ON_COMPONENT_INDEX>(row); };
+        REQUIRE(rhino_subd_edit_apply(&subd, &edit, test::collecting_rows<rhino_component_index, component>(added)) == rhino_status_done);
         CHECK(std::ranges::none_of(faces, [](const ON_SubDFace& face) static { return face.SavedSubdivisionPoint().IsValid(); }));
         REQUIRE(added.size() == 2U);
         CHECK(std::ranges::none_of(added, [&](ON_COMPONENT_INDEX id) { return std::ranges::contains(original, id); }));

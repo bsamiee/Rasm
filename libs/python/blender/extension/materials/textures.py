@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from enum import IntEnum, StrEnum
 from functools import cache, partial, reduce
-from itertools import batched, groupby
+from itertools import batched, compress, groupby
 from math import copysign
 from pathlib import Path
 import re
@@ -11,10 +11,9 @@ from types import MappingProxyType
 from typing import ClassVar, Final, Literal, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
-from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data.ids.images import Tag, tiled_path
@@ -24,16 +23,16 @@ from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.materials.closures import bsdf, bsdf_inputs, bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.blender.nodes.content import Content
 from rasm.blender.nodes.images import Generated, Loaded
-from rasm.blender.nodes.terms import Expr, math, mixed, Term, vector, xyz
+from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 from rasm.imaging.files.multilayer import Layer, Multilayer
+from rasm.imaging.materials.maps import Plane
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Case, Finite, Unit, words
 from rasm.records.stores import content_hash
 
-type ImageSource = Path | bpy.types.Image | Content
+# --- [TYPES] ----------------------------------------------------------------------------
 
-FIELDS: Final = Ownership(kind=bpy.types.Image, key="material_fields", saved=Saved.USED)
-DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False))
+type ImageSource = Path | bpy.types.Image | Content | tuple[str, Plane]
 
 
 class MapKind(IntEnum):
@@ -75,6 +74,14 @@ class TextureProjection(StrEnum):
     BOX = "Object"
 
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+FIELDS: Final = Ownership(kind=bpy.types.Image, key="material_fields", saved=Saved.USED)
+DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False))
+
+# --- [MODELS] ---------------------------------------------------------------------------
+
+
 class DisplacementMap(msgspec.Struct, frozen=True, kw_only=True):
     """Height map scale and map value at undisplaced surface."""
 
@@ -113,29 +120,31 @@ class Textured(Case, frozen=True, kw_only=True):
         placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
         maps = {member: placed(member, source) for member, source in bindings.items()}
         normal = maps.get(MapKind.NORMAL) or maps.get(MapKind.NORMAL_DX)
-        height, gloss, displaced = (maps.get(member) for member in (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
+        height, gloss, displaced = map(maps.get, (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
         kind = bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled
         defaults = (
             (MapKind.ROUGHNESS.socket, 1.0 - gloss if gloss is not None else None),
             ("Emission Luminance", 1.0 if MapKind.EMISSION in maps else None),
             ("Geometry Normal", bump(height, normal=normal) if height is not None else normal),
         )
-        mapped = ((member.socket, value) for member, value in maps.items())
-        inputs = bsdf_inputs(kind, (*defaults, *mapped))
+        inputs = bsdf_inputs(kind, (*defaults, *((member.socket, value) for member, value in maps.items())))
         return bsdf(inputs, kind=kind), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @cache
 def _map_pattern(alias: str, /) -> re.Pattern[str]:
-    return re.compile(rf"(?<![a-z]){re.escape('_'.join(words(alias)))}(?![a-z])", re.IGNORECASE)
+    return re.compile(rf"(?<![a-z]){'_'.join(words(alias))}(?![a-z])", re.IGNORECASE)
 
 
 def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Option[MapKind]:
     """Returns the role with the longest matching filename alias, or Nothing for a tie."""
     stem = "_".join(words(path.stem))
-    matches = tuple((len(match.group()), kind) for kind in MapKind for word in (*kind.aliases, *aliases.get(kind, ())) if words(word) and (match := _map_pattern(word).search(stem)))
-    longest = max((size for size, _ in matches), default=0)
-    match tuple(dict.fromkeys(kind for size, kind in matches if size == longest)):
+    matches = {kind: max((len(match.group()) for word in (*kind.aliases, *aliases.get(kind, ())) if (match := _map_pattern(word).search(stem))), default=0) for kind in MapKind}
+    longest = max(matches.values())
+    match tuple(kind for kind, size in matches.items() if size == longest and size):
         case (kind,):
             return Some(kind)
         case _:
@@ -143,51 +152,61 @@ def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = Mapp
 
 
 def image_texture(source: ImageSource, coordinates: Term | None = None, /, *, tag: Tag | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> Expr:
-    """Samples the caller's Image ID as authored. A tag applies when creating an image from a file or plane."""
-    image = Loaded(path=source) if isinstance(source, Path) else source
-    content = msgspec.structs.replace(image, tag=tag) if tag is not None and isinstance(image, Loaded | Generated) else image
+    """Samples an Image ID as authored, or a file or named top-first float plane read under the tag."""
+    content: Content | None
+    match source:
+        case bpy.types.Image():
+            members = {**members, "image": IdName.of(source)}
+            content = None
+        case Path():
+            content = Loaded(path=source, tag=tag or Tag())
+        case (name, plane):
+            content = Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(plane,)), name=name, plane=partial(Ok, Some(plane)), tag=tag or DATA_TAG)
+        case Loaded() | Generated() if tag is not None:
+            content = msgspec.structs.replace(source, tag=tag)
+        case _:
+            content = source
     return Expr(
         kind=bpy.types.ShaderNodeTexImage,
         inputs=(("Vector", coordinates),) if coordinates is not None else (),
-        members={**members, "image": IdName.of(image)} if isinstance(image, bpy.types.Image) else members,
-        content=Some(content) if isinstance(content, Content) else NOTHING,
+        members=members,
+        content=option.of_optional(content),
         socket="Color",
         socket_type=bpy.types.NodeSocketColor,
     )
 
 
-def image_fields(source: ImageSource, /, *, coordinates: Term | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> tuple[Expr, Expr, Expr, Expr]:
-    """Samples independent RGBA components, loading file paths and tile templates as raw data."""
-    image = image_texture(source, coordinates, tag=DATA_TAG, members=members)
-    return image["Red"], image["Green"], image["Blue"], image["Alpha"]
+def image_fields(
+    source: ImageSource, /, *, coordinates: Term | None = None, tag: Tag = DATA_TAG, members: Mapping[str, Value] = MappingProxyType({})
+) -> tuple[Expr, Expr | float, Expr | float, Expr | float, Expr | float]:
+    """Samples a color and its independent RGBA components, raw by default, each uniform channel of a named plane as its literal value."""
+    image = image_texture(source, coordinates, tag=tag, members=members)
+    plane = source[1] if isinstance(source, tuple) and members.get("extension") != "CLIP" else None
+    literal = dict(compress(enumerate(map(float, plane[0, 0])), numpy.all(plane == plane[0, 0], axis=(0, 1)))) if plane is not None else {}
+    return image, literal.get(0, image["Red"]), literal.get(1, image["Green"]), literal.get(2, image["Blue"]), literal.get(3, image["Alpha"])
 
 
-def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *, coordinates: Term | None = None) -> Outcome[dict[str, Expr]]:
-    """Samples independent named float channels in one EXR display window."""
+def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *, coordinates: Term | None = None) -> Outcome[dict[str, Scalar]]:
+    """Samples independent named float channels in one EXR display window, uniform channels as literals."""
     keys = {key: (layer.part, layer.qualified(channel)) for key, (layer, channel) in bindings.items()}
     packs = tuple(batched(dict.fromkeys(keys.values()), 4))
 
-    def sampled(planes: tuple[NDArray[numpy.float32], ...], /) -> dict[str, Expr]:
+    def sampled(planes: tuple[Plane, ...], /) -> dict[str, Scalar]:
         fields = {
             channel: term
             for pack, plane in zip(packs, planes, strict=True)
-            for channel, term in zip(pack, image_fields(plane_source(f"{file.path.stem} {' / '.join(name for _, name in pack)}", plane), coordinates=coordinates))
+            for channel, term in zip(pack, image_fields((f"{file.path.stem} {' / '.join(name for _, name in pack)}", plane), coordinates=coordinates)[1:])
         }
         return {key: fields[channel] for key, channel in keys.items()}
 
     return file.display_planes(packs).map(sampled)
 
 
-def plane_source(name: str, plane: NDArray[numpy.float32], /, *, tag: Tag = DATA_TAG) -> Generated:
-    """Defers packing a top-first floating-point plane until its image is used."""
-    return Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(plane,)), name=name, plane=partial(Ok, Some(plane)), tag=tag)
-
-
 def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Callable[[MapKind, ImageSource], Expr]:
     mirror_u, mirror_v = (copysign(1.0, scale) for scale in setup.repeat)
 
     def sampled(member: MapKind, source: ImageSource, coordinates: Expr, /) -> Expr:
-        image = image_texture(source, coordinates, tag=member.tag if isinstance(source, Path) else None)
+        image = image_texture(source, coordinates, tag=member.tag if isinstance(source, Path | tuple) else None)
         return image["Alpha"] if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else image
 
     if setup.projection is TextureProjection.FLAT:
@@ -246,4 +265,6 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
     return box
 
 
-__all__ = ["DisplacementMap", "ImageSource", "MapKind", "TextureProjection", "Textured", "exr_fields", "image_fields", "image_texture", "map_kind", "plane_source"]
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["FIELDS", "DisplacementMap", "ImageSource", "MapKind", "TextureProjection", "Textured", "exr_fields", "image_fields", "image_texture", "map_kind"]

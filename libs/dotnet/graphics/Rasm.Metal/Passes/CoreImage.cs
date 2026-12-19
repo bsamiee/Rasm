@@ -70,7 +70,9 @@ internal static class CoreImageRendering {
                 PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
             }
             from written in dither.Match(
-                Some: dispatch => scope.Dispatch(dispatch with { WorkUnits = dispatch.WorkUnits + (long)entries.Width * (long)entries.Height }, destination, [input, entries]),
+                Some: dispatch => scope.Dispatch(dispatch with {
+                    WorkUnits = dispatch.WorkUnits + (long)entries.Width * (long)entries.Height * dispatch.Block.Width * dispatch.Block.Height,
+                }, destination, [input, entries]),
                 None: () => Textured(entries.Texture)
                     .Bind(entriesImage => Filter(scope, input, destination, image => new CIPalettize { InputImage = image, PaletteImage = entriesImage, Perceptual = false })))
             select written).Bracket();
@@ -82,10 +84,11 @@ internal static class CoreImageRendering {
            from means in scope.Scratch(strip)
            from covered in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, colors, [input])
            from picked in scope.Execute(new LevelPicks(extent, count), [colors], [seeds])
-           from clustered in stored && count <= 32 && (long)extent.Width * extent.Height <= 256L * count + extent.Width + extent.Height
+           from clustered in stored && count <= 32
                ? scope.Dispatch(Parameters.Of((uint)ClusterPasses).Called("palette_centroids") with {
-                   Tile = Some(new MTLSize(256, 1, 1)),
+                   GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)),
                    Block = (count, 1),
+                   WorkUnits = (long)ClusterPasses * extent.Width * extent.Height * count,
                }, means, [colors, seeds])
                : s_clusters.Exists(most => count <= most)
                    ? Textured(seeds.Texture).Bind(centers => Filter(scope, colors, means, image => new CIKMeans {

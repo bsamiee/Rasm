@@ -69,6 +69,8 @@ inline auto ordered_threshold(const metal_table_texture thresholds, const uint2 
     return thresholds.read((position + dither_origin(period)) % texture_extent(thresholds)).x;
 }
 
+inline auto ordered_offset(const Dither_parameters dither, const uint2 position, const float3, const float) -> float3 { return float3(ordered_threshold(dither.thresholds, position, dither.period)); }
+
 inline auto white_draws(const metal_table_texture, const uint2 position, const uint period) -> float3 { return unit_draws(pcg(uint3(position, period))); }
 
 inline auto blue_draws(const metal_table_texture codes, const uint2 position, const uint period) -> float3 {
@@ -133,7 +135,7 @@ template <typename Weight, typename Quantize>
     const uint before = uint(dither.offset);
     const uint2 out_start = group * uint2(dither_tile_width, dither_tile_height);
     const uint2 out_end = metal::min(out_start + uint2(dither_tile_width, dither_tile_height), extent);
-    const uint2 work_start(out_start.x > dither_tile_apron ? out_start.x - dither_tile_apron : 0U, out_start.y > dither_tile_apron ? out_start.y - dither_tile_apron : 0U);
+    const uint2 work_start = metal::subsat(out_start, uint2(dither_tile_apron));
     const uint2 work_end = metal::min(uint2(out_end.x + dither_tile_apron, out_end.y), extent);
     const uint2 work_size = work_end - work_start;
     const uint rows = metal::min(reach.y, uint(dither_tile_rows));
@@ -151,7 +153,7 @@ template <typename Weight, typename Quantize>
         const float3 error = (value - entry) * strength;
         each(0U, uint(metal::all(at >= out_start && at < out_end)), 1U, [&](const uint) { output.write(covered ? premultiply_translucent(float4(entry, raw.a)) : raw, at); });
         each(0U, covered && metal::any(error != 0.0F) ? metal::min(reach.y, work_size.y - local_at.y) : 0U, 1U, [&](const uint row) {
-            const uint first = row == 0U ? before + 1U : before - metal::min(before, local_at.x);
+            const uint first = row == 0U ? before + 1U : metal::subsat(before, local_at.x);
             each(first, metal::min(reach.x, work_size.x + before - local_at.x), 1U, [&](const uint column) {
                 const float share = weight(row * reach.x + column).x;
                 each(0U, uint(share != 0.0F), 1U, [&](const uint) {

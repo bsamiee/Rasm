@@ -165,15 +165,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private Option<GripUserInterfaceObject> Gripped(WidgetPart part)
         => (part.Input switch {
-            PartInput.Hold { Drag.Motions: [Motion.Translate { Axes: var axes, Plane: var plane }] } when axes == Axes.X || axes == Axes.Y || axes == Axes.Z
-                => Some<GripUserInterfaceObject>(new AxisGrip(this, part, axes.Along(plane).Head.IfNone(plane.ZAxis))),
-            PartInput.Hold { Drag.Motions: [Motion.Rotate rotate] } => from circle in rotate.Turning(Scope, part.Anchor(Scope))
-                                                                       from view in Optional(_document.Views.ActiveView)
-                                                                       select (GripUserInterfaceObject)new TurnGrip(this, part, circle.Plane,
-                                                                           view.ActiveViewport.WorldToClient(circle.Center)
-                                                                               .DistanceTo(view.ActiveViewport.WorldToClient(circle.PointAt(0d)))
-                                                                           / view.DisplayPipeline.DpiScale),
-            PartInput.Hold { Drag: { Motions: [Motion.Along or Motion.Translate] } drag } => Some<GripUserInterfaceObject>(new PointGrip(this, part, drag)),
+            PartInput.Hold { Drag.Motions: [Motion.Translate { Axes: { Single: true } axes } translate] }
+                => translate.Framed(Scope).ToOption().Map<GripUserInterfaceObject>(frame => new AxisGrip(this, part, axes.Along(frame)[0])),
+            PartInput.Hold { Drag.Motions: [Motion.Rotate { Axes.Single: true } rotate] }
+                => from circle in rotate.Turning(Scope, part.Anchor(Scope))
+                   from view in Optional(_document.Views.ActiveView)
+                   select (GripUserInterfaceObject)new TurnGrip(this, part, circle.Plane,
+                       view.ActiveViewport.WorldToClient(circle.Center).DistanceTo(view.ActiveViewport.WorldToClient(circle.PointAt(0d))) / view.DisplayPipeline.DpiScale),
+            PartInput.Hold { Drag: { Motions: [Motion.Along or Motion.Translate or Motion.Rotate] } drag } => Some<GripUserInterfaceObject>(new PointGrip(this, part, drag)),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Hold or PartInput.Enclose or PartInput.Carry => None,
         }).Map(grip => part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Fold(grip, Dressed));
 
@@ -529,10 +528,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             .Return(grip.Dot.Map(text => fun(() => pipeline.DrawDot(at, text, stroke, Colored(style.Ink, scope).IfNone(Color.White)))()).IfNone(unit));
 
     private static Unit Pathed(DisplayPipeline pipeline, Primitive.Path path, Seq<Point3d> through, Color stroke, int width) {
-        using Curve? curve = path.CurveThrough(Closed(through, path.Closed));
-        return Optional(curve).Map(held => fun(() => pipeline.DrawCurve(held, stroke, width))()).IfNone(unit)
-            .Return(Arrowed(pipeline, path.Start, through.Tail.Head, through.Head, stroke))
-            .Return(Arrowed(pipeline, path.End, through.Init.Last, through.Last, stroke));
+        using Curve? curve = path.CurveThrough(through);
+        return curve switch {
+            null when through is [var point] => fun(() => pipeline.DrawPoint(point, stroke))(),
+            null => unit,
+            Curve held => fun(() => pipeline.DrawCurve(held, stroke, width))().Return(held.IsClosed ? unit
+                : Arrowed(pipeline, path.Start, through.Tail.Head, through.Head, stroke)
+                    .Return(Arrowed(pipeline, path.End, through.Init.Last, through.Last, stroke))),
+        };
     }
 
     private static Seq<Point3d> Closed(Seq<Point3d> through, bool closed) => closed ? through + through.Head.ToSeq() : through;

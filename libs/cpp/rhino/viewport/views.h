@@ -45,10 +45,6 @@ typedef struct rhino_world_axes_icon {
 
 // --- [CAPTURES]
 
-[[gnu::nothrow]] rhino_status rhino_viewport_capture(uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, rhino_rows pixels);
-
-[[gnu::nothrow]] rhino_status rhino_viewport_capture_draft(uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const void* draft, rhino_rows pixels);
-
 [[gnu::nothrow]] rhino_status rhino_viewport_capture_image(
     uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const void* _Nullable draft, const rhino_frame_mask* _Nullable mask, rhino_rows pixels);
 

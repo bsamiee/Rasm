@@ -43,8 +43,7 @@ if(CMAKE_SCRIPT_MODE_FILE)
     file(WRITE "${expected_includes}" "${inventory}\n")
     file(COPY_FILE "${export_list}" "${expected_exports}")
     execute_process(
-        COMMAND
-            "${CMAKE_COMMAND}" -E env --unset=DESTDIR --unset=CMAKE_INSTALL_MODE "${CMAKE_COMMAND}" --install "${binary}" --prefix "${stage}" --config "${configuration}"
+        COMMAND "${CMAKE_COMMAND}" -E env --unset=DESTDIR --unset=CMAKE_INSTALL_MODE "${CMAKE_COMMAND}" --install "${binary}" --prefix "${stage}" --config "${configuration}"
         COMMAND_ERROR_IS_FATAL ANY
     )
     cmake_path(GET prefix PARENT_PATH destination)
@@ -125,7 +124,7 @@ function(test_package target)
 
     string(
         CONFIGURE
-        [=[
+            [=[
 if(CMAKE_SCRIPT_MODE_FILE)
     cmake_minimum_required(VERSION 4.5)
     set(target [==[@target@]==])
@@ -158,7 +157,11 @@ set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
     )
     set(initial_cache "${root}.cmake")
     file(GENERATE OUTPUT "${initial_cache}" CONTENT "${initial}" TARGET ${target})
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/consumer.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake")
+    set_property(
+        DIRECTORY
+        APPEND
+        PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/consumer.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/inventory.cmake"
+    )
 
     set(generator_options --build-generator "${CMAKE_GENERATOR}")
     if(CMAKE_GENERATOR_PLATFORM)
@@ -181,7 +184,10 @@ set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
             "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/consumer" "${root}/build" ${generator_options} --build-noclean --build-options -C "${initial_cache}"
             ${consumer_BUILD_OPTIONS} --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure --no-tests=error
     )
-    add_test(NAME ${name}-clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${root}")
+    add_test(
+        NAME ${name}-clean
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${root}"
+    )
     set_tests_properties(${name}-prepare PROPERTIES FIXTURES_SETUP "${name}" FIXTURE_REPEAT_MODE AROUND_EACH_REPEAT)
     set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED "${name}")
     set_tests_properties(${name}-clean PROPERTIES FIXTURES_CLEANUP "${name}")

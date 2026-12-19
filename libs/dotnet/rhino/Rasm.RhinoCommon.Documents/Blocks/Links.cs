@@ -255,11 +255,9 @@ public static class Links {
     // --- [LAYERS]
 
     public static unsafe IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => Native.Available
-            ? IO.lift(() => Native.Pinned<Guid, Fin<Seq<LinkedLayer>>>(nested.ToArray(), ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
-                definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), rows => DocumentNative.rhino_linked_layers_read(
-                    doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows)))).OnMainThread
-            : IO.fail<Seq<LinkedLayer>>(Native.Unavailable);
+        => IO.lift(() => Native.Pinned<Guid, Fin<Seq<LinkedLayer>>>(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
+            definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), rows => DocumentNative.rhino_linked_layers_read(
+                doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows)))).OnMainThread;
 
     private static ReferencedLayerState Look(rhino_layer_look row)
         => new(

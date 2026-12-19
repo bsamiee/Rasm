@@ -10,9 +10,6 @@ typedef enum metal_surface_mark_code : uint32_t { metal_surface_mark_code_hatch,
 
 typedef enum metal_hatch_filter_code : uint32_t { metal_hatch_filter_code_stroke, metal_hatch_filter_code_area } metal_hatch_filter_code;
 
-static_assert(sizeof(metal_surface_mark_code) == 4U && alignof(metal_surface_mark_code) == 4U);
-static_assert(sizeof(metal_hatch_filter_code) == 4U && alignof(metal_hatch_filter_code) == 4U);
-
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
@@ -29,7 +26,10 @@ static_assert(sizeof(metal_hatch_filter_code) == 4U && alignof(metal_hatch_filte
 
 namespace shading {
 
-static inline auto periodic_distance(const float level) -> float { return metal::abs(level - metal::round(level)); }
+template <typename T>
+static inline auto periodic_distance(const T level) -> T {
+    return metal::abs(level - metal::round(level));
+}
 
 static inline auto line_coverage(const float distance, const float footprint, const float width) -> float {
     const float scale = metal::max(footprint, FLT_MIN);
@@ -38,8 +38,7 @@ static inline auto line_coverage(const float distance, const float footprint, co
 
 static inline auto isoline(const float2 field, const float2 widths, const float index_step) -> float {
     const float2 steps(1.0F, index_step);
-    const float2 levels = field.x / steps;
-    const float2 distances = metal::abs(levels - metal::round(levels)) * steps;
+    const float2 distances = periodic_distance(field.x / steps) * steps;
     const float2 resolved = 1.0F - metal::smoothstep(0.35F, 0.75F, field.y / steps);
     const float2 ink = resolved * float2(line_coverage(distances.x, field.y, widths.x), line_coverage(distances.y, field.y, widths.y));
     return metal::max(ink.x, ink.y) * metal::step(1e-7F, field.y);

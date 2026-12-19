@@ -1,6 +1,5 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -34,7 +33,7 @@ public static unsafe class ResolvedStyles {
             return Conversions.Required(duplicate, subject: obj.Id).Bind(effective => {
                 if (Native.Available)
                     return Native.Value<byte>(obj.Id, _ => DocumentNative.rhino_attributes_apply_parental_control(
-                        (void*)Attributes.NonConstPointer(effective), (void*)Attributes.ConstPointer(parentAttributes), (void*)Attributes.ConstPointer(parentLayer), controlLimits),
+                        (void*)Native.NonConstPointer(effective), (void*)Native.ConstPointer(parentAttributes), (void*)Native.ConstPointer(parentLayer), controlLimits),
                         effective, parentAttributes, parentLayer).Bind(_ => Snapshot(doc, obj, effective, viewport, clipper));
 
                 if (effective.ColorSource is ObjectColorSource.ColorFromParent) {

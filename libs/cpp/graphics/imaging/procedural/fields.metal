@@ -1,5 +1,3 @@
-#include <metal_stdlib>
-
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
@@ -8,18 +6,18 @@
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
-    const device metal_field_program_parameters& program = *reinterpret_cast<const device metal_field_program_parameters*>(buffer);
+[[kernel]] void distance(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_field_program_parameters& program [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const Field_sample field = field_sample(step_after<metal_field_program_parameters>(buffer), program, float2(position));
+    const auto field = field_sample(step_after(program), program, float2(position));
     output.write(float4(field.distance, field.width, 0.0F, 1.0F), position);
 }
 
-[[kernel]] void focus(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
-    const device metal_focus_parameters& parameters = *reinterpret_cast<const device metal_focus_parameters*>(buffer);
+[[kernel]] void focus(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_focus_parameters& parameters [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const Field_sample field = field_sample(step_after<metal_focus_parameters>(buffer), parameters.program, float2(position));
-    const float blur = parameters.cap * defocus_fraction(field.distance, parameters.feather, float(parameters.power));
+    const auto distance_at = [&] { return field_sample(step_after(parameters), parameters.program, float2(position)).distance; };
+    const float blur = parameters.cap == 0.0F ? 0.0F : parameters.cap * defocus_fraction(distance_at(), parameters.feather, float(parameters.power));
     output.write(float4(float3(blur), 1.0F), position);
 }
 
@@ -27,7 +25,7 @@
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant metal_scatter_coverage_parameters& parameters [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
     const float2 extent = float2(texture_extent(output));
-    const float short_side = metal::min(extent.x, extent.y);
-    const float coverage = scatter_covered(parameters.scatter, parameters.softness, pixel_offset(position, extent) / short_side, 1.0F / short_side, varied_across(extent));
+    const float pixel = 1.0F / metal::min(extent.x, extent.y);
+    const float coverage = scatter_covered(parameters.scatter, parameters.softness, pixel_offset(position, extent) * pixel, pixel, varied_across(extent));
     output.write(float4(float3(coverage), 1.0F), position);
 }

@@ -18,7 +18,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "rhino/interactive/lists.h"
@@ -36,17 +35,6 @@ struct Stated {
     std::reference_wrapper<const rhino_format> format;
     std::optional<const CRhinoDoc&> document;
     int digits;
-};
-
-struct Angle_unit {
-    ON_DimStyle::angle_format format;
-    ON::AngleUnitSystem unit;
-};
-
-struct Length_display {
-    ON_DimStyle::LengthDisplay display;
-    ON::OBSOLETE_DistanceDisplayMode mode;
-    std::optional<ON::LengthUnitSystem> output_unit;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,16 +60,16 @@ auto power_of(int dimension, const ON_UnitSystem& units) -> ON_wString {
     return units.IsSet() ? ON_wString{L" "} + name() + exponents[static_cast<std::size_t>(std::clamp(dimension, 1, 3))] : ON_wString{};
 }
 
-auto length_display_of(const ON_3dmUnitsAndTolerances& units, int dimension) -> Length_display {
-    constexpr std::array displays{
-        Length_display{.display = ON_DimStyle::LengthDisplay::ModelUnits, .mode = ON::OBSOLETE_DistanceDisplayMode::Decimal, .output_unit = std::nullopt},
-        Length_display{.display = ON_DimStyle::LengthDisplay::InchesFractional, .mode = ON::OBSOLETE_DistanceDisplayMode::Fractional, .output_unit = std::nullopt},
-        Length_display{.display = ON_DimStyle::LengthDisplay::FeetAndInches, .mode = ON::OBSOLETE_DistanceDisplayMode::FeetInches, .output_unit = ON::LengthUnitSystem::Feet}
-    };
-    static_assert(indexed(displays, &Length_display::mode));
-    const auto mode = dimension > 1 ? ON::OBSOLETE_DistanceDisplayMode::Decimal : units.DistanceDisplayMode();
-    const Length_display& shown = displays[std::to_underlying(mode)];
-    return shown.output_unit && !units.m_unit_system.IsSet() ? displays.front() : shown;
+auto length_display_of(const ON_3dmUnitsAndTolerances& units, int dimension) -> ON_DimStyle::LengthDisplay {
+    switch (dimension > 1 ? ON::OBSOLETE_DistanceDisplayMode::Decimal : units.DistanceDisplayMode()) {
+    case ON::OBSOLETE_DistanceDisplayMode::Decimal:
+        return ON_DimStyle::LengthDisplay::ModelUnits;
+    case ON::OBSOLETE_DistanceDisplayMode::Fractional:
+        return ON_DimStyle::LengthDisplay::InchesFractional;
+    case ON::OBSOLETE_DistanceDisplayMode::FeetInches:
+        return units.m_unit_system.IsSet() ? ON_DimStyle::LengthDisplay::FeetAndInches : ON_DimStyle::LengthDisplay::ModelUnits;
+    }
+    __builtin_verbose_trap("scene", "display mode outside OBSOLETE_DistanceDisplayMode");
 }
 
 // --- [DIGITS]
@@ -126,11 +114,12 @@ auto angle_text(ON_DimStyle style, int resolution, double value) -> std::optiona
 auto length_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
     const ON_3dmUnitsAndTolerances units = units_of(stated.document);
     const int dimension = stated.format.get().dimension;
-    const Length_display shown = length_display_of(units, dimension);
-    return [write = measure_of(stated, stated.document && stated.digits < 0 ? units.DistanceDisplayPrecision() : stated.digits, shown.display),
-               scale = shown.output_unit.transform([&units](ON::LengthUnitSystem unit) { return ON::UnitScale(units.m_unit_system, unit); }).value_or(1.0),
-               named = shown.output_unit ? ON_wString{} : power_of(dimension, units.m_unit_system)](
-               double value) { return write(value * scale).transform([&named](const ON_wString& text) { return text + named; }); };
+    const ON_DimStyle::LengthDisplay shown = length_display_of(units, dimension);
+    const bool feet = shown == ON_DimStyle::LengthDisplay::FeetAndInches;
+    return
+        [write = measure_of(stated, stated.document && stated.digits < 0 ? units.DistanceDisplayPrecision() : stated.digits, shown),
+            scale = feet ? ON::UnitScale(units.m_unit_system, ON::LengthUnitSystem::Feet) : 1.0,
+            named = feet ? ON_wString{} : power_of(dimension, units.m_unit_system)](double value) { return write(value * scale).transform([&named](const ON_wString& text) { return text + named; }); };
 }
 
 auto angle_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
@@ -184,14 +173,16 @@ auto item_writer(const Stated& stated) -> std::function<std::optional<ON_wString
 // --- [READING]
 
 auto angle_unit_of(const rhino_format& format) -> ON::AngleUnitSystem {
-    constexpr std::array units{
-        Angle_unit{.format = ON_DimStyle::angle_format::DecimalDegrees, .unit = ON::AngleUnitSystem::Degrees},
-        Angle_unit{.format = ON_DimStyle::angle_format::DegMinSec, .unit = ON::AngleUnitSystem::Degrees},
-        Angle_unit{.format = ON_DimStyle::angle_format::Radians, .unit = ON::AngleUnitSystem::Radians},
-        Angle_unit{.format = ON_DimStyle::angle_format::Grads, .unit = ON::AngleUnitSystem::Gradians}
-    };
-    static_assert(indexed(units, &Angle_unit::format));
-    return units[std::to_underlying(ON_DimStyle::AngleFormatFromUnsigned(format.angle))].unit;
+    switch (ON_DimStyle::AngleFormatFromUnsigned(format.angle)) {
+    case ON_DimStyle::angle_format::DecimalDegrees:
+    case ON_DimStyle::angle_format::DegMinSec:
+        return ON::AngleUnitSystem::Degrees;
+    case ON_DimStyle::angle_format::Radians:
+        return ON::AngleUnitSystem::Radians;
+    case ON_DimStyle::angle_format::Grads:
+        return ON::AngleUnitSystem::Gradians;
+    }
+    __builtin_verbose_trap("scene", "angle format outside ON_DimStyle::angle_format");
 }
 
 auto without(ON_wString text, ON_wString tail) -> ON_wString {
@@ -301,7 +292,7 @@ auto writer_of(const Stated& stated) {
 auto dragged_motions(const Reader& reader) -> std::span<const rhino_motion> {
     const Rows& rows = reader.rows();
     const auto pressed = reader.list().interaction.held().and_then([&rows, &reader](std::uint32_t held) { return rows.parts[held].group == reader.row().group ? std::optional{held} : std::nullopt; });
-    return drag_slice(rows, pressed, rows.motions, &rhino_drag::motions);
+    return drag_motions(rows, pressed);
 }
 
 auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document) -> ON_wString {
@@ -398,9 +389,9 @@ auto tick_writer_of(const Rows& rows, const rhino_graduation& graduation, std::o
     const bool angular = stated.kind == rhino_format_kind_angle;
     const bool itemized = stated.kind == rhino_format_kind_item;
     const ON_3dmUnitsAndTolerances units = units_of(document);
-    const Length_display length = length_display_of(units, stated.dimension);
-    const bool fractional = stated.kind == rhino_format_kind_length && length.mode != ON::OBSOLETE_DistanceDisplayMode::Decimal;
-    const double scale = fractional && length.output_unit ? ON::UnitScale(units.m_unit_system, ON::LengthUnitSystem::Inches) : scale_of(stated);
+    const ON_DimStyle::LengthDisplay length = length_display_of(units, stated.dimension);
+    const bool fractional = stated.kind == rhino_format_kind_length && length != ON_DimStyle::LengthDisplay::ModelUnits;
+    const double scale = fractional && length == ON_DimStyle::LengthDisplay::FeetAndInches ? ON::UnitScale(units.m_unit_system, ON::LengthUnitSystem::Inches) : scale_of(stated);
     auto& place = fractional ? positional<2.0> : angular && ON_DimStyle::AngleFormatFromUnsigned(stated.angle) == ON_DimStyle::angle_format::DegMinSec ? sexagesimal : positional<10.0>;
     const int digits = stated.digits >= 0 || graduation.marks.count != 0U || itemized ? stated.digits : digits_of(graduation.step * scale, angular ? 6 : 7, place);
     const double items = stated.items.count;

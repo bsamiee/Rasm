@@ -251,8 +251,6 @@ typedef struct shader_fluid_dust {
     uint32_t seed;
 } shader_fluid_dust;
 
-static_assert(sizeof(shader_transition_map_kind) == 4U && alignof(shader_transition_map_kind) == 4U);
-static_assert(sizeof(shader_transition_displacement) == 4U && alignof(shader_transition_displacement) == 4U);
 static_assert(sizeof(shader_transition_frame) == 28U && alignof(shader_transition_frame) == 4U);
 static_assert(sizeof(shader_transition_map) == 80U && alignof(shader_transition_map) == 16U);
 static_assert(sizeof(shader_linear_crossfade) == 4U && alignof(shader_linear_crossfade) == 4U);

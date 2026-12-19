@@ -4,7 +4,6 @@
 
 #include <array>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
 
 #include "rhino/events/events.h"
@@ -24,9 +23,23 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array<std::uint16_t, 3> units{u'v', 0U, u'w'};
-constexpr rhino_text whole{.units = units.data(), .count = 1UZ};
-constexpr rhino_text truncated{.units = units.data(), .count = units.size()};
+constexpr auto whole = test::nul_split_text(1UZ);
+constexpr auto truncated = test::nul_split_text(3UZ);
+
+template <typename Callbacks>
+constexpr Callbacks ignored{.on = [](void*, const auto*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto realtime_mode(rhino_text name) -> rhino_realtime_mode {
+    return {.id = test::new_uuid(), .name = name, .hud = rhino_realtime_hud_flags_none, .fast_draw = false, .capture_progress = false, .reserved = {}};
+}
+
+auto check_refusal(const test::Library_session& library, rhino_status reason, auto entry, const auto& request, const auto&... callbacks) -> void {
+    rhino_handle handle{.index = 1U, .generation = 2U, .pool = 3U};
+    CHECK(entry(library.ownership.get(), &request, callbacks..., &handle) == reason);
+    CHECK(handle == rhino_handle{});
+}
 
 }
 
@@ -45,93 +58,70 @@ TEST_CASE("A worker cannot reach a view or the application settings", "[rhino][v
 
 TEST_CASE("Reset and display mode access refuse workers before consulting a document or the mode table", "[rhino][viewport]") {
     ON::Begin();
-    const auto absent = std::bit_cast<rhino_uuid>(ON_CreateId());
+    const auto absent = test::new_uuid();
     rhino_uuid pipeline = absent;
-    CHECK(test::off_main_thread(rhino_display_pipelines_reset, 0U) == rhino_status_declined);
-    CHECK(rhino_display_pipelines_reset(0U) == rhino_status_missing);
+    constexpr std::array refused{rhino_status_declined, rhino_status_missing};
+    CHECK(test::worker_then_caller(rhino_display_pipelines_reset, 0U) == refused);
     CHECK(test::off_main_thread(rhino_display_mode_pipeline_read, absent, &pipeline) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(pipeline)));
-    CHECK(test::off_main_thread(rhino_display_mode_copy, absent, absent, false) == rhino_status_declined);
     CHECK(rhino_display_mode_pipeline_read(absent, &pipeline) == rhino_status_missing);
-    CHECK(rhino_display_mode_copy(absent, absent, false) == rhino_status_missing);
+    CHECK(test::worker_then_caller(rhino_display_mode_copy, absent, absent, false) == refused);
 
-    bool received{};
-    const rhino_rows rows{.context = &received, .receive = [](void* context, const void*, std::size_t) static { *static_cast<bool*>(context) = true; }};
-    CHECK(test::off_main_thread(rhino_display_mode_rows_read, absent, false, rows) == rhino_status_declined);
-    CHECK(test::off_main_thread(rhino_display_mode_rows_write, absent, nullptr, 0UZ) == rhino_status_declined);
-    CHECK(rhino_display_mode_rows_read(absent, false, rows) == rhino_status_missing);
-    CHECK(rhino_display_mode_rows_write(absent, nullptr, 0U) == rhino_status_missing);
-    CHECK_FALSE(received);
+    unsigned deliveries{};
+    CHECK(test::worker_then_caller(rhino_display_mode_rows_read, absent, false, test::counting_rows(deliveries)) == refused);
+    CHECK(test::worker_then_caller(rhino_display_mode_rows_write, absent, nullptr, 0UZ) == refused);
+    CHECK(deliveries == 0U);
 }
 
 TEST_CASE("Pipeline and realtime names and status text refuse an embedded NUL Rhino would cut", "[rhino][viewport]") {
     ON::Begin();
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    rhino_handle handle{};
-
-    rhino_pipeline pipeline{};
-    pipeline.id = std::bit_cast<rhino_uuid>(ON_CreateId());
-    pipeline.name = truncated;
-    pipeline.wireframe = true;
-    const rhino_pipeline_callbacks drawn{.on = [](void*, const rhino_pipeline_stage*) { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
-    CHECK(rhino_pipeline_register(library.ownership.get(), &pipeline, drawn, &handle) == rhino_status_invalid);
-
-    rhino_realtime_mode mode{};
-    mode.id = std::bit_cast<rhino_uuid>(ON_CreateId());
-    mode.name = truncated;
-    const rhino_realtime_callbacks rendered{.on = [](void*, const rhino_realtime_event*) { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
-    CHECK(rhino_realtime_mode_register(library.ownership.get(), &mode, rendered, &handle) == rhino_status_invalid);
+    const rhino_pipeline pipeline{
+        .id = test::new_uuid(), .name = truncated, .replaced = rhino_pipeline_stage_flags_none, .observed = rhino_pipeline_stage_flags_none, .wireframe = true, .shaded = false, .reserved = {}
+    };
+    check_refusal(library, rhino_status_invalid, rhino_pipeline_register, pipeline, ignored<rhino_pipeline_callbacks>);
+    check_refusal(library, rhino_status_invalid, rhino_realtime_mode_register, realtime_mode(truncated), ignored<rhino_realtime_callbacks>);
     rhino_realtime_state state{};
     state.status = truncated;
-    CHECK(rhino_realtime_state_set(library.ownership.get(), handle, 0U, &state) == rhino_status_invalid);
+    CHECK(rhino_realtime_state_set(library.ownership.get(), rhino_handle{}, 0U, &state) == rhino_status_invalid);
 }
 
 TEST_CASE_METHOD(test::Headless_document, "Every RDK entry refuses in a process RDK never loaded and publishes nothing", "[rhino][viewport]") {
     REQUIRE(ready());
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    const auto fresh = [] static { return std::bit_cast<rhino_uuid>(ON_CreateId()); };
-    rhino_handle handle{};
-    bool received{};
-    const rhino_rows rows{.context = &received, .receive = [](void* context, const void*, std::size_t) static { *static_cast<bool*>(context) = true; }};
+    unsigned deliveries{};
 
-    rhino_realtime_mode mode{};
-    mode.id = fresh();
-    mode.name = whole;
-    const rhino_realtime_callbacks rendered{.on = [](void*, const rhino_realtime_event*) { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
-    CHECK(rhino_realtime_mode_register(library.ownership.get(), &mode, rendered, &handle) == rhino_status_declined);
-    CHECK(rhino_content_data_register({.plugin = fresh(), .key = fresh()}) == rhino_status_declined);
+    check_refusal(library, rhino_status_declined, rhino_realtime_mode_register, realtime_mode(whole), ignored<rhino_realtime_callbacks>);
+    CHECK(rhino_content_data_register({.plugin = test::new_uuid(), .key = test::new_uuid()}) == rhino_status_declined);
 
     bool registered = true;
     CHECK(rhino_content_serializer_read(whole, &registered) == rhino_status_declined);
     CHECK_FALSE(registered);
-    CHECK(rhino_content_selection_read(serial(), rhino_content_kind_material, rows) == rhino_status_declined);
+    CHECK(rhino_content_selection_read(serial(), rhino_content_kind_material, test::counting_rows(deliveries)) == rhino_status_declined);
     const CRhinoObject* const placed = document()->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(placed != nullptr);
     const rhino_bake_surface surface{.ancestors = nullptr, .material = nullptr, .ancestor_count = 0UZ, .document = serial(), .object = placed->RuntimeSerialNumber()};
     rhino_bake_need need{.needed = true, .double_sided = true};
     CHECK(rhino_texture_bake_need_read(&surface, 0U, rhino_uuid{}, &need) == rhino_status_declined);
     CHECK_FALSE(need.needed);
+    CHECK_FALSE(need.double_sided);
 
-    rhino_hold hold{};
-    hold.kind = rhino_hold_kind_content_changes;
-    hold.data.contents = {.expected_changes = 0, .wait_cursor = false, .reserved = {}};
-    CHECK(rhino_hold_add(library.ownership.get(), &hold, &handle) == rhino_status_declined);
+    const rhino_hold hold{.kind = rhino_hold_kind_content_changes, .data = {.contents = {.expected_changes = 0, .wait_cursor = false, .reserved = {}}}};
+    check_refusal(library, rhino_status_declined, rhino_hold_add, hold);
 
     constexpr auto audience = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
-    const rhino_watch watch{.kinds = std::uint64_t{1} << rhino_event_kind_render_window_channel, .subject = fresh(), .headless = audience, .answers = false, .reserved = {}};
-    const rhino_watch_callbacks callbacks{.on = [](void*, const rhino_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
-    CHECK(rhino_watch_register(library.ownership.get(), &watch, callbacks, &handle) == rhino_status_missing);
-    CHECK(handle == rhino_handle{});
-    CHECK_FALSE(received);
+    const rhino_watch watch{.kinds = std::uint64_t{1} << rhino_event_kind_render_window_channel, .subject = test::new_uuid(), .headless = audience, .answers = false, .reserved = {}};
+    check_refusal(library, rhino_status_missing, rhino_watch_register, watch, ignored<rhino_watch_callbacks>);
+    CHECK(deliveries == 0U);
 }
 
 TEST_CASE("Display mode rows refuse an embedded NUL in a section, key, or value", "[rhino][viewport]") {
     ON::Begin();
-    const auto row = GENERATE(rhino_mode_row{.section = truncated, .key = whole, .value = whole},
-        rhino_mode_row{.section = whole, .key = truncated, .value = whole},
-        rhino_mode_row{.section = whole, .key = whole, .value = truncated});
+    const auto field = GENERATE(&rhino_mode_row::section, &rhino_mode_row::key, &rhino_mode_row::value);
+    rhino_mode_row row{.section = whole, .key = whole, .value = whole};
+    row.*field = truncated;
     const DisplayAttrsMgrListDesc* const added = CRhinoDisplayAttrsMgr::AppendNewEntry();
     REQUIRE(added != nullptr);
     REQUIRE(added->m_pAttrs != nullptr);

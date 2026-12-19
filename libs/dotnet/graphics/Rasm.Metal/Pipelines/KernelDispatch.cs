@@ -13,7 +13,7 @@ namespace Rasm.Metal.Pipelines;
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
     internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;
     internal bool SupportsRegions { get; init; } = true;
-    internal Option<MTLSize> Tile { get; init; }
+    internal Option<MTLSize> GroupLimit { get; init; }
     internal Option<nuint> ThreadgroupMemory { get; init; }
     internal (int Width, int Height) Block { get; init; } = (1, 1);
     internal bool Vertical { get; init; }
@@ -33,27 +33,28 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
         IMTLComputePipelineState pipeline, IMTLTexture destination, Option<PixelExtent> codedExtent) {
         nuint width = (destination.Width - 1) / (nuint)Block.Width + 1;
         nuint height = (destination.Height - 1) / (nuint)Block.Height + 1;
-        (nint lanes, nint rows) = ((nint)pipeline.ThreadExecutionWidth, (nint)(pipeline.MaxTotalThreadsPerThreadgroup / pipeline.ThreadExecutionWidth));
-        MTLSize threads = Vertical ? new MTLSize(rows, lanes, 1) : new MTLSize(lanes, rows, 1);
-        return Tile.Match(
-            Some: tile => {
-                MTLSize grid = new((nint)width, (nint)height, 1);
-                long threadsLaunched = (long)grid.Width * grid.Height * tile.Width * tile.Height;
-                return Seq((default(metal_grid_origin), grid, tile, long.Max(threadsLaunched, WorkUnits)));
-            },
-            None: () =>
-                from covered in codedExtent.Match(
-                    Some: coded => TexturePool.Bounded(coded).Map(extent => (
-                        Work: CodecWork(extent, width, height, WorkUnits, threads), Width: PaddedLength(width, threads.Width),
-                            Height: PaddedLength(height, threads.Height))),
-                    None: () => (Work: WorkUnits, Width: width, Height: height))
-                let alignment = SupportsRegions ? threads : new MTLSize((nint)covered.Width, (nint)covered.Height, 1)
-                from regions in CommandStream.Regions(covered.Width, covered.Height, covered.Work, alignment)
-                select regions.Map(region => (
-                    Origin: new metal_grid_origin { x = (uint)region.Origin.X, y = (uint)region.Origin.Y },
-                    Grid: new MTLSize(nint.Min(region.Size.Width, (nint)width - region.Origin.X), nint.Min(region.Size.Height, (nint)height - region.Origin.Y), 1),
-                    Group: threads,
-                    WorkUnits: region.Size.Width * region.Size.Height * covered.Work)));
+        MTLSize group = Group(pipeline, GroupLimit);
+        MTLSize threads = Vertical ? new MTLSize(group.Height, group.Width, 1) : group;
+        return GroupLimit.IsSome
+            ? Seq((default(metal_grid_origin), new MTLSize((nint)width, (nint)height, 1), threads, (long)width * (long)height * WorkUnits))
+            : from covered in codedExtent.Match(
+                  Some: coded => TexturePool.Bounded(coded).Map(extent => (
+                      Work: CodecWork(extent, width, height, WorkUnits, threads), Width: PaddedLength(width, threads.Width), Height: PaddedLength(height, threads.Height))),
+                  None: () => (Work: WorkUnits, Width: width, Height: height))
+              let alignment = SupportsRegions ? threads : new MTLSize((nint)covered.Width, (nint)covered.Height, 1)
+              from regions in CommandStream.Regions(covered.Width, covered.Height, covered.Work, alignment)
+              select regions.Map(region => (
+                  Origin: new metal_grid_origin { x = (uint)region.Origin.X, y = (uint)region.Origin.Y },
+                  Grid: new MTLSize(nint.Min(region.Size.Width, (nint)width - region.Origin.X), nint.Min(region.Size.Height, (nint)height - region.Origin.Y), 1),
+                  Group: threads,
+                  WorkUnits: region.Size.Width * region.Size.Height * covered.Work));
+    }
+
+    internal static MTLSize Group(IMTLComputePipelineState pipeline, Option<MTLSize> limit = default) {
+        MTLSize bound = limit.IfNone(new MTLSize((nint)pipeline.ThreadExecutionWidth, nint.MaxValue, 1));
+        nint most = (nint)pipeline.MaxTotalThreadsPerThreadgroup;
+        nint width = nint.Min(bound.Width, most);
+        return new MTLSize(width, nint.Min(bound.Height, most / width), 1);
     }
 
     private static nuint PaddedLength(nuint extent, nint lanes) => lanes > 0 && extent > (nuint)lanes ? (extent + (nuint)lanes - 1) / (nuint)lanes * (nuint)lanes : extent;
@@ -121,7 +122,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             ThreadgroupMemory.IfSome(length => pass.SetThreadgroupMemoryLength(length, 0));
             slots.Iter(slot => pass.SetTexture(slot.Texture, slot.Index));
             handles.Iter(resource => pass.UseResource(resource, MTLResourceUsage.Read));
-            _ = Tile.IsSome
+            _ = GroupLimit.IsSome
                 ? DispatchGroups(pass, piece.Grid, piece.Group)
                 : DispatchThreads(pass, piece.Origin, piece.Grid, piece.Group);
             return unit;

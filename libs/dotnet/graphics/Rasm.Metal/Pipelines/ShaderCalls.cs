@@ -209,10 +209,10 @@ internal static partial class ShaderCalls {
             Right: diffusion => {
                 Parameters parameters = Parameters.Of(bind => record(new Dither_parameters { weights = bind(Texels(diffusion.Weights)), offset = diffusion.Offset }));
                 return parameters.Called(Named(operation, diffusion)) with {
-                    Tile = Some(new MTLSize(32, 1, 1)),
+                    GroupLimit = Some(new MTLSize((nint)Dither_tile.rows, 1, 1)),
                     Block = ((int)Dither_tile.width, (int)Dither_tile.height),
                     ThreadgroupMemory = Some((nuint)(int.Min(diffusion.Weights.Height, (int)Dither_tile.rows) * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>())),
-                    WorkUnits = diffusion.Weights.Length,
+                    WorkUnits = (long)Dither_tile.width * (long)Dither_tile.height * diffusion.Weights.Length,
                 };
             });
 
@@ -285,6 +285,15 @@ internal static partial class ShaderCalls {
                     cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
                 }, [Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth], taps: 1L + (long)float.Ceiling(noise.octaves.detail)),
             ProceduralField.Starfield { Settings: var sky } starfield =>
+                from valid in Fault.Unless(
+                    sky is {
+                        NebulaPower: >= 0f and < float.PositiveInfinity, NebulaAlignment: >= 0f and <= 1f, DustAlignment: >= 0f and <= 1f,
+                        SpikeWidth: >= 0f and < float.PositiveInfinity,
+                    }
+                    && Vector3.AllWhereAllBitsSet(Vector3.GreaterThanOrEqual(sky.Extinction, Vector3.Zero) & Vector3.IsFinite(sky.Extinction))
+                    && Vector4.AllWhereAllBitsSet(Vector4.IsFinite(new Vector4(sky.DustBand, sky.SizeVariationStops, sky.BrightnessVariationStops)))
+                    && sky.PlacementJitter.ForAll(static jitter => jitter is >= 0f and <= 1f) && double.IsFinite(sky.SpikeRotation.Radians),
+                    ImagingReason.Range, sky)
                 from nebula in sky.UsesNebulaNoise ? sky.Nebula.Parameters(starfield.Stars.Time) : default(metal_noise_source_parameters)
                 from dust in (sky.Dust > 0f ? sky.DustNoise : default).Traverse(source => source.Parameters(starfield.Stars.Time)).As()
                 select (Work)Dispatch(bind => new Starfield_layer {
@@ -295,14 +304,10 @@ internal static partial class ShaderCalls {
                     nebula = nebula, frame = starfield.Frame, within = starfield.Shares, star_colors = (uint)starfield.StarColors.Samples.Length,
                     nebula_density = sky.NebulaDensity, nebula_gain = Gain(sky.NebulaExposure), dust = sky.Dust, dimming = 1f - float.Exp2(sky.SkyExposure),
                     dust_noise = dust.IfNone(nebula), nebula_mask = starfield.NebulaMask.Map(bind).IfNone(default(metal_table_texture)),
-                    dust_mask = starfield.DustMask.Map(bind).IfNone(default(metal_table_texture)), dust_band = new Vector2(UnitInterval(sky.DustBand.X), UnitInterval(sky.DustBand.Y)),
-                    extinction = new Vector3(Nonnegative(sky.Extinction.X), Nonnegative(sky.Extinction.Y), Nonnegative(sky.Extinction.Z)),
-                    nebula_power = float.IsFinite(sky.NebulaPower) ? float.Max(float.BitIncrement(1f) - 1f, sky.NebulaPower) : 2f,
-                    nebula_alignment = UnitInterval(sky.NebulaAlignment), dust_alignment = UnitInterval(sky.DustAlignment),
-                    variation = new Vector2(Nonnegative(float.Abs(sky.SizeVariationStops)), Nonnegative(float.Abs(sky.BrightnessVariationStops))),
-                    jitter = sky.PlacementJitter.Map(UnitInterval).IfNone(-1f),
-                    spike_rotation = double.IsFinite(sky.SpikeRotation.Radians) ? (float)double.Ieee754Remainder(sky.SpikeRotation.Radians, double.Tau) : 0f,
-                    spike_width = Nonnegative(sky.SpikeWidth),
+                    dust_mask = starfield.DustMask.Map(bind).IfNone(default(metal_table_texture)), dust_band = sky.DustBand,
+                    extinction = sky.Extinction, nebula_power = sky.NebulaPower, nebula_alignment = sky.NebulaAlignment, dust_alignment = sky.DustAlignment,
+                    variation = Vector2.Abs(new Vector2(sky.SizeVariationStops, sky.BrightnessVariationStops)), jitter = sky.PlacementJitter.IfNone(-1f),
+                    spike_rotation = (float)double.Ieee754Remainder(sky.SpikeRotation.Radians, double.Tau), spike_width = sky.SpikeWidth,
                 }, [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)], taps: 4L * starfield.Stars.Levels),
             ProceduralField.SkyProfile profile => Fault.Unless(profile.Band is > 0f and <= 1f, ImagingReason.Range, profile.Band)
                 .Map<Work>(_ => WholeSurface(Parameters.Of(new Sky_profile { band = profile.Band }), Named(profile),
@@ -609,8 +614,6 @@ internal static partial class ShaderCalls {
             LightAnchor.Projected projected => new Anchor_parameters { camera = projected.Camera.Parameters(), target = projected.Target, projected = 1u },
         };
 
-    private static float Nonnegative(float value) => float.IsFinite(value) ? float.Max(0f, value) : 0f;
-    private static float UnitInterval(float value) => float.Min(1f, Nonnegative(value));
     private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
 
     private static Spot_parameters Spotted(SpotMarks spots, Func<PixelPass, metal_table_texture> bind)

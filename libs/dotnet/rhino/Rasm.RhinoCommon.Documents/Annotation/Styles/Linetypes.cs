@@ -3,7 +3,6 @@ using System.Numerics;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
@@ -123,11 +122,8 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     public static unsafe Step<Linetype> SetTaper(Seq<Point2d> points) {
         Seq<Point2d> ordered = points.Strict();
         return Step.Write<Linetype>(row => Native.Available
-            ? IO.lift(() => {
-                rhino_point2d[] raw = [.. ordered.Map(static pt => new rhino_point2d { x = pt.X, y = pt.Y })];
-                return Native.Pinned<rhino_point2d, Fin<byte>>(raw, pinned =>
-                    Native.Value<byte>(ordered.Count, _ => DocumentNative.rhino_linetype_taper_set((void*)Attributes.NonConstPointer(row), pinned, (nuint)raw.Length), row));
-            }).Map(unit)
+            ? IO.lift(() => Native.Pinned<rhino_point2d, Fin<byte>>(ordered.Map(static pt => new rhino_point2d { x = pt.X, y = pt.Y }), pinned =>
+                Native.Value<byte>(ordered.Count, _ => DocumentNative.rhino_linetype_taper_set((void*)Native.NonConstPointer(row), pinned, (nuint)ordered.Count), row))).Map(unit)
             : ordered.Count switch {
                 0 => IO.lift(row.RemoveTaper),
                 2 when ordered[0].X is 0d && ordered[1].X is 1d => IO.lift(() => {
@@ -153,7 +149,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                 IO.lift(() => Native.Rows<rhino_linetype_shape, (Option<GeometryBase> Geometry, double Offset)>(
                         linetype.Name,
                         static row => (Optional(Interop.CreateFromNativePointer((nint)row.geometry)), row.local_offset),
-                        rows => DocumentNative.rhino_linetype_shapes_read((void*)Attributes.ConstPointer(linetype), *rows),
+                        rows => DocumentNative.rhino_linetype_shapes_read((void*)Native.ConstPointer(linetype), *rows),
                         linetype)
                     .Bind(rows => Calls.Each(rows, (row, index) => Conversions.Required(row.Geometry, index, linetype.Name).Map(held => new LinetypeShape(held, row.Offset)))
                         .MapFail(error => Calls.Disposed(rows.Choose(static row => row.Geometry)).Return(error)))),

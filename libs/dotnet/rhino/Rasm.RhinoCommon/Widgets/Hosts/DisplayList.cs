@@ -560,11 +560,16 @@ internal sealed unsafe class DisplayList {
 
     private rhino_motion Moved(rhino_motion_kind kind, Bound by, Plane plane, Axes axes) => new() { kind = kind, plane = plane, axes = axes.Mask, components = Run(by) };
 
+    private static rhino_path_flags CurveFlags(Primitive.Path path)
+        => (path.Interpolated ? rhino_path_flags.interpolated : rhino_path_flags.none)
+            | (path.Closed ? rhino_path_flags.closed : rhino_path_flags.none);
+
     private uint Lowered(Rail rail)
         => _railed.TryGetValue(rail, out uint at) ? at
         : _railed[rail] = _rails.Add((rail.Shape switch {
             RailShape.Geometry { Curve: var curve } => new rhino_rail { geometry = Crossed(curve) },
-            RailShape.Path { Value: var path } => new rhino_rail { places = Lowered(path.Through, Lowered), degree = path.Degree },
+            RailShape.Path { Value.Through.Count: < 2 and var count } => Failing(Fault.Of(RhinoReason.Missing, count), default(rhino_rail)),
+            RailShape.Path { Value: var path } => new rhino_rail { places = Lowered(path.Through, Lowered), degree = path.Degree, path_flags = CurveFlags(path) },
             RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = Crossed(rail.Fixed(), Some(rail.Shape)) },
         })
             with {
@@ -654,6 +659,7 @@ internal sealed unsafe class DisplayList {
                     },
                 },
             }],
+            Primitive.Path { Through: [] } or Primitive.Samples { Values: [] } => [],
             Primitive.Path { Through: [var at] } => [Point(Lowered(at))],
             Primitive.Path path => [new rhino_primitive {
                 kind = rhino_primitive_kind.path,
@@ -666,12 +672,12 @@ internal sealed unsafe class DisplayList {
                         degree = path.Degree,
                         start_arrow = path.Start,
                         end_arrow = path.End,
-                        flags = (path.Interpolated ? rhino_path_flags.interpolated : rhino_path_flags.none)
-                            | (path.Closed ? rhino_path_flags.closed : rhino_path_flags.none)
-                            | (path.ScreenRectangle ? rhino_path_flags.screen_rectangle : rhino_path_flags.none),
+                        flags = CurveFlags(path) | (path.ScreenRectangle ? rhino_path_flags.screen_rectangle : rhino_path_flags.none),
                     },
                 },
             }],
+            Primitive.Samples { Values: [var value], Across: var across, Along: var along }
+                => [Point(Lowered(new ScalarPoint(across.From, along.From + (along.To - along.From) * value, 0d)))],
             Primitive.Samples { Values: var values, Across: var across, Along: var along } => [new rhino_primitive {
                 kind = rhino_primitive_kind.path,
                 data = new() { path = new() { samples = _scalars.Add(values, static value => new rhino_scalar { constant = value }),
@@ -732,7 +738,6 @@ internal sealed unsafe class DisplayList {
                 || model.Camera.Oriented.Exists(static plane => !plane.IsValid)
                 || model.Sections.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
                 || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
-                || !model.PreviewGeometry.ForAll(IsInsetGeometry) || !model.Layers.ForAll(static layer => layer.PreviewGeometry.ForAll(IsInsetGeometry))
                 => Failing(Fault.Of(RhinoReason.Invalid, model), frame),
             Primitive.Inset.Model model => frame with {
                 viewport = model.Viewport.IfNone(Guid.Empty),
@@ -767,8 +772,6 @@ internal sealed unsafe class DisplayList {
             },
         };
     }
-
-    private static bool IsInsetGeometry(GeometryBase geometry) => geometry is Brep or Mesh or SubD or Surface or Curve or PointCloud;
 
     private rhino_primitive Labeled(Primitive.Label label, rhino_place at, WidgetStyle style, StyleEnvironment environment)
         => new() {

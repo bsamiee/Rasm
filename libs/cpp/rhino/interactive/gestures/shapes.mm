@@ -10,6 +10,7 @@
 #include <expected>
 #include <functional>
 #include <optional>
+#include <utility>
 
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
@@ -27,64 +28,21 @@ namespace {
 
 // --- [SETTINGS] ------------------------------------------------------------------------
 
-auto arc_mode_of(rhino_arc_mode mode) noexcept -> std::optional<CArgsRhinoGetArc::eArcMode> {
-    switch (mode) {
-    case rhino_arc_mode_default:
-        return std::nullopt;
-    case rhino_arc_mode_center_start_end:
-        return CArgsRhinoGetArc::center_start_end;
-    case rhino_arc_mode_center_start_angle:
-        return CArgsRhinoGetArc::center_start_angle;
-    case rhino_arc_mode_start_mid_end:
-        return CArgsRhinoGetArc::start_mid_end;
-    case rhino_arc_mode_start_end_mid:
-        return CArgsRhinoGetArc::start_end_mid;
-    case rhino_arc_mode_start_end_dir:
-        return CArgsRhinoGetArc::start_end_dir;
-    case rhino_arc_mode_start_dir_end:
-        return CArgsRhinoGetArc::start_dir_end;
-    case rhino_arc_mode_start_end_radius:
-        return CArgsRhinoGetArc::start_end_radius;
-    case rhino_arc_mode_tan_tan_tan:
-        return CArgsRhinoGetArc::tan_tan_tan;
-    case rhino_arc_mode_curve_end:
-        return CArgsRhinoGetArc::curve_end;
-    case rhino_arc_mode_center_mid_end:
-        return CArgsRhinoGetArc::center_mid_end;
-    case rhino_arc_mode_center_mid_angle:
-        return CArgsRhinoGetArc::center_mid_angle;
-    case rhino_arc_mode_start_end_height:
-        return CArgsRhinoGetArc::start_end_height;
-    }
-    __builtin_verbose_trap("gestures", "arc mode outside rhino_arc_mode");
+template <typename Mode, typename Native>
+auto mode_of(Mode requested, Mode first, Native start) -> std::expected<std::optional<Native>, values::Rhino_error> {
+    return values::enumerator_of(requested).transform([first, start](Mode mode) -> std::optional<Native> {
+        return mode < first ? std::nullopt : magic_enum::enum_cast<Native>(std::to_underlying(mode) - std::to_underlying(first) + static_cast<unsigned int>(start));
+    });
 }
 
-auto circle_mode_of(rhino_circle_mode mode) noexcept -> std::optional<CArgsRhinoGetCircle::eCircleResult> {
-    switch (mode) {
-    case rhino_circle_mode_default:
-        return std::nullopt;
-    case rhino_circle_mode_center:
-        return CArgsRhinoGetCircle::center;
-    case rhino_circle_mode_two_point:
-        return CArgsRhinoGetCircle::twopt;
-    case rhino_circle_mode_three_point:
-        return CArgsRhinoGetCircle::threept;
-    case rhino_circle_mode_tan_tan_radius:
-        return CArgsRhinoGetCircle::ttr;
-    case rhino_circle_mode_tan_tan_tan:
-        return CArgsRhinoGetCircle::ttt;
-    case rhino_circle_mode_fit_points:
-        return CArgsRhinoGetCircle::fitpoints;
-    case rhino_circle_mode_around_curve:
-        return CArgsRhinoGetCircle::around;
-    }
-    __builtin_verbose_trap("gestures", "circle mode outside rhino_circle_mode");
-}
-
-template <typename Target, typename Wire, typename Decode, typename Set>
-auto configure(Target& target, std::optional<Wire&> requested, Decode decode, Set set) -> std::expected<void, values::Rhino_error> {
-    return requested.transform([&](const Wire& value) { return std::invoke(decode, value).transform([&](auto decoded) { std::invoke(set, target, decoded); }); })
-        .value_or(std::expected<void, values::Rhino_error>{});
+template <typename Target, typename Wire, typename Decode, typename Set, typename... Enable>
+auto configure(Target& target, std::optional<const Wire&> requested, Decode decode, Set set, Enable... enable) -> std::expected<void, values::Rhino_error> {
+    return values::decode_optional(requested, decode).transform([&](auto&& decoded) {
+        std::ranges::for_each(decoded, [&](auto& value) {
+            std::invoke(set, target, value);
+            (std::invoke(enable, target, TRUE), ...);
+        });
+    });
 }
 
 auto non_empty(const ON_wString& wide [[clang::lifetimebound]]) -> std::optional<const ON_wString&> { return wide.IsEmpty() ? std::nullopt : std::optional<const ON_wString&>{wide}; }
@@ -139,9 +97,9 @@ auto answer(const CRhinoGet& getter, CRhinoGet::result result, Read read, Encode
 auto arc(const rhino_shape_request& request) -> std::expected<rhino_shape_answer, values::Rhino_error> {
     const auto& stated = request.data.arc;
     CArgsRhinoGetArc args;
-    return values::enumerator_of(stated.mode)
-        .and_then([&](rhino_arc_mode mode) {
-            std::ranges::for_each(arc_mode_of(mode), [&](CArgsRhinoGetArc::eArcMode held) { args.SetArcMode(held); });
+    return mode_of(stated.mode, rhino_arc_mode_center_start_end, CArgsRhinoGetArc::center_start_end)
+        .and_then([&](std::optional<CArgsRhinoGetArc::eArcMode> mode) {
+            std::ranges::for_each(mode, std::bind_front(&CArgsRhinoGetArc::SetArcMode, &args));
             return prompt(request.prompt, [&](const wchar_t* text) {
                 const auto chosen = args.ArcMode();
                 const bool centered = chosen == CArgsRhinoGetArc::center_start_end || chosen == CArgsRhinoGetArc::center_start_angle || chosen == CArgsRhinoGetArc::center_mid_end
@@ -158,13 +116,7 @@ auto arc(const rhino_shape_request& request) -> std::expected<rhino_shape_answer
                 prompt(stated.direction_prompt, [&](const wchar_t* text) { args.SetDirectionPrompt(text); }),
                 configure(args, values::borrowed(stated.radial.first), values::point_of, &CArgsRhinoGetArc::SetPoint1),
                 configure(args, values::borrowed(stated.radial.second), values::point_of, &CArgsRhinoGetArc::SetPoint2),
-                configure(args,
-                    values::borrowed(stated.radial.third),
-                    values::point_of,
-                    [](CArgsRhinoGetArc& getter, const ON_3dPoint& at) {
-                        getter.SetPoint3(at);
-                        getter.SetUsePoint3();
-                    }),
+                configure(args, values::borrowed(stated.radial.third), values::point_of, &CArgsRhinoGetArc::SetPoint3, &CArgsRhinoGetArc::SetUsePoint3),
                 configure(args, values::borrowed(stated.normal), vector, &CArgsRhinoGetArc::SetNormal),
                 configure(args, values::borrowed(stated.angle), values::valid, &CArgsRhinoGetArc::SetAngle));
         })
@@ -182,40 +134,22 @@ auto circle(const rhino_shape_request& request) -> std::expected<rhino_shape_ans
     const auto& stated = request.data.circle;
     CArgsRhinoGetCircle args;
     return values::all(radial(args, stated.radial, &CArgsRhinoGetCircle::SetDefaultSize),
-        values::enumerator_of(stated.mode).transform([&](rhino_circle_mode mode) {
-            std::ranges::for_each(circle_mode_of(mode), [&](CArgsRhinoGetCircle::eCircleResult held) { args.SetCircleType(held); });
+        mode_of(stated.mode, rhino_circle_mode_center, CArgsRhinoGetCircle::center).transform([&](std::optional<CArgsRhinoGetCircle::eCircleResult> mode) {
+            std::ranges::for_each(mode, std::bind_front(&CArgsRhinoGetCircle::SetCircleType, &args));
         }),
         prompt(request.prompt, [&](const wchar_t* text) { args.SetPrompt0(text); }),
         prompt(stated.second_prompt, [&](const wchar_t* text) { args.SetPrompt1(text); }),
         prompt(stated.third_prompt, [&](const wchar_t* text) { args.SetPrompt2(text); }),
         prompt(stated.diameter_prompt, [&](const wchar_t* text) { args.SetDiameterPrompt(text); }),
-        configure(args,
-            values::borrowed(stated.radial.first),
-            values::point_of,
-            [](CArgsRhinoGetCircle& getter, const ON_3dPoint& at) {
-                getter.SetPoint0(at);
-                getter.SetUsePoint0();
-            }),
-        configure(args,
-            values::borrowed(stated.radial.second),
-            values::point_of,
-            [](CArgsRhinoGetCircle& getter, const ON_3dPoint& at) {
-                getter.SetPoint1(at);
-                getter.SetUsePoint1();
-            }),
+        configure(args, values::borrowed(stated.radial.first), values::point_of, &CArgsRhinoGetCircle::SetPoint0, &CArgsRhinoGetCircle::SetUsePoint0),
+        configure(args, values::borrowed(stated.radial.second), values::point_of, &CArgsRhinoGetCircle::SetPoint1, &CArgsRhinoGetCircle::SetUsePoint1),
         configure(args, values::borrowed(stated.radial.third), values::point_of, &CArgsRhinoGetCircle::SetPoint2),
-        configure(args,
-            values::borrowed(stated.plane),
-            values::plane_of,
-            [](CArgsRhinoGetCircle& getter, const ON_Plane& plane) {
-                getter.SetPlane(plane);
-                getter.SetUsePlane();
-            }))
+        configure(args, values::borrowed(stated.plane), values::plane_of, &CArgsRhinoGetCircle::SetPlane, &CArgsRhinoGetCircle::SetUsePlane))
         .and_then([&] {
             std::ranges::for_each(values::borrowed(stated.use_diameter), [&](bool value) { args.SetUseDiameterMode(value); });
-            const auto apply_default = [&] { args.SetUseDefaultSize(stated.use_default_size != nullptr ? *stated.use_default_size : true); };
-            constexpr auto skip = [] static noexcept {};
-            stated.use_default_size != nullptr || stated.radial.default_size != nullptr ? apply_default() : skip();
+            const auto use_size =
+                values::borrowed(stated.use_default_size).transform([](bool use) { return use; }).or_else([&] { return stated.radial.default_size != nullptr ? std::optional{true} : std::nullopt; });
+            std::ranges::for_each(use_size, [&](bool use) { args.SetUseDefaultSize(use); });
             std::ranges::for_each(values::borrowed(stated.vertical_circle), [&](bool value) { args.SetVerticalCircle(value); });
             std::ranges::for_each(values::borrowed(stated.enable_vertical_circle), [&](bool value) { args.EnableVerticalCircleOption(value); });
             ON_Circle made;

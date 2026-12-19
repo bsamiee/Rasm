@@ -73,7 +73,7 @@ inline auto footprint(const metal::texture2d<float, metal::access::read> image, 
     const int2 reach = extent > 0.0F ? metal::max(int2(metal::ceil((extent + 0.5F) * axes)) - 1, int2(0)) : int2(0);
     const int2 bound = metal::simd_max(reach);
     const auto gather = [&] {
-        const int span = 2 * bound.x + 1;
+        const uint2 span = uint2(2 * bound + 1);
         const bool swirled = parameters.swirl != 0.0F;
         const uint mask = metal::simd_sum(1U) == lanes ? lanes - 1U : 0U;
         const float2 frame = float2(texture_extent(output));
@@ -83,25 +83,21 @@ inline auto footprint(const metal::texture2d<float, metal::access::read> image, 
         const auto outline = iris_outline(parameters.iris);
         const auto weights_at = iris_weights(parameters.iris, parameters.fringe);
         const auto tap = [&](const float2 shape, const float spread) __attribute__((always_inline)) { return weights_at(shape, spread, 1.0F); };
-        const float4 core = aperture(iris_tap(parameters.iris, parameters.fringe), float2(0.0F), metal::min(metal::abs(own), parameters.cap) * scale);
+        const float own_radius = metal::min(metal::abs(own), parameters.cap);
+        const float4 core = aperture(iris_tap(parameters.iris, parameters.fringe), float2(0.0F), own_radius * scale);
         const bool guided = !metal::is_null_texture(parameters.depth);
         const auto border = parameters.border == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : parameters.border;
         const auto guide = [&](const metal_table_texture texture, const int2 tap_at) {
             return border == metal_wrap_mode_code_clamp ? clamped(texture, tap_at).r : texel(texture, tap_at, border, border).r;
         };
         const float center_diopter = guided ? diopters(parameters.depth.read(position).r) : 0.0F;
-        const float own_radius = metal::min(metal::abs(own), parameters.cap);
         const float area = M_PI_F * (1.0F - parameters.iris.obstruction * parameters.iris.obstruction) * stretch;
         const float highlight = metal::exp2(parameters.highlights) - 1.0F;
-        const auto done = [&](const metal::float2x4 held) {
-            const float4 average = held[0] / metal::max(held[1], float4(FLT_MIN));
-            return metal::all(held[1] > 0.0F) ? average : metal::select(source.read(position), average, held[1] > 0.0F);
-        };
-        const auto swept = [&](const uint row, const uint column, const metal::float3x4 state) {
-            const int2 at = int2(uint2(column, row)) - bound;
-            const ushort slot = ushort((row * uint(span) + column) & mask);
-            const uint probe = column + (lane & mask);
-            const auto projected = [&] { return outline(float2(bound) - float2(uint2(probe % uint(span), row + probe / uint(span)))); };
+        const auto total = fold_grid(span, metal::float3x4(0.0F), [&](const uint2 tap_at, const metal::float3x4 state) {
+            const int2 at = int2(tap_at) - bound;
+            const ushort slot = ushort((tap_at.y * span.x + tap_at.x) & mask);
+            const uint probe = tap_at.x + (lane & mask);
+            const auto projected = [&] { return outline(float2(bound) - float2(uint2(probe % span.x, tap_at.y + probe / span.x))); };
             const float2 entry = !swirled && slot == 0 ? projected() : state[2].xy;
             const float2 shape = !swirled && mask != 0U ? metal::simd_broadcast(entry, slot) : entry;
             const int2 tapped = int2(position) + at;
@@ -131,11 +127,9 @@ inline auto footprint(const metal::texture2d<float, metal::access::read> image, 
             };
             const metal::float2x4 next = metal::any(weights > 0.0F) ? accumulate() : metal::float2x4(state[0], state[1]);
             return metal::float3x4(next[0], next[1], float4(entry, 0.0F, 0.0F));
-        };
-        const auto total = fold(0U, uint(2 * bound.y + 1), 1U, metal::float3x4(0.0F), [&](const uint row, const metal::float3x4 held) {
-            return fold(0U, uint(span), 1U, held, [&](const uint column, const metal::float3x4 state) { return swept(row, column, state); });
         });
-        return done(metal::float2x4(total[0], total[1]));
+        const float4 average = total[0] / metal::max(total[1], float4(FLT_MIN));
+        return metal::all(total[1] > 0.0F) ? average : metal::select(source.read(position), average, total[1] > 0.0F);
     };
     output.write(metal::any(bound > 0) ? gather() : source.read(position), position);
 }
@@ -149,13 +143,13 @@ inline auto footprint(const metal::texture2d<float, metal::access::read> image, 
 
 namespace {
 
-template <typename Guide>
+template <typename... Guide>
 inline auto reduce_bokeh(const metal::texture2d<float, metal::access::write> output,
     const metal::texture2d<float, metal::access::write> reduced_radius,
     const metal::texture2d<float, metal::access::read> source,
     const metal::texture2d<float, metal::access::read> radius,
-    const uint2 position,
-    const Guide guide) -> void {
+    const Guide... guide) -> void {
+    const uint2 position = grid_position();
     const float2 size = float2(texture_extent(source));
     const float2 extent = float2(texture_extent(output));
     const float2 at = (float2(position) + 0.5F) * size / extent - 0.5F;
@@ -177,7 +171,7 @@ inline auto reduce_bokeh(const metal::texture2d<float, metal::access::write> out
     const auto taps = footprint(source, base);
     output.write(weights.x * taps[0] + weights.y * taps[1] + weights.z * taps[2] + weights.w * taps[3], position);
     reduced_radius.write(float4(metal::dot(radii, weights) * (extent.y / size.y)), position);
-    guide(base, weights);
+    (guide(position, base, weights), ...);
 }
 
 }
@@ -186,8 +180,7 @@ inline auto reduce_bokeh(const metal::texture2d<float, metal::access::write> out
     metal::texture2d<float, metal::access::write> reduced_radius [[texture(1)]],
     metal::texture2d<float, metal::access::read> source [[texture(2)]],
     metal::texture2d<float, metal::access::read> radius [[texture(3)]]) {
-    const uint2 position = grid_position();
-    reduce_bokeh(output, reduced_radius, source, radius, position, [](const int2, const float4) {});
+    reduce_bokeh(output, reduced_radius, source, radius);
 }
 
 [[kernel]] void bokeh_reduce_guided(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -196,8 +189,7 @@ inline auto reduce_bokeh(const metal::texture2d<float, metal::access::write> out
     metal::texture2d<float, metal::access::read> source [[texture(3)]],
     metal::texture2d<float, metal::access::read> radius [[texture(4)]],
     metal::texture2d<float, metal::access::read> depth [[texture(5)]]) {
-    const uint2 position = grid_position();
-    reduce_bokeh(output, reduced_radius, source, radius, position, [&](const int2 base, const float4 weights) {
+    reduce_bokeh(output, reduced_radius, source, radius, [&](const uint2 position, const int2 base, const float4 weights) {
         const auto taps = footprint(depth, base);
         const float4 inverse_depth(diopters(taps[0].r), diopters(taps[1].r), diopters(taps[2].r), diopters(taps[3].r));
         const float averaged = metal::dot(inverse_depth, weights);

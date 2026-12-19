@@ -245,7 +245,7 @@ public sealed class PassEncoder : IDisposable {
 
                 IMTLComputePipelineState state = pipeline.Value;
                 pass.SetComputePipelineState(state);
-                MTLSize threadgroup = new((nint)state.ThreadExecutionWidth, (nint)(state.MaxTotalThreadsPerThreadgroup / state.ThreadExecutionWidth), 1);
+                MTLSize threadgroup = KernelDispatch.Group(state);
                 bound.AsIterable().Iter((entry, at) => {
                     pass.SetTexture(entry.Texture, 0);
                     pass.SetBuffer(sums, (nuint)(at * Unsafe.SizeOf<UInt128>()), 0);

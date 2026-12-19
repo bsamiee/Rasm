@@ -127,7 +127,8 @@ public enum ImageOptics: Sendable {
 
     public static func ghosts(narrow: any MTLTexture, wide: any MTLTexture, into target: any MTLTexture, settings: GhostCopyParameters) throws(RenderingError) -> Pass {
         try ImageGPU.match([narrow, wide], target)
-        try RenderingError.require(settings.count >= 2 && (0...1).contains(settings.modulation) && settings.first.isFinite && settings.last.isFinite && settings.shift.isFinite, .parameters)
+        try RenderingError.require(
+            (0...).contains(settings.count) && (0...1).contains(settings.modulation) && settings.first.isFinite && settings.last.isFinite && settings.shift.isFinite, .parameters)
         return ImageGPU.kernel("ghost_copies", into: target, reading: [narrow, wide], buffers: [.value(settings)])
     }
 

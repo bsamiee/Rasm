@@ -350,7 +350,9 @@ public static class Luts {
     extension(Lut3D) {
         public static Fin<Lut3D> From(int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
             => Checked(samples.Span, domainMinimum, domainMaximum)
-                .Bind(_ => Try.lift(() => new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
+                .Bind(_ => Try.lift(() => size is 1
+                        ? new Lut3D(2, [.. Enumerable.Repeat(samples.ToArray(), 8).SelectMany(static entry => entry)], domainMinimum, domainMaximum)
+                        : new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
                     .MapFail(cause => Fault.Of(ImagingReason.Refused, size, inner: cause)));
     }
 

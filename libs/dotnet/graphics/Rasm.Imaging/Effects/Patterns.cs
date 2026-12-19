@@ -182,7 +182,7 @@ public sealed record ColorField(Seq<ColorPoint> Points,
     public EffectNeeds Needs => Points.Exists(static point => point.Drift != Vector2.Zero) ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from values in Fault.Unless(Points.Count is >= 1 and <= 16 && Falloff >= 0f && float.IsFinite(Falloff) && float.IsFinite(Grain) && Grain >= 0f
+        => from values in Fault.Unless(!Points.IsEmpty && Falloff >= 0f && float.IsFinite(Falloff) && float.IsFinite(Grain) && Grain >= 0f
                 && Points.ForAll(static point => float.IsFinite(point.Drift.X) && float.IsFinite(point.Drift.Y)), ImagingReason.Range, (Points.Count, Falloff, Grain))
            let time = Clock.At(context).Held.TotalSeconds
            let hue = Points.OrderByDescending(static point => point.Color.Oklch.C * point.Color.Alpha.A).First().Color.Oklch.H is var lead && double.IsFinite(lead) ? lead : 0d

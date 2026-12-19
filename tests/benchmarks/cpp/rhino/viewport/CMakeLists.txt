@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-bench OR NOT TARGET rasm-rhino-bench)
+if(NOT TARGET rasm-rhino-bench)
     return()
 endif()
 
@@ -6,6 +6,4 @@ project(rasm-rhino-viewport-bench LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(rasm-rhino-viewport-bench main.mm)
-target_link_libraries(rasm-rhino-viewport-bench PRIVATE rasm-rhino-bench rasm-bench)
-reuse_rhino_headers(rasm-rhino-viewport-bench)
+add_rhino_benchmark(main.mm)

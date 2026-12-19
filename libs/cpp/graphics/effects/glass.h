@@ -163,4 +163,3 @@ static_assert(sizeof(shader_liquid_drops) == 112U && alignof(shader_liquid_drops
 static_assert(sizeof(shader_glass_drops) == 304U && alignof(shader_glass_drops) == 16U);
 static_assert(sizeof(shader_jelly) == 64U && alignof(shader_jelly) == 16U);
 static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U);
-static_assert(sizeof(shader_rib_profile) == 4U && alignof(shader_rib_profile) == 4U);

@@ -59,10 +59,11 @@
             "environment": { "CLANG_TIDY_MODE": ";--warnings-as-errors=-*" },
             "cacheVariables": { "CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJC_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJCXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes" }
         },
+        { "name": "sanitizers", "hidden": true, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO": false, "VCPKG_INSTALLED_DIR": null } },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO": true } },
-        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero", "VCPKG_INSTALLED_DIR": null, "VCPKG_TARGET_TRIPLET": "llvm-asan" } },
-        { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_INSTALLED_DIR": null, "VCPKG_TARGET_TRIPLET": "llvm-tsan" } },
+        { "name": "asan", "inherits": ["sanitizers", "llvm"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero", "VCPKG_TARGET_TRIPLET": "llvm-asan" } },
+        { "name": "tsan", "inherits": ["sanitizers", "llvm"], "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_TARGET_TRIPLET": "llvm-tsan" } },
         { "name": "lint", "inherits": ["tidy", "llvm"] },
         { "name": "fix", "inherits": ["tidy-fix", "llvm"] },
         {
@@ -92,8 +93,8 @@
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
             }
         },
-        { "name": "xcode-asan", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO": false, "TOOLCHAIN_SANITIZERS": "address;undefined;nullability;local-bounds", "VCPKG_TARGET_TRIPLET": "xcode-asan" } },
-        { "name": "xcode-tsan", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO": false, "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;unordered-dense", "VCPKG_TARGET_TRIPLET": "xcode-tsan" } },
+        { "name": "xcode-asan", "inherits": ["sanitizers", "xcode"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "address;undefined;nullability;local-bounds", "VCPKG_TARGET_TRIPLET": "xcode-asan" } },
+        { "name": "xcode-tsan", "inherits": ["sanitizers", "xcode"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;unordered-dense", "VCPKG_TARGET_TRIPLET": "xcode-tsan" } },
         { "name": "xcode-lint", "inherits": ["tidy", "xcode"] },
         { "name": "xcode-fix", "inherits": ["tidy-fix", "xcode"] }
     ],

@@ -58,6 +58,11 @@ struct Scatter_band {
     float reach;
     bool major_x;
     bool oriented;
+
+    auto rows(const int column) const -> int2 {
+        const float middle = (axes.w + (axes.x + lattice.cell * (float(column) + 0.5F) - axes.z) * slope - axes.y) / lattice.cell - 0.5F;
+        return oriented ? int2(metal::max(cells.z, int(metal::ceil(middle - across))), metal::min(cells.w, int(metal::floor(middle + across)))) : cells.zw;
+    }
 };
 
 struct Scattered {
@@ -137,7 +142,7 @@ template <typename Keep, typename Density, typename Attributes>
         const float kept = size > 0.0F ? drawn.x / size : 0.0F;
         const float gain = drawn.y * kept * kept;
         const float onset = metal::saturate(scatter.onset);
-        const float life = !living ? 1.0F : age < onset ? metal::sinpi(0.5F * age / onset) : onset < 1.0F ? metal::cospi(0.5F * (age - onset) / (1.0F - onset)) : 1.0F;
+        const float life = !living ? 1.0F : age < onset ? metal::sinpi(0.5F * age / onset) : metal::cospi(0.5F * (age - onset) / (1.0F - onset));
         const float held = scatter.fade > 0.0F ? metal::saturate(excess / scatter.fade) : 1.0F;
         return Scattered{draw, site, size, gain, magnitude, held * life * lattice.share, age, words.x};
     };
@@ -163,12 +168,7 @@ template <typename Read>
     return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; });
 }
 
-template <typename T>
-struct Scatter_projection {
-    auto operator()(const T value) const -> T { return value; }
-};
-
-template <typename T, typename Read, typename Plan, typename Near, typename Paint, typename Done = Scatter_projection<T>>
+template <typename T, typename Read, typename Plan, typename Near, typename Paint>
 [[gnu::always_inline]] static inline auto scatter_swept(const metal_scatter_parameters scatter,
     const float2 at,
     const float finest,
@@ -179,33 +179,41 @@ template <typename T, typename Read, typename Plan, typename Near, typename Pain
     const Paint paint,
     const int start,
     const int end,
-    const Done done = {},
     const float jitter = -1.0F,
-    const float2 variation = float2(0.0F)) -> decltype(done(initial)) {
-    const auto rows = [](const Scatter_band plan, const int m) __attribute__((always_inline)) -> int2 {
-        const float middle = (plan.axes.w + (plan.axes.x + plan.lattice.cell * (float(m) + 0.5F) - plan.axes.z) * plan.slope - plan.axes.y) / plan.lattice.cell - 0.5F;
-        return plan.oriented ? int2(metal::max(plan.cells.z, int(metal::ceil(middle - plan.across))), metal::min(plan.cells.w, int(metal::floor(middle + plan.across)))) : plan.cells.zw;
+    const float2 variation = float2(0.0F)) -> T {
+    const auto range = [](const int2 bounds, const T sum, const auto step) __attribute__((always_inline)) {
+        const uint count = bounds.x <= bounds.y ? uint(bounds.y) - uint(bounds.x) + 1U : 0U;
+        return fold(0U, count, 1U, sum, [&](const uint index, const T held) { return step(as_type<int>(uint(bounds.x) + index), held); });
     };
     const auto visit = [&](const Scatter_band plan, const T sum, const int2 cell) __attribute__((always_inline)) -> T {
         const Scattered element =
             scatter_element_when(scatter, plan.lattice, cell, finest, read, [&](const float2 site) __attribute__((always_inline)) { return near(plan, site); }, jitter, variation);
         return element.share > 0.0F ? paint(sum, element, at - element.site, plan.lattice) : sum;
     };
-    const auto count = [](const int first, const int last) { return first <= last ? uint(last) - uint(first) + 1U : 0U; };
-    const auto layer = [&](const uint level, const T sum) {
-        const Scatter_band plan = planned(start + int(level));
-        const auto row = [&](const uint index, const T held) {
-            const int m = as_type<int>(uint(plan.cells.x) + index);
-            const int2 band = rows(plan, m);
-            const auto column = [&](const uint offset, const T current) {
-                const int n = as_type<int>(uint(band.x) + offset);
-                return visit(plan, current, plan.major_x ? int2(m, n) : int2(n, m));
-            };
-            return fold(0U, count(band.x, band.y), 1U, held, column);
+    return range(int2(start, end), initial, [&](const int level, const T sum) {
+        const Scatter_band plan = planned(level);
+        const auto column = [&](const int m, const T held) {
+            return range(plan.rows(m), held, [&](const int n, const T current) { return visit(plan, current, plan.major_x ? int2(m, n) : int2(n, m)); });
         };
-        return plan.cells.z <= plan.cells.w ? fold(0U, count(plan.cells.x, plan.cells.y), 1U, sum, row) : sum;
-    };
-    return done(fold(0U, count(start, end), 1U, initial, layer));
+        return plan.cells.z <= plan.cells.w ? range(plan.cells.xy, sum, column) : sum;
+    });
+}
+
+template <typename T, typename Read, typename Plan, typename Near, typename Paint, typename Done>
+[[gnu::always_inline]] static inline auto scatter_swept(const metal_scatter_parameters scatter,
+    const float2 at,
+    const float finest,
+    const Read read,
+    const T initial,
+    const Plan planned,
+    const Near near,
+    const Paint paint,
+    const int start,
+    const int end,
+    const Done done,
+    const float jitter = -1.0F,
+    const float2 variation = float2(0.0F)) -> decltype(done(initial)) {
+    return done(scatter_swept(scatter, at, finest, read, initial, planned, near, paint, start, end, jitter, variation));
 }
 
 template <typename Reach>
@@ -222,37 +230,17 @@ template <typename Reach>
 template <typename T, typename Reach, typename Read, typename Paint>
 [[gnu::always_inline]] static inline auto scatter_cells(
     const metal_scatter_parameters scatter, const Scatter_lattice lattice, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint) -> T {
-    return scatter_swept(
-        scatter,
-        at,
-        finest,
-        read,
-        initial,
-        [=](const int) __attribute__((always_inline)) { return scatter_window(scatter, lattice, at, reach, finest); },
-        [](const Scatter_band, const float2) __attribute__((always_inline)) { return true; },
-        paint,
-        0,
-        0);
+    const auto planned = [&](const int) { return scatter_window(scatter, lattice, at, reach, finest); };
+    return scatter_swept(scatter, at, finest, read, initial, planned, [](const Scatter_band, const float2) { return true; }, paint, 0, 0);
 }
 
-template <typename T, typename Reach, typename Read, typename Paint, typename Done = Scatter_projection<T>>
+template <typename T, typename Reach, typename Read, typename Paint, typename... Done>
 [[gnu::always_inline]] static inline auto scatter_fold(
-    const metal_scatter_parameters scatter, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint, const Done done = {})
-    -> decltype(done(initial)) {
-    return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
-               ? done(initial)
-               : scatter_swept(
-                     scatter,
-                     at,
-                     finest,
-                     read,
-                     initial,
-                     [=](const int level) __attribute__((always_inline)) { return scatter_window(scatter, scatter_lattice(scatter, level), at, reach, finest); },
-                     [](const Scatter_band, const float2) __attribute__((always_inline)) { return true; },
-                     paint,
-                     scatter_start(scatter),
-                     int(scatter.levels) - 1,
-                     done);
+    const metal_scatter_parameters scatter, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint, const Done... done) {
+    const auto planned = [&](const int level) { return scatter_window(scatter, scatter_lattice(scatter, level), at, reach, finest); };
+    const int start = scatter_start(scatter);
+    const int end = scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F ? start - 1 : int(scatter.levels) - 1;
+    return scatter_swept(scatter, at, finest, read, initial, planned, [](const Scatter_band, const float2) { return true; }, paint, start, end, done...);
 }
 
 // --- [COVERAGE]

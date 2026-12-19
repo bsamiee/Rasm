@@ -24,11 +24,9 @@
 #include "data/handles/slot_map.hpp"
 #include "slot_map_fuzzer.hpp"
 
-namespace {
+namespace data::handles {
 
-using data::handles::Handle;
-using data::handles::Slot_error;
-using data::handles::Slot_map;
+namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,23 +50,18 @@ concept Lists_temporary = requires { Slot_map<Value>{1U}.entries(); };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Bool_key {
-    bool index{};
-    std::uint32_t generation{};
-    std::uint32_t pool{};
-};
-
-struct Char_key {
-    std::uint32_t index{};
-    char8_t generation{};
+template <typename Index, typename Generation>
+struct Key {
+    Index index{};
+    Generation generation{};
     std::uint32_t pool{};
 };
 
 struct Pinned {
-    std::shared_ptr<int> token;
+    std::shared_ptr<Handle<>> token;
     int value;
 
-    Pinned(int number, std::shared_ptr<int> guard) noexcept
+    Pinned(int number, std::shared_ptr<Handle<>> guard) noexcept
         : token{std::move(guard)}, value{number} {}
 
     Pinned(Pinned&&) = delete;
@@ -88,16 +81,11 @@ struct Copy_only {
     auto operator=(const Copy_only&) -> Copy_only& = delete;
 };
 
-struct Once_key {
+template <typename... Args>
+struct Once {
     int value;
 
-    auto operator()(Handle<>) const&& noexcept -> int { return value; }
-};
-
-struct Once_zero {
-    int value;
-
-    auto operator()() const&& noexcept -> int { return value; }
+    auto operator()(Args...) const&& noexcept -> int { return value; }
 };
 
 struct Closing {
@@ -107,6 +95,8 @@ struct Closing {
     bool listed;
     std::expected<void, Slot_error> removed;
 };
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -119,13 +109,13 @@ static_assert(Valid_map<int, Handle<std::uint8_t>>);
 static_assert(!Valid_map<int&>);
 static_assert(!Valid_map<const int>);
 static_assert(!Valid_map<void>);
-static_assert(!Valid_map<int, Bool_key>);
-static_assert(!Valid_map<int, Char_key>);
+static_assert(!Valid_map<int, Key<bool, std::uint32_t>>);
+static_assert(!Valid_map<int, Key<std::uint32_t, char8_t>>);
 static_assert(Extractable<int>);
 static_assert(!Extractable<Pinned>);
 static_assert(!Extractable<Copy_only>);
 static_assert(!Accepts_factory<Pinned, decltype([](Handle<>) static { return std::expected<Pinned, Slot_error>{std::in_place, 1, nullptr}; })>);
-static_assert(!Accepts_factory<int, Once_key&>);
+static_assert(!Accepts_factory<int, Once<Handle<>>&>);
 static_assert(!Finds_in_temporary<int>);
 static_assert(!Lists_temporary<int>);
 
@@ -134,17 +124,15 @@ TEST_CASE("add stores what each factory shape returns and passes on a factory's 
     const auto plain = slots.add([] static noexcept { return 13; });
     const auto expected = slots.add([] static noexcept -> std::expected<int, Slot_error> { return 29; });
     const auto refused = slots.add([] static noexcept -> std::expected<int, Slot_error> { return std::unexpected{Slot_error::mismatched}; });
-    const auto once_key = slots.add(Once_key{43});
-    const auto once_zero = slots.add(Once_zero{53});
+    const auto once_key = slots.add(Once<Handle<>>{43});
+    const auto once_zero = slots.add(Once<>{53});
     CHECK(refused == std::unexpected{Slot_error::mismatched});
-    REQUIRE(plain.has_value());
-    REQUIRE(expected.has_value());
-    REQUIRE(once_key.has_value());
-    REQUIRE(once_zero.has_value());
-    CHECK(slots.take(*plain) == 13);
-    CHECK(slots.take(*expected) == 29);
-    CHECK(slots.take(*once_key) == 43);
-    CHECK(slots.take(*once_zero) == 53);
+    std::ranges::for_each(std::array{std::pair{plain, 13}, std::pair{expected, 29}, std::pair{once_key, 43}, std::pair{once_zero, 53}}, [&](const auto& row) {
+        const auto& [added, value] = row;
+        CAPTURE(value);
+        REQUIRE(added.has_value());
+        CHECK(slots.take(*added) == value);
+    });
 }
 
 TEST_CASE("a value that throws while entering its slot frees the reservation for the next value") {
@@ -166,17 +154,16 @@ TEST_CASE("a value that throws while entering its slot frees the reservation for
 }
 
 TEST_CASE("a value's destructor finds its own entry gone and inserts without reusing its slot") {
-    int resource{};
     Handle<> doomed{};
     std::expected<void, Slot_error> removed_during{};
     std::expected<Handle<>, Slot_error> inserted_during{std::unexpect, Slot_error::out_of_range};
     Slot_map<Pinned> slots{17U};
-    const auto anchor = slots.emplace(11, nullptr);
-    REQUIRE(anchor.has_value());
-    const auto placed = slots.emplace(53, std::shared_ptr<int>{&resource, [&](int*) {
-                                                                   removed_during = slots.remove(doomed);
-                                                                   inserted_during = slots.emplace(97, nullptr);
-                                                               }});
+    REQUIRE(slots.emplace(11, nullptr).has_value());
+    const auto release = [&](const Handle<>* key) {
+        removed_during = slots.remove(*key);
+        inserted_during = slots.emplace(97, nullptr);
+    };
+    const auto placed = slots.emplace(53, std::shared_ptr<Handle<>>{&doomed, release});
     REQUIRE(placed.has_value());
     doomed = *placed;
     REQUIRE(slots.remove(doomed).has_value());
@@ -211,28 +198,26 @@ TEST_CASE("entries lend mutable values on a mutable map and read-only values on 
     static_assert(std::same_as<std::ranges::range_reference_t<decltype(std::as_const(slots).entries())>, std::pair<Handle<>, const int&>>);
     static_assert(std::same_as<std::ranges::range_reference_t<decltype(slots.entries())>, std::pair<Handle<>, int&>>);
     std::ranges::for_each(slots.entries() | std::views::values, [](int& value) static noexcept { value *= 3; });
-    const auto number = [](int value) static { return value; };
-    CHECK(slots.find(*first).transform(number) == 30);
-    CHECK(slots.find(*last).transform(number) == 90);
+    CHECK(slots.find(*first) == 30);
+    CHECK(slots.find(*last) == 90);
 }
 
 TEST_CASE("teardown closes the map before the first value is destroyed") {
     std::array<int, 2UZ> resources{};
     std::vector<Closing> seen;
+    seen.reserve(resources.size());
     {
         Slot_map<std::shared_ptr<int>> slots{13U};
+        const auto observe = [&](Handle<> key) {
+            seen.push_back(
+                {.added = slots.add([] static { return std::make_shared<int>(); }),
+                    .emplaced = slots.emplace(),
+                    .size = slots.size(),
+                    .listed = !std::ranges::empty(slots.entries()),
+                    .removed = slots.remove(key)});
+        };
         std::ranges::for_each(resources, [&](int& resource) {
-            const auto added = slots.add([&](Handle<> key) {
-                return std::shared_ptr<int>{&resource, [&, key](int*) {
-                                                seen.push_back(Closing{
-                                                    .added = slots.add([] static { return std::make_shared<int>(); }),
-                                                    .emplaced = slots.emplace(),
-                                                    .size = slots.size(),
-                                                    .listed = !std::ranges::empty(slots.entries()),
-                                                    .removed = slots.remove(key)
-                                                });
-                                            }};
-            });
+            const auto added = slots.add([&](Handle<> key) { return std::shared_ptr<int>{&resource, [observe, key](int*) { observe(key); }}; });
             REQUIRE(added.has_value());
         });
     }
@@ -253,9 +238,7 @@ TEST_CASE("the ownership model agrees after each command", "[replay]") {
     const auto bytes = test::bytes_of(path);
     INFO("Seed " << (path.u8string() | std::ranges::to<std::string>()));
     REQUIRE_FALSE(bytes.empty());
-    const auto failure = data::handles::violation(bytes);
-    CAPTURE(failure);
-    CHECK_FALSE(failure.has_value());
+    CHECK(violation(bytes) == std::nullopt);
 }
 
 }

@@ -5,13 +5,11 @@ project(rasm-denoising-consumer LANGUAGES C CXX OBJCXX)
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(consumer)
-find_library(metal_framework Metal REQUIRED)
-find_library(foundation_framework Foundation REQUIRED)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 test_consumer(rasm-denoising SYMBOLS metal_)
-find_package(OpenImageDenoise CONFIG REQUIRED)
+find_package(OpenImageDenoise CONFIG REQUIRED PATHS "${CMAKE_PREFIX_PATH}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
 set(runtime OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core OpenImageDenoise::OpenImageDenoise_device_metal)
 foreach(target IN LISTS runtime)
@@ -19,17 +17,12 @@ foreach(target IN LISTS runtime)
     if(NOT configurations)
         message(FATAL_ERROR "OIDN runtime target ${target} has no installed configurations")
     endif()
-    foreach(configuration IN LISTS configurations)
-        get_target_property(location ${target} IMPORTED_LOCATION_${configuration})
-        cmake_path(IS_PREFIX CMAKE_PREFIX_PATH "${location}" NORMALIZE installed)
-        if(NOT installed)
-            message(FATAL_ERROR "OIDN runtime target ${target} (${configuration}) did not resolve inside the relocated prefix: ${location}")
-        endif()
-    endforeach()
+    require_relocated_target("${CMAKE_PREFIX_PATH}" ${target})
 endforeach()
 
 add_executable(denoiser denoiser.mm)
-target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${foundation_framework}")
+target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising OpenImageDenoise::OpenImageDenoise)
+target_frameworks(denoiser PRIVATE Metal Foundation)
 
 add_test(
     NAME runtime

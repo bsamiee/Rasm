@@ -2,6 +2,7 @@
 
 #include <boost/scope/defer.hpp>
 #include <boost/scope/scope_exit.hpp>
+#include <stdckdint.h>
 
 #include <compare>
 #include <concepts>
@@ -10,9 +11,7 @@
 #include <deque>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <type_traits>
@@ -20,16 +19,20 @@
 
 namespace data::handles {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <typename Word>
+concept Handle_word = std::unsigned_integral<Word> && requires { std::in_range<Word>(0U); };
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-template <std::unsigned_integral Word = std::uint32_t>
-    requires requires { std::in_range<Word>(0U); }
+template <Handle_word Word = std::uint32_t>
 struct Handle {
     Word index{};
     Word generation{};
     Word pool{};
 
-    constexpr auto operator<=>(const Handle&) const noexcept = default;
+    constexpr auto operator<=>(const Handle&) const noexcept -> std::strong_ordering = default;
 };
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -39,11 +42,8 @@ enum class Slot_error : std::uint8_t { mismatched, missing, out_of_range };
 // --- [SERVICES] ------------------------------------------------------------------------
 
 template <typename Value, typename Key = Handle<>, typename Error = Slot_error>
-    requires std::is_object_v<Value> && std::same_as<Value, std::remove_cvref_t<Value>> && std::destructible<Value> && std::is_trivially_copyable_v<Key> && std::unsigned_integral<decltype(Key::index)>
-             && std::unsigned_integral<decltype(Key::generation)> && std::unsigned_integral<decltype(Key::pool)> && std::is_enum_v<Error> && requires(Key key) {
-                    std::in_range<decltype(Key::index)>(0U);
-                    std::in_range<decltype(Key::generation)>(0U);
-                    std::in_range<decltype(Key::pool)>(0U);
+    requires std::same_as<Value, std::decay_t<Value>> && std::destructible<Value> && std::is_trivially_copy_constructible_v<Key> && Handle_word<decltype(Key::index)>
+             && Handle_word<decltype(Key::generation)> && Handle_word<decltype(Key::pool)> && std::is_enum_v<Error> && requires(Key key) {
                     Key{.index = key.index, .generation = key.generation, .pool = key.pool};
                     Error::mismatched;
                     Error::missing;
@@ -59,8 +59,6 @@ public:
         count_ = 0UZ;
     }
 
-    Slot_map(const Slot_map&) = delete("a slot map owns its serial and all issued keys");
-    auto operator=(const Slot_map&) -> Slot_map& = delete("a slot map owns its serial and all issued keys");
     Slot_map(Slot_map&&) = delete("a slot map owns its serial and all issued keys");
     auto operator=(Slot_map&&) -> Slot_map& = delete("a slot map owns its serial and all issued keys");
 
@@ -82,7 +80,7 @@ public:
     template <typename Make>
         requires std::is_move_constructible_v<Value> && std::is_invocable_r_v<std::expected<Value, Error>, Make, Key>
     auto add(Make&& make) -> std::expected<Key, Error> {
-        return store([&make](Slot& slot, Key key) {
+        return store([&make](Slot& slot, const Key& key) {
             return std::invoke_r<std::expected<Value, Error>>(std::forward<Make>(make), Key{key}).transform([&slot](Value&& value) noexcept(std::is_nothrow_move_constructible_v<Value>) {
                 slot.value.emplace(std::move(value));
             });
@@ -97,8 +95,8 @@ public:
 
     auto find(this auto& self [[clang::lifetimebound]], Key key) noexcept {
         const bool owned = key.pool == self.serial_;
-        auto* const slot = owned && self.open_ && key.generation != 0U && key.index < self.slots_.size() ? &self.slots_[key.index] : nullptr;
-        auto* const value = slot != nullptr && slot->generation == key.generation && slot->value.has_value() ? std::addressof(*slot->value) : nullptr;
+        auto* const slot = owned && self.open_ && key.index < self.slots_.size() ? &self.slots_[key.index] : nullptr;
+        auto* const value = slot != nullptr && slot->generation == key.generation ? slot->get() : nullptr;
         return value != nullptr ? std::expected<std::reference_wrapper<std::remove_reference_t<decltype(*value)>>, Error>{std::in_place, *value}
                                 : std::unexpected{owned ? Error::missing : Error::mismatched};
     }
@@ -106,55 +104,35 @@ public:
     auto take(Key key) noexcept -> std::expected<Value, Error>
         requires std::is_nothrow_move_constructible_v<Value>
     {
-        return find(key).transform([this, key](Value& value) noexcept -> Value {
-            slots_[key.index].generation = 0U;
-            --count_;
-            const boost::scope::defer_guard release{[this, key] noexcept { recycle(key); }};
-            return std::move(value);
-        });
+        return extract<Value>(key);
     }
 
-    auto remove(Key key) noexcept -> std::expected<void, Error> {
-        return find(key).transform([this, key](const Value&) noexcept {
-            slots_[key.index].generation = 0U;
-            --count_;
-            recycle(key);
-        });
-    }
+    auto remove(Key key) noexcept -> std::expected<void, Error> { return extract<void>(key); }
 
     auto entries(this auto& self [[clang::lifetimebound]]) noexcept {
-        return (self.count_ != 0UZ ? std::ranges::subrange{self.slots_.begin(), self.slots_.end()} : std::ranges::subrange<decltype(self.slots_.begin())>{})
-               | std::views::enumerate
-               | std::views::filter([](const auto& item) static noexcept {
-                     const auto& [_, slot] = item;
-                     return slot.live();
-                 })
-               | std::views::transform([serial = self.serial_](const auto& item) noexcept {
-                     const auto& [index, slot] = item;
-                     return std::pair<Key, decltype(*slot.value)>{Key{.index = static_cast<decltype(Key::index)>(index), .generation = slot.generation, .pool = serial}, *slot.value};
+        return std::views::indices(self.empty() ? 0UZ : self.slots_.size())
+               | std::views::filter([&self](auto index) noexcept { return self.slots_[index].get() != nullptr; })
+               | std::views::transform([&self](auto index) noexcept {
+                     auto& slot = self.slots_[index];
+                     return std::pair<Key, decltype(*slot.get())>{Key{.index = static_cast<decltype(Key::index)>(index), .generation = slot.generation, .pool = self.serial_}, *slot.get()};
                  });
     }
 
 private:
     struct Slot {
-        std::optional<Value> value{};
-        decltype(Key::generation) generation{1U};
         decltype(Key::index) next{};
+        decltype(Key::generation) generation{1U};
+        std::optional<Value> value{};
 
-        auto live() const noexcept -> bool { return generation != 0U && value.has_value(); }
+        auto get(this auto& self [[clang::lifetimebound]]) noexcept { return self.generation != 0U && self.value ? std::addressof(*self.value) : nullptr; }
     };
 
     template <typename Put>
     auto store(Put&& put) -> std::expected<Key, Error> {
-        const auto reserved = !open_  ? std::expected<decltype(Key::index), Error>{std::unexpect, Error::out_of_range}
-                              : free_ ? std::expected<decltype(Key::index), Error>{*free_}
-                              : std::in_range<decltype(Key::index)>(slots_.size()) && slots_.size() < slots_.max_size()
-                                  ? std::expected<decltype(Key::index), Error>{static_cast<decltype(Key::index)>(slots_.size())}
-                                  : std::unexpected{Error::out_of_range};
-        return reserved.and_then([&](auto position) {
-            const bool append = position == slots_.size();
-            Slot& slot = append ? slots_.emplace_back() : slots_[position];
-            free_ = !append && slot.next != position ? std::optional{slot.next} : std::nullopt;
+        const auto insert = [&] {
+            const auto position = free_ ? *free_ : static_cast<decltype(Key::index)>(slots_.size());
+            Slot& slot = free_ ? slots_[position] : slots_.emplace_back(position);
+            free_ = slot.next != position ? std::optional{slot.next} : std::nullopt;
             const Key key{.index = position, .generation = std::exchange(slot.generation, 0U), .pool = serial_};
             auto rollback = boost::scope::make_scope_exit([this, key] noexcept { recycle(key); });
             return std::invoke(std::forward<Put>(put), slot, key).transform([&] noexcept {
@@ -163,14 +141,24 @@ private:
                 rollback.set_active(false);
                 return key;
             });
+        };
+        return open_ && (free_ || (std::in_range<decltype(Key::index)>(slots_.size()) && slots_.size() < slots_.max_size())) ? insert() : std::unexpected{Error::out_of_range};
+    }
+
+    template <typename Result>
+    auto extract(Key key) noexcept -> std::expected<Result, Error> {
+        return find(key).transform([this, key](Value& value) noexcept -> Result {
+            slots_[key.index].generation = 0U;
+            --count_;
+            const boost::scope::defer_guard release{[this, key] noexcept { recycle(key); }};
+            return static_cast<Result>(std::move(value));
         });
     }
 
     auto recycle(Key key) noexcept -> void {
         Slot& slot = slots_[key.index];
         slot.value.reset();
-        const bool retired = key.generation == std::numeric_limits<decltype(Key::generation)>::max();
-        slot.generation = retired ? decltype(Key::generation){0U} : std::saturating_add(key.generation, decltype(Key::generation){1U});
+        const bool retired = ckd_add(&slot.generation, key.generation, 1U);
         slot.next = retired ? key.index : std::exchange(free_, key.index).value_or(key.index);
     }
 

@@ -4,7 +4,6 @@
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
@@ -38,8 +37,6 @@ namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Open {};
-
 struct Normal {
     ON_3dVector vector;
 };
@@ -48,7 +45,7 @@ struct Direction {
     ON_3dVector vector;
 };
 
-struct Freedom final : std::variant<Open, Normal, Direction> {
+struct Freedom final : std::variant<std::monostate, Normal, Direction> {
     using variant::variant;
 };
 
@@ -56,38 +53,27 @@ struct Freedom final : std::variant<Open, Normal, Direction> {
 
 // --- [TRANSFORMING]
 
-auto points_of(const scene::Reader& reader, rhino_range places, const ON_Xform& outer) -> std::vector<ON_3dPoint> {
-    return places_of(reader, places) | std::views::transform([&outer](const ON_3dPoint& point) { return outer * point; }) | std::ranges::to<std::vector>();
-}
-
 auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::expected<Constraint, values::Rhino_error> {
-    return outer.IsIdentity() ? std::expected<Constraint, values::Rhino_error>{std::move(constraint)}
-                              : std::move(constraint)
-                                    .visit<std::expected<Constraint, values::Rhino_error>>(values::Overloaded{
-                                        [&outer]<typename Shape>(Shape shape) -> std::expected<Constraint, values::Rhino_error> {
-                                            return shape.Transform(outer) ? std::expected<Constraint, values::Rhino_error>{std::move(shape)} : std::unexpected{values::Rhino_error::invalid};
-                                        },
-                                        [](std::monostate held) { return Constraint{held}; },
-                                        [&outer](ON_Cylinder cylinder) -> std::expected<Constraint, values::Rhino_error> {
-                                            const ON_3dVector along = outer * cylinder.circle.plane.zaxis;
-                                            const double stretch = cylinder.circle.Transform(outer) ? along * cylinder.circle.plane.zaxis : 0.0;
-                                            const auto [low, high] = std::ranges::minmax({stretch * cylinder.height[0], stretch * cylinder.height[1]});
-                                            cylinder.height[0] = low;
-                                            cylinder.height[1] = high;
-                                            return std::isnormal(stretch) ? std::expected<Constraint, values::Rhino_error>{cylinder} : std::unexpected{values::Rhino_error::invalid};
-                                        },
-                                        [&outer](const Geometric& geometric) {
-                                            std::unique_ptr<ON_Geometry> duplicate{geometric.shape->Duplicate()};
-                                            return values::require(duplicate && duplicate->Transform(outer), values::Rhino_error::invalid).transform([&] {
-                                                return Constraint{Geometric{.shape = std::move(duplicate), .offset = geometric.offset, .wire_density = geometric.wire_density, .face = geometric.face}};
-                                            });
-                                        },
-                                        [](Construction_plane held) { return Constraint{held}; },
-                                        [](Target_plane held) { return Constraint{held}; },
-                                        [&outer](Virtual_plane held) -> std::expected<Constraint, values::Rhino_error> {
-                                            return held.plane.Transform(outer) ? std::expected<Constraint, values::Rhino_error>{held} : std::unexpected{values::Rhino_error::invalid};
-                                        }
-                                    });
+    const auto move = values::Overloaded{
+        [&outer](values::One_of<ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere> auto& shape) { return shape.Transform(outer); },
+        [](values::One_of<std::monostate, Construction_plane, Target_plane> auto&) static { return true; },
+        [&outer](Virtual_plane& held) { return held.plane.Transform(outer); },
+        [&outer](ON_Cylinder& cylinder) {
+            const ON_3dVector along = outer * cylinder.circle.plane.zaxis;
+            const double stretch = cylinder.circle.Transform(outer) ? along * cylinder.circle.plane.zaxis : 0.0;
+            const auto [low, high] = std::ranges::minmax({stretch * cylinder.height[0], stretch * cylinder.height[1]});
+            cylinder.height[0] = low;
+            cylinder.height[1] = high;
+            return std::isnormal(stretch);
+        },
+        [&outer](Geometric& geometric) {
+            std::unique_ptr<ON_Geometry> duplicate{geometric.shape->Duplicate()};
+            const bool moved = duplicate && duplicate->Transform(outer);
+            geometric.shape = std::move(duplicate);
+            return moved;
+        }
+    };
+    return values::filled(std::move(constraint), values::Rhino_error::invalid, [&](Constraint& held) { return outer.IsIdentity() || held.visit<bool>(move); });
 }
 
 auto spanned(const Frame& frame, const ON_3dPoint& point) -> Constraint {
@@ -131,38 +117,40 @@ auto freedom_of(const Constraint& constraint) -> Freedom {
                 .transform([&flat](const ON_Curve& curve) { return curve.IsPlanar(&flat) ? Freedom{Normal{flat.zaxis}} : Freedom{}; })
                 .value_or(Freedom{});
         },
-        [](const values::One_of<std::monostate, ON_Sphere, ON_Cylinder, Construction_plane, Target_plane, Virtual_plane> auto&) { return Open{}; }
+        [](const values::One_of<std::monostate, ON_Sphere, ON_Cylinder, Construction_plane, Target_plane, Virtual_plane> auto&) { return std::monostate{}; }
     });
 }
 
 auto joined(const Freedom& first, const Freedom& second) -> Freedom {
+    static constexpr auto spanning = [](const Normal& plane, const Direction& line) static { return line.vector.IsPerpendicularTo(plane.vector) ? Freedom{plane} : Freedom{}; };
     return std::visit<Freedom>(
         values::Overloaded{
             [](const Direction& left, const Direction& right) { return left.vector.IsParallelTo(right.vector) != 0 ? Freedom{left} : Freedom{Normal{ON_CrossProduct(left.vector, right.vector)}}; },
-            [](const Normal& plane, const Direction& line) { return line.vector.IsPerpendicularTo(plane.vector) ? Freedom{plane} : Freedom{}; },
-            [](const Direction& line, const Normal& plane) { return line.vector.IsPerpendicularTo(plane.vector) ? Freedom{plane} : Freedom{}; },
+            spanning,
+            [](const Direction& line, const Normal& plane) { return spanning(plane, line); },
             [](const Normal& left, const Normal& right) { return left.vector.IsParallelTo(right.vector) != 0 ? Freedom{left} : Freedom{}; },
-            [](Open, const auto&) { return Open{}; },
-            [](const values::One_of<Direction, Normal> auto&, Open) { return Open{}; }
+            [](std::monostate, const values::One_of<std::monostate, Direction, Normal> auto&) static { return Freedom{}; },
+            [](const values::One_of<Direction, Normal> auto&, std::monostate) static { return Freedom{}; }
         },
         first,
         second);
 }
 
-auto shared_by(std::span<const Constraint> constraints, const ON_3dPoint& handle) -> Constraint {
-    return std::ranges::fold_left_first(constraints | std::views::transform(freedom_of), joined)
-        .value_or(Freedom{})
-        .visit<Constraint>(values::Overloaded{
-            [](Open) { return Constraint{}; },
-            [&handle](const Normal& normal) { return ON_Plane{handle, normal.vector}; },
-            [&handle](const Direction& direction) { return ON_Line{handle, handle + direction.vector}; }
-        });
-}
-
 auto shape_of(std::span<const rhino_motion> motions, std::span<const Motion_start> starts, const ON_3dPoint& handle) -> std::expected<Constraint, values::Rhino_error> {
-    return motions.size() == 1U ? constraint_of(motions.front(), starts.front(), handle) : values::traverse(std::views::zip(motions, starts), [&handle](const auto& entry) {
-        return constraint_of(std::get<0>(entry), std::get<1>(entry), handle);
-    }).transform([&handle](const std::vector<Constraint>& constraints) { return shared_by(constraints, handle); });
+    const auto shared = [&] {
+        const auto freedoms =
+            std::views::zip_transform([&handle](const rhino_motion& motion, const Motion_start& start) { return constraint_of(motion, start, handle).transform(freedom_of); }, motions, starts);
+        return std::ranges::fold_left_first(freedoms, [](const auto& first, const auto& next) { return values::build_from(joined, first, next); })
+            .value_or(Freedom{})
+            .transform([&handle](const Freedom& span) {
+                return span.visit<Constraint>(values::Overloaded{
+                    [](std::monostate) { return Constraint{}; },
+                    [&handle](const Normal& normal) { return ON_Plane{handle, normal.vector}; },
+                    [&handle](const Direction& direction) { return ON_Line{handle, handle + direction.vector}; }
+                });
+            });
+    };
+    return motions.size() == 1U ? constraint_of(motions.front(), starts.front(), handle) : shared();
 }
 
 }
@@ -175,13 +163,6 @@ auto bounds_of(std::optional<const rhino_bounding_box&> stated) -> std::expected
 
 // --- [SHAPES]
 
-auto rail_of(const scene::Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
-    return rail.places.count != 0U
-               ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rhino_path_flags{})}
-               : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
-                     values::Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return std::shared_ptr<const ON_Curve>{}; }});
-}
-
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
     -> std::expected<Settings, values::Rhino_error> {
     const scene::Rows& rows = reader.rows();
@@ -191,7 +172,8 @@ auto settings_of(const scene::Reader& reader, std::span<const Motion_start> star
         .transform([&](const rhino_drag& drag) {
             return values::build_from(
                 [&](Constraint constraint, std::optional<CRhinoObjRef> base_object, std::optional<ON_BoundingBox> bounds) {
-                    auto base = places_of(reader, drag.base) | std::views::transform([&outer](const ON_3dPoint& point) { return outer * point; });
+                    const auto points = [&](rhino_range places) { return places_of(reader, places) | std::views::transform([&outer](const ON_3dPoint& point) { return outer * point; }); };
+                    const auto base = points(drag.base);
                     return Settings{
                         .constraint = std::move(constraint),
                         .base = base.empty() ? std::nullopt : std::optional{base.front()},
@@ -200,8 +182,8 @@ auto settings_of(const scene::Reader& reader, std::span<const Motion_start> star
                         .excluded =
                             drag.excluded.document == CRhinoDoc::NullRuntimeSerialNumber ? std::nullopt : std::optional{CRhinoObjRef{drag.excluded.document, std::bit_cast<ON_UUID>(drag.excluded.id)}},
                         .draw_bounds = bounds,
-                        .snap_points = points_of(reader, drag.snap_points, outer),
-                        .construction_points = points_of(reader, drag.construction_points, outer),
+                        .snap_points = points(drag.snap_points) | std::ranges::to<std::vector>(),
+                        .construction_points = points(drag.construction_points) | std::ranges::to<std::vector>(),
                         .previews = scene::slice(rows.objects, drag.previews)
                                     | std::views::transform([document](const ON_UUID& id) { return values::borrowed(CRhinoObject::FromId(document, id)); })
                                     | std::views::join
@@ -232,9 +214,8 @@ auto settings_of(const scene::Reader& reader, std::span<const Motion_start> star
 
 Snap_exclusions::Snap_exclusions(const Settings& settings) {
     const auto named = std::views::filter([](const CRhinoObjRef& object) { return object.ObjectUuid() != ON_nil_uuid; });
-    const auto exclude = [this](const CRhinoObjRef& object) { objects_[object.DocumentRuntimeSerialNumber()].insert(object.ObjectUuid()); };
-    std::ranges::for_each(settings.excluded | named, exclude);
-    std::ranges::for_each(settings.previews | named, exclude);
+    std::ranges::for_each(std::views::concat(std::ranges::ref_view{settings.excluded}, settings.previews) | named,
+        [this](const CRhinoObjRef& object) { objects_[object.DocumentRuntimeSerialNumber()].insert(object.ObjectUuid()); });
 }
 
 auto Snap_exclusions::allows(const CRhinoGetPoint& getter) const -> bool {
@@ -319,9 +300,8 @@ auto permits(const Settings& settings, CRhinoGetPoint& getter) -> void {
     std::ranges::for_each(settings.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
     getter.PermitObjectSnap(permit(rhino_drag_flags_object_snap));
     getter.PermitOrthoSnap(permit(rhino_drag_flags_ortho));
-    constexpr auto skip_line = [](CRhinoGetPoint&, const ON_3dPoint&) static noexcept {};
-    constexpr auto draw_line = [](CRhinoGetPoint& target, const ON_3dPoint& base) static { target.DrawLineFromPoint(base, TRUE); };
-    std::ranges::for_each(settings.base, [&](const ON_3dPoint& base) { (settings.sets(rhino_drag_flags_tracking_line) ? draw_line : skip_line)(getter, base); });
+    auto tracking = std::ranges::ref_view{settings.base} | std::views::filter([&settings](const ON_3dPoint&) { return settings.sets(rhino_drag_flags_tracking_line); });
+    std::ranges::for_each(tracking, [&getter](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
     getter.PermitFromOption(permit(rhino_drag_flags_from));
     getter.PermitTabMode(settings.sets(rhino_drag_flags_tab));
     const auto curve_marks = permit(rhino_drag_flags_curve_marks);
@@ -341,8 +321,9 @@ Defined_drag::Defined_drag(Subject& subject)
     : subject_{subject} {
     AcceptNumber(true);
     ConstrainDistanceFromBasePoint(0.0);
-    point_aids(Settings{}, *this);
-    permits(Settings{}, *this);
+    const Settings defaults{};
+    point_aids(defaults, *this);
+    permits(defaults, *this);
     SetCommandPrompt(subject.prompt());
 }
 

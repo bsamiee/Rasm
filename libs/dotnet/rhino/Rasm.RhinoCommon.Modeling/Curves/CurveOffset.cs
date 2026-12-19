@@ -148,8 +148,12 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             OnSurface { Surface: var surface, Reach: double distance } => Along(surface, distance),
             OnSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying } =>
                 IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2)).Bind(heights => Variable(surface, heights)),
-            OffSurface { Reach: ValueTuple<Law, Spacing>, Tangent: true } =>
-                IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, this)),
+            OffSurface { Reach: ValueTuple<Law, Spacing> varying, Tangent: true } off =>
+                from heights in IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2))
+                let distance = heights[0].Height
+                from constant in IO.lift(Fault.Unless(heights.ForAll(row => row.Height == distance), RhinoReason.Unsupported, off))
+                from tangent in Raised(off, distance)
+                select tangent,
             OffSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying, MaxRefinements: var maxRefinements } =>
                 (from limit in IO.lift(Fault.Unless(maxRefinements.ForAll(static value => value > 0), RhinoReason.OutOfRange, maxRefinements).Map(_ => (uint)maxRefinements.IfNone(0)))
                  from heights in IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2))
@@ -160,12 +164,11 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                      .Map(parameter => new rhino_height { parameter = parameter, distance = row.Height })))
                  from token in cancelToken
                  from offset in IO.lift(() => Native.Cancelable(cancellation => Native.Geometry<Curve>(this, made => {
-                     rhino_height[] rows = [.. stations];
-                     fixed (rhino_height* first = rows) {
+                     fixed (rhino_height* first = stations.AsSpan()) {
                          rhino_curve_offset request = new() {
                              surface = (void*)Interop.NativeGeometryConstPointer(surface),
                              heights = first,
-                             height_count = (nuint)rows.Length,
+                             height_count = (nuint)stations.Count,
                              tolerance = tolerance,
                          };
                          return ModelingNative.rhino_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(path), &request, limit, cancellation, (void**)made);

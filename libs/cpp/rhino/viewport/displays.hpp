@@ -1,7 +1,5 @@
 #pragma once
 
-#include <magic_enum/magic_enum.hpp>
-
 #include <array>
 #include <atomic>
 #include <bit>
@@ -13,15 +11,14 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "data/handles/slot_map.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/buffers.h"
 #include "rhino/values/callbacks.hpp"
-#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
@@ -30,26 +27,6 @@
 #include "rhino/viewport/frames.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
-
-extern "C" auto create_native_pen(std::int32_t color,
-    std::int32_t halo,
-    ON::LineCapStyle cap,
-    ON::LineJoinStyle join,
-    int pattern_count,
-    const float* _Nullable pattern,
-    float offset,
-    float scale,
-    bool by_segment,
-    bool autoscale,
-    bool world_lengths,
-    int thickness_space,
-    float thickness,
-    float taper_position,
-    float taper_thickness,
-    float end_thickness,
-    float halo_thickness) noexcept -> CRhinoDisplayPen* _Nonnull asm("_CRhinoDisplayPen_New");
-
-extern "C" auto destroy_native_pen(CRhinoDisplayPen* _Nonnull pen) noexcept -> void asm("_CRhinoDisplayPen_Delete");
 
 namespace rhino::viewport {
 
@@ -69,7 +46,7 @@ struct Bitmap {
 };
 
 struct Release_pen {
-    static auto operator()(CRhinoDisplayPen* _Nonnull pen) noexcept -> void { destroy_native_pen(pen); }
+    static auto operator()(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;
 };
 
 struct Release_path {
@@ -109,6 +86,13 @@ struct Path {
 
 struct Drawing : std::variant<Bitmap, Path> {
     using variant::variant;
+
+    auto bitmap() const& [[clang::lifetimebound]] -> std::optional<const Bitmap&> {
+        return visit<std::optional<const Bitmap&>>(values::Overloaded{
+            [](const Bitmap& image) static -> const Bitmap& { return image; },
+            [](const Path&) static { return std::nullopt; }
+        });
+    }
 };
 
 // --- [PIPELINES]
@@ -186,6 +170,22 @@ struct Settings {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+class Offscreen {
+public:
+    auto draw(CRhinoDoc& document,
+        const CRhinoViewport& source,
+        const ON_Viewport& camera,
+        const CDisplayPipelineAttributes& attributes,
+        std::optional<const ObjectArray&> subjects = std::nullopt,
+        std::span<const ON_PlaneEquation> sections = {},
+        std::optional<const rhino_frame_mask&> mask = std::nullopt) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
+
+private:
+    CRhinoViewport target_{};
+    CRhinoDib bitmap_{};
+    std::unique_ptr<CRhinoDisplayPipeline> pipeline_{};
+};
+
 struct Displays {
     static constexpr std::uint32_t pool_count{5U};
 
@@ -214,44 +214,36 @@ struct Displays {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LOOKUPS]
+
+inline auto viewport_of(unsigned int serial) -> std::optional<CRhinoViewport&> { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); }
+
+inline auto viewport_of(const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
+    return values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing);
+}
+
+inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
+    return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
+}
+
 // --- [DEPTH]
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
+
+// --- [IMAGES]
+
+auto drawable(ON_2iSize size) -> bool;
+
+auto capture_viewport(const CRhinoDoc& doc, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
+
+auto deliver_image(CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
 
 auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
     -> std::expected<void, values::Rhino_error>;
 
 // --- [DRAWINGS]
 
-inline auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDisplayPen, Release_pen>, values::Rhino_error> {
-    const bool stated = std::in_range<int>(pen.pattern_count) && std::in_range<std::underlying_type_t<ON::LineCapStyle>>(pen.cap) && std::in_range<std::underlying_type_t<ON::LineJoinStyle>>(pen.join)
-                        && magic_enum::enum_contains<ON::coordinate_system>(pen.thickness_space);
-    return values::require(stated, values::Rhino_error::invalid).and_then([&pen] {
-        return values::build_from(
-            [&pen](std::span<const float> pattern, ON::LineCapStyle cap, ON::LineJoinStyle join) {
-                return std::unique_ptr<CRhinoDisplayPen, Release_pen>{create_native_pen(std::bit_cast<std::int32_t>(pen.color.argb),
-                    std::bit_cast<std::int32_t>(pen.halo.argb),
-                    cap,
-                    join,
-                    static_cast<int>(pattern.size()),
-                    pattern.empty() ? nullptr : pattern.data(),
-                    pen.pattern_offset,
-                    pen.pattern_scale,
-                    pen.pattern_by_segment,
-                    pen.pattern_autoscale,
-                    pen.pattern_world_lengths,
-                    static_cast<int>(pen.thickness_space),
-                    pen.thickness,
-                    pen.taper_position,
-                    pen.taper_thickness,
-                    pen.end_thickness,
-                    pen.halo_thickness)};
-            },
-            values::elements_of(pen.pattern, pen.pattern_count),
-            values::enumerator_of(static_cast<ON::LineCapStyle>(pen.cap)),
-            values::enumerator_of(static_cast<ON::LineJoinStyle>(pen.join)));
-    });
-}
+auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDisplayPen, Release_pen>, values::Rhino_error>;
 
 auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error>;
 

@@ -23,32 +23,30 @@ namespace {
 
 class Work final : public CRhinoGetCancel::Task {
 public:
-    explicit Work(rhino_work job) noexcept
-        : job_{job} {}
+    Work(rhino_work job, rhino_status& outcome) noexcept
+        : job_{job}, outcome_{outcome} {}
 
     auto Run(ON_Terminator* terminator) -> bool override {
-        outcome_ = values::contain(rhino_status_failed, [&] {
+        outcome_.get() = values::contain(rhino_status_failed, [&] {
             return job_.run(
                 job_.context, {.context = terminator, .requested = [](void* _Nullable context) static { return ON_Terminator::TerminationRequested(static_cast<ON_Terminator*>(context)); }});
         });
-        return outcome_ == rhino_status_done;
+        return outcome_.get() == rhino_status_done;
     }
-
-    auto outcome() const noexcept -> rhino_status { return outcome_; }
 
 private:
     rhino_work job_;
-    rhino_status outcome_{rhino_status_declined};
+    std::reference_wrapper<rhino_status> outcome_;
 };
 
 auto run(std::optional<std::int32_t> limit, const CRhinoDoc& document, const ON_wString& prompt, std::span<const rhino_work> tasks) -> std::expected<void, values::Rhino_error> {
     return values::require(!tasks.empty() && std::ranges::none_of(tasks, [](const rhino_work& job) static { return job.run == nullptr; }), values::Rhino_error::invalid).and_then([&] {
+        std::vector<rhino_status> outcomes(tasks.size(), rhino_status_declined);
+        const auto work = [](rhino_work job, rhino_status& outcome) { return std::make_shared<Work>(job, outcome); };
+        const auto jobs = std::views::zip_transform(work, tasks, outcomes) | std::ranges::to<std::vector<std::shared_ptr<CRhinoGetCancel::Task>>>();
         CRhinoGetCancel getter;
         std::ranges::for_each(limit, std::bind_front(&CRhinoGetCancel::SetMaxConcurrentTasks, &getter));
-        const auto works = tasks | std::views::transform([](rhino_work job) static { return std::make_shared<Work>(job); }) | std::ranges::to<std::vector>();
-        return values::require(getter.Run(prompt.Array(), works | std::ranges::to<std::vector<std::shared_ptr<CRhinoGetCancel::Task>>>(), &document), values::Rhino_error::declined).and_then([&] {
-            return values::each(works | std::views::transform([](const std::shared_ptr<Work>& work) static { return work->outcome(); }), values::outcome_of);
-        });
+        return values::require(getter.Run(prompt.Array(), jobs, &document), values::Rhino_error::declined).and_then([&] { return values::each(outcomes, values::outcome_of); });
     });
 }
 

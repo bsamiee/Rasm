@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Settings;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -43,9 +44,7 @@ public closed record DepthSource {
     internal IO<DepthReading> Open(RhinoDoc doc)
         => this switch {
             Drawn { Viewport: var target, Size: var size, Region: var region, IncludeColor: var color } => (
-                from valid in IO.lift(Fault.Unless(size.ForAll(Fits) && region.ForAll(area => Fits(area.Size)
-                    && area.X >= 0 && area.Y >= 0 && Viewports.ContainsPixels(area)
-                    && size.ForAll(extent => new Rectangle(System.Drawing.Point.Empty, extent).Contains(area))), RhinoReason.OutOfRange, (size, region)))
+                from valid in IO.lift(Fault.Unless(Fits(size, region), RhinoReason.OutOfRange, (size, region)))
                 from row in Viewports.Resolve(doc, target)
                 from read in Scopes.Acquired(IO.lift(() => Read(doc.RuntimeSerialNumber, row.Id, region, size, color)),
                     static reading => reading.Picture.Bind(static color => color.Match(Some: bitmap => IO.lift(bitmap.Dispose), None: () => unitIO)))
@@ -54,10 +53,8 @@ public closed record DepthSource {
             Captured { Viewport: var target, Steps: var steps, Region: var region } => (
                 from row in Viewports.Resolve(doc, target)
                 let size = row.Viewport.Size
-                let frame = new Rectangle(System.Drawing.Point.Empty, size)
-                let area = region.IfNone(frame)
-                from valid in IO.lift(Fault.Unless(Fits(size) && Fits(area.Size) && Viewports.ContainsPixels(area) && frame.Contains(area),
-                    RhinoReason.OutOfRange, (size, area)))
+                let area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, size))
+                from valid in IO.lift(Fault.Unless(Fits(Some(size), region), RhinoReason.OutOfRange, (size, area)))
                 from risky in use(static () => new RiskyAction(nameof(ZBufferCapture)))
                 from capture in use(() => new ZBufferCapture(row.Viewport))
                 from staged in EditStage.InPlace<ZBufferCapture>().Apply(capture, steps)
@@ -90,6 +87,9 @@ public closed record DepthSource {
            });
 
     private static bool Fits(Size size) => size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength;
+
+    private static bool Fits(Option<Size> size, Option<Rectangle> region)
+        => size.ForAll(Fits) && region.ForAll(area => Fits(area.Size) && RenderRegion.Fits(area, size.IfNone(new Size(int.MaxValue, int.MaxValue))));
 
     private static unsafe Fin<DepthReading> Read(uint document, Guid viewport, Option<Rectangle> region, Option<Size> size, bool color)
         => Native.Sent(region, area => Native.Rows<rhino_depth_frame, Fin<DepthReading>>(
@@ -144,7 +144,7 @@ public closed record DepthSource {
     // --- [SCENES]
 
     private static unsafe Fin<nint> Created(Computed computed, ViewportInfo projection)
-        => Native.Value<nint>(typeof(Computed), scene => {
+        => Native.Value<nint>(computed.Size, scene => {
             Seq<Seq<Plane>> regions = computed.InwardClippingRegions;
             Plane[] sides = [.. regions.Bind(static region => region)];
             fixed (Plane* planes = sides)
@@ -184,7 +184,6 @@ public closed record DepthSource {
             uint[] ids = GC.AllocateUninitializedArray<uint>(depths.Length);
             Fin<Unit>[] outcomes = new Fin<Unit>[bands];
             await Parallel.ForAsync(0, bands, new ParallelOptions { CancellationToken = environment.Token, MaxDegreeOfParallelism = workers }, (band, token) => {
-                token.ThrowIfCancellationRequested();
                 int top = (int)((long)size.Height * band / bands);
                 int bottom = (int)((long)size.Height * (band + 1) / bands);
                 outcomes[band] = Band(scene, size, top, bottom - top, depths, ids, token);
@@ -196,8 +195,10 @@ public closed record DepthSource {
 
     private static unsafe Fin<Unit> Band(nint scene, Size size, int top, int rows, double[] depths, uint[] ids, CancellationToken token)
         => Native.Cancelable(cancellation => Native.Value<Unit>((size, top, rows), _ => {
-            fixed (double* depth = depths.AsSpan(size.Width * top, size.Width * rows))
-            fixed (uint* hits = ids.AsSpan(size.Width * top, size.Width * rows))
-                return HostNative.rhino_depth_scene_render_interruptible((rhino_depth_scene*)scene, (uint)top, (uint)rows, depth, hits, (nuint)size.Width * (nuint)rows, cancellation);
+            int start = size.Width * top;
+            int count = size.Width * rows;
+            fixed (double* depth = depths.AsSpan(start, count))
+            fixed (uint* hits = ids.AsSpan(start, count))
+                return HostNative.rhino_depth_scene_render_interruptible((rhino_depth_scene*)scene, (uint)top, (uint)rows, depth, hits, (nuint)count, cancellation);
         }), token);
 }

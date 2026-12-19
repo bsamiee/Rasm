@@ -11,23 +11,23 @@
 TEST_CASE_METHOD(test::Headless_document, "An unusable dimension layer leaves the previous assignment intact", "[rhino][document]") {
     REQUIRE(ready());
     auto& table = document()->m_layer_table;
-    const int current = table.AddLayer();
-    REQUIRE(current >= 0);
-    const auto id = table[current].Id();
+    const auto add = [&table](bool reference) {
+        const int index = table.AddLayer(reference);
+        REQUIRE(index >= 0);
+        return std::pair{index, table[index].Id()};
+    };
+    const auto id = add(false).second;
     auto& properties = document()->Properties();
     properties.SetUseDimensionLayer(true, id);
     SECTION("A reference layer is present but cannot receive dimensions") {
-        const int reference = table.AddLayer(true);
-        REQUIRE(reference >= 0);
-        REQUIRE(table[reference].IsReference());
-        CHECK(rhino_dimension_layer_set(serial(), std::bit_cast<rhino_uuid>(table[reference].Id())) == rhino_status_invalid);
+        const auto [index, reference] = add(true);
+        REQUIRE(table[index].IsReference());
+        CHECK(rhino_dimension_layer_set(serial(), std::bit_cast<rhino_uuid>(reference)) == rhino_status_invalid);
     }
     SECTION("An id left behind by a deleted layer is missing") {
-        const int removed = table.AddLayer();
-        REQUIRE(removed >= 0);
-        const auto stale = std::bit_cast<rhino_uuid>(table[removed].Id());
-        REQUIRE(table.DeleteLayers(1, &removed, true) == 1);
-        CHECK(rhino_dimension_layer_set(serial(), stale) == rhino_status_missing);
+        const auto [index, stale] = add(false);
+        REQUIRE(table.DeleteLayers(1, &index, true) == 1);
+        CHECK(rhino_dimension_layer_set(serial(), std::bit_cast<rhino_uuid>(stale)) == rhino_status_missing);
     }
     CHECK(properties.UseDimensionLayer());
     CHECK(properties.DimensionLayerId() == id);

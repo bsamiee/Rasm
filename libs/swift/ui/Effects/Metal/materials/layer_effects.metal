@@ -20,9 +20,8 @@ static inline auto glow_coverage(const float distance, const float radius) -> fl
 }
 
 static inline auto stroke_coverage(const float distance, const float width, const shader_stroke_position position) -> float {
-    const float low = -metal::max(width, 0.0F) * (1.0F - 0.5F * float(position));
-    const float high = low + metal::max(width, 0.0F);
-    return metal::saturate(high + 0.5F - distance) - metal::saturate(low + 0.5F - distance);
+    const float2 ends = metal::saturate(0.5F - distance + metal::max(width, 0.0F) * (0.5F * float(position) - float2(0.0F, 1.0F)));
+    return ends.x - ends.y;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -71,30 +70,25 @@ static inline auto stroke_coverage(const float distance, const float width, cons
         return within ? field.sample(linear, position + 0.5F).x : edt_unbounded;
     };
     const auto enabled = [&](const shader_layer_effect_flags flag) { return (styles.flags & flag) != 0U; };
-    const auto layer = [&](const shader_layer_effect_flags flag, const float4 color, const auto coverage) { return enabled(flag) ? premultiply(color, coverage()) : float4(0.0F); };
-    const float4 shadow = layer(shader_layer_effect_flags_drop_shadow, float4(colors[0]), [&] {
-        return layer_coverage_falloff(shadow_coverage(shifted(styles.drop_shadow_offset), styles.drop_shadow_radius), styles.drop_shadow_falloff);
-    });
-    const float4 glow = layer(shader_layer_effect_flags_outer_glow, float4(colors[2]), [&] {
-        return (1.0F - inside) * layer_coverage_falloff(glow_coverage(distance, styles.outer_glow_radius), styles.outer_glow_falloff);
-    });
+    const auto shadowed = [&](const float2 offset, const float radius) { return shadow_coverage(shifted(offset), radius); };
+    const auto layer = [&](const shader_layer_effect_flags flag, const float4 color, const float share, const float falloff, const auto coverage) {
+        return enabled(flag) ? premultiply(color, share * layer_coverage_falloff(coverage(), falloff)) : float4(0.0F);
+    };
+    const float4 shadow = layer(shader_layer_effect_flags_drop_shadow, colors[0], 1.0F, styles.drop_shadow_falloff, [&] { return shadowed(styles.drop_shadow_offset, styles.drop_shadow_radius); });
+    const float4 glow = layer(shader_layer_effect_flags_outer_glow, colors[2], 1.0F - inside, styles.outer_glow_falloff, [&] { return glow_coverage(distance, styles.outer_glow_radius); });
     const float4 backdrop = blend_normal_premul(shadow, glow);
-    const float inner_shifted =
-        enabled(shader_layer_effect_flags_inner_shadow) || enabled(shader_layer_effect_flags_satin) ? shadow_coverage(shifted(styles.inner_shadow_offset), styles.inner_shadow_radius) : 0.0F;
-    const float4 inner_shadow = layer(shader_layer_effect_flags_inner_shadow, float4(colors[1]), [&] { return inside * layer_coverage_falloff(1.0F - inner_shifted, styles.inner_shadow_falloff); });
-    const float4 inner_glow =
-        layer(shader_layer_effect_flags_inner_glow, float4(colors[3]), [&] { return inside * layer_coverage_falloff(glow_coverage(-distance, styles.inner_glow_radius), styles.inner_glow_falloff); });
-    const float4 satin = layer(shader_layer_effect_flags_satin, float4(colors[1]), [&] {
-        const float contrast = metal::abs(inner_shifted - shadow_coverage(shifted(-styles.inner_shadow_offset), styles.inner_shadow_radius));
-        return inside * layer_coverage_falloff(contrast, styles.inner_shadow_falloff);
-    });
+    const bool inset = enabled(shader_layer_effect_flags_inner_shadow) || enabled(shader_layer_effect_flags_satin);
+    const float inner = inset ? shadowed(styles.inner_shadow_offset, styles.inner_shadow_radius) : 0.0F;
     const float lighting = metal::dot(sample.yz, styles.facing);
-    const float4 bevel = layer(shader_layer_effect_flags_bevel, float4(colors[lighting >= 0.0F ? 5 : 6]), [&] {
-        return inside * metal::abs(lighting) * layer_coverage_falloff(glow_coverage(-distance, styles.bevel_depth), styles.bevel_falloff);
-    });
+    const float4 inner_shadow = layer(shader_layer_effect_flags_inner_shadow, colors[1], inside, styles.inner_shadow_falloff, [&] { return 1.0F - inner; });
+    const float4 inner_glow = layer(shader_layer_effect_flags_inner_glow, colors[3], inside, styles.inner_glow_falloff, [&] { return glow_coverage(-distance, styles.inner_glow_radius); });
+    const float4 satin =
+        layer(shader_layer_effect_flags_satin, colors[1], inside, styles.inner_shadow_falloff, [&] { return metal::abs(inner - shadowed(-styles.inner_shadow_offset, styles.inner_shadow_radius)); });
+    const float4 bevel =
+        layer(shader_layer_effect_flags_bevel, colors[lighting >= 0.0F ? 5 : 6], inside * metal::abs(lighting), styles.bevel_falloff, [&] { return glow_coverage(-distance, styles.bevel_depth); });
     const float4 interior = blend_normal_premul(blend_normal_premul(blend_normal_premul(inner_shadow, inner_glow), satin), bevel);
     const float3 tinted = blend_normal_premul(base, float4(interior.rgb * base.a, interior.a)).rgb;
     const float4 styled = blend_normal_premul(backdrop, float4(tinted, base.a));
-    const float4 stroke = layer(shader_layer_effect_flags_stroke, float4(colors[4]), [&] { return stroke_coverage(distance, styles.stroke_width, styles.stroke_position); });
+    const float4 stroke = layer(shader_layer_effect_flags_stroke, colors[4], 1.0F, 1.0F, [&] { return stroke_coverage(distance, styles.stroke_width, styles.stroke_position); });
     output.write(display_encoded_premultiplied(blend_normal_premul(styled, stroke), formats.destination), gid);
 }

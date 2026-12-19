@@ -6,7 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdint>
+#include <cstddef>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -27,6 +27,16 @@ constexpr rhino_cage box{
     .unit_to_world = {.xform = {4.0, 0.0, 0.0, 1.0, 0.0, 6.0, 0.0, 2.0, 0.0, 0.0, 8.0, 3.0, 0.0, 0.0, 0.0, 1.0}}, .order = {2, 3, 2}, .cv_count = {2, 3, 4}, .rational = false, .reserved = {}
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto cage_of(const rhino_cage& dimensions, std::span<const double> points = {}, std::span<const double> knots = {}) -> rhino_cage_definition {
+    return {
+        .dimensions = dimensions, .homogeneous_points = points.data(), .coordinate_count = points.size(), .knots = knots.data(), .knot_count = knots.size(), .localizers = nullptr, .localizer_size = 0U
+    };
+}
+
+auto control_of(const rhino_cage_definition& cage) -> rhino_control_definition { return {.kind = rhino_control_kind_cage, .reserved = 0U, .geometry = {.cage = cage}}; }
+
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -42,11 +52,7 @@ TEST_CASE("An unrepresentable grid or impossible spline order cannot publish a p
     auto definition = box;
     std::span{definition.cv_count}[axis] = count;
     std::span{definition.order}[axis] = order;
-    const rhino_control_definition description{
-        .kind = rhino_control_kind_cage,
-        .reserved = 0U,
-        .geometry = {.cage = {.dimensions = definition, .homogeneous_points = nullptr, .coordinate_count = 0U, .knots = nullptr, .knot_count = 0U, .localizers = nullptr, .localizer_size = 0U}}
-    };
+    const auto description = control_of(cage_of(definition));
     ON_Point sentinel;
     void* output = &sentinel;
     CHECK(rhino_morph_control_create(&description, nullptr, 0U, &output) == want);
@@ -59,15 +65,14 @@ TEST_CASE("Inserting a knot on any rational cage axis preserves the map between 
     ON_NurbsCage cage;
     REQUIRE(cage.Create(bounds, 2, 3, 2, 2, 3, 4));
     REQUIRE(cage.MakeRational());
-    const auto [r, s, t] = std::array{cage.CVCount(0), cage.CVCount(1), cage.CVCount(2)};
-    const auto lattice = std::views::indices(r * s * t) | std::views::transform([s, t](int index) { return std::array{index / (s * t), index / t % s, index % t}; });
-    const auto point_at = [](int iu, int iv, int iw) { return ON_3dPoint{1.0 + (4.0 * iu), 2.0 + (3.0 * iv), 3.0 + (2.0 * iw) + (iu * iv)}; };
-    const auto weight_at = [](int iu, int iv, int iw) { return 1.0 + iu + (2.0 * iv) + (3.0 * iw); };
-    std::ranges::for_each(lattice, [&](const auto& indices) {
-        const auto& [iu, iv, iw] = indices;
-        const auto point = point_at(iu, iv, iw);
-        const auto weight = weight_at(iu, iv, iw);
-        REQUIRE(cage.SetCV(iu, iv, iw, ON_4dPoint{point.x * weight, point.y * weight, point.z * weight, weight}));
+    const auto s = cage.CVCount(1);
+    const auto t = cage.CVCount(2);
+    const auto point_at = [](int iu, int iv, int iw) static { return ON_3dPoint{1.0 + (4.0 * iu), 2.0 + (3.0 * iv), 3.0 + (2.0 * iw) + (iu * iv)}; };
+    std::ranges::for_each(std::views::indices(cage.CVCount()), [&](int index) {
+        const auto [iu, iv, iw] = std::array{index / (s * t), index / t % s, index % t};
+        const double weight = 1.0 + iu + (2.0 * iv) + (3.0 * iw);
+        const auto weighted = weight * point_at(iu, iv, iw);
+        REQUIRE(cage.SetCV(iu, iv, iw, ON_4dPoint{weighted.x, weighted.y, weighted.z, weight}));
     });
     REQUIRE(cage.IsValid());
     rhino_cage received{};
@@ -83,15 +88,7 @@ TEST_CASE("Inserting a knot on any rational cage axis preserves the map between 
         const auto& [axis, end] = entry;
         CHECK_THAT((frame * axis - (end - origin)).Length(), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
     });
-    const rhino_cage_definition original{
-        .dimensions = received,
-        .homogeneous_points = values.Array(),
-        .coordinate_count = values.UnsignedCount(),
-        .knots = knots.Array(),
-        .knot_count = knots.UnsignedCount(),
-        .localizers = nullptr,
-        .localizer_size = 0U
-    };
+    const auto original = cage_of(received, values, knots);
     rhino_cage refined{};
     ON_SimpleArray<double> coordinates;
     ON_SimpleArray<double> parameters;
@@ -101,21 +98,7 @@ TEST_CASE("Inserting a knot on any rational cage axis preserves the map between 
     REQUIRE(rhino_cage_refine(&original, direction, knot, multiplicity, &refined, &coordinates, &parameters) == rhino_status_done);
     std::ranges::for_each(std::views::indices(3),
         [&](int axis) { CHECK(std::span{refined.cv_count}[static_cast<std::size_t>(axis)] == cage.CVCount(axis) + (axis == direction && sample_knot.has_value() ? multiplicity : 0)); });
-    const rhino_control_definition description{
-        .kind = rhino_control_kind_cage,
-        .reserved = 0U,
-        .geometry = {
-            .cage = {
-                .dimensions = refined,
-                .homogeneous_points = coordinates.Array(),
-                .coordinate_count = coordinates.UnsignedCount(),
-                .knots = parameters.Array(),
-                .knot_count = parameters.UnsignedCount(),
-                .localizers = nullptr,
-                .localizer_size = 0U
-            }
-        }
-    };
+    const auto description = control_of(cage_of(refined, coordinates, parameters));
     std::unique_ptr<ON_Geometry> made;
     REQUIRE(rhino_morph_control_create(&description, nullptr, 0U, std::out_ptr(made)) == rhino_status_done);
     const auto* control = ON_MorphControl::Cast(made.get());
@@ -135,7 +118,7 @@ TEST_CASE("A flat cage section spans its parallelogram at either end of the cage
     const ON_3dVector along{2.0, 6.0, 0.0};
     auto dimensions = box;
     dimensions.unit_to_world = std::bit_cast<rhino_xform>(ON_Xform{origin, across, along, ON_3dVector::ZeroVector});
-    const rhino_cage_definition cage{.dimensions = dimensions, .homogeneous_points = nullptr, .coordinate_count = 0U, .knots = nullptr, .knot_count = 0U, .localizers = nullptr, .localizer_size = 0U};
+    const auto cage = cage_of(dimensions);
     SECTION("A parameter at either end of the domain spans the parallelogram in its plane") {
         const auto parameter = GENERATE(0.0, 1.0);
         CAPTURE(parameter);
@@ -177,11 +160,7 @@ TEST_CASE("A morph retains the support and falloff of its localizer after the co
                 },
                 {full, full, attenuated}}}));
     const rhino_localizer localizer{.kind = kind, .reserved = 0U, .support_distance = 1.0, .falloff_distance = 2.0, .shape = shape};
-    const rhino_control_definition description{
-        .kind = rhino_control_kind_cage,
-        .reserved = 0U,
-        .geometry = {.cage = {.dimensions = box, .homogeneous_points = nullptr, .coordinate_count = 0U, .knots = nullptr, .knot_count = 0U, .localizers = nullptr, .localizer_size = 0U}}
-    };
+    const auto description = control_of(cage_of(box));
     std::unique_ptr<ON_Geometry> made;
     REQUIRE(rhino_morph_control_create(&description, &localizer, 1U, std::out_ptr(made)) == rhino_status_done);
     auto* control = ON_MorphControl::Cast(made.get());

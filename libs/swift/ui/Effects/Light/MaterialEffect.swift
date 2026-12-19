@@ -133,8 +133,7 @@ public struct MaterialEffect: DrawnEffect {
         try output.validateWrite(inputs: textures.compactMap(\.self), device: device)
         let material = material(scale: metersPerPoint, illuminated: channels == .lit, hasSource: source != nil, context: context)
         let buffers: [Pass.Argument] = [.value(EffectFrameRecord(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
-        let tiles = Pass.Grid.threads(MTLSize(width: output.width, height: output.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-        let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)], grid: tiles)
+        let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(material.function.name)")
     }
 

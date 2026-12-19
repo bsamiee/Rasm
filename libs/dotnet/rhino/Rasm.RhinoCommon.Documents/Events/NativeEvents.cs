@@ -52,18 +52,16 @@ public static class EventRow {
 public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>> Document, params Seq<EventRow<TEvent>> Rows) where TEvent : class {
     public Option<Guid> Subject { get; init; }
 
-    public Option<bool> Inline { get; init; }
+    public bool Inline { get; init; } = true;
 
     public unsafe WatchedEvent<TCase> Of<TCase>() where TCase : class, TEvent {
         Type wanted = typeof(TCase);
         Seq<EventRow<TEvent>> selected = Rows.Filter(row => wanted.IsAssignableFrom(row.Case) || row.Case.IsAssignableFrom(wanted)).Strict();
         Seq<EventRow<TEvent>.Hosted> hosted = toSeq(selected.OfType<EventRow<TEvent>.Hosted>()).Strict();
         Seq<EventRow<TEvent>.Watched> watched = toSeq(selected.OfType<EventRow<TEvent>.Watched>()).Strict();
-        HashSet<Type> nativeOnly = toHashSet(watched.Filter(static row => row.Fallback.IsNone).Map(static row => row.Case));
-        bool covered = nativeOnly.IsSubsetOf(hosted.Map(static row => row.Case));
+        bool covered = watched.ForAll(row => row.Fallback.IsSome || hosted.Exists(source => source.Case == row.Case));
         ILookup<rhino_event_kind, Func<RaisedEvent, Option<TEvent>>> readers = watched.ToLookup(static row => row.Kind, static row => row.Read);
         ulong kinds = watched.Fold(0UL, static (mask, row) => mask | (1UL << (int)row.Kind));
-        bool answers = Inline.IfNone((kinds & EventWatches.InlineCallbackKinds) is not 0UL);
         HostEvent<TEvent> independent = Monoid.combine(hosted.Map(static row => row.Source));
         HostEvent<TEvent> managed = independent + Monoid.combine(watched.Choose(static row => row.Fallback));
 
@@ -79,7 +77,7 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
             false => Subscribe(managed, headless, deliver),
             true when watched.IsEmpty => Subscribe(independent, headless, deliver),
             true => Scopes.Attached(EventWatches.Register(
-                Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, answers = answers },
+                Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, answers = Inline },
                 raised => {
                     RaisedEvent copy = EventWatches.Read(raised);
                     return toSeq(readers[copy.Kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
@@ -92,17 +90,18 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
 public closed record ApplicationEvent {
     public sealed record LazyTimer : ApplicationEvent;
 
-    public sealed record ModelessDocumentChanged(Option<RhinoDoc> Previous) : ApplicationEvent;
+    public sealed record ModelessDocumentChanged(uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
 
-    public sealed record TargetDocumentChanged(Option<RhinoDoc> Previous) : ApplicationEvent;
+    public sealed record TargetDocumentChanged(uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
 
     public sealed record AliasesChanged(AliasChange Change, int Index, Option<CommandAlias> Previous) : ApplicationEvent;
 
     public static EventFamily<ApplicationEvent> Events { get; } = new(nameof(ApplicationEvent), static _ => Option<uint>.None,
         EventRow.Of<ApplicationEvent, LazyTimer>(rhino_event_kind.lazy_timer, static _ => Some(new LazyTimer())),
         EventRow.Of<ApplicationEvent, ModelessDocumentChanged>(rhino_event_kind.modeless_user_interface_doc_changed,
-            static raised => Some(new ModelessDocumentChanged(raised.Document))),
-        EventRow.Of<ApplicationEvent, TargetDocumentChanged>(rhino_event_kind.target_doc_changed, static raised => Some(new TargetDocumentChanged(raised.Document))),
+            static raised => Some(new ModelessDocumentChanged(raised.DocumentSerial, raised.Document))),
+        EventRow.Of<ApplicationEvent, TargetDocumentChanged>(rhino_event_kind.target_doc_changed,
+            static raised => Some(new TargetDocumentChanged(raised.DocumentSerial, raised.Document))),
         EventRow.Of<ApplicationEvent, AliasesChanged>(rhino_event_kind.alias_table, static raised => Some(new AliasesChanged(
             (AliasChange)raised.Value, raised.Index,
             Conversions.Present(raised.Previous is not 0, raised.Texts).Map(texts => new CommandAlias(texts.First, texts.Second, raised.Flag))))));
@@ -111,16 +110,6 @@ public closed record ApplicationEvent {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class EventWatches {
-
-    internal const ulong InlineCallbackKinds =
-        (1UL << (int)rhino_event_kind.delete_layer_check)
-        | (1UL << (int)rhino_event_kind.before_post_read_view_update)
-        | (1UL << (int)rhino_event_kind.display_update_begin)
-        | (1UL << (int)rhino_event_kind.display_update_ended)
-        | (1UL << (int)rhino_event_kind.content_blossom_begin)
-        | (1UL << (int)rhino_event_kind.content_blossom_end)
-        | (1UL << (int)rhino_event_kind.factory_deleting)
-        | (1UL << (int)rhino_event_kind.factory_deleted);
 
     // --- [REGISTRATION]
 

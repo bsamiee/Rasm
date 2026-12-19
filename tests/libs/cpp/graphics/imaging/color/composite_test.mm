@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <Metal/MTLTexture.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -12,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -27,141 +24,117 @@ extern "C" {
 #include "graphics/imaging/color/composite.h"
 }
 
-using test::metal::Buffer_binding;
-using test::metal::checked;
-using test::metal::Texture_binding;
-
+namespace imaging {
 namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr double fp32_tolerance = 2e-6;
-constexpr float unwritten = -9999.0F;
-constexpr std::array<float, 4> sentinel{unwritten, unwritten, unwritten, unwritten};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Masked_layer {
-    Composited_parameters composition;
-    std::array<imaging::Instruction<Mask_parameters>, 3> masks;
-};
-
-static_assert(offsetof(Masked_layer, masks) == sizeof(Composited_parameters));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto composite = [](std::span<const std::array<float, 4>> backdrop,
-                               std::span<const std::array<float, 4>> source,
-                               Composited_parameters parameters,
-                               metal_grid_origin origin = {}) static -> std::vector<std::array<float, 4>> {
-    @autoreleasepool {
-        REQUIRE(backdrop.size() == source.size());
-        REQUIRE(origin.x < source.size());
-        REQUIRE(origin.y == 0U);
-        const imaging::Image image{.extent = MTLSizeMake(source.size(), 1, 1)};
-        const auto& harness = image.gpu;
-        const std::vector initialized(source.size(), sentinel);
-        const auto output = checked(harness.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{initialized})));
-        const std::array textures{
-            Texture_binding{.index = 0, .texture = output},
-            Texture_binding{.index = 1, .texture = image.plane(backdrop, backdrop.size())},
-            Texture_binding{.index = 2, .texture = image.plane(source, source.size())}
-        };
-        const std::array bindings{
-            Buffer_binding{.index = 0, .buffer = checked(harness.upload(std::array{parameters}))}, Buffer_binding{.index = 1, .buffer = checked(harness.upload(std::array{origin}))}
-        };
-        checked(harness.dispatch("composited", MTLSizeMake(source.size() - origin.x, 1, 1), bindings, {}, textures));
-        return checked(harness.read_texture<std::array<float, 4>>(output));
-    }
+constexpr auto luminance = [](const auto& rgb) static { return 0.3F * rgb[0] + 0.59F * rgb[1] + 0.11F * rgb[2]; };
+
+constexpr auto composite = [](const Image& image,
+                               id<MTLTexture> backdrop,
+                               id<MTLTexture> source,
+                               Blending_mode_code mode,
+                               float opacity = 1,
+                               Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over) static {
+    const Composited_parameters layer{.mode = mode, .opacity = opacity, .alpha = alpha, .masks = 0};
+    return image.pass("composited", {backdrop, source}, {image.uniform(layer), image.uniform(metal_grid_origin{})});
 };
 
-}
+constexpr auto masked = []<std::size_t Count>(const Image& image, id<MTLTexture> backdrop, id<MTLTexture> matte, const std::array<Instruction<Mask_parameters>, Count>& masks) static {
+    struct Layer {
+        Composited_parameters composition;
+        std::array<Instruction<Mask_parameters>, Count> records;
+    };
+    static_assert(offsetof(Layer, records) == sizeof(Composited_parameters));
+    const Layer layer{.composition = {.mode = blending_mode_code_normal, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src, .masks = Count}, .records = masks};
+    return image.pass("composited", {backdrop, image.solid({1, 0, 0, 1}, image.extent.width)}, {image.uniform(layer), image.uniform(metal_grid_origin{})}, {matte});
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Separable blends follow their channel laws on both sides of half intensity", "[gpu][color]") {
+    static constexpr auto overlay = [](double under, double over) static { return under + (2 * over - 1) * std::min(under, 1 - under); };
+    static constexpr auto dodge = [](double under, double over) static { return under <= 0 ? 0.0 : under + over >= 1 ? 1.0 : under / (1 - over); };
+    static constexpr auto burn = [](double under, double over) static { return 1 - dodge(1 - under, 1 - over); };
     const auto [mode, evaluate] = GENERATE(table<Blending_mode_code, double (*)(double, double)>(
-        {{blending_mode_code_multiply, [](double backdrop, double source) { return backdrop * source; }},
-            {blending_mode_code_screen, [](double backdrop, double source) { return 1 - (1 - backdrop) * (1 - source); }},
-            {blending_mode_code_overlay, [](double backdrop, double source) { return backdrop + (2 * source - 1) * std::min(backdrop, 1 - backdrop); }},
-            {blending_mode_code_hard_light, [](double backdrop, double source) { return source + (2 * backdrop - 1) * std::min(source, 1 - source); }},
+        {{blending_mode_code_multiply, [](double under, double over) { return under * over; }},
+            {blending_mode_code_screen, [](double under, double over) { return 1 - (1 - under) * (1 - over); }},
+            {blending_mode_code_overlay, overlay},
+            {blending_mode_code_hard_light, [](double under, double over) { return overlay(over, under); }},
             {blending_mode_code_soft_light,
-                [](double backdrop, double source) {
-                    const auto x = backdrop - 0.25;
-                    const auto lifted = x < 0 ? 0.5 + x + 16 * x * x * x : std::sqrt(backdrop);
-                    return source < 0.5 ? std::lerp(backdrop * backdrop, backdrop, 2 * source) : std::lerp(backdrop, lifted, 2 * source - 1);
+                [](double under, double over) {
+                    const auto x = under - 0.25;
+                    const auto lifted = x < 0 ? 0.5 + x + 16 * x * x * x : std::sqrt(under);
+                    return over < 0.5 ? std::lerp(under * under, under, 2 * over) : std::lerp(under, lifted, 2 * over - 1);
                 }},
-            {blending_mode_code_darken, [](double backdrop, double source) { return std::min(backdrop, source); }},
-            {blending_mode_code_lighten, [](double backdrop, double source) { return std::max(backdrop, source); }},
-            {blending_mode_code_color_dodge, [](double backdrop, double source) { return backdrop <= 0            ? 0.0
-                                                                                         : backdrop + source >= 1 ? 1.0
-                                                                                                                  : backdrop / (1 - source); }},
-            {blending_mode_code_color_burn, [](double backdrop, double source) { return backdrop >= 1            ? 1.0
-                                                                                        : backdrop + source <= 1 ? 0.0
-                                                                                                                 : (backdrop + source - 1) / source; }},
-            {blending_mode_code_difference, [](double backdrop, double source) { return std::abs(source - backdrop); }},
-            {blending_mode_code_exclusion, [](double backdrop, double source) { return std::lerp(backdrop, 1 - backdrop, source); }},
-            {blending_mode_code_add, [](double backdrop, double source) { return backdrop + source; }},
-            {blending_mode_code_subtract, [](double backdrop, double source) { return backdrop - source; }},
-            {blending_mode_code_divide, [](double backdrop, double source) { return source > 0 ? backdrop / source : backdrop; }},
-            {blending_mode_code_linear_light, [](double backdrop, double source) { return backdrop + 2 * (source - 0.5); }},
-            {blending_mode_code_linear_burn, [](double backdrop, double source) { return backdrop - (1 - source); }},
-            {blending_mode_code_vivid_light,
-                [](double backdrop, double source) {
-                    return source <= 0   ? static_cast<double>(backdrop >= 1)
-                           : source >= 1 ? static_cast<double>(backdrop > 0)
-                                         : std::clamp(source < 0.5 ? (backdrop + 2 * source - 1) / (2 * source) : backdrop / (2 - 2 * source), 0.0, 1.0);
-                }},
-            {blending_mode_code_pin_light, [](double backdrop, double source) { return std::clamp(backdrop, 2 * source - 1, 2 * source); }},
-            {blending_mode_code_hard_mix, [](double backdrop, double source) { return static_cast<double>(backdrop >= 1 - source); }}}));
-    const auto ramp = [](int step) { return std::array{static_cast<float>(step) / 8, 1 - static_cast<float>(step) / 8, 0.375F, 1.0F}; };
-    const auto backdrop = std::views::indices(81) | std::views::transform([&](int pixel) { return ramp(pixel / 9); }) | std::ranges::to<std::vector>();
-    const auto source = std::views::indices(81) | std::views::transform([&](int pixel) { return ramp(pixel % 9); }) | std::ranges::to<std::vector>();
-    const auto actual = composite(backdrop, source, {.mode = mode, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0});
-    std::ranges::for_each(std::views::indices(source.size()), [&](std::size_t pixel) {
-        const auto channel = [&](std::size_t component) { return evaluate(static_cast<double>(backdrop[pixel][component]), static_cast<double>(source[pixel][component])); };
-        CAPTURE(mode, backdrop[pixel], source[pixel]);
-        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{channel(0), channel(1), channel(2), 1.0}, test::Tolerance{fp32_tolerance}));
+            {blending_mode_code_darken, [](double under, double over) { return std::min(under, over); }},
+            {blending_mode_code_lighten, [](double under, double over) { return std::max(under, over); }},
+            {blending_mode_code_color_dodge, dodge},
+            {blending_mode_code_color_burn, burn},
+            {blending_mode_code_difference, [](double under, double over) { return std::abs(over - under); }},
+            {blending_mode_code_exclusion, [](double under, double over) { return std::lerp(under, 1 - under, over); }},
+            {blending_mode_code_add, [](double under, double over) { return under + over; }},
+            {blending_mode_code_subtract, [](double under, double over) { return under - over; }},
+            {blending_mode_code_divide, [](double under, double over) { return over > 0 ? under / over : under; }},
+            {blending_mode_code_linear_light, [](double under, double over) { return under + 2 * (over - 0.5); }},
+            {blending_mode_code_linear_burn, [](double under, double over) { return under - (1 - over); }},
+            {blending_mode_code_vivid_light, [](double under, double over) { return over < 0.5 ? burn(under, 2 * over) : dodge(under, 2 * over - 1); }},
+            {blending_mode_code_pin_light, [](double under, double over) { return std::clamp(under, 2 * over - 1, 2 * over); }},
+            {blending_mode_code_hard_mix, [](double under, double over) { return static_cast<double>(under >= 1 - over); }}}));
+    constexpr NSUInteger intervals = 8;
+    const auto ramp = [](NSUInteger step) static {
+        const float level = static_cast<float>(step) / intervals;
+        return std::array{level, 1 - level, 0.375F, 1.0F};
+    };
+    with_image(intervals + 1, intervals + 1, [&](const Image& image) {
+        const auto backdrop = image.plane(image.extent.width, image.extent.height, [&](NSUInteger, NSUInteger y) { return ramp(y); });
+        const auto source = image.plane(image.extent.width, image.extent.height, [&](NSUInteger x, NSUInteger) { return ramp(x); });
+        image.each_pixel(composite(image, backdrop, source, mode), [&](NSUInteger x, NSUInteger y, const auto& pixel) {
+            const auto under = ramp(y);
+            const auto over = ramp(x);
+            const auto channel = [&](std::size_t component) { return evaluate(double(under[component]), double(over[component])); };
+            CAPTURE(mode, under, over);
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{channel(0), channel(1), channel(2), 1.0}, test::Tolerance{fp32_tolerance}));
+        });
     });
 }
 
 TEST_CASE("A component blend takes hue, chroma and luminance from their designated layers", "[gpu][color]") {
-    const auto [mode, hue, chroma, light] = GENERATE(table<Blending_mode_code, int, int, int>(
-        {{blending_mode_code_hue, 1, 0, 0},
-            {blending_mode_code_saturation, 0, 1, 0},
-            {blending_mode_code_color, 1, 1, 0},
-            {blending_mode_code_luminosity, 0, 0, 1},
-            {blending_mode_code_darker_color, 0, 0, 0},
-            {blending_mode_code_lighter_color, 1, 1, 1}}));
+    const auto [mode, hue, chroma, light] = GENERATE(table<Blending_mode_code, bool, bool, bool>(
+        {{blending_mode_code_hue, true, false, false},
+            {blending_mode_code_saturation, false, true, false},
+            {blending_mode_code_color, true, true, false},
+            {blending_mode_code_luminosity, false, false, true},
+            {blending_mode_code_darker_color, false, false, false},
+            {blending_mode_code_lighter_color, true, true, true}}));
     constexpr std::array backdrop{0.25F, 0.5F, 0.375F, 1.0F};
     constexpr std::array source{0.625F, 0.375F, 0.75F, 1.0F};
-    const auto actual = composite(std::views::single(backdrop), std::views::single(source), {.mode = mode, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0});
-    const auto& color = actual.front();
-    const float spread = *std::ranges::max_element(std::span{color}.first<3>()) - *std::ranges::min_element(std::span{color}.first<3>());
-    const auto level = [](const auto& rgb) { return 0.3F * rgb[0] + 0.59F * rgb[1] + 0.11F * rgb[2]; };
+    const auto color = with_image(1, 1, [&](const Image& image) { return composite(image, image.solid(backdrop), image.solid(source), mode).front(); });
+    const auto [low, high] = std::ranges::minmax(std::span{color}.first<3>());
     CAPTURE(mode, color);
-    const std::array components{level(color), spread, color[2] - color[1], color[0] - color[1]};
-    const std::array expected{level(light != 0 ? source : backdrop), chroma != 0 ? 0.375F : 0.25F, hue != 0 ? spread : -spread / 2, hue != 0 ? 2 * spread / 3 : -spread};
+    const float spread = chroma ? 0.375F : 0.25F;
+    const std::array components{luminance(color), high - low, color[2] - color[1], color[0] - color[1], color[3]};
+    const std::array expected{luminance(light ? source : backdrop), spread, hue ? spread : -spread / 2, hue ? 2 * spread / 3 : -spread, 1.0F};
     CHECK_THAT(components, Catch::Matchers::RangeEquals(expected, test::Tolerance{fp32_tolerance}));
 }
 
 TEST_CASE("Clipping a color blend reaches the nearest gamut face without shifting hue or backdrop luminance", "[gpu][color]") {
     const auto level = GENERATE(0.125F, 0.875F);
-    const std::array backdrop{level, level, level, 1.0F};
-    constexpr std::array source{1.0F, 0.25F, 0.0F, 1.0F};
-    const auto rgb =
-        composite(std::views::single(backdrop), std::views::single(source), {.mode = blending_mode_code_color, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0}).front();
+    const auto rgb = with_image(1, 1, [&](const Image& image) { return composite(image, image.solid({level, level, level, 1}), image.solid({1, 0.25F, 0, 1}), blending_mode_code_color).front(); });
     CAPTURE(level, rgb);
     const bool dark = level < 0.5F;
-    const std::array components{0.3F * rgb[0] + 0.59F * rgb[1] + 0.11F * rgb[2], rgb[1] - rgb[2], dark ? rgb[2] : rgb[0]};
-    const std::array expected{level, (rgb[0] - rgb[2]) / 4, dark ? 0.0F : 1.0F};
+    const std::array components{luminance(rgb), rgb[1] - rgb[2], dark ? rgb[2] : rgb[0], rgb[3]};
+    const std::array expected{level, (rgb[0] - rgb[2]) / 4, dark ? 0.0F : 1.0F, 1.0F};
     CHECK_THAT(components, Catch::Matchers::RangeEquals(expected, test::Tolerance{fp32_tolerance}));
 }
 
 TEST_CASE("Porter-Duff operators integrate the source-only, overlapping and destination-only regions", "[gpu][color]") {
-    constexpr std::array source_color{0.75, 0.125, 0.5};
-    constexpr std::array backdrop_color{0.25, 0.875, 0.375};
-    constexpr std::array<std::tuple<Pixel_alpha_composition_mode_code, bool, bool, bool, bool>, magic_enum::enum_count<Pixel_alpha_composition_mode_code>()> rows{
+    constexpr auto regions = std::to_array<std::tuple<Pixel_alpha_composition_mode_code, bool, bool, bool, bool>>(
         {{pixel_alpha_composition_mode_code_src_over, true, true, true, false},
             {pixel_alpha_composition_mode_code_src, true, true, false, false},
             {pixel_alpha_composition_mode_code_src_atop, false, true, true, false},
@@ -174,95 +147,132 @@ TEST_CASE("Porter-Duff operators integrate the source-only, overlapping and dest
             {pixel_alpha_composition_mode_code_dest_out, false, false, true, false},
             {pixel_alpha_composition_mode_code_clear, false, false, false, false},
             {pixel_alpha_composition_mode_code_xor, true, false, true, false},
-            {pixel_alpha_composition_mode_code_plus, true, true, true, true}}
-    };
-    static_assert(std::ranges::equal(rows | std::views::transform([](const auto& row) { return std::get<0>(row); }), magic_enum::enum_values<Pixel_alpha_composition_mode_code>()));
-    const auto [mode, source_only, source_overlap, backdrop_only, backdrop_overlap] = GENERATE_COPY(from_range(rows));
+            {pixel_alpha_composition_mode_code_plus, true, true, true, true}});
+    static_assert(std::ranges::equal(regions | std::views::keys, magic_enum::enum_values<Pixel_alpha_composition_mode_code>()));
+    const auto [mode, source_only, source_overlap, backdrop_only, backdrop_overlap] = GENERATE_COPY(from_range(regions));
+    constexpr std::array source_color{0.75, 0.125, 0.5};
+    constexpr std::array backdrop_color{0.25, 0.875, 0.375};
     constexpr std::array source_alpha{0.0, 0.375, 1.0};
     constexpr std::array backdrop_alpha{0.0, 0.625, 1.0};
-    const auto alphas = std::views::indices(source_alpha.size() * backdrop_alpha.size())
-                        | std::views::transform([&](std::size_t index) { return std::array{source_alpha[index / backdrop_alpha.size()], backdrop_alpha[index % backdrop_alpha.size()]}; });
-    const auto premultiplied = [](const auto& colors, double alpha) {
-        return std::array{static_cast<float>(colors[0] * alpha), static_cast<float>(colors[1] * alpha), static_cast<float>(colors[2] * alpha), static_cast<float>(alpha)};
-    };
-    const auto source = alphas | std::views::transform([&](const auto& pair) { return premultiplied(source_color, std::get<0>(pair)); }) | std::ranges::to<std::vector>();
-    const auto backdrop = alphas | std::views::transform([&](const auto& pair) { return premultiplied(backdrop_color, std::get<1>(pair)); }) | std::ranges::to<std::vector>();
-    const auto result = composite(backdrop, source, {.mode = blending_mode_code_normal, .opacity = 1.0F, .alpha = mode, .masks = 0U});
-    REQUIRE(result.size() == alphas.size());
-    std::ranges::for_each(std::views::zip(alphas, result), [&, mode](const auto& row) {
-        const auto& [alpha, actual] = row;
-        const auto [src_alpha, dst_alpha] = alpha;
-        const double intersection = src_alpha * dst_alpha;
-        const double src = (source_only ? src_alpha - intersection : 0.0) + (source_overlap ? intersection : 0.0);
-        const double dst = (backdrop_only ? dst_alpha - intersection : 0.0) + (backdrop_overlap ? intersection : 0.0);
-        const std::array<double, 4> expected{
-            (src * source_color[0]) + (dst * backdrop_color[0]), (src * source_color[1]) + (dst * backdrop_color[1]), (src * source_color[2]) + (dst * backdrop_color[2]), std::min(1.0, src + dst)
-        };
-        CAPTURE(mode, src_alpha, dst_alpha);
-        CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected, test::Tolerance{fp32_tolerance, fp32_tolerance}));
+    const auto premultiplied = [](const auto& rgb, double alpha) static { return std::array{float(rgb[0] * alpha), float(rgb[1] * alpha), float(rgb[2] * alpha), float(alpha)}; };
+    with_image(backdrop_alpha.size(), source_alpha.size(), [&](const Image& image) {
+        const auto backdrop = image.plane(image.extent.width, image.extent.height, [&](NSUInteger x, NSUInteger) { return premultiplied(backdrop_color, backdrop_alpha[x]); });
+        const auto source = image.plane(image.extent.width, image.extent.height, [&](NSUInteger, NSUInteger y) { return premultiplied(source_color, source_alpha[y]); });
+        image.each_pixel(composite(image, backdrop, source, blending_mode_code_normal, 1, mode), [&](NSUInteger x, NSUInteger y, const auto& pixel) {
+            const double intersection = source_alpha[y] * backdrop_alpha[x];
+            const double src = (source_only ? source_alpha[y] - intersection : 0.0) + (source_overlap ? intersection : 0.0);
+            const double dst = (backdrop_only ? backdrop_alpha[x] - intersection : 0.0) + (backdrop_overlap ? intersection : 0.0);
+            const auto channel = [&](std::size_t component) { return src * source_color[component] + dst * backdrop_color[component]; };
+            CAPTURE(mode, source_alpha[y], backdrop_alpha[x]);
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{channel(0), channel(1), channel(2), std::min(1.0, src + dst)}, test::Tolerance{fp32_tolerance, fp32_tolerance}));
+        });
     });
 }
 
 TEST_CASE("Partial opacity weights the source-only and overlapping regions of a multiply blend", "[gpu][color]") {
     const auto opacity = GENERATE(0.0F, 0.25F, 0.625F, 1.0F);
-    constexpr std::array<float, 4> backdrop{0.125F, 0.25F, 0.375F, 0.5F};
-    constexpr std::array<float, 4> source{0.375F, 0.125F, 0.25F, 0.5F};
+    constexpr std::array backdrop{0.125F, 0.25F, 0.375F, 0.5F};
+    constexpr std::array source{0.375F, 0.125F, 0.25F, 0.5F};
     CAPTURE(opacity, backdrop, source);
     const auto channel = [&](std::size_t component) { return std::lerp(backdrop[component], source[component] * (0.5F + backdrop[component]) + 0.5F * backdrop[component], opacity); };
     const std::array expected{channel(0), channel(1), channel(2), 0.5F + opacity / 4};
-    const auto actual = composite(
-        std::views::single(backdrop), std::views::single(source), {.mode = blending_mode_code_multiply, .opacity = opacity, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U});
-    CHECK_THAT(actual.front(), Catch::Matchers::RangeEquals(expected, test::Tolerance{fp32_tolerance, fp32_tolerance}));
+    const auto actual = with_image(1, 1, [&](const Image& image) { return composite(image, image.solid(backdrop), image.solid(source), blending_mode_code_multiply, opacity).front(); });
+    CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected, test::Tolerance{fp32_tolerance, fp32_tolerance}));
 }
 
 TEST_CASE("A dispatch origin leaves the preceding pixels untouched even when the layer clears the destination", "[gpu][color]") {
     const auto start = GENERATE(1U, 31U, 32U, 33U);
-    const std::vector backdrop(34, std::array{0.0F, 0.25F, 0.0F, 0.25F});
-    const std::vector source(34, std::array{0.5F, 0.0F, 0.0F, 0.5F});
-    const auto actual = composite(backdrop, source, {.mode = blending_mode_code_normal, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_clear, .masks = 0}, {.x = start, .y = 0});
     CAPTURE(start);
-    CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::concat(std::views::repeat(sentinel, start), std::views::repeat(std::array<float, 4>{}, 34U - start))));
+    constexpr auto width = 34U;
+    constexpr std::array sentinel{-9999.0F, -9999.0F, -9999.0F, -9999.0F};
+    constexpr Composited_parameters clear{.mode = blending_mode_code_normal, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_clear, .masks = 0};
+    with_image(width, 1, [&](const Image& image) {
+        const std::vector initialized(width, sentinel);
+        const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{initialized})));
+        const auto textures = std::to_array<test::metal::Texture_binding>(
+            {{.texture = output}, {.index = 1, .texture = image.solid({0, 0.25F, 0, 0.25F}, width)}, {.index = 2, .texture = image.solid({0.5F, 0, 0, 0.5F}, width)}});
+        const auto buffers = std::to_array<test::metal::Buffer_binding>({{.buffer = image.uniform(clear)}, {.index = 1, .buffer = image.uniform(metal_grid_origin{.x = start, .y = 0})}});
+        checked(image.gpu.dispatch("composited", MTLSizeMake(width - start, 1, 1), buffers, {}, textures));
+        const auto actual = checked(image.gpu.read_texture<std::array<float, 4>>(output));
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::concat(std::views::repeat(sentinel, start), std::views::repeat(std::array<float, 4>{}, width - start))));
+    });
 }
 
 TEST_CASE("Hidden RGB in either transparent layer contributes no light to source-over", "[gpu][color]") {
     const auto mode = GENERATE(blending_mode_code_normal, blending_mode_code_multiply);
     constexpr std::array visible{0.125F, 0.25F, 0.375F, 0.5F};
     constexpr std::array hidden{0.75F, 0.125F, 0.25F, 0.0F};
-    const auto actual = composite(std::array{visible, hidden}, std::array{hidden, visible}, {.mode = mode, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0});
     CAPTURE(mode);
-    CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::repeat(visible, 2)));
+    with_image(2, 1, [&](const Image& image) {
+        const auto actual = composite(image, image.plane(std::array{visible, hidden}, 2), image.plane(std::array{hidden, visible}, 2), mode);
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::repeat(visible, image.extent.width)));
+    });
 }
 
 TEST_CASE("The order of subtraction and intersection determines how much an inverted matte removes", "[gpu][color]") {
     const auto subtract_first = GENERATE(false, true);
-    const imaging::Image image{.extent = MTLSizeMake(4, 1, 1)};
-    const auto matte = image.plane(std::array{std::array{0.0F, 0.0F, 0.0F, 1.0F}, std::array{0.0F, 0.0F, 0.0F, 0.5F}}, 2);
-    const auto mask = [](Mask_operation_code op, std::uint64_t texture, std::uint32_t invert) {
-        return imaging::Instruction<Mask_parameters>{
-            .header = {.stride = sizeof(imaging::Instruction<Mask_parameters>), .reserved = {}},
-            .parameters = {.matte = {texture}, .operation = op, .inverted = invert, .key = mask_key_code_alpha, .levels = {}, .luminance = {}}
-        };
-    };
-    const auto add = mask(mask_operation_code_add, 0, 0);
-    const auto subtract = mask(mask_operation_code_subtract, matte.gpuResourceID._impl, 1);
-    const auto intersect = mask(mask_operation_code_multiply, 0, 0);
-    const Masked_layer layer{
-        .composition = {.mode = blending_mode_code_normal, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src, .masks = 3},
-        .masks = subtract_first ? std::array{add, subtract, intersect} : std::array{add, intersect, subtract}
-    };
-    const auto actual = test::metal::rgba32f_pass(image.gpu,
-        {.entry = "composited",
-            .grid = image.extent,
-            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{layer}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
-            .textures =
-                {{.index = 1, .texture = image.plane(std::vector(4, std::array{0.0F, 0.0F, 0.5F, 0.5F}), 4)},
-                    {.index = 2, .texture = image.plane(std::vector(4, std::array{1.0F, 0.0F, 0.0F, 1.0F}), 4)}},
-            .indirect_resources = {matte}});
     constexpr std::array removed{0.0F, 0.125F, 0.375F, 0.5F};
-    std::ranges::for_each(std::views::indices(removed.size()), [&](std::size_t pixel) {
-        const float alpha = std::max(0.0F, 0.25F - removed[pixel] * (subtract_first ? 0.5F : 1.0F));
-        CAPTURE(subtract_first, pixel);
-        CHECK(actual[pixel] == std::array{alpha, 0.0F, 0.0F, alpha});
+    const auto mask = [](Mask_operation_code operation, metal_table_texture matte = {}, std::uint32_t inverted = 0) static {
+        return Instruction<Mask_parameters>{.parameters = {.matte = matte, .operation = operation, .inverted = inverted, .key = mask_key_code_alpha, .levels = {}, .luminance = {}}};
+    };
+    with_image(removed.size(), 1, [&](const Image& image) {
+        const auto matte = image.plane(std::to_array<std::array<float, 4>>({{0, 0, 0, 1}, {0, 0, 0, 0.5F}}), 2);
+        const auto add = mask(mask_operation_code_add);
+        const auto intersect = mask(mask_operation_code_multiply);
+        const auto subtract = mask(mask_operation_code_subtract, std::bit_cast<metal_table_texture>(matte.gpuResourceID), 1);
+        const auto masks = subtract_first ? std::array{add, subtract, intersect} : std::array{add, intersect, subtract};
+        const auto backdrop = image.solid({0, 0, 0.5F, 0.5F}, removed.size());
+        image.each_pixel(masked(image, backdrop, matte, masks), [&](NSUInteger x, NSUInteger, const auto& pixel) {
+            const float alpha = std::max(0.0F, 0.25F - removed[x] * (subtract_first ? 0.5F : 1.0F));
+            CAPTURE(subtract_first, x);
+            CHECK(pixel == std::array{alpha, 0.0F, 0.0F, alpha});
+        });
+    });
+}
+
+TEST_CASE("Each mask key weighs its matte's light, or the backdrop's without a matte, and an inverted mask keeps the rest", "[gpu][color]") {
+    const auto [key, levels, stored, weight] = GENERATE(table<Mask_key_code, std::array<float, 2>, std::array<float, 4>, float>(
+        {{mask_key_code_lightness, {}, {0.5F, 0.25F, 0.125F, 0.5F}, 0.25F},
+            {mask_key_code_lightness, {}, {0.5F, 0.5F, 1, 1}, 0.75F},
+            {mask_key_code_lightness, {}, {1, 1, 1, 0}, 0},
+            {mask_key_code_luminance, {0.5F, 1}, {0.5F, 0.5F, 0.5F, 1}, 1},
+            {mask_key_code_luminance, {0.25F, 0.5F}, {0.5F, 0.5F, 0.5F, 1}, 1},
+            {mask_key_code_luminance, {0.5625F, 1}, {0.5F, 0.5F, 0.5F, 1}, 0},
+            {mask_key_code_luminance, {0.375F, 0.625F}, {0.25F, 0.25F, 0.25F, 0.5F}, 1},
+            {mask_key_code_luminance, {0, 1}, {0.5F, 0.5F, 0.5F, 0}, 0},
+            {mask_key_code_clipping, {0.125F, 0.875F}, {0.125F, 0.5F, 0.75F, 1}, 0},
+            {mask_key_code_clipping, {0.125F, 0.875F}, {0.5F, 0.5F, 0.875F, 1}, 1},
+            {mask_key_code_clipping, {0.125F, 0.875F}, {0.5F, 0.0625F, 0.5F, 1}, 1},
+            {mask_key_code_clipping, {0.125F, 0.875F}, {0.25F, 0.25F, 0.46875F, 0.5F}, 1},
+            {mask_key_code_clipping, {0.125F, 0.875F}, {1, 1, 1, 0}, 0}}));
+    const auto inverted = GENERATE(0U, 1U);
+    const auto attached = GENERATE(false, true);
+    CAPTURE(key, levels, stored, inverted, attached);
+    with_image(1, 1, [&](const Image& image) {
+        const auto matte = image.solid(stored);
+        const Mask_parameters mask{
+            .matte = attached ? std::bit_cast<metal_table_texture>(matte.gpuResourceID) : metal_table_texture{},
+            .operation = mask_operation_code_add,
+            .inverted = inverted,
+            .key = key,
+            .levels = {levels[0], levels[1]},
+            .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F}
+        };
+        const auto actual = masked(image, attached ? image.solid({}) : matte, matte, std::array{Instruction<Mask_parameters>{.parameters = mask}});
+        const float kept = inverted != 0U ? 1 - weight : weight;
+        CHECK(actual.front() == std::array{kept, 0.0F, 0.0F, kept});
+    });
+}
+
+TEST_CASE("Light added atop a backdrop scales with layer opacity alone and leaves the backdrop's coverage", "[gpu][color]") {
+    const auto opacity = GENERATE(0.0F, 0.25F, 1.0F);
+    CAPTURE(opacity);
+    constexpr auto backdrop = std::to_array<std::array<float, 4>>({{0.5F, 0.25F, 0.125F, 0}, {0.5F, 0.25F, 0.125F, 0.5F}, {0.5F, 0.25F, 0.125F, 1}});
+    constexpr auto source = std::to_array<std::array<float, 4>>({{0.25F, 4, 0.75F, 0.5F}, {0.25F, 4, 0.75F, 0}, {0.25F, 4, 0.75F, 1}});
+    const auto lit = [opacity](const auto& under, const auto& over) { return std::array{under[0] + opacity * over[0], under[1] + opacity * over[1], under[2] + opacity * over[2], under[3]}; };
+    with_image(source.size(), 1, [&](const Image& image) {
+        const auto actual = composite(image, image.plane(backdrop, backdrop.size()), image.plane(source, source.size()), blending_mode_code_add, opacity, pixel_alpha_composition_mode_code_src_atop);
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::zip_transform(lit, backdrop, source)));
     });
 }
 
@@ -272,12 +282,15 @@ TEST_CASE("Dissolve chooses whole colors at the joint probability of layer opaci
     constexpr std::array backdrop{0.25F, 0.875F, 0.375F, 1.0F};
     constexpr std::array opaque{0.75F, 0.125F, 0.5F, 1.0F};
     const std::array source{opaque[0] * alpha, opaque[1] * alpha, opaque[2] * alpha, alpha};
-    constexpr std::size_t samples = 4096;
-    const auto actual = composite(
-        std::vector(samples, backdrop), std::vector(samples, source), {.mode = blending_mode_code_dissolve, .opacity = opacity, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0});
+    constexpr NSUInteger samples = 4096;
+    const auto actual =
+        with_image(samples, 1, [&](const Image& image) { return composite(image, image.solid(backdrop, samples), image.solid(source, samples), blending_mode_code_dissolve, opacity); });
     const auto probability = double(alpha) * double(opacity);
     const double deviation = std::sqrt(samples * probability * (1 - probability));
     CAPTURE(opacity, alpha);
     CHECK(std::ranges::all_of(actual, [&](const auto& value) { return value == backdrop || value == opaque; }));
     CHECK_THAT(double(std::ranges::count(actual, opaque)), Catch::Matchers::WithinAbs(samples * probability, 6 * deviation));
+}
+
+}
 }

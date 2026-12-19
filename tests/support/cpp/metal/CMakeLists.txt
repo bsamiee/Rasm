@@ -6,21 +6,20 @@ project(rasm-test-metal LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_library(metal_framework Metal NO_CACHE REQUIRED)
-find_library(foundation_framework Foundation NO_CACHE REQUIRED)
 include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-test-metal-compute STATIC compute.mm)
 target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
-target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders PUBLIC "${metal_framework}" "${foundation_framework}")
+target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders)
+target_frameworks(rasm-test-metal-compute PUBLIC Metal Foundation)
 
 if(TARGET rasm-bench)
-    find_library(iokit_framework IOKit NO_CACHE REQUIRED)
     add_library(rasm-bench-metal STATIC pipeline_metrics.mm runner.mm)
     target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES pipeline_metrics.hpp runner.hpp)
-    target_link_libraries(rasm-bench-metal PRIVATE "${iokit_framework}" PUBLIC rasm-bench rasm-test-metal-compute)
+    target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-test-metal-compute)
+    target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
 endif()
 
 if(NOT TARGET rasm-test-catch2)

@@ -235,7 +235,7 @@ template <typename T, typename Term>
         const float4 weights = metal::select(1.0F - fade, fade, upper);
         const float share = weights.x * weights.y * weights.z * weights.w;
         const float along = metal::dot(heading, lattice.local - corner);
-        const float3 slopes = metal::select(-rate, rate, upper.xyz) * weights.yzx * weights.zxy;
+        const float3 slopes = metal::select(-rate, rate, upper.xyz) * weights.yzx * weights.zxy * weights.w;
         return sum + term(share, along, heading.xyz, slopes);
     };
     return lattice_fold<2>(initial, point.rank, summed, [&](const T level) { return scale * level; });
@@ -245,7 +245,7 @@ template <typename T, typename Term>
     return gradient_sum(point, field, 0.0F, [](const float share, const float along, const float3, const float3) { return share * along; });
 }
 
-[[gnu::always_inline]] static inline auto gradient_noise_slope(const float3 point, const uint field) -> float4 {
+[[gnu::always_inline]] static inline auto gradient_noise_slope(const Noise_point point, const uint field) -> float4 {
     const auto slope = [](const float share, const float along, const float3 heading, const float3 slopes) { return float4(slopes * along + share * heading, share * along); };
     return gradient_sum(point, field, float4(0.0F), slope);
 }
@@ -424,8 +424,8 @@ static inline auto magic_sample(const float3 point, const uint depth, const floa
 
 // --- [FRACTALS]
 
-template <typename T, typename Place, typename Step, typename Done>
-static inline auto octave_fold(const T initial, const Place origin, const metal_octaves_parameters octaves, const Step& step, const Done& done) {
+template <typename T, typename Place, typename Step>
+static inline auto octave_fold(const T initial, const Place origin, const metal_octaves_parameters octaves, const Step& step) -> T {
     constexpr uint exact_steps = 1U << metal::numeric_limits<float>::digits;
     const float requested = octaves.roughness == 0.0F ? 0.0F : octaves.detail;
     const float detail = metal::isfinite(requested) ? metal::min(requested, float(exact_steps)) : -1.0F;
@@ -438,7 +438,7 @@ static inline auto octave_fold(const T initial, const Place origin, const metal_
         amplitude *= octaves.roughness;
         return next;
     };
-    return done(fold(0U, count, 1U, initial, sampled));
+    return fold(0U, count, 1U, initial, sampled);
 }
 
 static inline auto fractal(const Noise_point point, const metal_octaves_parameters octaves, const metal_perlin_parameters perlin, const uint field, const float footprint = 0.0F) -> float {
@@ -453,19 +453,19 @@ static inline auto fractal(const Noise_point point, const metal_octaves_paramete
             const float2 sums = held.yz + float2(value, 1.0F) * amplitude;
             return float4(metal::mix(held.x, sums.x / sums.y, weight), sums, span * metal::abs(octaves.lacunarity));
         };
-        return octave_fold(float4(0.0F, 0.0F, 0.0F, footprint), point, octaves, stepped, [](const float4 held) { return held.x; });
+        return octave_fold(float4(0.0F, 0.0F, 0.0F, footprint), point, octaves, stepped).x;
     }
     case metal_fractal_code_multifractal: {
         const auto stepped = [&](const float held, const Noise_point scaled, const float amplitude, const float weight) {
             return held * (1.0F + weight * (gradient_noise(scaled, field) + offset) * amplitude);
         };
-        return octave_fold(1.0F, point, octaves, stepped, [](const float held) { return held; });
+        return octave_fold(1.0F, point, octaves, stepped);
     }
     case metal_fractal_code_hetero_terrain: {
         const auto stepped = [&](const float2 held, const Noise_point scaled, const float amplitude, const float weight) {
             return float2(held.x * (held.y + weight * (gradient_noise(scaled, field) + offset) * amplitude), 1.0F);
         };
-        return octave_fold(float2(1.0F, 0.0F), point, octaves, stepped, [](const float2 held) { return held.x; });
+        return octave_fold(float2(1.0F, 0.0F), point, octaves, stepped).x;
     }
     case metal_fractal_code_hybrid_multifractal: {
         const auto stepped = [&](const float2 held, const Noise_point scaled, const float amplitude, const float weight) {
@@ -475,7 +475,7 @@ static inline auto fractal(const Noise_point point, const metal_octaves_paramete
             };
             return held.y > 0.001F ? advanced() : held;
         };
-        return octave_fold(float2(0.0F, 1.0F), point, octaves, stepped, [](const float2 held) { return held.x; });
+        return octave_fold(float2(0.0F, 1.0F), point, octaves, stepped).x;
     }
     case metal_fractal_code_ridged_multifractal: {
         const auto stepped = [&](const float2 held, const Noise_point scaled, const float amplitude, const float) {
@@ -484,7 +484,7 @@ static inline auto fractal(const Noise_point point, const metal_octaves_paramete
             return float2(held.x + crest * amplitude, metal::clamp(crest * gain, 0.0F, 1.0F));
         };
         const metal_octaves_parameters whole{metal::floor(octaves.detail), octaves.roughness, octaves.lacunarity};
-        return octave_fold(float2(0.0F, 1.0F), point, whole, stepped, [](const float2 held) { return held.x; });
+        return octave_fold(float2(0.0F, 1.0F), point, whole, stepped).x;
     }
     }
 }
@@ -505,7 +505,8 @@ static inline auto cell_folded(const Noise_point point, const metal_octaves_para
         const float share = amplitude * weight;
         return metal::float2x4(merged(held[0].xy, found.value, scale, share).xyyy, metal::mix(held[1], metal::select(active, found.site / scale, finite), share));
     };
-    return octave_fold(metal::float2x4(initial.xyyy, float4(0.0F)), 1.0F, octaves, stepped, [&](const metal::float2x4 held) { return Noise_sample{done(held[0].xy), held[1]}; });
+    const metal::float2x4 folded = octave_fold(metal::float2x4(initial.xyyy, float4(0.0F)), 1.0F, octaves, stepped);
+    return Noise_sample{done(folded[0].xy), folded[1]};
 }
 
 static inline auto edge_folded(const Noise_point point, const metal_octaves_parameters octaves, const float randomness, const uint field) -> Noise_sample {

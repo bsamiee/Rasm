@@ -3,9 +3,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <bit>
-#include <cstddef>
-#include <cstdint>
 #include <utility>
 
 #include "rhino/events/events.h"
@@ -20,8 +17,7 @@
 TEST_CASE("Content registries and edits reject workers before accessing RDK state", "[rhino][render]") {
     ON::Begin();
     const rhino_content_data_key key{};
-    CHECK(test::off_main_thread(rhino_content_data_register, key) == rhino_status_declined);
-    CHECK(rhino_content_data_register(key) == rhino_status_invalid);
+    CHECK(test::worker_then_caller(rhino_content_data_register, key) == std::array{rhino_status_declined, rhino_status_invalid});
     bool registered = true;
     CHECK(test::off_main_thread(rhino_content_serializer_read, rhino_text{}, &registered) == rhino_status_declined);
     CHECK_FALSE(registered);
@@ -31,31 +27,23 @@ TEST_CASE("Content registries and edits reject workers before accessing RDK stat
     REQUIRE(material.Initialize());
     const auto cleanup = boost::scope::make_scope_exit([&material] { material.Uninitialize(); });
     CRhRdkContent* const content = &material;
-    bool received{};
-    const rhino_rows rows{.context = &received, .receive = [](void* context, const void*, std::size_t) static { *static_cast<bool*>(context) = true; }};
-    CHECK(test::off_main_thread(rhino_content_data_read, content, key, rows) == rhino_status_declined);
-    CHECK(test::off_main_thread(rhino_content_data_write, content, key, nullptr, 0UZ) == rhino_status_declined);
-    CHECK(rhino_content_data_read(content, key, rows) == rhino_status_invalid);
-    CHECK(rhino_content_data_write(content, key, nullptr, 0U) == rhino_status_invalid);
-    const rhino_content_data_key absent{.plugin = std::bit_cast<rhino_uuid>(ON_CreateId()), .key = std::bit_cast<rhino_uuid>(ON_CreateId())};
-    CHECK(test::off_main_thread(rhino_content_data_read, content, absent, rows) == rhino_status_declined);
-    CHECK(rhino_content_data_read(content, absent, rows) == rhino_status_missing);
-    CHECK_FALSE(received);
-
-    constexpr std::array<std::uint16_t, 3> units{'a', 0, 'b'};
-    const rhino_text truncated{.units = units.data(), .count = units.size()};
-    CHECK(rhino_content_serializer_read(truncated, &registered) == rhino_status_invalid);
+    unsigned deliveries{};
+    const auto rows = test::counting_rows(deliveries);
+    CHECK(test::worker_then_caller(rhino_content_data_read, content, key, rows) == std::array{rhino_status_declined, rhino_status_invalid});
+    CHECK(test::worker_then_caller(rhino_content_data_write, content, key, nullptr, 0UZ) == std::array{rhino_status_declined, rhino_status_invalid});
+    const rhino_content_data_key absent{.plugin = test::new_uuid(), .key = test::new_uuid()};
+    CHECK(test::worker_then_caller(rhino_content_data_read, content, absent, rows) == std::array{rhino_status_declined, rhino_status_missing});
+    CHECK(deliveries == 0U);
+    CHECK(rhino_content_serializer_read(test::nul_split_text(3UZ), &registered) == rhino_status_invalid);
 }
 
 TEST_CASE("Content selection and texture baking refuse workers before resolving document objects", "[rhino][render]") {
     ON::Begin();
-    bool received{};
-    const rhino_rows rows{.context = &received, .receive = [](void* context, const void*, std::size_t) static { *static_cast<bool*>(context) = true; }};
+    unsigned deliveries{};
+    const auto rows = test::counting_rows(deliveries);
     SECTION("Selection") {
-        CHECK(test::off_main_thread(rhino_content_selection_read, 0U, rhino_content_kind_material, rows) == rhino_status_declined);
-        CHECK(test::off_main_thread(rhino_content_selection_set, 0U, rhino_content_kind_material, nullptr, 0UZ) == rhino_status_declined);
-        CHECK(rhino_content_selection_read(0U, rhino_content_kind_material, rows) == rhino_status_missing);
-        CHECK(rhino_content_selection_set(0U, rhino_content_kind_material, nullptr, 0U) == rhino_status_missing);
+        CHECK(test::worker_then_caller(rhino_content_selection_read, 0U, rhino_content_kind_material, rows) == std::array{rhino_status_declined, rhino_status_missing});
+        CHECK(test::worker_then_caller(rhino_content_selection_set, 0U, rhino_content_kind_material, nullptr, 0UZ) == std::array{rhino_status_declined, rhino_status_missing});
     }
 
     SECTION("Baking") {
@@ -72,5 +60,5 @@ TEST_CASE("Content selection and texture baking refuse workers before resolving 
         CHECK(rhino_texture_bake_need_read(&request.surface, 0U, {}, &need) == rhino_status_missing);
         CHECK(rhino_texture_bake(&request, rows, &state) == rhino_status_missing);
     }
-    CHECK_FALSE(received);
+    CHECK(deliveries == 0U);
 }

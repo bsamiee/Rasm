@@ -6,7 +6,11 @@ import { Metal } from '#/metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Group = Schema.Struct({ units: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Workspace-relative .metal translation units to compile and analyze' }), includes: executor.defaulted(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I') });
+const Group = Schema.Struct({
+    units: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Workspace-relative .metal translation units to compile and analyze' }),
+    includes: executor.defaulted(Schema.Array(Schema.String), [], 'Workspace-relative include search directories passed as -I'),
+    pkgConfig: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

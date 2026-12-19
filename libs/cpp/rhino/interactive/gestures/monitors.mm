@@ -10,6 +10,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -28,7 +29,6 @@
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
 
 namespace rhino::interactive::gestures {
 
@@ -58,28 +58,36 @@ auto view_under(std::uint32_t document, NSEvent* event) -> std::optional<CRhinoV
 auto motion_for(const scene::List& list, std::uint32_t part, NSEvent* event) -> std::optional<const rhino_motion&> {
     const bool turns = event.type == NSEventTypeRotate;
     const auto kind = turns ? rhino_motion_kind_rotate : rhino_motion_kind_scale;
-    const auto held = scene::drag_slice(*list.rows, part, list.rows->motions, &rhino_drag::motions);
-    const auto found = std::ranges::find_if(
-        held, [turns, kind](const rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && (!turns || motion.components.count == 1U); });
+    const auto held = scene::drag_motions(*list.rows, part);
+    const auto steers = [turns](const rhino_motion& motion) { return !turns || motion.components.count == 1U || (scene::moves_plane(motion) && std::has_single_bit(motion.axes)); };
+    const auto found = std::ranges::find_if(held, [kind, steers](const rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && steers(motion); });
     return found == held.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
 }
 
 auto steer(Holding& held, const rhino_motion& motion, std::optional<const CRhinoView&> view, NSEvent* event, scene::Clock::time_point now) -> bool {
-    const auto away = [&] {
-        return view
-               && values::plane_of(motion.plane)
-                      .transform([&](const ON_Plane& plane) {
-                          const std::array directions{plane.xaxis, plane.yaxis, plane.zaxis};
-                          return directions[static_cast<std::size_t>(std::countr_zero(motion.axes))] * view->ActiveViewport().VP().CameraZ() < 0.0;
-                      })
-                      .value_or(false);
-    };
+    const auto current = [&](std::size_t index) { return held.list->values[motion.components.first + index].current; };
+    const bool framed = scene::moves_plane(motion);
+    const ON_Plane frame = framed ? scene::plane_at(current) : scene::frame_of(motion.plane);
+    const ON_3dVector axis = scene::axes_of(frame)[static_cast<std::size_t>(std::countr_zero(motion.axes))];
     const bool rotate = event.type == NSEventTypeRotate;
-    const double radians = rotate ? ON_RadiansFromDegrees(static_cast<double>(away() ? -event.rotation : event.rotation)) : 0.0;
+    const bool away = view && axis * view->ActiveViewport().VP().CameraZ() < 0.0;
+    const double radians = rotate ? ON_RadiansFromDegrees(static_cast<double>(away ? -event.rotation : event.rotation)) : 0.0;
     const double factor = rotate ? 1.0 : 1.0 + event.magnification;
-    return std::ranges::fold_left(scene::indices_of(motion.components), false, [&](bool moved, std::uint32_t component) {
-        return apply_move(held, component, std::fma(held.list->values[component].current, factor, radians), now).has_value() || moved;
-    });
+    const auto apply = [&](std::invocable<std::uint32_t> auto requested) {
+        return std::ranges::fold_left(std::views::indices(framed ? scene::plane_components : motion.components.count), false, [&](bool moved, std::uint32_t index) {
+            return apply_move(held, motion.components.first + index, std::invoke(requested, index), now).has_value() || moved;
+        });
+    };
+    const auto steer_plane = [&] {
+        const scene::Reader pressed{held.drag->base.snapshot, held.drag->base.evaluation, held.drag->part};
+        const auto scale = [&](std::uint32_t slot) { return (motion.axes & (1U << slot)) != 0U ? factor : 1.0; };
+        ON_Plane plane = frame;
+        const bool placed =
+            rotate ? plane.Rotate(radians, axis, frame.origin) : plane.Transform(ON_Xform::ScaleTransformation(scene::frame_at(pressed, motion.plane, motion.origin), scale(0U), scale(1U), scale(2U)));
+        const std::array edges{plane.origin - ON_3dPoint::Origin, plane.xaxis, plane.yaxis};
+        return placed && apply([&edges](std::uint32_t index) { return edges[index / edges.size()][static_cast<int>(index % edges.size())]; });
+    };
+    return framed ? steer_plane() : apply([&](std::uint32_t index) { return std::fma(current(index), factor, radians); });
 }
 
 auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, std::uint32_t part, NSEvent* event, scene::Clock::time_point now) -> bool {
@@ -89,7 +97,7 @@ auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, s
     const auto view = motion && !canceled ? view_under(gesture.document, event) : std::nullopt;
     const auto begin = [&](CRhinoView& shown) -> std::optional<Holding&> {
         gesture.held =
-            pointer_over(shown, event, now).and_then([&](const Pointer& pointer) { return press(list, part, shown.ActiveViewport(), pointer, shown.DocumentRuntimeSerialNumber()); }).value_or(Hold{});
+            pointer_over(shown, event, now).and_then([&](const Pointer& pointer) { return press(list, part, pointer, shown.DocumentRuntimeSerialNumber(), shown.ActiveViewport()); }).value_or(Hold{});
         return values::borrowed(gesture.held.get());
     };
     const auto move = [&](Holding& held) { return motion && steer(held, *motion, view, event, now); };

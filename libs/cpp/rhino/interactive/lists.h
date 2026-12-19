@@ -414,7 +414,7 @@ typedef struct rhino_rail {
     uint32_t geometry;
     int32_t degree;
     rhino_rail_flags flags;
-    uint32_t reserved;
+    rhino_path_flags path_flags;
 } rhino_rail;
 
 typedef struct rhino_motion {

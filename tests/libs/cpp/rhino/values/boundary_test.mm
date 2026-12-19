@@ -1,13 +1,18 @@
-#include <Foundation/NSArray.h>
-#include <Foundation/NSValue.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSValue.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#import <objc/NSObjCRuntime.h>
 
 #include <expected>
 #include <new>
 #include <optional>
 #include <stdexcept>
+#include <variant>
 
+#include "catch2/string_makers.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -17,16 +22,15 @@ namespace rhino::values {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A foreign failure clears caller storage before entry and crosses the ABI with its reason", "[rhino][abi]") {
-    const auto [fault, expected] = GENERATE(table<int (*)(), rhino_status>(
-        {{[] [[noreturn]] -> int { throw std::bad_alloc{}; }, rhino_status_out_of_memory},
-            {[] [[noreturn]] -> int { throw std::runtime_error{"host"}; }, rhino_status_failed},
-            {[] [[noreturn]] -> int { throw 42; }, rhino_status_failed},
-            {[] { return [[NSArray<NSNumber*> array] objectAtIndex:1].intValue; }, rhino_status_failed}}));
+    const auto [fault, expected] = GENERATE(table<std::variant<std::bad_alloc, std::runtime_error, int, NSUInteger>, rhino_status>(
+        {{std::bad_alloc{}, rhino_status_out_of_memory}, {std::runtime_error{"host"}, rhino_status_failed}, {42, rhino_status_failed}, {NSUInteger{1U}, rhino_status_failed}}));
+    CAPTURE(fault.index());
     int output = 37;
-    int seen = -1;
+    std::optional<int> seen;
     const auto status = boundary(std::optional<int&>{output}, [&] -> std::expected<int, Rhino_error> {
         seen = output;
-        return fault();
+        return fault.visit(
+            Overloaded{[](NSUInteger index) static { return [[NSArray<NSNumber*> array] objectAtIndex:index].intValue; }, [] [[noreturn]] (const auto& exception) static -> int { throw exception; }});
     });
     CHECK(status == expected);
     CHECK(seen == 0);

@@ -4,16 +4,17 @@
 
 #include "graphics/effects/materials/field.h"
 
+static inline auto circular_segment(const float half_angle, const float triangle) -> float {
+    const float square = half_angle * half_angle;
+    return half_angle < 0.25F ? half_angle * square * (2.0F / 3.0F - square * (2.0F / 15.0F - square * (4.0F / 315.0F))) : half_angle - triangle;
+}
+
 static inline auto disc_integral(const float2 delta, const float radius, const float aperture) -> float3 {
     const float distance = metal::length(delta);
     const float edge = distance - radius;
     const auto overlap = [&] {
         const float ratio = radius / aperture;
-        const auto segment = [](const float cosine, const float sine) {
-            const float angle = metal::precise::atan2(sine, cosine);
-            const float square = angle * angle;
-            return angle < 0.25F ? angle * square * (2.0F / 3.0F - square * (2.0F / 15.0F - square * (4.0F / 315.0F))) : angle - cosine * sine;
-        };
+        const auto segment = [](const float cosine, const float sine) { return circular_segment(metal::precise::atan2(sine, cosine), cosine * sine); };
         const float cut = metal::clamp(0.5F * (edge / aperture * (1.0F + radius / distance) + aperture / distance), -1.0F, 1.0F);
         const float chord = metal::sqrt((1.0F - cut) * (1.0F + cut));
         const float aperture_segment = segment(cut, chord);
@@ -37,26 +38,19 @@ static inline auto disc_bowl(const float2 delta, const float radius, const float
     return float3(moment.x, moment.x - moment.z, 2.0F * metal::max(0.0F, moment.z - metal::length_squared(slope)));
 }
 
-template <typename Value, typename Sample, uint... Tap>
-static inline auto disc_population(const float2 point, const float aperture, const Value average, const Sample sample, metal::integer_sequence<uint, Tap...>) -> Value {
-    const float resolved = 1.0F - metal::smoothstep(0.5F, 1.0F, aperture);
+template <typename Value, typename Sample>
+static inline auto disc_population(const float2 point, const float aperture, const Value average, const Sample sample) -> Value {
     const auto gathered = [&] {
         const float2 cell = metal::floor(point);
         const float2 local = point - cell;
-        const auto tap = [&](const uint index) {
+        return fold(0U, 9U, 1U, Value{}, [&](const uint index, const Value held) {
             const float2 offset = float2(index % 3U, index / 3U) - 1.0F;
             const float2 position = local - offset;
             const float2 outside = metal::max(metal::max(-position, position - 1.0F), 0.0F);
-            return metal::length_squared(outside) <= aperture * aperture ? sample(cell + offset, position) : Value{};
-        };
-        return (... + tap(Tap));
+            return metal::length_squared(outside) <= aperture * aperture ? held + sample(cell + offset, position) : held;
+        });
     };
-    return resolved > 0.0F ? gathered() * resolved + average * (1.0F - resolved) : average;
-}
-
-template <typename Value, typename Sample>
-static inline auto disc_population(const float2 point, const float aperture, const Value average, const Sample sample) -> Value {
-    return disc_population(point, aperture, average, sample, metal::make_integer_sequence<uint, 9>{});
+    return crossfade(1.0F - metal::smoothstep(0.5F, 1.0F, aperture), gathered, [&] { return average; });
 }
 
 #endif

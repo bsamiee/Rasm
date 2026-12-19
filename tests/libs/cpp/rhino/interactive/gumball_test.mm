@@ -4,8 +4,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
-#include <cstdint>
+#include <bit>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -14,91 +13,63 @@
 #include "rhino/headless_document.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/gumball.h"
+#include "rhino/library_session.hpp"
 #include "rhino/values/errors.h"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
-
-namespace {
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Request {
-    double move_step{};
-    double turn_step{};
-    std::size_t object_count{};
-    std::size_t direction_count{};
-    rhino_gumball_control_flags controls{rhino_gumball_control_flags_translate_x};
-    std::uint32_t cuts{};
-    std::uint32_t extensions{};
-    int scale_mode{1};
-    rhino_gumball_drag_kind kind{rhino_gumball_drag_kind_stepped};
-    rhino_status expected;
-};
-
-struct Moved_frame {
-    std::optional<double> value;
-    ON_Xform motion;
-    GUMBALL_MODE mode;
-    bool distance{};
-};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::array<rhino_vector, 4> partial_compass{{{.x = 1.0, .y = 0.0, .z = 0.0}, {.x = -1.0, .y = 0.0, .z = 0.0}, {.x = 0.0, .y = 1.0, .z = 0.0}, {.x = 0.0, .y = -1.0, .z = 0.0}}};
-
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("An invalid gumball fails before the headless drag refusal and publishes no transform", "[abi][rhino][gumball][host]") {
-    const auto row = GENERATE(values<Request>(
-        {{.expected = rhino_status_unsupported},
-            {.controls = static_cast<rhino_gumball_control_flags>(1U << 17U), .expected = rhino_status_invalid},
-            {.cuts = 4U, .expected = rhino_status_unsupported},
-            {.cuts = 8U, .expected = rhino_status_invalid},
-            {.extensions = 4U, .expected = rhino_status_unsupported},
-            {.extensions = 3U, .expected = rhino_status_invalid},
-            {.move_step = -1.0, .expected = rhino_status_out_of_range},
-            {.turn_step = std::numeric_limits<double>::quiet_NaN(), .expected = rhino_status_out_of_range},
-            {.move_step = 1.0, .kind = rhino_gumball_drag_kind_whole, .expected = rhino_status_invalid},
-            {.scale_mode = 4, .expected = rhino_status_unsupported},
-            {.scale_mode = 5, .expected = rhino_status_invalid},
-            {.object_count = 1U, .expected = rhino_status_invalid},
-            {.direction_count = partial_compass.size(), .expected = rhino_status_invalid}}));
-    CAPTURE(std::to_underlying(row.controls), row.cuts, row.extensions, row.move_step, row.turn_step, row.scale_mode, std::to_underlying(row.kind), row.object_count, row.direction_count);
-    const test::Headless_document opened;
-    REQUIRE(opened.ready());
+TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "An invalid gumball fails before the headless drag refusal and publishes no transform", "[abi][rhino][gumball][host]") {
+    REQUIRE(ready());
+    constexpr auto direction = [](double x, double y) static { return rhino_vector{.x = x, .y = y, .z = 0.0}; };
+    static constexpr std::array partial_compass{direction(1.0, 0.0), direction(-1.0, 0.0), direction(0.0, 1.0), direction(0.0, -1.0)};
+    constexpr auto unknown = static_cast<rhino_gumball_control_flags>(rhino_gumball_control_flags_extrude_z << 1U);
+    const auto [configure, expected] = GENERATE(table<void (*)(rhino_gumball&), rhino_status>(
+        {{[](rhino_gumball&) static {}, rhino_status_unsupported},
+            {[](rhino_gumball& row) static { row.appearance.controls = unknown; }, rhino_status_invalid},
+            {[](rhino_gumball& row) static { row.appearance.cut_axes = 4U; }, rhino_status_unsupported},
+            {[](rhino_gumball& row) static { row.appearance.cut_axes = 8U; }, rhino_status_invalid},
+            {[](rhino_gumball& row) static { row.appearance.extend_axes = 4U; }, rhino_status_unsupported},
+            {[](rhino_gumball& row) static { row.appearance.extend_axes = 3U; }, rhino_status_invalid},
+            {[](rhino_gumball& row) static { row.move_step = -1.0; }, rhino_status_out_of_range},
+            {[](rhino_gumball& row) static { row.turn_step = std::numeric_limits<double>::quiet_NaN(); }, rhino_status_out_of_range},
+            {[](rhino_gumball& row) static {
+                 row.move_step = 1.0;
+                 row.kind = rhino_gumball_drag_kind_whole;
+             },
+                rhino_status_invalid},
+            {[](rhino_gumball& row) static { row.frame.scale_mode = 4; }, rhino_status_unsupported},
+            {[](rhino_gumball& row) static { row.frame.scale_mode = 5; }, rhino_status_invalid},
+            {[](rhino_gumball& row) static { row.object_count = 1U; }, rhino_status_invalid},
+            {[](rhino_gumball& row) static { row.direction_count = partial_compass.size(); }, rhino_status_invalid}}));
     rhino_gumball request{};
-    request.document = opened.serial();
-    request.object_count = row.object_count;
+    request.document = serial();
     request.directions = partial_compass.data();
-    request.direction_count = row.direction_count;
-    request.move_step = row.move_step;
-    request.turn_step = row.turn_step;
-    request.kind = row.kind;
-    request.appearance.controls = row.controls;
-    request.appearance.cut_axes = row.cuts;
-    request.appearance.extend_axes = row.extensions;
-    request.frame.plane = rhino::values::plane_record(ON_Plane::World_xy);
-    request.frame.scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0};
-    request.frame.scale_mode = row.scale_mode;
+    request.kind = rhino_gumball_drag_kind_stepped;
+    request.appearance.controls = rhino_gumball_control_flags_translate_x;
+    request.frame = {.plane = rhino::values::plane_record(ON_Plane::World_xy), .scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0}, .scale_mode = 1, .reserved = 0U};
+    configure(request);
+    CAPTURE(request.appearance.controls, request.appearance.cut_axes, request.appearance.extend_axes);
+    CAPTURE(request.move_step, request.turn_step, request.frame.scale_mode, request.kind, request.object_count, request.direction_count);
     rhino_gumball_drag drag{};
     drag.frame = request.frame;
-    drag.mode = 11;
+    drag.mode = gb_mode_scalez;
     std::ranges::fill(drag.xform.xform, 1.0);
-    bool delivered{};
-    CHECK(rhino_gumball_drag_run(&request, &drag, {.context = &delivered, .receive = [](void* context, const void*, std::size_t) { *static_cast<bool*>(context) = true; }}) == row.expected);
-    CHECK_FALSE(delivered);
-    CHECK(std::ranges::all_of(drag.xform.xform, [](double value) { return value == 0.0; }));
+    unsigned deliveries{};
+    CHECK(rhino_gumball_drag_run(&request, &drag, test::counting_rows(deliveries)) == expected);
+    CHECK(deliveries == 0U);
+    CHECK(std::bit_cast<ON_Xform>(drag.xform).IsZero4x4());
     CHECK(drag.frame.scale_mode == 0);
-    CHECK(std::array{drag.frame.scale_grip_distance.x, drag.frame.scale_grip_distance.y, drag.frame.scale_grip_distance.z} == std::array{0.0, 0.0, 0.0});
-    CHECK(drag.mode == 0);
+    CHECK(std::bit_cast<ON_3dVector>(drag.frame.scale_grip_distance).IsZero());
+    CHECK(drag.mode == gb_mode_nothing);
 }
 
 namespace rhino::interactive::gestures {
 
 TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved is different", "[rhino][gumball]") {
     const auto mode = GENERATE(gb_mode_scalex, gb_mode_scaley, gb_mode_scalez, gb_mode_scalexy, gb_mode_scaleyz, gb_mode_scalezx);
-    CAPTURE(static_cast<int>(mode));
+    CAPTURE(std::to_underlying(mode));
     ON::Begin();
     CRhinoGumballFrame base;
     REQUIRE(base.SetFromPlane(ON_Plane::World_xy));
@@ -113,22 +84,22 @@ TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved i
 
 TEST_CASE("A gumball pane reads turns in degrees, axis drags in signed distance, and nothing in an idle mode", "[rhino][gumball]") {
     ON::Begin();
-    const auto row = GENERATE(Catch::Generators::values<Moved_frame>(
-        {{.value = 7.0, .motion = ON_Xform::TranslationTransformation(ON_3dVector{7.0, 0.0, 0.0}), .mode = gb_mode_translatex, .distance = true},
-            {.value = 90.0, .motion = ON_Xform::RotationTransformationFromAngleRadians(std::numbers::pi / 2.0, ON_3dVector::ZAxis, ON_3dPoint::Origin), .mode = gb_mode_rotatez},
-            {.value = -3.0, .motion = ON_Xform::TranslationTransformation(ON_3dVector{-3.0, 0.0, 0.0}), .mode = gb_mode_cutx, .distance = true},
-            {.value = -4.0, .motion = ON_Xform::TranslationTransformation(ON_3dVector{4.0, 0.0, 0.0}), .mode = gb_mode_uvn_west, .distance = true},
-            {.value = std::nullopt, .motion = ON_Xform::TranslationTransformation(ON_3dVector{7.0, 0.0, 0.0}), .mode = gb_mode_nothing}}));
-    CAPTURE(static_cast<int>(row.mode));
+    const auto [mode, motion, value, distance] = GENERATE(table<GUMBALL_MODE, ON_Xform, std::optional<double>, bool>(
+        {{gb_mode_translatex, ON_Xform::TranslationTransformation(7.0, 0.0, 0.0), 7.0, true},
+            {gb_mode_rotatez, ON_Xform::RotationTransformationFromAngleRadians(std::numbers::pi / 2.0, ON_3dVector::ZAxis, ON_3dPoint::Origin), 90.0, false},
+            {gb_mode_cutx, ON_Xform::TranslationTransformation(-3.0, 0.0, 0.0), -3.0, true},
+            {gb_mode_uvn_west, ON_Xform::TranslationTransformation(4.0, 0.0, 0.0), -4.0, true},
+            {gb_mode_nothing, ON_Xform::TranslationTransformation(7.0, 0.0, 0.0), std::nullopt, false}}));
+    CAPTURE(std::to_underlying(mode));
     CRhinoGumballFrame base;
     REQUIRE(base.SetFromPlane(ON_Plane::World_xy));
     REQUIRE(base.SetUvnDirections(ON_3dVector::XAxis, -ON_3dVector::XAxis, ON_3dVector::YAxis, -ON_3dVector::YAxis, ON_3dVector::ZAxis));
     auto moved = base;
-    REQUIRE(moved.Transform(row.motion));
-    const auto pane = Pane::from_gumball(base, moved, 0, row.mode);
-    REQUIRE(pane.has_value() == row.value.has_value());
-    CHECK(pane.transform([](const Pane& held) { return held.distance; }).value_or(false) == row.distance);
-    CHECK_THAT(pane.transform([](const Pane& held) { return held.value; }).value_or(0.0), Catch::Matchers::WithinAbs(row.value.value_or(0.0), ON_ZERO_TOLERANCE));
+    REQUIRE(moved.Transform(motion));
+    const auto pane = Pane::from_gumball(base, moved, 0, mode);
+    REQUIRE(pane.has_value() == value.has_value());
+    CHECK(pane.transform(&Pane::distance).value_or(false) == distance);
+    CHECK_THAT(pane.transform(&Pane::value).value_or(0.0), Catch::Matchers::WithinAbs(value.value_or(0.0), ON_ZERO_TOLERANCE));
 }
 
 TEST_CASE("Repicks consume one drag each and stop at the first answer", "[rhino][gumball]") {

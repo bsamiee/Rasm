@@ -2,6 +2,7 @@
 
 #include "graphics/effects/materials/concrete.h"
 #include "graphics/effects/materials/fibers.h"
+#include "graphics/effects/materials/field.h"
 #include "graphics/effects/materials/masonry.h"
 #include "graphics/effects/materials/metals.h"
 #include "graphics/effects/materials/stone.h"

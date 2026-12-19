@@ -212,4 +212,3 @@ static_assert(sizeof(shader_reflection_lines) == 208U && alignof(shader_reflecti
 static_assert(sizeof(shader_sun_shadow) == 48U && alignof(shader_sun_shadow) == 16U);
 static_assert(sizeof(shader_sunlight) == 32U && alignof(shader_sunlight) == 16U);
 static_assert(sizeof(shader_sky_exposure) == 48U && alignof(shader_sky_exposure) == 16U);
-static_assert(sizeof(shader_draft_cap) == 4U && alignof(shader_draft_cap) == 4U);

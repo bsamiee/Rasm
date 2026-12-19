@@ -163,11 +163,17 @@ public closed record Primitive {
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
 
-        internal Curve? CurveThrough(Seq<Point3d> points) => this switch {
-            { Degree: > 1, Interpolated: true } => Curve.CreateInterpolatedCurve(points, Degree),
-            { Degree: > 1 } => Curve.CreateControlPointCurve(points, Degree),
-            _ => new PolylineCurve(points),
-        };
+        internal Curve? CurveThrough(Seq<Point3d> points) {
+            bool joined = Closed && points is [var first, .., var last] && first == last;
+            Seq<Point3d> controls = joined ? points.Init : points;
+            int degree = int.Min(Degree, Closed ? controls.Count : points.Count - 1);
+            return this switch {
+                _ when points.Count < 2 => null,
+                { Degree: <= 1 } => new PolylineCurve(Closed && !joined ? points.Add(points[0]) : points),
+                { Interpolated: true } => Curve.CreateInterpolatedCurve(controls, degree, Closed ? CurveKnotStyle.UniformPeriodic : CurveKnotStyle.Uniform),
+                _ => NurbsCurve.Create(Closed, degree, controls),
+            };
+        }
 
         public static Path Between(Seq<(Point3d Start, Point3d End)> stations, Scalar progress)
             => new(stations.Map(pair => ((ScalarPoint)pair.Start).Toward(pair.End, progress)).Strict());

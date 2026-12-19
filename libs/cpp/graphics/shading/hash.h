@@ -33,8 +33,6 @@ typedef enum metal_seed_stream : uint32_t {
     metal_seed_stream_coverage
 } metal_seed_stream;
 
-static_assert(sizeof(metal_seed_stream) == 4U);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct metal_seed_parameters {

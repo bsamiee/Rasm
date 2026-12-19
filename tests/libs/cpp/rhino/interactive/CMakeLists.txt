@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-rhino OR NOT TARGET rasm-test-catch2 OR NOT TARGET rhino_sdk_cpp::OpenImageIO)
+if(NOT TARGET rasm-rhino-suite OR NOT TARGET rhino_sdk_cpp::OpenImageIO)
     return()
 endif()
 
@@ -20,8 +20,7 @@ target_link_libraries(
 target_compile_definitions(rasm-rhino-interactive-model PUBLIC "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 reuse_rhino_headers(rasm-rhino-interactive-model)
 
-add_executable(
-    rasm-rhino-interactive-tests
+add_rhino_suite(
     gestures/edge_slides_test.mm
     gestures/inputs_test.mm
     gestures/magnets_test.mm
@@ -38,10 +37,8 @@ add_executable(
     scene/primitive_picking_test.mm
     scene/programs_test.mm
 )
-target_compile_definitions(rasm-rhino-interactive-tests PRIVATE DISPLAY_LIST_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus")
-target_link_libraries(rasm-rhino-interactive-tests PRIVATE rasm-rhino-suite rasm-rhino-scene-fixture rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
-set_target_properties(rasm-rhino-interactive-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-reuse_rhino_headers(rasm-rhino-interactive-tests)
-catch2_suite(rasm-rhino-interactive-tests TIMEOUT 30)
+target_compile_definitions(${PROJECT_NAME} PRIVATE DISPLAY_LIST_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus")
+target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino-scene-fixture rasm-rhino-interactive-model rasm-rhino-objects)
+catch2_suite(${PROJECT_NAME} TIMEOUT 30)
 
 fuzz_suite(rasm-rhino-interactive-fuzzer SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus" LIBRARIES rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)

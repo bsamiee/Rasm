@@ -14,6 +14,10 @@ struct Ray_interval {
 
 static inline auto difference_of_squares(const float greater, const float lesser) -> float { return (greater - lesser) * (greater + lesser); }
 
+static inline auto tangent_length(const float radius, const float boundary) -> float { return metal::precise::sqrt(metal::max(0.0F, difference_of_squares(radius, boundary))); }
+
+static inline auto disc_integral(const float chord) -> float { return 0.5F * (chord * metal::precise::sqrt(1.0F - chord * chord) + metal::asin(chord)); }
+
 static inline auto sphere_interval(const float radius, const float projection, const float boundary) -> Ray_interval {
     const float outside = difference_of_squares(radius, boundary);
     const float discriminant = metal::fma(projection, projection, -outside);
@@ -28,9 +32,7 @@ static inline auto ground_distance(const float radius, const float projection, c
     return projection < 0.0F && entry.last > 0.0F ? metal::max(0.0F, entry.first) : INFINITY;
 }
 
-static inline auto horizon_angle(const float radius, const float ground) -> float {
-    return -metal::precise::atan2(metal::precise::sqrt(metal::max(0.0F, difference_of_squares(radius, ground))), ground);
-}
+static inline auto horizon_angle(const float radius, const float ground) -> float { return -metal::precise::atan2(tangent_length(radius, ground), ground); }
 
 static inline auto sky_coordinate(const float3 heading, const float3 sun, const float horizon) -> float2 {
     const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(heading.xz), safe_normalize(sun.xz)), -1.0F, 1.0F)) * M_1_PI_F;
@@ -91,22 +93,22 @@ static inline auto altitude_along(const float start, const float projection, con
 
 template <typename State, typename Sample>
 static inline auto integrate_air(const Ray_interval bounds, const float projection, const uint samples, const State identity, const Sample sample) -> State {
-    const auto march = [&](const Ray_interval interval, const uint count, const bool reverse, const State initial) {
-        const auto edge = [&](const uint index) {
-            const float u = float(index) / float(count);
-            return reverse ? interval.last - interval.length() * (1.0F - u) * (1.0F - u) : interval.first + interval.length() * u * u;
-        };
-        return fold(0U, count, 1U, initial, [&](const uint index, const State state) {
-            const float first = edge(index);
-            const float last = edge(index + 1U);
-            return sample(state, 0.5F * (first + last), last - first);
-        });
-    };
     const auto traverse = [&] {
         const float closest = metal::clamp(-projection, bounds.first, bounds.last);
         const float share = (closest - bounds.first) / bounds.length();
         const uint descending = uint(metal::clamp(metal::round(share * float(samples)), float(share > 0.0F), float(samples - uint(share < 1.0F))));
-        return march({closest, bounds.last}, samples - descending, false, march({bounds.first, closest}, descending, true, identity));
+        const auto march = [&](const float bound, const uint count, const bool inward, const State initial) {
+            const auto edge = [&](const uint index) {
+                const float u = float(inward ? count - index : index) / float(count);
+                return closest + (bound - closest) * u * u;
+            };
+            return fold(0U, count, 1U, initial, [&](const uint index, const State state) {
+                const float first = edge(index);
+                const float last = edge(index + 1U);
+                return sample(state, 0.5F * (first + last), last - first);
+            });
+        };
+        return march(bounds.last, samples - descending, false, march(bounds.first, descending, true, identity));
     };
     return bounds.length() > 0.0F ? traverse() : identity;
 }
@@ -135,44 +137,32 @@ struct Optical_chart {
     }
 
     auto coordinate(const float radius, const float distance) const -> float2 {
-        const float rho = metal::precise::sqrt(metal::max(0.0F, difference_of_squares(radius, ground)));
-        return float2((distance - (ceiling - radius)) / (rho + horizon - (ceiling - radius)), rho / horizon);
+        const float rho = tangent_length(radius, ground);
+        const float nearest = ceiling - radius;
+        return float2((distance - nearest) / (rho + horizon - nearest), rho / horizon);
     }
 };
 
-static inline auto boundary_depth(const float radius, const Ray_interval path, const Optical_chart chart, const metal::texture2d<float> depth) -> float3 {
+static inline auto boundary_depth(const float radius, const float projection, const Optical_chart chart, const metal::texture2d<float> depth) -> float3 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float r = metal::min(radius, chart.ceiling);
-    const float horizon_distance = metal::precise::sqrt(metal::max(0.0F, difference_of_squares(r, chart.ground)));
-    const float distance = metal::min(metal::max(0.0F, path.last - metal::max(path.first, 0.0F)), chart.horizon + horizon_distance);
+    const Ray_interval path = sphere_interval(radius, projection, chart.ceiling);
+    const float distance = Ray_interval{metal::max(0.0F, path.first), path.last}.length();
     const float2 extent(depth.get_width(), depth.get_height());
-    return depth.sample(linear, texture_center(chart.coordinate(r, distance), extent)).rgb;
+    return depth.sample(linear, texture_center(chart.coordinate(metal::min(radius, chart.ceiling), distance), extent)).rgb;
 }
 
 static inline auto solar_transport(const float3 point, const float3 sun, const shader_sky_medium medium, const metal::texture2d<float> depth, const float radius = 0.0F) -> float3 {
     const Optical_chart chart = Optical_chart::covering(medium);
-    const float distance_to_center = metal::precise::length(point);
+    const float distance = metal::precise::length(point);
     const float projection = metal::dot(point, sun);
-    const Ray_interval path = sphere_interval(distance_to_center, projection, chart.ceiling);
-    const bool crosses_ground = ground_distance(distance_to_center, projection, chart.ground) < INFINITY;
-    const auto through = [&] {
-        const float r = metal::min(distance_to_center, chart.ceiling);
-        const float horizon_projection = -metal::precise::sqrt(metal::max(0.0F, difference_of_squares(r, chart.ground)));
-        const float width = chart.ground * metal::fast::sin(radius);
-        const float visible = width > 0.0F ? metal::smoothstep(-width, width, projection - horizon_projection) : float(!crosses_ground);
-        return visible > 0.0F ? visible * metal::fast::exp(-boundary_depth(distance_to_center, path, chart, depth)) : float3(0.0F);
-    };
-    return path.last < 0.0F ? float3(1.0F) : through();
+    const float clearance = (projection + tangent_length(distance, chart.ground)) / metal::max(chart.ground * metal::fast::sin(radius), FLT_EPSILON);
+    const float visible = metal::saturate(0.5F + M_2_PI_F * disc_integral(metal::clamp(clearance, -1.0F, 1.0F)));
+    return clearance > -1.0F ? visible * metal::fast::exp(-boundary_depth(distance, projection, chart, depth)) : float3(0.0F);
 }
 
 static inline auto air_transmission(const float3 start, const float3 end, const float3 ray, const shader_sky_medium medium, const metal::texture2d<float> depth) -> float3 {
     const Optical_chart chart = Optical_chart::covering(medium);
-    const float start_radius = metal::precise::length(start);
-    const float start_projection = metal::dot(start, ray);
-    const float end_radius = metal::precise::length(end);
-    const float end_projection = metal::dot(end, ray);
-    const float direction = ground_distance(start_radius, start_projection, chart.ground) < INFINITY ? -1.0F : 1.0F;
-    const float3 near_depth = boundary_depth(start_radius, sphere_interval(start_radius, direction * start_projection, chart.ceiling), chart, depth);
-    const float3 far_depth = boundary_depth(end_radius, sphere_interval(end_radius, direction * end_projection, chart.ceiling), chart, depth);
-    return metal::fast::exp(-metal::max(0.0F, (near_depth - far_depth) * direction));
+    const float direction = ground_distance(metal::precise::length(start), metal::dot(start, ray), chart.ground) < INFINITY ? -1.0F : 1.0F;
+    const auto beyond = [&](const float3 point) { return boundary_depth(metal::precise::length(point), direction * metal::dot(point, ray), chart, depth); };
+    return metal::fast::exp(-metal::max(0.0F, (beyond(start) - beyond(end)) * direction));
 }

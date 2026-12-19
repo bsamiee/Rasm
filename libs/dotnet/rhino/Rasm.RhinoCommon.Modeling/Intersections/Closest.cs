@@ -63,7 +63,7 @@ public closed record Closest {
             .Map(found => found.Map(pair => new ClosestPair(Located(first, pair.a), Located(second, pair.b), pair.a.point.DistanceTo(pair.b.point))));
 
     private static ClosestPoint Located(Mesh mesh, rhino_mesh_location at)
-        => new(at.point, Some(new ComponentIndex(ComponentIndexType.MeshFace, at.face)), toSeq(((ReadOnlySpan<double>)at.weights).ToArray()),
+        => new(at.point, Some(new ComponentIndex(ComponentIndexType.MeshFace, at.face)), LanguageExt.Seq.createRange((ReadOnlySpan<double>)at.weights),
             Conversions.Present(mesh.NormalAt(at.face, at.weights[0], at.weights[1], at.weights[2], at.weights[3])));
 
     // --- [FEET]

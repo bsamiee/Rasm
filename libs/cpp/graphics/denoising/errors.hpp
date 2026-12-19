@@ -20,21 +20,13 @@
 // --- [ERRORS] --------------------------------------------------------------------------
 
 struct metal_error {
+    metal_status status;
     std::string message{};
 };
 
 namespace graphics::denoising {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-inline constexpr metal_error out_of_memory_error{.message = "out of memory"};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Failure {
-    metal_status status;
-    std::string message{};
-};
+inline constexpr metal_error out_of_memory_error{.status = metal_status_out_of_memory, .message = "out of memory"};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,47 +35,46 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
 
-template <typename Value, typename Error>
-constexpr auto refusal(const std::expected<Value, Error>& outcome [[clang::lifetimebound]]) noexcept -> std::optional<const Error&> {
-    return outcome ? std::nullopt : std::optional<const Error&>{outcome.error()};
+inline auto failure(std::string message, metal_status status = metal_status_failed) noexcept -> std::unexpected<metal_error> {
+    return std::unexpected{metal_error{.status = status, .message = std::move(message)}};
 }
 
 template <std::invocable Operation>
-auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation> try {
-    const auto fail = [](std::string message) static noexcept { return std::unexpected{Failure{.status = metal_status_failed, .message = std::move(message)}}; };
+auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> try {
     @autoreleasepool {
         try {
-            return std::invoke(std::forward<Operation>(operation));
+            return std::invoke(std::move(operation));
         } catch (NSException* __unsafe_unretained exception) {
             NSString* const detail = exception.reason.length > 0U ? exception.reason : exception.name;
             const char* const text = detail.UTF8String;
-            return fail(text != nullptr && *text != '\0' ? text : "Objective-C exception");
+            return failure(text != nullptr && *text != '\0' ? text : "Objective-C exception");
         } catch (const std::bad_alloc&) {
-            return std::unexpected{Failure{.status = metal_status_out_of_memory}};
-        } catch (const std::exception& ex) {
-            const char* const text = ex.what();
-            return fail(text != nullptr && *text != '\0' ? text : "native exception");
+            return std::unexpected{metal_error{.status = metal_status_out_of_memory}};
+        } catch (const std::exception& exception) {
+            const char* const text = exception.what();
+            return failure(text != nullptr && *text != '\0' ? text : "native exception");
         } catch (...) {
-            return fail("unknown native exception");
+            return failure("unknown native exception");
         }
     }
 } catch (...) {
-    return std::unexpected{Failure{.status = metal_status_out_of_memory}};
+    return std::unexpected{metal_error{.status = metal_status_out_of_memory}};
 }
 
-template <std::invocable Operation>
-auto boundary(std::optional<const metal_error* _Nullable&> output, Operation&& operation) noexcept {
+inline constexpr auto boundary = [](const metal_error* _Nullable* _Nullable error, std::invocable auto operation) static noexcept {
+    const auto output = borrowed(error);
     std::ranges::fill(output, nullptr);
-    return contain(std::forward<Operation>(operation)).transform_error([output](Failure failure) noexcept {
-        const auto publish = [&failure](const metal_error* _Nullable& slot) noexcept -> metal_status {
-            const bool static_oom = failure.status == metal_status_out_of_memory && failure.message.empty();
-            auto owned = static_oom ? std::unique_ptr<metal_error>{} : std::unique_ptr<metal_error>{new(std::nothrow) metal_error{.message = std::move(failure.message)}};
-            const metal_status delivered = owned ? failure.status : metal_status_out_of_memory;
-            slot = owned ? owned.release() : &out_of_memory_error;
-            return delivered;
-        };
-        return output.transform(publish).value_or(failure.status);
+    return contain(std::move(operation)).transform_error([output](metal_error cause) noexcept {
+        const auto status = cause.status;
+        return output
+            .transform([&](const metal_error* _Nullable& slot) noexcept {
+                auto owned =
+                    status == metal_status_out_of_memory && cause.message.empty() ? std::unique_ptr<metal_error>{} : std::unique_ptr<metal_error>{new(std::nothrow) metal_error{std::move(cause)}};
+                slot = owned ? owned.release() : &out_of_memory_error;
+                return slot->status;
+            })
+            .value_or(status);
     });
-}
+};
 
 }

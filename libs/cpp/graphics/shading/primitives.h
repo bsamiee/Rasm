@@ -96,9 +96,6 @@ typedef enum Pixel_alpha_composition_mode_code : uint32_t {
     pixel_alpha_composition_mode_code_plus
 } Pixel_alpha_composition_mode_code;
 
-static_assert(sizeof(Blending_mode_code) == 4U);
-static_assert(sizeof(Pixel_alpha_composition_mode_code) == 4U);
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -173,16 +170,22 @@ static inline auto safe_div(const T numerator, const T denominator, const T fall
 }
 
 template <typename T>
-static inline auto safe_normalize(const T vector) -> T {
+static inline auto safe_normalize(const T vector, const float minimum_squared = FLT_MIN) -> T {
     const float len_sq = metal::length_squared(vector);
-    return len_sq > FLT_MIN ? vector * metal::rsqrt(len_sq) : T(0);
+    return len_sq > minimum_squared ? vector * metal::rsqrt(len_sq) : T(0);
 }
 
-static inline auto bearing(const float angle) -> float2 { return float2(metal::cos(angle), metal::sin(angle)); }
+static inline auto bearing(const float angle) -> float2 {
+    float cosine;
+    const float sine = metal::sincos(angle, cosine);
+    return float2(cosine, sine);
+}
 
 static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal::float2x2(turn, float2(-turn.y, turn.x)); }
 
 static inline auto rotation(const float angle) -> metal::float2x2 { return rotation(bearing(angle)); }
+
+static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::precise::fmod(point, period); }
 
 static inline auto segment_offset(const float2 point, const float2 start, const float2 end) -> float2 {
     const float2 edge = end - start;
@@ -248,17 +251,11 @@ template <typename Body>
 
 template <typename Predicate>
 static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
-    return fold(
-        0U,
-        uint(sizeof(uint) * 8U) - metal::clz(last - first),
-        1U,
-        uint2(first, last),
-        [&](const uint, const uint2 span) {
-            const uint middle = span.x + (span.y - span.x) / 2U;
-            return before(middle) ? uint2(middle + 1U, span.y) : uint2(span.x, middle);
-        },
-        [](const uint2 span) { return span.x < span.y; })
-        .x;
+    const auto bisect = [&](const uint, const uint2 span) {
+        const uint middle = metal::hadd(span.x, span.y);
+        return before(middle) ? uint2(middle + 1U, span.y) : uint2(span.x, middle);
+    };
+    return fold(0U, uint(sizeof(uint) * 8U) - metal::clz(last - first), 1U, uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
 }
 
 template <typename Parameters>
@@ -279,8 +276,13 @@ template <typename T, typename Missing, typename Found>
 static inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device metal_step_header*>(record)->stride; }
 
 template <typename Parameters>
-static inline auto step_after(const device uchar* const buffer) -> const device uchar* {
-    return buffer + (sizeof(Parameters) + sizeof(metal_step_header) - 1U) / sizeof(metal_step_header) * sizeof(metal_step_header);
+static inline auto step_after(const device void* const buffer, const uint count = 1U) -> const device uchar* {
+    return static_cast<const device uchar*>(buffer) + (count * sizeof(Parameters) + sizeof(metal_step_header) - 1U) / sizeof(metal_step_header) * sizeof(metal_step_header);
+}
+
+template <typename Parameters>
+static inline auto step_after(const device Parameters& parameters) -> metal::enable_if_t<metal::is_class_v<Parameters>, const device uchar*> {
+    return step_after<Parameters>(&parameters);
 }
 
 template <typename Parameters>

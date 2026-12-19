@@ -54,6 +54,7 @@ public import Tagged
         case compiler
         case pipelineArchive
         case pipelineSerializer
+        case visibleFunctionTable
         case accelerationStructure
         case depthStencilState
         case spatialScaler

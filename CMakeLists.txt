@@ -14,10 +14,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
 set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
-set(CMAKE_C_VISIBILITY_PRESET hidden)
-set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-set(CMAKE_OBJC_VISIBILITY_PRESET hidden)
-set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
+foreach(language IN ITEMS C CXX OBJC OBJCXX)
+    set(CMAKE_${language}_VISIBILITY_PRESET hidden)
+endforeach()
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 # --- [SEARCH_PATHS] ---------------------------------------------------------------------
@@ -46,8 +45,6 @@ enable_testing()
 add_subdirectory(libs/cpp/data/handles)
 
 add_subdirectory(libs/cpp/graphics/shading)
-add_subdirectory(libs/cpp/graphics/imaging)
-add_subdirectory(libs/cpp/graphics/denoising)
 
 include(CheckIncludeFileCXX)
 check_include_file_cxx(simd/vector_types.h HAVE_SIMD_VECTOR_TYPES)
@@ -55,6 +52,9 @@ if(HAVE_SIMD_VECTOR_TYPES)
     add_subdirectory(libs/cpp/graphics/effects)
     add_subdirectory(libs/cpp/graphics/vector)
 endif()
+
+add_subdirectory(libs/cpp/graphics/imaging)
+add_subdirectory(libs/cpp/graphics/denoising)
 
 add_subdirectory(libs/cpp/rhino/values)
 add_subdirectory(libs/cpp/rhino/modeling)

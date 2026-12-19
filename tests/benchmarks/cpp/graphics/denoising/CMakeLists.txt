@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-bench OR NOT TARGET rasm-denoising OR NOT TARGET rasm-bench-metal)
+if(NOT TARGET rasm-bench-metal OR NOT TARGET rasm-denoising)
     return()
 endif()
 

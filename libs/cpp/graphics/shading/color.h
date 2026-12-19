@@ -22,7 +22,6 @@ typedef struct metal_pixel_encoding {
     metal_pixel_alpha alpha;
 } metal_pixel_encoding;
 
-static_assert(sizeof(metal_display_encoding) == 4U && sizeof(metal_pixel_alpha) == 4U);
 static_assert(sizeof(metal_pixel_encoding) == 8U && alignof(metal_pixel_encoding) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -104,27 +103,9 @@ static inline auto srgb_decoded(const float3 encoded) -> float3 {
     return metal::sign(encoded) * metal::select(magnitude / 12.92F, metal::fast::powr((magnitude + 0.055F) / 1.055F, float3(2.4F)), magnitude > 0.04045F);
 }
 
-static inline auto transferred(const metal_display_encoding encoding) -> bool {
-    switch (encoding) {
-    case metal_display_encoding_linear_srgb:
-    case metal_display_encoding_linear_display_p3:
-        return false;
-    case metal_display_encoding_display_p3:
-    case metal_display_encoding_srgb:
-        return true;
-    }
-}
+static inline auto transferred(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_display_p3 || encoding == metal_display_encoding_srgb; }
 
-static inline auto wide_gamut(const metal_display_encoding encoding) -> bool {
-    switch (encoding) {
-    case metal_display_encoding_linear_srgb:
-    case metal_display_encoding_srgb:
-        return false;
-    case metal_display_encoding_linear_display_p3:
-    case metal_display_encoding_display_p3:
-        return true;
-    }
-}
+static inline auto wide_gamut(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_linear_display_p3 || encoding == metal_display_encoding_display_p3; }
 
 static inline auto display_encoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
     const float3 linear = wide_gamut(encoding) ? srgb_to_display_p3 * rgb : rgb;

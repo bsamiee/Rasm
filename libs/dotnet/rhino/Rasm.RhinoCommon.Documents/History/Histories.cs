@@ -71,20 +71,17 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     private static Fin<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>> Prepared(GeometryPair pair, int index, RhinoObject? existing) {
         GeometryBase geometry = pair.Geometry;
         ObjectType type = geometry.ObjectType;
-        bool native = type is ObjectType.MorphControl or ObjectType.Cage
-            || geometry is Centermark or OrdinateDimension or DetailView
-            || (geometry is ClippingPlaneSurface clip && (clip.PlaneDepthEnabled || clip.ParticipationListsEnabled || clip.ViewportIds() is []));
+        bool native = type is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension or DetailView or ClippingPlaneSurface;
         return geometry switch {
             _ when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, type, index, Error.New(log)),
             _ when pair.Attributes.Exists(static held => !held.IsValid) => Fault.Of(RhinoReason.Invalid, (type, nameof(pair.Attributes)), index),
             _ when existing is CustomCurveObject or CustomMeshObject or CustomBrepObject or CustomPointObject && existing.ObjectType != type =>
                 Fault.Of(RhinoReason.Unsupported, (existing.ObjectType, type), index),
-            _ when native => !Native.Available
-                ? Native.Unavailable
-                : Fin.Succ<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>>((data, _) => NativeUpdate(data, index, geometry, pair.Attributes)),
+            _ when native && Native.Available =>
+                Fin.Succ<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>>((data, _) => NativeUpdate(data, index, geometry, pair.Attributes)),
             _ when HostUpdate(geometry, pair.Attributes.ValueUnsafe()) is { } update =>
                 Fin.Succ<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>>((_, results) => Fault.Unless(update(results[index]), RhinoReason.Declined, type, index)),
-            _ => Fault.Of(RhinoReason.Unsupported, type, index),
+            _ => native ? Native.Unavailable : Fault.Of(RhinoReason.Unsupported, type, index),
         };
     }
 
@@ -106,7 +103,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             Brep brep => result => result.UpdateToBrep(brep, attributes),
             ClippingPlaneSurface clip => !clip.PlaneDepthEnabled && !clip.ParticipationListsEnabled && clip.ViewportIds() is [_, ..] views
                 ? result => result.UpdateToClippingPlane(
-                    clip.Plane with { Origin = clip.PointAt(clip.Domain(0).T0, clip.Domain(1).T0) }, clip.Domain(0).Length, clip.Domain(1).Length, views, attributes)
+                    clip.Plane with { Origin = clip.PointAt(clip.Domain(0).T0, clip.Domain(1).T0) }, clip.GetExtents(0).Length, clip.GetExtents(1).Length, views, attributes)
                 : null,
             Surface surface => result => result.UpdateToSurface(surface, attributes),
             Curve curve => result => result.UpdateToCurve(curve, attributes),
@@ -116,12 +113,9 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry, Option<ObjectAttributes> attributes)
         => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rhino_history_result_update(
                 (void*)Native.HistoryObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry),
-                (void*)attributes.Match(Some: static held => ConstPointer(held), None: static () => 0)),
+                (void*)attributes.Match<nint>(Some: Native.ConstPointer, None: static () => 0)),
                 geometry, attributes.ValueUnsafe(), data)
             .Map(static _ => unit);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint ConstPointer(CommonObject value);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -130,20 +124,10 @@ public static unsafe class Histories {
 
     // --- [STATE]
 
-    private sealed class PauseLease;
-
-    private sealed record ReplayPauseState(int Depth, bool Prior);
-
-    private sealed record RecordingPauseState(int Depth, bool Recording, bool NextCommand);
-
-    private sealed class RecordInfoCollector {
-        internal Atom<Option<Fin<Seq<Guid>>>> Antecedents { get; } = Atom(Option<Fin<Seq<Guid>>>.None);
-        internal Atom<Option<Fin<Seq<Guid>>>> Descendants { get; } = Atom(Option<Fin<Seq<Guid>>>.None);
-    }
-
     private static readonly AsyncLocal<int> s_replayDepth = new();
-    private static readonly Atom<ReplayPauseState> s_replayPause = Atom(new ReplayPauseState(Depth: 0, Prior: true));
-    private static readonly Atom<RecordingPauseState> s_recordingPause = Atom(new RecordingPauseState(Depth: 0, Recording: false, NextCommand: false));
+    private static readonly Atom<(int Depth, bool Prior)> s_replayPause = Atom((Depth: 0, Prior: false));
+    private static readonly Atom<(int Depth, (bool Recording, bool NextCommand) Prior)> s_recordingPause
+        = Atom((Depth: 0, Prior: (Recording: false, NextCommand: false)));
 
     public static bool IsReplaying => s_replayDepth.Value > 0;
 
@@ -203,30 +187,19 @@ public static unsafe class Histories {
 
     public static IO<HistoryRecordInfo> RecordInfo(RhinoDoc doc, Guid recordId)
         => IO.lift(() => {
-            RecordInfoCollector collector = new();
-            using GCHandle<RecordInfoCollector> held = new(collector);
-            void* context = (void*)GCHandle<RecordInfoCollector>.ToIntPtr(held);
-            rhino_rows antecedents = new() { context = context, receive = &CollectAntecedents };
-            rhino_rows descendants = new() { context = context, receive = &CollectDescendants };
-            return from info in Native.Value<rhino_history_record_info>(recordId, header => DocumentNative.rhino_history_record_info_read(
-                       doc.RuntimeSerialNumber, recordId, header, antecedents, descendants))
-                   from parents in collector.Antecedents.Value.IfNone(() => Fault.Of(RhinoReason.Missing, recordId))
-                   from children in collector.Descendants.Value.IfNone(() => Fault.Of(RhinoReason.Missing, recordId))
-                   select new HistoryRecordInfo(recordId, info.command_id, info.version, parents, children);
+            Fin<Seq<Guid>> children = Fault.Of(RhinoReason.Missing, recordId);
+            using GCHandle<Action<nint, nuint>> receiver = new((rows, count) =>
+                children = Try.lift(() => LanguageExt.Seq.createRange(new ReadOnlySpan<Guid>((void*)rows, checked((int)count)))).Run());
+            rhino_rows descendants = new() { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(receiver), receive = &Delivered };
+            return from info in Native.Read<rhino_history_record_info, Guid, Seq<Guid>>(recordId, static rows => LanguageExt.Seq.createRange(rows),
+                       (header, antecedents) => DocumentNative.rhino_history_record_info_read(doc.RuntimeSerialNumber, recordId, header, antecedents, descendants))
+                   from held in children
+                   select new HistoryRecordInfo(recordId, info.Value.command_id, info.Value.version, info.Rows, held);
         }).OnMainThread;
 
-    private static void CollectGuids(Atom<Option<Fin<Seq<Guid>>>> target, void* rows, nuint count)
-        => _ = target.Swap(_ => Some(Try.lift(() => LanguageExt.Seq.createRange(new ReadOnlySpan<Guid>(rows, checked((int)count))).Strict()).Run()));
-
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void CollectAntecedents(void* context, void* rows, nuint count) {
-        if (context is not null) CollectGuids(GCHandle<RecordInfoCollector>.FromIntPtr((nint)context).Target.Antecedents, rows, count);
-    }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void CollectDescendants(void* context, void* rows, nuint count) {
-        if (context is not null) CollectGuids(GCHandle<RecordInfoCollector>.FromIntPtr((nint)context).Target.Descendants, rows, count);
-    }
+    private static void Delivered(void* context, void* rows, nuint count)
+        => GCHandle<Action<nint, nuint>>.FromIntPtr((nint)context).Target((nint)rows, count);
 
     // --- [BREAKS]
 
@@ -251,35 +224,26 @@ public static unsafe class Histories {
                     return DocumentNative.rhino_hold_add(session, &hold, handle);
                 }))
                 .Bind(_ => body).Bracket()
-            : Scopes.Acquired(
-                    IO.lift(static () => {
-                        bool recording = HistorySettings.RecordingEnabled;
-                        bool nextCommand = HistorySettings.RecordNextCommand;
-                        _ = s_recordingPause.Swap(held => new(held.Depth + 1, held.Depth is 0 ? recording : held.Recording, held.Depth is 0 ? nextCommand : held.NextCommand));
-                        HistorySettings.RecordingEnabled = false;
-                        HistorySettings.RecordNextCommand = false;
-                        return new PauseLease();
-                    }).OnMainThread,
-                    static _ => IO.lift(static () => {
-                        RecordingPauseState next = s_recordingPause.Swap(static held => held.Depth > 0 ? held with { Depth = held.Depth - 1 } : held);
-                        if (next.Depth is 0) {
-                            HistorySettings.RecordingEnabled = next.Recording;
-                            HistorySettings.RecordNextCommand = next.NextCommand;
-                        }
-                    }).OnMainThread)
-                .Bind(_ => body).Bracket());
+            : Paused(
+                s_recordingPause,
+                static () => (Recording: HistorySettings.RecordingEnabled, NextCommand: HistorySettings.RecordNextCommand),
+                static held => (HistorySettings.RecordingEnabled, HistorySettings.RecordNextCommand) = held,
+                (Recording: false, NextCommand: false),
+                body));
 
     public static IO<T> PauseReplay<T>(IO<T> body)
+        => Paused(s_replayPause, static () => HistorySettings.UpdateEnabled, static held => HistorySettings.UpdateEnabled = held, paused: false, body);
+
+    private static IO<T> Paused<TState, T>(Atom<(int Depth, TState Prior)> pauses, Func<TState> read, Action<TState> write, TState paused, IO<T> body)
         => Scopes.Acquired(
-                IO.lift(static () => {
-                    bool current = HistorySettings.UpdateEnabled;
-                    _ = s_replayPause.Swap(held => new(held.Depth + 1, held.Depth is 0 ? current : held.Prior));
-                    HistorySettings.UpdateEnabled = false;
-                    return new PauseLease();
+                IO.lift(() => {
+                    TState current = read();
+                    write(paused);
+                    return ignore(pauses.Swap(held => (held.Depth + 1, held.Depth is 0 ? current : held.Prior)));
                 }).OnMainThread,
-                static _ => IO.lift(static () => {
-                    ReplayPauseState next = s_replayPause.Swap(static held => held.Depth > 0 ? held with { Depth = held.Depth - 1 } : held);
-                    if (next.Depth is 0) HistorySettings.UpdateEnabled = next.Prior;
+                _ => IO.lift(() => {
+                    (int depth, TState prior) = pauses.Swap(static held => (held.Depth - 1, held.Prior));
+                    return Conversions.Present(depth is 0, prior).Iter(write);
                 }).OnMainThread)
             .Bind(_ => body).Bracket();
 

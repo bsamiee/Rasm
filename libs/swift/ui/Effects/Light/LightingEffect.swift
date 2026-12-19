@@ -212,7 +212,7 @@ public enum LightingEffect: DrawnEffect {
             ]
         }
 
-        fileprivate func record(scale: Double) -> LayerStylesRecord {
+        fileprivate func record(scale: Double, taps: Int = 0) -> LayerStylesRecord {
             let flags: LayerEffectFlags = [
                 shadow == nil ? [] : .dropShadow, inset == nil || insetMode == .satin ? [] : .innerShadow, inset == nil || insetMode == .shadow ? [] : .satin, outerGlow == nil ? [] : .outerGlow,
                 innerGlow == nil ? [] : .innerGlow, stroke == nil ? [] : .stroke, bevel == nil ? [] : .bevel
@@ -225,7 +225,7 @@ public enum LightingEffect: DrawnEffect {
                 innerShadowRadius: radius(inset?.blur.radius), outerGlowRadius: radius(outerGlow?.radius), innerGlowRadius: radius(innerGlow?.radius), strokeWidth: radius(stroke?.width),
                 bevelDepth: radius(bevel?.depth), strokePosition: stroke?.position ?? .center, flags: flags, drop_shadow_falloff: profile(shadow?.blur.falloff),
                 inner_shadow_falloff: profile(inset?.blur.falloff), outer_glow_falloff: profile(outerGlow?.falloff), inner_glow_falloff: profile(innerGlow?.falloff),
-                bevel_falloff: profile(bevel?.falloff))
+                bevel_falloff: profile(bevel?.falloff), taps: Float(taps))
         }
 
         fileprivate static func facing(_ lighting: MaterialLighting) -> SIMD2<Float> {
@@ -252,7 +252,7 @@ public enum LightingEffect: DrawnEffect {
             let palette = colors(in: context).map { color in EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB) }
             let formats = LightJoinRecord(
                 source: context.destination.stored(in: source.pixelFormat).displayEncoding, destination: context.destination.stored(in: destination.pixelFormat).displayEncoding, intensity: 1, core: 0,
-                occlusion: 0, reserved: 0)
+                occlusion: 0)
             try EffectLibrary.encode(
                 [
                     EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edges), .buffer(offsets)], grid: lines(height)),
@@ -319,13 +319,13 @@ public enum LightingEffect: DrawnEffect {
         case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
             let record = BloomRecord(
                 source: Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context), radius: max(Float(radius) * shortSide * scale, 0),
-                intensity: Float(max(0, intensity)), taps: Float(min(16, budget.maxBlurTaps + 4)), falloff: Float(min(max(0, falloff), 8)), core: Float(max(core, 0)))
+                intensity: Float(max(0, intensity)), taps: Float(budget.maxBlurTaps + 4), falloff: Float(min(max(0, falloff), 8)), core: Float(max(core, 0)))
             return EffectDraw(LightFunction.bloom, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], images: [coverage.picture?.image], reach: square(record.radius))
         case .halation(let radius, let strength, let threshold, let knee, let layers, let tint, let coverage):
             let shares = pointwiseMin(pointwiseMax(layers, .zero), SIMD3(repeating: 1))
             let record = HalationRecord(
                 source: Self.source(threshold, knee: knee, coverage: coverage, context: context), layers: SIMD4(shares.x, shares.y, shares.z, 0), radius: max(Float(radius) * shortSide * scale, 0),
-                strength: Float(max(0, strength)), taps: Float(min(16, budget.maxBlurTaps + 4)))
+                strength: Float(max(0, strength)), taps: Float(budget.maxBlurTaps + 4))
             return EffectDraw(LightFunction.halation, record, colors: [context.resolveRGBA(tint)], images: [coverage.picture?.image], reach: square(record.radius * max(shares.x, shares.y, shares.z)))
         case .lensFlare(
             let lightOrigin, let intensity, let streakScale, let primaryTint, let ghostTint, let ringWidth, let barFalloff, let ghostSpacing, let hotspot, let barWidth, let ringRadius,
@@ -352,7 +352,7 @@ public enum LightingEffect: DrawnEffect {
             let record = RimLightRecord(facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), width: max(Float(min(max(width, 1), 16)) * scale, 1), intensity: Float(max(0, intensity)))
             return EffectDraw(LightFunction.rimLight, record, colors: [context.resolveColor(color, fallback: \.primaryInk)], reach: square(record.width))
         case .layerStylesSDF(let styles):
-            let record = styles.record(scale: budget.sampleScale)
+            let record = styles.record(scale: budget.sampleScale, taps: budget.maxBlurTaps)
             let radius = max(record.outerGlowRadius, record.innerGlowRadius, record.strokeWidth, record.bevelDepth)
             let shadow = pointwiseMax(record.dropShadowOffset, -record.dropShadowOffset) + record.dropShadowRadius
             let inset = pointwiseMax(record.innerShadowOffset, -record.innerShadowOffset) + record.innerShadowRadius
@@ -506,7 +506,7 @@ public enum LightingEffect: DrawnEffect {
     ) -> GodRaysRecord {
         GodRaysRecord(
             source: source(Float(exp2(threshold)), knee: 0.1, coverage: coverage, context: context), origin: SIMD2(Float(origin.x), Float(origin.y)), density: Float(min(max(density, 0), 1.5)),
-            decay: Float(min(max(decay, 0.001), 1)), weight: Float(max(weight, 0)), falloff: Float(max(falloff, 0)), steps: UInt32(budget.maxBlurTaps + 4))
+            decay: Float(min(max(decay, 0.001), 1)), weight: Float(max(weight, 0)), falloff: Float(max(falloff, 0)), steps: UInt32(2 * (budget.maxBlurTaps + 4)))
     }
 
     private static func extracted(
@@ -535,7 +535,7 @@ public enum LightingEffect: DrawnEffect {
         let layers = try filtering(selected, glow, &graph)
         let join = LightJoinRecord(
             source: context.destination.stored(in: source.pixelFormat).displayEncoding, destination: context.destination.stored(in: destination.pixelFormat).displayEncoding, intensity: intensity,
-            core: core, occlusion: occlusion, reserved: 0)
+            core: core, occlusion: occlusion)
         try EffectLibrary.encode(
             [EffectLibrary.pass("lighting_join", textures: [destination, source, layers.first, selected, layers.green, layers.blue], buffers: [.value(join), .value(tint)])], into: &graph)
     }

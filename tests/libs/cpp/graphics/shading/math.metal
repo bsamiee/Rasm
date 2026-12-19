@@ -90,21 +90,19 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float2(float(sq_bezier_winding(curve, point)), sq_bezier_distance_sq(curve, point));
 }
 
-[[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
+[[kernel]] void primitive_probe(device Field_sample* output [[buffer(0)]],
     const device metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    const Field_sample field = field_composed(instructions[index], float2(points[index]), field_empty(), field_empty());
-    output[index] = packed_float2(field.distance, field.width);
+    output[index] = field_composed(instructions[index], float2(points[index]), field_empty(), field_empty());
 }
 
 [[kernel]] void csg_probe(
-    device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const float4 value = float4(fields[index]);
-    const Field_sample a = {value.x, value.y};
-    const Field_sample b = {value.z, value.w};
+    device Field_sample* output [[buffer(0)]], const device Field_sample* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const Field_sample a = fields[2U * index];
+    const Field_sample b = fields[2U * index + 1U];
     const float k = amount[index];
-    const Field_sample combined = [&]() -> Field_sample {
+    output[index] = [&]() -> Field_sample {
         switch (shading_csg_case(probe_case)) {
         case shading_csg_case_inverted:
             return field_inverted(a);
@@ -118,16 +116,14 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
             return field_morph(a, b, k);
         }
     }();
-    output[index] = packed_float2(combined.distance, combined.width);
 }
 
-[[kernel]] void field_vm_probe(device packed_float2* output [[buffer(0)]],
+[[kernel]] void field_vm_probe(device Field_sample* output [[buffer(0)]],
     const device uchar* records [[buffer(1)]],
     constant metal_field_program_parameters& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    const auto sample = field_sample(records, program, float2(points[index]));
-    output[index] = packed_float2(sample.distance, sample.width);
+    output[index] = field_sample(records, program, float2(points[index]));
 }
 
 [[kernel]] void spot_probe(device packed_float2* output [[buffer(0)]], constant uint& side [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -169,7 +165,7 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const float2 pixel = float2(points[index]);
-    const float4 measured = [&]() -> float4 {
+    output[index] = packed_float4([&]() -> float4 {
         switch (shading_projection_case(probe_case)) {
         case shading_projection_case_traced: {
             const float3 direction = ray(lens, window_of(lens), pixel).direction;
@@ -184,8 +180,7 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
             return float4(light, float(present(light)), 0.0F, 0.0F);
         }
         }
-    }();
-    output[index] = packed_float4(measured);
+    }());
 }
 
 [[kernel]] void projected_probe(
@@ -223,7 +218,7 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 [[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const float4 stored = float4(inputs[index]);
     const half4 color = half4(stored);
-    const float4 associated = [&]() -> float4 {
+    output[index] = packed_float4([&]() -> float4 {
         switch (shading_association_case(probe_case)) {
         case shading_association_case_unpremultiplied:
             return float4(unpremultiply(color));
@@ -232,8 +227,7 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
         case shading_association_case_translucent:
             return unpremultiply_translucent(stored);
         }
-    }();
-    output[index] = packed_float4(associated);
+    }());
 }
 
 [[kernel]] void blend_alpha_probe(
@@ -253,8 +247,7 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     };
     const auto neutral = [&](const float2 position) { return float4(float3(ramp(position)), 1.0F); };
     const Optical_refraction dispersive{packed_float3(0.6F, 0.0F, 0.8F), 12.0F, 1.5F, 5.0F, material};
-    const Optical_refraction monochromatic{dispersive.normal, dispersive.depth, dispersive.base_ior, 0.0F, material};
-    const float4 measured = [&]() -> float4 {
+    output[index] = packed_float4([&]() -> float4 {
         switch (shading_spectral_case(probe_case)) {
         case shading_spectral_case_indices:
             return float4(sellmeier_ior(material, 0.4861F), sellmeier_ior(material, 0.5876F), sellmeier_ior(material, 0.6563F), 0.0F);
@@ -263,12 +256,11 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
         case shading_spectral_case_neutral:
             return spectral_refraction(neutral, float2(0.0F), dispersive);
         case shading_spectral_case_monochromatic:
-            return spectral_refraction(colored, float2(0.0F), monochromatic);
+            return spectral_refraction(colored, float2(0.0F), Optical_refraction{dispersive.normal, dispersive.depth, dispersive.base_ior, 0.0F, material});
         case shading_spectral_case_frost:
             return optical_frost([](const float2 p) { return float4(p, metal::dot(p, p), 1.0F); }, float2(0.0F), 1.0F);
         }
-    }();
-    output[index] = packed_float4(measured);
+    }());
 }
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -291,9 +283,8 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
         const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
         return lens.thickness * metal::sqrt(1.0F - radial * radial);
     };
-    const auto fall = [&](const float2 step) { return (height(point - step) - height(point + step)) / (2.0F * reach); };
     const float3 normal = convex_lens_surface(lens, lens.contour(point), 1.0F).normal;
-    output[index] = packed_float4(float4(normal.xy / normal.z, fall(float2(reach, 0.0F)), fall(float2(0.0F, reach))));
+    output[index] = packed_float4(float4(normal.xy / normal.z, central_difference(height, point, reach) / (-2.0F * reach)));
 }
 
 [[kernel]] void unit_draws_probe(device float* output [[buffer(0)]], const device uint* words [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -301,11 +292,12 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 }
 
 [[kernel]] void iris_probe(device float* output [[buffer(0)]],
-    constant metal_iris_parameters& iris [[buffer(1)]],
-    constant float& radius [[buffer(2)]],
+    const device metal_iris_parameters* irises [[buffer(1)]],
+    const device float* radii [[buffer(2)]],
     const device packed_float4* boxes [[buffer(3)]],
+    constant uint& count [[buffer(4)]],
     metal_table_texture rule [[texture(0)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = iris_mass(iris, radius, 0.0F, float4(boxes[index]), rule);
+    output[index] = iris_mass(irises[index / count], radii[index / count], 0.0F, float4(boxes[index % count]), rule);
 }
 #endif

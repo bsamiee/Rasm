@@ -35,58 +35,62 @@ const plugin = Plugin({
                       { concurrency: 'unbounded' },
                   );
                   const [packages, warnings] = Array.separate(reads);
-                  const groups = Metal.groups(workspaceRoot, packages, { probes: Array.dedupe(shaderGlobs.flat()).toSorted(), includes: options.includes ?? [], headers: options.headers ?? [] }).filter(({ units }) => units.length > 0);
+                  const groups = Metal.groups(workspaceRoot, packages, { probes: shaderGlobs.flat(), includes: options.includes ?? [], headers: options.headers ?? [] });
+                  const sources = (file: string) => (manifests.includes(file) ? SwiftPackage.manifestSources(file) : [escapeGlob(file)]);
                   return (configFile: string) => {
                       const folder = NxWorkspace.normalizeRoot(dirname(configFile));
                       const ownerRoot = folder === '.config' ? '.' : folder;
-                      const byRoot: Record.ReadonlyRecord<string, readonly (typeof groups)[number][]> = Array.groupBy(groups, (group) => group.root ?? ownerRoot);
-                      const projects = Record.map(byRoot, (rootGroups, projectRoot) => {
-                          const groupName = rootGroups.find((g) => g.name !== undefined)?.name;
-                          const analysisGroups = rootGroups.flatMap(({ units, includes }) => (Array.isReadonlyArrayNonEmpty(units) ? [{ units: [...units], includes: [...includes] }] : []));
-                          const triggers = rootGroups.some(({ root }) => root !== undefined)
-                              ? Array.fromNullishOr(
-                                    NxWorkspace.ancestorsOrSelf(projectRoot)
-                                        .map((at) => posix.join(at, 'Package.swift'))
-                                        .find((at) => manifests.includes(at)),
-                                )
-                              : [];
-                          const inputs = Array.dedupe([
-                              Metal.version,
-                              ...Metal.environment,
-                              NxWorkspace.fileset(configFile),
-                              ...triggers.filter(NxWorkspace.isWorkspacePath).map((e) => NxWorkspace.fileset(e)),
-                              ...rootGroups.flatMap(({ units }) => units.filter(NxWorkspace.isWorkspacePath).map((e) => NxWorkspace.fileset(e))),
-                              ...rootGroups
-                                  .flatMap(Struct.get('headers'))
-                                  .filter(NxWorkspace.isWorkspacePath)
-                                  .flatMap((p) => (p.endsWith('/*') ? [posix.join('{workspaceRoot}', p), `!${posix.join('{workspaceRoot}', p)}.md`] : [posix.join('{workspaceRoot}', p)])),
-                          ]);
-                          return {
-                              ...(groupName !== undefined && { name: groupName }),
-                              targets: Array.isReadonlyArrayNonEmpty(analysisGroups)
-                                  ? [
-                                        {
-                                            verb: 'check',
-                                            tool: 'metal',
-                                            technology: 'metal',
-                                            target: {
-                                                executor: executor('analyze'),
-                                                weight: context.cores,
-                                                cache: rootGroups.every((g) => Metal.cacheable(workspaceRoot, { config: configFile, group: g, environment })),
-                                                parallelism: false,
-                                                inputs,
-                                                options: { config: configFile, groups: analysisGroups },
-                                                metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
-                                            },
-                                        },
-                                    ]
-                                  : [],
-                          };
-                      });
+                      const projects = Record.map(
+                          Array.groupBy(groups, (group) => group.root ?? ownerRoot),
+                          (rootGroups) => {
+                              const name = rootGroups.find((g) => g.name !== undefined)?.name;
+                              const inputs = Array.dedupe([
+                                  ...Metal.inputs(rootGroups),
+                                  NxWorkspace.fileset(configFile),
+                                  ...rootGroups
+                                      .flatMap(Struct.get('manifests'))
+                                      .filter(NxWorkspace.isWorkspacePath)
+                                      .flatMap(sources)
+                                      .map((p) => posix.join('{workspaceRoot}', p)),
+                                  ...rootGroups
+                                      .flatMap(Struct.get('units'))
+                                      .filter(NxWorkspace.isWorkspacePath)
+                                      .map((e) => NxWorkspace.fileset(e)),
+                                  ...rootGroups
+                                      .flatMap(Struct.get('headers'))
+                                      .filter(NxWorkspace.isWorkspacePath)
+                                      .flatMap((p) => (p.endsWith('/*') ? [posix.join('{workspaceRoot}', p), `!${posix.join('{workspaceRoot}', p)}.md`] : [posix.join('{workspaceRoot}', p)])),
+                              ]);
+                              return {
+                                  ...(name !== undefined && { name }),
+                                  targets: [
+                                      {
+                                          verb: 'check',
+                                          tool: 'metal',
+                                          technology: 'metal',
+                                          target: {
+                                              executor: executor('analyze'),
+                                              weight: context.cores,
+                                              cache: rootGroups.every((group) => Metal.cacheable(workspaceRoot, { config: configFile, group, environment })),
+                                              parallelism: false,
+                                              inputs,
+                                              options: { config: configFile, groups: Array.map(rootGroups, Struct.pick(['units', 'includes', 'pkgConfig'])) },
+                                              metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
+                                          },
+                                      },
+                                  ],
+                              };
+                          },
+                      );
                       return {
                           projects,
                           warnings,
-                          sources: Array.dedupe([escapeGlob(configFile), ...manifests.flatMap((file) => [escapeGlob(file), posix.join(escapeGlob(dirname(file)), 'Package@swift-*.swift')])]),
+                          sources: [
+                              escapeGlob(configFile),
+                              ...Array.dedupe([...manifests, ...groups.flatMap(Struct.get('manifests'))])
+                                  .filter(NxWorkspace.isWorkspacePath)
+                                  .flatMap(sources),
+                          ],
                           listings: Array.dedupe([...options.checks, ...packages.flatMap(Struct.get('listings')), ...groups.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath), ...(options.manifests === undefined ? ['**/Package.swift'] : [])]),
                           installed: reader.installed,
                           environment: Array.dedupe([...Metal.variables, ...SwiftPackage.environment]),

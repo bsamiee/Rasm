@@ -25,11 +25,10 @@ public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) {
 
     public static IO<T> Run<T>(RhinoDoc doc, HoldScope scope, IO<DocumentHold> acquire, IO<T> body)
         => scope.EffectiveMode switch {
-            HoldMode.Transient transient => IO.pure(Histories.PauseReplay(Scoped(doc, acquire, body, (live, wasModified, _, hold) =>
+            HoldMode.Transient transient => Histories.PauseRecording(doc, Histories.PauseReplay(Scoped(doc, acquire, body, (live, wasModified, _, hold) =>
                     Calls.Each(Seq(
                         hold.Revert,
-                        when(transient.PreserveModified && !wasModified, IO.lift(() => { live.Modified = false; }).OnMainThread).As())).Map(unit))))
-                .Bind(paused => Native.Available ? Histories.PauseRecording(doc, paused) : paused),
+                        when(transient.PreserveModified && !wasModified, IO.lift(() => { live.Modified = false; }).OnMainThread).As())).Map(unit)))),
             HoldMode.Committed committed => Commits.Commit(doc, committed.Label,
                 Scoped(doc, acquire, body, static (_, _, outcome, hold) => outcome.IsFail ? hold.Revert : unitIO)).Map(static result => result.Value),
         };

@@ -2,13 +2,13 @@
 
 #include "rhino/headless_document.hpp"
 #include "rhino/interactive/hosts/grips.hpp"
+#include "rhino/values/arguments.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Replacing a grip registration revokes the old token", "[unit][rhino][grips][host]") {
     ON::Begin();
-    const auto id = ON_CreateId();
-    rhino::interactive::hosts::Grips state{id};
+    rhino::interactive::hosts::Grips state{ON_CreateId()};
     const CRhinoObjectGrips grips{CRhinoGripObject::custom_grip};
     const auto first = state.allocate_token();
     const auto second = state.allocate_token();
@@ -22,20 +22,16 @@ TEST_CASE("Replacing a grip registration revokes the old token", "[unit][rhino][
     CHECK_FALSE(state.owns_grips(grips, second));
 }
 
-TEST_CASE("A registered grip enabler remains usable after the owning state is destroyed", "[unit][rhino][grips][host]") {
-    ON::Begin();
+TEST_CASE_METHOD(test::Headless_document, "A registered grip enabler remains usable after the owning state is destroyed", "[unit][rhino][grips][host]") {
+    REQUIRE(ready());
     const auto id = ON_CreateId();
-    CRhinoGripsEnabler* registered = nullptr;
-    {
+    const auto registered = [&id] {
         const rhino::interactive::hosts::Grips state{id};
-        registered = RhinoApp().FindGripsEnabler(id);
-    }
-    REQUIRE(registered != nullptr);
-    REQUIRE(RhinoApp().FindGripsEnabler(id) == registered);
-    const test::Headless_document opened;
-    REQUIRE(opened.ready());
-    const ON_Line line{ON_3dPoint{1.0, 2.0, 3.0}, ON_3dPoint{4.0, 7.0, 11.0}};
-    CRhinoCurveObject* const object = opened.document()->AddCurveObject(line);
+        return rhino::values::borrowed(RhinoApp().FindGripsEnabler(id));
+    }();
+    REQUIRE(registered.has_value());
+    REQUIRE(RhinoApp().FindGripsEnabler(id) == &*registered);
+    auto* const object = document()->AddCurveObject(ON_Line{ON_3dPoint{1.0, 2.0, 3.0}, ON_3dPoint{4.0, 7.0, 11.0}});
     REQUIRE(object != nullptr);
     REQUIRE(object->GripsOn() == 0);
     registered->TurnOnGrips(object);
@@ -43,8 +39,8 @@ TEST_CASE("A registered grip enabler remains usable after the owning state is de
     object->EnableGrips(false);
 
     const rhino::interactive::hosts::Grips reopened{id};
-    auto* const reopened_enabler = RhinoApp().FindGripsEnabler(id);
-    REQUIRE(reopened_enabler != nullptr);
+    const auto* const reopened_enabler = RhinoApp().FindGripsEnabler(id);
+    REQUIRE(reopened_enabler == &*registered);
     reopened_enabler->TurnOnGrips(object);
     CHECK(object->GripsOn() == CRhinoGripObject::curve_cv_grip);
 }

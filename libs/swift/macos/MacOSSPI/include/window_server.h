@@ -1,12 +1,14 @@
 #pragma once
 
 #include <CoreFoundation/CFArray.h>
+#include <CoreFoundation/CFAvailability.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFCGTypes.h>
 #include <CoreFoundation/CFUUID.h>
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CGEventTypes.h>
 #include <CoreGraphics/CGImage.h>
+#include <CoreGraphics/CGWindow.h>
 #include <MacTypes.h>
 #include <ptrcheck.h>
 #include <stdbool.h>
@@ -15,11 +17,8 @@
 
 #include "weak_symbol.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
 CF_IMPLICIT_BRIDGING_ENABLED
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,15 +30,13 @@ typedef const struct CF_BRIDGED_TYPE(id) sls_window_iterator* sls_window_iterato
 typedef const struct CF_BRIDGED_TYPE(id) sls_managed_display_iterator* sls_managed_display_iterator_ref;
 typedef const struct CF_BRIDGED_TYPE(id) sls_space_iterator* sls_space_iterator_ref;
 typedef void (*sls_connection_notify_proc)(uint32_t notification, const void* __sized_by_or_null(length) _Nullable CF_NOESCAPE data, size_t length, void* _Nullable context, int32_t connection);
-typedef CGError (*sls_connection_notify_proc_registration)(int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void* _Nullable context);
+
+#define SLS_NOTIFICATION_PARAMETERS int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void *_Nullable context
+typedef CGError (*sls_connection_notify_proc_registration)(SLS_NOTIFICATION_PARAMETERS);
 
 typedef enum [[clang::flag_enum, clang::enum_extensibility(open)]] sls_application_responsiveness : uint32_t { sls_application_responsiveness_unresponsive = 1U << 1U } sls_application_responsiveness;
 
-typedef enum [[clang::enum_extensibility(closed)]] skylight_space_backend : uint8_t {
-    skylight_space_backend_native,
-    skylight_space_backend_fallback,
-    skylight_space_backend_preferred
-} skylight_space_backend;
+typedef CF_CLOSED_ENUM(uint8_t, skylight_space_backend) { skylight_space_backend_native, skylight_space_backend_fallback, skylight_space_backend_preferred };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -53,63 +50,81 @@ typedef struct __attribute__((swift_attr("~Copyable"), swift_attr("destroy:__sky
 
 // --- [CONNECTIONS]
 
-SPI_WEAK_FUNCTION(int32_t, SLSMainConnectionID, void);
-SPI_WEAK_FUNCTION(CGError, SLSNewConnection, int32_t options, int32_t* connection);
-SPI_WEAK_FUNCTION(void, SLSReleaseConnection, int32_t connection);
-SPI_WEAK_FUNCTION(CGError, SLSConnectionGetPIDAndVersion, int32_t connection, int32_t* pid, uint32_t* version);
-SPI_WEAK_FUNCTION(CGError, CGSNewRegionWithRect, const CGRect* rect, cgs_region_ref _Nullable CF_RETURNS_RETAINED* region);
-SPI_WEAK_FUNCTION(CGError, SLSNewWindow, int32_t connection, int32_t backing, float origin_x, float origin_y, cgs_region_ref region, uint32_t* window);
-SPI_WEAK_FUNCTION(void, SLSReleaseWindow, int32_t connection, uint32_t window);
-SPI_WEAK_FUNCTION(CGError, SLSSetWindowProperty, int32_t connection, uint32_t window, CFStringRef property, CFTypeRef value);
+SPI_WEAK_SYMBOL(int32_t, sls_main_connection_id, SLSMainConnectionID, void);
+SPI_WEAK_SYMBOL(CGError, sls_new_connection, SLSNewConnection, int32_t options, int32_t* connection);
+SPI_WEAK_SYMBOL(void, sls_release_connection, SLSReleaseConnection, int32_t connection);
+SPI_WEAK_SYMBOL(CGError, sls_connection_get_pid_and_version, SLSConnectionGetPIDAndVersion, int32_t connection, pid_t* pid, uint32_t* version);
+SPI_WEAK_SYMBOL(CGError, cgs_new_region_with_rect, CGSNewRegionWithRect, const CGRect* rect, cgs_region_ref _Nullable CF_RETURNS_RETAINED* region);
+SPI_WEAK_SYMBOL(CGError, sls_new_window, SLSNewWindow, int32_t connection, int32_t backing, float origin_x, float origin_y, cgs_region_ref region, CGWindowID* window);
+SPI_WEAK_SYMBOL(void, sls_release_window, SLSReleaseWindow, int32_t connection, CGWindowID window);
+SPI_WEAK_SYMBOL(CGError, sls_set_window_property, SLSSetWindowProperty, int32_t connection, CGWindowID window, CFStringRef property, CFTypeRef value);
 
 // --- [TRANSACTIONS]
 
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED sls_transaction_ref _Nullable, SLSTransactionCreate, int32_t connection);
-SPI_WEAK_FUNCTION(CGError, SLSTransactionCommit, sls_transaction_ref transaction, int32_t synchronous);
-SPI_WEAK_FUNCTION(void, SLSTransactionSetWindowAlpha, sls_transaction_ref transaction, uint32_t window, float alpha);
-SPI_WEAK_FUNCTION(void, SLSTransactionSetWindowTransform, sls_transaction_ref transaction, uint32_t window, int32_t unused, int32_t flags, const CGAffineTransform* transform);
-SPI_WEAK_FUNCTION(void, SLSTransactionOrderWindow, sls_transaction_ref transaction, uint32_t window, int32_t mode, uint32_t relative);
-SPI_WEAK_FUNCTION(void, SLSTransactionSetWindowShape, sls_transaction_ref transaction, uint32_t window, cgs_region_ref shape);
-SPI_WEAK_FUNCTION(void, SLSTransactionSetWindowCornerRadius, sls_transaction_ref transaction, uint32_t window, double radius);
-SPI_WEAK_FUNCTION(void, SLSTransactionSetWindowLevel, sls_transaction_ref transaction, uint32_t window, int32_t level);
+SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_transaction_ref _Nullable, sls_transaction_create, SLSTransactionCreate, int32_t connection);
+SPI_WEAK_SYMBOL(CGError, sls_transaction_commit, SLSTransactionCommit, sls_transaction_ref transaction, int32_t synchronous);
+
+#define SLS_WINDOW_TRANSACTION(name, symbol, ...) SPI_WEAK_SYMBOL(void, sls_transaction_##name, SLSTransaction##symbol, sls_transaction_ref transaction, CGWindowID window, __VA_ARGS__)
+
+SLS_WINDOW_TRANSACTION(set_window_alpha, SetWindowAlpha, float alpha);
+SLS_WINDOW_TRANSACTION(set_window_transform, SetWindowTransform, int32_t unused, int32_t flags, const CGAffineTransform* transform);
+SLS_WINDOW_TRANSACTION(order_window, OrderWindow, int32_t mode, CGWindowID relative);
+SLS_WINDOW_TRANSACTION(set_window_shape, SetWindowShape, cgs_region_ref shape);
+SLS_WINDOW_TRANSACTION(set_window_corner_radius, SetWindowCornerRadius, double radius);
+SLS_WINDOW_TRANSACTION(set_window_level, SetWindowLevel, int32_t level);
+
+#undef SLS_WINDOW_TRANSACTION
 
 // --- [EVENTS]
 
-SPI_WEAK_FUNCTION(CGError, SLSRegisterConnectionNotifyProc, int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void* _Nullable context);
-SPI_WEAK_FUNCTION(CGError, SLSRemoveConnectionNotifyProc, int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void* _Nullable context);
-SPI_WEAK_FUNCTION(CGError, SLSRequestNotificationsForWindows, int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE windows, int32_t count);
-SPI_WEAK_FUNCTION(void, SLEventSetWindowLocation, CGEventRef event, CGPoint location);
-SPI_WEAK_FUNCTION(const void* _Nullable, SLEventRecordPointer, CGEventRef event);
-SPI_WEAK_FUNCTION(CGError, SLPSPostEventRecordTo, const ProcessSerialNumber* psn, const void* record);
-[[gnu::nothrow]] bool skylight_event_authenticate(CGEventRef event, int32_t pid, uint32_t version);
+SPI_WEAK_SYMBOL(CGError, sls_register_connection_notify_proc, SLSRegisterConnectionNotifyProc, SLS_NOTIFICATION_PARAMETERS);
+SPI_WEAK_SYMBOL(CGError, sls_remove_connection_notify_proc, SLSRemoveConnectionNotifyProc, SLS_NOTIFICATION_PARAMETERS);
+#undef SLS_NOTIFICATION_PARAMETERS
+
+#define SLS_WINDOW_LIST \
+    int32_t connection, const CGWindowID *__counted_by(count) \
+    CF_NOESCAPE windows, int32_t count
+SPI_WEAK_SYMBOL(CGError, sls_request_notifications_for_windows, SLSRequestNotificationsForWindows, SLS_WINDOW_LIST);
+SPI_WEAK_SYMBOL(void, sl_event_set_window_location, SLEventSetWindowLocation, CGEventRef event, CGPoint location);
+SPI_WEAK_SYMBOL(const void* _Nullable, sl_event_record_pointer, SLEventRecordPointer, CGEventRef event);
+SPI_WEAK_SYMBOL(CGError, slps_post_event_record_to, SLPSPostEventRecordTo, const ProcessSerialNumber* psn, const void* record);
+[[gnu::nothrow]] bool skylight_event_authenticate(CGEventRef event, pid_t pid, uint32_t version);
 
 // --- [PROCESSES]
 
-SPI_WEAK_FUNCTION(bool, SLPSFindProcessByPID, pid_t pid, ProcessSerialNumber* psn);
-SPI_WEAK_FUNCTION(CGError, SLPSGetFrontProcess, ProcessSerialNumber* psn);
-SPI_WEAK_FUNCTION(CGError, SLPSGetKeyFocusProcess, ProcessSerialNumber* psn, uint8_t* flag);
-SPI_WEAK_SYMBOL(CGError, slps_set_front_process_with_options, _SLPSSetFrontProcessWithOptions, const ProcessSerialNumber* psn, uint32_t window_id, uint32_t options);
-SPI_WEAK_FUNCTION(CGError, SLPSAddToPermittedFrontPSNList, const ProcessSerialNumber* psn);
-SPI_WEAK_FUNCTION(CGError, SLPSRemoveFromPermittedFrontPSNList, const ProcessSerialNumber* psn);
-SPI_WEAK_FUNCTION(CGError, SLSGetConnectionIDForPSN, int32_t connection, const ProcessSerialNumber* psn, int32_t* owner);
-SPI_WEAK_FUNCTION(CGError, SLSEventAppUnresponsiveStatus, int32_t connection, const ProcessSerialNumber* psn, double* _Nullable seconds, sls_application_responsiveness* _Nullable flags);
+SPI_WEAK_SYMBOL(bool, slps_find_process_by_pid, SLPSFindProcessByPID, pid_t pid, ProcessSerialNumber* psn);
+SPI_WEAK_SYMBOL(CGError, slps_get_front_process, SLPSGetFrontProcess, ProcessSerialNumber* psn);
+SPI_WEAK_SYMBOL(CGError, slps_get_key_focus_process, SLPSGetKeyFocusProcess, ProcessSerialNumber* psn, uint8_t* flag);
+SPI_WEAK_SYMBOL(CGError, slps_set_front_process_with_options, _SLPSSetFrontProcessWithOptions, const ProcessSerialNumber* psn, CGWindowID window_id, uint32_t options);
+SPI_WEAK_SYMBOL(CGError, slps_add_to_permitted_front_psn_list, SLPSAddToPermittedFrontPSNList, const ProcessSerialNumber* psn);
+SPI_WEAK_SYMBOL(CGError, slps_remove_from_permitted_front_psn_list, SLPSRemoveFromPermittedFrontPSNList, const ProcessSerialNumber* psn);
+SPI_WEAK_SYMBOL(CGError, sls_get_connection_id_for_psn, SLSGetConnectionIDForPSN, int32_t connection, const ProcessSerialNumber* psn, int32_t* owner);
+SPI_WEAK_SYMBOL(CGError,
+    sls_event_app_unresponsive_status,
+    SLSEventAppUnresponsiveStatus,
+    int32_t connection,
+    const ProcessSerialNumber* psn,
+    double* _Nullable seconds,
+    sls_application_responsiveness* _Nullable flags);
 
 // --- [HOT_KEYS]
 
-SPI_WEAK_FUNCTION(bool, CGSIsSymbolicHotKeyEnabled, uint32_t hot_key);
-SPI_WEAK_FUNCTION(CGError, CGSSetSymbolicHotKeyEnabled, uint32_t hot_key, bool enabled);
+SPI_WEAK_SYMBOL(bool, cgs_is_symbolic_hot_key_enabled, CGSIsSymbolicHotKeyEnabled, uint32_t hot_key);
+SPI_WEAK_SYMBOL(CGError, cgs_set_symbolic_hot_key_enabled, CGSSetSymbolicHotKeyEnabled, uint32_t hot_key, bool enabled);
 
 // --- [CURSOR]
 
-SPI_WEAK_FUNCTION(int32_t, SLSCurrentCursorSeed, void);
-SPI_WEAK_FUNCTION(CGError, SLSGetCurrentCursorLocation, int32_t connection, CGPoint* location);
-SPI_WEAK_FUNCTION(CGError, SLSGetCursorScale, int32_t connection, float* scale);
-SPI_WEAK_FUNCTION(const char* _Nullable, SLSCursorNameForSystemCursor, int32_t cursor);
-SPI_WEAK_FUNCTION(CGError, SLSGetGlobalCursorDataSize, int32_t connection, int32_t* length);
-SPI_WEAK_FUNCTION(CGError,
+SPI_WEAK_SYMBOL(int32_t, sls_current_cursor_seed, SLSCurrentCursorSeed, void);
+SPI_WEAK_SYMBOL(CGError, sls_get_current_cursor_location, SLSGetCurrentCursorLocation, int32_t connection, CGPoint* location);
+SPI_WEAK_SYMBOL(CGError, sls_get_cursor_scale, SLSGetCursorScale, int32_t connection, float* scale);
+SPI_WEAK_SYMBOL(const char* _Nullable, sls_cursor_name_for_system_cursor, SLSCursorNameForSystemCursor, int32_t cursor);
+
+SPI_WEAK_SYMBOL(CGError, sls_get_global_cursor_data_size, SLSGetGlobalCursorDataSize, int32_t connection, int32_t* length);
+SPI_WEAK_SYMBOL(CGError,
+    sls_get_global_cursor_data,
     SLSGetGlobalCursorData,
     int32_t connection,
-    void* _Nullable data,
+    void* __sized_by_or_null(*length) _Nullable CF_NOESCAPE data,
     int32_t* length,
     int32_t* _Nullable row_bytes,
     CGRect* bounds,
@@ -117,12 +132,13 @@ SPI_WEAK_FUNCTION(CGError,
     int32_t* _Nullable depth,
     int32_t* _Nullable components,
     int32_t* _Nullable bits);
-SPI_WEAK_FUNCTION(CGError, SLSGetSystemDefinedCursorDataSize, int32_t connection, int32_t cursor, int32_t* length);
-SPI_WEAK_FUNCTION(CGError,
+SPI_WEAK_SYMBOL(CGError, sls_get_system_defined_cursor_data_size, SLSGetSystemDefinedCursorDataSize, int32_t connection, int32_t cursor, int32_t* length);
+SPI_WEAK_SYMBOL(CGError,
+    sls_get_system_defined_cursor_data,
     SLSGetSystemDefinedCursorData,
     int32_t connection,
     int32_t cursor,
-    void* _Nullable data,
+    void* __sized_by_or_null(*length) _Nullable CF_NOESCAPE data,
     int32_t* length,
     int32_t* _Nullable row_bytes,
     CGRect* bounds,
@@ -130,12 +146,13 @@ SPI_WEAK_FUNCTION(CGError,
     int32_t* _Nullable depth,
     int32_t* _Nullable components,
     int32_t* _Nullable bits);
-SPI_WEAK_FUNCTION(CGError, CoreCursorGetDataSize, int32_t connection, int32_t cursor, int32_t* length);
-SPI_WEAK_FUNCTION(CGError,
+SPI_WEAK_SYMBOL(CGError, core_cursor_get_data_size, CoreCursorGetDataSize, int32_t connection, int32_t cursor, int32_t* length);
+SPI_WEAK_SYMBOL(CGError,
+    core_cursor_get_data,
     CoreCursorGetData,
     int32_t connection,
     int32_t cursor,
-    void* _Nullable data,
+    void* __sized_by_or_null(*length) _Nullable CF_NOESCAPE data,
     int32_t* length,
     int32_t* _Nullable row_bytes,
     CGSize* size,
@@ -148,38 +165,52 @@ SPI_WEAK_FUNCTION(CGError,
 
 // --- [WINDOWS]
 
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED sls_window_query_result_ref _Nullable, SLSWindowQueryWindows, int32_t connection, CFArrayRef window_ids, uint64_t options);
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED sls_window_iterator_ref _Nullable, SLSWindowQueryResultCopyWindows, sls_window_query_result_ref result);
-SPI_WEAK_FUNCTION(bool, SLSWindowIteratorAdvance, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint32_t, SLSWindowIteratorGetWindowID, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint32_t, SLSWindowIteratorGetParentID, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(int32_t, SLSWindowIteratorGetPID, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(int32_t, SLSWindowIteratorGetOwner, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(int32_t, SLSWindowIteratorGetLevel, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(CGRect, SLSWindowIteratorGetBounds, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint32_t, SLSWindowIteratorGetAttributes, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(float, SLSWindowIteratorGetAlpha, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint64_t, SLSWindowIteratorGetTags, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED CFStringRef _Nullable, SLSWindowIteratorCopyTitle, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED CFArrayRef _Nullable, SLSWindowIteratorGetResolvedCornerRadii, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, SLSWindowIteratorCopySpaces, sls_window_iterator_ref iterator);
-SPI_WEAK_FUNCTION(CGError, SLSFindWindowAndOwner, int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint* screen, CGPoint* local, uint32_t* window_id, int32_t* owner);
-SPI_WEAK_FUNCTION(CGError, SLSFindWindowByGeometry, int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint* screen, CGPoint* local, uint32_t* window_id, int32_t* _Nullable owner);
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED CFArrayRef _Nullable, SLSHWCaptureWindowList, int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE windows, int32_t count, uint32_t options);
-SPI_WEAK_FUNCTION(void, CGImageSetCachingFlags, CGImageRef image, uint32_t flags);
+SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_query_result_ref _Nullable, sls_window_query_windows, SLSWindowQueryWindows, int32_t connection, CFArrayRef window_ids, uint64_t options);
+SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED sls_window_iterator_ref _Nullable, sls_window_query_result_copy_windows, SLSWindowQueryResultCopyWindows, sls_window_query_result_ref result);
+
+#define SLS_WINDOW_ITERATOR(result, name, symbol) SPI_WEAK_SYMBOL(result, sls_window_iterator_##name, SLSWindowIterator##symbol, sls_window_iterator_ref iterator)
+
+SLS_WINDOW_ITERATOR(bool, advance, Advance);
+SLS_WINDOW_ITERATOR(CGWindowID, get_window_id, GetWindowID);
+SLS_WINDOW_ITERATOR(CGWindowID, get_parent_id, GetParentID);
+SLS_WINDOW_ITERATOR(pid_t, get_pid, GetPID);
+SLS_WINDOW_ITERATOR(int32_t, get_owner, GetOwner);
+SLS_WINDOW_ITERATOR(int32_t, get_level, GetLevel);
+SLS_WINDOW_ITERATOR(CGRect, get_bounds, GetBounds);
+SLS_WINDOW_ITERATOR(uint32_t, get_attributes, GetAttributes);
+SLS_WINDOW_ITERATOR(float, get_alpha, GetAlpha);
+SLS_WINDOW_ITERATOR(uint64_t, get_tags, GetTags);
+SLS_WINDOW_ITERATOR(CF_RETURNS_RETAINED CFStringRef _Nullable, copy_title, CopyTitle);
+SLS_WINDOW_ITERATOR(CF_RETURNS_RETAINED CFArrayRef _Nullable, get_resolved_corner_radii, GetResolvedCornerRadii);
+SLS_WINDOW_ITERATOR(CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, copy_spaces, CopySpaces);
+
+#undef SLS_WINDOW_ITERATOR
+
+#define SLS_WINDOW_LOCATION int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint *screen, CGPoint *local, CGWindowID *window_id
+
+SPI_WEAK_SYMBOL(CGError, sls_find_window_and_owner, SLSFindWindowAndOwner, SLS_WINDOW_LOCATION, int32_t* owner);
+SPI_WEAK_SYMBOL(CGError, sls_find_window_by_geometry, SLSFindWindowByGeometry, SLS_WINDOW_LOCATION, int32_t* _Nullable owner);
+SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, slshw_capture_window_list, SLSHWCaptureWindowList, SLS_WINDOW_LIST, uint32_t options);
+
+#undef SLS_WINDOW_LOCATION
+#undef SLS_WINDOW_LIST
+
+SPI_WEAK_SYMBOL(void, cg_image_set_caching_flags, CGImageSetCachingFlags, CGImageRef image, uint32_t flags);
 
 // --- [SPACES]
 
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED sls_managed_display_iterator_ref _Nullable, SLSWindowQueryResultCopyManagedDisplays, sls_window_query_result_ref result);
-SPI_WEAK_FUNCTION(bool, SLSManagedDisplayIteratorAdvance, sls_managed_display_iterator_ref iterator);
-SPI_WEAK_FUNCTION(CFUUIDBytes, SLSManagedDisplayIteratorGetUUIDBytes, sls_managed_display_iterator_ref iterator);
-SPI_WEAK_FUNCTION(CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, SLSManagedDisplayIteratorCopyManagedSpaces, sls_managed_display_iterator_ref iterator);
-SPI_WEAK_FUNCTION(bool, SLSSpaceIteratorAdvance, sls_space_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint64_t, SLSSpaceIteratorGetSpaceID, sls_space_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint32_t, SLSSpaceIteratorGetType, sls_space_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint64_t, SLSSpaceIteratorGetAttributes, sls_space_iterator_ref iterator);
-SPI_WEAK_FUNCTION(uint64_t, SLSManagedDisplayGetCurrentSpace, int32_t connection, CFStringRef display_identifier);
-SPI_WEAK_FUNCTION(bool, SLSManagedDisplayIsAnimating, int32_t connection, CFStringRef display_identifier);
+SPI_WEAK_SYMBOL(
+    CF_RETURNS_RETAINED sls_managed_display_iterator_ref _Nullable, sls_window_query_result_copy_managed_displays, SLSWindowQueryResultCopyManagedDisplays, sls_window_query_result_ref result);
+SPI_WEAK_SYMBOL(bool, sls_managed_display_iterator_advance, SLSManagedDisplayIteratorAdvance, sls_managed_display_iterator_ref iterator);
+SPI_WEAK_SYMBOL(CFUUIDBytes, sls_managed_display_iterator_get_uuid_bytes, SLSManagedDisplayIteratorGetUUIDBytes, sls_managed_display_iterator_ref iterator);
+SPI_WEAK_SYMBOL(
+    CF_RETURNS_RETAINED sls_space_iterator_ref _Nullable, sls_managed_display_iterator_copy_managed_spaces, SLSManagedDisplayIteratorCopyManagedSpaces, sls_managed_display_iterator_ref iterator);
+SPI_WEAK_SYMBOL(bool, sls_space_iterator_advance, SLSSpaceIteratorAdvance, sls_space_iterator_ref iterator);
+SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_space_id, SLSSpaceIteratorGetSpaceID, sls_space_iterator_ref iterator);
+SPI_WEAK_SYMBOL(uint32_t, sls_space_iterator_get_type, SLSSpaceIteratorGetType, sls_space_iterator_ref iterator);
+SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_attributes, SLSSpaceIteratorGetAttributes, sls_space_iterator_ref iterator);
+SPI_WEAK_SYMBOL(uint64_t, sls_managed_display_get_current_space, SLSManagedDisplayGetCurrentSpace, int32_t connection, CFStringRef display_identifier);
+SPI_WEAK_SYMBOL(bool, sls_managed_display_is_animating, SLSManagedDisplayIsAnimating, int32_t connection, CFStringRef display_identifier);
 [[gnu::nothrow]] bool skylight_unmanaged_space_is_available(int32_t connection);
 [[gnu::nothrow]] CGError skylight_unmanaged_space_create(int32_t connection, uint32_t options, int32_t level, CFStringRef _Nullable recovery_name, skylight_unmanaged_space* out_space);
 [[gnu::nothrow]] void skylight_unmanaged_space_destroy(skylight_unmanaged_space space) CF_REFINED_FOR_SWIFT;
@@ -187,9 +218,9 @@ SPI_WEAK_FUNCTION(bool, SLSManagedDisplayIsAnimating, int32_t connection, CFStri
 [[gnu::nothrow]] CF_RETURNS_RETAINED CFStringRef _Nullable skylight_space_name_copy(int32_t connection, uint64_t space_id, skylight_space_backend backend);
 [[gnu::nothrow]] CGError skylight_space_exists(int32_t connection, uint64_t space_id, skylight_space_backend backend, bool* out_exists);
 [[gnu::nothrow]] bool skylight_space_add_windows(
-    int32_t connection, uint64_t space_id, const uint32_t* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend);
+    int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend);
 [[gnu::nothrow]] bool skylight_spaces_remove_windows(int32_t connection,
-    const uint32_t* __counted_by(window_count) CF_NOESCAPE window_ids,
+    const CGWindowID* __counted_by(window_count) CF_NOESCAPE window_ids,
     size_t window_count,
     const uint64_t* __counted_by(space_count) CF_NOESCAPE space_ids,
     size_t space_count,
@@ -197,11 +228,8 @@ SPI_WEAK_FUNCTION(bool, SLSManagedDisplayIsAnimating, int32_t connection, CFStri
 [[gnu::nothrow]] bool skylight_display_space_set(int32_t connection, CFStringRef display_uuid, uint64_t space_id);
 [[gnu::nothrow]] bool skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) CF_NOESCAPE space_ids, size_t count, bool visible);
 [[gnu::nothrow]] CFArrayRef _Nullable skylight_window_spaces_copy(
-    int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED;
+    int32_t connection, const CGWindowID* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED;
 
 CF_IMPLICIT_BRIDGING_DISABLED
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

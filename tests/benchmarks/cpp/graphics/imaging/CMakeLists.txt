@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-bench OR NOT TARGET rasm-imaging-shaders OR NOT TARGET rasm-bench-metal)
+if(NOT TARGET rasm-bench-metal OR NOT TARGET rasm-effects-layouts)
     return()
 endif()
 
@@ -18,6 +18,5 @@ add_executable(
     present.mm
 )
 target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET HEADERS FILES surfaces.hpp)
-target_link_libraries(rasm-imaging-shaders-bench PRIVATE rasm-imaging-shaders rasm-bench rasm-bench-metal)
-get_property(imaging_kernels TARGET rasm-imaging-shaders PROPERTY SOURCE_SET_kernels)
-target_metallib(rasm-imaging-shaders-bench DEFINITION IMAGING_METALLIB SOURCES ${imaging_kernels} INCLUDE_TARGETS rasm-imaging-shaders)
+target_link_libraries(rasm-imaging-shaders-bench PRIVATE rasm-imaging-shaders rasm-shading rasm-bench rasm-bench-metal)
+target_metallib(rasm-imaging-shaders-bench DEFINITION IMAGING_METALLIB INCLUDE_TARGETS rasm-imaging-shaders)

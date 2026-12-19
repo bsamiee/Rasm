@@ -10,8 +10,6 @@ project(rasm-denoising VERSION 0.1.0 DESCRIPTION "OpenImageDenoise and MetalFX n
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(OpenImageDenoise CONFIG REQUIRED GLOBAL)
-find_library(metal_framework Metal NO_CACHE REQUIRED)
-find_library(metalfx_framework MetalFX NO_CACHE REQUIRED)
 include(GNUInstallDirs)
 
 get_target_property(oidn_library OpenImageDenoise::OpenImageDenoise IMPORTED_LOCATION_RELEASE)
@@ -34,7 +32,8 @@ target_sources(
     INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap Denoising.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES errors.hpp
 )
-target_link_libraries(rasm-denoising PRIVATE OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${metalfx_framework}")
+target_link_libraries(rasm-denoising PRIVATE OpenImageDenoise::OpenImageDenoise)
+target_frameworks(rasm-denoising PRIVATE Foundation Metal MetalFX)
 set_target_properties(rasm-denoising PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")
     set_property(TARGET rasm-denoising APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")

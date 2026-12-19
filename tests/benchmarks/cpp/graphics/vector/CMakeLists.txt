@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-bench OR NOT TARGET rasm-vector-shaders OR NOT TARGET rasm-bench-metal)
+if(NOT TARGET rasm-bench-metal OR NOT TARGET rasm-vector-shaders)
     return()
 endif()
 
@@ -8,5 +8,4 @@ project(rasm-vector-shaders-bench LANGUAGES CXX OBJCXX)
 
 add_executable(rasm-vector-shaders-bench raster.mm)
 target_link_libraries(rasm-vector-shaders-bench PRIVATE rasm-vector-shaders rasm-shading rasm-bench rasm-bench-metal)
-get_property(vector_kernels TARGET rasm-vector-shaders PROPERTY SOURCE_SET_kernels)
-target_metallib(rasm-vector-shaders-bench DEFINITION VECTOR_METALLIB SOURCES ${vector_kernels} INCLUDE_TARGETS rasm-vector-shaders rasm-shading)
+target_metallib(rasm-vector-shaders-bench DEFINITION VECTOR_METALLIB INCLUDE_TARGETS rasm-vector-shaders rasm-shading)

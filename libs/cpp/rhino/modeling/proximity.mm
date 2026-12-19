@@ -33,45 +33,37 @@ auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -
     auto* const cancel = stop ? &*stop : nullptr;
     return values::require(!cancellation.requested(), values::Rhino_error::declined)
         .and_then([&] {
-            return values::as<ON_Mesh>(geometry).transform([cancel](const ON_Mesh& mesh) { return mesh.MeshTree(true, cancel) != nullptr; }).or_else([&](values::Rhino_error) {
-                return values::as<ON_Curve>(geometry).transform([](const ON_Curve& curve) static { return curve.SharedCurveTree() != nullptr; });
-            });
+            return values::as<ON_Mesh>(geometry)
+                .transform([cancel](const ON_Mesh& mesh) { return mesh.MeshTree(true, cancel) != nullptr; })
+                .or_else([&](values::Rhino_error) { return values::as<ON_Curve>(geometry).transform([](const ON_Curve& curve) static { return curve.SharedCurveTree() != nullptr; }); })
+                .or_else([&](values::Rhino_error) { return values::as<ON_Surface>(geometry).transform([](const ON_Surface& surface) static { return surface.SharedSurfaceTree() != nullptr; }); });
         })
         .and_then([&](bool built) { return values::require(built && !cancellation.requested(), values::Rhino_error::declined); });
 }
 
 // --- [CLOSEST_POINTS]
 
-auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> std::expected<rhino_point, values::Rhino_error> {
+auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> std::expected<ON_3dPoint, values::Rhino_error> {
     const std::span weights{location.weights};
-    const double sum_error = std::abs(std::ranges::fold_left(weights, 0.0, std::plus{}) - 1.0);
-    const auto [minimum, maximum] = std::ranges::minmax(weights);
-    return values::present(mesh.m_F.At(location.face), values::Rhino_error::failed)
-        .and_then([&](const ON_MeshFace& facet) {
-            const bool triangle = facet.IsTriangle();
-            return values::require(facet.IsValid(mesh.VertexCount()) && minimum >= -ON_SQRT_EPSILON && maximum <= 1.0 + ON_SQRT_EPSILON && sum_error <= ON_SQRT_EPSILON
-                                       && (!triangle || std::abs(weights.back()) <= ON_SQRT_EPSILON),
-                values::Rhino_error::failed)
-                .transform([&] {
-                    return ON_3dPoint{std::ranges::fold_left(std::views::zip(weights, facet.vi), ON_3dVector::ZeroVector, [&mesh](ON_3dVector sum, const auto& corner) {
-                        const auto& [weight, vertex] = corner;
-                        return sum + weight * ON_3dVector{mesh.Vertex(vertex)};
-                    })};
-                });
-        })
-        .and_then([](const ON_3dPoint& point) static { return values::require(point.IsValid(), values::Rhino_error::failed).transform([&point] { return std::bit_cast<rhino_point>(point); }); });
+    const ON_Interval bounds{-ON_SQRT_EPSILON, 1.0 + ON_SQRT_EPSILON};
+    return values::present(mesh.m_F.At(location.face), values::Rhino_error::failed).and_then([&](const ON_MeshFace& facet) {
+        return values::require(facet.IsValid(mesh.VertexCount()) && std::ranges::all_of(weights, [&bounds](double weight) { return bounds.Includes(weight); })
+                                   && std::abs(std::ranges::fold_left(weights, 0.0, std::plus{}) - 1.0) <= ON_SQRT_EPSILON && (!facet.IsTriangle() || std::abs(weights.back()) <= ON_SQRT_EPSILON),
+            values::Rhino_error::failed)
+            .and_then([&] {
+                const auto& [first, second, third, fourth] = facet.vi;
+                const ON_3dSimplex corners{mesh.Vertex(first), mesh.Vertex(second), mesh.Vertex(third), mesh.Vertex(fourth)};
+                return values::check(corners.Evaluate(weights.data())).transform_error([](values::Rhino_error) static { return values::Rhino_error::failed; });
+            });
+    });
 }
 
 auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool threaded) -> std::expected<rhino_mesh_proximity, values::Rhino_error> {
     rhino_mesh_proximity found{};
-    const auto search_radius = [&] {
-        auto bounds = first.BoundingBox();
-        return bounds.Union(second.BoundingBox()) ? std::nextafter(bounds.Diagonal().Length(), std::numeric_limits<double>::infinity()) : ON_UNSET_VALUE;
-    };
     const bool unbounded = std::bit_cast<std::uint64_t>(limit) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE);
     return values::require(!first.IsEmpty() && !second.IsEmpty() && first.IsValid() && second.IsValid(), values::Rhino_error::invalid)
         .and_then([&] {
-            const auto radius = unbounded ? search_radius() : limit;
+            const auto radius = unbounded ? std::nextafter(first.BoundingBox().MaximumDistanceTo(second.BoundingBox()), std::numeric_limits<double>::infinity()) : limit;
             return values::require(ON_IsValid(radius) && radius >= 0.0, values::Rhino_error::invalid).and_then([&] {
                 return values::require(
                     ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)), values::Rhino_error::declined);
@@ -79,18 +71,15 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
         })
         .and_then([&] {
             return values::build_from(
-                [&found](rhino_point on_first, rhino_point on_second) {
-                    found.a.point = on_first;
-                    found.b.point = on_second;
-                    return found;
+                [&](const ON_3dPoint& on_first, const ON_3dPoint& on_second) {
+                    return values::require(unbounded || on_first.DistanceTo(on_second) <= limit, values::Rhino_error::declined).transform([&] {
+                        found.a.point = std::bit_cast<rhino_point>(on_first);
+                        found.b.point = std::bit_cast<rhino_point>(on_second);
+                        return found;
+                    });
                 },
                 mesh_location(first, found.a),
                 mesh_location(second, found.b));
-        })
-        .and_then([&](const rhino_mesh_proximity& witness) {
-            const auto first_point = std::bit_cast<ON_3dPoint>(witness.a.point);
-            const auto second_point = std::bit_cast<ON_3dPoint>(witness.b.point);
-            return values::require(unbounded || first_point.DistanceTo(second_point) <= limit, values::Rhino_error::declined).transform([&] { return witness; });
         });
 }
 

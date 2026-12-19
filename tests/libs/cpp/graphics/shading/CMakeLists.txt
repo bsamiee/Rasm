@@ -1,4 +1,4 @@
-if(NOT TARGET rasm-test-metal)
+if(NOT TARGET rasm-test-metal OR NOT TARGET rasm-vector-shaders)
     return()
 endif()
 
@@ -24,8 +24,9 @@ foreach(tests IN ITEMS rasm-shading-math-tests rasm-shading-math-fast-tests)
         projections_test.mm
         sampling_test.mm
     )
+    target_sources(${tests} PRIVATE FILE_SET HEADERS FILES dispatch.hpp)
     target_compile_options(${tests} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-Wpadded>")
-    target_link_libraries(${tests} PRIVATE rasm-vector-shaders rasm-test-metal)
+    target_link_libraries(${tests} PRIVATE rasm-shading rasm-vector-shaders rasm-test-metal)
     target_metallib(${tests} DEFINITION TEST_METALLIB SOURCES math.metal INCLUDE_TARGETS rasm-vector-shaders OPTIONS ${${tests}_options})
     catch2_suite(${tests} GPU TIMEOUT 60)
 endforeach()

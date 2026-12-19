@@ -200,9 +200,6 @@ public static unsafe class Step {
 
 public static unsafe class EditStage {
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint ConstPointer(CommonObject value);
-
     // --- [STAGES]
 
     public static EditStage<T> InPlace<T>() where T : class => new(Copy: IO.pure, Unchanged: ReferenceEquals, Commit: static (_, staged) => IO.pure(staged));
@@ -226,12 +223,12 @@ public static unsafe class EditStage {
     public static bool Same<T>(T live, T staged) where T : CommonObject {
         return ReferenceEquals(live, staged) || (live, staged) switch {
             (ObjectAttributes left, ObjectAttributes right) => Native.Available
-                ? Native.Value<bool>(nameof(ObjectAttributes), same => DocumentNative.rhino_attributes_same((void*)ConstPointer(left), (void*)ConstPointer(right), same), left, right)
+                ? Native.Value<bool>(nameof(ObjectAttributes), same => DocumentNative.rhino_attributes_same((void*)Native.ConstPointer(left), (void*)Native.ConstPointer(right), same), left, right)
                     .IfFail(_ => AttributesSameManaged(left, right))
                 : AttributesSameManaged(left, right),
             (DimensionStyle left, DimensionStyle right) => DimensionStyleSame(left, right),
             (HatchPattern left, HatchPattern right) => Native.Available
-                ? Native.Value<bool>(nameof(HatchPattern), same => DocumentNative.rhino_hatchpattern_same((void*)ConstPointer(left), (void*)ConstPointer(right), same), left, right)
+                ? Native.Value<bool>(nameof(HatchPattern), same => DocumentNative.rhino_hatchpattern_same((void*)Native.ConstPointer(left), (void*)Native.ConstPointer(right), same), left, right)
                     .IfFail(_ => HatchPatternSameManaged(left, right))
                 : HatchPatternSameManaged(left, right),
             (Layer left, Layer right) => LayerSame(left, right),
@@ -253,8 +250,8 @@ public static unsafe class EditStage {
                 && left.ParentId == right.ParentId
                 && SameText(left.Name, right.Name)
                 && (Native.Available
-                    ? (from leftDigest in Native.Value<rhino_sha1>(nameof(DimensionStyle), hash => DocumentNative.rhino_dimstyle_hash_read((void*)ConstPointer(left), hash), left)
-                       from rightDigest in Native.Value<rhino_sha1>(nameof(DimensionStyle), hash => DocumentNative.rhino_dimstyle_hash_read((void*)ConstPointer(right), hash), right)
+                    ? (from leftDigest in Native.Value<rhino_sha1>(nameof(DimensionStyle), hash => DocumentNative.rhino_dimstyle_hash_read((void*)Native.ConstPointer(left), hash), left)
+                       from rightDigest in Native.Value<rhino_sha1>(nameof(DimensionStyle), hash => DocumentNative.rhino_dimstyle_hash_read((void*)Native.ConstPointer(right), hash), right)
                        select SameSha1(leftDigest, rightDigest))
                         .IfFail(_ => DimensionStyleContentHash(left) == DimensionStyleContentHash(right))
                     : DimensionStyleContentHash(left) == DimensionStyleContentHash(right))
@@ -341,7 +338,7 @@ public static unsafe class EditStage {
     public static UInt128 Hash<T>(T value) where T : CommonObject {
         return value switch {
             ObjectAttributes attributes => Native.Available
-                ? Native.Value<uint>(nameof(ObjectAttributes), crc => DocumentNative.rhino_attributes_crc((void*)ConstPointer(attributes), 0u, crc), attributes)
+                ? Native.Value<uint>(nameof(ObjectAttributes), crc => DocumentNative.rhino_attributes_crc((void*)Native.ConstPointer(attributes), 0u, crc), attributes)
                     .Match(Succ: static crc => ContentKeys.Of(nameof(ObjectAttributes), hash => hash.Integer(crc)), Fail: _ => AttributesHashManaged(attributes))
                 : AttributesHashManaged(attributes),
             DimensionStyle style => DimensionStyleHash(style),
@@ -360,7 +357,7 @@ public static unsafe class EditStage {
 
         static UInt128 DimensionStyleHash(DimensionStyle style)
             => Native.Available
-                ? Native.Value<rhino_sha1>(nameof(DimensionStyle), digest => DocumentNative.rhino_dimstyle_hash_read((void*)ConstPointer(style), digest), style)
+                ? Native.Value<rhino_sha1>(nameof(DimensionStyle), digest => DocumentNative.rhino_dimstyle_hash_read((void*)Native.ConstPointer(style), digest), style)
                     .Match(
                         Succ: digest => ContentKeys.Of(nameof(DimensionStyle), hash => {
                             rhino_sha1 held = digest;

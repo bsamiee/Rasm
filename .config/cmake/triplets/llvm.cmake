@@ -29,7 +29,7 @@ set(VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/../toolchains/clang.c
 if(CMAKE_HOST_APPLE)
     block(SCOPE_FOR VARIABLES PROPAGATE VCPKG_HASH_ADDITIONAL_FILES)
         execute_process(COMMAND xcrun --show-sdk-path OUTPUT_VARIABLE sdk OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-        list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${sdk}/System/Library/CoreServices/SystemVersion.plist")
+        list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/../toolchains/macos/project.cmake" "${sdk}/System/Library/CoreServices/SystemVersion.plist")
     endblock()
 endif()
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/../toolchains/llvm.cmake")

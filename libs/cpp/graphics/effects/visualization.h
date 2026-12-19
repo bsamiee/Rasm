@@ -152,7 +152,6 @@ typedef struct shader_flow_particle {
     uint32_t reserved;
 } shader_flow_particle;
 
-static_assert(sizeof(shader_comparison_mode) == 4U && alignof(shader_comparison_mode) == 4U);
 static_assert(sizeof(shader_series_reduction) == 24U && alignof(shader_series_reduction) == 8U);
 static_assert(sizeof(shader_series_column) == 32U && alignof(shader_series_column) == 8U);
 static_assert(sizeof(shader_series_style) == 48U && alignof(shader_series_style) == 16U);
@@ -167,4 +166,3 @@ static_assert(sizeof(shader_glyph_style) == 176U && alignof(shader_glyph_style) 
 static_assert(sizeof(shader_dry_media) == 48U && alignof(shader_dry_media) == 16U);
 static_assert(sizeof(shader_flow_emission) == 24U && alignof(shader_flow_emission) == 8U);
 static_assert(sizeof(shader_flow_particle) == 32U && alignof(shader_flow_particle) == 8U);
-static_assert(sizeof(shader_scatter_shape) == 4U && alignof(shader_scatter_shape) == 4U);

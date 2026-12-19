@@ -6,35 +6,62 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <numbers>
 #include <ranges>
-#include <tuple>
 #include <vector>
 
 #include "catch2/string_makers.hpp"
 #include "catch2/tolerance.hpp"
+#include "rhino/library_session.hpp"
 #include "rhino/modeling/meshes.h"
 
 namespace {
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Combined {
+    std::vector<std::unique_ptr<ON_Mesh>> pieces;
+    rhino_status status;
+    unsigned publications;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto box_mesh(const ON_BoundingBox& box) -> std::unique_ptr<ON_Mesh> {
-    std::array<ON_3dPoint, 8> corners{};
-    REQUIRE(box.GetCorners(corners.data()));
-    std::ranges::sort(corners, {}, [&box](const ON_3dPoint& point) { return std::tuple{point.z, point.y, point.y > box.m_min.y ? -point.x : point.x}; });
+    std::array corners{box.Corner(0, 0, 0), box.Corner(1, 0, 0), box.Corner(1, 1, 0), box.Corner(0, 1, 0), box.Corner(0, 0, 1), box.Corner(1, 0, 1), box.Corner(1, 1, 1), box.Corner(0, 1, 1)};
     std::unique_ptr<ON_Mesh> mesh{RhinoMeshBox(corners.data(), 1, 1, 1)};
     REQUIRE(mesh != nullptr);
     return mesh;
 }
 
-auto overlapping_boxes() -> std::vector<std::unique_ptr<ON_Mesh>> {
-    return std::array{ON_BoundingBox{ON_3dPoint::Origin, ON_3dPoint{4.0, 5.0, 6.0}}, ON_BoundingBox{ON_3dPoint{1.25, 2.0, 3.0}, ON_3dPoint{6.25, 6.0, 8.0}}}
-           | std::views::transform(box_mesh)
-           | std::ranges::to<std::vector>();
+auto combined(rhino_mesh_boolean_kind kind, rhino_cancellation cancellation = {}) -> Combined {
+    const auto lower = box_mesh(ON_BoundingBox{ON_3dPoint::Origin, ON_3dPoint{4.0, 5.0, 6.0}});
+    const auto upper = box_mesh(ON_BoundingBox{ON_3dPoint{1.25, 2.0, 3.0}, ON_3dPoint{6.25, 6.0, 8.0}});
+    ON_SimpleArray<const ON_Mesh*> first;
+    ON_SimpleArray<const ON_Mesh*> second;
+    first.Append(lower.get());
+    second.Append(upper.get());
+    const rhino_mesh_boolean request{
+        .kind = kind, .completes_open_cuts = false, .resolves_self_intersections = false, .reserved = {}, .tolerance = 1.0e-6, .overlap_tolerance = 1.0e-6, .cancellation = cancellation
+    };
+    unsigned publications{};
+    ON_SimpleArray<ON_Mesh*> pieces;
+    const auto status = rhino_mesh_boolean_create(&first, &second, &request, &pieces, test::counting_rows(publications));
+    return {.pieces = {pieces.begin(), pieces.end()}, .status = status, .publications = publications};
+}
+
+auto unwelded(std::initializer_list<std::initializer_list<ON_3dPoint>> faces) -> ON_Mesh {
+    ON_Mesh mesh;
+    std::ranges::for_each(faces, [&mesh](auto corners) {
+        const auto first = mesh.VertexCount();
+        std::ranges::for_each(corners, [&mesh](const ON_3dPoint& corner) { REQUIRE(mesh.SetVertex(mesh.VertexCount(), corner)); });
+        const bool added = corners.size() == 3UZ ? mesh.SetTriangle(mesh.FaceCount(), first, first + 1, first + 2) : mesh.SetQuad(mesh.FaceCount(), first, first + 1, first + 2, first + 3);
+        REQUIRE(added);
+    });
+    return mesh;
 }
 
 }
@@ -42,29 +69,17 @@ auto overlapping_boxes() -> std::vector<std::unique_ptr<ON_Mesh>> {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A mesh boolean of two overlapping boxes counts their overlap volume once per operation", "[modeling][mesh]") {
-    const auto meshes = overlapping_boxes();
-    ON_SimpleArray<const ON_Mesh*> first;
-    ON_SimpleArray<const ON_Mesh*> second;
-    first.Append(meshes.front().get());
-    second.Append(meshes.back().get());
     constexpr double overlap = (4.0 - 1.25) * (5.0 - 2.0) * (6.0 - 3.0);
     const auto [kind, volume] = GENERATE_COPY(table<rhino_mesh_boolean_kind, double>(
         {{rhino_mesh_boolean_kind_union, (4.0 * 5.0 * 6.0) + (5.0 * 4.0 * 5.0) - overlap},
             {rhino_mesh_boolean_kind_difference, (4.0 * 5.0 * 6.0) - overlap},
             {rhino_mesh_boolean_kind_intersection, overlap}}));
     CAPTURE(kind);
-    const rhino_mesh_boolean request{
-        .kind = kind, .completes_open_cuts = false, .resolves_self_intersections = false, .reserved = {}, .tolerance = 1.0e-6, .overlap_tolerance = 1.0e-6, .cancellation = {}
-    };
-    unsigned publications{};
-    const rhino_rows facts{.context = &publications, .receive = [](void* context, const void*, std::size_t) { ++*static_cast<unsigned*>(context); }};
-    ON_SimpleArray<ON_Mesh*> pieces;
-    const auto status = rhino_mesh_boolean_create(&first, &second, &request, &pieces, facts);
-    const auto owned = pieces | std::views::transform([](ON_Mesh* mesh) static { return std::unique_ptr<ON_Mesh>{mesh}; }) | std::ranges::to<std::vector>();
+    const auto [pieces, status, publications] = combined(kind);
     REQUIRE(status == rhino_status_done);
     CHECK(publications == 1U);
-    REQUIRE_FALSE(owned.empty());
-    const auto volumes = owned | std::views::transform([](const auto& mesh) static {
+    REQUIRE_FALSE(pieces.empty());
+    const auto volumes = pieces | std::views::transform([](const auto& mesh) static {
         REQUIRE(mesh != nullptr);
         REQUIRE(mesh->IsClosed());
         ON_MassProperties properties;
@@ -75,47 +90,23 @@ TEST_CASE("A mesh boolean of two overlapping boxes counts their overlap volume o
 }
 
 TEST_CASE("A mesh boolean cancelled before it runs publishes neither meshes nor facts", "[modeling][mesh]") {
-    const auto meshes = overlapping_boxes();
-    ON_SimpleArray<const ON_Mesh*> first;
-    ON_SimpleArray<const ON_Mesh*> second;
-    first.Append(meshes.front().get());
-    second.Append(meshes.back().get());
-    const rhino_mesh_boolean request{
-        .kind = rhino_mesh_boolean_kind_union,
-        .completes_open_cuts = false,
-        .resolves_self_intersections = false,
-        .reserved = {},
-        .tolerance = 1.0e-6,
-        .overlap_tolerance = 1.0e-6,
-        .cancellation = {.context = nullptr, .requested = [](void*) { return true; }}
-    };
-    unsigned publications{};
-    const rhino_rows facts{.context = &publications, .receive = [](void* context, const void*, std::size_t) { ++*static_cast<unsigned*>(context); }};
-    ON_SimpleArray<ON_Mesh*> pieces;
-    const auto status = rhino_mesh_boolean_create(&first, &second, &request, &pieces, facts);
-    const auto owned = pieces | std::views::transform([](ON_Mesh* mesh) static { return std::unique_ptr<ON_Mesh>{mesh}; }) | std::ranges::to<std::vector>();
+    const auto [pieces, status, publications] = combined(rhino_mesh_boolean_kind_union, {.context = nullptr, .requested = [](void*) static { return true; }});
     CHECK(status == rhino_status_declined);
-    CHECK(owned.empty());
+    CHECK(pieces.empty());
     CHECK(publications == 0U);
 }
 
 TEST_CASE("Gaussian defect counts each seam once while preserving all per-corner samples", "[modeling][mesh]") {
-    const std::array base{ON_3dPoint::Origin, ON_3dPoint{0.0, 2.0, 0.0}, ON_3dPoint{2.0, 2.0, 0.0}, ON_3dPoint{2.0, 0.0, 0.0}};
-    ON_Mesh pyramid;
-    std::ranges::for_each(base, [&](const ON_3dPoint& point) { REQUIRE(pyramid.SetVertex(pyramid.VertexCount(), point)); });
-    REQUIRE(pyramid.SetQuad(0, 0, 1, 2, 3));
-    std::ranges::for_each(std::views::indices(base.size()), [&](std::size_t side) {
-        const auto first = pyramid.VertexCount();
-        REQUIRE(pyramid.SetVertex(first, base[(side + 1U) % base.size()]));
-        REQUIRE(pyramid.SetVertex(first + 1, base[side]));
-        REQUIRE(pyramid.SetVertex(first + 2, ON_3dPoint{1.0, 1.0, 2.0}));
-        REQUIRE(pyramid.SetTriangle(pyramid.FaceCount(), first, first + 1, first + 2));
-    });
+    const ON_3dPoint right{2.0, 0.0, 0.0};
+    const ON_3dPoint far{2.0, 2.0, 0.0};
+    const ON_3dPoint left{0.0, 2.0, 0.0};
+    const ON_3dPoint apex{1.0, 1.0, 2.0};
+    const auto pyramid = unwelded({{ON_3dPoint::Origin, left, far, right}, {left, ON_3dPoint::Origin, apex}, {far, left, apex}, {right, far, apex}, {ON_3dPoint::Origin, right, apex}});
     ON_SimpleArray<double> samples;
     double defect{};
     REQUIRE(rhino_mesh_field_read(&pyramid, rhino_mesh_field_gaussian, &samples, &defect) == rhino_status_done);
     REQUIRE(samples.Count() == pyramid.VertexCount());
-    CHECK(std::ranges::all_of(samples, [](double value) static { return ON_IsValidPositiveNumber(value); }));
+    CHECK(std::ranges::all_of(samples, ON_IsValidPositiveNumber));
     CHECK_THAT(defect, Catch::Matchers::WithinAbs(4.0 * std::numbers::pi, ON_ZERO_TOLERANCE));
 }
 
@@ -125,14 +116,8 @@ TEST_CASE("Voronoi areas of an unwelded rectangle give each right-angle corner a
     const auto [field, shares] = GENERATE(table<rhino_mesh_field, std::vector<double>>(
         {{rhino_mesh_field_voronoi, {1.0 / 8.0, 1.0 / 4.0, 1.0 / 8.0, 1.0 / 8.0, 1.0 / 8.0, 1.0 / 4.0}}, {rhino_mesh_field_topology_voronoi, {1.0 / 4.0, 1.0 / 4.0, 1.0 / 4.0, 1.0 / 4.0}}}));
     CAPTURE(field);
-    const std::array points{ON_3dPoint::Origin, ON_3dPoint{width, 0.0, 0.0}, ON_3dPoint{width, height, 0.0}, ON_3dPoint::Origin, ON_3dPoint{width, height, 0.0}, ON_3dPoint{0.0, height, 0.0}};
-    ON_Mesh mesh;
-    std::ranges::for_each(std::views::enumerate(points), [&](const auto& entry) {
-        const auto& [index, point] = entry;
-        REQUIRE(mesh.SetVertex(static_cast<int>(index), point));
-    });
-    REQUIRE(mesh.SetTriangle(0, 0, 1, 2));
-    REQUIRE(mesh.SetTriangle(1, 3, 4, 5));
+    const ON_3dPoint opposite{width, height, 0.0};
+    const auto mesh = unwelded({{ON_3dPoint::Origin, ON_3dPoint{width, 0.0, 0.0}, opposite}, {ON_3dPoint::Origin, opposite, ON_3dPoint{0.0, height, 0.0}}});
     ON_SimpleArray<double> cells;
     double defect{};
     REQUIRE(rhino_mesh_field_read(&mesh, field, &cells, &defect) == rhino_status_done);
@@ -141,12 +126,7 @@ TEST_CASE("Voronoi areas of an unwelded rectangle give each right-angle corner a
 }
 
 TEST_CASE("Voronoi areas refuse a mesh holding a quad", "[modeling][mesh]") {
-    ON_Mesh mesh;
-    REQUIRE(mesh.SetVertex(0, ON_3dPoint::Origin));
-    REQUIRE(mesh.SetVertex(1, ON_3dPoint{3.0, 0.0, 0.0}));
-    REQUIRE(mesh.SetVertex(2, ON_3dPoint{3.0, 2.0, 0.0}));
-    REQUIRE(mesh.SetVertex(3, ON_3dPoint{0.0, 2.0, 0.0}));
-    REQUIRE(mesh.SetQuad(0, 0, 1, 2, 3));
+    const auto mesh = unwelded({{ON_3dPoint::Origin, ON_3dPoint{3.0, 0.0, 0.0}, ON_3dPoint{3.0, 2.0, 0.0}, ON_3dPoint{0.0, 2.0, 0.0}}});
     ON_SimpleArray<double> cells;
     double defect{};
     CHECK(rhino_mesh_field_read(&mesh, rhino_mesh_field_voronoi, &cells, &defect) == rhino_status_mismatched);

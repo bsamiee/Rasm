@@ -99,8 +99,13 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_service_identifier : int32_
 [[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflight(CFStringRef service, CFDictionaryRef _Nullable options);
 [[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflightWithAuditToken(CFStringRef service, audit_token_t token, CFDictionaryRef _Nullable options);
 [[clang::weak_import, gnu::nothrow]] Boolean TCCAccessRestricted(CFStringRef service);
-SPI_WEAK_FUNCTION(tcc_service_ref _Nullable, tcc_service_singleton_for_CF_name, CFStringRef name);
-SPI_WEAK_FUNCTION(int32_t, tcc_authorization_changed_for_service_notification_name, tcc_service_ref service, char* __counted_by_or_null(size) _Nullable CF_NOESCAPE name, size_t size);
+SPI_WEAK_SYMBOL(tcc_service_ref _Nullable, tcc_service_singleton_for_cf_name, tcc_service_singleton_for_CF_name, CFStringRef name);
+SPI_WEAK_SYMBOL(int32_t,
+    tcc_authorization_changed_for_service_notification_name,
+    tcc_authorization_changed_for_service_notification_name,
+    tcc_service_ref service,
+    char* __counted_by_or_null(size) _Nullable CF_NOESCAPE name,
+    size_t size);
 
 #pragma clang assume_nonnull end
 

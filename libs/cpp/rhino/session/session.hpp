@@ -40,10 +40,6 @@ struct State;
 
 struct rhino_session final : rhino::values::Protected_region::Retire_node {
     rhino_session(const ON_UUID& product, std::uint32_t first);
-    rhino_session(const rhino_session&) = delete;
-    auto operator=(const rhino_session&) -> rhino_session& = delete;
-    rhino_session(rhino_session&&) = delete;
-    auto operator=(rhino_session&&) -> rhino_session& = delete;
     ~rhino_session() noexcept;
 
     std::unique_ptr<rhino::document::Holds> document;

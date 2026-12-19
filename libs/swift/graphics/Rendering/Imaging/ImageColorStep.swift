@@ -54,7 +54,7 @@ public struct ColorCube: Equatable, Sendable {
 
     fileprivate static func validate(size: Int, count: Int, minimum: SIMD3<Float>, maximum: SIMD3<Float>) throws(RenderingError) {
         try RenderingError.require(
-            (2...1_290).contains(size) && count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, .parameters)
+            size > 0 && count / size / size == size && count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, .parameters)
     }
 
     private static func required<Value>(_ value: Value?, at url: URL) throws(RenderingError) -> Value {
@@ -72,14 +72,25 @@ public struct ColorCube: Equatable, Sendable {
 
 public struct ImageCubeLUT: Sendable {
     let settings: CubeLUTParameters
-    let lattice: ImageColorTable
+    let lattice: any MTLTexture
 
     public init(_ cube: ColorCube, on device: any MTLDevice) throws(RenderingError) {
         try self.init(size: cube.size, lattice: ImageColorTable(cube.samples, on: device), minimum: cube.minimum, maximum: cube.maximum, interpolation: cube.interpolation)
     }
 
     public init(size: Int, lattice: ImageColorTable, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
-        try ColorCube.validate(size: size, count: lattice.count, minimum: minimum, maximum: maximum)
+        try self.init(size: size, count: lattice.count, lattice: lattice.texture, minimum: minimum, maximum: maximum, interpolation: interpolation)
+    }
+
+    public init(_ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
+        try RenderingError.require(volume.textureType == .type3D, .textureType(.type3D))
+        try RenderingError.require(volume.height == volume.width && volume.depth == volume.width, .matchingExtent)
+        try RenderingError.require(volume.usage.isEmpty || volume.usage.contains(.shaderRead), .textureUsage(.shaderRead))
+        try self.init(size: volume.width, count: volume.width * volume.height * volume.depth, lattice: volume, minimum: minimum, maximum: maximum, interpolation: interpolation)
+    }
+
+    private init(size: Int, count: Int, lattice: any MTLTexture, minimum: SIMD3<Float>, maximum: SIMD3<Float>, interpolation: LUTInterpolation) throws(RenderingError) {
+        try ColorCube.validate(size: size, count: count, minimum: minimum, maximum: maximum)
         self.lattice = lattice
         settings = .init(
             interpolation: interpolation, size: UInt32(size), domainMinimum: .init(x: minimum.x, y: minimum.y, z: minimum.z), domainMaximum: .init(x: maximum.x, y: maximum.y, z: maximum.z),
@@ -182,7 +193,7 @@ public enum ImageColorStep: Sendable {
         case .affine(let layout): ("affine", ImageRecord(layout))
         case .aces(let tables, let inverse):
             (inverse ? "aces_inverse" : "aces_forward", ImageRecord(ACESParameters(tables: .init(), rendering: tables.rendering, inverted: inverse ? 1 : 0), attaching: [(\.tables, tables.texture)]))
-        case .cube(let lut): ("cube", ImageRecord(lut.settings, attaching: [(\.lattice, lut.lattice.texture)]))
+        case .cube(let lut): (lut.lattice.textureType == .type3D ? "cube3d" : "cube", ImageRecord(lut.settings, attaching: [(\.lattice, lut.lattice)]))
         case .channelCurve(let layout, let table): ("channel_curve", try Self.channelCurve(layout, table: table))
         case .channels(let layout, let source): ("channels", ImageRecord(layout, attaching: [(\.source, source)]))
         case .matte(let table): ("matte", ImageRecord(MatteParameters(), attaching: [(\.table, table.texture)]))
@@ -266,17 +277,22 @@ public enum ImageColorStep: Sendable {
 
     private static func contours(_ layout: ContoursParameters, light: any MTLTexture, above: ImageColorTable, below: ImageColorTable, burn: ImageColorTable) throws(RenderingError) -> ImageRecord {
         try RenderingError.require(
-            layout.step.isFinite && layout.step >= 0 && layout.burnStops.isFinite && layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0
-                && layout.zeroWidth.isFinite && layout.zeroWidth >= 0 && (0...1).contains(layout.lineOpacity.x) && (0...1).contains(layout.lineOpacity.y) && layout.hatchPitch.isFinite
-                && layout.hatchPitch >= 0 && (0...1).contains(layout.burnOpacity) && layout.referenceLight.isFinite && layout.referenceLight > 0, .parameters)
+            layout.step.isFinite && layout.step >= 0 && !layout.burnStops.isNaN && layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0
+                && layout.zeroWidth.isFinite && layout.zeroWidth >= 0 && (0...1).contains(layout.lineOpacity.x) && (0...1).contains(layout.lineOpacity.y)
+                && hatches(layout.hatchGeometry, pitch: layout.hatchPitch) && (0...1).contains(layout.burnOpacity) && layout.referenceLight.isFinite && layout.referenceLight > 0, .parameters)
         return ImageRecord(layout, attaching: [(\.light, light), (\.above, above.texture), (\.below, below.texture), (\.burn, burn.texture)])
     }
 
     private static func isolation(_ layout: IsolationParameters, mask: any MTLTexture, outline: ImageColorTable, hatch: ImageColorTable?) throws(RenderingError) -> ImageRecord {
         try RenderingError.require(
-            layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0 && (0...1).contains(layout.outlineOpacity) && layout.hatchPitch.isFinite
-                && layout.hatchPitch >= 0 && (0...1).contains(layout.hatchOpacity) && (layout.hatchOpacity == 0 || hatch != nil) && layout.boundary.isFinite, .parameters)
+            layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0 && (0...1).contains(layout.outlineOpacity)
+                && hatches(layout.hatchGeometry, pitch: layout.hatchPitch) && (0...1).contains(layout.hatchOpacity) && (layout.hatchOpacity == 0 || hatch != nil) && layout.boundary.isFinite,
+            .parameters)
         return ImageRecord(layout, attaching: [(\.mask, mask), (\.outline, outline.texture), (\.hatch, hatch?.texture)])
+    }
+
+    private static func hatches(_ geometry: HatchGeometry, pitch: Float) -> Bool {
+        pitch.isFinite && pitch >= 0 && geometry.turn.isFinite && geometry.phase.isFinite && (0...1).contains(geometry.duty) && geometry.filterWidth >= 0
     }
 
     private static func channelCurve(_ layout: ChannelCurveParameters, table: ImageColorTable) throws(RenderingError) -> ImageRecord {

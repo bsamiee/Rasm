@@ -149,7 +149,7 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
 
     public var authoredColors: Set<Color> {
         switch self {
-        case .colorField(let points, _, _, _, _): Set(points.prefix(16).map(\.color))
+        case .colorField(let points, _, _, _, _): Set(points.map(\.color))
         case .girih(_, let ground, let upper, let lower), .aurora(_, _, _, _, _, let ground, let lower, let upper, _, _, _, _, _, _, _, _),
             .threads(_, _, _, _, _, _, _, let ground, let lower, let upper, _, _, _, _, _):
             [ground, upper, lower]
@@ -200,13 +200,12 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         let turned: (Float) -> Float = { speed in Float(context.time * Double(speed)) }
         switch self {
         case .colorField(let points, let falloff, let speed, let grain, let seed):
-            let visible = points.isEmpty ? [ColorPoint(position: SIMD2(repeating: 0.5), color: .clear)] : Array(points.prefix(16))
-            let tones = visible.map { point in
+            let tones = points.map { point in
                 let linear = color(point.color)
                 return PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(linear.x), Double(linear.y), Double(linear.z)), alpha: Double(linear.w)).oklch
             }
             let hue = tones.lazy.filter { $0.alpha > 0 }.compactMap(\.hue).first ?? 0
-            let items = zip(visible, tones).enumerated().map { index, placed in
+            let items = zip(points, tones).enumerated().map { index, placed in
                 let (point, tone) = placed
                 let phase = context.time * Double(speed) + Double(index)
                 return ColorPointRecord(
@@ -248,9 +247,8 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
             let pointer =
                 interaction.isActive && strength > 0
                 ? [Pulse(origin: SIMD2(Float(interaction.normalizedLocation.x), Float(interaction.normalizedLocation.y)), time: context.time - Double(max(attack, 0)), strength: strength)] : []
-            let live = events.filter { $0.window(in: size, cell: cell, speed: speed, decay: decay, attack: attack)?.contains(context.time) == true }.sorted { first, second in first.time > second.time
-            }
-            let waves = (pointer + live).prefix(32).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
+            let live = events.filter { $0.window(in: size, cell: cell, speed: speed, decay: decay, attack: attack)?.contains(context.time) == true }
+            let waves = (pointer + live).map { pulse in HexWaveRecord(origin: pulse.origin, elapsed: Float(context.time - pulse.time), strength: max(pulse.strength, 0)) }
             let record = HexPulseRecord(
                 ground: color(ground), active: color(active), size: max(cell, 1), speed: max(speed, least), decay: max(decay, least), gap: max(gap, 0), resting: unit(idle), waves: UInt32(waves.count),
                 attack: max(attack, 0))

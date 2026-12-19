@@ -78,7 +78,9 @@ public enum BlurEffect: DrawnEffect {
         let taps = Float(max(1, budget.maxBlurTaps))
         switch self {
         case .dualKawase(let radius, let karis, let passes, let edge):
-            let record = KawaseBlurRecord(radius: Self.reach(radius, budget), stages: Float(Self.kawasePassCount(passes, budget: budget)), karis: karis ? 1 : 0, edge: edge)
+            let reach = Self.reach(radius, budget)
+            let octaves = 1 + log2(max(1, reach / Float(context.pixelLength))).rounded(.up)
+            let record = KawaseBlurRecord(radius: reach, stages: min(Float(Self.kawasePassCount(passes, budget: budget)), octaves), karis: karis ? 1 : 0, edge: edge)
             return EffectDraw(BlurFunction.kawase, record, reach: Self.square(record.radius))
         case .gaussian(let radius, let sigma, let axis, let edge):
             let record = Self.gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)

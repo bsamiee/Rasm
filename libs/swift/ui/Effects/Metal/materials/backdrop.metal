@@ -314,7 +314,7 @@ struct Backdrop {
 
 template <typename Pattern>
 static inline auto generated_site(const metal::texture2d<half, metal::access::write> output, const uint2 pixel, const float width, const device void* const record) -> Backdrop_site {
-    return {(float2(pixel) + 0.5F) * width, float2(output.get_width(), output.get_height()) * width, width, payload_of<Pattern>(record)};
+    return {(float2(pixel) + 0.5F) * width, float2(output.get_width(), output.get_height()) * width, width, step_after<Pattern>(record)};
 }
 
 template <typename Pattern>

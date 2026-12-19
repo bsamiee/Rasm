@@ -23,6 +23,24 @@ struct Surface_material {
     float coat_height;
     float4 height_gradient = float4(0.0F);
     float4 coat_transmission = float4(1.0F, 1.0F, 1.0F, 0.0F);
+
+    auto coated(const float coverage, const float layer_roughness, const float layer_height, const float4 transmission) const -> Surface_material {
+        return {
+            color,
+            features,
+            height,
+            orientation,
+            roughness,
+            metalness,
+            sheen,
+            anisotropy_weight,
+            coat_weight * metal::saturate(coverage),
+            metal::saturate(layer_roughness),
+            layer_height,
+            height_gradient,
+            transmission
+        };
+    }
 };
 
 struct Material_field {
@@ -43,29 +61,11 @@ struct Material_field {
         const float2 orientation = float2(1.0F, 0.0F),
         const float anisotropy_weight = 1.0F,
         const float conductor_coverage = 0.0F,
-        const float coat_weight = 1.0F,
         const float4 height_gradient = float4(0.0F)) const -> Surface_material {
-        return {
-            color,
-            features,
-            height,
-            orientation,
-            metal::saturate(roughness),
-            metal::mix(finish.metalness, 1.0F, conductor_coverage),
-            finish.sheen,
-            anisotropy_weight,
-            finish.clear_coat * coat_weight,
-            finish.coat_roughness,
-            height,
-            height_gradient
-        };
+        const float metalness = metal::mix(finish.metalness, 1.0F, conductor_coverage);
+        return {color, features, height, orientation, metal::saturate(roughness), metalness, finish.sheen, anisotropy_weight, finish.clear_coat, finish.coat_roughness, height, height_gradient};
     }
 };
-
-template <typename Pattern>
-static inline auto material_payload(const device Pattern& pattern) -> const device uchar* {
-    return step_after<Pattern>(reinterpret_cast<const device uchar*>(&pattern));
-}
 
 // --- [FILTERING] --------------------------------------------------------------------------
 
@@ -78,28 +78,41 @@ static inline auto material_orientation(const Pattern, const float2 moment, cons
     return chart_moment(moment, axes);
 }
 
-static inline auto planar_width(const Surface_location at, const float2 scale = float2(1.0F)) -> float {
-    return Surface_location{at.point, float3(at.dx.xy * scale, 0.0F), float3(at.dy.xy * scale, 0.0F)}.footprint();
-}
+static inline auto planar_width(const Surface_location at, const float2 scale = float2(1.0F)) -> float { return (at * float3(scale, 0.0F)).footprint(); }
 
 static inline auto planar_span(const Surface_location at) -> float2 { return metal::abs(at.dx.xy) + metal::abs(at.dy.xy); }
 
-static inline auto detail_weight(const float span) -> float { return 1.0F - metal::smoothstep(0.25F, 1.0F, span); }
+static inline auto planar_reach(const Surface_location at) -> float { return 0.5F * metal::sqrt(metal::max(metal::length_squared(at.dx.xy + at.dy.xy), metal::length_squared(at.dx.xy - at.dy.xy))); }
 
-template <typename T, typename Primitive>
-static inline auto periodic_average(const T phase, const T span, const T mean, const T sample, const Primitive integral) -> T {
-    const T start = metal::fract(metal::fract(phase) - metal::fract(0.5F * span));
-    const T end = start + metal::fract(span);
-    const T area = integral(metal::min(end, 1.0F)) - integral(start) + integral(metal::max(end - 1.0F, 0.0F));
-    const auto integrated = span > 0x1p-10F;
-    return metal::select(sample, (mean * metal::floor(span) + area) / metal::select(T(1.0F), span, integrated), integrated);
+template <typename T>
+static inline auto detail_weight(const T span) -> T {
+    return 1.0F - metal::smoothstep(T(0.25F), T(1.0F), span);
+}
+
+template <typename Near, typename Far>
+[[gnu::always_inline]] static inline auto crossfade(const float weight, const Near near, const Far far) {
+    return weight <= 0.0F ? far() : weight >= 1.0F ? near() : near() * weight + far() * (1.0F - weight);
+}
+
+static inline auto box_sinc(const float2 turns) -> float2 { return safe_div(metal::sinpi(turns), M_PI_F * turns, float2(1.0F)); }
+
+static inline auto detail_sinc(const float2 turns) -> float2 {
+    const float2 limited = metal::min(turns, 0.5F);
+    return (1.0F - metal::smoothstep(float2(0.25F), float2(0.5F), limited)) * box_sinc(limited);
 }
 
 template <typename T>
 static inline auto periodic_band(const T phase, const T span, const T fraction) -> T {
-    const T shifted = phase + 0.5F * fraction;
-    const T inside = T(metal::fract(shifted) < fraction);
-    return metal::saturate(periodic_average(shifted, span, fraction, inside, [&](const T x) { return metal::min(x, fraction); }));
+#pragma METAL fp math_mode(safe)
+    const T offset = phase - metal::rint(phase);
+    const T cycles = metal::floor(span);
+    const T tail = metal::fract(span);
+    const T residual = offset + metal::fract(0.5F * cycles);
+    const T distance = metal::abs(residual - metal::rint(residual));
+    const T width = 0.5F * fraction;
+    const auto overlap = [&](const T separation) { return metal::clamp((width - separation) + 0.5F * tail, T(0.0F), metal::min(fraction, tail)); };
+    const T area = metal::fma(cycles, fraction, overlap(distance) + overlap(1.0F - distance));
+    return metal::saturate(safe_div(area, span, T(metal::fract(offset + width) < fraction)));
 }
 
 template <typename T>
@@ -110,20 +123,18 @@ static inline auto filtered_gradient(const T point, const float span, const uint
 
 template <typename Value, typename Sample>
 static inline auto filtered_octaves(const Value zero, const float span, const metal_octaves_parameters octaves, const Sample sample) -> Value {
-    struct Moments {
-        Value value;
-        Value sum;
+    struct Average {
+        Value mean;
         float total;
     };
 
-    const auto layer = [&](const Moments held, const float2 scale, const float amplitude, const float weight) {
-        const float visible = detail_weight(scale.y);
-        const Value signal = visible > 0.0F ? visible * sample(scale.x) : zero;
-        const Value sum = held.sum + amplitude * signal;
+    const auto layer = [&](const Average held, const float frequency, const float amplitude, const float weight) {
+        const float visible = detail_weight(span * metal::abs(frequency));
+        const Value signal = visible > 0.0F ? visible * sample(frequency) : zero;
         const float total = held.total + amplitude;
-        return Moments{metal::mix(held.value, sum / total, weight), sum, total};
+        return Average{metal::mix(held.mean, signal, weight * (amplitude / total)), total};
     };
-    return span < 1.0F ? octave_fold(Moments{zero, zero, 0.0F}, float2(1.0F, span), octaves, layer, [](const Moments held) { return held.value; }) : zero;
+    return span < 1.0F ? octave_fold(Average{zero, 0.0F}, 1.0F, octaves, layer).mean : zero;
 }
 
 template <typename T>
@@ -131,26 +142,31 @@ static inline auto filtered_fbm(const T point, const float span, const metal_oct
     return filtered_octaves(0.0F, span, octaves, [&](const float frequency) { return gradient_noise(point * frequency, seed); });
 }
 
-static inline auto noise_steps(const Surface_location at, const float frequency, const uint seed) -> float3 {
-    const float4 sample = gradient_noise_slope(at.point * frequency, seed);
-    return float3(sample.w, at.differential(sample.xyz * frequency));
-}
-
 static inline auto filtered_fbm(const Surface_location at, const metal_octaves_parameters octaves, const uint seed) -> float3 {
-    return filtered_octaves(float3(0.0F), at.footprint(), octaves, [&](const float frequency) { return noise_steps(at, frequency, seed); });
+    return filtered_octaves(float3(0.0F), at.footprint(), octaves, [&](const float frequency) {
+        const float4 sample = gradient_noise_slope(at.point * frequency, seed);
+        return float3(sample.w, at.differential(sample.xyz * frequency));
+    });
 }
 
 static inline auto harmonic(const Surface_location at, const float phase, const float3 frequency) -> float2 {
-    const float2 span = metal::min(metal::abs(at.differential(frequency)), 0.5F);
-    const float2 window = (1.0F - metal::smoothstep(float2(0.25F), float2(0.5F), span)) * safe_div(metal::sinpi(span), M_PI_F * span, float2(1.0F));
+    const float2 window = detail_sinc(metal::abs(at.differential(frequency)));
     const float response = window.x * window.y;
     return float2(response * metal::cospi(2.0F * phase), response);
 }
 
-static inline auto variance_roughness(const float roughness, const float variance) -> float {
-    const float alpha = roughness * roughness;
-    return metal::fast::sqrt(metal::fast::sqrt(alpha * alpha + variance));
+template <typename T>
+static inline auto roughness_variance(const T roughness) -> T {
+    const T alpha = roughness * roughness;
+    return alpha * alpha;
 }
+
+template <typename T>
+static inline auto variance_roughness(const T variance) -> T {
+    return metal::fast::sqrt(metal::fast::sqrt(variance));
+}
+
+static inline auto variance_roughness(const float roughness, const float variance) -> float { return variance_roughness(roughness_variance(roughness) + variance); }
 
 struct Lit {
     shader_lit record;

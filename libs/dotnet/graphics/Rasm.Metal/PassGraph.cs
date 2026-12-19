@@ -133,7 +133,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
         => dispatch.Parameters.Bindings.FoldM(
             (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.AsSpan())
                 .Integer(dispatch.WorkUnits).Flag(dispatch.SupportsRegions).Flag(dispatch.Vertical).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height)
-                .Optional(dispatch.Tile, static (digest, tile) => digest.Integer(tile.Width).Integer(tile.Height).Integer(tile.Depth))
+                .Optional(dispatch.GroupLimit, static (digest, limit) => digest.Integer(limit.Width).Integer(limit.Height).Integer(limit.Depth))
                 .Optional(dispatch.ThreadgroupMemory, static (digest, length) => digest.Integer(length))
                 .Integer(dispatch.Parameters.Bindings.Count), held.Edges),
             (written, binding) => binding.Source switch {

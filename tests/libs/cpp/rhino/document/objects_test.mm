@@ -7,14 +7,33 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <ranges>
-#include <span>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "rhino/document/objects.h"
 #include "rhino/headless_document.hpp"
-#include "rhino/values/arguments.hpp"
+#include "rhino/library_session.hpp"
+
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto remove_default(const ON_Object& object, rhino_rows receiver, std::optional<std::size_t> limit = std::nullopt) -> rhino_status {
+    const auto version = ON_BinaryArchive::CurrentArchiveVersion();
+    ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
+    REQUIRE(archive.WriteObject(object));
+    const auto size = archive.SizeOfArchive();
+    const rhino_archive staged{
+        .data = static_cast<const std::uint8_t*>(archive.Buffer()),
+        .count = std::min(size, limit.value_or(size)),
+        .version = archive.Archive3dmVersion(),
+        .opennurbs = archive.ArchiveOpenNURBSVersion()
+    };
+    return rhino_default_override_remove(staged, receiver);
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -44,19 +63,10 @@ TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the origi
 
 TEST_CASE("An unreadable archive and a different object type have distinct refusals and publish no edited bytes", "[rhino][document]") {
     ON::Begin();
-    const auto truncated = GENERATE(false, true);
-    const auto version = ON_BinaryArchive::CurrentArchiveVersion();
-    ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
-    REQUIRE(archive.WriteObject(ON_Point{ON_3dPoint::Origin}));
-    const rhino_archive staged{
-        .data = static_cast<const std::uint8_t*>(archive.Buffer()),
-        .count = truncated ? 1UZ : archive.SizeOfArchive(),
-        .version = archive.Archive3dmVersion(),
-        .opennurbs = archive.ArchiveOpenNURBSVersion()
-    };
+    const auto [limit, expected] = GENERATE(table<std::optional<std::size_t>, rhino_status>({{std::nullopt, rhino_status_mismatched}, {1UZ, rhino_status_invalid}}));
+    CAPTURE(limit);
     unsigned publications{};
-    const rhino_rows edited{.context = &publications, .receive = [](void* context, const void*, std::size_t) { ++*static_cast<unsigned*>(context); }};
-    CHECK(rhino_default_override_remove(staged, edited) == (truncated ? rhino_status_invalid : rhino_status_mismatched));
+    CHECK(remove_default(ON_Point{ON_3dPoint::Origin}, test::counting_rows(publications), limit) == expected);
     CHECK(publications == 0U);
 }
 
@@ -71,33 +81,20 @@ TEST_CASE("Removing default display overrides keeps every viewport material in i
         return held;
     };
     const std::array stated{reference(ON_CreateId()), reference(ON_nil_uuid), reference(ON_CreateId()), reference(ON_nil_uuid)};
-    std::ranges::for_each(stated, [&attributes](const ON_DisplayMaterialRef& held) { attributes.m_dmref.Append(held); });
+    attributes.m_dmref.Append(static_cast<int>(stated.size()), stated.data());
     REQUIRE(attributes.m_dmref.Count() == static_cast<int>(stated.size()));
-    const auto version = ON_BinaryArchive::CurrentArchiveVersion();
-    ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
-    REQUIRE(archive.WriteObject(attributes));
-    const rhino_archive staged{
-        .data = static_cast<const std::uint8_t*>(archive.Buffer()), .count = archive.SizeOfArchive(), .version = archive.Archive3dmVersion(), .opennurbs = archive.ArchiveOpenNURBSVersion()
-    };
     std::vector<std::unique_ptr<ON_Object>> decoded;
-    const rhino_rows edited{.context = &decoded, .receive = [](void* context, const void* rows, std::size_t count) {
-                                const auto archives = rhino::values::elements_of(static_cast<const rhino_archive*>(rows), count);
-                                REQUIRE(archives.has_value());
-                                std::ranges::for_each(*archives, [context](const rhino_archive& item) {
-                                    ON_Read3dmBufferArchive reader{item.count, item.data, false, item.version, item.opennurbs};
-                                    ON_Object* object{};
-                                    const int read = reader.ReadObject(&object);
-                                    std::unique_ptr<ON_Object> owned{object};
-                                    static_cast<decltype(decoded)*>(context)->push_back(read == 1 ? std::move(owned) : nullptr);
-                                });
-                            }};
-    REQUIRE(rhino_default_override_remove(staged, edited) == rhino_status_done);
+    constexpr auto reopen = [](const rhino_archive& item) static {
+        ON_Read3dmBufferArchive reader{item.count, item.data, false, item.version, item.opennurbs};
+        std::unique_ptr<ON_Object> object;
+        const int read = reader.ReadObject(std::out_ptr(object));
+        return read == 1 ? std::move(object) : nullptr;
+    };
+    REQUIRE(remove_default(attributes, test::collecting_rows<rhino_archive, reopen>(decoded)) == rhino_status_done);
     REQUIRE(decoded.size() == 1U);
     const auto* reopened = ON_3dmObjectAttributes::Cast(decoded.front().get());
     REQUIRE(reopened != nullptr);
-    const auto pairs_of = [](const auto& refs) static {
-        return refs | std::views::transform([](const ON_DisplayMaterialRef& held) static { return std::pair{held.m_viewport_id, held.m_display_material_id}; }) | std::ranges::to<std::vector>();
-    };
     CHECK(reopened->m_uuid == attributes.m_uuid);
-    CHECK(pairs_of(reopened->m_dmref) == pairs_of(std::array{stated[0], stated[2]}));
+    const auto ids = [](const ON_DisplayMaterialRef& ref) static { return std::pair{ref.m_viewport_id, ref.m_display_material_id}; };
+    CHECK(std::ranges::equal(reopened->m_dmref, std::array{stated[0], stated[2]}, {}, ids, ids));
 }

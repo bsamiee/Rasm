@@ -44,6 +44,16 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
 
     public unsafe IO<Shapes<Curve>> Run(Conditions conditions, Surface surface) {
         static IO<Shapes<Curve>> One(IO<Curve> made) => made.Map(static curve => new Shapes<Curve>(curve));
+        IO<Curve> Fit(Seq<Point2d> points, bool periodic)
+            => Calls.Of<Curve>(() => NurbsSurface.CreateCurveOnSurface(surface, points, conditions.Tolerances.Absolute, periodic));
+        IO<Curve> Refine(Seq<Point2d> points, bool periodic, (int Insertions, int Levels, double Tolerance) refinement)
+            => from valid in IO.lift(Fault.Unless(refinement is { Levels: >= 1 and <= 3, Insertions: >= 0, Tolerance: >= 0d and < double.PositiveInfinity },
+                   RhinoReason.OutOfRange, refinement))
+               from solved in IO.lift(() => toSeq(NurbsSurface.CreateCurveOnSurfacePoints(
+                   surface, points, refinement.Tolerance, periodic, refinement.Insertions, refinement.Levels)))
+               from present in IO.lift(Fault.Unless(!solved.IsEmpty, RhinoReason.Declined, this))
+               from curve in Fit(solved, periodic)
+               select curve;
 
         return Calls.OnGeometry(this switch {
             Lifted lifted => [surface, lifted.Parameters],
@@ -69,35 +79,28 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
             ThroughParameters { Points.Count: < 2 } path => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, path.Points.Count)),
             ThroughParameters { Refinements.IsEmpty: true } path =>
                 One(Calls.Of<Curve>(() => surface.InterpolatedCurveOnSurfaceUV(path.Points, conditions.Tolerances.Absolute, path.Closed, path.CoveringSpace ? 1 : 0))),
-            ThroughParameters { CoveringSpace: true } path => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Unsupported, path)),
-            ThroughParameters { Points: var points, Closed: var closed, Refinements: var refinements } => One(
-                from anchors in IO.lift(() => points
-                    .Zip(points.Zip(points.Tail, static (start, end) => start.DistanceTo(end)).Scan(0d, static (along, chord) => along + chord),
-                        static (point, along) => new rhino_surface_node { uv = new Vector2d(point.X, point.Y), parameter = along, @fixed = true })
-                    .Strict())
-                let nodes = (anchors.Zip(anchors.Tail, static (start, end) => Seq(start, new rhino_surface_node {
-                    uv = (start.uv + end.uv) / 2d, parameter = (start.parameter + end.parameter) / 2d, @fixed = false,
-                })).Flatten() + anchors.Last.ToSeq()).ToArray()
-                let levels = refinements.ToArray()
+            ThroughParameters { CoveringSpace: false, Refinements: var levels, Points: var points, Closed: var closed }
+                when levels.Count <= 3 && levels.ForAll(value => value == levels[0]) =>
+                One(Refine(closed && points[0] == points[^1] ? points.Init : points, closed, (1, levels.Count, levels[0]))),
+            ThroughParameters path => One(
+                from points in IO.lift(() => path.Closed && !path.CoveringSpace && path.Points[0] != path.Points[^1] ? path.Points.Add(path.Points[0]) : path.Points)
+                let distances = points.Zip(points.Tail, static (start, end) => start.DistanceTo(end)).Scan(0d, static (along, chord) => along + chord)
+                let anchors = points.Zip(distances, static (point, along) => new rhino_surface_node { uv = new Vector2d(point.X, point.Y), parameter = along, @fixed = true }).Strict()
+                let nodes = anchors.Zip(anchors.Tail, static (start, end) => Seq(start, new rhino_surface_node {
+                    uv = (start.uv + end.uv) / 2d, parameter = (start.parameter + end.parameter) / 2d,
+                })).Flatten().Add(anchors[^1])
                 from solved in IO.lift(() => Native.Rows<rhino_surface_node, Point2d>(this, static row => new Point2d(row.uv.X, row.uv.Y), rows => {
-                    fixed (rhino_surface_node* first = nodes)
-                    fixed (double* tolerances = levels) {
+                    fixed (rhino_surface_node* first = nodes.AsSpan())
+                    fixed (double* tolerances = path.Refinements.AsSpan()) {
                         return ModelingNative.rhino_surface_curve_solve(
-                            (void*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Length, tolerances, levels.Length, closed, *rows);
+                            (void*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Count, tolerances, path.Refinements.Count, path.Closed, *rows);
                     }
                 }, surface))
-                from curve in Calls.Of<Curve>(() => NurbsSurface.CreateCurveOnSurface(surface, solved, conditions.Tolerances.Absolute, closed))
+                from curve in Fit(solved, path.Closed)
                 select curve),
             Fitted fit => One(fit.Refinement.Match(
-                Some: refinement =>
-                    from valid in IO.lift(Fault.Unless(refinement is { Levels: >= 1 and <= 3, Insertions: >= 0, Tolerance: >= 0d and < double.PositiveInfinity },
-                        RhinoReason.OutOfRange, refinement))
-                    from solved in IO.lift(() => toSeq(NurbsSurface.CreateCurveOnSurfacePoints(
-                        surface, fit.Points, refinement.Tolerance, fit.Periodic, refinement.Insertions, refinement.Levels)))
-                    from present in IO.lift(Fault.Unless(!solved.IsEmpty, RhinoReason.Declined, fit))
-                    from made in Calls.Of<Curve>(() => NurbsSurface.CreateCurveOnSurface(surface, solved, conditions.Tolerances.Absolute, fit.Periodic))
-                    select made,
-                None: () => Calls.Of<Curve>(() => NurbsSurface.CreateCurveOnSurface(surface, fit.Points, conditions.Tolerances.Absolute, fit.Periodic)))),
+                Some: refinement => Refine(fit.Points, fit.Periodic, refinement),
+                None: () => Fit(fit.Points, fit.Periodic))),
         });
     }
 }

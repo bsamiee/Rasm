@@ -131,10 +131,9 @@ CheckOptions:
     cppcoreguidelines-avoid-capturing-lambda-coroutines.AllowExplicitObjectParameters: true
     # A deleter releasing a C handle consumes it with no `gsl::owner` to name, while raw `new`, `delete`, and C producers stay reported
     cppcoreguidelines-owning-memory.LegacyResourceConsumers: ''
-    cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-const-correctness.WarnPointersAsValues: true
-    # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`; LLVM attributes no use to `<compare>`, whose category a defaulted `operator<=>` deduces, nor to `<numeric>` for the C++26 saturation functions, nor to `<ranges>` for `views::indices`; a header of `Catch::StringMaker` specializations is used where an assertion prints its operands, which LLVM attributes to no symbol
-    misc-include-cleaner.IgnoreHeaders: '<assert\.h>;<compare>;<numeric>;<ranges>;/catch2/string_makers\.hpp;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h|rhino-sdk-cpp-[^/]+/.+\.h'
+    # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`; LLVM attributes no use to `<numeric>` for the C++26 saturation functions, nor to `<ranges>` for `views::indices`; a header of `Catch::StringMaker` specializations is used where an assertion prints its operands, which LLVM attributes to no symbol
+    misc-include-cleaner.IgnoreHeaders: '<assert\.h>;<numeric>;<ranges>;/catch2/string_makers\.hpp;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h|rhino-sdk-cpp-[^/]+/.+\.h'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     modernize-use-ranges.UseReversePipe: true
@@ -281,21 +280,21 @@ CustomChecks:
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
-    # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member; a C unit and a type-only `extern "C"` block also declare project types, as a Metal header's C view does, and each interface header declaring C functions meets the `snake_case` rule in the C++ unit including it, and a type an Objective-C category names keeps the name the runtime encodes in its method types, which a host's own declaration states
     - Name: variable-name
       Query: |-
-          let imported varDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()))
+          let imported varDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()), anyOf(unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))
           match varDecl(hasGlobalStorage(), unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(imported), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("variable")
       Diagnostic:
           - BindName: variable
             Message: 'Variable name off `snake_case`, rename it in `snake_case`'
     - Name: function-name
       Query: |-
-          let imported functionDecl(anyOf(hasAttr("attr::WeakImport"), allOf(isExternC(), hasExternalFormalLinkage())), unless(isDefinition()))
+          let imported functionDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()), anyOf(unless(isExpansionInFileMatching("[.]h$")), allOf(hasAttr("attr::WeakImport"), unless(hasAttr("attr::AsmLabel")))))
           match functionDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(cxxMethodDecl()), unless(cxxDeductionGuideDecl()), unless(isTemplateInstantiation()), unless(imported), unless(hasName("::LLVMFuzzerTestOneInput")), unless(matchesName("::operator([^[:alnum:]_]|$)")), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("function")
       Diagnostic:
           - BindName: function
             Message: 'Function name off `snake_case`, rename it in `snake_case`'
+    # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member; a C unit and a type-only `extern "C"` block also declare project types, as a Metal header's C view does, and each interface header declaring C functions meets the `snake_case` rule in the C++ unit including it, and a type an Objective-C category names keeps the name the runtime encodes in its method types, which a host's own declaration states
     - Name: type-name
       Query: |-
           let linked allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl())))

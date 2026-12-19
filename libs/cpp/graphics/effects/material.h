@@ -18,9 +18,6 @@
 #endif
 
 #include "../shading/color.h"
-#ifdef __METAL_VERSION__
-#include "../shading/brdf.h"
-#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -366,7 +363,6 @@ typedef struct shader_world_texture {
 #undef MATERIAL_FLOAT2
 #undef MATERIAL_FLOAT4
 
-static_assert(sizeof(shader_material_channels) == 4U && alignof(shader_material_channels) == 4U);
 static_assert(sizeof(shader_finish_light) == 32U && alignof(shader_finish_light) == 16U);
 static_assert(sizeof(shader_finish_film) == 16U && alignof(shader_finish_film) == 4U);
 static_assert(sizeof(shader_finish_studio) == 144U && alignof(shader_finish_studio) == 16U);

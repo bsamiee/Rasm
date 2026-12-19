@@ -1,16 +1,12 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../../../../.config/cmake/package.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/inventory.cmake")
 enable_testing()
 
 # --- [ASSERTIONS] -----------------------------------------------------------------------
 
 function(require_relocated_path prefix path kind subject)
-    if(
-        NOT IS_ABSOLUTE "${path}"
-        OR NOT IS_READABLE "${path}"
-        OR (kind STREQUAL "directory" AND NOT IS_DIRECTORY "${path}")
-        OR (kind STREQUAL "file" AND IS_DIRECTORY "${path}")
-    )
+    if(NOT IS_ABSOLUTE "${path}" OR NOT IS_READABLE "${path}" OR (kind STREQUAL "directory" AND NOT IS_DIRECTORY "${path}") OR (kind STREQUAL "file" AND IS_DIRECTORY "${path}"))
         message(FATAL_ERROR "${subject} requires a readable ${kind}\npath: ${path}")
     endif()
     cmake_path(IS_PREFIX prefix "${path}" NORMALIZE addressed_inside)
@@ -48,28 +44,10 @@ function(require_relocated_target prefix target)
     endforeach()
 endfunction()
 
-function(require_inventory subject expected actual)
-    list(SORT expected)
-    list(SORT actual)
-    if(expected STREQUAL actual)
-        return()
-    endif()
-    set(missing ${expected})
-    set(unexpected ${actual})
-    list(REMOVE_ITEM missing ${actual})
-    list(REMOVE_ITEM unexpected ${expected})
-    if(NOT missing AND NOT unexpected)
-        message(FATAL_ERROR "${subject} has conflicting entry counts\nexpected: ${expected}\nactual: ${actual}")
-    endif()
-    list(JOIN missing "\n  " missing)
-    list(JOIN unexpected "\n  " unexpected)
-    message(FATAL_ERROR "${subject} differs from the build inventory\nmissing:\n  ${missing}\nunexpected:\n  ${unexpected}")
-endfunction()
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 function(test_consumer package)
-    cmake_parse_arguments(PARSE_ARGV 1 consumer "" "SYMBOLS" "HOST_DEPENDENCIES")
+    cmake_parse_arguments(PARSE_ARGN consumer "" "SYMBOLS" "HOST_DEPENDENCIES")
     if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES OR NOT consumer_SYMBOLS)
         message(FATAL_ERROR "Use test_consumer(package SYMBOLS prefix [HOST_DEPENDENCIES install_names...])")
     endif()
@@ -81,7 +59,7 @@ function(test_consumer package)
     file(REAL_PATH "${CMAKE_PREFIX_PATH}" prefix)
     set(CMAKE_PREFIX_PATH "${prefix}")
     get_property(existing DIRECTORY PROPERTY IMPORTED_TARGETS)
-    find_package(${package} CONFIG REQUIRED NO_PACKAGE_ROOT_PATH NO_CMAKE_SYSTEM_PATH NO_SYSTEM_ENVIRONMENT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    find_package(${package} CONFIG REQUIRED PATHS "${prefix}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
     require_relocated_path("${prefix}" "${${package}_CONFIG}" file "${package} config")
     set(imported ${package}::${package})
     get_property(targets DIRECTORY PROPERTY IMPORTED_TARGETS)
@@ -176,12 +154,14 @@ function(test_consumer package)
     file(CONFIGURE OUTPUT "${api}" CONTENT "${declarations}\n" @ONLY)
 
     add_library(public_headers OBJECT)
-    set_target_properties(public_headers PROPERTIES NO_SYSTEM_FROM_IMPORTED ON DISABLE_PRECOMPILE_HEADERS ON UNITY_BUILD OFF)
+    set_target_properties(
+        public_headers
+        PROPERTIES NO_SYSTEM_FROM_IMPORTED ON DISABLE_PRECOMPILE_HEADERS ON UNITY_BUILD OFF
+    )
     target_link_libraries(public_headers PRIVATE ${imported})
     target_compile_options(public_headers PRIVATE -Wpadded)
     string(
-        CONCAT
-        digest_assertion
+        CONCAT digest_assertion
         "#include \"public_api.h\"\n"
         "#ifndef ${macro}\n#error ${package} must export ${macro}\n#else\n"
         "static_assert(${macro} == 0x${digest}ULL, \"${package} interface digest differs from producer headers\");\n"

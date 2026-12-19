@@ -5,9 +5,8 @@
 #include "graphics/effects/blur.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,27 +19,26 @@ constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::line
 
 }
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Blur_pass { karis, downsample, upsample };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Tap, typename Response>
+[[gnu::always_inline]] static inline auto blur_stage(const Blur_pass pass, const Tap tap, const float2 position, const float2 spacing, const Response response) -> float4 {
+    switch (pass) {
+    case Blur_pass::karis:
+        return blur_karis(tap, position, spacing, response);
+    case Blur_pass::downsample:
+        return blur_kawase<false>(tap, position, spacing);
+    case Blur_pass::upsample:
+        return blur_kawase<true>(tap, position, spacing);
+    }
+}
 
 [[gnu::always_inline]] static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
     return lod > 0.0F ? image.sample(mip_clamp, uv, metal::level(lod)) : image.sample(linear_clamp, uv);
-}
-
-template <typename Tap>
-[[gnu::always_inline]] static inline auto blur_cubic(const Tap tap, const float2 grid, const float2 interval) -> float4 {
-    const float2 base = metal::floor(grid);
-    const float2 center = base + 0.5F;
-    const float2 share = grid - base;
-    const float2 rest = 1.0F - share;
-    const float2 a = rest * rest * rest;
-    const float2 b = 4.0F + share * share * (3.0F * share - 6.0F);
-    const float2 c = 4.0F + rest * rest * (3.0F * rest - 6.0F);
-    const float2 d = share * share * share;
-    const float2 near = a + b;
-    const float2 far = c + d;
-    const float2 first = (center - 1.0F + b / near) * interval;
-    const float2 last = (center + 1.0F + d / far) * interval;
-    return blur_average(tap(first, near.x * near.y) + tap(float2(last.x, first.y), far.x * near.y) + tap(float2(first.x, last.y), near.x * far.y) + tap(last, far.x * far.y));
 }
 
 static inline auto blur_corners(const metal::texture2d<float> image, const float2 uv, const shader_texture_channel channel) -> float4 {
@@ -65,7 +63,7 @@ static inline auto blur_raster_coverage(const metal::texture2d<float> image, con
         const float2 low = (1.0F - share) * float2(corner >= 0.0F);
         const float2 high = share * float2(corner + 1.0F < size);
         const float4 weights = float4(low.x, high.x, high.x, low.x) * float4(high.y, high.y, low.y, low.y);
-        const float4 corners = blur_corners(image, (field.extent.xy + corner + 1.0F) / float2(image.get_width(), image.get_height()), field.channel);
+        const float4 corners = blur_corners(image, (field.extent.xy + corner + 1.0F) / float2(texture_extent(image)), field.channel);
         const float value = metal::dot(corners, weights);
         const float covered = metal::dot(weights, float4(1.0F));
         const float edge = field.feather * 0.5F;
@@ -87,12 +85,13 @@ static inline auto blur_store_color(const float4 color, const bool p3, const met
 // --- [SURFACES]
 
 struct Blur_surface {
+    shader_surface_blur frame;
     metal::texture2d<float> input;
     metal::texture2d<float> source;
     metal::texture2d<float> radius_field;
-    shader_surface_blur frame;
     uint2 pixel;
     float2 uv;
+    float mask;
 
     auto position() const -> float2 { return uv * frame.extent; }
 
@@ -100,7 +99,7 @@ struct Blur_surface {
 
     auto place() const -> Coverage_place { return {bounds(), position(), frame.pixel_length, p3() ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb, {}}; }
 
-    auto texel() const -> float2 { return frame.extent / float2(input.get_width(), input.get_height()); }
+    auto texel(const uint level = 0U) const -> float2 { return frame.extent / float2(texture_extent(input, level)); }
 
     auto p3() const -> bool { return wide_gamut(frame.source_encoding); }
 
@@ -112,9 +111,14 @@ struct Blur_surface {
 
     auto copied() const -> float4 { return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), p3(), frame.destination_encoding); }
 
-    auto taps(const shader_blur_edge edge, const float lod = 0.0F) const {
-        const auto sample = [image = input, extent = frame.extent, lod](const float2 point) __attribute__((always_inline)) { return blur_sample(image, point / extent, lod); };
-        return blur_taps(sample, Blur_domain{bounds(), texel(), edge});
+    auto rendered(const float4 color, const bool native = true) const -> float4 {
+        const float4 masked = mask >= 1.0F ? color : metal::mix(native ? original() : srgb(original()), color, mask);
+        return blur_store_color(masked, native && p3(), frame.destination_encoding);
+    }
+
+    auto taps(const shader_blur_edge edge, const uint level = 0U) const {
+        const auto sample = [image = input, extent = frame.extent, level](const float2 point) __attribute__((always_inline)) { return blur_sample(image, point / extent, float(level)); };
+        return blur_taps(sample, Blur_domain{bounds(), texel(level), edge});
     }
 
     auto smoothed(const float sigma, const shader_blur_edge edge) const -> float4 {
@@ -122,141 +126,71 @@ struct Blur_surface {
         const float variance = radius * radius;
         const float lod = metal::min(frame.max_lod, 0.5F * metal::fast::log2(metal::max(1.0F, (12.0F * variance + 1.0F) / 5.0F)));
         const uint lower = uint(metal::floor(lod));
-        const auto reconstructed = [&](const uint level) __attribute__((always_inline)) {
-            const float2 extent(input.get_width(level), input.get_height(level));
-            const float2 interval = frame.extent / extent;
-            const auto sample = [&](const float2 point) __attribute__((always_inline)) { return blur_sample(input, point / frame.extent, float(level)); };
-            return blur_cubic(blur_taps(sample, Blur_domain{bounds(), interval, edge}), uv * extent - 0.5F, interval);
-        };
+        const auto reconstructed = [&](const uint level) __attribute__((always_inline)) { return blur_cubic(taps(edge, level), uv * float2(texture_extent(input, level)) - 0.5F, texel(level)); };
         const float4 smooth = reconstructed(lower);
         const float blend = (metal::fast::exp2(2.0F * (lod - float(lower))) - 1.0F) / 3.0F;
         return variance < 1.0F / 3.0F ? metal::mix(original(), smooth, 3.0F * variance) : blend > 0.0F ? metal::mix(smooth, reconstructed(lower + 1U), blend) : smooth;
     }
-};
 
-// --- [METHODS]
+    auto draw(const uint) const -> float4 { return copied(); }
 
-struct Copied {
-    static constexpr constant bool native = true;
-    static constexpr constant float least = 0.25F;
-    uint record;
-
-    auto reach(const Blur_surface) const -> float { return 0.0F; }
-
-    auto filtered(const Blur_surface surface, const float) const -> float4 { return surface.original(); }
-};
-
-struct Field {
-    static constexpr constant bool native = true;
-    static constexpr constant float least = 0.25F;
-    shader_field_blur record;
-
-    auto reach(const Blur_surface surface) const -> float {
-        const shader_blur_raster raster = surface.frame.radius_field;
+    auto draw(const shader_field_blur record) const -> float4 {
+        const shader_blur_raster raster = frame.radius_field;
         const shader_varying radius = record.radius;
-        const auto rastered = [&] { return coverage_value(radius.coverage, blur_raster_coverage(surface.radius_field, surface.uv, surface.frame.extent, raster)); };
-        return metal::abs(raster.extent.z > 0.0F ? varied(radius.value, radius.least, rastered()) : varied(radius, surface.place(), [&] { return half4(surface.original()); }));
+        const auto rastered = [&] { return coverage_value(radius.coverage, blur_raster_coverage(radius_field, uv, frame.extent, raster)); };
+        const float reach = metal::abs(raster.extent.z > 0.0F ? varied(radius.value, radius.least, rastered()) : varied(radius, place(), [&] { return half4(original()); }));
+        return reach >= 0.25F ? rendered(smoothed(reach * 0.5F, record.edge)) : copied();
     }
 
-    auto filtered(const Blur_surface surface, const float radius) const -> float4 { return surface.smoothed(radius * 0.5F, record.edge); }
-};
-
-struct Backdrop {
-    static constexpr constant bool native = false;
-    static constexpr constant float least = 0.0F;
-    shader_backdrop_blur record;
-
-    auto reach(const Blur_surface) const -> float { return record.radius; }
-
-    auto filtered(const Blur_surface surface, const float radius) const -> float4 {
-        return blur_tint(surface.srgb(radius >= 0.25F ? surface.smoothed(radius * record.falloff, shader_blur_edge_normalize) : surface.original()), record, surface.frame.tint);
+    auto draw(const shader_backdrop_blur record) const -> float4 {
+        const auto filtered = [&] { return record.radius >= 0.25F ? smoothed(record.radius * record.falloff, shader_blur_edge_normalize) : original(); };
+        return record.radius >= 0.0F ? rendered(blur_tint(srgb(filtered()), record, frame.tint), false) : copied();
     }
-};
 
-struct Directional {
-    static constexpr constant bool native = true;
-    static constexpr constant float least = 0.0F;
-    shader_directional_blur record;
-
-    auto reach(const Blur_surface) const -> float { return record.radius; }
-
-    auto filtered(const Blur_surface surface, const float) const -> float4 {
-        const float2 position = surface.position();
-        return blur_streak(surface.taps(record.edge), position, blur_direction(record, position, surface.bounds()), surface.frame.pixel_length, record.taper, record.taps);
+    auto draw(const shader_directional_blur record) const -> float4 {
+        const float2 axis = blur_direction(record, position(), bounds());
+        return record.radius >= 0.0F ? rendered(blur_streak(taps(record.edge), position(), axis, frame.pixel_length, record.taper, record.taps)) : copied();
     }
-};
 
-struct Spectral {
-    static constexpr constant bool native = false;
-    static constexpr constant float least = 0.0F;
-    shader_spectral_blur record;
-
-    auto reach(const Blur_surface) const -> float { return metal::fast::length(record.axis); }
-
-    auto filtered(const Blur_surface surface, const float) const -> float4 {
-        const auto sample = surface.taps(record.edge);
-        const auto srgb = [&](const float2 point, const float weight) __attribute__((always_inline)) {
+    auto draw(const shader_spectral_blur record) const -> float4 {
+        const auto sample = taps(record.edge);
+        const auto converted = [&](const float2 point, const float weight) __attribute__((always_inline)) {
             const auto pair = sample(point, weight);
-            return metal::float2x4(surface.srgb(pair[0]), pair[1]);
+            return metal::float2x4(srgb(pair[0]), pair[1]);
         };
-        return blur_spectral(srgb, surface.position(), record.axis, surface.frame.pixel_length, record.taps);
+        return present(record.axis) ? rendered(blur_spectral(converted, position(), record.axis, frame.pixel_length, record.taps), false) : copied();
     }
-};
 
-struct Gaussian {
-    static constexpr constant bool native = true;
-    static constexpr constant float least = 0.0F;
-    shader_gaussian_blur record;
-
-    auto reach(const Blur_surface) const -> float { return record.radius; }
-
-    auto filtered(const Blur_surface surface, const float radius) const -> float4 {
-        const float texel = 1.0F / metal::max(metal::fast::length(record.direction / surface.texel()), FLT_MIN);
-        return blur_gaussian(surface.taps(record.edge), Blur_footprint{surface.position(), radius, record.taps, record.sigma}, Blur_axis{record.direction, texel, 2.0F});
+    auto draw(const shader_gaussian_blur record) const -> float4 {
+        const float step = 1.0F / metal::max(metal::fast::length(record.direction / texel()), FLT_MIN);
+        const Blur_footprint footprint{position(), record.radius, record.taps, record.sigma};
+        return record.radius >= 0.0F ? rendered(blur_gaussian(taps(record.edge), footprint, Blur_axis{record.direction, step, 2.0F})) : copied();
     }
-};
 
-struct Karis {
-    static constexpr constant bool native = true;
-    static constexpr constant float least = 0.0F;
-    shader_blur_stage record;
-
-    auto reach(const Blur_surface) const -> float { return record.radius; }
-
-    auto filtered(const Blur_surface surface, const float radius) const -> float4 {
-        return blur_karis(surface.taps(surface.frame.edge), surface.position(), float2(radius), [&](const float4 color) { return record.karis != 0U ? karis_weight(surface.srgb(color)) : 1.0F; });
+    auto draw(const shader_blur_stage record, const Blur_pass pass) const -> float4 {
+        const auto response = [&](const float4 color) { return record.karis != 0U ? karis_weight(srgb(color)) : 1.0F; };
+        return record.radius >= 0.0F ? rendered(blur_stage(pass, taps(frame.edge), position(), float2(record.radius), response)) : copied();
     }
-};
-
-template <bool Upsample>
-struct Kawase {
-    static constexpr constant bool native = true;
-    static constexpr constant float least = 0.0F;
-    shader_blur_stage record;
-
-    auto reach(const Blur_surface) const -> float { return record.radius; }
-
-    auto filtered(const Blur_surface surface, const float radius) const -> float4 { return blur_kawase<Upsample>(surface.taps(surface.frame.edge), surface.position(), float2(radius)); }
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template <uint Taps>
+template <Blur_pass Pass>
 [[kernel]] void blur_pyramid(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> input [[texture(1)]],
     constant shader_blur_stage& stage [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
-    const float2 texel_size = 1.0F / float2(input.get_width(), input.get_height());
+    const float2 uv = (float2(gid) + 0.5F) / float2(texture_extent(output));
+    const float2 texel_size = 1.0F / float2(texture_extent(input));
     const auto sample = [&](const float2 point, const float weight) { return metal::float2x4(weight * float4(input.sample(linear_clamp, point)), float4(weight)); };
     const auto response = [&](const float4 color) { return stage.karis != 0U ? karis_weight(color) : 1.0F; };
-    const float4 sampled = Taps == 13U ? blur_karis(sample, uv, texel_size, response) : blur_kawase<Taps == 8U>(sample, uv, (1.0F + stage.radius) * texel_size);
-    output.write(half4(sampled), gid);
+    const float2 spacing = Pass == Blur_pass::karis ? texel_size : (1.0F + stage.radius) * texel_size;
+    output.write(half4(blur_stage(Pass, sample, uv, spacing, response)), gid);
 }
 
-INSTANTIATE_KERNEL("blur_karis_downsample", blur_pyramid, 13U);
-INSTANTIATE_KERNEL("blur_kawase_downsample", blur_pyramid, 5U);
-INSTANTIATE_KERNEL("blur_kawase_upsample", blur_pyramid, 8U);
+INSTANTIATE_KERNEL("blur_karis_downsample", blur_pyramid, Blur_pass::karis);
+INSTANTIATE_KERNEL("blur_kawase_downsample", blur_pyramid, Blur_pass::downsample);
+INSTANTIATE_KERNEL("blur_kawase_upsample", blur_pyramid, Blur_pass::upsample);
 
 [[kernel]] void blur_import_source(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -280,39 +214,35 @@ INSTANTIATE_KERNEL("blur_kawase_upsample", blur_pyramid, 8U);
     constant shader_varying& radius [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const float2 point = (float2(gid) + 0.5F) * frame.pixel;
-    const float2 extent = float2(output.get_width(), output.get_height()) * frame.pixel;
+    const float2 extent = float2(texture_extent(output)) * frame.pixel;
     const Coverage_place at{float4(0.0F, 0.0F, extent), point, frame.pixel, frame.encoding, image};
     const float spread = metal::abs(varied(radius, at, [&] { return source.read(gid); })) / frame.pixel;
     output.write(float4(spread), gid);
 }
 
-template <typename Method>
+template <typename Record, Blur_pass... Pass>
 [[kernel]] void blur_surface(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> input [[texture(1)]],
     const metal::texture2d<float> radius_field [[texture(2)]],
     const metal::texture2d<float> application_mask [[texture(3)]],
     const metal::texture2d<float> source_image [[texture(4)]],
     constant shader_surface_blur& frame [[buffer(0)]],
-    const device Method* const record [[buffer(1)]],
+    const device Record* const record [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
-    const Blur_surface surface{input, source_image, radius_field, frame, gid, uv};
+    const float2 uv = (float2(gid) + 0.5F) / float2(texture_extent(output));
     const float mask = frame.application_mask.extent.z > 0.0F ? blur_raster_coverage(application_mask, uv, frame.extent, frame.application_mask) : 1.0F;
-    const auto drawn = [&](const Method method) -> float4 {
-        const float reach = mask > 0.0F ? method.reach(surface) : 0.0F;
-        const auto masked = [&](const float4 filtered) { return mask >= 1.0F ? filtered : metal::mix(Method::native ? surface.original() : surface.srgb(surface.original()), filtered, mask); };
-        const auto rendered = [&]() { return blur_store_color(masked(method.filtered(surface, reach)), Method::native && surface.p3(), frame.destination_encoding); };
-        return mask > 0.0F && reach >= Method::least ? rendered() : surface.copied();
-    };
-    output.write(load_record<Method>(record, frame.size, [&] { return surface.copied(); }, drawn), gid);
+    const Blur_surface surface{frame, input, source_image, radius_field, gid, uv, mask};
+    const auto copied = [&] { return surface.copied(); };
+    const auto drawn = [&](const Record value) { return surface.draw(value, Pass...); };
+    output.write(mask > 0.0F ? load_record<Record>(record, frame.size, copied, drawn) : copied(), gid);
 }
 
-INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, Copied);
-INSTANTIATE_KERNEL("blur_surface_field", blur_surface, Field);
-INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, Backdrop);
-INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, Directional);
-INSTANTIATE_KERNEL("blur_surface_spectral", blur_surface, Spectral);
-INSTANTIATE_KERNEL("blur_surface_gaussian", blur_surface, Gaussian);
-INSTANTIATE_KERNEL("blur_surface_karis", blur_surface, Karis);
-INSTANTIATE_KERNEL("blur_surface_downsample", blur_surface, Kawase<false>);
-INSTANTIATE_KERNEL("blur_surface_upsample", blur_surface, Kawase<true>);
+INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, uint);
+INSTANTIATE_KERNEL("blur_surface_field", blur_surface, shader_field_blur);
+INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, shader_backdrop_blur);
+INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, shader_directional_blur);
+INSTANTIATE_KERNEL("blur_surface_spectral", blur_surface, shader_spectral_blur);
+INSTANTIATE_KERNEL("blur_surface_gaussian", blur_surface, shader_gaussian_blur);
+INSTANTIATE_KERNEL("blur_surface_karis", blur_surface, shader_blur_stage, Blur_pass::karis);
+INSTANTIATE_KERNEL("blur_surface_downsample", blur_surface, shader_blur_stage, Blur_pass::downsample);
+INSTANTIATE_KERNEL("blur_surface_upsample", blur_surface, shader_blur_stage, Blur_pass::upsample);

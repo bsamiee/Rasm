@@ -4,9 +4,10 @@
 
 #include "graphics/effects/blur.h"
 #include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/optics.h"
+#include "graphics/shading/primitives.h"
+#include "surface.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,21 +35,28 @@ struct Blur_axis {
 template <typename Sample>
 static inline auto blur_taps(const Sample sample, const Blur_domain domain) {
     return [=](const float2 point, const float weight) __attribute__((always_inline)) {
-        const float2 local = point - domain.bounds.xy;
-        const float2 within = metal::saturate(0.5F + metal::min(local, domain.bounds.zw - local) / domain.texel);
-        const float covered = weight * within.x * within.y;
-        const float shown = domain.edge == shader_blur_edge_clamp ? weight : covered;
-        return metal::float2x4(shown > 0.0F ? float4(sample(point)) * shown : float4(0.0F), float4(domain.edge == shader_blur_edge_normalize ? covered : weight));
+        const auto covered = [&] {
+            const float2 local = point - domain.bounds.xy;
+            const float2 within = metal::saturate(0.5F + metal::min(local, domain.bounds.zw - local) / domain.texel);
+            return weight * within.x * within.y;
+        };
+        const float shown = domain.edge == shader_blur_edge_clamp ? weight : covered();
+        return metal::float2x4(shown > 0.0F ? float4(sample(point)) * shown : float4(0.0F), float4(domain.edge == shader_blur_edge_normalize ? shown : weight));
     };
 }
 
+static inline auto disc_texels(const float radius, const float texel) -> float {
+    const float side = 2.0F * metal::ceil(radius / texel) + 1.0F;
+    return side * side;
+}
+
 template <typename Tap>
-[[gnu::always_inline]] static inline auto blur_spiral(const Tap tap, const Blur_footprint footprint) -> float4 {
-    const float turn = 2.0F * ign_dither(footprint.position);
-    const float2 heading = float2(metal::fast::cospi(turn), metal::fast::sinpi(turn));
+[[gnu::always_inline]] static inline auto blur_spiral(const Tap tap, const Blur_footprint footprint, const float texel) -> float4 {
+    const float2 heading = dithered_bearing(footprint.position);
+    const float count = metal::min(metal::max(footprint.taps, 1.0F), disc_texels(footprint.radius, texel));
     const metal::float2x4 gathered =
-        radial_sum(tap(footprint.position, 1.0F), footprint.radius * heading, math_golden_angle, footprint.taps, [&](const float2 spoke, const float index) __attribute__((always_inline)) {
-            const float area = (index + 1.0F) / footprint.taps;
+        radial_sum(tap(footprint.position, 1.0F), footprint.radius * heading, math_golden_angle, count, [&](const float2 spoke, const float index) __attribute__((always_inline)) {
+            const float area = (index + 1.0F) / count;
             return tap(footprint.position + spoke * metal::fast::sqrt(area), gaussian_weight(area, footprint.sigma));
         });
     return blur_average(gathered);
@@ -99,18 +107,18 @@ template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taps) -> float4 {
     constexpr uint last_band = optical_band_count - 2U;
     constexpr float bands = float(last_band + 1U);
-    const float steps = metal::clamp(metal::ceil(metal::fast::length(axis) / (0.5F * bands * metal::max(pixel, FLT_MIN))), 1.0F, metal::max(1.0F, metal::floor(taps / bands)));
-    const float inverse = 1.0F / steps;
+    const float steps = metal::ceil(metal::fast::length(axis) / (0.5F * bands * metal::max(pixel, FLT_MIN)));
+    const float count = metal::max(1.0F, metal::min(bands * steps, metal::floor(taps)));
+    const float spacing = bands / count;
     const auto integrated = [&](const uint index, const metal::float2x4 sum) {
-        const float lambda = (float(index) + 0.5F) * inverse;
+        const float lambda = (float(index) + 0.5F) * spacing;
         const uint band = metal::min(uint(lambda), last_band);
         const float3 weight = metal::mix(optical_cie_d65_weights[band], optical_cie_d65_weights[band + 1U], lambda - float(band));
         const metal::float2x4 sample = tap(position + axis * (2.0F * lambda / bands - 1.0F), 1.0F);
         const float4 spectral(weight, 1.0F);
         return metal::float2x4(metal::fma(sample[0], spectral, sum[0]), metal::fma(sample[1], spectral, sum[1]));
     };
-    const auto sum = fold(0U, uint(bands * steps), 1U, metal::float2x4(0.0F), integrated);
-    const float4 color = sum[0] / metal::max(sum[1], float4(FLT_MIN));
+    const float4 color = blur_average(fold(0U, uint(count), 1U, metal::float2x4(0.0F), integrated));
     return float4(color.rgb, metal::saturate(color.a));
 }
 

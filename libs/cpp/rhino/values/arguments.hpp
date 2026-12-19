@@ -10,14 +10,14 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <limits>
-#include <numeric>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/values/errors.hpp"
@@ -52,42 +52,24 @@ struct Strided_bounds {
     std::size_t total_bytes;
 };
 
-template <typename Element>
-class Borrowed_span {
-public:
-    constexpr explicit Borrowed_span(std::span<const Element> borrowed) noexcept
-        : held_{borrowed} {}
-
-    constexpr explicit Borrowed_span(std::vector<Element> owned) noexcept
-        : held_{std::move(owned)} {}
-
-    constexpr auto span() const noexcept -> std::span<const Element> {
-        return held_.visit(
-            Overloaded{[](std::span<const Element> view) static noexcept { return view; }, [](const std::vector<Element>& owned) static noexcept -> std::span<const Element> { return owned; }});
-    }
-
-private:
-    std::variant<std::span<const Element>, std::vector<Element>> held_;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [HOST_ANSWERS]
 
 template <typename Value>
 constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Rhino_error refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Rhino_error> {
-    return found == nullptr ? std::unexpected{refusal} : std::expected<std::reference_wrapper<Value>, Rhino_error>{*found};
+    return found == nullptr ? std::unexpected{refusal} : std::expected<std::reference_wrapper<Value>, Rhino_error>{std::in_place, *found};
 }
 
 template <typename Value>
     requires(!std::is_reference_v<Value>)
 constexpr auto present(std::optional<Value> found, Rhino_error refusal) noexcept(std::is_nothrow_move_constructible_v<Value>) -> std::expected<Value, Rhino_error> {
-    return found ? std::expected<Value, Rhino_error>{std::move(*found)} : std::unexpected{refusal};
+    return found ? std::expected<Value, Rhino_error>{std::in_place, std::move(*found)} : std::unexpected{refusal};
 }
 
 template <typename Value>
-constexpr auto present(std::optional<Value&> found, Rhino_error refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Rhino_error> {
-    return found ? std::expected<std::reference_wrapper<Value>, Rhino_error>{*found} : std::unexpected{refusal};
+constexpr auto present(std::optional<Value&> found, Rhino_error refusal) noexcept {
+    return present(found ? std::addressof(*found) : nullptr, refusal);
 }
 
 template <typename Value>
@@ -97,7 +79,8 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
 
 template <typename Given, std::invocable<Given&> Decode, typename Decoded = std::invoke_result_t<Decode&, Given&>, typename Value = Decoded::value_type>
 constexpr auto decode_optional(std::optional<Given&> given, Decode decode) -> std::expected<std::optional<Value>, typename Decoded::error_type> {
-    return given ? std::invoke(decode, *given).transform([](Value decoded) { return std::optional<Value>{std::move(decoded)}; }) : std::expected<std::optional<Value>, typename Decoded::error_type>{};
+    return given ? std::invoke(decode, *given).transform([](auto&& decoded) static { return std::optional<Value>{std::forward<decltype(decoded)>(decoded)}; })
+                 : std::expected<std::optional<Value>, typename Decoded::error_type>{};
 }
 
 constexpr auto require(bool holds, Rhino_error refusal) noexcept -> std::expected<void, Rhino_error> { return holds ? std::expected<void, Rhino_error>{} : std::unexpected{refusal}; }
@@ -111,8 +94,8 @@ constexpr auto filled(Out seed, Rhino_error refusal, Fill fill) -> std::expected
 // --- [ELEMENTS]
 
 template <std::integral Count>
-constexpr auto bounded_count(std::size_t count) noexcept -> std::expected<Count, Rhino_error> {
-    return std::in_range<Count>(count) ? std::expected<Count, Rhino_error>{static_cast<Count>(count)} : std::unexpected{Rhino_error::out_of_range};
+constexpr auto bounded_count(std::integral auto count) noexcept -> std::expected<Count, Rhino_error> {
+    return std::cmp_greater_equal(count, 0) && std::in_range<Count>(count) ? std::expected<Count, Rhino_error>{static_cast<Count>(count)} : std::unexpected{Rhino_error::out_of_range};
 }
 
 template <typename Element>
@@ -134,10 +117,12 @@ inline auto writable_bytes_of(void* _Nullable first [[clang::lifetimebound]], st
 }
 
 template <std::ranges::input_range Factors, std::integral Count = std::ranges::range_value_t<Factors>>
+    requires std::integral<std::ranges::range_value_t<Factors>>
 constexpr auto product_of(Factors&& factors, Count seed = 1) -> std::expected<Count, Rhino_error> {
-    return std::ranges::fold_left(std::forward<Factors>(factors), std::expected<Count, Rhino_error>{seed}, [](std::expected<Count, Rhino_error> held, Count factor) {
+    const auto multiply = [](std::expected<Count, Rhino_error> held, std::ranges::range_value_t<Factors> factor) static {
         return held.and_then([factor](Count value) { return filled(Count{}, Rhino_error::out_of_range, [value, factor](Count& product) { return !ckd_mul(&product, value, factor); }); });
-    });
+    };
+    return std::ranges::fold_left(std::forward<Factors>(factors), std::expected<Count, Rhino_error>{seed}, multiply);
 }
 
 constexpr auto strided_bounds(std::size_t rows, std::size_t width, std::size_t element_size, std::size_t stride, std::size_t buffer_length) noexcept -> std::expected<Strided_bounds, Rhino_error> {
@@ -148,37 +133,30 @@ constexpr auto strided_bounds(std::size_t rows, std::size_t width, std::size_t e
     });
 }
 
-inline auto disjoint(std::span<const std::byte> left, std::span<const std::byte> right) noexcept -> bool {
+template <typename Left, std::size_t LeftSize, typename Right, std::size_t RightSize>
+auto disjoint(std::span<Left, LeftSize> left, std::span<Right, RightSize> right) noexcept -> bool {
     const auto left_start = std::bit_cast<std::uintptr_t>(left.data());
     const auto right_start = std::bit_cast<std::uintptr_t>(right.data());
-    return left.empty() || right.empty() || (left_start < right_start ? right_start - left_start >= left.size() : left_start - right_start >= right.size());
+    return left.empty() || right.empty() || (left_start < right_start ? right_start - left_start >= left.size_bytes() : left_start - right_start >= right.size_bytes());
 }
 
-template <typename Left, typename Right>
-auto disjoint(std::span<Left> left, std::span<Right> right) noexcept -> bool {
-    return disjoint(std::as_bytes(left), std::as_bytes(right));
-}
-
-template <typename Element, typename Target>
-auto scoped_read(std::span<const Element> source, std::span<Target> target) -> Borrowed_span<Element> {
-    return disjoint(source, target) ? Borrowed_span<Element>{source} : Borrowed_span<Element>{std::vector<Element>{std::from_range, source}};
-}
-
-template <typename Element>
-auto ensure_slot(std::vector<Element>& items) -> void {
-    const auto capacity = items.capacity();
-    const auto expanded = std::min(items.max_size(), std::max<std::size_t>(std::saturating_mul(capacity, 2UZ), 4UZ));
-    items.reserve(items.size() == capacity ? std::max(std::saturating_add(capacity, 1UZ), expanded) : capacity);
+template <typename Element, typename Allocator>
+auto ensure_slot(std::vector<Element, Allocator>& items) -> void {
+    const auto needed = items.size() + 1UZ;
+    items.reserve(needed <= items.capacity() ? needed : std::max(needed, std::min(items.max_size(), std::bit_ceil(needed))));
 }
 
 template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
 constexpr auto each(Rows&& rows, Step step) -> Out {
-    auto refusals = std::forward<Rows>(rows) | std::views::transform([&step](auto&& row) -> std::optional<typename Out::error_type> {
-        auto result = std::invoke(step, std::forward<decltype(row)>(row));
-        return result ? std::nullopt : std::optional<typename Out::error_type>{std::move(result).error()};
-    }) | std::views::join;
-    const auto first = refusals.begin();
-    return first == refusals.end() ? Out{} : std::unexpected{std::move(*first)};
+    auto&& input = std::views::all(std::forward<Rows>(rows));
+    auto row = std::ranges::begin(input);
+    const auto end = std::ranges::end(input);
+    std::optional<Out> outcome;
+    while (row != end && outcome.emplace(std::invoke(step, *row))) {
+        outcome.reset();
+        std::ranges::advance(row, 1);
+    }
+    return outcome ? std::move(*outcome) : Out{};
 }
 
 template <std::ranges::input_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<Rows>>>

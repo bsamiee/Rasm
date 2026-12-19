@@ -16,22 +16,21 @@ template <typename Pattern>
     metal::texture2d<float, metal::access::write> coat_transmission [[texture(8)]],
     const device Pattern& pattern [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const Material_field field{pattern.record.finish, material_payload(pattern)};
+    const Material_field field{pattern.record.finish, step_after(pattern)};
     const bool projected = !metal::is_null_texture(positions);
     const auto place = projected ? traced(positions, charts, pixel, field.finish) : material_plane(field.finish.origin.xyz, field.finish.scale, pixel, float4(0.0F, 0.0F, 0.0F, 1.0F));
     const bool covered = place.coverage > 0.0F;
-    const float4 under = metal::is_null_texture(source) ? place.source : source.read(pixel);
+    const float4 under = covered && !metal::is_null_texture(source) ? source.read(pixel) : place.source;
     const auto surface = covered ? pattern(field, place.at, under) : Surface_material{};
-    const float2 orientation = projected ? material_orientation(pattern, surface.orientation, surface_axes(place.at)) : surface.orientation;
+    const float3 meters = float3(surface.height, surface.coat_height, surface.coat_transmission.a) / (projected ? field.finish.projected_scale : 1.0F);
+    const float2 orientation = projected && covered ? material_orientation(pattern, surface.orientation, surface_axes(place.at)) : surface.orientation;
     base.write(float4(surface.color.rgb, surface.color.a * field.finish.opacity * material_source_coverage(pattern, under)), pixel);
-    properties.write(float4(surface.height, surface.roughness, surface.metalness, metal::max(place.coverage, 0.0F)), pixel);
+    properties.write(float4(meters.x, surface.roughness, surface.metalness, place.coverage), pixel);
     direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * field.finish.anisotropy, surface.sheen), pixel);
     features.write(surface.features, pixel);
     const metal::array<metal::texture2d<float, metal::access::write>, 2> layers{coating, coat_transmission};
-    const metal::array<float4, layers.size()> optics{float4(surface.coat_weight, surface.coat_roughness, surface.coat_height, field.finish.dielectric_f0), surface.coat_transmission};
-    const uint first = uint(metal::is_null_texture(coating));
-    const uint end = uint(layers.size()) - uint(metal::is_null_texture(coat_transmission));
-    each(first, end, 1U, [&](const uint i) { layers[i].write(optics[i], pixel); });
+    const metal::array<float4, layers.size()> optics{float4(surface.coat_weight, surface.coat_roughness, meters.y, field.finish.dielectric_f0), float4(surface.coat_transmission.rgb, meters.z)};
+    each(uint(metal::is_null_texture(coating)), uint(layers.size()) - uint(metal::is_null_texture(coat_transmission)), 1U, [&](const uint i) { layers[i].write(optics[i], pixel); });
 }
 
 #define INSTANTIATE_BAKE(name, pattern) INSTANTIATE_KERNEL("bake_" name, bake, pattern)

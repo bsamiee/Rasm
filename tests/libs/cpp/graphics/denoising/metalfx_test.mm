@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <memory>
+#include <utility>
 
 #include "graphics/denoising/denoiser.h"
 
@@ -20,12 +21,11 @@ TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to 
     CAPTURE(NSStringFromClass(descriptor_class).UTF8String);
     __weak NSObject* observed = nil;
     @autoreleasepool {
-        const metal_error* error = nullptr;
+        std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error;
         const void* raw = nullptr;
         @autoreleasepool {
-            raw = create(&error);
+            raw = create(std::out_ptr(error));
         }
-        const std::unique_ptr<const metal_error, decltype(&metal_error_destroy)> returned{error, metal_error_destroy};
         NSObject* const descriptor __attribute__((objc_precise_lifetime)) = (__bridge_transfer NSObject*)raw;
         REQUIRE(error == nullptr);
         REQUIRE(descriptor != nil);

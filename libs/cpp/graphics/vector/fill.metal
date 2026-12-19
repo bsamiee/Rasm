@@ -1,7 +1,17 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/blend.h"
+#include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/vector/vector.h"
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Vector_quad_vertex_out {
+    float4 position [[position]];
+    float2 sample_point;
+    uint primitive_index [[flat]];
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -10,10 +20,12 @@ template <bool TestBounds>
     const device vector_primitive* const primitives, const device uint32_t* const points, const device vector_clip_span* const clip_spans, const device vector_clip* const clips) {
     return [=](const float4 backdrop, const uint index, const uint2 position, const float2 point, const float pixel_width) __attribute__((always_inline)) {
         const device vector_primitive& primitive = primitives[index];
-        const float width = metal::max(primitive.stroke_width, 0.0F);
-        const bool2 painted = float2(primitive.fill_color.a, primitive.stroke_color.a) > 0.0F && bool2(true, width > 0.0F);
+        const bool2 painted = float2(primitive.fill_color.a, primitive.stroke_color.a) > 0.0F && bool2(true, primitive.stroke_width > 0.0F);
+        const float4 bounds = vector_padded_bounds(primitive.bounds, primitive.stroke_width);
+        const bool visible = metal::any(painted) && (!TestBounds || metal::all(float4(point, bounds.zw) >= float4(bounds.xy, point)));
         const vector_clip_span span = clip_spans[index];
-        const float2 clip = metal::any(painted) && (!TestBounds || vector_reaches(primitive, point)) ? vector_clip_coverage(span, clips, points, point, pixel_width) : float2(pixel_width, 0.0F);
+        const auto clip_at = [&](const float2 at, const float band) __attribute__((always_inline)) { return vector_clip_coverage(span, clips, points, at, band); };
+        const float2 clip = visible ? clip_at(point, pixel_width) : float2(pixel_width, 0.0F);
         const auto shade = [&]() __attribute__((always_inline)) {
             const auto mode = static_cast<Blending_mode_code>(primitive.blend_mode);
             const bool dissolve = mode == blending_mode_code_dissolve;
@@ -24,16 +36,15 @@ template <bool TestBounds>
             };
             const float4 fill = ink(primitive.fill_color, primitive.fill_image);
             const float4 stroke = ink(primitive.stroke_color, primitive.stroke_image);
-            const float radius = painted.y ? 0.5F * width : 0.0F;
+            const float radius = painted.y ? 0.5F * primitive.stroke_width : 0.0F;
             const auto distance = [&](const float2 at, const float band)
                                       __attribute__((always_inline)) { return vector_signed_distance(vector_field(primitive, points, at, radius + band, painted.x), primitive.fill_rule); };
-            const auto boundary = [&](const float2 at, const float band) __attribute__((always_inline)) { return vector_clip_coverage(span, clips, points, at, band).x; };
             const auto measures = [&](const float2 at, const float band, const float edge) __attribute__((always_inline)) {
                 const float d = distance(at, band);
                 const float3 area = metal::saturate(0.5F - (d + float3(-radius, 0.0F, radius)) / band);
                 const float mask = field_coverage(edge, band);
                 const auto joint = [&]() __attribute__((always_inline)) {
-                    const auto delta = [&](const float2 step) __attribute__((always_inline)) { return float2(distance(at + step, band) - d, boundary(at + step, band) - edge); };
+                    const auto delta = [&](const float2 step) __attribute__((always_inline)) { return float2(distance(at + step, band) - d, clip_at(at + step, band).x - edge); };
                     const float2 dx = delta(float2(0.25F * band, 0.0F));
                     const float2 dy = delta(float2(0.0F, 0.25F * band));
                     const float2 norm = dx * dx + dy * dy;
@@ -56,7 +67,7 @@ template <bool TestBounds>
                 const float band = pixel_width / float(side);
                 return fold(0U, count, 1U, float3(0.0F), [&](const uint tap, const float3 held) __attribute__((always_inline)) {
                     const float2 at = point + band * (float2(uint2(tap % side, tap / side)) - 0.5F * float(side - 1U));
-                    const float edge = boundary(at, band);
+                    const float edge = clip_at(at, band).x;
                     return held + (edge < 0.5F * band ? measures(at, band, edge) : float3(0.0F));
                 }) / float(count);
             };
@@ -76,7 +87,8 @@ template <bool TestBounds>
 [[vertex]] auto vector_quad_vertex(
     const uint vertex_id [[vertex_id]], const uint instance_id [[instance_id]], constant vector_tile_uniforms& uniforms [[buffer(0)]], const device vector_primitive* const primitives [[buffer(1)]])
     -> Vector_quad_vertex_out {
-    const float4 bounds = vector_padded_bounds(primitives[instance_id]);
+    const device vector_primitive& primitive = primitives[instance_id];
+    const float4 bounds = vector_padded_bounds(primitive.bounds, primitive.stroke_width);
     const float2 pixel = metal::select(bounds.xy, bounds.zw, bool2((uint2(vertex_id) >> uint2(0U, 1U)) & 1U));
     const float2 ndc = (pixel / float2(uniforms.viewport_width, uniforms.viewport_height)) * 2.0F - 1.0F;
     return Vector_quad_vertex_out{float4(ndc.x, -ndc.y, 0.0F, 1.0F), pixel, instance_id};

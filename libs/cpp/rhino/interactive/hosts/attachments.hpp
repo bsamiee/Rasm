@@ -1,19 +1,23 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
+#include <span>
 #include <vector>
 
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::hosts {
 
@@ -28,9 +32,13 @@ struct Focused_input {
 
 // --- [VIEWPORTS]
 
-auto covers(unsigned int document, const std::ranges::random_access_range auto& viewports, const CRhinoViewport& viewport) -> bool {
-    return (document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber())
-           && (std::ranges::empty(viewports) || std::ranges::binary_search(viewports, viewport.RuntimeSerialNumber()));
+inline auto captures(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.IsPrinting() || pipeline.InViewCapture(); }
+
+inline auto covers(unsigned int document, const CRhinoViewport& viewport) -> bool { return document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber(); }
+
+inline auto bound_viewport(unsigned int document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
+    return viewport::viewport_of(id).and_then(
+        [document](CRhinoViewport& view) { return values::require(covers(document, view), values::Rhino_error::mismatched).transform([&view] { return std::ref(view); }); });
 }
 
 inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {
@@ -38,6 +46,14 @@ inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -
 }
 
 // --- [HOSTS]
+
+inline auto object_ids(std::span<const rhino_uuid> ids) -> ON_UuidList {
+    ON_UuidList objects;
+    objects.Reserve(ids.size());
+    std::ranges::for_each(ids, [&](const rhino_uuid& id) { objects.AddUuid(std::bit_cast<ON_UUID>(id)); });
+    objects.Compact();
+    return objects;
+}
 
 auto add_conduit(scene::Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
 

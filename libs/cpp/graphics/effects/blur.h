@@ -13,8 +13,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { shader_blur_tap_limit = 24 };
-
 enum { shader_diffraction_tile_size = 256, shader_diffraction_samples_per_lane = 16, shader_diffraction_lines_per_group = 512 / shader_diffraction_tile_size };
 
 typedef enum shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, shader_blur_edge_clamp = 1U, shader_blur_edge_normalize = 2U } shader_blur_edge;
@@ -170,5 +168,3 @@ static_assert(sizeof(shader_blur_stage) == 8U && alignof(shader_blur_stage) == 4
 static_assert(sizeof(shader_blur_import) == 16U && alignof(shader_blur_import) == 8U);
 static_assert(sizeof(shader_blur_raster) == 32U && alignof(shader_blur_raster) == 16U);
 static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur) == 16U);
-static_assert(sizeof(shader_blur_edge) == 4U && alignof(shader_blur_edge) == 4U);
-static_assert(sizeof(shader_smear) == 4U && alignof(shader_smear) == 4U);

@@ -22,9 +22,7 @@ inline auto resize_taps(const float2 center, const float2 reach) -> int4 {
 template <typename T, typename Step>
 inline auto window_fold(const T initial, const int4 window, const Step& step) -> T {
     const uint2 span = uint2(metal::max(window.zw - window.xy + 1, 0));
-    return fold(0U, span.y, 1U, initial, [&](const uint row, const T held) {
-        return fold(0U, span.x, 1U, held, [&](const uint column, const T sum) { return step(sum, window.xy + int2(uint2(column, row))); });
-    });
+    return fold_grid(span, initial, [&](const uint2 at, const T held) { return step(held, window.xy + int2(at)); });
 }
 
 [[gnu::always_inline]] inline auto resized_texel(const metal::texture2d<float, metal::access::read> input, const float2 ratio, const uint2 at) -> float4 {
@@ -102,8 +100,8 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
             const uint block = item / jpeg_block_samples * uint(component == 0U);
             const uint2 shift = jpeg_shift(layout, component);
             const uint2 corner = ((uint2(metal::extract_bits(block, 0U, layout.x), block >> layout.x) << jpeg_order) + uint2(item % jpeg_side, item / jpeg_side % jpeg_side)) << shift;
-            const float sum = window_fold(0.0F, int4(int2(0), (int2(1) << int2(shift)) - 1), [&](const float total, const int2 tap) {
-                const uint2 pixel = metal::min(corner + uint2(tap), inside - 1U);
+            const float sum = fold_grid(uint2(1U) << shift, 0.0F, [&](const uint2 tap, const float total) {
+                const uint2 pixel = metal::min(corner + tap, inside - 1U);
                 const uint at = (pixel.y << order.x) + pixel.x;
                 return total + (component == 3U ? spectra[at] : pixels[at][component]);
             });

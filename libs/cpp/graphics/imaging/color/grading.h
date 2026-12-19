@@ -155,13 +155,16 @@ inline auto hsy_gain(const Grading_style_parameters style, const float3 hsy, con
     return hsy.y <= 0.0F || distance == 0.0F ? 0.0F : style.style == grading_style_code_linear ? solved() : hsy.y / metal::max(distance * style.saturation_scale, 1e-10F);
 }
 
-inline auto to_hsy(const float3 rgb, const float3 weights, const Grading_style_parameters style) -> float3 {
-    const float luma = metal::dot(rgb, weights);
+inline auto hexcone_hue(const float3 rgb) -> float {
     const float high = metal::max3(rgb.r, rgb.g, rgb.b);
     const float low = metal::min3(rgb.r, rgb.g, rgb.b);
     const uint peak = metal::select(metal::select(2U, 1U, rgb.g >= high), 0U, rgb.r >= high);
-    const float sextant = 1.0F + 2.0F * float(peak) + (high > low ? (rgb.gbr - rgb.brg)[peak] / (high - low) : 0.0F);
-    return float3(metal::select(0.0F, sextant / 6.0F, high > low), hsy_saturation(style, rgb, luma), luma);
+    return high > low ? (1.0F + 2.0F * float(peak) + (rgb.gbr - rgb.brg)[peak] / (high - low)) / 6.0F : 0.0F;
+}
+
+inline auto to_hsy(const float3 rgb, const float3 weights, const Grading_style_parameters style) -> float3 {
+    const float luma = metal::dot(rgb, weights);
+    return float3(hexcone_hue(rgb), hsy_saturation(style, rgb, luma), luma);
 }
 
 [[gnu::always_inline]] inline auto from_hsy(const float3 hsy, const float3 weights, const Grading_style_parameters style) -> float3 {

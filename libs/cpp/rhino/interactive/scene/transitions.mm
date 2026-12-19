@@ -1,10 +1,12 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -24,71 +26,52 @@ namespace rhino::interactive::scene {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-constexpr double ease_control = 0.42;
+struct Oscillation {
+    double damping;
+    double rate;
+    double start;
+    double root;
+    double envelope;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto controls_of(const rhino_transition& transition) noexcept -> std::array<double, 4> {
-    switch (transition.easing) {
-    case rhino_easing_bezier:
-    case rhino_easing_spring:
-    case rhino_easing_decay:
-        return {transition.x1, transition.y1, transition.x2, transition.y2};
-    case rhino_easing_linear:
-        return {0.0, 0.0, 1.0, 1.0};
-    case rhino_easing_ease_in:
-        return {ease_control, 0.0, 1.0, 1.0};
-    case rhino_easing_ease_out:
-        return {0.0, 0.0, 1.0 - ease_control, 1.0};
-    case rhino_easing_ease_in_out:
-        return {ease_control, 0.0, 1.0 - ease_control, 1.0};
-    }
-    __builtin_verbose_trap("scene", "transition easing outside rhino_easing");
+constexpr auto physical(const rhino_transition& transition) noexcept -> bool { return transition.easing == rhino_easing_spring || transition.easing == rhino_easing_decay; }
+
+auto oscillation_of(const rhino_transition& transition) noexcept -> Oscillation {
+    const bool decays = transition.easing == rhino_easing_decay;
+    const double damping = decays ? 1.0 : transition.bounce >= 0.0 ? 1.0 - transition.bounce : 1.0 / (1.0 + transition.bounce);
+    const double rate = (decays ? std::numbers::ln2 : 2.0 * std::numbers::pi) / transition.seconds;
+    const double root = std::sqrt(std::fabs((1.0 - damping) * (1.0 + damping)));
+    return {.damping = damping, .rate = rate, .start = transition.velocity / rate, .root = root, .envelope = damping > 1.0 ? 1.0 / (damping + root) : damping};
 }
-
-auto physical(const rhino_transition& transition) noexcept -> bool { return transition.easing == rhino_easing_spring || transition.easing == rhino_easing_decay; }
-
-auto damping_of(const rhino_transition& transition) noexcept -> double {
-    return transition.easing == rhino_easing_decay ? 1.0 : transition.bounce >= 0.0 ? 1.0 - transition.bounce : 1.0 / (1.0 + transition.bounce);
-}
-
-auto rate_of(const rhino_transition& transition) noexcept -> double { return (transition.easing == rhino_easing_decay ? std::numbers::ln2 : 2.0 * std::numbers::pi) / transition.seconds; }
-
-auto root_of(double damping) noexcept -> double { return std::sqrt(std::fabs((1.0 - damping) * (1.0 + damping))); }
 
 auto remaining(const rhino_transition& transition, double elapsed) noexcept -> double {
-    const double damping = damping_of(transition);
-    const double rate = rate_of(transition);
-    const double start = transition.velocity / rate;
+    const auto [damping, rate, start, root, envelope] = oscillation_of(transition);
     const double phase = rate * elapsed;
-    const double root = root_of(damping);
     const double angle = root * phase;
-    const double decay = std::exp(-phase * (damping > 1.0 ? 1.0 / (damping + root) : damping));
-    const double ratio = std::tanh(angle);
-    const auto [even, odd] = damping < 1.0   ? std::array{decay * std::cos(angle), decay * std::sin(angle) / root}
-                             : damping > 1.0 ? std::array{decay / (1.0 + ratio), decay / (1.0 + ratio) * ratio / root}
-                                             : std::array{decay, phase * decay};
-    return even + ((damping - start) * odd);
+    const double decay = std::exp(-phase * envelope);
+    const double drift = damping - start;
+    return decay * (damping < 1.0 ? std::cos(angle) + drift * (std::sin(angle) / root) : damping > 1.0 ? 1.0 + 0.5 * std::expm1(-2.0 * angle) * ((start - envelope) / root) : 1.0 + drift * phase);
 }
 
 auto settling_of(const rhino_transition& transition) -> double {
-    const double damping = damping_of(transition);
-    const double rate = rate_of(transition);
-    const double start = transition.velocity / rate;
-    const double root = root_of(damping);
-    const double envelope = damping > 1.0 ? 1.0 / (damping + root) : damping;
+    const auto [damping, rate, start, root, envelope] = oscillation_of(transition);
     const double level = std::max(1.0, std::fabs(start));
     const double swing = std::max(std::fabs(damping - start), std::fabs(1.0 - (damping * start)));
-    const auto reached = [&](double phase) { return std::log((level + (swing * (root > 0.0 ? std::min(1.0 / root, phase) : phase))) / transition.rest) / envelope; };
-    const double phase =
-        std::ranges::fold_left(std::views::indices(32U), reached(std::log((level + swing) / transition.rest) / envelope), [&reached](double held, std::size_t) { return reached(held); });
+    const double rest = std::log(transition.rest);
+    const auto reached = [&](double phase) { return (std::log(level + swing * phase) - rest) / envelope; };
+    const double bound = root > 0.0 ? reached(1.0 / root) : reached(0.0);
+    const double phase = swing == 0.0 || bound * root >= 1.0
+                             ? bound
+                             : std::ranges::fold_left(std::views::indices(std::numeric_limits<double>::digits), reached(1.0), [&reached](double held, int) { return reached(held); });
     return std::isfinite(phase) ? std::max(phase, 0.0) / rate : 0.0;
 }
 
-auto eased(const rhino_transition& transition, double time) -> double {
-    const auto [x1, y1, x2, y2] = controls_of(transition);
+auto eased(double time, const std::array<double, 4>& controls) -> double {
+    const auto [x1, y1, x2, y2] = controls;
     std::array<double, 3> roots{};
     const int count = ON_SolveCubicEquation(1.0 + (3.0 * x1) - (3.0 * x2), (3.0 * x2) - (6.0 * x1), 3.0 * x1, -time, roots.data(), &roots[1], &roots[2]);
     const auto real = roots | std::views::take(std::max(count, 0));
@@ -99,6 +82,11 @@ auto eased(const rhino_transition& transition, double time) -> double {
     return height;
 }
 
+auto rest(List& list, double Value::* at) noexcept -> void {
+    std::ranges::for_each(list.values, [at](Value& value) { value = value.rested(value.*at); });
+    list.revision += 1U;
+}
+
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -107,14 +95,13 @@ auto eased(const rhino_transition& transition, double time) -> double {
 
 auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error> {
     const auto unit = [](double value) static { return value >= 0.0 && value <= 1.0; };
-    return values::require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
-        values::Rhino_error::invalid)
-        .and_then([&transition] { return values::enumerator_of(transition.easing); })
-        .and_then([&transition](rhino_easing) {
-            return values::require(
-                !physical(transition)
-                    || (std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0 && ON_IsValidPositiveNumber(damping_of(transition))),
-                values::Rhino_error::invalid);
+    return values::enumerator_of(transition.easing)
+        .and_then([&](rhino_easing easing) {
+            const bool timed = std::isfinite(transition.seconds) && transition.seconds >= 0.0;
+            const bool cubic = unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2);
+            const bool damped = std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0
+                                && (easing == rhino_easing_decay || std::fabs(transition.bounce) < 1.0);
+            return values::require(timed && cubic && (!physical(transition) || damped), values::Rhino_error::invalid);
         })
         .transform([&transition] { return transition; });
 }
@@ -124,7 +111,24 @@ auto span_of(const rhino_transition& transition) -> double { return transition.s
 auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
     const double elapsed = Clock::elapsed(since, now);
     const auto moved = [&] {
-        return physical(transition) ? 1.0 - remaining(transition, elapsed) : transition.easing == rhino_easing_linear ? elapsed / duration : eased(transition, elapsed / duration);
+        constexpr double control = 0.42;
+        const double time = elapsed / duration;
+        switch (transition.easing) {
+        case rhino_easing_linear:
+            return time;
+        case rhino_easing_bezier:
+            return eased(time, {transition.x1, transition.y1, transition.x2, transition.y2});
+        case rhino_easing_ease_in:
+            return eased(time, {control, 0.0, 1.0, 1.0});
+        case rhino_easing_ease_out:
+            return eased(time, {0.0, 0.0, 1.0 - control, 1.0});
+        case rhino_easing_ease_in_out:
+            return eased(time, {control, 0.0, 1.0 - control, 1.0});
+        case rhino_easing_spring:
+        case rhino_easing_decay:
+            return 1.0 - remaining(transition, elapsed);
+        }
+        __builtin_verbose_trap("scene", "transition easing outside rhino_easing");
     };
     return elapsed < duration ? std::optional{moved()} : std::nullopt;
 }
@@ -137,26 +141,31 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
         .and_then([&] { return values::require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), values::Rhino_error::invalid); })
         .transform([&] {
             const auto edit = list.editing.lock();
-            const auto moves = [&](const auto& entry) {
-                const auto [component, target] = entry;
+            const auto moves = [&](std::uint32_t component, double target) {
                 const Value& value = list.values[component];
                 const bool retargeted = !equal(value.requested, target) || !equal(value.initial, target);
                 const bool snapped = transition.seconds == 0.0 && !equal(value.current, target);
-                return (!edit || !edit->components.contains(component)) && (retargeted || snapped);
+                return (!edit || !edit->components.contains(component)) && (retargeted || snapped) ? std::optional{component} : std::nullopt;
             };
-            const auto moved = std::views::zip(std::views::iota(first), values) | std::views::filter(moves) | std::views::keys | std::ranges::to<std::vector>();
-            const double duration = moved.empty() ? 0.0 : span_of(transition);
-            std::ranges::for_each(moved, [&](std::uint32_t component) {
-                Value& value = list.values[component];
-                const double target = values[component - first];
-                value = Value{
-                    .current = duration > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition, .duration = duration
-                };
-            });
-            const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, duration))};
-            std::ranges::for_each(settled, [&list](Clock::time_point at) {
+            auto changes = std::views::zip_transform(moves, std::views::iota(first), values) | std::views::join;
+            const std::ranges::subrange moved{changes};
+            const auto span = moved.empty() ? std::nullopt : std::optional{span_of(transition)};
+            std::ranges::for_each(span, [&](double duration) {
+                std::ranges::for_each(moved, [&](std::uint32_t component) {
+                    Value& value = list.values[component];
+                    const double target = values[component - first];
+                    value = {
+                        .current = duration > 0.0 ? value.current : target,
+                        .initial = target,
+                        .requested = target,
+                        .from = value.current,
+                        .changed = now,
+                        .transition = transition,
+                        .duration = duration
+                    };
+                });
                 list.revision += 1U;
-                list.settled = std::max(list.settled, at);
+                list.settled = std::max(list.settled, Clock::after(now, std::max(list.rows->longest_transition, duration)));
                 redraw(list);
             });
         });
@@ -164,71 +173,90 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void {
     Value& value = list.values[component];
-    value.current = current;
-    value.requested = requested;
-    value.from = current;
-    value.duration = 0.0;
+    value = {.current = current, .initial = value.initial, .requested = requested, .from = current, .changed = value.changed, .transition = value.transition};
     list.revision += 1U;
 }
 
-auto hold(List& list) noexcept -> void {
-    std::ranges::for_each(list.values, [](Value& value) {
-        value.initial = value.current;
-        value.requested = value.current;
-        value.from = value.current;
-        value.duration = 0.0;
-    });
-    list.revision += 1U;
-}
+auto hold(List& list) noexcept -> void { rest(list, &Value::current); }
 
 auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
     return Drag_base{
         .snapshot =
             List_snapshot{
                 .rows = list.rows,
-                .values = list.values | std::views::transform([](const Value& value) {
-                    return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current};
-                }) | std::ranges::to<std::vector>(),
+                .values = list.values | std::views::transform([](const Value& value) { return Value{}.rested(value.current); }) | std::ranges::to<std::vector>(),
                 .interaction = list.interaction
             },
         .evaluation = Evaluation{
             .memos = std::vector<Memo>(evaluation.memos.size()),
             .stack = std::vector<double>(evaluation.stack.size()),
             .placements = evaluation.placements,
+            .taken = evaluation.taken,
             .tracks = decltype(Evaluation::tracks)(evaluation.tracks.size()),
             .screen = evaluation.screen,
+            .unproject = evaluation.unproject,
+            .port = evaluation.port,
             .revision = evaluation.revision,
             .dpi = evaluation.dpi,
             .point_size = evaluation.point_size,
-            .viewport = evaluation.viewport
+            .viewport = evaluation.viewport,
+            .dark = evaluation.dark
         }
     };
 }
 
-auto restore(List& list) noexcept -> void {
-    std::ranges::for_each(list.values, [](Value& value) {
-        value.current = value.initial;
-        value.requested = value.initial;
-        value.from = value.initial;
-        value.duration = 0.0;
-    });
-    list.revision += 1U;
-}
+auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
 
 auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void { list.revision += std::exchange(list.marked[part], marked) == marked ? 0U : 1U; }
 
+// --- [STATES]
+
+auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool {
+    const Rows& rows = *list.rows;
+    const auto held = [&list, &rows](
+                          std::uint32_t index) { return magic_enum::enum_flags_test(rows.parts[index].flags, rhino_part_flags_disabled) || rows.facts[index].locked || list.marked[index].locked; };
+    return magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_disabled) || held(part) || held(rows.parts[part].group);
+}
+
+auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values) -> rhino_style_state {
+    const Rows& rows = *list.rows;
+    const std::uint32_t group = rows.parts[part].group;
+    const auto selected = [&list, &rows, values](std::uint32_t index) {
+        const rhino_input& input = rows.parts[index].input;
+        return list.marked[index].selected || (input.kind == rhino_input_kind_choose && equal(values.empty() ? list.values[input.component].current : values[input.component], input.choice));
+    };
+    const bool faulted = interaction.pressed && interaction.pressed->faulted;
+    return is_disabled(list, part)                      ? rhino_style_state_disabled
+           : in_group(rows, group, interaction.held())  ? (faulted ? rhino_style_state_faulted : rhino_style_state_pressed)
+           : selected(part) || selected(group)          ? rhino_style_state_selected
+           : in_group(rows, group, interaction.hovered) ? rhino_style_state_hover
+                                                        : rhino_style_state_idle;
+}
+
+auto record(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void {
+    auto& change = list.changes[part];
+    const auto until = from != to && change.to != to ? std::optional{Clock::after(now, list.rows->longest_transition)} : std::nullopt;
+    std::ranges::for_each(until, [&](Clock::time_point end) {
+        change = {.at = now, .from = from, .to = to};
+        list.settled = std::max(list.settled, end);
+    });
+}
+
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     const Rows& rows = *list.rows;
-    std::ranges::for_each(std::array{list.interaction.held(), list.interaction.hovered, next.held(), next.hovered}
-                              | std::views::join
-                              | std::views::transform([&rows](std::uint32_t part) -> const std::vector<std::uint32_t>& { return rows.facts[rows.parts[part].group].members; })
-                              | std::views::join,
-        [&](std::uint32_t part) {
-            std::ranges::for_each(change_of(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now), std::bind_front(record, std::ref(list), part));
-        });
+    const auto group = [&rows](std::uint32_t part) { return rows.parts[part].group; };
+    const auto& current = list.interaction;
+    std::array groups{current.held().transform(group), current.hovered.transform(group), next.held().transform(group), next.hovered.transform(group)};
+    std::ranges::sort(groups);
+    const auto touched = std::ranges::subrange{groups.begin(), std::ranges::unique(groups).begin()} | std::views::join;
+    const auto members = [&rows](std::uint32_t index) -> std::span<const std::uint32_t> { return rows.facts[index].members; };
+    std::ranges::for_each(
+        touched | std::views::transform(members) | std::views::join, [&](std::uint32_t part) { record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now); });
     list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
     settle(list, now);
 }
+
+// --- [REQUESTS]
 
 auto set_list_values(Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now)
     -> std::expected<void, values::Rhino_error> {

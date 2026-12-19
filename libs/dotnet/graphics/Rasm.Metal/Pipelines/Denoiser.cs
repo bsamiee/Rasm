@@ -14,41 +14,42 @@ namespace Rasm.Metal.Pipelines;
 internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     private readonly Lock _gate = new();
     private Option<nint> _opened;
-    private Option<Memo<Fin<Unit>>> _pending;
+    private Option<(WeakReference<CommandStream> Stream, Memo<Fin<Unit>> Drained)> _pending;
     private bool _disposed;
 
     // --- [EXECUTION]
 
-    internal Fin<Func<Fin<Unit>>> Executed(metal_denoise_request request) {
+    internal Fin<Unit> Executed(CommandStream stream, metal_denoise_request request) {
         lock (_gate) {
             return Open().Bind(denoiser => {
-                Settle();
+                Settle(held => !held.TryGetTarget(out CommandStream? owner) || !ReferenceEquals(owner, stream));
                 return Denoiser.Called(error => {
                     metal_denoise_request bound = request;
                     return (NativeMethods.metal_denoiser_execute((metal_denoiser*)denoiser, &bound, error), unit);
-                }, request.kind).Map(_ => {
-                    Memo<Fin<Unit>> completion = memo(() => Try.lift(() => Synchronized(denoiser, request.kind)).Run());
-                    _pending = completion;
-                    return (Func<Fin<Unit>>)(() => Joined(completion));
-                });
+                }, request.kind).Map(_ => _pending.IsSome ? unit : Pending(stream, denoiser));
             });
         }
     }
 
-    private Fin<Unit> Joined(Memo<Fin<Unit>> completion) {
+    private Unit Pending(CommandStream stream, nint denoiser) {
+        Memo<Fin<Unit>> drained = memo(() => Try.lift(() =>
+            Denoiser.Called(error => (NativeMethods.metal_denoiser_sync((metal_denoiser*)denoiser, error), unit), queue.Device.Name)).Run());
+        _pending = Some((new WeakReference<CommandStream>(stream), drained));
+        return stream.Awaiting(() => Joined(drained));
+    }
+
+    private Fin<Unit> Joined(Memo<Fin<Unit>> drained) {
         lock (_gate) {
-            Fin<Unit> result = completion.Value;
-            _pending = _pending.Filter(held => !ReferenceEquals(held, completion));
+            Fin<Unit> result = drained.Value;
+            _pending = _pending.Filter(held => !ReferenceEquals(held.Drained, drained));
             return result;
         }
     }
 
-    private void Settle() {
-        _pending.Iter(static completion => { _ = completion.Value; });
-        _pending = None;
+    private void Settle(Func<WeakReference<CommandStream>, bool> settles) {
+        _pending.Filter(held => settles(held.Stream)).Iter(static held => { _ = held.Drained.Value; });
+        _pending = _pending.Filter(held => !settles(held.Stream));
     }
-
-    private static Fin<Unit> Synchronized(nint denoiser, metal_denoise_kind kind) => Denoiser.Called(error => (NativeMethods.metal_denoiser_sync((metal_denoiser*)denoiser, error), unit), kind);
 
     private Fin<nint> Open() {
         Fin<nint> opened = _disposed
@@ -74,7 +75,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
             Option<nint> opened = _opened;
             _opened = None;
             try {
-                Settle();
+                Settle(static _ => true);
             } finally {
                 opened.Iter(static handle => NativeMethods.metal_denoiser_destroy((metal_denoiser*)handle));
             }
@@ -98,6 +99,11 @@ internal static unsafe class Denoiser {
                 Buffer: { HazardTrackingMode: MTLHazardTrackingMode.Tracked, StorageMode: MTLStorageMode.Private or MTLStorageMode.Shared } buffer,
                 BufferBytesPerRow: > 0 and var row,
             } ? Some(new Transfer(texture, buffer, texture.BufferOffset, row)) : None;
+
+        internal static IO<Transfer> Staged(CommandScope scope, IMTLTexture texture, PixelExtent extent) {
+            nuint row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>();
+            return scope.Rented(row * (nuint)extent.Height).Map(buffer => new Transfer(texture, buffer, 0, row));
+        }
     }
 
     // --- [STATUS]
@@ -144,22 +150,21 @@ internal static unsafe class Denoiser {
             DenoiseFilter.Albedo => (metal_denoise_kind.albedo, metal_denoise_flags.none, 0f, None),
             DenoiseFilter.Normal => (metal_denoise_kind.normal, metal_denoise_flags.none, 0f, None),
         };
-        return (from extent in Plane(color)
-                from written in Plane(destination)
-                from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
-                let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
+        return (from extent in Plane(destination)
                 let size = new MTLSize(extent.Width, extent.Height, 1)
-                from albedo in Guide(scope, guides.Map(static guide => guide.Albedo), extent)
-                from normal in Guide(scope, guides.Bind(static guide => guide.Normal), extent)
-                from buffers in Transfers(scope, color.Texture, albedo, normal, row, (nuint)extent.Height)
-                from copied in scope.Stream.Blit(blit => buffers.Main.Cons(buffers.Albedo.ToSeq() + buffers.Normal.ToSeq())
+                from main in Read(scope, color, extent)
+                from albedo in guides.TraverseM(guide => scope.Image(guide.Albedo).Bind(image => Read(scope, image, extent))).As()
+                from normal in guides.Bind(static guide => guide.Normal).TraverseM(guide => scope.Image(guide).Bind(image => Read(scope, image, extent))).As()
+                from output in main.RequiresCopy ? IO.pure(main) : Transfer.Staged(scope, destination.Texture, extent)
+                from copied in scope.Stream.Blit(blit => main.Cons(albedo.ToSeq() + normal.ToSeq())
                     .Filter(static transfer => transfer.RequiresCopy)
                     .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, copy.Offset, copy.RowBytes, 0)))
                 from committed in IO.lift(scope.Stream.CommitAndContinue)
-                from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(new metal_denoise_request {
-                    image = buffers.Main.Plane,
-                    albedo = buffers.Albedo.Map(static transfer => transfer.Plane).IfNone(default(metal_denoise_plane)),
-                    normal = buffers.Normal.Map(static transfer => transfer.Plane).IfNone(default(metal_denoise_plane)),
+                from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(scope.Stream, new metal_denoise_request {
+                    image = main.Plane,
+                    output = output.Plane,
+                    albedo = albedo.Map(static transfer => transfer.Plane).IfNone(default(metal_denoise_plane)),
+                    normal = normal.Map(static transfer => transfer.Plane).IfNone(default(metal_denoise_plane)),
                     width = (uint)extent.Width,
                     height = (uint)extent.Height,
                     input_scale = inputScale,
@@ -167,8 +172,8 @@ internal static unsafe class Denoiser {
                     quality = pass.Quality.Code(),
                     flags = flags,
                     memory_budget_mib = pass.MemoryBudgetMiB,
-                }).Map(scope.Stream.Awaiting))
-                from loaded in scope.Stream.Blit(blit => blit.CopyFromBuffer(buffers.Main.Buffer, buffers.Main.Offset, row, 0, size, destination.Texture, 0, 0, default))
+                }))
+                from loaded in scope.Stream.Blit(blit => blit.CopyFromBuffer(output.Buffer, output.Offset, output.RowBytes, 0, size, destination.Texture, 0, 0, default))
                 select loaded).Bracket();
     }
 
@@ -177,32 +182,9 @@ internal static unsafe class Denoiser {
            from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
            select extent;
 
-    private static IO<Option<IMTLTexture>> Guide(CommandScope scope, Option<PixelPass> guide, PixelExtent extent)
-        => guide.TraverseM(pass =>
-            from image in scope.Image(pass)
-            from size in Plane(image)
-            from matched in IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent)))
-            select image.Texture).As();
-
-    private static IO<(Transfer Main, Option<Transfer> Albedo, Option<Transfer> Normal)> Transfers(
-        CommandScope scope, IMTLTexture image, Option<IMTLTexture> albedo, Option<IMTLTexture> normal, nuint row, nuint height) {
-        nuint bytes = row * height;
-        Option<Transfer> albedoPlane = albedo.Bind(Transfer.Borrowed);
-        Option<Transfer> normalPlane = normal.Bind(Transfer.Borrowed);
-        nuint normalStart = albedo.IsSome && albedoPlane.IsNone ? bytes * 2U : bytes;
-        nuint required = normalStart + (normal.IsSome && normalPlane.IsNone ? bytes : 0U);
-        return from packed in required <= scope.Encoder.Device.MaxBufferLength ? scope.Rented(required).Map(Some) : IO.pure<Option<IMTLBuffer>>(None)
-               from main in Bound(packed, image, 0)
-               from transferredAlbedo in BoundGuide(packed, albedo, albedoPlane, bytes)
-               from transferredNormal in BoundGuide(packed, normal, normalPlane, normalStart)
-               select (Main: main, Albedo: transferredAlbedo, Normal: transferredNormal);
-
-        IO<Transfer> Bound(Option<IMTLBuffer> buffer, IMTLTexture texture, nuint offset)
-            => buffer.Match(
-                Some: shared => IO.pure(new Transfer(texture, shared, offset, row)),
-                None: () => scope.Rented(bytes).Map(separate => new Transfer(texture, separate, 0, row)));
-
-        IO<Option<Transfer>> BoundGuide(Option<IMTLBuffer> buffer, Option<IMTLTexture> texture, Option<Transfer> plane, nuint offset)
-            => plane.IsSome ? IO.pure(plane) : texture.TraverseM(guide => Bound(buffer, guide, offset)).As();
-    }
+    private static IO<Transfer> Read(CommandScope scope, MPSImage image, PixelExtent extent)
+        => from size in Plane(image)
+           from matched in IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent)))
+           from plane in Transfer.Borrowed(image.Texture).Match(Some: IO.pure<Transfer>, None: () => Transfer.Staged(scope, image.Texture, extent))
+           select plane;
 }

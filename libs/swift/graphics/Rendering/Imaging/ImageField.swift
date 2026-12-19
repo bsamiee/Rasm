@@ -84,8 +84,8 @@ public enum ImageField: Sendable {
             return ImageGPU.kernel("corner_colors", into: target, reading: [colors.texture], buffers: [.value(ease)])
         case .colorField(let settings, let points):
             try RenderingError.require(
-                points.texture.height == 1 && (2...32).contains(points.count) && points.count.isMultiple(of: 2) && settings.falloff.isFinite && settings.falloff >= 0 && settings.grain.isFinite
-                    && settings.grain >= 0 && settings.hue.isFinite, .parameters)
+                points.texture.height == 1 && points.count.isMultiple(of: 2) && settings.falloff.isFinite && settings.falloff >= 0 && settings.grain.isFinite && settings.grain >= 0
+                    && settings.hue.isFinite, .parameters)
             return ImageGPU.kernel("color_field_layer", into: target, reading: [points.texture], buffers: [.value(settings)])
         case .grid(let settings, let colors):
             try RenderingError.require(

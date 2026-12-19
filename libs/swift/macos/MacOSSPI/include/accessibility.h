@@ -5,8 +5,12 @@
 #include <CoreGraphics/CGWindow.h>
 #include <stdbool.h>
 
+#include "weak_symbol.h"
+
 #ifdef __OBJC__
 #import <AppKit/NSWindow.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSString.h>
 
 @interface NSWindow (MacOSSPI)
 - (void)_zoomFill:(nullable id)sender;
@@ -23,21 +27,18 @@
 @end
 #endif
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
+CF_EXTERN_C_BEGIN
+CF_ASSUME_NONNULL_BEGIN
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] bool ax_is_process_trusted(CFStringRef _Nullable bundle_identifier, bool prompt);
-
-[[clang::weak_import, gnu::nothrow]] AXError ax_ui_element_get_window(AXUIElementRef element, CGWindowID* window) __asm__("__AXUIElementGetWindow");
-[[clang::weak_import, gnu::nothrow]] AXError ax_ui_element_get_actual_pid(AXUIElementRef element, pid_t* pid) __asm__("__AXUIElementGetActualPid");
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
+#if defined(__OBJC__) && defined(__MAC_27_3)
+[[gnu::nothrow]] bool ax_is_process_trusted_for_applications(NSArray<NSString*>* bundle_identifiers, bool prompt) CF_SWIFT_NAME(ax_is_process_trusted(_:_:)) API_AVAILABLE(macos(27.3));
 #endif
+
+SPI_WEAK_IMPORT(AXError, ax_ui_element_get_window, _AXUIElementGetWindow, AXUIElementRef element, CGWindowID* window);
+SPI_WEAK_IMPORT(AXError, ax_ui_element_get_actual_pid, _AXUIElementGetActualPid, AXUIElementRef element, pid_t* pid);
+
+CF_ASSUME_NONNULL_END
+CF_EXTERN_C_END

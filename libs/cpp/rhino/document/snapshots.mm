@@ -208,15 +208,13 @@ extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snaps
 }
 
 extern "C" rhino_status rhino_snapshot_camera_read(uint32_t document, rhino_text name, void* viewport) noexcept {
-    return values::boundary(
-        [document, name](ON_Viewport& camera) { return view_in(document, name).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; }); },
+    return values::boundary([document, name](ON_Viewport& camera) { return view_in(document, name).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; }); },
         values::borrowed(static_cast<ON_Viewport*>(viewport)));
 }
 
 extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, void* view) noexcept {
     return values::boundary(
-        [document, name](ON_3dmView& target) { return view_in(document, name).transform([&target](const ON_3dmView& found) { target = found; }); },
-        values::borrowed(static_cast<ON_3dmView*>(view)));
+        [document, name](ON_3dmView& target) { return view_in(document, name).transform([&target](const ON_3dmView& found) { target = found; }); }, values::borrowed(static_cast<ON_3dmView*>(view)));
 }
 
 }

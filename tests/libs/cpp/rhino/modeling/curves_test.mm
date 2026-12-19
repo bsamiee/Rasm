@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "catch2/string_makers.hpp"
+#include "rhino/library_session.hpp"
 #include "rhino/modeling/curves.h"
 
 namespace {
@@ -107,10 +108,7 @@ TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in w
         rhino_surface_node{.uv = {.x = 0.9, .y = 0.2}, .parameter = 4.0, .fixed = true, .reserved = {}}
     };
     std::vector<rhino_surface_node> path;
-    const rhino_rows solved{.context = &path, .receive = [](void* context, const void* rows, std::size_t count) {
-                                static_cast<decltype(path)*>(context)->append_range(std::views::counted(static_cast<const rhino_surface_node*>(rows), static_cast<std::ptrdiff_t>(count)));
-                            }};
-    REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), nullptr, levels, false, solved) == rhino_status_done);
+    REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), nullptr, levels, false, test::collecting_rows<rhino_surface_node>(path)) == rhino_status_done);
     CHECK(path.size() == refined);
     CHECK(std::ranges::adjacent_find(path, std::ranges::greater_equal{}, &rhino_surface_node::parameter) == path.end());
     auto fixed = path | std::views::filter(&rhino_surface_node::fixed);
@@ -137,9 +135,8 @@ TEST_CASE("A surface solve refuses an unordered parameter, an unset tolerance, a
         rhino_surface_node{.uv = {.x = 1.0, .y = 1.0}, .parameter = 4.0, .fixed = true, .reserved = {}}
     };
     unsigned publications{};
-    const rhino_rows receive{.context = &publications, .receive = [](void* context, const void*, std::size_t) { ++*static_cast<unsigned*>(context); }};
     std::array<double, std::numeric_limits<int>::digits> tolerances{};
     tolerances.front() = accuracy;
-    CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), tolerances.data(), levels, false, receive) == reason);
+    CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), tolerances.data(), levels, false, test::counting_rows(publications)) == reason);
     CHECK(publications == 0U);
 }

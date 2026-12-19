@@ -107,7 +107,7 @@ internal static class Filtering {
                ImageFilter.LocalTone tone => Tone(target, tone),
                ImageFilter.KuwaharaQuadrants quadrants => Quadrants(target, quadrants),
                ImageFilter.KuwaharaSectors sectors => Sectors(target, sectors),
-               ImageFilter.EdgeResponse response => Respond(target, response),
+               ImageFilter.EdgeResponse response => Respond(target, response.Operator),
                ImageFilter.Canny canny => CoreImageRendering.Canny(target, canny),
                ImageFilter.Lines lines => Line(target, lines),
                ImageFilter.Outlines outlines => Outline(target, outlines),
@@ -155,8 +155,8 @@ internal static class Filtering {
                 select (Extent: next, Image: (MPSImage)coarse));
 
     private static int Decimation(double sigma, int extent, WrapMode border)
-        => border == WrapMode.Clamp && sigma > 4d && extent > 64
-            ? int.Clamp((int)double.Floor(double.Log2(sigma / 3d)), 1, int.Max(1, double.ILogB(extent) - 5))
+        => border == WrapMode.Clamp && sigma > 4d
+            ? int.Min(int.Max(1, (int)double.Floor(double.Log2(sigma / 3d))), int.Max(0, double.ILogB(extent) - 5))
             : 0;
 
     private static double CoarseSigma(double sigma, int full, int coarse, int levels)
@@ -192,20 +192,12 @@ internal static class Filtering {
             across = kernel.Border.Code(), down = kernel.Border.Code(),
         };
 
-    private static bool Vertical(Convolution window) => window.width is 1 && window.height > 1;
-
-    private static bool Tiled(Convolution window)
-        => (Vertical(window) ? (Width: 8L, Height: 32L) : (Width: 32L, Height: 8L)) is var (width, height) && (width + window.width - 1L) * (height + window.height - 1L) <= 1024L;
-
-    private static IO<Unit> Correlate(Target target, ImageFilter.Correlation correlation) => Correlate(target, Window(correlation), correlation.Weights.AsMemory());
-
-    private static IO<Unit> Correlate(Target target, Convolution window, ReadOnlyMemory<float> weights)
-        => ((int)window.width, (int)window.height) switch {
-            var (width, height) when width > 0 && height > 0 && (long)width * height == weights.Length => target.Scope.Dispatch(
-                Parameters.Of(window).Called(Tiled(window) ? "convolution_tiled" : "convolution") with { WorkUnits = weights.Length, Vertical = Vertical(window) },
-                target.Destination, [target.Source], inlineWeights: weights),
-            var (width, height) => IO.fail<Unit>(Fault.Of(ImagingReason.Miscounted, (width, height, weights.Length))),
-        };
+    private static IO<Unit> Correlate(Target target, ImageFilter.Correlation kernel)
+        => IO.lift(Fault.Unless(kernel.Width > 0 && kernel.Height > 0 && (long)kernel.Width * kernel.Height == kernel.Weights.Length,
+                ImagingReason.Miscounted, (kernel.Width, kernel.Height, kernel.Weights.Length)))
+            .Bind(_ => target.Scope.Dispatch(
+                Parameters.Of(Window(kernel)).Called("convolution_tiled") with { WorkUnits = kernel.Weights.Length, Vertical = kernel is { Width: 1, Height: > 1 } },
+                target.Destination, [target.Source], inlineWeights: kernel.Weights.AsMemory()));
 
     private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
         => from counted in Fault.Unless(
@@ -239,7 +231,7 @@ internal static class Filtering {
     // --- [GLARE]
 
     private static IO<Unit> Bloom(Target target, ImageFilter.Bloom bloom)
-        => from valid in IO.lift(Fault.Unless(bloom.Levels >= 0 && bloom.Core is >= 0f and < float.PositiveInfinity && bloom.Falloff is >= 0f and <= 8f
+        => from valid in IO.lift(Fault.Unless(bloom.Levels >= 0 && bloom.Core is >= 0f and < float.PositiveInfinity && bloom.Falloff is >= 0f and < float.PositiveInfinity
                && bloom.OutermostWeight is >= 0f and <= 1f && bloom.OutlierSuppressionLevels >= 0
                && float.IsFinite(bloom.Tint.X) && float.IsFinite(bloom.Tint.Y) && float.IsFinite(bloom.Tint.Z),
                ImagingReason.Range, bloom))
@@ -296,19 +288,20 @@ internal static class Filtering {
             from bounded in target.Scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageStatisticsMinAndMax(d), levels, range)
             from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = s_slices }, stops, [target.Source, levels, range])
             from splatted in target.Scope.Dispatch(
-                Parameters.Of(new Tone_splat { pitch = pitch, slices = s_slices }).Called("tone_splat") with { Tile = Some(new MTLSize(16, 16, 1)) },
-                slabs, [stops], additionalDestinations: [rawCells])
+                Parameters.Of(new Tone_splat { pitch = pitch, slices = s_slices }).Called("tone_splat") with {
+                    GroupLimit = Some(new MTLSize(pitch, pitch, 1)),
+                    WorkUnits = (long)pitch * pitch,
+                }, slabs, [stops], additionalDestinations: [rawCells])
             from taps in IO.lift(Gaussian.Kernel(Spread(tone.Cell, pitch)))
             let weights = taps.Select(static tap => (float)tap).ToArray()
-            let sliceThreads = new MTLSize(int.Max(32, (int)BitOperations.RoundUpToPowerOf2((uint)(s_slices / 2))), 1, 1)
             from layered in weights.Length <= 1
                 ? IO.pure(unit)
                 : from scratch in target.Scope.Scratch(grid, 2 * s_slices)
                   from blurred in Seq((Read: slabs, Write: scratch, Vertical: false), (Read: scratch, Write: slabs, Vertical: true))
                       .MapM(sweep => target.Scope.Dispatch(
                           Parameters.Of(new Tone_blur { taps = (uint)weights.Length, vertical = sweep.Vertical.Flag }).Called("tone_blur") with {
-                              Tile = Some(sliceThreads),
-                              WorkUnits = (long)grid.Width * grid.Height * weights.Length * (s_slices / 2),
+                              GroupLimit = Some(new MTLSize(s_slices / 2, 1, 1)),
+                              WorkUnits = (long)weights.Length * (s_slices / 2),
                           }, sweep.Write, [sweep.Read], inlineWeights: weights))
                   from released in IO.lift(scratch.Free)
                   select unit
@@ -404,31 +397,14 @@ internal static class Filtering {
 
     // --- [EDGES]
 
-    private static IO<Unit> Respond(Target target, ImageFilter.EdgeResponse edges)
-        => edges.Operator switch {
-            { Kernels: [var first, ..] } edge when first is { Width: > 0, Height: > 0 } && Window(first) is var window && Tiled(window) && edge.Kernels.All(kernel =>
-                (kernel.Width, kernel.Height, kernel.Border, kernel.Weights.Length) == (first.Width, first.Height, first.Border, (long)first.Width * first.Height)) =>
-                target.Scope.Dispatch(
-                    Parameters.Of(new Convolution_edges { window = window, response = Response(edge), count = (uint)edge.Kernels.Count }).Called("convolution_edges_tiled") with {
-                        WorkUnits = (long)first.Weights.Length * edge.Kernels.Count,
-                        Vertical = Vertical(window),
-                    }, target.Destination, [target.Source], inlineWeights: edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()),
-            var edge => (
-                from folded in edge.Kernels.FoldM(Option<MPSTemporaryImage>.None, (prior, kernel) => Fold(target, kernel, edge.Strongest, prior))
-                from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.NoSamples, edge.Key)))
-                from scaled in target.Dispatch(Parameters.Of(Response(edge)).Called("edge_response"), [total])
-                select scaled).Bracket(),
-        };
-
-    private static Edge_response_parameters Response(EdgeOperator edge) => new() { strongest = edge.Strongest.Flag, gain = edge.Gain };
-
-    private static IO<Option<MPSTemporaryImage>> Fold(Target target, ImageFilter.Correlation kernel, bool strongest, Option<MPSTemporaryImage> prior)
-        => from response in target.Scratch
-           from correlated in Correlate(target with { Destination = response }, kernel)
-           from total in target.Scope.Chain(target.Extent, response, (read, write) =>
-               target.Scope.Dispatch(new Edge_fold { strongest = strongest.Flag, first = prior.IsNone.Flag }, write, [read, prior.IfNone(read)]))
-           from freed in IO.lift(() => prior.Iter(static image => image.Free()))
-           select Some(total);
+    private static IO<Unit> Respond(Target target, EdgeOperator edge)
+        => from first in IO.lift(edge.Kernels.Head.ToFin(Fault.Of(ImagingReason.NoSamples, edge.Key)))
+           let weights = edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()
+           from responded in target.Scope.Dispatch(
+               Parameters.Of(new Convolution_edges {
+                   window = Window(first), count = (uint)edge.Kernels.Count, response = new Edge_response_parameters { strongest = edge.Strongest.Flag, gain = edge.Gain },
+               }).Called("convolution_edges_tiled") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
+           select responded;
 
     private static IO<Unit> Line(Target target, ImageFilter.Lines lines)
         => (from valid in IO.lift(Fault.Unless(

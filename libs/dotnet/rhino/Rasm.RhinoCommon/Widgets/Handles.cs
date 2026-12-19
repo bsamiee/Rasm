@@ -692,32 +692,36 @@ public static class Handles {
     internal static Option<Track> Traced(Handle handle, Motion motion, Seq<Motion> outer) {
         WidgetPart grip = handle.Grip;
         Seq<Graduation> graduations = handle.Graduations;
-        return motion.By.Rows.ToOption().Bind(static rows => rows.Head).Bind(row => motion switch {
-            { Ruled: false } => None,
-            _ when handle.Baseline.IsSome => handle.Baseline.Map(place => Straight(grip, motion, row, outer, graduations, place)),
-            Motion.Translate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
-                => Some(Straight(grip, motion, row, outer, graduations, at => ScalarPoint.On(Across(plane, axes), 0d, 0d, motion.Mapped(row, at)))),
-            Motion.Outward outward
-                => Some(Straight(grip, motion, row, outer.Add(outward with { Spans = [(0d, 0d)], FollowsTangent = true }), graduations,
-                    at => new ScalarPoint(0d, 0d, motion.Mapped(row, at)))),
-            Motion.Rotate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
-                => Some(Turned(grip, motion, row, outer, Across(plane, axes), motion.Origin.IfNone(plane.Origin), graduations)),
-            Motion.Scale { Plane: var plane }
-                => Some(Straight(grip, motion, row, outer, graduations,
-                    at => ((ScalarPoint)plane.Origin).Toward(ScalarPoint.Of(grip), motion.Mapped(row, at) / motion.Mapped(row, motion.By.Number())))),
-            Motion.Along { Rail: var rail } => Some(Railed(grip, motion, row, outer, graduations, rail)),
-            Motion.Translate or Motion.Rotate => None,
-        });
+        return from rows in motion.By.Rows.ToOption()
+               from row in rows.Head
+               let scaling = motion.Spans.IsEmpty ? new ScaleCurve.Linear() : row.Scale.Curve
+               from track in motion switch { { Ruled: false } or { MovesPlane: true } => None,
+                   _ when handle.Baseline.IsSome => handle.Baseline.Map(place => Straight(grip, motion, row, outer, graduations, new ScaleCurve.Linear(), place)),
+                   Motion.Translate { Plane: var plane, Axes: { Single: true } axes }
+                       => Some(Straight(grip, motion, row, outer, graduations, scaling, at => ScalarPoint.On(Across(plane, axes), 0d, 0d, motion.Mapped(row, at)))),
+                   Motion.Outward outward
+                       => Some(Straight(grip, motion, row, outer.Add(outward with { Spans = [(0d, 0d)], FollowsTangent = true }), graduations, scaling,
+                           at => new ScalarPoint(0d, 0d, motion.Mapped(row, at)))),
+                   Motion.Rotate { Plane: var plane, Axes: { Single: true } axes }
+                       => Some(Turned(grip, motion, row, outer, Across(plane, axes), motion.Origin.IfNone(plane.Origin), graduations)),
+                   Motion.Scale { Plane: var plane }
+                       => Some(Straight(grip, motion, row, outer, graduations, scaling,
+                           at => motion.Origin.IfNone(plane.Origin).Toward(ScalarPoint.Of(grip), motion.Mapped(row, at) / motion.Mapped(row, motion.By.Number())))),
+                   Motion.Along { Rail: var rail } => Some(Railed(grip, motion, row, outer, graduations, rail)),
+                   Motion.Translate or Motion.Rotate => None,
+               }
+               select track;
     }
 
-    private static Track Straight(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Seq<Graduation> graduations, Func<Scalar, ScalarPoint> place) {
+    private static Track Straight(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Seq<Graduation> graduations, ScaleCurve scaling,
+        Func<Scalar, ScalarPoint> place) {
         Track track = new(grip, motion, row, outer) {
             Span = (from, to) => new Primitive.Path(place(from), place(to)),
-            Bar = (at, half) => Barred(new Rail(new Primitive.Path(place(at - 1d), place(at + 1d)), at - 1d, at + 1d), row, at, half),
+            Bar = (at, half) => Barred(new Rail(new Primitive.Path(place(at).Toward(place(at + 1d), -1d), place(at + 1d)), at - 1d, at + 1d), row, at, half),
             Place = Some(place),
             Whole = None,
         };
-        Rail rail = new(new Primitive.Path(place(track.From), place(track.To)), track.From, track.To);
+        Rail rail = new(new Primitive.Path(place(track.From), place(track.To)), track.From, track.To) { Scaling = scaling };
         return track with { Ticks = Some<Primitive>(new Primitive.Ruler(rail, Graded(row, graduations)) { Ends = false, SnapTo = Some(motion.By) }) };
     }
 

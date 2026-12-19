@@ -20,4 +20,11 @@ static inline auto grid_position() -> uint2 {
 #endif
 }
 
+template <typename State, typename Step>
+[[gnu::always_inline]] static inline auto fold_grid(const uint2 extent, const State initial, const Step step) -> State {
+    return fold(0U, extent.y, 1U, initial, [&](const uint row, const State prior) {
+        return fold(0U, extent.x, 1U, prior, [&](const uint column, const State held) { return step(uint2(column, row), held); });
+    });
+}
+
 #endif

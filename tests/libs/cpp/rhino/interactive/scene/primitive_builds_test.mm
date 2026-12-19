@@ -6,12 +6,18 @@
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <ranges>
+#include <optional>
+#include <span>
 #include <utility>
 
+#include "catch2/string_makers.hpp"
+#include "rhino/evaluated_list.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
+#include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/registrations.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -27,18 +33,17 @@ TEST_CASE("A fill gradient reaches the strokes of every outline and also grades 
     const auto type = GENERATE(ON_GradientType::Linear, ON_GradientType::Radial);
     CAPTURE(kind, degree, closed, type);
     ON::Begin();
+    const ON_3dPoint from{-2.0, 0.0, 0.0};
+    const ON_3dPoint to{4.0, 0.0, 0.0};
     Rows rows{};
     rows.strings = {{key_of({}), ON_wString{}}};
-    rows.geometries.emplace_back(std::make_shared<const ON_LineCurve>(ON_3dPoint{-2.0, 0.0, 0.0}, ON_3dPoint{4.0, 0.0, 0.0}));
-    rows.scalars = {{.constant = -2.0, .program = {}}, {}, {}, {}, {.constant = 3.0, .program = {}}, {}, {.constant = 4.0, .program = {}}, {}, {}};
+    rows.geometries.emplace_back(std::make_shared<const ON_LineCurve>(from, to));
+    rows.scalars = {{.constant = from.x, .program = {}}, {}, {}, {}, {.constant = 3.0, .program = {}}, {}, {.constant = to.x, .program = {}}, {}, {}};
     auto& rail = rows.rails.emplace_back();
     rail.to.constant = 1.0;
     rail.places = {.first = 0U, .count = static_cast<std::uint32_t>(rows.scalars.size())};
     rail.degree = degree;
-    rhino_path path{};
-    path.places = rail.places;
-    path.degree = degree;
-    path.flags = closed ? rhino_path_flags_closed : rhino_path_flags_none;
+    const rhino_path path{.places = rail.places, .samples = {}, .spans = {}, .degree = degree, .start_arrow = 0, .end_arrow = 0, .flags = closed ? rhino_path_flags_closed : rhino_path_flags_none};
     rhino_ruler ruler{};
     ruler.drawn_to = rail.to;
     rows.stops = {
@@ -48,61 +53,54 @@ TEST_CASE("A fill gradient reaches the strokes of every outline and also grades 
     auto& gradient = rows.gradients.emplace_back();
     gradient.type = static_cast<rhino_gradient_type>(type);
     gradient.repeat.constant = 2.5;
-    gradient.from.x = rows.scalars.front();
-    gradient.to.x = rows.scalars[6];
+    gradient.from.x.constant = from.x;
+    gradient.to.x.constant = to.x;
     gradient.stops = {.first = 0U, .count = static_cast<std::uint32_t>(rows.stops.size())};
-    auto& primitive = rows.primitives.emplace_back();
-    primitive.fill = {.first = 0U, .count = 1U};
-    primitive.shape = kind == rhino_primitive_kind_ruler      ? decltype(primitive.shape){ruler}
-                      : kind == rhino_primitive_kind_geometry ? decltype(primitive.shape){rhino_geometry_primitive{}}
-                                                              : decltype(primitive.shape){path};
-    const List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
-    Evaluation evaluation{};
-    evaluation.tracks.resize(list.rows->rails.size());
-    evaluation.built.resize(list.rows->primitives.size());
-    const auto& built = build(Reader{list, evaluation, 0U}, 0U);
+    const auto filled = [](const auto& shape) static { return Primitive{.fill = {.first = 0U, .count = 1U}, .shape = shape}; };
+    rows.primitives.push_back(kind == rhino_primitive_kind_ruler ? filled(ruler) : kind == rhino_primitive_kind_geometry ? filled(rhino_geometry_primitive{}) : filled(path));
+    List list{values::Registration{test::display_callbacks}, {}, {}, std::make_shared<const Rows>(std::move(rows))};
+    const auto& built = build(Reader{list, evaluation_for(list, 0U), 0U}, 0U);
     REQUIRE(built.strokes.size() == 1U);
     REQUIRE(built.gradient.has_value());
     const auto& ramp = *built.gradient;
     CHECK(ramp.type == type);
     CHECK_THAT(ramp.repeat, Catch::Matchers::WithinAbs(2.5, ON_ZERO_TOLERANCE));
-    CHECK_THAT(ramp.from.DistanceTo(ON_3dPoint{-2.0, 0.0, 0.0}), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
-    CHECK_THAT(ramp.to.DistanceTo(ON_3dPoint{4.0, 0.0, 0.0}), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
-    REQUIRE(ramp.stops.Count() == 2);
+    CHECK_THAT(ramp.from.DistanceTo(from), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+    CHECK_THAT(ramp.to.DistanceTo(to), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+    const std::span stops{ramp.stops};
     const std::array expected{ON_Color{0, 32, 64, 0}, ON_Color{255, 128, 0, 191}};
-    std::ranges::for_each(std::views::enumerate(expected), [&](const auto& item) {
-        const auto& [index, color] = item;
-        const auto& stop = ramp.stops[static_cast<int>(index)];
-        CHECK(stop.m_color == color);
-        CHECK_THAT(stop.m_position, Catch::Matchers::WithinAbs(static_cast<double>(index), ON_ZERO_TOLERANCE));
+    REQUIRE(stops.size() == expected.size());
+    std::ranges::for_each(indices_of(expected), [&](std::uint32_t index) {
+        CAPTURE(index);
+        CHECK(stops[index].m_color == expected[index]);
+        CHECK_THAT(stops[index].m_position, Catch::Matchers::WithinAbs(static_cast<double>(index), ON_ZERO_TOLERANCE));
     });
-    CHECK((built.fill && built.fill->GetGradientType() == type) == closed);
+    CHECK(values::borrowed(built.fill.get()).transform(&ON_Hatch::GetGradientType) == (closed ? std::optional{type} : std::nullopt));
 }
 
 TEST_CASE("A label moved to another place keeps the run measured under its unchanged text key", "[rhino][display]") {
     const auto moved = GENERATE(-3.0, 4.0);
     CAPTURE(moved);
-    const auto rows_at = [](double x) {
+    const auto label_at = [](double x) static {
         rhino_label label{};
         label.at.x.constant = x;
         Rows rows{};
         rows.primitives = {Primitive{.shape = label}};
-        return List_snapshot{.rows = std::make_shared<const Rows>(std::move(rows))};
+        return std::make_shared<const Rows>(std::move(rows));
     };
-    const List_snapshot placed = rows_at(1.0);
-    const List_snapshot replaced = rows_at(moved);
-    Text measured{};
-    measured.key.values = 5U;
-    measured.key.sizes = {12.0, 2.0};
-    Evaluation evaluation{};
-    evaluation.built.resize(1U);
-    const auto placed_key = build(Reader{placed, evaluation, 0U}, 0U).key;
+    List list{values::Registration{test::display_callbacks}, {}, {}, label_at(1.0)};
+    const Reader reader{list, evaluation_for(list, 0U), 0U};
+    const auto placed_key = build(reader, 0U).key;
     REQUIRE(placed_key.has_value());
-    evaluation.built.front().text = measured;
-    const auto& rebuilt = build(Reader{replaced, evaluation, 0U}, 0U);
+    const Text_key measured{.lettering = {}, .values = 5U, .sizes = {12.0, 2.0}, .font = 0U};
+    const ON_2dPoint extent{measured.sizes.front(), measured.sizes.back()};
+    reader.cache(0U).text = Text{.key = measured, .run = Run{.lines = {}, .min = ON_2dPoint::Origin, .max = extent}};
+    list.rows = label_at(moved);
+    const auto& rebuilt = build(reader, 0U);
     REQUIRE(rebuilt.key != placed_key);
-    REQUIRE(rebuilt.text.has_value());
-    CHECK(rebuilt.text->key == measured.key);
+    REQUIRE((rebuilt.text && rebuilt.text->run));
+    CHECK(rebuilt.text->key == measured);
+    CHECK(rebuilt.text->run->max == extent);
 }
 
 }

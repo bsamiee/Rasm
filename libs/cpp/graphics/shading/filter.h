@@ -5,6 +5,7 @@
 
 #include "color.h"
 #include "primitives.h"
+#include "sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,12 +15,18 @@ static inline auto gaussian_weight(const T squared, const float sigma) -> T {
     return variance >= FLT_MIN ? metal::fast::exp2(squared * (-0.5F * M_LOG2E_F / variance)) : metal::select(T(0.0F), T(1.0F), squared == 0.0F);
 }
 
-static inline auto karis_weight(const float4 color) -> float {
-    const float luma = metal::max(rec709_luma(color.rgb), 0.0F);
-    return 1.0F / (1.0F + luma);
-}
+static inline auto karis_weight(const float4 color) -> float { return 1.0F / (1.0F + metal::max(rec709_luma(color.rgb), 0.0F)); }
 
-static inline auto blur_average(const metal::float2x4 sum) -> float4 { return sum[0] / metal::max(sum[1].x, FLT_MIN); }
+static inline auto blur_average(const metal::float2x4 sum) -> float4 { return sum[0] / metal::max(sum[1], float4(FLT_MIN)); }
+
+template <typename Tap>
+[[gnu::always_inline]] static inline auto blur_cubic(const Tap tap, const float2 grid, const float2 interval) -> float4 {
+    const float4 x = cubic_bspline_axis(grid.x);
+    const float4 y = cubic_bspline_axis(grid.y);
+    const float2 first = float2(x.x, y.x) * interval;
+    const float2 last = float2(x.y, y.y) * interval;
+    return blur_average(tap(first, x.z * y.z) + tap(float2(last.x, first.y), x.w * y.z) + tap(float2(first.x, last.y), x.z * y.w) + tap(last, x.w * y.w));
+}
 
 template <typename Tap, typename Weight>
 [[gnu::always_inline]] static inline auto blur_karis(const Tap tap, const float2 position, const float2 spacing, const Weight response) -> float4 {
@@ -37,14 +44,21 @@ template <typename Tap, typename Weight>
 }
 
 template <bool Upsample, typename Tap>
-[[gnu::always_inline]] static inline auto blur_kawase(const Tap tap, const float2 position, const float2 spacing) -> float4 {
-    const auto ring = [&](const auto... corners) {
-        return (...
-                + (tap(position + float2(corners) * spacing, Upsample ? 2.0F : 1.0F)
-                    + (Upsample ? tap(position + float2(corners.x - corners.y, corners.x + corners.y) * spacing, 1.0F) : metal::float2x4(0.0F))));
+[[gnu::always_inline]] static inline auto kawase_ring(const Tap tap, const float2 first) -> metal::float2x4 {
+    const auto pair = [&](const float2 corner, const float2 axis) {
+        const auto diagonal = tap(corner, Upsample ? 2.0F : 1.0F);
+        return Upsample ? diagonal + tap(axis, 1.0F) : diagonal;
     };
-    const auto neighbors = ring(int2(-1, -1), int2(1, -1), int2(1, 1), int2(-1, 1));
-    return blur_average(Upsample ? neighbors : neighbors + tap(position, 4.0F));
+    const float2 next(-first.x, first.y);
+    const float2 vertical(0.0F, 2.0F * first.y);
+    const float2 horizontal(2.0F * next.x, 0.0F);
+    return pair(first, vertical) + pair(next, horizontal) + pair(-first, -vertical) + pair(-next, -horizontal);
+}
+
+template <bool Upsample, typename Tap>
+[[gnu::always_inline]] static inline auto blur_kawase(const Tap tap, const float2 position, const float2 spacing) -> float4 {
+    const auto ring = kawase_ring<Upsample>([&](const float2 offset, const float weight) { return tap(position + offset, weight); }, -spacing);
+    return blur_average(Upsample ? ring : ring + tap(position, 4.0F));
 }
 
 template <typename Sum, typename Spoke, typename Term>

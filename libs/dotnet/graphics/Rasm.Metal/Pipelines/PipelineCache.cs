@@ -70,7 +70,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                         from step in use(() => new MTLFunctionStitchingFunctionNode(StepFunction, [held.Count is 1 ? inputs[3] : held[^2]], []))
                         from applied in use(() => new MTLFunctionStitchingFunctionNode(name, [held[^1], inputs[1], inputs[2], step], []))
                         select held.Add(step).Add(applied))
-                    from graph in use(() => new MTLFunctionStitchingGraph(RunFunction, [.. nodes], nodes[^1], []))
+                    from graph in use(() => new MTLFunctionStitchingGraph(RunFunction, [.. nodes.Init], nodes[^1], []))
                     from descriptor in use(() => new MTLStitchedLibraryDescriptor { FunctionGraphs = [graph], Functions = [.. linked] })
                     from stitched in IO.lift(() => Refused(device.CreateLibrary(descriptor, out NSError? error), error, functions))
                     select stitched).Bracket().RunSafe();

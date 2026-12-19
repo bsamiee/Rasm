@@ -11,33 +11,19 @@ from typing import Annotated, get_args, get_origin, get_type_hints, Literal, Sel
 import bpy
 from expression import option, Some
 import msgspec
-import numpy
-from numpy.typing import NDArray
 
 from rasm.blender.data.ids.images import Tag
 from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.materials.closures import (
-    Bsdf,
-    bsdf,
-    bsdf_inputs,
-    bsdf_socket,
-    bump,
-    conductor_bsdf,
-    displacement,
-    mix_shader,
-    ports,
-    product,
-    stock_default,
-    tangent_normal,
-    ThinFilm,
-    unit_factor,
-    uv_frame,
-)
-from rasm.blender.materials.textures import image_fields, image_texture, ImageSource, plane_source
+from rasm.blender.materials import closures
+from rasm.blender.materials.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, ports, product, stock_default, tangent_normal, ThinFilm, unit_factor, uv_frame
+from rasm.blender.materials.textures import image_fields, ImageSource
 from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 from rasm.imaging.color.processors import REC709_SCENE
 from rasm.imaging.materials.maps import MaterialMaps
 from rasm.records.faults import Outcome
+from rasm.records.fields import label
+
+# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Orientation(msgspec.Struct, frozen=True):
@@ -56,7 +42,7 @@ class Orientation(msgspec.Struct, frozen=True):
 
 
 class Coat(msgspec.Struct, frozen=True, kw_only=True):
-    """A dielectric coat with an independent normal, signed height and slope distribution."""
+    """A dielectric coat with its own relief. Height follows optical weight unless a separate height weight accounts for spatial filtering."""
 
     weight: Annotated[Scalar | None, "Coat Weight"] = None
     roughness: Annotated[Scalar | None, "Coat Roughness"] = None
@@ -67,6 +53,8 @@ class Coat(msgspec.Struct, frozen=True, kw_only=True):
     slope_variance: Scalar | None = None
     darkening: Annotated[Scalar | None, "Coat Darkening"] = None
     height_m: Scalar | None = None
+    height_weight: Scalar | None = None
+    thickness_m: Scalar | None = None
 
 
 class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
@@ -109,6 +97,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         film: ImageSource | None = None,
         coating: ImageSource | None = None,
         coat_transmission: ImageSource | None = None,
+        clear_coat: Scalar = 1.0,
         controls: Iterable[tuple[ImageSource, Mapping[str, Literal[0, 1, 2, 3]]]] = (),
         base_tag: Tag | None = None,
         substrate_ior: Scalar | None = None,
@@ -116,32 +105,42 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         geometry_m: Scalar | None = None,
         members: Mapping[str, Value] = MappingProxyType({}),
     ) -> Self:
-        """Samples straight scene-linear RGBA and packed metric, direction, film and coat planes."""
+        """Samples straight scene-linear RGBA and packed planes in MaterialMaps channel order, film as micrometers, index, substrate index and weight.
+
+        Coating height already includes local coverage. Only the global
+        clear coat amount blends that height with the substrate.
+
+        Returns:
+            Surface terms with uniform channels folded into literals.
+        """
         coordinates, _ = uv_frame(uv_map)
         tag = base_tag or Tag()
         packed = msgspec.structs.replace(tag, space=tag.space.or_else(Some(REC709_SCENE)), alpha=tag.alpha.or_else(Some("CHANNEL_PACKED")), view_as_render=tag.view_as_render.or_else(Some(False)))
-        color = image_texture(base, coordinates, tag=packed, members=members)
-        sampled = partial(image_fields, coordinates=coordinates, members=members)
-        height, roughness, metalness, coverage = sampled(properties)
-        moments = option.of_optional(direction).map(sampled).map(lambda values: (Orientation(values[0], values[1], 0.9 * values[2]), values[3]))
-        optical = option.of_optional(film).map(sampled).map(lambda values: (ThinFilm(values[0], values[1], values[3]), values[2]))
-        finish = option.of_optional(coating).map(sampled)
-        tint = option.of_optional(coat_transmission).map(lambda plane: image_texture(plane, coordinates, tag=packed, members=members))
-        undercoat_ior = optical.map(lambda pair: pair[1]).or_else(finish.map(lambda values: _dielectric_ior(values[3])))
+        fields = partial(image_fields, coordinates=coordinates, members=members)
+        color, *_, opacity = fields(base, tag=packed)
+        _, height, roughness, metalness, coverage = fields(properties)
+        _, cosine, sine, stretch, fuzz = fields(direction) if direction is not None else (None, 0.0, 0.0, 0.0, 0.0)
+        optical = fields(film) if film is not None else None
+        _, coat_weight, coat_roughness, coat_height, f0 = fields(coating) if coating is not None else (None,) * 5
+        tint, *_, thickness = fields(coat_transmission, tag=packed) if coat_transmission is not None else (None, None)
+        undercoat = optical[3] if optical is not None else _dielectric_ior(f0) if f0 is not None else None
+        coat = Coat(weight=coat_weight, roughness=coat_roughness, ior=coat_ior, color=tint, height_m=coat_height, height_weight=clear_coat, thickness_m=thickness)
         return cls(
             uv_map=uv_map,
             base_color=color,
-            opacity=color.at("Alpha"),
+            opacity=opacity,
             height_m=height,
             roughness=roughness,
             metalness=metalness,
             coverage=coverage,
-            orientation=moments.map(lambda pair: pair[0]).to_optional(),
-            fuzz=moments.map(lambda pair: pair[1]).to_optional(),
-            film=optical.map(lambda pair: pair[0]).to_optional(),
-            coat=finish.map(lambda values: Coat(weight=values[0], roughness=values[1], height_m=values[2], ior=coat_ior, color=tint.to_optional())).to_optional(),
-            substrate_ior=option.of_optional(substrate_ior).or_else(undercoat_ior).to_optional(),
-            controls={name: values[index] for source, channels in controls for values in (sampled(source),) for name, index in channels.items()},
+            orientation=Orientation(cosine, sine, 0.9 * stretch) if stretch != 0.0 else None,
+            fuzz=fuzz if fuzz != 0.0 else None,
+            film=ThinFilm(optical[1], optical[2], optical[4]) if optical is not None else None,
+            coat=coat if coat_weight not in {None, 0.0} or tint is not None else None,
+            substrate_ior=_fallback(substrate_ior, undercoat),
+            controls={
+                name: values[index + 1] for source, channels in controls for values in (optical if source is film and optical is not None else fields(source),) for name, index in channels.items()
+            },
             geometry_m=geometry_m,
         )
 
@@ -175,44 +174,28 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         coat_ior: Scalar | None = None,
         geometry_m: Scalar | None = None,
     ) -> Self:
-        """Attaches a registered bake and derives literal or texture inputs from its float planes."""
-        direction = Some(maps.direction).filter(lambda plane: bool(numpy.any(plane[..., 2:])))
-        feature = Some(maps.features).filter(lambda _: features_are_film or bool(feature_controls)).map(partial(plane_source, f"{name} Features"))
-        coating = option.of_optional(maps.coating).map(lambda plane: (plane, plane_source(f"{name} Coating", plane)))
-        substrate_ior = (
-            coating.filter(lambda _: not features_are_film).map(lambda pair: _dielectric_ior(_constant(pair[0][..., 3], image_fields(pair[1], coordinates=uv_frame(uv_map)[0])[3]))).to_optional()
-        )
-        fields = cls.sampled(
-            plane_source(f"{name} Base", maps.base),
-            plane_source(f"{name} Properties", maps.properties),
+        """Attaches a registered bake with its chart gutters filled."""
+        planes = {field: (f"{name} {label(field)}", plane) for field, plane in maps.extended().planes.items()}
+        return cls.sampled(
+            planes["base"],
+            planes["properties"],
             uv_map=uv_map,
-            direction=direction.map(partial(plane_source, f"{name} Direction")).to_optional(),
-            coating=coating.filter(lambda pair: bool(numpy.any(pair[0][..., 0]))).map(lambda pair: pair[1]).to_optional(),
-            coat_transmission=option.of_optional(maps.coat_transmission).map(partial(plane_source, f"{name} Coat Transmission")).to_optional(),
-            film=feature.filter(lambda _: features_are_film).to_optional(),
-            controls=tuple((source, feature_controls) for source in feature.to_list() if feature_controls),
-            substrate_ior=substrate_ior,
+            direction=planes["direction"],
+            film=planes["features"] if features_are_film else None,
+            coating=planes.get("coating"),
+            coat_transmission=planes.get("coat_transmission"),
+            clear_coat=maps.clear_coat,
+            controls=((planes["features"], feature_controls),) if feature_controls else (),
             coat_ior=coat_ior,
             geometry_m=geometry_m,
-        )
-        return msgspec.structs.replace(
-            fields,
-            height_m=_constant(maps.properties[..., 0], fields.height_m),
-            roughness=_constant(maps.properties[..., 1], fields.roughness),
-            metalness=_constant(maps.properties[..., 2], fields.metalness),
-            coverage=_constant(maps.properties[..., 3], fields.coverage),
-            opacity=_constant(maps.base[..., 3], fields.opacity),
-            substrate_ior=_constant(maps.features[..., 2], fields.substrate_ior) if features_are_film else fields.substrate_ior,
-            orientation=fields.orientation if numpy.any(maps.direction[..., 2]) else None,
-            fuzz=_constant(maps.direction[..., 3], fields.fuzz) if fields.fuzz is not None else None,
         )
 
     def inputs(self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term = None) -> dict[str, Term]:
         """Projects fitted native sockets, with coverage supplying cutout independently of the chart."""
         coat = self.coat or Coat()
-        roles = {role: getattr(field, name) for field, declarations in ((self, _SURFACE_SOCKETS), (coat, _COAT_SOCKETS)) for name, role in declarations.items()}
+        roles = ports((role, getattr(field, name)) for field, declarations in ((self, _SURFACE_SOCKETS), (coat, _COAT_SOCKETS)) for name, role in declarations.items())
         authored = roles | dict(self.parameters) | ports(((_SURFACE_SOCKETS["substrate_normal"], normal),))
-        film = self.film.inputs(kind) if self.film is not None else {}
+        film: dict[str, Term] = self.film.inputs(kind) if self.film is not None else {}
         native = film | bsdf_inputs(kind, authored.items()) | ports(inputs.items())
         get = native.get
         base_socket, top_socket, alpha = (_socket(kind, _PORTS[name]) for name in ("normal", "coat_normal", "opacity"))
@@ -262,7 +245,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         mesh = _subtract(target, shifted)
         _, displaced = relief(meters_per_unit, displacement_m=mesh)
         shaders, signals = zip(*(_realized(field, kind, meters_per_unit, target, shifted, filter_width) for field in fields), strict=True)
-        shader = _layered(mix_shader, factors, shaders)
+        shader = _layered(closures.mix_shader, factors, shaders)
         values = signals[0] if len(signals) == 1 else _mix_fields(kind, factors, signals)
         selected = tuple(phase_fields)
         areas = _phase_areas(factors) if selected else ()
@@ -270,6 +253,9 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             f"phase_{index}_{name}": term for index, area, signal in zip(indices, areas, signals) for name, term in (("area", area), *((name, signal[name]) for name in selected if name in signal))
         }
         return {"surface": shader, "displacement": displaced, **values, "coarse_m": mesh, **phase_signals}
+
+
+# --- [TABLES] ---------------------------------------------------------------------------
 
 
 def _declared_sockets(fields: type[SurfaceFields] | type[Coat], /) -> dict[str, str]:
@@ -283,6 +269,19 @@ _PORTS = (
     | {f"coat_{name}": socket for name, socket in _COAT_SOCKETS.items()}
     | {"tangent": "Geometry Tangent", "anisotropy": "Specular Roughness Anisotropy", "coat_tangent": "Geometry Coat Tangent", "coat_anisotropy": "Coat Roughness Anisotropy"}
 )
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def relief(
+    meters_per_unit: Term, /, *, bump_m: Term = None, displacement_m: Term = None, normal: Term = None, strength: Term = None, filter_width: Term = None, reference_m: Term = 0.0
+) -> tuple[Term, Expr | None]:
+    """Builds world-space displacement from coarse meters and a normal from residual meters."""
+    units = math("DIVIDE", 1.0, math("MAXIMUM", meters_per_unit, 0.0))
+    return (
+        closures.bump(bump_m, distance=units, strength=strength, normal=normal, filter_width=filter_width) if bump_m not in {None, 0.0} else normal,
+        closures.displacement(displacement_m, midlevel=reference_m, scale=units, space="WORLD") if displacement_m is not None and displacement_m != reference_m else None,
+    )
 
 
 def _socket(kind: Bsdf, role: str, /) -> str:
@@ -302,7 +301,7 @@ def _closure(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], fil
             roughness, anisotropy = _aspect_fit(math("POWER", roughness, 4.0), math("SUBTRACT", 1.0, unit_factor(amount)))
         case _:
             pass
-    shader = conductor_bsdf(
+    shader = closures.conductor_bsdf(
         ior,
         extinction,
         roughness=roughness,
@@ -312,7 +311,7 @@ def _closure(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], fil
         opacity=_fallback(opacity, 1.0),
         film_nm=(product(film.thickness_um, 1000.0), film.ior, film.weight) if film is not None else (None, None, None),
     )
-    return shader if weight == 1.0 else mix_shader(weight, bsdf(native, kind=kind), shader)
+    return shader if weight == 1.0 else closures.mix_shader(weight, bsdf(native, kind=kind), shader)
 
 
 def _realized(surface: SurfaceFields, kind: Bsdf, meters_per_unit: Term, target: Term, shifted: Term, filter_width: Term, /) -> tuple[Expr, dict[str, Term]]:
@@ -344,7 +343,8 @@ def _realized(surface: SurfaceFields, kind: Bsdf, meters_per_unit: Term, target:
     conductor = surface.conductor or (None, None, None)
     optics = ports((
         ("coat_height_m", coat.height_m),
-        ("exterior_height_m", _mix(unit_factor(resolved.get("coat_weight", 0.0)), height, coat.height_m) if coat.height_m is not None else height),
+        ("coat_thickness_m", coat.thickness_m),
+        ("exterior_height_m", _mix(unit_factor(_fallback(coat.height_weight, resolved.get("coat_weight", 0.0))), height, coat.height_m) if coat.height_m is not None else height),
         ("slope_variance", surface.slope_variance),
         ("coat_slope_variance", coat.slope_variance),
         ("conductor_ior", conductor[0]),
@@ -374,11 +374,6 @@ def _subtract(first: Term, second: Term, /) -> Term:
     if second == 0.0:
         return first
     return first - second if isinstance(first, float | int) and isinstance(second, float | int) else math("SUBTRACT", first, second)
-
-
-def _constant[T: Scalar | None](values: NDArray[numpy.float32], sampled: T, /) -> float | T:
-    first = float(values.flat[0])
-    return first if numpy.all(values == first) else sampled
 
 
 def _dielectric_ior(f0: Scalar, /) -> Scalar:
@@ -463,11 +458,13 @@ def _oriented_axis(uv_map: str, tangent: Term, angle: Expr, geometry: Expr, /) -
     return mixed(vector("LENGTH", chart_tangent) > 0.0, rotated, chart)
 
 
-def _mix[T: Term](factor: Scalar, first: T, second: T, /) -> T | Expr:
-    if first is second or first == second:
+def _mix(factor: Scalar, first: Term, second: Term, /) -> Term:
+    if factor == 0.0 or first == second:
         return first
-    if factor in {0.0, 1.0}:
-        return first if factor == 0.0 else second
+    if factor == 1.0:
+        return second
+    if isinstance(factor, float) and isinstance(first, float | int) and isinstance(second, float | int):
+        return first + factor * (second - first)
     return mixed(factor, first, second)
 
 
@@ -518,15 +515,6 @@ def _phase_mix(name: str, factors: tuple[Scalar, ...], terms: tuple[Term, ...], 
             return _layered(_mix, factors, terms)
 
 
-def relief(
-    meters_per_unit: Term, /, *, bump_m: Term = None, displacement_m: Term = None, normal: Term = None, strength: Term = None, filter_width: Term = None, reference_m: Term = 0.0
-) -> tuple[Term, Expr | None]:
-    """Builds world-space displacement from coarse meters and a normal from residual meters."""
-    units = math("DIVIDE", 1.0, math("MAXIMUM", meters_per_unit, 0.0))
-    return (
-        bump(bump_m, distance=units, strength=strength, normal=normal, filter_width=filter_width) if bump_m not in {None, 0.0} else normal,
-        displacement(displacement_m, midlevel=reference_m, scale=units, space="WORLD") if displacement_m is not None and displacement_m != reference_m else None,
-    )
-
+# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Coat", "Orientation", "SurfaceFields", "relief"]

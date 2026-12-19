@@ -1,10 +1,12 @@
-#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -86,8 +88,8 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
         const std::span<const rhino_motion> varied = motions.subspan(first, std::max(first, last) - first);
         const ON_Xform before = gauge * placement_of(base, motions.first(first), trial);
         const ON_3dPoint after = placement_of(base, motions.subspan(first + varied.size()), trial) * (drag.inverse * drag.start);
-        const auto projected = [&] { return ON_2dPoint{before * (placement_of(base, varied, trial) * after)}; };
-        const ON_2dPoint origin = projected();
+        const auto projected = [&](const ON_Xform& change) { return ON_2dPoint{before * (change * after)}; };
+        const ON_2dPoint origin = projected(placement_of(base, varied, trial));
         const auto other = [component](std::uint32_t index) { return index != component; };
         const Anchor_key key{
             .rows = reader.list().rows,
@@ -114,18 +116,22 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
             const auto marks = [&reader](std::uint32_t primitive) {
                 return reader.cache(primitive).marks.values | std::views::transform([primitive](double value) { return Candidate{.value = value, .ruler = primitive}; });
             };
-            auto points = std::views::concat(landmarks(row.landmarks, 1.0),
-                              landmarks(opposite, -1.0),
-                              rest | std::views::transform([](double value) { return Candidate{.value = value}; }),
-                              drag.candidates | std::views::transform(marks) | std::views::join)
-                          | std::views::filter([&limit](const Candidate& candidate) { return limit.Includes(candidate.value); })
-                          | std::ranges::to<std::vector>();
-            const boost::scope::scope_exit restored{[&, asked = trial[component]] noexcept { trial[component] = asked; }};
-            std::ranges::for_each(points, [&](Candidate& candidate) {
-                trial[component] = candidate.value;
-                candidate.point = projected();
-            });
-            return points;
+            const auto locate = [&](Candidate candidate) {
+                const auto changed = [&](const rhino_motion& motion) {
+                    std::array<double, scene::plane_components> values{};
+                    const auto read = scene::indices_of(motion.components) | std::views::take(values.size());
+                    std::ranges::transform(read, values.begin(), [&](std::uint32_t index) { return index == component ? candidate.value : trial[index]; });
+                    return motion_of(base, motion, std::span{values}.first(read.size()));
+                };
+                return Candidate{.value = candidate.value, .landmark = candidate.landmark, .ruler = candidate.ruler, .point = projected(placement_of(varied, changed))};
+            };
+            return std::views::concat(landmarks(row.landmarks, 1.0),
+                       landmarks(opposite, -1.0),
+                       rest | std::views::transform([](double value) { return Candidate{.value = value}; }),
+                       drag.candidates | std::views::transform(marks) | std::views::join)
+                   | std::views::filter([&limit](const Candidate& candidate) { return limit.Includes(candidate.value); })
+                   | std::views::transform(locate)
+                   | std::ranges::to<std::vector>();
         });
         const auto closest = std::ranges::fold_left(anchors.points, std::optional<std::pair<double, const Candidate*>>{}, [&](const auto& best, const Candidate& candidate) {
             const double distance = candidate.point.DistanceTo(origin);

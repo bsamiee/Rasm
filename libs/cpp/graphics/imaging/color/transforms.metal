@@ -9,11 +9,7 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 
-#define INSTANTIATE_VISIBLE(name, form, ...) template [[host_name(name)]] [[visible]] decltype(form<__VA_ARGS__>) form<__VA_ARGS__>
-
-#define INSTANTIATE_COLOR_STEP(name, applied) \
-    INSTANTIATE_STITCHABLE(name, rgb_step, applied); \
-    INSTANTIATE_VISIBLE("color_step_" name, rgb_visible, applied)
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 constant bool cube3d_tetrahedral [[function_constant(0)]];
 constant bool aces_inverted [[function_constant(1)]];
@@ -27,87 +23,73 @@ inline auto stepped(const float4 color, const device uchar* const step, float3 (
     return float4(applied(color.rgb, parameters_of<Parameters>(step)...), color.a);
 }
 
-template <auto& Applied>
-[[stitchable]] auto rgb_step(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return stepped(color, step, Applied);
-}
-
-template <auto& Applied>
-[[visible]] auto rgb_visible(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return stepped(color, step, Applied);
+template <typename... Parameters>
+inline auto stepped(const float4 color, const device uchar* const step, float4 (&applied)(float4, Parameters...)) -> float4 {
+    return applied(color, parameters_of<Parameters>(step)...);
 }
 
 inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
 
-inline auto aces_forward_applied(const float3 color, const Aces_parameters parameters) -> float3 { return aces_output<false>(parameters.rendering, parameters.tables, color); }
-
-inline auto aces_inverse_applied(const float3 color, const Aces_parameters parameters) -> float3 { return aces_output<true>(parameters.rendering, parameters.tables, color); }
-
+template <bool Inverted>
 inline auto aces_applied(const float3 color, const Aces_parameters parameters) -> float3 {
-    const bool inverted = is_function_constant_defined(aces_inverted) ? aces_inverted : parameters.inverted != 0U;
-    return inverted ? aces_inverse_applied(color, parameters) : aces_forward_applied(color, parameters);
+    return aces_output<Inverted>(parameters.rendering, parameters.tables, color);
 }
 
-inline auto film_transformed(const float4 color, const device uchar* const step) -> float4 { return metal::all(color == 0.0F) ? color : stepped(color, step, film_applied); }
+inline auto film_transformed(const float4 color, const Film_parameters parameters) -> float4 { return metal::all(color == 0.0F) ? color : float4(film_applied(color.rgb, parameters), color.a); }
 
 template <bool Premultiply>
-[[visible]] auto alpha_visible(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
+inline auto alpha_applied(const float4 color) -> float4 {
     return Premultiply ? premultiply_translucent(color) : unpremultiply_translucent(color);
 }
 
-[[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply_translucent(color); }
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return premultiply_translucent(color); }
+template <auto& Applied>
+[[stitchable]] auto color_step(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
+    return stepped(color, step, Applied);
+}
 
-INSTANTIATE_COLOR_STEP("cube", cube_applied);
-INSTANTIATE_COLOR_STEP("cube3d", cube3d_applied);
-INSTANTIATE_COLOR_STEP("channel_curve", channel_curve_applied);
-INSTANTIATE_COLOR_STEP("range", range_applied);
-INSTANTIATE_COLOR_STEP("cdl", cdl_applied);
+#define INSTANTIATE_RGB(name) INSTANTIATE_STITCHABLE(#name, color_step, name##_applied)
 
-INSTANTIATE_COLOR_STEP("affine", affine_applied);
-
-INSTANTIATE_COLOR_STEP("log", log_applied);
-INSTANTIATE_COLOR_STEP("exponent", exponent_applied);
-INSTANTIATE_COLOR_STEP("transfer_gamma", transfer_gamma_applied);
-INSTANTIATE_COLOR_STEP("transfer_pq", transfer_pq_applied);
-INSTANTIATE_COLOR_STEP("transfer_hlg", transfer_hlg_applied);
-INSTANTIATE_COLOR_STEP("transfer_aces_cc", transfer_aces_cc_applied);
-INSTANTIATE_COLOR_STEP("transfer_log", transfer_log_applied);
-
-INSTANTIATE_COLOR_STEP("gamut_compression", gamut_compression_applied);
-INSTANTIATE_COLOR_STEP("gamut_check", gamut_check_applied);
-
-INSTANTIATE_COLOR_STEP("primary", primary_applied);
-INSTANTIATE_COLOR_STEP("tone", tone_applied);
-INSTANTIATE_COLOR_STEP("rgb_curve", rgb_curve_applied);
-INSTANTIATE_COLOR_STEP("hue_curve", hue_curve_applied);
-INSTANTIATE_COLOR_STEP("hue_range", hue_range_applied);
-INSTANTIATE_COLOR_STEP("hue_weight", hue_weight_applied);
-INSTANTIATE_COLOR_STEP("wheels", wheels_applied);
-INSTANTIATE_COLOR_STEP("ramp", ramp_applied);
-
-INSTANTIATE_COLOR_STEP("tone_curve_sigmoid", tone_curve_sigmoid_applied);
-INSTANTIATE_COLOR_STEP("tone_curve_segmented", tone_curve_segmented_applied);
-INSTANTIATE_COLOR_STEP("tone_curve_drago", tone_curve_drago_applied);
-INSTANTIATE_COLOR_STEP("tone_curve_reinhard", tone_curve_reinhard_applied);
-INSTANTIATE_COLOR_STEP("tone_curve_reinhard_extended", tone_curve_reinhard_extended_applied);
-INSTANTIATE_COLOR_STEP("tone_curve_hable", tone_curve_hable_applied);
-INSTANTIATE_COLOR_STEP("eetf", eetf_applied);
-INSTANTIATE_COLOR_STEP("negative_desaturation", negative_desaturation_applied);
-INSTANTIATE_COLOR_STEP("pbr_neutral", pbr_neutral_applied);
-INSTANTIATE_COLOR_STEP("photoreceptor", photoreceptor_applied);
-
-[[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return film_transformed(color, step); }
-
-INSTANTIATE_COLOR_STEP("aces_fitted", aces_fitted_applied);
-INSTANTIATE_COLOR_STEP("aces_forward", aces_forward_applied);
-INSTANTIATE_COLOR_STEP("aces_inverse", aces_inverse_applied);
-
-INSTANTIATE_VISIBLE("color_step_unpremultiply", alpha_visible, false);
-INSTANTIATE_VISIBLE("color_step_premultiply", alpha_visible, true);
-
-[[visible]] auto color_step_film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return film_transformed(color, step); }
+INSTANTIATE_RGB(cube);
+INSTANTIATE_RGB(cube3d);
+INSTANTIATE_RGB(channel_curve);
+INSTANTIATE_RGB(range);
+INSTANTIATE_RGB(cdl);
+INSTANTIATE_RGB(affine);
+INSTANTIATE_RGB(log);
+INSTANTIATE_RGB(exponent);
+INSTANTIATE_RGB(transfer_gamma);
+INSTANTIATE_RGB(transfer_pq);
+INSTANTIATE_RGB(transfer_hlg);
+INSTANTIATE_RGB(transfer_aces_cc);
+INSTANTIATE_RGB(transfer_log);
+INSTANTIATE_RGB(gamut_compression);
+INSTANTIATE_RGB(gamut_check);
+INSTANTIATE_RGB(primary);
+INSTANTIATE_RGB(tone);
+INSTANTIATE_RGB(rgb_curve);
+INSTANTIATE_RGB(hue_curve);
+INSTANTIATE_RGB(hue_range);
+INSTANTIATE_RGB(hue_weight);
+INSTANTIATE_RGB(wheels);
+INSTANTIATE_RGB(ramp);
+INSTANTIATE_RGB(tone_curve_sigmoid);
+INSTANTIATE_RGB(tone_curve_segmented);
+INSTANTIATE_RGB(tone_curve_drago);
+INSTANTIATE_RGB(tone_curve_reinhard);
+INSTANTIATE_RGB(tone_curve_reinhard_extended);
+INSTANTIATE_RGB(tone_curve_hable);
+INSTANTIATE_RGB(eetf);
+INSTANTIATE_RGB(negative_desaturation);
+INSTANTIATE_RGB(pbr_neutral);
+INSTANTIATE_RGB(photoreceptor);
+INSTANTIATE_RGB(aces_fitted);
+INSTANTIATE_STITCHABLE("aces_forward", color_step, aces_applied<false>);
+INSTANTIATE_STITCHABLE("aces_inverse", color_step, aces_applied<true>);
+INSTANTIATE_STITCHABLE("film", color_step, film_transformed);
+INSTANTIATE_STITCHABLE("unpremultiply", color_step, alpha_applied<false>);
+INSTANTIATE_STITCHABLE("premultiply", color_step, alpha_applied<true>);
 
 [[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -127,37 +109,40 @@ INSTANTIATE_VISIBLE("color_step_premultiply", alpha_visible, true);
     const uint2 position = grid_position(origin);
     const uint2 extent = texture_extent(output);
 
-    const struct {
+    struct Stage {
         float4 color;
         const device uchar* record;
-    } initial{input.read(position), steps};
+    };
 
-    const auto executed = fold(0U, step_count, 1U, initial, [&](const uint index, const auto current) {
-        const auto [color, record] = current;
-        return decltype(current){table[step_indices[index]](color, position, extent, record), next_record(record)};
+    const auto executed = fold(0U, step_count, 1U, Stage{input.read(position), steps}, [&](const uint index, const Stage prior) {
+        const auto record = index == 0U ? steps : next_record(prior.record);
+        return Stage{table[step_indices[index]](prior.color, position, extent, record), record};
     });
     output.write(executed.color, position);
 }
 
-[[kernel]] void color_cube3d(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Cube3d_parameters& parameters [[buffer(0)]],
-    constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
-    const float4 color = input.read(position);
-    const bool tetrahedral = is_function_constant_defined(cube3d_tetrahedral) ? cube3d_tetrahedral : parameters.interpolation == lut_interpolation_code_tetrahedral;
-    const float3 mapped = tetrahedral ? cube3d_sampled<true>(color.rgb, parameters) : cube3d_sampled<false>(color.rgb, parameters);
-    output.write(float4(mapped, color.a), position);
+static inline auto specialized(const float3 color, const Cube3d_parameters parameters) -> float3 {
+    return is_function_constant_defined(cube3d_tetrahedral) ? (cube3d_tetrahedral ? cube3d_sampled<true>(color, parameters) : cube3d_sampled<false>(color, parameters))
+                                                            : cube3d_applied(color, parameters);
 }
 
-[[kernel]] void color_aces(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+static inline auto specialized(const float3 color, const Aces_parameters parameters) -> float3 {
+    const bool inverted = is_function_constant_defined(aces_inverted) ? aces_inverted : parameters.inverted != 0U;
+    return inverted ? aces_applied<true>(color, parameters) : aces_applied<false>(color, parameters);
+}
+
+template <typename Parameters>
+[[kernel]] void color_transform(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Aces_parameters& parameters [[buffer(0)]],
+    constant Parameters& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
     const float4 color = input.read(position);
-    output.write(float4(aces_applied(color.rgb, parameters), color.a), position);
+    output.write(float4(specialized(color.rgb, parameters), color.a), position);
 }
+
+INSTANTIATE_KERNEL("color_cube3d", color_transform, Cube3d_parameters);
+INSTANTIATE_KERNEL("color_aces", color_transform, Aces_parameters);
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {
     output.write(float4(parameters.color), grid_position(origin));

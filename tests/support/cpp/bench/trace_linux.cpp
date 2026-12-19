@@ -119,7 +119,7 @@ extern "C" void bench_trace_contended(std::uint64_t interval) noexcept {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto bench::trace_hooked() noexcept -> bool {
-    const auto native_dependencies = []() static noexcept {
+    const auto native_dependencies = [] static noexcept {
         const auto libc = image_of(function_address(&__libc_malloc));
         return libc.holds(function_address(&malloc_usable_size)) && libc.holds(function_address(&pthread_mutex_trylock));
     };

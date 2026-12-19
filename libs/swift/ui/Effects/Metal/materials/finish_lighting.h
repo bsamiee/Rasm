@@ -12,21 +12,16 @@
 
 template <typename Pattern>
 static inline auto analytic_height(const Pattern) -> bool {
-    return metal::is_same_v<Pattern, Fabric> || metal::is_same_v<Pattern, Paper>;
+    return metal::is_same_v<Pattern, Fabric> || metal::is_same_v<Pattern, Paper> || metal::is_same_v<Pattern, Metal_flake>;
 }
 
 template <typename Pattern, typename Sample>
 static inline auto material_differentials(const Pattern pattern, const Surface_location at, const Surface_material surface, const Sample sampled) -> metal::float2x2 {
     const auto analytic = [&] {
         const float2 derivative = at.differential(surface.height_gradient.xyz);
-        return metal::float2x2(derivative, derivative);
+        return metal::float2x2(derivative, metal::is_same_v<Pattern, Metal_flake> ? sampled()[1] : derivative);
     };
     return analytic_height(pattern) ? analytic() : sampled();
-}
-
-template <typename Sample>
-static inline auto material_differentials(const Metal_flake, const Surface_location at, const Surface_material surface, const Sample sampled) -> metal::float2x2 {
-    return metal::float2x2(at.differential(surface.height_gradient.xyz), sampled()[1]);
 }
 
 static inline auto layered_material(const float4 source, const float3 color, const float coverage, const float opacity) -> float4 {
@@ -50,10 +45,10 @@ static inline auto pattern_color(const Pattern pattern, const Surface_material s
     return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, surface_axes(at)));
 }
 
-template <typename Illuminate>
-static inline auto mixture_color(const float2 coverage, const Illuminate illuminate) -> float3 {
-    const auto term = [&](const uint i) { return coverage[i] > 0.0F ? coverage[i] * illuminate(i) : float3(0.0F); };
-    return safe_div(term(0U) + term(1U), float3(coverage.x + coverage.y));
+template <typename First, typename Second>
+static inline auto mixture_color(const float2 coverage, const First first, const Second second) -> float3 {
+    const auto term = [](const float share, const auto illuminate) { return share > 0.0F ? share * illuminate() : float3(0.0F); };
+    return safe_div(term(coverage.x, first) + term(coverage.y, second), float3(coverage.x + coverage.y));
 }
 
 static inline auto pattern_color(
@@ -62,37 +57,35 @@ static inline auto pattern_color(
     const float4 particle = unpremultiply(metal::mix(premultiply(pattern.record.dark), premultiply(pattern.record.light), surface.features.z));
     const auto axes = surface_axes(at);
     const float4 binder_color = pattern.record.binder;
-    return mixture_color(float2((1.0F - coverage) * binder_color.a, coverage * particle.a), [&](const uint i) {
-        const auto binder = [&] {
-            auto sample = field.material().built(binder_color, 0.0F, field.finish.roughness);
-            sample.metalness = 0.0F;
-            return finish_color(sample, {relief.frame, relief.frame[2], relief.coat}, field, chart_moment(sample.orientation, axes));
-        };
-        const auto flake = [&] {
-            const float variance = safe_div(surface.features.w, coverage);
-            const float roughness = variance_roughness(pattern.record.flake_roughness, variance);
-            const auto sample = field.material().built(particle, surface.height, roughness, surface.features, surface.orientation, surface.anisotropy_weight, 1.0F);
-            return finish_color(sample, relief, field, chart_moment(sample.orientation, axes));
-        };
-        return i == 0U ? binder() : flake();
-    });
+    const auto binder = [&] {
+        auto sample = field.material().built(binder_color, 0.0F, field.finish.roughness);
+        sample.metalness = 0.0F;
+        return finish_color(sample, {relief.frame, relief.frame[2], relief.coat}, field, chart_moment(sample.orientation, axes));
+    };
+    const auto flake = [&] {
+        const float roughness = variance_roughness(pattern.record.flake_roughness, safe_div(surface.features.w, coverage));
+        const auto sample = field.material().built(particle, surface.height, roughness, surface.features, surface.orientation, surface.anisotropy_weight, 1.0F);
+        return finish_color(sample, relief, field, chart_moment(sample.orientation, axes));
+    };
+    return mixture_color(float2((1.0F - coverage) * binder_color.a, coverage * particle.a), binder, flake);
 }
 
 static inline auto pattern_color(
     const Fabric pattern, const Fabric::Yarns yarns, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location geometry) -> float3 {
-    const metal::array<float4, 2> fibers{pattern.record.warp, pattern.record.weft};
+    const metal::float2x4 tints(pattern.record.warp, pattern.record.weft);
     const auto axes = surface_axes(at);
-    return mixture_color(yarns.areas * float2(fibers[0].a, fibers[1].a), [&](const uint i) {
-        const float4 color = fibers[i] * float4(float3(yarns.dye[i]), 1.0F);
-        const float2 rise = field.finish.relief_strength * at.differential(float3(yarns.slope[int(i)], 0.0F));
-        const auto shape = surface_relief(geometry, relief.frame, metal::float2x2(rise, rise));
-        const auto fiber = field.material().built(color, yarns.surface.height, yarns.roughness[i]);
-        return finish_color(fiber, shape, field, chart_moment(yarns.orientation[int(i)], axes));
-    });
+    const auto fiber = [&](const int yarn) {
+        return [&, yarn] {
+            const float2 rise = field.finish.relief_strength * at.differential(float3(yarns.slope[yarn], 0.0F));
+            const auto shape = surface_relief(geometry, relief.frame, metal::float2x2(rise, rise));
+            const auto sample = field.material().built(tints[yarn] * float4(float3(yarns.dye[yarn]), 1.0F), yarns.surface.height, yarns.roughness[yarn]);
+            return finish_color(sample, shape, field, chart_moment(yarns.orientation[yarn], axes));
+        };
+    };
+    return mixture_color(yarns.areas * float2(tints[0].a, tints[1].a), fiber(0), fiber(1));
 }
 
-static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const Surface_relief, const Illuminated_field field, const Surface_location, const Surface_location)
-    -> float3 {
-    const shader_finish_film film = field.finish.film;
-    return film_color(surface.color.rgb, pattern.record.cosine, {surface.features.x, film.refractive_index, film.substrate_index, film.strength});
+static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const Surface_relief, const Illuminated_field, const Surface_location, const Surface_location) -> float3 {
+    const auto [thickness, refractive_index, substrate_index, strength] = surface.features;
+    return film_color(surface.color.rgb, pattern.record.cosine, {thickness, refractive_index, substrate_index, strength});
 }

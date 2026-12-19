@@ -1,6 +1,5 @@
 #include "rhino/interactive/hosts/widgets.hpp"
 
-#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
@@ -51,22 +50,17 @@ enum class Membership : std::uint8_t { attached, detached, removed, released };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Feedback {
-    unsigned int getter;
-    ON_Xform xform;
-
-    auto operator==(const Feedback&) const -> bool = default;
-};
-
 struct Transform_event {
     ON_Xform xform;
-    rhino_display_event_kind kind;
+    std::optional<unsigned int> getter{};
+
+    auto operator==(const Transform_event&) const -> bool = default;
 };
 
 struct Transforms {
     std::vector<Transform_event> queued;
-    std::optional<Feedback> feedback;
-    bool delivering;
+    std::optional<Transform_event> feedback;
+    bool delivering{};
 };
 
 struct Departure {
@@ -80,7 +74,7 @@ struct Departure {
 struct Object_binding {
     std::weak_ptr<scene::Scene> display;
     std::weak_ptr<Widgets> widgets;
-    ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> associated;
+    ON_UuidList associated;
     std::flat_map<unsigned int, CRhinoObject*> members{};
     Transforms transforms{};
     std::optional<Departure> departure{};
@@ -96,6 +90,8 @@ struct Object_binding {
     auto hosted() const -> bool { return membership != Membership::released; }
 
     auto live() const -> bool { return membership == Membership::attached || membership == Membership::detached; }
+
+    auto owns(const CRhinoObject& candidate) const -> bool { return candidate.DocumentRuntimeSerialNumber() == document && (ON_UuidIsNil(object) || object == candidate.ModelObjectId()); }
 
     template <std::invocable Work>
     auto edit(Work perform) -> std::invoke_result_t<Work> {
@@ -159,36 +155,29 @@ auto raise(Object_binding& binding, rhino_display_event_kind kind, const ON_Xfor
 
 // --- [TRANSFORMS]
 
-auto undelivered(const std::shared_ptr<Object_binding>& binding) -> std::optional<std::shared_ptr<Object_binding>> {
-    return binding && !binding->transforms.delivering && !binding->transforms.queued.empty() ? std::optional{binding} : std::nullopt;
+auto publish_transforms(const std::weak_ptr<Object_binding>& held) -> void {
+    const auto live = held.lock();
+    std::ranges::for_each(values::borrowed(live.get()), [](Object_binding& binding) {
+        auto& state = binding.transforms;
+        const bool previous = std::exchange(state.delivering, true);
+        const auto restored = boost::scope::make_scope_exit([&state, previous] noexcept { state.delivering = previous; });
+        std::ranges::for_each(std::exchange(state.queued, {}),
+            [&binding](const Transform_event& event) { raise(binding, event.getter ? rhino_display_event_kind_transforming : rhino_display_event_kind_transformed, event.xform); });
+    });
 }
 
-auto post_transforms(const std::shared_ptr<Object_binding>& binding) -> void;
-
-auto publish_transforms(const std::shared_ptr<Object_binding>& binding) -> void {
-    const auto deliver = [&binding, &transforms = binding->transforms] {
-        transforms.delivering = true;
-        const auto restored = boost::scope::make_scope_exit([&transforms] noexcept { transforms.delivering = false; });
-        const auto pending = std::exchange(transforms.queued, {});
-        std::ranges::for_each(pending, [&binding](const Transform_event& event) { raise(*binding, event.kind, event.xform); });
+auto queue_transform(std::shared_ptr<Object_binding> binding, const Transform_event& event) -> void {
+    auto& state = binding->transforms;
+    const auto enqueue = [&] {
+        const bool first = state.queued.empty();
+        const bool replaces = event.getter && !first && state.queued.back().getter == event.getter;
+        (replaces ? state.queued.back() : state.queued.emplace_back()) = event;
+        state.feedback = event.getter ? std::optional{event} : std::nullopt;
+        return first || (!event.getter && !state.delivering) ? std::optional{std::weak_ptr{binding}} : std::nullopt;
     };
-    deliver();
-    std::ranges::for_each(undelivered(binding), post_transforms);
-}
-
-auto post_transforms(const std::shared_ptr<Object_binding>& binding) -> void {
-    values::post([held = std::weak_ptr{binding}] { std::ranges::for_each(undelivered(held.lock()), publish_transforms); });
-}
-
-auto queue_transform(const std::shared_ptr<Object_binding>& binding, rhino_display_event_kind kind, const ON_Xform& xform) -> void {
-    std::vector<Transform_event>& queued = binding->transforms.queued;
-    const bool first = queued.empty();
-    const bool committed = kind == rhino_display_event_kind_transformed;
-    const bool supersedes = !first && !committed && queued.back().kind == kind;
-    queued.erase(queued.end() - (supersedes ? 1 : 0), queued.end());
-    queued.emplace_back(xform, kind);
-    const auto due = [&] { return committed || first ? undelivered(binding) : std::nullopt; };
-    std::ranges::for_each(due(), committed ? publish_transforms : post_transforms);
+    const auto ready = state.feedback == event ? std::nullopt : enqueue();
+    std::ranges::for_each(
+        ready, [&](const std::weak_ptr<Object_binding>& held) { event.getter || state.delivering ? values::post(std::bind_front(publish_transforms, held)) : publish_transforms(held); });
 }
 
 // --- [DOCUMENT]
@@ -202,10 +191,6 @@ auto active_object(const Object_binding& binding) -> std::optional<CRhinoObject&
 constexpr values::Correspondence departures{
     values::Row{.encoded = rhino_display_event_kind_detached, .decoded = Membership::detached}, values::Row{.encoded = rhino_display_event_kind_removed, .decoded = Membership::removed}
 };
-
-auto vacated(const std::shared_ptr<Object_binding>& binding) -> std::optional<std::shared_ptr<Object_binding>> {
-    return binding->hosted() && binding->members.empty() ? std::optional{binding} : std::nullopt;
-}
 
 auto reconcile(const std::shared_ptr<Object_binding>& binding) -> void {
     values::post([held = std::weak_ptr{binding}] {
@@ -302,7 +287,8 @@ public:
         values::contain([this] {
             std::ranges::for_each(member_, [this](unsigned int serial) {
                 binding_->members.erase(serial);
-                std::ranges::for_each(vacated(binding_), reconcile);
+                const auto vacated = values::borrowed(binding_->hosted() && binding_->members.empty() ? &binding_ : nullptr);
+                std::ranges::for_each(vacated, reconcile);
             });
         });
     }
@@ -325,14 +311,13 @@ public:
     }
 
     auto ShortDescription(bool plural) const -> const wchar_t* override {
-        const std::optional<std::reference_wrapper<const ON_wString>> interned =
-            values::contain(std::optional<std::reference_wrapper<const ON_wString>>{}, [this, plural] -> std::optional<std::reference_wrapper<const ON_wString>> {
-                const std::optional<scene::List_access> shown = access();
-                const std::shared_ptr<Widgets> widgets = binding_->widgets.lock();
-                const rhino_range name = shown ? (plural ? shown->list->rows->plural : shown->list->rows->singular) : rhino_range{};
-                return widgets != nullptr && name.count != 0U ? std::optional{std::cref(widgets->intern(scene::text_of(*shown->list->rows, name)))} : std::nullopt;
-            });
-        return interned ? static_cast<const wchar_t*>(interned->get()) : L"";
+        const auto interned = values::contain(std::nullopt, [this, plural] -> std::optional<const ON_wString&> {
+            const auto shown = access();
+            const auto widgets = binding_->widgets.lock();
+            const rhino_range name = shown ? (plural ? shown->list->rows->plural : shown->list->rows->singular) : rhino_range{};
+            return widgets && name.count != 0U ? values::borrowed(&widgets->intern(scene::text_of(*shown->list->rows, name))) : std::nullopt;
+        });
+        return interned ? static_cast<const wchar_t*>(*interned) : L"";
     }
 
     // --- [DISPLAY]
@@ -405,8 +390,7 @@ public:
                     .value_or(nullptr);
             };
             return values::require(enabled && access(), values::Rhino_error::declined)
-                .and_then([&] { return enable(*this, binding_->display, binding_->list, binding_->grips, gestures::hold_inputs, dropped, now); })
-                .transform([](std::reference_wrapper<CRhinoObjectGrips>) {})
+                .and_then([&] { return enable(*this, binding_->grips, {.display = binding_->display, .list = binding_->list, .drop = dropped, .inputs = gestures::hold_inputs}, now); })
                 .or_else([&](values::Rhino_error) {
                     Base::EnableGrips(enabled);
                     return std::expected<void, values::Rhino_error>{};
@@ -417,13 +401,12 @@ public:
 protected:
     // --- [NOTIFICATIONS]
 
-    auto enter_document(scene::Clock::time_point now) -> void {
+    auto added() -> void {
+        const auto now = scene::Clock::now();
         values::contain([this] {
-            const ON_UUID id = this->ModelObjectId();
-            const bool owns = binding_->hosted() && this->DocumentRuntimeSerialNumber() == binding_->document && (ON_UuidIsNil(binding_->object) || binding_->object == id);
-            const auto claimed = [&] { return owns ? std::optional{this->RuntimeSerialNumber()} : std::nullopt; };
-            std::ranges::for_each(claimed(), [&](unsigned int serial) {
-                binding_->object = id;
+            const auto claimed = binding_->hosted() && binding_->owns(*this) ? std::optional{this->RuntimeSerialNumber()} : std::nullopt;
+            std::ranges::for_each(claimed, [&](unsigned int serial) {
+                binding_->object = this->ModelObjectId();
                 binding_->members.try_emplace(serial, this);
                 member_ = serial;
                 reconcile(binding_);
@@ -434,13 +417,7 @@ protected:
             Base::AddToDocNotification();
             std::ranges::for_each(std::exchange(pending_drop_, std::nullopt), [this, now](Pending_drop& pending) {
                 const std::shared_ptr<Object_binding> binding = binding_;
-                const auto land = [&] {
-                    const std::shared_ptr<scene::List> list = pending.held->list;
-                    return binding->edit([&] { return gestures::drop(std::move(pending.held), now); }).or_else([&list](values::Rhino_error refusal) -> std::expected<void, values::Rhino_error> {
-                        scene::redraw(*list);
-                        return std::unexpected{refusal};
-                    });
-                };
+                const auto land = [&] { return binding->edit([&] { return gestures::drop(std::move(pending.held), now); }); };
                 const auto remove = [this] {
                     values::post(std::bind_front(delete_object, this->DocumentRuntimeSerialNumber(), this->RuntimeSerialNumber()));
                     return std::expected<void, values::Rhino_error>{};
@@ -450,7 +427,7 @@ protected:
         });
     }
 
-    auto leave_document() -> void {
+    auto removed() -> void {
         values::contain([this] {
             const auto leaving = [this] { return binding_->hosted() && member_ ? std::optional{this->IsSelected()} : std::nullopt; };
             std::ranges::for_each(leaving(), [this](int selected) {
@@ -471,9 +448,8 @@ protected:
     }
 
     auto access() const -> std::optional<scene::List_access> {
-        const unsigned int document = this->DocumentRuntimeSerialNumber();
-        const bool owns = document == 0U || (document == binding_->document && (ON_UuidIsNil(binding_->object) || this->ModelObjectId() == binding_->object));
-        return owns && binding_->live() ? scene::access_of(binding_->display, binding_->list) : std::nullopt;
+        const bool owned = this->DocumentRuntimeSerialNumber() == CRhinoDoc::NullRuntimeSerialNumber || binding_->owns(*this);
+        return owned && binding_->live() ? scene::access_of(binding_->display, binding_->list) : std::nullopt;
     }
 
     auto binding() const noexcept -> const std::shared_ptr<Object_binding>& { return binding_; }
@@ -532,7 +508,7 @@ public:
 
     // --- [ASSOCIATION]
 
-    auto IsAssociatedWithObject(const CRhinoObject& object) const -> bool override { return binding()->associated.contains(object.ModelObjectId()); }
+    auto IsAssociatedWithObject(const CRhinoObject& object) const -> bool override { return binding()->associated.FindUuid(object.ModelObjectId()); }
 
     auto host_in(const Widgets& widgets) const -> std::optional<rhino_handle> { return binding()->widgets.lock().get() == &widgets ? std::optional{binding()->host} : std::nullopt; }
 
@@ -543,24 +519,14 @@ public:
     auto VetoTransformObject(CRhinoDoc&, bool deletes, bool, bool) const -> bool override { return !deletes; }
 
     auto ApplyTransformation(const ON_Xform& xform) -> void override {
-        values::contain([this, &xform] {
-            const auto held = binding();
-            held->transforms.feedback.reset();
-            queue_transform(held, rhino_display_event_kind_transformed, xform);
-        });
+        values::contain([&] { queue_transform(binding(), {.xform = xform}); });
     }
 
     auto ComputeFeedback(const ON_Xform& xform) const -> void override {
         values::contain([&] {
-            const auto held = binding();
-            const auto* const document = CRhinoDoc::FromRuntimeSerialNumber(held->document);
-            const auto* const getter = document == nullptr ? nullptr : document->InGetPoint();
-            const Feedback feedback{.getter = getter == nullptr ? 0U : getter->SerialNumber(), .xform = xform};
-            const auto changed_feedback = [&] { return held->transforms.feedback == feedback ? std::nullopt : std::optional{feedback}; };
-            std::ranges::for_each(changed_feedback(), [&](const Feedback& changed) {
-                held->transforms.feedback = changed;
-                queue_transform(held, rhino_display_event_kind_transforming, xform);
-            });
+            const auto* const document = CRhinoDoc::FromRuntimeSerialNumber(binding()->document);
+            const auto* const getter = document ? document->InGetPoint() : nullptr;
+            queue_transform(binding(), {.xform = xform, .getter = getter ? getter->SerialNumber() : 0U});
         });
     }
 
@@ -605,11 +571,9 @@ public:
     auto UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void override {}
 
 protected:
-    // --- [NOTIFICATIONS]
+    auto AddToDocNotification() -> void override { added(); }
 
-    auto AddToDocNotification() -> void override { enter_document(scene::Clock::now()); }
-
-    auto DeleteFromDocNotification() -> void override { leave_document(); }
+    auto DeleteFromDocNotification() -> void override { removed(); }
 
 private:
     std::reference_wrapper<const ON_ClassId> geometry_;
@@ -623,17 +587,15 @@ public:
 
     // --- [DOCUMENT]
 
+    auto AddToDocNotification() -> void override { added(); }
+
+    auto DeleteFromDocNotification() -> void override { removed(); }
+
     static auto insert(CRhinoDoc& document, const std::shared_ptr<Object_binding>& binding, const Widgets& widgets, std::optional<const ON_3dmObjectAttributes&> attributes)
         -> std::expected<ON_UUID, values::Rhino_error> {
         auto made = std::make_unique<Defined_phantom_object>(binding, widgets.phantom(), attributes ? *attributes : document.DefaultObjectAttributes());
         return values::require(document.AddObject(made.get()), values::Rhino_error::declined).transform([&] { return made.release()->ModelObjectId(); });
     }
-
-    // --- [NOTIFICATIONS]
-
-    auto AddToDocNotification() -> void override { enter_document(scene::Clock::now()); }
-
-    auto DeleteFromDocNotification() -> void override { leave_document(); }
 
 private:
     auto Internal_DeepCopy() const -> ON_Object* override { return duplicate(*this).release(); }
@@ -659,7 +621,7 @@ private:
     auto execute(const CRhinoDoc& document, scene::Clock::time_point now) -> CRhinoCommand::result {
         auto pending = slot_->pending.extract(document.RuntimeSerialNumber());
         const std::shared_ptr<Object_binding> binding = pending.empty() ? nullptr : pending.mapped().binding.lock();
-        const auto target = binding && binding->hosted() && active_object(*binding) ? scene::access_of(binding->display, binding->list) : std::nullopt;
+        const auto target = binding && active_object(*binding) ? hosted_list(*binding) : std::nullopt;
         const auto eligible = [&] {
             const auto& parts = target->list->rows->parts;
             const auto part = pending.mapped().part;
@@ -672,9 +634,9 @@ private:
                 const std::uint32_t at = pending.mapped().part;
                 const std::shared_ptr<const scene::Rows> rows = list.rows;
                 const rhino_part& part = rows->parts[at];
-                std::expected<gestures::Hold, values::Rhino_error> pressed =
-                    part.input.kind == rhino_input_kind_hold ? gestures::press(shown.list, at, scene::viewless(list, now).placements[at].frame.origin, document.RuntimeSerialNumber(), now)
-                                                             : gestures::press(shown.list, std::span{&part.input.component, 1U}, document.RuntimeSerialNumber());
+                const auto serial = document.RuntimeSerialNumber();
+                auto pressed = part.input.kind == rhino_input_kind_hold ? gestures::press(shown.list, at, {.point = scene::viewless(list, now).placements[at].frame.origin, .at = now}, serial)
+                                                                        : gestures::press(shown.list, std::span{&part.input.component, 1U}, serial);
                 return std::move(pressed)
                     .transform([&](gestures::Hold held) {
                         const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows->singular;
@@ -693,9 +655,12 @@ private:
             const std::uint32_t format_index = rows->components[component].format;
             ON_wString text = scene::format(*rows, rows->formats[format_index], list.values[component].current, document);
             const auto read = RhinoGetString(static_cast<const wchar_t*>(prompt), FALSE, text);
-            const auto parsed = read == CRhinoCommand::success ? parse_value(list, component, format_index, text, document) : std::unexpected{scene::Parse_error::invalid};
-            return parsed && binding.edit([&] { return gestures::apply_move(*held, component, *parsed, now); }) ? std::expected<void, CRhinoCommand::result>{}
-                                                                                                                : std::unexpected{read == CRhinoCommand::success ? CRhinoCommand::failure : read};
+            const auto apply = [&] {
+                const auto parsed = parse_value(list, component, format_index, text, document);
+                return parsed && binding.edit([&] { return gestures::apply_move(*held, component, *parsed, now); }) ? CRhinoCommand::success : CRhinoCommand::failure;
+            };
+            const auto result = read == CRhinoCommand::success ? apply() : read;
+            return result == CRhinoCommand::success ? std::expected<void, CRhinoCommand::result>{} : std::unexpected{result};
         };
         const auto entered = values::each(held->increments.keys(), apply_number);
         return entered ? binding.edit([&] { return gestures::result_of(gestures::drop(std::move(held), now)); }) : entered.error();
@@ -714,8 +679,7 @@ auto attach(scene::Scene& display, Widgets& widgets, const Grips& grips, rhino_h
                 const auto binding = std::make_shared<Object_binding>(Object_binding{
                     .display = display.weak_from_this(),
                     .widgets = widgets.weak_from_this(),
-                    .associated =
-                        associated | std::views::transform([](const rhino_uuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>(),
+                    .associated = object_ids(associated),
                     .grips = grips.id(),
                     .object = ON_nil_uuid,
                     .list = list,
@@ -751,17 +715,17 @@ Widgets::Widgets(const ON_UUID& product)
 auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, std::uint32_t part, std::uint64_t defined) -> ON_wString {
     const ON_UUID id = uuid_of(product_, "CRhinoCommand");
     const auto slot = values::Process_slots<Command_slot>::slot_for(id);
-    const auto register_command = [&] -> std::optional<ON_wString> {
+    const auto register_command = [&] -> std::optional<CRhinoCommand&> {
         const CRhinoPlugInRecord* const record = CRhinoPlugIn::GetLoadedPlugIn(product_);
         return values::borrowed(record == nullptr ? nullptr : record->PlugIn()).and_then([&](const CRhinoPlugIn& plugin) {
             const std::wstring letters =
                 std::wstring_view{plugin.PlugInName()} | std::views::filter([](wchar_t letter) { return std::iswalnum(static_cast<wint_t>(letter)) != 0; }) | std::ranges::to<std::wstring>();
             auto made = std::make_unique<Edit_command>(plugin, id, ON_wString{letters.c_str()} + L"EditValue", slot);
-            return RhinoApp().RegisterCommand(made.get()) != 0 ? std::optional{ON_wString{L"_-"} + made.release()->EnglishCommandName()} : std::nullopt;
+            return values::borrowed<CRhinoCommand>(RhinoApp().RegisterCommand(made.get()) != 0 ? made.release() : nullptr);
         });
     };
     slot->macro = slot->macro.or_else(
-        [&] { return values::borrowed(RhinoApp().FindCommand(id)).transform([](CRhinoCommand& existing) { return ON_wString{L"_-"} + existing.EnglishCommandName(); }).or_else(register_command); });
+        [&] { return values::borrowed(RhinoApp().FindCommand(id)).or_else(register_command).transform([](CRhinoCommand& command) { return ON_wString{L"_-"} + command.EnglishCommandName(); }); });
     return slot->macro
         .transform([&](const ON_wString& macro) {
             slot->pending.insert_or_assign(binding->document, Pending_edit{.binding = binding, .defined = defined, .part = part});
@@ -770,10 +734,7 @@ auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, std::uint32_t
         .value_or(ON_wString{});
 }
 
-auto Widgets::intern(const ON_wString& name) -> const ON_wString& {
-    const auto found = std::ranges::find(names_, name);
-    return found != names_.end() ? *found : names_.emplace_back(name);
-}
+auto Widgets::intern(const ON_wString& name) -> const ON_wString& { return *names_.insert(name).first; }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

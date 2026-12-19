@@ -67,7 +67,10 @@ function(fuzz_suite target)
     foreach(seed IN LISTS seeds)
         cmake_path(GET seed FILENAME input)
         set(case "${target}::${input}")
-        add_test(NAME "${case}" COMMAND ${target} ${fuzz_OPTIONS} -runs=1 -max_len=0 "${seed}")
+        add_test(
+            NAME "${case}"
+            COMMAND ${target} ${fuzz_OPTIONS} -runs=1 -max_len=0 "${seed}"
+        )
         set_tests_properties("${case}" PROPERTIES FIXTURES_SETUP "${target}::seeds" REQUIRED_FILES "${seed}")
     endforeach()
     add_test(

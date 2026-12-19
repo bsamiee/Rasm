@@ -106,4 +106,3 @@ static_assert(sizeof(shader_image_placement) == 32U && alignof(shader_image_plac
 static_assert(sizeof(shader_image_particle_motion) == 28U && alignof(shader_image_particle_motion) == 4U);
 static_assert(sizeof(shader_ribbon_domain) == 48U && alignof(shader_ribbon_domain) == 16U);
 static_assert(sizeof(shader_ribbon_style) == 64U && alignof(shader_ribbon_style) == 16U);
-static_assert(sizeof(shader_image_pairing) == 4U && alignof(shader_image_pairing) == 4U);

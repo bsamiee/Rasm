@@ -48,12 +48,12 @@ enum class Content : std::uint8_t { natural, flat, depth, normals, identities };
 inline constexpr std::uint32_t imaging_seed = 0x1A6E'2026U;
 inline constexpr MTLTextureUsage sampled_usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
 inline constexpr MTLTextureUsage render_usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-inline constexpr std::size_t texel_bytes = 4U * sizeof(float);
-inline constexpr std::size_t half_texel_bytes = 4U * sizeof(_Float16);
+inline constexpr std::size_t texel_bytes = sizeof(std::array<float, 4>);
+inline constexpr std::size_t half_texel_bytes = sizeof(std::array<_Float16, 4>);
 inline constexpr packed_float3 rec709_luminance{.x = 0.2126F, .y = 0.7152F, .z = 0.0722F};
 
-inline constexpr std::array<Extent, 3> resolutions{Extent{.width = 512U, .height = 512U}, Extent{.width = 1920U, .height = 1080U}, Extent{.width = 3840U, .height = 2160U}};
-inline constexpr std::array<Extent, 1> full_hd_only{Extent{.width = 1920U, .height = 1080U}};
+inline constexpr std::array full_hd_only{Extent{.width = 1920U, .height = 1080U}};
+inline constexpr std::array resolutions{Extent{.width = 512U, .height = 512U}, full_hd_only.front(), Extent{.width = 3840U, .height = 2160U}};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -66,6 +66,12 @@ struct Program_step {
     std::string function;
     std::vector<std::byte> record;
     std::vector<id<MTLAllocation>> reads{};
+};
+
+struct Filter_spec {
+    Content content{Content::natural};
+    std::size_t reads{1U};
+    std::size_t iterations{1U};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -92,32 +98,23 @@ auto generator_of(const test::metal::Compute_harness& harness,
     std::expected<id<MTLBuffer>, test::metal::Compute_error> second,
     std::size_t passes = 1U) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
-auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content = Content::natural) -> std::expected<Gpu_workload, test::metal::Compute_error>;
+auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
-auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Content content = Content::natural)
-    -> std::expected<Gpu_workload, test::metal::Compute_error>;
+auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Filter_spec spec = {}) -> std::expected<Gpu_workload, test::metal::Compute_error>;
 
 auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> metal_table_texture;
 
-inline auto empty_record_bytes(std::span<const std::byte> trailing = {}) -> std::vector<std::byte> {
-    const auto header =
-        std::bit_cast<std::array<std::byte, sizeof(metal_step_header)>>(metal_step_header{.stride = static_cast<std::uint32_t>(sizeof(metal_step_header) + trailing.size()), .reserved = {0U, 0U, 0U}});
-    return std::array<std::span<const std::byte>, 2>{header, trailing} | std::views::join | std::ranges::to<std::vector>();
-}
+auto record_bytes(std::span<const std::byte> body = {}, std::span<const std::byte> trailing = {}) -> std::vector<std::byte>;
 
 template <typename Payload>
     requires std::is_trivially_copyable_v<Payload>
 auto record_bytes(const Payload& payload, std::span<const std::byte> trailing = {}) -> std::vector<std::byte> {
-    constexpr std::array<std::byte, (sizeof(metal_step_header) - (sizeof(Payload) % sizeof(metal_step_header))) % sizeof(metal_step_header)> padding{};
-    const auto body = std::bit_cast<std::array<std::byte, sizeof(Payload)>>(payload);
-    return empty_record_bytes(std::array<std::span<const std::byte>, 3>{body, padding, trailing} | std::views::join | std::ranges::to<std::vector>());
+    return record_bytes(std::as_bytes(std::span{&payload, 1U}), trailing);
 }
 
 inline auto concat_records(std::span<const std::vector<std::byte>> records) -> std::vector<std::byte> { return records | std::views::join | std::ranges::to<std::vector>(); }
 
-inline auto step(std::string function, std::vector<id<MTLAllocation>> reads = {}) -> Program_step {
-    return {.function = std::move(function), .record = empty_record_bytes(), .reads = std::move(reads)};
-}
+inline auto step(std::string function, std::vector<id<MTLAllocation>> reads = {}) -> Program_step { return {.function = std::move(function), .record = record_bytes(), .reads = std::move(reads)}; }
 
 template <typename Payload>
     requires std::is_trivially_copyable_v<Payload>
@@ -192,8 +189,6 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
         }
     };
 }
-
-auto sort_group_of(std::uint32_t width) -> MTLSize;
 
 auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage>;
 

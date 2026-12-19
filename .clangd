@@ -1,53 +1,48 @@
 # --- [COMPILE_FLAGS] --------------------------------------------------------------------
 
 If:
-    PathMatch: ['(tests/)?libs/cpp/(graphics|rhino)/.*', tests/support/cpp/.*, tests/benchmarks/cpp/.*]
+    PathMatch: ['(tests/)?libs/cpp/(graphics|rhino)/.*', 'tests/(support|benchmarks)/cpp/.*']
 CompileFlags:
     CompilationDatabase: .cache/.build/cmake/xcode-lint
 ---
 If:
-    PathMatch: ['(tests/)?libs/cpp/.*\.h', 'tests/support/cpp/.*\.h', 'tests/benchmarks/cpp/.*\.h']
-CompileFlags:
-    Remove: [-include]
-    Add: [-xc-header, -std=c23]
----
-If:
-    PathMatch: [libs/cpp/data/.*, tests/libs/cpp/data/.*]
+    PathMatch: '(tests/)?libs/cpp/data/.*'
 CompileFlags:
     CompilationDatabase: .cache/.build/cmake/lint
 ---
 If:
-    PathMatch: [libs/typescript/macos/darwin/sdk\.cpp]
+    PathMatch: libs/typescript/macos/darwin/sdk\.cpp
 CompileFlags:
     CompilationDatabase: .artifacts/darwin
 ---
 If:
-    PathMatch: 'libs/swift/[^/]+/[^/]+/(include/.*\.h|[^/]+\.(c|h|m|mm))'
+    PathMatch: ['libs/swift/[^/]+/[^/]+/(include/.*\.h|[^/]+\.(c|h|mm?))', 'plugins/.*/templates/.*\.m']
 CompileFlags:
     CompilationDatabase: None
     Compiler: /usr/bin/clang
     BuiltinHeaders: QueryDriver
-    Add: [-Iinclude]
+    Add: [-Wall, -Werror, -ferror-limit=0]
 ---
 If:
-    PathMatch: 'libs/swift/[^/]+/[^/]+/(include/.*|[^/]+)\.h'
+    PathMatch: ['(tests/)?libs/cpp/.*\.h', 'tests/(support|benchmarks)/cpp/.*\.h', 'libs/swift/[^/]+/[^/]+/(include/.*|[^/]+)\.h']
 CompileFlags:
-    Add: [-x, c-header, -std=c23]
+    Remove: [-include, -x, '-std=*']
+    Add: [-xc-header, -std=c23]
 ---
 If:
     PathMatch: 'libs/swift/.*\.[cm]'
 CompileFlags:
-    Add: [-std=c23]
+    Add: [-Iinclude, -std=c23]
 ---
 If:
     PathMatch: 'libs/swift/.*\.mm?'
 CompileFlags:
-    Add: [-fobjc-arc, -fmodules]
+    Add: [-fobjc-arc, -fmodules, -nobuiltininc]
 ---
 If:
     PathMatch: 'libs/swift/.*\.mm'
 CompileFlags:
-    Add: [-std=c++26, -fno-cxx-modules]
+    Add: [-Iinclude, -std=c++26, -fno-cxx-modules]
 ---
 If:
     PathMatch: 'tests/.*/fixtures/cpp/.*\.cpp'
@@ -58,10 +53,7 @@ CompileFlags:
 If:
     PathMatch: 'plugins/.*/templates/.*\.m'
 CompileFlags:
-    CompilationDatabase: None
-    Compiler: /usr/bin/clang
-    BuiltinHeaders: QueryDriver
-    Add: [-fobjc-arc, -Wall, -Werror]
+    Add: [-fobjc-arc, -O2]
 ---
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 
@@ -74,6 +66,7 @@ Diagnostics:
 ---
 If:
     PathMatch: ['.*\.metal', '.*/Metal/.*\.h']
+    PathExclude: 'tests/libs/cpp/graphics/shading/math\.metal'
 Diagnostics:
     Suppress: '*'
 ---

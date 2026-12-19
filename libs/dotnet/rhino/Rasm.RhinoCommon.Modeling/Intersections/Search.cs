@@ -11,7 +11,11 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum DuplicateExtent { WholeCurves = 0, Segments = 1, Partial = 2 }
+public enum DuplicateExtent {
+    WholeCurves = (int)rhino_overlap_mode.whole_curves,
+    Segments = (int)rhino_overlap_mode.segments,
+    Partial = (int)rhino_overlap_mode.partial,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,23 +67,19 @@ public sealed record Duplicates(Plane Plane) {
             (Extent, objects.Count), static fate => (
                 fate.@object,
                 fate.entire,
-                toSeq(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count)).ToArray()),
+                LanguageExt.Seq.createRange(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count))),
                 Optional(Interop.CreateFromNativePointer((nint)fate.replacement) as Curve)),
             fates => {
                 rhino_overlap options = new() {
                     plane = Plane,
                     tolerance = tolerances.Absolute,
                     locked = Locked.IsEmpty ? null : (void*)locked.ConstPointer(),
-                    mode = Extent switch {
-                        DuplicateExtent.WholeCurves => rhino_overlap_mode.whole_curves,
-                        DuplicateExtent.Segments => rhino_overlap_mode.segments,
-                        DuplicateExtent.Partial => rhino_overlap_mode.partial,
-                    },
+                    mode = (rhino_overlap_mode)Extent,
                     locked_alone = LockedExclusive,
                     cancellation = cancellation,
                 };
                 return ModelingNative.rhino_overlaps_read((void*)geometries.ConstPointer(), &options, *fates);
-            }, objects, Locked, geometries, locked), token);
+            }, objects, Locked, geometries, locked), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
     }
 }
 
@@ -158,8 +158,8 @@ public static class Search {
 
     [SupportedOSPlatform("macos")]
     internal static unsafe Fin<Unit> Indexed(Seq<GeometryBase> geometry, CancellationToken token)
-        => toSeq(geometry.Where(static held => held is Curve or Mesh).Distinct<GeometryBase>(ReferenceEqualityComparer.Instance))
+        => toSeq(geometry.Where(static held => held is Curve or Surface or Mesh).Distinct<GeometryBase>(ReferenceEqualityComparer.Instance))
             .FoldM(unit, (_, held) => Native.Cancelable(cancellation =>
                 Native.Value<byte>(held.ObjectType, _ => ModelingNative.rhino_search_tree_build((void*)Interop.NativeGeometryConstPointer(held), cancellation), held), token)
-                .Map(static _ => unit)).As();
+                .Map(static _ => unit)).As().BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
 }

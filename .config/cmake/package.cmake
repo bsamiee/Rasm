@@ -39,6 +39,15 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/digest.cmake")
 
+# --- [FRAMEWORKS] -----------------------------------------------------------------------
+
+function(target_frameworks target scope)
+    foreach(framework IN LISTS ARGN)
+        find_library(${framework}_framework ${framework} NO_CACHE REQUIRED)
+        target_link_libraries(${target} ${scope} "$<BUILD_INTERFACE:${${framework}_framework}>" "$<INSTALL_INTERFACE:$<LINK_LIBRARY:FRAMEWORK,${framework}>>")
+    endforeach()
+endfunction()
+
 # --- [OPTIONS] --------------------------------------------------------------------------
 
 function(set_member_options)

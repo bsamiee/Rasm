@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport.Output;
 using Rhino;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
@@ -40,16 +39,11 @@ public closed record OverlayFormat {
     public sealed record Coverage : OverlayFormat;
     public sealed record Over(Memory2D<byte> Image) : OverlayFormat;
 
-    internal int PixelBytes => Native is rhino_overlay_format.coverage ? sizeof(byte) : sizeof(uint);
-
-    internal Option<ReadOnlyMemory2D<byte>> Seed
-        => this is Over { Image: var image } ? Some<ReadOnlyMemory2D<byte>>(image) : None;
-
-    internal rhino_overlay_format Native
+    internal (rhino_overlay_format Format, int PixelBytes, Option<ReadOnlyMemory2D<byte>> Seed) Layout
         => this switch {
-            Rgba => rhino_overlay_format.rgba,
-            Coverage => rhino_overlay_format.coverage,
-            Over => rhino_overlay_format.combined,
+            Rgba => (rhino_overlay_format.rgba, sizeof(uint), None),
+            Coverage => (rhino_overlay_format.coverage, sizeof(byte), None),
+            Over { Image: var image } => (rhino_overlay_format.combined, sizeof(uint), Some<ReadOnlyMemory2D<byte>>(image)),
         };
 }
 
@@ -58,46 +52,41 @@ public closed record OverlayFormat {
 [SupportedOSPlatform("macos")]
 public static class FrameOverlay {
     public static IO<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, OverlayFormat format)
-        => IO.lift(() => Draw(doc, camera.In(doc.ModelUnits), Guid.Empty, displayMode, features, format)).OnMainThread;
+        => IO.lift(() => Draw(doc, camera.In(doc.ModelUnits), None, displayMode, features, format)).OnMainThread;
 
     public static IO<Memory2D<byte>> Draw(RhinoDoc doc, CaptureRegistration registration, Guid displayMode, OverlayFeatures features, OverlayFormat format)
         => Viewports.With(doc, new ViewportTarget.Id(registration.Viewport), row =>
             from model in IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model, RhinoReason.Unsupported, registration.Viewport))
             from current in registration.Validate(doc, row.Viewport)
-            from drawn in IO.lift(() => Draw(doc, registration.Camera, registration.Viewport, displayMode, features, format))
+            from drawn in IO.lift(() => Draw(doc, registration.Camera, Some(registration.Viewport), displayMode, features, format))
             select drawn).OnMainThread;
 
     public static IO<TextureLease> Upload(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, TexturePool textures)
-        => Upload(Draw(doc, camera, displayMode, features, new OverlayFormat.Rgba()), camera.Pixels, textures);
+        => Upload(Draw(doc, camera, displayMode, features, new OverlayFormat.Rgba()), textures);
 
     public static IO<TextureLease> Upload(RhinoDoc doc, CaptureRegistration registration, Guid displayMode, OverlayFeatures features, TexturePool textures)
-        => Upload(Draw(doc, registration, displayMode, features, new OverlayFormat.Rgba()), registration.Window.Size, textures);
+        => Upload(Draw(doc, registration, displayMode, features, new OverlayFormat.Rgba()), textures);
 
-    private static IO<TextureLease> Upload(IO<Memory2D<byte>> draw, Size size, TexturePool textures)
-        => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-           from rows in draw
+    private static IO<TextureLease> Upload(IO<Memory2D<byte>> draw, TexturePool textures)
+        => from rows in draw
+           from extent in IO.lift(PixelExtent.Validated(rows.Width / sizeof(uint), rows.Height))
            from texture in IO.lift(() => rows.TryGetMemory(out Memory<byte> pixels)
                ? new PixelView(extent, rows.Width, DisplayPixelFormat.Rgba8, pixels.Span).Upload(textures)
-               : Fault.Of(RhinoReason.Mismatched, size))
+               : Fault.Of(RhinoReason.Mismatched, extent))
            select texture;
 
-    private static unsafe Fin<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid viewport, Guid displayMode, OverlayFeatures features, OverlayFormat format)
+    private static unsafe Fin<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Option<Guid> viewport, Guid displayMode, OverlayFeatures features, OverlayFormat format)
         => camera.Info().Bind(view => {
             using (view) {
-                if (viewport != Guid.Empty) view.Viewport.Id = viewport;
-                return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
-                    pixels => Drawn(doc, view, displayMode, features, format, pixels), view);
+                viewport.Iter(id => view.Viewport.Id = id);
+                var (native, bytes, seed) = format.Layout;
+                return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), bytes, seed, pixels => {
+                    rhino_render_overlay overlay = new() {
+                        view = RenderFrame.Viewed(view), mode = displayMode, document = doc.RuntimeSerialNumber,
+                        features = (rhino_overlay_features_flags)features, format = native,
+                    };
+                    return HostNative.rhino_render_overlay_read(&overlay, pixels);
+                }, view);
             }
         });
-
-    private static unsafe rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rhino_pixels* pixels) {
-        rhino_render_overlay overlay = new() {
-            view = RenderFrame.Viewed(view),
-            mode = displayMode,
-            document = doc.RuntimeSerialNumber,
-            features = (rhino_overlay_features_flags)features,
-            format = format.Native,
-        };
-        return HostNative.rhino_render_overlay_read(&overlay, pixels);
-    }
 }

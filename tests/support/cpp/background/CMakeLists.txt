@@ -7,20 +7,14 @@ project(rasm-background LANGUAGES C OBJCXX)
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(boost_scope CONFIG REQUIRED)
-find_library(appkit_framework AppKit NO_CACHE REQUIRED)
-find_library(application_services_framework ApplicationServices NO_CACHE REQUIRED)
-find_library(core_foundation_framework CoreFoundation NO_CACHE REQUIRED)
-find_library(foundation_framework Foundation NO_CACHE REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-background SHARED background.mm)
 target_sources(rasm-background PUBLIC FILE_SET HEADERS FILES background.h PRIVATE FILE_SET private_headers TYPE HEADERS FILES background_spi.h)
 set_source_files_properties(background_spi.h PROPERTIES LANGUAGE OBJCXX)
-target_link_libraries(
-    rasm-background
-    PRIVATE Boost::scope "${appkit_framework}" "${application_services_framework}" "${core_foundation_framework}" "${foundation_framework}"
-)
+target_link_libraries(rasm-background PRIVATE Boost::scope)
+target_frameworks(rasm-background PRIVATE AppKit ApplicationServices CoreFoundation Foundation)
 
 if(address IN_LIST TOOLCHAIN_SANITIZERS)
     execute_process(COMMAND "${CMAKE_OBJCXX_COMPILER}" -print-file-name=libclang_rt.asan_osx_dynamic.dylib OUTPUT_VARIABLE asan_runtime OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
@@ -47,6 +41,7 @@ endif()
 if(TARGET rasm-test-catch2)
     add_executable(rasm-background-tests background_test.mm)
     set_target_properties(rasm-background-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-    target_link_libraries(rasm-background-tests PRIVATE rasm-background "${appkit_framework}" "${core_foundation_framework}" "${foundation_framework}")
+    target_link_libraries(rasm-background-tests PRIVATE rasm-background)
+    target_frameworks(rasm-background-tests PRIVATE AppKit CoreFoundation Foundation)
     catch2_suite(rasm-background-tests TIMEOUT 30)
 endif()

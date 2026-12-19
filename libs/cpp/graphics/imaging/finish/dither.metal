@@ -9,25 +9,16 @@
     return uniform_coded(color, parameters_of<Uniform_parameters>(step).max_code, float3(0.0F));
 }
 
-inline auto ordered_lift(const Uniform_parameters parameters, const float3, const uint2 position) -> float3 {
-    return float3(parameters.amount * ordered_threshold(parameters.dither.thresholds, position, parameters.dither.period));
-}
-
-template <auto& Draw>
-inline auto noise_lift(const Uniform_parameters parameters, const float3 color, const uint2 position) -> float3 {
-    return parameters.amount * noise_threshold<Draw>(parameters.dither, position, parameters.max_code * color, parameters.max_code);
-}
-
-template <auto& Lift>
+template <auto& Threshold>
 [[stitchable]] auto uniform_step(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const Uniform_parameters parameters = parameters_of<Uniform_parameters>(step);
-    const float3 lift = parameters.amount != 0.0F ? Lift(parameters, color.rgb, position) : float3(0.0F);
-    return uniform_coded(color, parameters.max_code, lift);
+    const auto [max_code, amount, dither] = parameters_of<Uniform_parameters>(step);
+    const float3 lift = amount != 0.0F ? amount * Threshold(dither, position, max_code * color.rgb, max_code) : float3(0.0F);
+    return uniform_coded(color, max_code, lift);
 }
 
-INSTANTIATE_STITCHABLE("uniform_ordered", uniform_step, ordered_lift);
-INSTANTIATE_STITCHABLE("uniform_white_noise", uniform_step, noise_lift<white_draws>);
-INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_lift<blue_draws>);
+INSTANTIATE_STITCHABLE("uniform_ordered", uniform_step, ordered_offset);
+INSTANTIATE_STITCHABLE("uniform_white_noise", uniform_step, noise_threshold<white_draws>);
+INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_threshold<blue_draws>);
 
 [[stitchable]] auto posterized(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Posterized_parameters parameters = parameters_of<Posterized_parameters>(step);

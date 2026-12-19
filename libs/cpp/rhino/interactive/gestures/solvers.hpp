@@ -53,6 +53,8 @@ struct Motion_start {
     ON_3dPoint station;
     std::shared_ptr<const ON_Curve> rail{};
     std::optional<double> length{};
+
+    static auto at(const scene::Reader& reader, const rhino_motion& motion, std::span<const double> initials) -> Motion_start;
 };
 
 struct Located_ruler {
@@ -239,19 +241,23 @@ inline auto stepped_turn(const ON_Plane& base, const ON_3dVector& axis, const ON
     return plane.Rotate(stepped(signed_turn(from, to, axis), step), axis, base.origin) ? std::optional{plane} : std::nullopt;
 }
 
+auto placement_of(std::span<const rhino_motion> motions, std::invocable<const rhino_motion&> auto transform) -> ON_Xform {
+    return std::ranges::fold_left(motions | std::views::transform(transform), ON_Xform::IdentityTransformation, std::multiplies{});
+}
+
 auto placement_of(const scene::Reader& reader, std::span<const rhino_motion> motions, std::span<const double> values) -> ON_Xform;
 
 auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion>;
 
 inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion> {
     const std::span<const rhino_motion> own = scene::slice(rows.motions, rows.parts[part].motions);
-    const std::span<const rhino_motion> dragged = scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions);
+    const std::span<const rhino_motion> dragged = scene::drag_motions(rows, part);
     const auto carries = [dragged](const rhino_motion& motion) { return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; }); };
     return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
 }
 
 inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
-    const auto motions = scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions);
+    const auto motions = scene::drag_motions(rows, part);
     return rows.rulers | std::views::transform([&rows](std::uint32_t primitive) {
         const auto ruler = scene::as<rhino_ruler>(rows.primitives[primitive]);
         return Located_ruler{.primitive = primitive, .row = std::cref(*ruler)};
@@ -267,9 +273,16 @@ auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major = 
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
 
+inline auto increment_of(const std::flat_map<std::uint32_t, double>& increments, std::uint32_t component) -> double {
+    const auto found = increments.find(component);
+    return found == increments.end() ? 0.0 : found->second;
+}
+
 auto steps_of(const rhino_component& component, double increment, double value) -> std::optional<double>;
 
 auto round_to(const rhino_component& component, double increment, double value, double steps) -> double;
+
+constexpr auto discrete(const rhino_format& format) noexcept -> bool { return format.kind == rhino_format_kind_item || (format.kind == rhino_format_kind_number && format.digits == 0); }
 
 auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from, double to) -> bool;
 
@@ -282,9 +295,8 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
 
 // --- [VALUES]
 
-auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Hold, values::Rhino_error>;
-
-auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const ON_3dPoint& origin, std::uint32_t document, scene::Clock::time_point now) -> std::expected<Hold, values::Rhino_error>;
+auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const Pointer& pointer, std::uint32_t document, std::optional<const CRhinoViewport&> viewport = std::nullopt)
+    -> std::expected<Hold, values::Rhino_error>;
 
 auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, values::Rhino_error>;
 

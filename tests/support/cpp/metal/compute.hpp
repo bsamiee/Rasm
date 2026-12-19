@@ -67,6 +67,7 @@ struct Threadgroup_memory {
 struct Texture_layout {
     NSUInteger bytes_per_row{};
     std::optional<NSUInteger> slices{};
+    bool volume{};
 };
 
 struct Function_constant {
@@ -78,6 +79,11 @@ struct Stitched_graph {
     std::string function_name{};
     std::vector<std::string> steps{};
     std::string next_step{"next_step"};
+};
+
+struct Function_table {
+    NSUInteger index{};
+    std::vector<std::string> functions{};
 };
 
 struct Dispatch {
@@ -93,6 +99,7 @@ struct Dispatch {
     std::optional<MTLSize> threadgroups{};
     bool simd_rows{};
     std::string pass_label{};
+    std::vector<Function_table> function_tables{};
 };
 
 struct Render_attachment {
@@ -150,6 +157,7 @@ struct Kernel {
     id<MTLComputePipelineState> _Nonnull pipeline;
     MTLSize group{};
     Dispatch dispatch;
+    std::vector<id<MTLVisibleFunctionTable>> function_tables{};
 };
 
 struct Compiled_draw {

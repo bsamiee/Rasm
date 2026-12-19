@@ -8,30 +8,33 @@ from itertools import chain
 from typing import NotRequired, overload, TYPE_CHECKING, TypedDict, Unpack
 
 import bpy
-from expression import Error, identity, Ok, option, Some
+from expression import Error, identity, Ok, Option, option, Some
 import msgspec
-import msgspec.structs
 
+from rasm.blender.commands.native import called, Setting
+from rasm.blender.data.ids.ownership import copied_block, kept_block, retained, tracked
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.descriptors import written
+from rasm.blender.data.rna.paths import id_path, struct_at
+from rasm.blender.data.rna.restoration import temporary
+from rasm.blender.errors import attempt
+from rasm.blender.nodes.addressing import InterfaceKeys
+from rasm.blender.nodes.graph import RESULT
+from rasm.blender.nodes.groups import built
+from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.reconcile import NodeGroup, reconciled
+from rasm.blender.nodes.sockets import new_group, socket_index
+from rasm.blender.nodes.terms import Term, widest
+from rasm.blender.nodes.trees import created, group_set, linked_sockets, links_of, tree_of
 from rasm.records.faults import completed, Fault, Outcome, Reason
-
-from ..commands.native import called, Setting
-from ..data.ids.ownership import copied_block, kept_block, retained, tracked
-from ..data.lifecycle.identity import Identity
-from ..data.rna.descriptors import written
-from ..data.rna.paths import id_path, struct_at
-from ..data.rna.restoration import temporary
-from ..errors import attempt
-from ..nodes.addressing import InterfaceKeys
-from ..nodes.graph import RESULT
-from ..nodes.groups import built
-from ..nodes.interface import Interface, Socket
-from ..nodes.reconcile import reconciled
-from ..nodes.sockets import new_group, socket_index
-from ..nodes.terms import Term, widest
-from ..nodes.trees import created, group_set, linked_sockets, links_of, tree_of
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Signal = bpy.types.NodeSocket | Channel | tuple[Channel, Channel, Channel]
+type Source = rna_enums.BakePassTypeItems | Field | Normals | Mapping[bpy.types.Material, Signal]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -69,10 +72,6 @@ class Projection(msgspec.Struct, frozen=True, kw_only=True):
     max_ray_distance: float = 0.0
 
 
-type Signal = bpy.types.NodeSocket | Channel | tuple[Channel, Channel, Channel]
-type Source = rna_enums.BakePassTypeItems | Field | Normals | Mapping[bpy.types.Material, Signal]
-
-
 class Bake(msgspec.Struct, frozen=True, kw_only=True):
     """One Cycles pass or unlit field, stored in an image or new float32 buffer.
 
@@ -100,13 +99,7 @@ class Bake(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def kind(self) -> "rna_enums.BakePassTypeItems":
         """Native sampling pass."""
-        match self.source:
-            case str(kind):
-                return kind
-            case Normals():
-                return "NORMAL"
-            case _:
-                return "EMIT"
+        return self.source if isinstance(self.source, str) else "NORMAL" if isinstance(self.source, Normals) else "EMIT"
 
 
 class Options(TypedDict):
@@ -158,6 +151,7 @@ def baked_maps(
     cage = project.cage
     donors = tuple(obj for obj in dict.fromkeys(project.sources) if obj not in {receiver, cage})
     properties: dict[str, Setting] = {
+        "target": "IMAGE_TEXTURES",
         "save_mode": "INTERNAL",
         "uv_layer": uv_map,
         "use_selected_to_active": projection is not None,
@@ -167,9 +161,7 @@ def baked_maps(
         "max_ray_distance": project.max_ray_distance,
     }
 
-    @cache
-    def ports(material: bpy.types.Material | None, /) -> dict[str | int, bpy.types.NodeSocket]:
-        return _group_ports(material, options.get("groups", {}), options.get("identity"))
+    ports = cache(partial(_group_ports, options.get("groups", {}), options.get("identity")))
 
     def target(tree: bpy.types.ShaderNodeTree, /) -> Outcome[tuple[bpy.types.ShaderNodeTree, bpy.types.ShaderNodeTexImage]]:
         return created(tree, bpy.types.ShaderNodeTexImage).map(lambda node: (tree, node))
@@ -177,21 +169,17 @@ def baked_maps(
     def run() -> Outcome[tuple[bpy.types.Image, ...]]:
         with ExitStack() as allocation, ExitStack() as state:
             temporary(state, scene.render, engine="CYCLES")
-            temporary(state, scene.render.bake, target="IMAGE_TEXTURES")
             temporary(state, layer, material_override=None)
             state.enter_context(context.temp_override(screen=None, active_object=receiver, object=receiver, selected_objects=[receiver, *donors]))
             received = _mounted(state, (receiver,), target, uv)
             if isinstance(received, Error):
                 return received
-            receivers = {material: tree for material, (tree, _) in received.ok.items()}
-            sampled = _mounted(state, donors, Ok) if projection is not None and any(not isinstance(item.source, str) for _, item in requests) else Ok(receivers)
+            project_fields = projection is not None and any(not isinstance(item.source, str) for _, item in requests)
+            sampled = _mounted(state, donors, Ok) if project_fields else Ok({material: tree for material, (tree, _) in received.ok.items()})
             if isinstance(sampled, Error):
                 return sampled
-            destinations = tuple(received.ok.values())
-            images = completed(
-                _image_for(context, allocation, name, item, options.get("tiles", ())).bind(partial(_rendered, scene, receiver, properties, sampled.ok, destinations, ports, name, item))
-                for name, item in requests
-            )
+            render = partial(_rendered, scene, receiver, properties, sampled.ok, tuple(received.ok.values()), ports)
+            images = completed(_image_for(context, allocation, name, item, options.get("tiles", ())).bind(partial(render, name, item)) for name, item in requests)
             state.close()
             return retained(images, allocation)
 
@@ -239,7 +227,7 @@ def _mounted[T](
     return completed(_slots(scope, obj, uv) for obj in objects).bind(lambda slots: completed(map(mount, chain.from_iterable(slots)))).map(dict)
 
 
-def _group_ports(material: bpy.types.Material | None, groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup], identity: Identity | None, /) -> dict[str | int, bpy.types.NodeSocket]:
+def _group_ports(groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup], identity: Identity | None, material: bpy.types.Material | None, /) -> dict[str | int, bpy.types.NodeSocket]:
     def indexed(node: bpy.types.ShaderNodeGroup, /) -> dict[str | int, bpy.types.NodeSocket]:
         keys = InterfaceKeys.of(node.node_tree, identity).directed_sockets[True] if node.node_tree is not None and identity is not None else {}
         return socket_index(node.outputs, keys)
@@ -287,11 +275,12 @@ def _rendered(
     /,
 ) -> Outcome[bpy.types.Image]:
     kind, source = item.kind, item.source
-    optional: dict[str, Setting | set[str] | None] = {"margin": item.margin, "margin_type": item.margin_type, "pass_filter": option.of_optional(item.pass_filter).map(set[str]).to_optional()}
-    settings = {
+    settings: dict[str, Setting | set[str] | Option[Setting]] = {
         **properties,
         **dict(zip(("normal_r", "normal_g", "normal_b"), item.normal_swizzle, strict=True)),
-        **{key: value for key, value in optional.items() if value is not None},
+        **({"pass_filter": set(item.pass_filter)} if item.pass_filter is not None else {}),
+        "margin": option.of_optional(item.margin),
+        "margin_type": option.of_optional(item.margin_type),
         "type": kind,
         "normal_space": item.normal_space,
         "use_clear": item.clear,
@@ -316,15 +305,14 @@ def _rendered(
 
 
 def _field_tree(scope: ExitStack, field: Field, /) -> Outcome[bpy.types.ShaderNodeTree]:
-    group = built("bake_field", Interface(outputs=(Socket(key=RESULT, kind=widest(field.value)),)), {RESULT: field.value}, bpy.types.ShaderNodeTree)
-    if isinstance(group, Error):
-        return group
-    made = tracked(scope, bpy.data.node_groups.remove, new_group(bpy.types.ShaderNodeTree, group.ok.name))
-    if isinstance(made, Error):
-        return made
-    tree = made.ok
-    identity = msgspec.structs.replace(field.identity, manifest=msgspec.structs.replace(field.identity.manifest, id=f"_bake_{tree.session_uid}"))
-    return reconciled(group.ok, tree, identity, scope=Some(scope)).map(lambda _: tree)
+    def installed(group: NodeGroup, tree: bpy.types.ShaderNodeTree) -> Outcome[bpy.types.ShaderNodeTree]:
+        identity = msgspec.structs.replace(field.identity, manifest=msgspec.structs.replace(field.identity.manifest, id=f"_bake_{tree.session_uid}"))
+        return reconciled(group, tree, identity, scope=Some(scope)).map(lambda _: tree)
+
+    interface = Interface(outputs=(Socket(key=RESULT, kind=widest(field.value)),))
+    return built("bake_field", interface, {RESULT: field.value}, bpy.types.ShaderNodeTree).bind(
+        lambda group: tracked(scope, bpy.data.node_groups.remove, new_group(bpy.types.ShaderNodeTree, group.name)).bind(partial(installed, group))
+    )
 
 
 def _routed(
@@ -359,8 +347,8 @@ def _routed(
 
     def emitted(binding: Signal, /) -> Outcome[bpy.types.NodeSocket]:
         match binding:
-            case bpy.types.NodeSocket() as live:
-                return copied(live)
+            case bpy.types.NodeSocket():
+                return copied(binding)
             case Channel(socket=live, scale=1.0, offset=0.0):
                 return copied(live)
             case Channel():
@@ -386,20 +374,18 @@ def _routed(
 
         return node(bpy.types.ShaderNodeOutputMaterial).bind(output)
 
-    normals = isinstance(route, Normals)
-    if isinstance(route, bpy.types.ShaderNodeTree):
-        signal = node(bpy.types.ShaderNodeGroup).bind(lambda added: group_set(added, route).map(lambda _: added.outputs[0]))
-    else:
-        bindings = route.sockets if isinstance(route, Normals) else route
-        binding: Signal | None
-        if bindings is None:
-            indexed = ports(material)
-            binding = indexed.get(name) or indexed.get(bpy.path.display_name(name))
-        else:
-            binding = bindings.get(material) if material is not None else None
-        signal = option.of_optional(binding).to_result_with(lambda: Fault.of(Reason.ABSENT, material or tree, member=name)).bind(emitted)
+    def selected(bindings: Mapping[bpy.types.Material, Signal] | None) -> Signal | None:
+        if bindings is not None:
+            return bindings.get(material) if material is not None else None
+        indexed = ports(material)
+        return indexed.get(name) or indexed.get(bpy.path.display_name(name))
 
-    kind, inlet = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if normals else (bpy.types.ShaderNodeEmission, "Color")
+    signal = (
+        node(bpy.types.ShaderNodeGroup).bind(lambda added: group_set(added, route).map(lambda _: added.outputs[0]))
+        if isinstance(route, bpy.types.ShaderNodeTree)
+        else option.of_optional(selected(route.sockets if isinstance(route, Normals) else route)).to_result_with(lambda: Fault.of(Reason.ABSENT, material or tree, member=name)).bind(emitted)
+    )
+    kind, inlet = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if isinstance(route, Normals) else (bpy.types.ShaderNodeEmission, "Color")
     return signal.bind(lambda socket: node(kind).bind(lambda added: wired(added, ((inlet, socket),)))).bind(lambda ready: connected(ready.outputs[0]))
 
 

@@ -1,6 +1,7 @@
 #include "coverage.h"
 #include "graphics/effects/image_pair.h"
 #include "graphics/shading/aperture.h"
+#include "graphics/shading/filter.h"
 #include "graphics/shading/instantiation.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -57,22 +58,15 @@ struct Pair_textures {
 
 static inline auto paired(const shader_bokeh_dissolve bokeh, const Pair_location location, const float progress, const Pair_textures sources) -> float4 {
     const metal_iris_parameters iris = bokeh.iris;
-    const float sector = math_tau / float(iris.blades);
-    const auto boundary = iris_boundary(iris);
+    const auto edge = iris_radius(iris);
     const float2 reach = float2(1.0F / iris.squeeze, 1.0F) * bokeh.radius / location.extent;
-    const auto gather = [&](const uint index, const metal::float2x4 sum) {
-        const float angle = math_golden_angle * float(index) + bokeh.phase;
-        const float turned = -angle - iris.rotation - 0.5F * sector;
-        const float edge = boundary(turned - sector * metal::rint(turned / sector))(float2(1.0F, 0.0F));
-        const float radial = metal::sqrt(metal::mix(iris.obstruction * iris.obstruction, 1.0F, (float(index) + 0.5F) / float(bokeh.taps)));
-        const float4 color = sources.blend(location.uv + bearing(angle) * reach * (radial * edge), bokeh.level, progress);
+    const auto gather = [&](const float2 spoke, const float index) {
+        const float radial = metal::sqrt(metal::mix(iris.obstruction * iris.obstruction, 1.0F, (index + 0.5F) / float(bokeh.taps)));
+        const float4 color = sources.blend(location.uv + spoke * reach * (radial * edge(metal::fma(math_golden_angle, index, bokeh.phase))), bokeh.level, progress);
         const float4 weights(float3(1.0F + bokeh.highlight_gain * metal::max(straight_luma(color), 0.0F)), 1.0F);
-        return sum + metal::float2x4(color * weights, weights);
+        return metal::float2x4(color * weights, weights);
     };
-    const auto blurred = [&] {
-        const auto sum = fold(0U, bokeh.taps, 1U, metal::float2x4(0.0F), gather);
-        return sum[0] / sum[1];
-    };
+    const auto blurred = [&] { return blur_average(radial_sum(metal::float2x4(0.0F), bearing(bokeh.phase), math_golden_angle, float(bokeh.taps), gather)); };
     return bokeh.radius > 0.0F && bokeh.taps > 0U ? blurred() : pair_mix(sources, location.uv, location.uv, progress);
 }
 

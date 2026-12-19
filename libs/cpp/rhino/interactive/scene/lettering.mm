@@ -67,10 +67,10 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
             const wchar_t* name = text_of(rows, font.family).Array();
             const ON_FontList& installed = ON_Font::InstalledFontList();
             const ON_Font* const managed = values::borrowed(installed.FamilyMemberWithWeightStretchStyle(name, weight, stretch, style))
-                .or_else([&] { return values::borrowed(installed.FromPostScriptName(name)); })
-                .or_else([&] { return values::borrowed(ON_Font::Default.InstalledFamilyMemberWithWeightStretchStyle(weight, stretch, style)); })
-                .value_or(ON_Font::Default)
-                .ManagedFont();
+                                               .or_else([&] { return values::borrowed(installed.FromPostScriptName(name)); })
+                                               .or_else([&] { return values::borrowed(ON_Font::Default.InstalledFamilyMemberWithWeightStretchStyle(weight, stretch, style)); })
+                                               .value_or(ON_Font::Default)
+                                               .ManagedFont();
             return values::present(managed, values::Rhino_error::invalid);
         },
         from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),

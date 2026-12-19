@@ -28,7 +28,6 @@ typedef struct metal_light_leak_parameters {
 } metal_light_leak_parameters;
 
 static_assert(sizeof(metal_light_leak_parameters) == 32U && alignof(metal_light_leak_parameters) == 4U);
-static_assert(sizeof(metal_optical_material) == 4U && alignof(metal_optical_material) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -188,7 +187,7 @@ static inline auto film_interface_reflectance(const float cosine, const float2 f
         const float path = 2.0F * film.x * film_axial;
         const float wavelength = optical_cie_d65_lambdas[i];
         const float turns = path / wavelength;
-        const float spread = (2.0F * M_PI_F * turns) * (optical_bandwidths[i] / wavelength);
+        const float spread = math_tau * turns * (optical_bandwidths[i] / wavelength);
         const float coherence = metal::fast::exp(-0.5F * spread * spread);
         const float coherence_squared = coherence * coherence;
         const float phase_sine = metal::sinpi(2.0F * turns);

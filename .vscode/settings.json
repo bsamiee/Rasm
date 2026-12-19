@@ -184,7 +184,7 @@
     "yaml.schemas": {
         "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/project.json": ["sgconfig.yml"],
         "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json": ["tools/ast-grep/{rules,utils}/**"],
-        "https://www.schemastore.org/clang-format-21.x.json": [".clang-format"],
+        "https://raw.githubusercontent.com/siradel-oss/horizon/81de886a7be5a24f4567bd1d3c4f326b0e47bfca/tools/clang_format_schema/clang-format-23.1.7.json": [".clang-format", "_clang-format"],
         "https://www.schemastore.org/clang-tidy.json": [".clang-tidy"],
         "https://www.schemastore.org/clangd.json": [".clangd"],
         "https://www.schemastore.org/github-action.json": [".github/actions/*/action.yml"],

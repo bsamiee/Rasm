@@ -55,12 +55,10 @@ auto logarithmic(const rhino_component& component) noexcept -> bool { return com
 auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major) -> std::optional<double> {
     const scene::Rows& rows = reader.rows();
     const rhino_component& row = rows.components[component];
-    auto ticks = rulers_of(rows, reader.part(), component)
-                 | std::views::transform([&](const Located_ruler& location) {
-                       const rhino_ruler& ruler = location.row;
-                       return visible_tick(reader.at(rows.owners[location.primitive]), ruler, reader.list().values[component].current, major ? ruler.spacing : ruler.tick_spacing);
-                   })
-                 | std::views::join;
+    auto ticks = rulers_of(rows, reader.part(), component) | std::views::transform([&](const Located_ruler& location) {
+        const rhino_ruler& ruler = location.row;
+        return visible_tick(reader.at(rows.owners[location.primitive]), ruler, reader.list().values[component].current, major ? ruler.spacing : ruler.tick_spacing);
+    }) | std::views::join;
     const auto shown = ticks.begin();
     return shown == ticks.end() || (logarithmic(row) && row.range.t0 <= 0.0) ? std::nullopt : std::optional{logarithmic(row) ? 1.0 + (*shown / row.range.t0) : *shown};
 }
@@ -105,9 +103,8 @@ auto round_to(const rhino_component& component, double increment, double value, 
 
 auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from, double to) -> bool {
     const rhino_component& row = rows.components[component];
-    const rhino_format& format = rows.formats[row.format];
     const auto step = [&row](double value) { return std::round(steps_of(row, row.increment, value).value_or(value)); };
-    return (format.kind == rhino_format_kind_item || (format.kind == rhino_format_kind_number && format.digits == 0)) && std::islessgreater(step(from), step(to));
+    return discrete(rows.formats[row.format]) && std::islessgreater(step(from), step(to));
 }
 
 // --- [VALUES]

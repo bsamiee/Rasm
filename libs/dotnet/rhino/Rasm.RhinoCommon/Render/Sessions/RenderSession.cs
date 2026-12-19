@@ -210,10 +210,16 @@ public sealed unsafe record RenderSession {
 
     public static IO<Option<RenderSession>> Find(Guid session) => Read(new() { id = session });
 
-    public static IO<Option<RenderSession>> Latest(Renderer renderer, Option<RhinoDoc> document = default)
+    public static IO<Option<RenderSession>> Latest(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
+        => Read(renderer, document, rhino_render_session_order.most_recent, includeQuiescent, includeInitializing);
+
+    public static IO<Option<RenderSession>> Oldest(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
+        => Read(renderer, document, rhino_render_session_order.oldest, includeQuiescent, includeInitializing);
+
+    private static IO<Option<RenderSession>> Read(Renderer renderer, Option<RhinoDoc> document, rhino_render_session_order order, bool includeQuiescent, bool includeInitializing)
         => renderer.Id.Bind(id => IO.lift(() => new rhino_render_session_request {
             id = id, document = document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
-            order = rhino_render_session_order.most_recent, by_renderer = true, quiescent = true, initializing = true,
+            order = order, by_renderer = true, quiescent = includeQuiescent, initializing = includeInitializing,
         }).OnMainThread.Bind(Read));
 
     private static IO<Option<RenderSession>> Read(rhino_render_session_request request)
@@ -231,7 +237,7 @@ public sealed unsafe record RenderSession {
 
     // --- [PLAYBACK]
 
-    private IO<Unit> Control(Func<Guid, rhino_status> call) => IO.lift(() => Native.Value<byte>(Id, _ => call(Id)).Map(static _ => unit)).OnMainThread;
+    private IO<Unit> Control(Func<Guid, rhino_status> call) => IO.lift(() => Native.Value<Unit>(Id, _ => call(Id))).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

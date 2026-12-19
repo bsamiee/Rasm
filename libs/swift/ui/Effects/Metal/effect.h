@@ -87,11 +87,6 @@ struct Warped {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Record>
-[[gnu::always_inline]] static inline auto payload_of(const device void* const record) -> const device uchar* {
-    return static_cast<const device uchar*>(record) + (sizeof(Record) + 15UL) / 16UL * 16UL;
-}
-
 // --- [LIMITS]
 
 static inline auto blended(const half4 under, const half4 over, const Blending_mode_code mode) -> half4 {
@@ -161,7 +156,7 @@ template <typename Effect, typename At>
 template <typename Input, typename Effect>
 [[stitchable]] half4 view_effect(
     const float2 position, const Input input, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
-    const auto at = view_site(position, input, bounds, payload_of<Effect>(record), palette, image);
+    const auto at = view_site(position, input, bounds, step_after<Effect>(record), palette, image);
     return load_record<Effect>(record, size, [&] { return at.center(); }, [&](const Effect effect) { return effect(at); });
 }
 
@@ -176,7 +171,7 @@ template <typename Input, typename Effect>
     const metal::texture2d<half> image,
     const device void* const limit,
     const int limit_size) {
-    return applied<Effect>(view_site(position, input, bounds, payload_of<Effect>(record), palette, image), record, size, image, limit, limit_size);
+    return applied<Effect>(view_site(position, input, bounds, step_after<Effect>(record), palette, image), record, size, image, limit, limit_size);
 }
 
 #define INSTANTIATE_EFFECT(name, input, ...) \
@@ -234,6 +229,6 @@ template <typename Effect>
     const device half4* const colors [[buffer(2)]],
     const device shader_limit* const limit [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const auto layer = texture_layer_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect>(record));
+    const auto layer = texture_layer_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, step_after<Effect>(record));
     output.write(image_applied<Effect>(layer, mask, record, frame.size, limit), pixel);
 }

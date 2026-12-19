@@ -1,14 +1,17 @@
 #pragma once
 
 #include <cstdint>
-#include <optional>
+#include <expected>
 #include <span>
-#include <string_view>
 
 namespace rhino::interactive::scene {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Mismatch : std::uint8_t { input, acceptance, text, depth, result };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string_view>;
+auto replay_list(std::span<const std::uint8_t> bytes) -> std::expected<bool, Mismatch>;
 
 }

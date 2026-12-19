@@ -79,6 +79,12 @@ public static unsafe class Native {
 
     // --- [HOST_ACCESSORS]
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    internal static extern nint ConstPointer(CommonObject value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    internal static extern nint NonConstPointer(CommonObject value);
+
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern DisplayPipeline ConstructPipeline(nint pointer);
 
@@ -159,6 +165,10 @@ public static unsafe class Native {
     public static T Pinned<TItem, T>(ReadOnlyMemory<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
         using MemoryHandle held = items.Pin();
         return call((TItem*)held.Pointer);
+    }
+
+    internal static T Pinned<TItem, T>(Seq<TItem> items, SentEntry<TItem, T> call) where TItem : unmanaged {
+        fixed (TItem* values = items.AsSpan()) return call(values);
     }
 
     // --- [ARCHIVES]

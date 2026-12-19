@@ -1,10 +1,10 @@
 #pragma once
 
 #include <cstdint>
-#include <deque>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <set>
 
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/scene/model.hpp"
@@ -40,7 +40,7 @@ private:
     std::reference_wrapper<const ON_ClassId> widget_;
     std::reference_wrapper<const ON_ClassId> geometry_;
     std::reference_wrapper<const ON_ClassId> phantom_;
-    std::deque<ON_wString> names_;
+    std::set<ON_wString> names_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

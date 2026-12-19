@@ -6,7 +6,11 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum EdgeTangentMode { Automatic = 0, Isocurve = 1, Perpendicular = 2 }
+public enum EdgeTangentMode {
+    Automatic = (int)rhino_tangent_direction.automatic,
+    Isocurve = (int)rhino_tangent_direction.isocurve,
+    Perpendicular = (int)rhino_tangent_direction.perpendicular,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 

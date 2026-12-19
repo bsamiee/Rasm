@@ -2,10 +2,6 @@
 
 #include "graphics/vector/vector.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr constant uint tile_group_width = metal::numeric_limits<metal::simd_vote::vote_t>::digits;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto tile_interval(const vector_tile_range range, const uint2 first, const uint width) -> uint3 {
@@ -34,7 +30,7 @@ static inline auto tile_interval(const vector_tile_range range, const uint2 firs
     const uint batches = primitive_count / lanes + uint(primitive_count % lanes != 0U);
     const uint bin_base = first.y * columns + first.x;
     const auto interval = [&](const uint index) __attribute__((always_inline)) { return index < primitive_count ? tile_interval(ranges[index], first, width) : uint3(0U); };
-    threadgroup metal::atomic_uint deltas[tile_group_width];
+    threadgroup metal::atomic_uint deltas[metal::numeric_limits<metal::simd_vote::vote_t>::digits];
     const auto clear = [&]() __attribute__((always_inline)) {
         metal::atomic_store_explicit(deltas + lane, 0U, metal::memory_order_relaxed);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
@@ -52,50 +48,47 @@ static inline auto tile_interval(const vector_tile_range range, const uint2 firs
         return sum + uint2(range.x, uint(included));
     });
     const uint2 bin = metal::simd_sum(tally);
-    const auto write_tile = [&]() __attribute__((always_inline)) {
-        const vector_tile_bin entry{bin.x, bin.y};
-        static_cast<void>(metal::simd_is_first() ? (bins[bin_base] = entry) : entry);
-        return fold(
-            0U,
-            batches,
-            1U,
-            bin.x,
-            [&](const uint batch, const uint slot) __attribute__((always_inline)) {
-                const uint index = batch * lanes + lane;
-                const uint3 range = interval(index);
-                const uint included = uint(range.y < range.z);
-                const uint rank = metal::simd_prefix_exclusive_sum(included);
-                static_cast<void>(included != 0U ? (indices[slot + rank] = index) : index);
-                return slot + metal::simd_sum(included);
-            },
-            [end = bin.x + bin.y](const uint slot) { return slot < end; });
-    };
-    const auto write_span = [&]() __attribute__((always_inline)) {
+    const auto scan = [&]() __attribute__((always_inline)) {
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         const uint area = metal::simd_prefix_inclusive_sum(metal::atomic_load_explicit(deltas + lane, metal::memory_order_relaxed));
-        const uint offset = bin.x + metal::simd_prefix_exclusive_sum(area);
-        const vector_tile_bin entry{offset, area};
-        static_cast<void>(lane < width ? (bins[bin_base + lane] = entry) : entry);
-        return fold(0U, bin.y != 0U ? batches : 0U, 1U, offset, [&](const uint batch, const uint first_slot) {
-            const uint2 coverage = interval(batch * lanes + lane).yz;
-            const auto pending = static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(coverage.x < coverage.y));
-            const auto scattered = fold(
-                0U,
-                lanes,
-                1U,
-                metal::vec<metal::simd_vote::vote_t, 2>(first_slot, pending),
-                [&](const uint, const auto held) __attribute__((always_inline)) {
-                    const uint slot = uint(held.x);
-                    const ushort source = ushort(metal::ctz(held.y));
-                    const uint2 covered = metal::simd_shuffle(coverage, source);
-                    const uint index = batch * lanes + source;
-                    const bool included = lane >= covered.x && lane < covered.y;
-                    static_cast<void>(included ? (indices[slot] = index) : index);
-                    return metal::vec<metal::simd_vote::vote_t, 2>(slot + uint(included), held.y & (held.y - 1U));
-                },
-                [](const auto held) { return held.y != 0U; });
-            return uint(scattered.x);
-        });
+        return vector_tile_bin{bin.x + metal::simd_prefix_exclusive_sum(area), area};
     };
-    static_cast<void>(shared_span ? write_span() : width == 1U ? write_tile() : 0U);
+    const vector_tile_bin entry = shared_span ? scan() : vector_tile_bin{bin.x, bin.y};
+    static_cast<void>(lane < width ? (bins[bin_base + lane] = entry) : entry);
+    static_cast<void>(fold(
+        0U,
+        batches,
+        1U,
+        entry.offset,
+        [&](const uint batch, const uint first_slot) __attribute__((always_inline)) {
+            const uint index = batch * lanes + lane;
+            const uint2 coverage = interval(index).yz;
+            const bool overlaps = coverage.x < coverage.y;
+            const auto write_tile = [&]() __attribute__((always_inline)) {
+                const uint rank = metal::simd_prefix_exclusive_sum(uint(overlaps));
+                static_cast<void>(overlaps ? (indices[first_slot + rank] = index) : index);
+                return first_slot + metal::simd_sum(uint(overlaps));
+            };
+            const auto write_span = [&]() __attribute__((always_inline)) {
+                const auto pending = static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(overlaps));
+                const auto scattered = fold(
+                    0U,
+                    lanes,
+                    1U,
+                    metal::vec<metal::simd_vote::vote_t, 2>(first_slot, pending),
+                    [&](const uint, const auto held) __attribute__((always_inline)) {
+                        const uint slot = uint(held.x);
+                        const ushort source = ushort(metal::ctz(held.y));
+                        const uint2 covered = metal::simd_shuffle(coverage, source);
+                        const uint primitive = batch * lanes + source;
+                        const bool included = lane >= covered.x && lane < covered.y;
+                        static_cast<void>(included ? (indices[slot] = primitive) : primitive);
+                        return decltype(held)(slot + uint(included), held.y & (held.y - 1U));
+                    },
+                    [](const auto held) { return held.y != 0U; });
+                return uint(scattered.x);
+            };
+            return shared_span ? write_span() : write_tile();
+        },
+        [&](const uint slot) { return shared_span ? bin.y != 0U : slot < bin.x + bin.y; }));
 }

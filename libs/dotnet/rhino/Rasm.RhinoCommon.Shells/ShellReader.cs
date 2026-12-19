@@ -94,8 +94,7 @@ internal static class ShellReader {
 
     internal static SyntaxCandidate? ReadSyntaxCandidate(GeneratorSyntaxContext context, CancellationToken token)
         => context.Node is TypeDeclarationSyntax declaration
-            && context.SemanticModel.GetDeclaredSymbol(declaration, token) is INamedTypeSymbol
-                { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct } symbol
+            && context.SemanticModel.GetDeclaredSymbol(declaration, token) is INamedTypeSymbol { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct } symbol
             ? new(MetadataName(symbol), declaration.SyntaxTree.FilePath, declaration.Identifier.SpanStart, declaration.Identifier.ValueText, FileLocal(symbol))
             : null;
 
@@ -241,16 +240,16 @@ internal static class ShellReader {
         CancellationToken token)
         => treesByPath.TryGetValue(candidate.TreePath, out ImmutableArray<SyntaxTree> trees)
             ? trees.Select(tree => {
-                    SyntaxNode root = tree.GetRoot(token);
-                    return candidate.IdentifierStart >= 0
-                        && candidate.IdentifierStart < root.FullSpan.End
-                        && root.FindToken(candidate.IdentifierStart).Parent is TypeDeclarationSyntax declaration
-                        && declaration.Identifier.SpanStart == candidate.IdentifierStart
-                        && string.Equals(declaration.Identifier.ValueText, candidate.SimpleName, StringComparison.Ordinal)
-                        && compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration, token) is INamedTypeSymbol named
-                        ? named
-                        : null;
-                })
+                SyntaxNode root = tree.GetRoot(token);
+                return candidate.IdentifierStart >= 0
+                    && candidate.IdentifierStart < root.FullSpan.End
+                    && root.FindToken(candidate.IdentifierStart).Parent is TypeDeclarationSyntax declaration
+                    && declaration.Identifier.SpanStart == candidate.IdentifierStart
+                    && string.Equals(declaration.Identifier.ValueText, candidate.SimpleName, StringComparison.Ordinal)
+                    && compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration, token) is INamedTypeSymbol named
+                    ? named
+                    : null;
+            })
                 .OfType<INamedTypeSymbol>()
                 .FirstOrDefault()
             : null;

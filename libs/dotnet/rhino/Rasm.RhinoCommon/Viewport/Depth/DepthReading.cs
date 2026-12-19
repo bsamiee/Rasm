@@ -30,19 +30,15 @@ public sealed class DepthReading {
 
     internal DepthReading(ZBufferCapture capture, Size frame, Rectangle area) {
         (Area, FrameSize, Coordinates) = (area, frame, DepthCoordinates.Buffer);
-        _samples = pixels => IO.lift(() => pixels.Map(pixel => {
-            double depth = capture.ZValueAt(pixel.X, pixel.Y);
-            return (Pixel: pixel, Depth: depth, World: DrawnHit(depth) ? capture.WorldPointAt(pixel.X, pixel.Y) : Point3d.Unset);
-        }).Strict()).OnMainThread;
-        Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => capture.HitCount() switch {
+        _samples = pixels => Sampled(pixels, pixel => capture.ZValueAt(pixel.X, pixel.Y), DrawnHit, (pixel, _) => capture.WorldPointAt(pixel.X, pixel.Y)).OnMainThread;
+        Lazy<double[]> depths = new(() =>
+            [.. Enumerable.Range(0, area.Width * area.Height).Select(pixel => (double)capture.ZValueAt(area.X + pixel % area.Width, area.Y + pixel / area.Width))]);
+        Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => area.Size != frame ? Measure(depths.Value, DrawnHit) : capture.HitCount() switch {
             > 0 and var hits => Some((hits, (double)capture.MinZ(), (double)capture.MaxZ())),
             _ => None,
         });
-        Lazy<double[]> depths = new(() =>
-            [.. Enumerable.Range(0, area.Width * area.Height).Select(pixel => (double)capture.ZValueAt(area.X + pixel % area.Width, area.Y + pixel / area.Width))]);
-        Lazy<Option<(int Hits, double Near, double Far)>> cropped = new(() => Measure(depths.Value, DrawnHit));
         Depths = IO.lift(() => new ReadOnlyMemory2D<double>(depths.Value, area.Height, area.Width)).OnMainThread;
-        Range = IO.lift(() => (area.Size == frame ? range : cropped).Value).OnMainThread;
+        Range = IO.lift(() => range.Value).OnMainThread;
         Ids = IO.pure(Option<ReadOnlyMemory2D<uint>>.None);
         Picture = IO.pure(Option<Bitmap>.None);
         Grayscale = Depths.Bind(grid => Shade(grid, Range, DrawnHit));
@@ -53,10 +49,7 @@ public sealed class DepthReading {
         Option<ReadOnlyMemory2D<uint>> ids = default, Option<Bitmap> color = default) {
         (Area, FrameSize, Coordinates) = (area, frame, coordinates);
         ReadOnlyMemory2D<double> grid = new(depths, area.Height, area.Width);
-        _samples = pixels => IO.lift(() => pixels.Map(pixel => {
-            double depth = grid.Span[pixel.Y - area.Y, pixel.X - area.X];
-            return (Pixel: pixel, Depth: depth, World: hit(depth) ? world(pixel, depth) : Point3d.Unset);
-        }).Strict());
+        _samples = pixels => Sampled(pixels, pixel => grid.Span[pixel.Y - area.Y, pixel.X - area.X], hit, world);
         Depths = IO.pure(grid);
         Ids = IO.pure(ids);
         Picture = IO.pure(color);
@@ -105,8 +98,14 @@ public sealed class DepthReading {
 
     internal static bool DrawnHit(double depth) => depth is >= 0d and < 1d;
 
+    private static IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>> Sampled(
+        Seq<System.Drawing.Point> pixels, Func<System.Drawing.Point, double> read, Func<double, bool> hit, Func<System.Drawing.Point, double, Point3d> world)
+        => IO.lift(() => pixels.Map(pixel => {
+            double depth = read(pixel);
+            return (Pixel: pixel, Depth: depth, World: hit(depth) ? world(pixel, depth) : Point3d.Unset);
+        }).Strict());
+
     public IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>> Samples(Seq<System.Drawing.Point> pixels)
-        => IO.lift(() => pixels.Map((pixel, index) => (Pixel: pixel, Index: index))
-                .TraverseM(row => Fault.Unless(Area.Contains(row.Pixel), RhinoReason.OutOfRange, row.Pixel, row.Index).Map(_ => row.Pixel)).As())
-            .Bind(_samples);
+        => IO.lift(() => pixels.Map((pixel, index) => (Pixel: pixel, Index: index)).Find(row => !Area.Contains(row.Pixel)).Match<Fin<Seq<System.Drawing.Point>>>(
+            Some: row => Fault.Of(RhinoReason.OutOfRange, row.Pixel, row.Index), None: () => pixels)).Bind(_samples);
 }

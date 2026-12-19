@@ -12,6 +12,8 @@ struct Surface_location {
     float3 dx;
     float3 dy;
 
+    auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale}; }
+
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
 
     auto footprint() const -> float {
@@ -37,6 +39,8 @@ struct Surface_relief {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location { return {frame * at.point, frame * at.dx, frame * at.dy}; }
+
 static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
     const float3 along = safe_normalize(at.dx);
     const float3 cross = metal::cross(along, safe_normalize(at.dy));
@@ -45,7 +49,7 @@ static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
 }
 
 static inline auto surface_frame(const metal::float3x3 axes, const float3 view) -> metal::float3x3 {
-    const float3 normal = metal::dot(axes[2], view) < 0.0F ? -axes[2] : axes[2];
+    const float3 normal = metal::faceforward(-axes[2], view, axes[2]);
     return metal::any(normal != 0.0F) ? metal::float3x3(axes[0], axes[1], normal) : metal::float3x3(1.0F);
 }
 
@@ -61,12 +65,10 @@ static inline auto surface_relief(const Surface_location geometry, const metal::
 }
 
 static inline auto chart_moment(const float2 axis, const metal::float3x3 frame) -> float2 {
-    const float2 u = frame[0].xy;
-    const float2 v = frame[1].xy;
+    const metal::float2x2 basis(frame[0].xy, frame[1].xy);
     const float strength = metal::fast::length(axis);
-    const metal::float2x2 moment(float2(strength + axis.x, axis.y), float2(axis.y, strength - axis.x));
-    const float2 across = moment * u;
-    return 0.5F * float2(metal::dot(u, across) - metal::dot(v, moment * v), 2.0F * metal::dot(v, across));
+    const auto moment = metal::transpose(basis) * metal::float2x2(float2(strength + axis.x, axis.y), float2(axis.y, strength - axis.x)) * basis;
+    return float2(0.5F * (moment[0][0] - moment[1][1]), moment[0][1]);
 }
 
 template <typename Connected>
@@ -100,9 +102,9 @@ static inline auto same_chart(const metal::texture2d<uint, metal::access::read> 
 static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel, const shader_surface_finish finish)
     -> Traced_location {
     const auto place = surface_steps(positions, pixel, positions.read(pixel), same_chart(charts, pixel));
+    const auto geometry = place.geometry * float3(finish.projected_scale);
     const auto turn = metal_packed_quaternion(safe_normalize(finish.projection));
-    const auto local = [&](const float3 value) { return rotated(turn, value) * finish.projected_scale; };
-    return {{local(place.at.point) + finish.origin.xyz, local(place.at.dx), local(place.at.dy)}, place.geometry, place.source, place.coverage, place.neighbor};
+    return {{rotated(turn, geometry.point) + finish.origin.xyz, rotated(turn, geometry.dx), rotated(turn, geometry.dy)}, geometry, place.source, place.coverage, place.neighbor};
 }
 
 static inline auto material_plane(const float3 origin, const float scale, const uint2 pixel, const float4 source) -> Traced_location {

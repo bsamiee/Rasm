@@ -1,4 +1,3 @@
-internal import EffectsLayout
 public import Foundation
 public import Interface
 public import Observation
@@ -68,7 +67,7 @@ public struct EffectBudget: Hashable, Sendable {
     ) {
         self.activity = activity
         self.permitsShaders = permitsShaders
-        self.maxBlurTaps = min(max(0, maxBlurTaps), Int(shader_blur_tap_limit))
+        self.maxBlurTaps = min(max(0, maxBlurTaps), 1 << Float.significandBitCount)
         self.sampleScale = sampleScale.isFinite ? min(max(0, sampleScale), 1) : 0
         self.transitionDuration = transitionDuration.isFinite ? max(0, transitionDuration) : 0
         self.prefersTransitionCrossfade = !permitsShaders || prefersTransitionCrossfade

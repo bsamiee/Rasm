@@ -36,7 +36,7 @@ auto run_probe(const Compute_harness& harness, std::string_view entry, std::size
     constexpr std::size_t passes = std::max(Cases.size(), 1UZ);
     const auto output = checked(harness.upload(std::vector<std::byte>(count * passes * sizeof(Output), std::byte{0xFF})));
     const std::array buffers{output, checked(harness.upload(inputs))...};
-    const auto pass_of = [&](std::size_t pass) {
+    const auto steps = std::views::indices(passes) | std::views::transform([&](std::size_t pass) {
         return Step{Dispatch{
             .entry = std::string{entry},
             .grid = MTLSizeMake(count, 1, 1),
@@ -50,13 +50,10 @@ auto run_probe(const Compute_harness& harness, std::string_view entry, std::size
                 return Function_constant{.index = 0, .value = static_cast<std::uint32_t>(held)};
             }) | std::ranges::to<std::vector>()
         }};
-    };
-    const auto steps = std::views::indices(passes) | std::views::transform(pass_of) | std::ranges::to<std::vector>();
+    }) | std::ranges::to<std::vector>();
     auto laid = checked(harness.run(steps).and_then([&](const auto&) { return harness.read<Output>(output); }));
-    const auto transpose = [&] {
-        return std::views::indices(laid.size()) | std::views::transform([&](std::size_t at) { return laid[((at % passes) * count) + (at / passes)]; }) | std::ranges::to<std::vector>();
-    };
-    return passes == 1UZ ? std::move(laid) : transpose();
+    return passes == 1UZ ? std::move(laid)
+                         : std::views::indices(laid.size()) | std::views::transform([&](std::size_t at) { return laid[((at % passes) * count) + (at / passes)]; }) | std::ranges::to<std::vector>();
 }
 
 template <typename Output, auto Cases = std::array<std::uint32_t, 0>{}>

@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <latch>
 #include <limits>
@@ -15,7 +16,6 @@
 #include <ranges>
 #include <span>
 #include <thread>
-#include <utility>
 
 #include "rhino/top_view.hpp"
 #include "rhino/viewport/depth.h"
@@ -28,6 +28,55 @@ constexpr unsigned width = 12U;
 constexpr unsigned height = 9U;
 constexpr std::size_t pixels = std::size_t{width} * height;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Sample {
+    unsigned column;
+    unsigned row;
+    double elevation;
+    std::uint32_t id;
+
+    auto point() const -> ON_Point { return ON_Point{ON_3dPoint{column + 0.5 - width / 2.0, height / 2.0 - row - 0.5, elevation}}; }
+};
+
+struct Image {
+    std::array<double, pixels> depths{};
+    std::array<std::uint32_t, pixels> ids{};
+
+    Image() {
+        depths.fill(-1.0);
+        ids.fill(53U);
+    }
+
+    auto operator==(const Image&) const -> bool = default;
+
+    auto check_pixel(std::size_t index, ON__UINT_PTR id, double depth) const -> void {
+        CAPTURE(index / width, index % width);
+        CHECK(ids[index] == id);
+        CHECK_THAT(depths[index], Catch::Matchers::WithinAbs(depth, ON_ZERO_TOLERANCE));
+    }
+
+    auto check_sample(const Sample& sample, double eye) const -> void { check_pixel(std::size_t{sample.row} * width + sample.column, sample.id, eye - sample.elevation); }
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+struct Captured_scene {
+    std::unique_ptr<rhino_depth_scene, std::constant_wrapper<rhino_depth_scene_destroy>> scene{};
+    rhino_status status;
+
+    template <std::size_t Count = 0>
+    explicit Captured_scene(const ON_Viewport& camera, std::array<rhino_depth_object, Count> objects = {}, int offset = 0) {
+        std::ranges::rotate(objects, std::ranges::next(objects.begin(), offset, objects.end()));
+        status = rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
+    }
+
+    auto render(Image& image, unsigned top, unsigned rows) const -> rhino_status {
+        const auto first = std::size_t{top} * width;
+        return rhino_depth_scene_render(scene.get(), top, rows, std::span{image.depths}.subspan(first).data(), std::span{image.ids}.subspan(first).data(), std::size_t{rows} * width);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto projection(double eye) -> ON_Viewport {
@@ -35,6 +84,10 @@ auto projection(double eye) -> ON_Viewport {
     const auto camera = test::Top_view{.port = {width, height}, .pixels_per_unit = 1.0, .eye = eye, .depth = {1.0, 40.0}}.projection();
     REQUIRE(camera.has_value());
     return *camera;
+}
+
+auto depth_object(const ON_Geometry& geometry [[clang::lifetimebound]], std::uint32_t id) -> rhino_depth_object {
+    return {.geometry = &geometry, .mesh_parameters = nullptr, .id = id, .reserved = 0U};
 }
 
 }
@@ -45,115 +98,74 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
     const auto eye = GENERATE(12.0, 20.0);
     const auto camera = projection(eye);
     const auto offset = GENERATE(0, 1);
-
-    struct Sample {
-        unsigned column;
-        unsigned row;
-        double elevation;
-        std::uint32_t id;
-    };
-
     const auto split = GENERATE(1U, 4U, height - 1U);
     CAPTURE(eye, split, offset);
     const std::array visible{Sample{.column = 2U, .row = split - 1U, .elevation = 4.0, .id = 17U}, Sample{.column = width - 1U, .row = split, .elevation = -1.0, .id = 41U}};
-    std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
-    {
-        const auto point = [](Sample sample) { return ON_Point{ON_3dPoint{sample.column + 0.5 - width / 2.0, height / 2.0 - sample.row - 0.5, sample.elevation}}; };
-        const auto near_point = point(visible.front());
-        const auto behind = point({.column = visible.front().column, .row = visible.front().row, .elevation = -3.0, .id = 23U});
-        const auto bottom = point(visible.back());
-        std::array objects{
-            rhino_depth_object{.geometry = &near_point, .mesh_parameters = nullptr, .id = visible.front().id, .reserved = 0U},
-            rhino_depth_object{.geometry = &behind, .mesh_parameters = nullptr, .id = 23U, .reserved = 0U},
-            rhino_depth_object{.geometry = &bottom, .mesh_parameters = nullptr, .id = visible.back().id, .reserved = 0U}
-        };
-        std::ranges::rotate(objects, std::ranges::next(objects.begin(), offset, objects.end()));
-        REQUIRE(rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene)) == rhino_status_done);
-    }
-    REQUIRE(scene != nullptr);
-    std::array<double, pixels> depths{};
-    std::array<std::uint32_t, pixels> ids{};
+    const auto& [foreground, below] = visible;
+    const Sample hidden{.column = foreground.column, .row = foreground.row, .elevation = -3.0, .id = 23U};
+    const Captured_scene capture{camera, std::array{depth_object(foreground.point(), foreground.id), depth_object(hidden.point(), hidden.id), depth_object(below.point(), below.id)}, offset};
+    REQUIRE(capture.status == rhino_status_done);
+    REQUIRE(capture.scene != nullptr);
+    Image image;
     std::latch start{2};
-    std::array results{rhino_status_failed, rhino_status_failed};
-    const std::array bands{std::pair{0U, split}, std::pair{split, height - split}};
-    const auto draw = [&](std::size_t index) {
-        const auto [top, rows] = bands[index];
-        const auto first = std::size_t{top} * width;
+    rhino_status upper = rhino_status_failed;
+    std::jthread worker{[&] {
         start.arrive_and_wait();
-        results[index] = rhino_depth_scene_render(scene.get(), top, rows, std::span{depths}.subspan(first).data(), std::span{ids}.subspan(first).data(), std::size_t{rows} * width);
-    };
-    std::jthread upper{draw, 0UZ};
-    draw(1UZ);
-    upper.join();
-    REQUIRE(std::ranges::all_of(results, [](rhino_status result) { return result == rhino_status_done; }));
-    std::ranges::for_each(visible, [&](Sample sample) {
-        const auto index = sample.row * width + sample.column;
-        CHECK(ids[index] == sample.id);
-        CHECK_THAT(depths[index], Catch::Matchers::WithinAbs(eye - sample.elevation, ON_ZERO_TOLERANCE));
-    });
-    const auto empty = static_cast<std::ptrdiff_t>(ids.size() - visible.size());
-    CHECK(std::ranges::count(ids, 0U) == empty);
-    CHECK(std::ranges::count(depths, std::numeric_limits<double>::infinity()) == empty);
+        upper = capture.render(image, 0U, split);
+    }};
+    start.arrive_and_wait();
+    const auto lower = capture.render(image, split, height - split);
+    worker.join();
+    REQUIRE(std::array{upper, lower} == std::array{rhino_status_done, rhino_status_done});
+    std::ranges::for_each(visible, [&](const Sample& sample) { image.check_sample(sample, eye); });
+    const auto empty = static_cast<std::ptrdiff_t>(pixels - visible.size());
+    CHECK(std::ranges::count(image.ids, 0U) == empty);
+    CHECK(std::ranges::count(image.depths, std::numeric_limits<double>::infinity()) == empty);
 }
 
 TEST_CASE("An invalid band cannot erase either buffer", "[rhino][viewport]") {
-    const auto camera = projection(20.0);
-    std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
-    REQUIRE(rhino_depth_scene_create(&camera, width, height, nullptr, 0U, nullptr, 0U, std::out_ptr(scene)) == rhino_status_done);
-    std::array<double, pixels> depths{};
-    std::array<std::uint32_t, pixels> ids{};
+    const Captured_scene capture{projection(20.0)};
+    REQUIRE(capture.status == rhino_status_done);
     const auto [top, rows, count] =
-        GENERATE_COPY(table<unsigned, unsigned, std::size_t>({{0U, height, width * height - 1U}, {height - 1U, 2U, width * 2U}, {std::numeric_limits<unsigned>::max(), 1U, width}, {0U, 0U, 0U}}));
+        GENERATE(table<unsigned, unsigned, std::size_t>({{0U, height, pixels - 1U}, {height - 1U, 2U, width * 2U}, {std::numeric_limits<unsigned>::max(), 1U, width}, {0U, 0U, 0U}}));
     CAPTURE(top, rows, count);
-    ids.fill(53U);
-    depths.fill(-1.0);
-    CHECK(rhino_depth_scene_render(scene.get(), top, rows, depths.data(), ids.data(), count) == rhino_status_invalid);
-    CHECK(std::ranges::equal(ids, std::views::repeat(53U, ids.size())));
-    CHECK(std::ranges::equal(depths, std::views::repeat(-1.0, depths.size())));
+    Image image;
+    CHECK(rhino_depth_scene_render(capture.scene.get(), top, rows, image.depths.data(), image.ids.data(), count) == rhino_status_invalid);
+    CHECK(image == Image{});
 }
 
 TEST_CASE("Cancellation leaves both buffers intact and a retry renders the same captured scene", "[rhino][viewport]") {
     const auto camera = projection(20.0);
-    std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
-    constexpr unsigned column = 2U;
-    constexpr unsigned row = 3U;
-    constexpr std::uint32_t object_id = 23U;
-    constexpr double elevation = 5.0;
-    const ON_Point point{ON_3dPoint{column + 0.5 - width / 2.0, height / 2.0 - row - 0.5, elevation}};
-    const rhino_depth_object captured{.geometry = &point, .mesh_parameters = nullptr, .id = object_id, .reserved = 0U};
-    REQUIRE(rhino_depth_scene_create(&camera, width, height, &captured, 1U, nullptr, 0U, std::out_ptr(scene)) == rhino_status_done);
-    std::array<double, pixels> depths{};
-    std::array<std::uint32_t, pixels> ids{};
-    depths.fill(-1.0);
-    ids.fill(53U);
+    const Sample sample{.column = 2U, .row = 3U, .elevation = 5.0, .id = 23U};
+    const Captured_scene capture{camera, std::array{depth_object(sample.point(), sample.id)}};
+    REQUIRE(capture.status == rhino_status_done);
+    Image image;
     const rhino_cancellation cancellation{.context = nullptr, .requested = [](void*) static { return true; }};
-    CHECK(rhino_depth_scene_render_interruptible(scene.get(), 0U, height, depths.data(), ids.data(), pixels, cancellation) == rhino_status_declined);
-    CHECK(std::ranges::equal(depths, std::views::repeat(-1.0, depths.size())));
-    CHECK(std::ranges::equal(ids, std::views::repeat(53U, ids.size())));
-    REQUIRE(rhino_depth_scene_render(scene.get(), 0U, height, depths.data(), ids.data(), pixels) == rhino_status_done);
-    CHECK(ids[row * width + column] == object_id);
-    CHECK(std::ranges::count(ids, 0U) == std::ssize(ids) - 1);
-    CHECK_THAT(depths[row * width + column], Catch::Matchers::WithinAbs(camera.CameraLocation().z - elevation, ON_ZERO_TOLERANCE));
+    CHECK(rhino_depth_scene_render_interruptible(capture.scene.get(), 0U, height, image.depths.data(), image.ids.data(), pixels, cancellation) == rhino_status_declined);
+    CHECK(image == Image{});
+    REQUIRE(capture.render(image, 0U, height) == rhino_status_done);
+    image.check_sample(sample, camera.CameraLocation().z);
+    CHECK(std::ranges::count(image.ids, 0U) == std::ssize(image.ids) - 1);
 }
 
 TEST_CASE("Mesh capture preserves every face and matches an unsplit SDK image", "[rhino][viewport]") {
     const auto camera = projection(20.0);
-    std::unique_ptr<ON_Mesh> ground{RhinoMeshPlane(ON_Plane{ON_3dPoint{0.0, 0.0, -2.0}, ON_3dVector::XAxis, ON_3dVector::YAxis}, ON_Interval{-7.0, 7.0}, ON_Interval{-5.5, 5.5}, 14, 11)};
-    std::unique_ptr<ON_Mesh> raised{RhinoMeshPlane(ON_Plane{ON_3dPoint{0.0, 0.0, 3.0}, ON_3dVector::XAxis, ON_3dVector::YAxis}, ON_Interval{-4.0, 1.0}, ON_Interval{-1.5, 3.5}, 5, 5)};
-    REQUIRE(ground);
-    REQUIRE(raised);
-    std::array objects{
-        rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(raised.get()), .mesh_parameters = nullptr, .id = 31U, .reserved = 0U},
-        rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(ground.get()), .mesh_parameters = nullptr, .id = 29U, .reserved = 0U}
+    const auto unit_faces = [](double elevation, ON_Interval across, ON_Interval along) static {
+        const ON_Plane plane{ON_3dPoint{0.0, 0.0, elevation}, ON_3dVector::XAxis, ON_3dVector::YAxis};
+        std::unique_ptr<ON_Mesh> mesh{RhinoMeshPlane(plane, across, along, static_cast<int>(across.Length()), static_cast<int>(along.Length()))};
+        REQUIRE(mesh);
+        return mesh;
     };
-    std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
-    const auto capture = [&] { return rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene)); };
+    auto ground = unit_faces(-2.0, {-7.0, 7.0}, {-5.5, 5.5});
+    auto raised = unit_faces(3.0, {-4.0, 1.0}, {-1.5, 3.5});
+    const std::array objects{depth_object(*raised, 31U), depth_object(*ground, 29U)};
 
     SECTION("One out-of-range vertex rejects the entire scene") {
         REQUIRE(ground->FaceCount() > 1);
         ground->m_F[0].vi[0] = ground->VertexCount();
-        CHECK(capture() == rhino_status_declined);
-        CHECK(scene == nullptr);
+        const Captured_scene capture{camera, objects};
+        CHECK(capture.status == rhino_status_declined);
+        CHECK(capture.scene == nullptr);
     }
 
     SECTION("Bands preserve coverage and occlusion after both source meshes are gone") {
@@ -164,32 +176,22 @@ TEST_CASE("Mesh capture preserves every face and matches an unsplit SDK image", 
         REQUIRE(reference.DrawMesh(*ground, nullptr, objects.back().id, nullptr));
         REQUIRE(reference.DrawMesh(*raised, nullptr, objects.front().id, nullptr));
         const auto offset = GENERATE(0, 1);
-        std::ranges::rotate(objects, std::ranges::next(objects.begin(), offset, objects.end()));
-        REQUIRE(capture() == rhino_status_done);
+        const Captured_scene capture{camera, objects, offset};
+        REQUIRE(capture.status == rhino_status_done);
         ground.reset();
         raised.reset();
-        std::array<double, pixels> depths{};
-        std::array<std::uint32_t, pixels> ids{};
+        Image image;
         const auto band = GENERATE(1U, 2U, 4U, height);
-        std::ranges::for_each(std::views::indices(height) | std::views::stride(band), [&](unsigned top) {
-            const auto rows = std::min(band, height - top);
-            const auto first = std::size_t{top} * width;
-            REQUIRE(rhino_depth_scene_render(scene.get(), top, rows, std::span{depths}.subspan(first).data(), std::span{ids}.subspan(first).data(), std::size_t{rows} * width) == rhino_status_done);
-        });
-        CHECK(ids.front() == 29U);
-        CHECK_THAT(depths.front(), Catch::Matchers::WithinAbs(22.0, ON_ZERO_TOLERANCE));
-        CHECK(ids[pixels / 2U] == 31U);
-        CHECK_THAT(depths[pixels / 2U], Catch::Matchers::WithinAbs(17.0, ON_ZERO_TOLERANCE));
+        CAPTURE(offset, band);
+        std::ranges::for_each(std::views::indices(height) | std::views::stride(band), [&](unsigned top) { REQUIRE(capture.render(image, top, std::min(band, height - top)) == rhino_status_done); });
+        image.check_pixel(0U, 29U, 22.0);
+        image.check_pixel(pixels / 2U, 31U, 17.0);
         std::ranges::for_each(std::views::indices(pixels), [&](std::size_t index) {
-            const auto row = static_cast<unsigned>(index / width);
-            const auto column = static_cast<unsigned>(index % width);
-            ON__UINT_PTR expected_id{};
-            double expected_depth{};
-            CAPTURE(offset, band, row, column);
-            REQUIRE(reference.GetPixel(column, height - 1U - row, &expected_id, &expected_depth));
-            REQUIRE(expected_id != 0U);
-            CHECK(ids[index] == expected_id);
-            CHECK_THAT(depths[index], Catch::Matchers::WithinAbs(expected_depth, ON_ZERO_TOLERANCE));
+            ON__UINT_PTR id{};
+            double depth{};
+            REQUIRE(reference.GetPixel(static_cast<unsigned>(index % width), height - 1U - static_cast<unsigned>(index / width), &id, &depth));
+            REQUIRE(id != 0U);
+            image.check_pixel(index, id, depth);
         });
     }
 }

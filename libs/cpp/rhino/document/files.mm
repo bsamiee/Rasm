@@ -35,16 +35,21 @@ constexpr auto write_states = values::Correspondence{
     values::Row{.encoded = rhino_write_state_failed, .decoded = CRhinoFileWriteOptions::kWriteFailed}
 };
 
-constexpr std::array write_setters{
-    values::Row{.encoded = rhino_write_flags_textures, .decoded = &CRhinoFileWriteOptions::SetIncludeTextures},
-    values::Row{.encoded = rhino_write_flags_temporary_file, .decoded = &CRhinoFileWriteOptions::SetUseTemporaryFileAndRename},
-    values::Row{.encoded = rhino_write_flags_autosave, .decoded = &CRhinoFileWriteOptions::SetIsAutosave},
-    values::Row{.encoded = rhino_write_flags_compression, .decoded = &CRhinoFileWriteOptions::SetUseCompression},
-    values::Row{.encoded = rhino_write_flags_notes, .decoded = &CRhinoFileWriteOptions::SetIncludeNotes},
-    values::Row{.encoded = rhino_write_flags_reference_models, .decoded = &CRhinoFileWriteOptions::SetIncludeReferenceModelInformation},
-    values::Row{.encoded = rhino_write_flags_selected_subobjects, .decoded = &CRhinoFileWriteOptions::SetSelectedSubobjectFilter},
-    values::Row{.encoded = rhino_write_flags_batch_mode, .decoded = &CRhinoFileWriteOptions::SetUseBatchMode},
-    values::Row{.encoded = rhino_write_flags_allow_headless_ui, .decoded = &CRhinoFileWriteOptions::SetAllowUserInterfaceWithHeadlessDocument}
+constexpr std::array write_settings{
+    values::Row{.encoded = rhino_write_flags_textures, .decoded = std::pair{&CRhinoFileWriteOptions::IncludeTextures, &CRhinoFileWriteOptions::SetIncludeTextures}},
+    values::Row{.encoded = rhino_write_flags_temporary_file, .decoded = std::pair{&CRhinoFileWriteOptions::UseTemporaryFileAndRename, &CRhinoFileWriteOptions::SetUseTemporaryFileAndRename}},
+    values::Row{.encoded = rhino_write_flags_autosave, .decoded = std::pair{&CRhinoFileWriteOptions::IsAutosave, &CRhinoFileWriteOptions::SetIsAutosave}},
+    values::Row{.encoded = rhino_write_flags_compression, .decoded = std::pair{&CRhinoFileWriteOptions::UseCompression, &CRhinoFileWriteOptions::SetUseCompression}},
+    values::Row{.encoded = rhino_write_flags_notes, .decoded = std::pair{&CRhinoFileWriteOptions::IncludeNotes, &CRhinoFileWriteOptions::SetIncludeNotes}},
+    values::Row{
+        .encoded = rhino_write_flags_reference_models, .decoded = std::pair{&CRhinoFileWriteOptions::IncludeReferenceModelInformation, &CRhinoFileWriteOptions::SetIncludeReferenceModelInformation}
+    },
+    values::Row{.encoded = rhino_write_flags_selected_subobjects, .decoded = std::pair{&CRhinoFileWriteOptions::SelectedSubobjectFilter, &CRhinoFileWriteOptions::SetSelectedSubobjectFilter}},
+    values::Row{.encoded = rhino_write_flags_batch_mode, .decoded = std::pair{&CRhinoFileWriteOptions::UseBatchMode, &CRhinoFileWriteOptions::SetUseBatchMode}},
+    values::Row{
+        .encoded = rhino_write_flags_allow_headless_ui,
+        .decoded = std::pair{&CRhinoFileWriteOptions::AllowUserInterfaceWithHeadlessDocument, &CRhinoFileWriteOptions::SetAllowUserInterfaceWithHeadlessDocument}
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -77,10 +82,15 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
     });
 }
 
-auto io_settings_changed(const CRhinoDocProperties& properties, const ON_3dmIOSettings& prior) noexcept -> bool {
-    return values::contain(false, [&properties, prior] {
-        const ON_3dmIOSettings current = properties.IOSettings();
-        return current.SaveTextures() != prior.SaveTextures() || current.UseCompression() != prior.UseCompression() || current.m_idef_link_update != prior.m_idef_link_update;
+auto set_destination(CRhinoFileWriteOptions& options, const ON_wString& target) -> std::expected<void, values::Rhino_error> {
+    return values::require(!target.IsEmpty(), values::Rhino_error::invalid).and_then([&] {
+        ON_UUID format = ON_nil_uuid;
+        unsigned int index{};
+        const bool model = ON_FileSystemPath::FilePathHas3dmExtension(target.Array(), false);
+        const bool supported = model || (CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format));
+        return values::require(supported, values::Rhino_error::unsupported).and_then([&] {
+            return values::require(((model && options.FileTypeIs3dm()) || options.SetFileTypeIdAndIndex(format, index)) && options.SetFileName(target), values::Rhino_error::invalid);
+        });
     });
 }
 
@@ -88,37 +98,28 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
     -> std::expected<rhino_file_write, values::Rhino_error> {
     CRhinoDocProperties& properties = found.Properties();
     const ON_3dmIOSettings prior_io = properties.IOSettings();
-    const bool want_compression = options.UseCompression();
-    const bool want_notes = options.IncludeNotes();
-    const bool want_reference_models = options.IncludeReferenceModelInformation();
-    const bool want_batch_mode = options.UseBatchMode();
-    const bool want_headless_ui = options.AllowUserInterfaceWithHeadlessDocument();
     CRhinoFileWriteOptions staged{options};
     properties.UpdateFileWriteOptionsFromIOSettings(staged);
-    return values::require(staged.SetUseCompression(want_compression) && staged.SetIncludeNotes(want_notes) && staged.SetIncludeReferenceModelInformation(want_reference_models)
-                               && staged.SetUseBatchMode(want_batch_mode) && staged.SetAllowUserInterfaceWithHeadlessDocument(want_headless_ui),
-        values::Rhino_error::invalid)
-        .and_then([&] {
-            return values::each(write_setters | std::views::filter([stated](const auto& setter) { return magic_enum::enum_flags_test(stated, setter.encoded); }),
-                [&](const auto& setter) { return values::require(std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)), values::Rhino_error::invalid); });
-        })
-        .and_then([&] {
-            ON_UUID format = ON_nil_uuid;
-            unsigned int index = 0U;
-            const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format);
-            const bool is_3dm = ON_FileSystemPath::FileNameExtensionFromPath(static_cast<const wchar_t*>(target)).EqualOrdinal(L".3dm", true);
-            return values::require(!values::view_of(target).empty(), values::Rhino_error::invalid)
-                .and_then([is_3dm, has_exporter] { return values::require(is_3dm || has_exporter, values::Rhino_error::unsupported); })
-                .and_then([&] { return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid); });
-        })
-        .and_then([&] {
-            const auto restore = boost::scope::make_scope_exit([&properties, prior_io] noexcept { values::contain([&properties, prior_io] { properties.SetIOSettings(prior_io); }); },
-                [&properties, prior_io] noexcept { return io_settings_changed(properties, prior_io); });
-            properties.UpdateIOSettingsFromFileWriteOptions(staged);
-            CRhinoFileWriteOptions actual;
-            const bool accepted = found.WriteFile(std::move(staged), actual);
-            return write_facts(actual, texts).transform([accepted](const rhino_document_write& facts) { return rhino_file_write{.facts = facts, .accepted = accepted, .reserved = {}}; });
-        });
+    const auto apply = [&](const auto& setting) {
+        const auto& [flag, access] = setting;
+        const auto& [read, write] = access;
+        const bool current = std::invoke(read, staged);
+        const bool enabled = magic_enum::enum_flags_test(stated, flag) ? magic_enum::enum_flags_test(chosen, flag) : flag == rhino_write_flags_textures ? current : std::invoke(read, options);
+        return values::require(enabled == current || std::invoke(write, staged, enabled), values::Rhino_error::invalid);
+    };
+    return set_destination(staged, target).and_then([&] { return values::each(write_settings, apply); }).and_then([&] {
+        const auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { properties.SetIOSettings(prior_io); }); },
+            [&] noexcept {
+                return values::contain(false, [&] {
+                    const auto current = properties.IOSettings();
+                    return current.SaveTextures() != prior_io.SaveTextures() || current.UseCompression() != prior_io.UseCompression() || current.m_idef_link_update != prior_io.m_idef_link_update;
+                });
+            });
+        properties.UpdateIOSettingsFromFileWriteOptions(staged);
+        CRhinoFileWriteOptions actual;
+        const bool accepted = found.WriteFile(std::move(staged), actual);
+        return write_facts(actual, texts).transform([accepted](const rhino_document_write& facts) { return rhino_file_write{.facts = facts, .accepted = accepted, .reserved = {}}; });
+    });
 }
 
 }

@@ -6,6 +6,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -20,21 +21,34 @@ namespace rhino::interactive::hosts {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Grip_owner {
+struct Grip_binding {
     std::weak_ptr<scene::Scene> display;
-    std::weak_ptr<Grips> grips;
     rhino_handle list;
+    std::function<std::unique_ptr<CRhinoObject>(gestures::Hold, scene::Clock::time_point)> drop;
+    std::optional<std::uint32_t> inputs{};
+    std::weak_ptr<Grips> registration{};
+    std::uint64_t token{};
+};
+
+struct Grip_owner {
+    Grip_binding binding;
     unsigned int document;
     ON_UUID object;
-    std::uint64_t token{};
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-struct Enabler_slot {
+struct Enabler_slot final : CRhinoGripsEnabler {
+    Enabler_slot() = default;
+    Enabler_slot(Enabler_slot&&) = delete("Rhino stores the enabler by address");
+    auto operator=(Enabler_slot&&) -> Enabler_slot& = delete("Rhino stores the enabler by address");
+    ~Enabler_slot() override = default;
+
+    auto TurnOnGrips(CRhinoObject* object) const -> void override;
+
     std::vector<Grips*> states{};
-    std::unique_ptr<CRhinoGripsEnabler> enabler{};
     std::uint64_t next_token{};
+    std::once_flag registration{};
 };
 
 struct Grips : std::enable_shared_from_this<Grips> {
@@ -43,7 +57,7 @@ struct Grips : std::enable_shared_from_this<Grips> {
     auto operator=(Grips&&) -> Grips& = delete("Rhino's grips enabler reads the open state by address");
     ~Grips();
 
-    auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
+    auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return slot_->m_grips_id; }
 
     auto allocate_token() noexcept -> std::uint64_t { return ++slot_->next_token; }
 
@@ -62,23 +76,14 @@ struct Grips : std::enable_shared_from_this<Grips> {
     auto owns_grips(const CRhinoObjectGrips& grips, std::uint64_t token) const noexcept -> bool;
 
 private:
-    ON_UUID id_;
     std::shared_ptr<Enabler_slot> slot_;
     std::vector<Grip_owner> owners_;
-    ankerl::unordered_dense::map<std::uintptr_t, std::uint64_t> active_;
+    ankerl::unordered_dense::map<const CRhinoObjectGrips*, std::uint64_t> active_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto enable(const CRhinoObject& object,
-    std::weak_ptr<scene::Scene> display,
-    rhino_handle list,
-    const ON_UUID& id,
-    std::optional<std::uint32_t> inputs,
-    std::function<std::unique_ptr<CRhinoObject>(gestures::Hold, scene::Clock::time_point)> drop,
-    scene::Clock::time_point now,
-    std::weak_ptr<Grips> registration = {},
-    std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error>;
+auto enable(const CRhinoObject& object, const ON_UUID& id, Grip_binding binding, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto attach_grips(scene::Scene& display, Grips& grips, rhino_handle list, rhino_object object, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 

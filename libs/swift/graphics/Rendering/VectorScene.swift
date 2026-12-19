@@ -217,12 +217,12 @@ actor VectorPreparation {
     }
 
     func binned(for scene: VectorScene, library: PipelineLibrary, owner: FrameHistory) async throws(RenderingError) -> VectorSceneBuffers {
-        let pipeline = try await library.computePipeline(functionName: "vector_tile_bins")
         let geometry = try raster(for: scene)
         let tiles: VectorTileBuffers
         switch bins.touch(scene.tiles) {
         case let cached?: tiles = cached
         case nil:
+            let pipeline = try await library.computePipeline(functionName: "vector_tile_bins", reflection: PipelineLibrary.bindingReflection)
             tiles = try scene.tiles.build(uniforms: geometry.uniforms, pipeline: pipeline)
             bins.insert(tiles, forKey: scene.tiles)
         }

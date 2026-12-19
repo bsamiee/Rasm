@@ -185,6 +185,7 @@ typedef struct shader_layer_styles {
     float outer_glow_falloff;
     float inner_glow_falloff;
     float bevel_falloff;
+    float taps;
 } shader_layer_styles;
 
 typedef struct shader_edt {
@@ -232,11 +233,8 @@ typedef struct shader_light_join {
     float intensity;
     float core;
     float occlusion;
-    uint32_t reserved;
 } shader_light_join;
 
-static_assert(sizeof(shader_layer_effect_flags) == 4U && alignof(shader_layer_effect_flags) == 4U);
-static_assert(sizeof(shader_foil_pattern) == 4U && alignof(shader_foil_pattern) == 4U);
 static_assert(sizeof(shader_foil) == 336U && alignof(shader_foil) == 16U);
 static_assert(sizeof(shader_glitter) == 320U && alignof(shader_glitter) == 16U);
 static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
@@ -254,8 +252,7 @@ static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile)
 static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash) == 8U);
 static_assert(sizeof(shader_radiance) == 24U && alignof(shader_radiance) == 4U);
 static_assert(sizeof(shader_indirect_light) == 16U && alignof(shader_indirect_light) == 4U);
-static_assert(sizeof(shader_light_join) == 24U && alignof(shader_light_join) == 4U);
-static_assert(sizeof(shader_stroke_position) == 4U && alignof(shader_stroke_position) == 4U);
+static_assert(sizeof(shader_light_join) == 20U && alignof(shader_light_join) == 4U);
 
 #ifdef __METAL_VERSION__
 static inline auto layer_coverage_falloff(const float coverage, const float falloff) -> float { return falloff == 1.0F ? coverage : metal::fast::powr(metal::saturate(coverage), falloff); }

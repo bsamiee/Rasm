@@ -128,7 +128,7 @@ internal static partial class ShaderCalls {
                     has_albedo = light.Albedo.IsSome.Flag,
                 }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)], taps: 4L + 8L * count, tables: [light.Lights]),
             Reprojection.Blur motion =>
-                from valid in Fault.Unless(motion.Tile is > 0 and <= 64 && motion.Taps is > 0 and <= byte.MaxValue
+                from valid in Fault.Unless(motion.Tile is > 0 and <= 4096 && motion.Taps > 0
                     && motion.Shutter is >= 0f and <= 1f && motion.Radius is >= 0f and < float.PositiveInfinity
                     && motion.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, motion)
                 from tiles in PixelExtent.Validated((extent.Width - 1) / motion.Tile + 1, (extent.Height - 1) / motion.Tile + 1)
@@ -193,8 +193,12 @@ internal static partial class ShaderCalls {
            let source = extent == frame ? sky.Input : new PixelPass.Filtered(sky.Input, new ImageFilter.Scale(extent, Sampling.Linear))
            let key = new PixelPass.Kernel(Unary("sky_key", 5L), [source, sky.Profile], extent)
            let coarse = new PixelPass.Kernel(Unary("sky_coarse", 36L), [key], coarseExtent)
-           let scans = Seq(2u, 0u, 1u, 3u).Map(axis =>
-               new PixelKernel<Sky_sweep>(new Sky_sweep { axis = axis, retention = sky.ReachRetention }) { Taps = 3L }).Strict()
+           from row in PixelExtent.Validated(coarseExtent.Width, 1)
+           from column in PixelExtent.Validated(1, coarseExtent.Height)
+           let scans = Seq((Axis: 2u, Line: column), (Axis: 0u, Line: row), (Axis: 1u, Line: row), (Axis: 3u, Line: column)).Map(scan =>
+               new PixelKernel<Sky_sweep>(new Sky_sweep { axis = scan.Axis, retention = sky.ReachRetention }) {
+                   Block = Some(scan.Line), Taps = 3L * scan.Line.Width * scan.Line.Height,
+               }).Strict()
            let empty = new PixelPass.Point(coarse, new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))
            let reached = (scans + scans).Fold(empty, (PixelPass prior, PixelKernel<Sky_sweep> scan) => new PixelPass.Kernel(scan, [coarse, prior], coarseExtent))
            let matte = new PixelPass.Kernel(Unary("sky_matte", 56L), [source, key, reached], extent)
@@ -226,7 +230,7 @@ internal static partial class ShaderCalls {
     private static PixelKernel Unary(string entry, long taps) => new(typeof(ShaderCalls).Assembly, entry) { Taps = taps };
 
     private static Work.Kernel WholeSurface(Parameters parameters, string entry, PixelExtent extent, Seq<PixelPass> arguments, long work)
-        => new(parameters.Called(entry) with { Tile = Some(new MTLSize(256, 1, 1)), Block = (extent.Width, extent.Height), WorkUnits = work }, arguments);
+        => new(parameters.Called(entry) with { GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)), Block = (extent.Width, extent.Height), WorkUnits = work }, arguments);
 
     // --- [ENHANCEMENT]
 

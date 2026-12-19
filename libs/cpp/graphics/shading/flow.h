@@ -98,9 +98,14 @@ static inline auto flow_camera_maximum(const metal::texture2d<float, metal::acce
 }
 
 template <typename Depth>
+static inline auto flow_distance(const Depth depth, const float2 at) -> float {
+    const float distance = depth(at);
+    return depth.metric() && !depth.covers(distance) ? INFINITY : distance;
+}
+
+template <typename Depth>
 static inline auto flow_camera_peak(const Depth depth, const uint2 id, const uint side, const float4 chosen) -> float4 {
-    const float distance = depth(sample_position(flow_tile_position(id, uint(chosen.w), side)));
-    return float4(chosen.xy, depth.metric() && !depth.covers(distance) ? INFINITY : distance, chosen.z);
+    return float4(chosen.xy, flow_distance(depth, sample_position(flow_tile_position(id, uint(chosen.w), side))), chosen.z);
 }
 
 template <typename Depth, typename Motion>
@@ -115,11 +120,7 @@ static inline auto flow_camera_blur(const metal::texture2d<float> source,
     const float2 at = sample_position(id);
     const float4 original = source.sample(flow_nearest, at);
     const auto blurred = [&] {
-        const auto observed = [&](const float2 point) {
-            const float distance = depth(point);
-            return depth.metric() && !depth.covers(distance) ? INFINITY : distance;
-        };
-        const float center_depth = observed(at);
+        const float center_depth = flow_distance(depth, at);
         const auto tolerance = [&](const float other) {
             const float near = metal::min(center_depth, other);
             return depth.metric() && metal::isfinite(near) ? metal::max(depth.range.discontinuity, 0.08F * near) : depth.range.discontinuity;
@@ -142,7 +143,7 @@ static inline auto flow_camera_blur(const metal::texture2d<float> source,
         const uint2 extent = depth.extent();
         const auto tap = [&](const float2 p, const float t) {
             const float3 sampled = clamped(velocity, int2(metal::floor(p))).xyz;
-            const float other = observed(p);
+            const float other = flow_distance(depth, p);
             const float gap = separation(other);
             const float limit = tolerance(other);
             const float occlusion = 1.0F - metal::smoothstep(0.25F * limit, limit, metal::max(gap, 0.0F));

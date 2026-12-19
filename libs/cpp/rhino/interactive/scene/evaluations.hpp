@@ -53,7 +53,6 @@ enum class Source : std::uint8_t { current, initial };
 struct Rows;
 struct List_snapshot;
 struct Interaction;
-struct Change;
 struct List;
 struct Scene;
 
@@ -169,32 +168,17 @@ struct Scale {
         return !mirrored ? range : low <= 0.0 ? ON_Interval{-high, high} : value < 0.0 ? ON_Interval{-high, -low} : ON_Interval{low, high};
     }
 
-    auto warped(double value) const -> double {
+    auto warped(double value, bool inverse = false) const -> double {
         switch (curve.kind) {
         case rhino_scale_curve_kind_linear:
         case rhino_scale_curve_kind_periodic:
             return value;
         case rhino_scale_curve_kind_logarithmic:
-            return std::log(value);
+            return inverse ? std::exp(value) : std::log(value);
         case rhino_scale_curve_kind_symmetric_logarithmic:
-            return std::copysign(std::log1p(std::fabs(value) / curve.parameter), value);
+            return std::copysign(inverse ? curve.parameter * std::expm1(std::fabs(value)) : std::log1p(std::fabs(value) / curve.parameter), value);
         case rhino_scale_curve_kind_power:
-            return std::copysign(std::pow(std::fabs(value), curve.parameter), value);
-        }
-        __builtin_verbose_trap("scene", "scale curve outside rhino_scale_curve_kind");
-    }
-
-    auto unwarped(double warp) const -> double {
-        switch (curve.kind) {
-        case rhino_scale_curve_kind_linear:
-        case rhino_scale_curve_kind_periodic:
-            return warp;
-        case rhino_scale_curve_kind_logarithmic:
-            return std::exp(warp);
-        case rhino_scale_curve_kind_symmetric_logarithmic:
-            return std::copysign(curve.parameter * std::expm1(std::fabs(warp)), warp);
-        case rhino_scale_curve_kind_power:
-            return std::copysign(std::pow(std::fabs(warp), 1.0 / curve.parameter), warp);
+            return std::copysign(std::pow(std::fabs(value), inverse ? 1.0 / curve.parameter : curve.parameter), value);
         }
         __builtin_verbose_trap("scene", "scale curve outside rhino_scale_curve_kind");
     }
@@ -205,7 +189,7 @@ struct Scale {
 
     auto value_at(double fraction) const -> std::optional<double> {
         const ON_Interval held = reach();
-        return std::isnormal(held.Length()) ? std::optional{unwarped(held.ParameterAt(fraction))} : std::nullopt;
+        return std::isnormal(held.Length()) ? std::optional{warped(held.ParameterAt(fraction), true)} : std::nullopt;
     }
 
     auto wrapped(double value) const -> double {
@@ -290,7 +274,7 @@ struct Placement {
     bool visible{};
     bool crowded{};
     bool seen{true};
-    bool second{};
+    bool fits{};
 };
 
 struct Projection {
@@ -345,6 +329,7 @@ struct Refresh_key {
     Values_key values;
     Projection view;
     ON_4iRect port{};
+    ON_UUID id{};
 };
 
 struct Label_key {
@@ -380,8 +365,10 @@ struct Staged {
     bool passive;
 };
 
-struct Candidate_hash {
+struct Index_hash {
     using is_avalanching = void;
+
+    static auto operator()(const std::array<std::uint32_t, 2>& parts) noexcept -> std::uint64_t { return ankerl::unordered_dense::hash<std::uint64_t>{}(std::bit_cast<std::uint64_t>(parts)); }
 
     static auto operator()(const Candidate_key& key) noexcept -> std::uint64_t {
         return ankerl::unordered_dense::hash<std::tuple<std::uint64_t, std::uint64_t>>{}(
@@ -393,13 +380,24 @@ struct Surface_depth {
     double distance;
     std::uint32_t primitive;
 
-    auto operator<=>(const Surface_depth&) const = default;
+    auto operator<=>(const Surface_depth&) const -> std::partial_ordering = default;
 };
 
 struct Evaluation {
+    struct Standing {
+        ON_2dPoint at;
+        double depth;
+        double radius;
+        std::uint32_t part;
+        std::uint32_t rank;
+        bool waits;
+    };
+
     std::vector<Memo> memos;
     std::vector<double> stack;
     std::vector<Placement> placements;
+    ankerl::unordered_dense::set<std::array<std::uint32_t, 2>, Index_hash> taken{};
+    std::vector<Standing> standings{};
     std::vector<Primitive_cache> built{};
     std::vector<Primitive_cache> ghosted{};
     std::vector<Surface_depth> surface_order{};
@@ -408,7 +406,7 @@ struct Evaluation {
     std::vector<std::optional<Text>> readouts{};
     std::vector<Candidate> candidates{};
     std::vector<Cover> covers{};
-    ankerl::unordered_dense::map<Candidate_key, std::uint32_t, Candidate_hash> chosen{};
+    ankerl::unordered_dense::map<Candidate_key, std::uint32_t, Index_hash> chosen{};
     std::vector<ON_3dPoint> points{};
     std::vector<double> components{};
     std::optional<Frame> frame{};
@@ -420,7 +418,7 @@ struct Evaluation {
     std::optional<Refresh_key> refreshed{};
     std::optional<Label_key> labeled{};
     std::uint64_t refreshes{};
-    std::uint64_t revision{};
+    std::uint64_t revision{1U};
     std::uint64_t sampled_revision{};
     double dpi{};
     double point_size{};
@@ -431,21 +429,10 @@ struct Evaluation {
     bool fading{};
 
     auto remember() -> void {
-        const auto previous = [&] {
-            chosen.clear();
-            std::ranges::for_each(
-                candidates, [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(candidate_key_of(held), option); }); });
-        };
-        candidates.empty() ? static_cast<void>(0) : previous();
+        chosen.clear();
+        std::ranges::for_each(
+            candidates, [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(candidate_key_of(held), option); }); });
         candidates.clear();
-    }
-
-    auto forget() -> void {
-        remember();
-        labeled.reset();
-        bounds.reset();
-        frame.reset();
-        sighted.reset();
     }
 };
 
@@ -474,6 +461,8 @@ public:
     auto rows() const noexcept -> const Rows&;
 
     auto row() const noexcept -> const rhino_part&;
+
+    auto pointer() const noexcept [[clang::nonallocating]] -> std::optional<ON_2dPoint>;
 
     auto evaluation() const noexcept -> Evaluation& { return evaluation_; }
 
@@ -528,7 +517,7 @@ struct Pick_sample {
 
 template <typename Built, typename Key>
 auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key, std::invocable<const Key&> auto build) -> Built& {
-    return held && held->key == key ? *held : held.emplace(key, std::invoke(build, key));
+    return held && held->key == key ? *held : held.emplace(key, std::invoke(std::move(build), key));
 }
 
 inline auto mixed(std::uint64_t digest, std::uint64_t word) noexcept -> std::uint64_t { return ankerl::unordered_dense::hash<std::tuple<std::uint64_t, std::uint64_t>>{}({digest, word}); }
@@ -560,6 +549,12 @@ inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
     return color;
 }
 
+inline auto lerp(const ON_Color& from, const ON_Color& to, double time) -> ON_Color {
+    ON_4fColor blended{from};
+    blended.BlendTo(static_cast<float>(time), ON_4fColor{to});
+    return static_cast<ON_Color>(blended);
+}
+
 inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha() < 1.0; }
 
 inline auto painted(const ON_Color& color, double opacity) -> std::optional<ON_Color> {
@@ -581,17 +576,21 @@ auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool;
 
 auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values = {}) -> rhino_style_state;
 
-auto change_of(const List_snapshot& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> std::optional<Change>;
-
-auto record(List& list, std::uint32_t part, const Change& change) -> void;
+auto record(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void;
 
 auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
 
 auto span_of(const rhino_transition& transition) -> double;
 
+auto entry_of(const Reader& reader, const rhino_style& row, rhino_style_state state, Clock::time_point now) -> std::optional<double>;
+
+auto show(const Reader& reader, const View& view, Clock::time_point now) -> void;
+
 auto engaged(const Reader& reader) -> bool;
 
 auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPoint& pointer) -> bool;
+
+auto sight_alignment(const Reader& reader, const ON_3dVector& axis) -> std::optional<double>;
 
 auto faces_eye(const Reader& reader) -> bool;
 
@@ -602,8 +601,6 @@ auto part_frame_of(const Reader& reader, const View& view) -> Part_frame;
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform;
 
 auto evaluation_for(List& list, unsigned int viewport, bool complete = false) -> Evaluation&;
-
-auto refresh(List& list, Evaluation& evaluation [[clang::lifetimebound]], const View& view, Clock::time_point now) -> Evaluation&;
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
 
@@ -679,7 +676,7 @@ auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion o
 
 auto image_box_of(const Reader& reader, const rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox;
 
-auto curve_of(const Reader& reader, rhino_range places, int degree, rhino_path_flags flags) -> std::unique_ptr<ON_Curve>;
+auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
 
 auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cache&;
 
@@ -690,9 +687,6 @@ auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox;
-
-auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy, const std::optional<ON_Xform>& device, std::optional<ON_2dPoint> pointer, double pick_radius)
-    -> std::optional<Pick_sample>;
 
 auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const Selection& selection, Clock::time_point now) -> bool;
 

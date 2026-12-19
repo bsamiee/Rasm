@@ -273,6 +273,8 @@ static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8) == rhi
 
 auto writable_dib_pixels(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rhino_pixels, Rhino_error>;
 
+auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::expected<void, Rhino_error>;
+
 struct Dib_pixels {
     rhino_pixels pixels;
     std::vector<std::byte> converted;

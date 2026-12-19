@@ -29,6 +29,10 @@ struct Snap_mark {
     ON_3dPoint point;
     CRhinoAppSettings::osnap_mode mode;
 
+    static auto observed(const CRhinoSnapEvent& event) -> bool {
+        return event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || event.m_bConstructionPointSnap || event.m_snap_point_index >= 0;
+    }
+
     auto operator==(const Snap_mark&) const -> bool = default;
 };
 
@@ -42,7 +46,9 @@ struct Pointer {
     scene::Clock::time_point at;
     std::uint32_t modifiers{};
 
-    auto operator==(const Pointer&) const -> bool = default;
+    auto same_input(const Pointer& other) const -> bool {
+        return point == other.point && screen == other.screen && ray == other.ray && snap == other.snap && typed == other.typed && pressure == other.pressure && modifiers == other.modifiers;
+    }
 };
 
 struct Pane {
@@ -50,7 +56,7 @@ struct Pane {
     bool distance;
     bool drawn;
 
-    static auto from_gumball(const CRhinoGumballFrame& base, const CRhinoGumballFrame& frame, int scale_mode, GUMBALL_MODE mode) -> std::optional<Pane>;
+    auto show() const -> void;
 };
 
 struct Movement {
@@ -185,7 +191,7 @@ auto pointer_at(
 
 auto pointer_over(const CRhinoView& view, NSEvent* event, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
 
-auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optional<CRhinoPickContext>;
+auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_Line> ray = std::nullopt) -> std::optional<CRhinoPickContext>;
 
 auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool;
 
@@ -197,8 +203,9 @@ auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::
 
 // --- [ROUTES]
 
-template <std::invocable Step>
-auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
+template <typename Step>
+    requires std::invocable<Step&>
+auto settle(Step step) -> std::invoke_result_t<Step&>::value_type {
     auto answer = std::invoke(step);
     while (!answer) {
         answer = std::invoke(step);

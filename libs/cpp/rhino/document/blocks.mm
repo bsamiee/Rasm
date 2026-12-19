@@ -10,6 +10,8 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "rhino/document/holds.hpp"
@@ -28,16 +30,14 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto table_linetype(const CRhinoDoc& doc, int index) -> std::optional<const CRhinoLinetype&> {
-    const auto& table = doc.m_linetype_table;
-    return index >= 0 && index < table.LinetypeCount() ? std::optional<const CRhinoLinetype&>{table[index]}.and_then([index](const CRhinoLinetype& row) {
-        return row.Index() == index && !row.IsDeleted() ? std::optional<const CRhinoLinetype&>{row} : std::nullopt;
-    })
-                                                       : std::nullopt;
+template <auto Count, typename Table, typename Row = std::remove_cvref_t<decltype(std::declval<const Table&>()[0])>>
+auto live_row(const Table& table [[clang::lifetimebound]], int index) -> std::optional<const Row&> {
+    const auto found = values::borrowed(index >= 0 && index < std::invoke(Count, table) ? &table[index] : nullptr);
+    return found && found->Index() == index && !found->IsDeleted() ? found : std::nullopt;
 }
 
 auto builtin_linetype(int index) -> std::optional<const ON_Linetype&> {
-    const std::array<const ON_Linetype*, 9> builtins{
+    static constexpr std::array builtins{
         &ON_Linetype::Continuous,
         &ON_Linetype::ByLayer,
         &ON_Linetype::ByParent,
@@ -52,39 +52,22 @@ auto builtin_linetype(int index) -> std::optional<const ON_Linetype&> {
     return found == builtins.end() ? std::nullopt : std::optional<const ON_Linetype&>{**found};
 }
 
-auto linetype_name(const CRhinoDoc& doc, int index, values::Text_rows& texts) -> rhino_text {
-    return table_linetype(doc, index)
-        .transform([&texts](const CRhinoLinetype& row) { return texts.view(row.Name()); })
-        .or_else([index, &texts] { return builtin_linetype(index).transform([&texts](const ON_Linetype& row) { return texts.view(row.Name()); }); })
-        .value_or(rhino_text{});
-}
-
-auto section_style_name(const CRhinoDoc& doc, int index, values::Text_rows& texts) -> rhino_text {
-    return values::borrowed(index >= 0 ? doc.SectionStyleTable().SectionStyleFromIndex(index, false) : nullptr)
-        .transform([&texts](const CRhinoSectionStyle& row) { return texts.view(row.Name()); })
-        .value_or(rhino_text{});
-}
-
-auto material_id(const CRhinoDoc& doc, int index) -> rhino_uuid {
-    const auto& table = doc.m_material_table;
-    const auto found = index >= 0 && index < table.MaterialCount() ? std::optional<const CRhinoMaterial&>{table[index]}.and_then([index](const CRhinoMaterial& row) {
-        return row.Index() == index && !row.IsDeleted() ? std::optional<const CRhinoMaterial&>{row} : std::nullopt;
-    })
-                                                                   : std::nullopt;
-    return std::bit_cast<rhino_uuid>(found ? found->RdkMaterialInstanceId() : ON_nil_uuid);
-}
-
 auto look_of(const CRhinoDoc& doc, const ON_Layer& layer, values::Text_rows& texts) -> rhino_layer_look {
-    const auto plot = layer.PlotColor();
-    const bool has_plot = plot != ON_Color::UnsetColor;
+    const bool has_plot = layer.m_plot_color != ON_Color::UnsetColor;
+    const auto material = live_row<&CRhinoMaterialTable::MaterialCount>(doc.m_material_table, layer.RenderMaterialIndex());
+    const int index = layer.LinetypeIndex();
+    const std::optional<const ON_Linetype&> linetype = index < 0 ? builtin_linetype(index) : live_row<&CRhinoLinetypeTable::LinetypeCount>(doc.m_linetype_table, index);
+    const auto section = values::borrowed(layer.CustomSectionStyle()).or_else([&] -> std::optional<const ON_SectionStyle&> {
+        return values::borrowed(layer.SectionStyleIndex() < 0 ? nullptr : doc.SectionStyleTable().SectionStyleFromIndex(layer.SectionStyleIndex(), false));
+    });
     return {
         .color = {.argb = values::argb_of(layer.Color())},
-        .plot_color = has_plot ? rhino_color{.argb = values::argb_of(plot)} : rhino_color{},
+        .plot_color = has_plot ? rhino_color{.argb = values::argb_of(layer.m_plot_color)} : rhino_color{},
         .plot_weight_mm = layer.PlotWeight(),
-        .render_material_id = material_id(doc, layer.RenderMaterialIndex()),
-        .linetype_name = linetype_name(doc, layer.LinetypeIndex(), texts),
-        .section_style_name = section_style_name(doc, layer.SectionStyleIndex(), texts),
-        .linetype_index = layer.LinetypeIndex(),
+        .render_material_id = std::bit_cast<rhino_uuid>(material ? material->RdkMaterialInstanceId() : ON_nil_uuid),
+        .linetype_name = linetype ? texts.view(linetype->Name()) : rhino_text{},
+        .section_style_name = section ? texts.view(section->Name()) : rhino_text{},
+        .linetype_index = index,
         .visible = layer.IsVisible(),
         .locked = layer.IsLocked(),
         .model_visible = layer.ModelIsVisible(),
@@ -96,7 +79,7 @@ auto look_of(const CRhinoDoc& doc, const ON_Layer& layer, values::Text_rows& tex
 }
 
 auto definition_index(const CRhinoInstanceDefinitionTable& table, rhino_uuid id) -> std::expected<int, values::Rhino_error> {
-    const int found = table.FindInstanceDefinition(std::bit_cast<ON_UUID>(id), true);
+    const int found = table.FindInstanceDefinition(std::bit_cast<ON_UUID>(id));
     return found >= 0 ? std::expected<int, values::Rhino_error>{found} : std::unexpected{values::Rhino_error::missing};
 }
 
@@ -111,13 +94,15 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
     return definition_index(table, id).and_then([&table](int index) { return values::present(table[index], values::Rhino_error::missing); }).and_then([&](const CRhinoInstanceDefinition& definition) {
         const auto settings = reference_settings(definition, path);
         return values::require(settings.has_value() || path.empty(), values::Rhino_error::missing).transform([&] {
-            return settings
-                   | std::views::transform([&doc, &texts](const ON_ReferencedComponentSettings& held) {
-                         return values::live_rows<&CRhinoLayerTable::LayerCount>(doc.m_layer_table) | std::views::transform([&doc, &held, &texts](const ON_Layer& current) {
-                             return values::borrowed(held.FindReferenceFileLayer(current.Id())).transform([&doc, &current, &texts](const ON_Layer& original) {
+            const auto& layers = doc.m_layer_table;
+            const auto count = settings ? layers.LayerCount() : 0;
+            return std::views::indices(count)
+                   | std::views::transform([&](int slot) {
+                         return live_row<&CRhinoLayerTable::LayerCount>(layers, slot).and_then([&](const ON_Layer& current) {
+                             return values::borrowed(settings->FindReferenceFileLayer(current.Id())).transform([&](const ON_Layer& original) {
                                  return rhino_linked_layer{.id = std::bit_cast<rhino_uuid>(current.Id()), .authored = look_of(doc, original, texts), .current = look_of(doc, current, texts)};
                              });
-                         }) | std::views::join;
+                         });
                      })
                    | std::views::join
                    | std::ranges::to<std::vector>();

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <flat_set>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -21,6 +22,7 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/interactive/scene/projections.hpp"
 #include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
@@ -92,23 +94,40 @@ auto first_turn_of(const Track& track, std::vector<Item> items) -> std::vector<I
     return items;
 }
 
-auto position_of(const Track& track, double value) -> double {
-    const double fraction = track.closed ? track.scale.fraction_of(value) : track.scale.reach().ClampedNormalizedParameterAt(track.scale.warped(value));
-    return !ON_IsValid(fraction) ? ON_UNSET_VALUE : fraction - (track.closed ? std::floor(fraction) : 0.0);
+auto position_of(const Track& track, const ON_Interval& reach, double value) -> double {
+    const double warp = track.scale.warped(value);
+    const double fraction = track.closed ? reach.NormalizedParameterAt(warp) : reach.ClampedNormalizedParameterAt(warp);
+    return !ON_IsValid(fraction) ? ON_UNSET_VALUE : track.closed ? fraction - std::floor(fraction) : fraction;
+}
+
+auto parameter_of(const Track& track, double value) -> double {
+    const double position = position_of(track, track.scale.reach(), value);
+    double parameter = ON_UNSET_VALUE;
+    return !ON_IsValid(position)                                            ? ON_UNSET_VALUE
+           : !track.by_length                                               ? track.curve->Domain().ParameterAt(position)
+           : track.curve->GetNormalizedArcLengthPoint(position, &parameter) ? parameter
+                                                                            : ON_UNSET_VALUE;
 }
 
 auto parameters_of(const Track& track, std::ranges::forward_range auto values) -> std::vector<double> {
-    const std::vector<double> positions = values | std::views::transform([&track](double value) { return position_of(track, value); }) | std::ranges::to<std::vector>();
+    auto positions = values | std::views::transform([&track, reach = track.scale.reach()](double value) { return position_of(track, reach, value); });
     const auto by_length = [&] {
-        std::vector<double> lengths = positions | std::views::filter(ON_IsValid) | std::ranges::to<std::vector>();
-        std::ranges::sort(lengths);
-        std::vector<double> found(lengths.size());
-        const bool measured = !lengths.empty() && track.curve->GetNormalizedArcLengthPoints(static_cast<int>(lengths.size()), lengths.data(), found.data());
-        return positions | std::views::transform([&](double length) {
-            return measured && ON_IsValid(length) ? found[static_cast<std::size_t>(std::ranges::lower_bound(lengths, length) - lengths.begin())] : ON_UNSET_VALUE;
-        }) | std::ranges::to<std::vector>();
+        const auto lengths = positions | std::ranges::to<std::vector>();
+        const auto measured = [&track](std::span<const double> ordered) {
+            std::vector<double> found(ordered.size());
+            const bool mapped = !ordered.empty() && track.curve->GetNormalizedArcLengthPoints(static_cast<int>(ordered.size()), ordered.data(), found.data());
+            return mapped ? std::move(found) : std::vector<double>(ordered.size(), ON_UNSET_VALUE);
+        };
+        const auto reordered = [&] {
+            const auto ordered = (lengths | std::views::filter(ON_IsValid) | std::ranges::to<std::flat_set<double>>()).extract();
+            const auto found = measured(ordered);
+            return lengths | std::views::transform([&](double length) {
+                return ON_IsValid(length) ? found[static_cast<std::size_t>(std::ranges::lower_bound(ordered, length) - ordered.begin())] : ON_UNSET_VALUE;
+            }) | std::ranges::to<std::vector>();
+        };
+        return std::ranges::all_of(lengths, ON_IsValid) && std::ranges::adjacent_find(lengths, std::ranges::greater_equal{}) == lengths.end() ? measured(lengths) : reordered();
     };
-    const auto by_domain = [domain = track.curve->Domain()](double position) { return domain.ParameterAt(position); };
+    const auto by_domain = [domain = track.curve->Domain()](double position) { return ON_IsValid(position) ? domain.ParameterAt(position) : ON_UNSET_VALUE; };
     return track.by_length ? by_length() : positions | std::views::transform(by_domain) | std::ranges::to<std::vector>();
 }
 
@@ -116,21 +135,12 @@ auto point_at(const ON_Curve& curve, double parameter) -> ON_3dPoint { return ON
 
 // --- [VIEWS]
 
-auto screen_of(const View& view, const ON_3dPoint& point) -> std::optional<ON_3dPoint> {
-    const ON_4dPoint clip = view.device * ON_4dPoint{point};
-    return point.IsValid() && clip.w > 0.0 ? std::optional{ON_3dPoint{clip}} : std::nullopt;
-}
-
-auto flat_of(const View& view, const ON_3dPoint& point) -> ON_2dPoint {
-    return screen_of(view, point).transform([](const ON_3dPoint& screen) { return ON_2dPoint{screen}; }).value_or(ON_2dPoint::UnsetPoint);
-}
-
 auto across_of(const ON_Curve& curve, const rhino_ruler& ruler, const View& view, double parameter) -> std::optional<Ruler_frame> {
     ON_3dPoint point;
     ON_3dVector tangent;
-    return (ON_IsValid(parameter) && curve.EvTangent(parameter, point, tangent) ? screen_of(view, point) : std::nullopt).and_then([&](const ON_3dPoint& screen) {
+    return (ON_IsValid(parameter) && curve.EvTangent(parameter, point, tangent) ? projected(view.device, point) : std::nullopt).and_then([&](const ON_3dPoint& screen) {
         const double pixel = (view.local * (screen + ON_3dVector::XAxis)).DistanceTo(point);
-        return screen_of(view, point + (tangent * pixel)).transform([&](const ON_3dPoint& ahead) {
+        return projected(view.device, point + (tangent * pixel)).transform([&](const ON_3dPoint& ahead) {
             const ON_2dVector step{ahead - screen};
             const double foreshortening = step.Length();
             const ON_2dVector along = foreshortening > ON_ZERO_TOLERANCE ? step / foreshortening : ON_2dVector{1.0, 0.0};
@@ -156,9 +166,11 @@ auto frames_of(const Ruler_context& context, std::ranges::forward_range auto val
            | std::ranges::to<std::vector>();
 }
 
-auto sight_of(const Track& track, const ON_Interval& drawn, const View& view, const CRhinoDisplayPipeline& pipeline) -> std::optional<Sight> {
-    constexpr std::size_t chords = 64U;
-    const auto fraction = [](std::size_t station) static { return static_cast<double>(station) / static_cast<double>(chords); };
+auto sight_of(const Track& track, const ON_Interval& drawn, const View& view, const CRhinoDisplayPipeline& pipeline, double pitch) -> std::optional<Sight> {
+    const double across = std::hypot(view.port.Width(), view.port.Height()) / std::max(pitch, 1.0);
+    const double spans = static_cast<double>(track.curve->SpanCount()) * track.curve->Degree();
+    const auto chords = static_cast<std::size_t>(std::ceil(std::max({across, spans, track.closed ? ON_2PI / ON_DEFAULT_ANGLE_TOLERANCE : 1.0})));
+    const auto fraction = [chords](std::size_t station) { return static_cast<double>(station) / static_cast<double>(chords); };
     const std::vector<ON_3dPoint> points = parameters_of(track, std::views::indices(chords + 1U) | std::views::transform([&](std::size_t station) { return drawn.ParameterAt(fraction(station)); }))
                                            | std::views::transform([&track](double parameter) { return point_at(*track.curve, parameter); })
                                            | std::ranges::to<std::vector>();
@@ -167,22 +179,18 @@ auto sight_of(const Track& track, const ON_Interval& drawn, const View& view, co
         return line.from.IsValid() && line.to.IsValid() && pipeline.IsVisible(line.BoundingBox());
     };
     const auto between = [&](std::size_t from, std::size_t to) {
-        const std::vector<ON_2dPoint> flats =
-            std::span{points}.subspan(from, to - from + 1U) | std::views::transform([&view](const ON_3dPoint& point) { return flat_of(view, point); }) | std::ranges::to<std::vector>();
+        const auto flats =
+            std::span{points}.subspan(from, to - from + 1U) | std::views::transform([&view](const ON_3dPoint& point) { return screen_point(view.device, point); }) | std::ranges::to<std::vector>();
         return Sight{
             .range = ON_Interval{fraction(from), fraction(to)},
-            .length = std::ranges::fold_left(
-                flats | std::views::pairwise_transform([](const ON_2dPoint& start, const ON_2dPoint& end) { return start.IsValid() && end.IsValid() ? start.DistanceTo(end) : 0.0; }), 0.0, std::plus{})
+            .length =
+                std::ranges::fold_left(flats | std::views::pairwise_transform([](const auto& start, const auto& end) static { return start && end ? start->DistanceTo(*end) : 0.0; }), 0.0, std::plus{})
         };
     };
     const auto every = std::views::indices(chords);
     const auto first = std::ranges::find_if(every, seen);
     return first == every.end() ? std::nullopt
                                 : std::optional{between(*first - std::min<std::size_t>(*first, 1U), std::min(*std::ranges::find_last_if(first, every.end(), seen).begin() + 2U, chords))};
-}
-
-auto bounded_count(double raw, double limit) noexcept -> std::optional<std::size_t> {
-    return std::isfinite(limit) && raw <= std::min(limit, 0x1p16) ? std::optional{static_cast<std::size_t>(std::max(raw, 0.0))} : std::nullopt;
 }
 
 // --- [RANKS]
@@ -195,12 +203,14 @@ auto room_of(std::span<const std::optional<Ruler_frame>> frames, std::size_t ind
     const auto room = [&](const Ruler_frame& at, std::size_t neighbor) {
         return neighbor < frames.size() && inside(port, frames[neighbor]) ? ON_2dPoint{at.screen}.DistanceTo(ON_2dPoint{frames[neighbor]->screen}) : std::numeric_limits<double>::infinity();
     };
-    return frames[index].transform([&](const Ruler_frame& at) { return std::min(room(at, index - 1U), room(at, index + 1U)); }).value_or(std::numeric_limits<double>::infinity());
+    return frames[index]
+        .transform([&](const Ruler_frame& at) { return index == 0U ? room(at, 1U) : std::min(room(at, index - 1U), room(at, index + 1U)); })
+        .value_or(std::numeric_limits<double>::infinity());
 }
 
 auto majors_of(const Ruler_context& context, const rhino_graduation& graduation) -> std::optional<std::vector<Major>> {
     const double step = graduation.step;
-    const double limit = (context.length / (context.ruler.get().tick_spacing * context.dpi)) + 2.0;
+    const double limit = std::min(context.length / std::max(context.ruler.get().tick_spacing * context.dpi, 1.0) + 2.0, static_cast<double>(std::numeric_limits<int>::max()));
     const auto marked = [&] {
         std::vector<Major> majors = std::views::zip_transform(
                                         [&context](std::uint32_t index, const rhino_scalar& mark) {
@@ -211,16 +221,18 @@ auto majors_of(const Ruler_context& context, const rhino_graduation& graduation)
                                         slice(context.reader.rows().scalars, graduation.marks))
                                     | std::views::join
                                     | std::ranges::to<std::vector>();
-        return bounded_count(static_cast<double>(majors.size()), limit) ? std::optional{std::move(majors)} : std::nullopt;
+        return static_cast<double>(majors.size()) <= limit ? std::optional{std::move(majors)} : std::nullopt;
     };
     const auto regular = [&] {
         const double first = std::ceil((context.visible.Min() / step) - ON_SQRT_EPSILON);
-        return bounded_count(std::floor((context.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0, limit).transform([&](std::size_t count) {
-            return std::views::indices(count) | std::views::transform([&](std::size_t index) {
+        const double count = std::max(std::floor((context.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0, 0.0);
+        const auto marks = [&] {
+            return std::views::indices(static_cast<std::size_t>(count)) | std::views::transform([&](std::size_t index) {
                 const double value = (first + static_cast<double>(index)) * step;
                 return Major{.value = value, .index = std::round((value - context.track.get().scale.range[0]) / step)};
             }) | std::ranges::to<std::vector>();
-        });
+        };
+        return count <= limit ? std::optional{marks()} : std::nullopt;
     };
     return (graduation.marks.count == 0U ? regular() : marked()).transform([&context](std::vector<Major> majors) { return first_turn_of(context.track, std::move(majors)); });
 }
@@ -257,7 +269,10 @@ auto rank_of(const Ruler_context& context, std::size_t index, std::vector<Major>
 }
 
 auto fits(const ON_4iRect& port, const Rank& rank) -> bool {
-    return std::ranges::all_of(std::views::indices(rank.frames.size()), [&](std::size_t index) { return !inside(port, rank.frames[index]) || room_of(rank.frames, index, port) >= rank.spacing; });
+    return std::ranges::all_of(rank.frames | std::views::pairwise, [&](const auto& neighbors) {
+        const auto& [left, right] = neighbors;
+        return !inside(port, left) || !inside(port, right) || ON_2dPoint{left->screen}.DistanceToSquared(ON_2dPoint{right->screen}) >= rank.spacing * rank.spacing;
+    });
 }
 
 auto ranking_of(const Ruler_context& context, std::span<std::vector<Major>> graduations, std::vector<Major>& unlettered, std::vector<Major>& spaced) -> Ranking {
@@ -290,7 +305,7 @@ auto label_direction_of(const rhino_ruler& ruler, const View& view, const Ruler_
     const double side = label_side_of(ruler);
     const ON_2dVector flat = across.left * side;
     return across.facing.IsZero() ? flat
-                                  : screen_of(view, across.point + (across.facing * (side * across.pixel)))
+                                  : projected(view.device, across.point + (across.facing * (side * across.pixel)))
                                         .and_then([&across](const ON_3dPoint& ahead) {
                                             const ON_2dVector toward = ON_2dVector{ahead - across.screen}.UnitVector();
                                             return toward.IsZero() ? std::nullopt : std::optional{toward};
@@ -302,8 +317,7 @@ auto outward_of(const Ruler_frame& across, const ON_2dVector& direction) -> ON_2
 
 auto length_of(const Ruler_context& context, const Ruler_frame& across, double length) -> double {
     const rhino_ruler& ruler = context.ruler;
-    return ruler.reach > 0.0 ? context.reader.list()
-                                   .interaction.pointer
+    return ruler.reach > 0.0 ? context.reader.pointer()
                                    .transform([&](const ON_2dPoint& pointer) {
                                        const double near = std::clamp(1.0 - (pointer.DistanceTo(ON_2dPoint{across.screen}) / (ruler.reach * context.dpi)), 0.0, 1.0);
                                        return std::lerp(length, ruler.length * context.dpi, ruler.strength * near);
@@ -318,7 +332,7 @@ auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, 
     const rhino_style& lettering = context.lettering;
     const View& view = context.view;
     const double side = label_side_of(ruler);
-    const double tick = ticks_on(ruler, side) ? screen_of(view, reach_of(view, across, side, length_of(context, across, ruler.major * context.dpi)))
+    const double tick = ticks_on(ruler, side) ? projected(view.device, reach_of(view, across, side, length_of(context, across, ruler.major * context.dpi)))
                                                     .transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); })
                                                     .value_or(0.0)
                                               : 0.0;
@@ -403,11 +417,14 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
 
 auto rule_labels(const Ruler_context& context, const Rank& rank, std::span<const Major> covered, Marks& marks) -> void {
     const ON_4iRect& port = context.view.get().port;
-    const auto before = [](double left, double right) static { return left < right && !equal(left, right); };
+    const auto already_shown = [covered](double value) {
+        const auto found = std::ranges::lower_bound(covered, value, {}, &Major::value);
+        return (found != covered.end() && equal(found->value, value)) || (found != covered.begin() && equal((found - 1)->value, value));
+    };
     std::ranges::for_each(std::views::zip(std::views::indices(rank.majors.size()), rank.majors, rank.frames), [&](const auto& entry) {
         const auto& [index, major, frame] = entry;
         const double fade = std::clamp((2.0 * room_of(rank.frames, index, port) / rank.spacing) - 1.0, 0.0, 1.0);
-        const bool shown = major.run && fade > 0.0 && inside(port, frame) && !std::ranges::binary_search(covered, major.value, before, &Major::value);
+        const bool shown = major.run && fade > 0.0 && inside(port, frame) && !already_shown(major.value);
         marks.labels.append_range((shown ? frame : std::nullopt).transform([&](const Ruler_frame& across) { return mark_of(context, rank, index, fade, across); }));
     });
 }
@@ -417,7 +434,7 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const CRhinoDisplayPip
     const auto [low, high] = std::ranges::minmax({evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)});
     const ON_Interval drawn{low, high};
     const auto sighted = track_of(reader, ruler.rail).and_then([&](const Track& track) {
-        return sight_of(track, drawn, view, pipeline).transform([&](const Sight& sight) {
+        return sight_of(track, drawn, view, pipeline, ruler.tick_spacing * key.sizes.back()).transform([&](const Sight& sight) {
             return Ruler_context{
                 .reader = reader,
                 .track = track,
@@ -475,10 +492,7 @@ auto rung_of(const Reader& reader, const rhino_ruler& ruler, const rhino_graduat
 auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const Track&> {
     const rhino_rail& rail = reader.rows().rails[index];
     const auto built = [&](const Track_key&) {
-        std::shared_ptr<const ON_Curve> curve = rail.places.count != 0U
-                                                    ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rhino_path_flags_none)}
-                                                    : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
-                                                          values::Overloaded{[](const std::shared_ptr<const ON_Curve>& held) { return held; }, [](const auto&) { return nullptr; }});
+        auto curve = curve_of(reader, rail);
         const bool closed = curve && curve->IsClosed();
         return curve ? std::optional{Track{
                            .curve = std::move(curve),
@@ -494,36 +508,31 @@ auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const 
 
 auto sample(const Reader& reader, std::uint32_t rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void {
     const std::optional<const Track&> track = track_of(reader, rail);
-    const std::vector<double> parameters = track ? parameters_of(*track, values) : std::vector<double>(values.size(), ON_UNSET_VALUE);
-    std::ranges::for_each(std::views::zip(parameters, points, tangents), [&track](const auto& entry) {
-        auto [parameter, point, tangent] = entry;
+    const auto batch = track && values.size() > 1U ? parameters_of(*track, values) : std::vector<double>{};
+    std::ranges::for_each(std::views::zip(std::views::indices(values.size()), points, tangents), [&](const auto& entry) {
+        auto [index, point, tangent] = entry;
+        const double parameter = !track ? ON_UNSET_VALUE : batch.empty() ? parameter_of(*track, values[index]) : batch[index];
         const bool evaluated = ON_IsValid(parameter) && track->curve->EvTangent(parameter, point, tangent);
         point = evaluated ? point : ON_3dPoint::UnsetPoint;
         tangent = evaluated ? tangent : ON_3dVector::ZeroVector;
     });
 }
 
-auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> {
-    const double fraction = position_of(track, value);
-    const auto by_length = [&] {
-        double parameter{};
-        return track.curve->GetNormalizedArcLengthPoint(fraction, &parameter) ? parameter : ON_UNSET_VALUE;
-    };
-    const double parameter = !ON_IsValid(fraction) ? ON_UNSET_VALUE : track.by_length ? by_length() : track.curve->Domain().ParameterAt(fraction);
-    const ON_3dPoint point = point_at(*track.curve, parameter);
-    return point.IsValid() ? std::optional{point} : std::nullopt;
-}
+auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> { return valid(point_at(*track.curve, parameter_of(track, value))); }
 
 auto ruler_curve_of(const Reader& reader, const rhino_ruler& ruler, const Track& track) -> std::unique_ptr<ON_Curve> {
     const auto fraction = [&track](double value) { return track.scale.fraction_of(value); };
     const auto [from, to] = std::ranges::minmax({evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)}, {}, fraction);
-    const std::vector<double> ends = parameters_of(track, std::array{from, to});
     std::unique_ptr<ON_Curve> curve{track.curve->DuplicateCurve()};
     const bool whole = track.closed && fraction(to) - fraction(from) >= 1.0 - ON_SQRT_EPSILON;
-    const bool wraps = track.closed && ends.back() < ends.front();
-    const ON_Interval kept{ends.front(), wraps ? ends.back() + curve->Domain().Length() : ends.back()};
-    const bool drawn = whole || (kept.IsIncreasing() && (!wraps || curve->ChangeClosedCurveSeam(ends.front())) && curve->Trim(kept));
-    return drawn ? std::move(curve) : nullptr;
+    const auto trim = [&] {
+        const double start = parameter_of(track, from);
+        const double end = parameter_of(track, to);
+        const bool wraps = track.closed && end < start;
+        const ON_Interval kept{start, wraps ? end + curve->Domain().Length() : end};
+        return ON_IsValid(start) && ON_IsValid(end) && kept.IsIncreasing() && (!wraps || curve->ChangeClosedCurveSeam(start)) && curve->Trim(kept);
+    };
+    return curve && (whole || trim()) ? std::move(curve) : nullptr;
 }
 
 auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
@@ -535,7 +544,7 @@ auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, c
     const Marks_key key{
         .ruler = built.key,
         .majors = {.lettering = lettering_of(reader), .sizes = {size, reader.evaluation().dpi}, .primitive = primitive, .font = font_of(style, reader.placement().state)},
-        .pointer = ruler->reach > 0.0 ? reader.list().interaction.pointer : std::nullopt,
+        .pointer = ruler->reach > 0.0 ? reader.pointer() : std::nullopt,
         .device = placed.device,
         .port = view.port
     };
@@ -560,11 +569,7 @@ auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view) 
             const ON_2dVector outward = outward_of(across, label_direction_of(ruler, placed, across));
             const ON_2dVector along{outward.y, -outward.x};
             const double labeled = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max);
-            auto segments = built.marks.lines | std::views::transform([&placed](const ON_Line& tick) {
-                const ON_2dPoint base = flat_of(placed, tick.from);
-                const ON_2dPoint tip = flat_of(placed, tick.to);
-                return base.IsValid() && tip.IsValid() ? std::optional{ON_Line{base, tip}} : std::nullopt;
-            }) | std::views::join;
+            auto segments = built.marks.lines | std::views::transform([&placed](const ON_Line& tick) { return screen_line(placed.device, tick); }) | std::views::join;
             return std::ranges::fold_left(segments, std::optional<Margin>{}, [&](const std::optional<Margin>& held, const ON_Line& tick) {
                 const double station = (tick.from - at) * along;
                 Margin margin = held.value_or(Margin{.at = at, .outward = outward, .extent = ON_Interval{station, station}, .reach = labeled});

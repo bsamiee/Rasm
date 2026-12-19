@@ -32,7 +32,7 @@ public:
     explicit Registration(Callbacks callbacks)
         : guard_{std::make_shared<Guard>(callbacks)} {}
 
-    auto adopt() noexcept -> void { guard_->release = guard_->callbacks.released == nullptr ? std::nullopt : std::optional{guard_->callbacks.released}; }
+    auto adopt() noexcept -> void { guard_->adopted = guard_->callbacks.released != nullptr; }
 
     auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return dispatch(event, outcome_of); }
 
@@ -45,23 +45,24 @@ private:
         explicit Guard(Callbacks held) noexcept
             : callbacks{held} {}
 
-        Guard(const Guard&) = delete;
-        auto operator=(const Guard&) -> Guard& = delete;
         Guard(Guard&&) = delete("only the final owner can release a callback");
         auto operator=(Guard&&) -> Guard& = delete("only the final owner can release a callback");
 
         ~Guard() noexcept {
-            std::ranges::for_each(release, [context = callbacks.context](auto released) { contain(std::bind_front(released, context)); });
+            const auto release = adopted ? std::optional{std::bind_front(callbacks.released, callbacks.context)} : std::nullopt;
+            std::ranges::for_each(release, [](const auto& call) static noexcept {
+                const Protected_region region;
+                contain(call);
+            });
         }
 
         Callbacks callbacks;
-        std::optional<decltype(Callbacks::released)> release{};
+        bool adopted{};
     };
 
-    auto dispatch(const auto& event, auto finish) const noexcept -> std::invoke_result_t<decltype(finish)&, rhino_status> {
+    auto dispatch(const auto& event, auto finish) const noexcept {
         const Protected_region region;
-        const auto pin = guard_;
-        return unpooled_catch(finish, [&] { return std::invoke(finish, pin->callbacks.on(pin->callbacks.context, &event)); });
+        return unpooled_catch(finish, [pin = guard_, &event, finish] { return std::invoke(finish, pin->callbacks.on(pin->callbacks.context, &event)); });
     }
 
     std::shared_ptr<Guard> guard_;

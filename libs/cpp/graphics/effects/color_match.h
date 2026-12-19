@@ -16,7 +16,7 @@ constexpr constant float span = 1.25F;
 static inline auto axis(const uint round, const uint seed) -> float3 {
     const float2 random = unit_draws(pcg(uint3(seed, round, 193U))).xy;
     const float height = 2.0F * random.x - 1.0F;
-    return float3(metal::precise::sqrt((1.0F - height) * (1.0F + height)) * bearing(2.0F * M_PI_F * random.y), height);
+    return float3(metal::precise::sqrt((1.0F - height) * (1.0F + height)) * bearing(math_tau * random.y), height);
 }
 
 static inline auto coordinate(const float projection) -> float { return metal::saturate(0.5F + 0.5F * (projection / span)); }

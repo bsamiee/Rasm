@@ -122,7 +122,7 @@ public sealed class MaterialPattern {
         T record, shader_surface_finish finish, bool valid, ReadOnlySpan<byte> payload = default, long work = 1, bool source = false, bool glazed = false, [CallerMemberName] string name = "")
         where T : unmanaged
         => valid && finish is { opacity: >= 0 and <= 1, roughness: >= 0 and <= 1, metalness: >= 0 and <= 1, anisotropy: >= -1 and <= 1, sheen: >= 0 and <= 1 }
-            && float.IsFinite(finish.origin.X) && float.IsFinite(finish.origin.Y) && float.IsFinite(finish.origin.Z)
+            && Vector4.AllWhereAllBitsSet(Vector4.IsFinite(finish.origin) & Vector4.IsFinite(finish.projection))
             ? new MaterialPattern(Parameters.Of(record).Appending(payload).Called($"bake_{JsonNamingPolicy.SnakeCaseLower.ConvertName(name)}") with { WorkUnits = work }, finish, source, glazed)
             : Fault.Of(ImagingReason.Range, record);
 
@@ -134,9 +134,10 @@ public sealed class MaterialPattern {
         => from inputs in IO.lift(() => Inputs(encoder.Device, Extent(destinations.BaseColor), positionsInMeters, charts, straightLinearSrgb))
            let primary = destinations.Ordered
            let layers = Seq(destinations.Coating, destinations.CoatTransmission)
-           let outputs = primary + layers.Choose(identity)
+           let optional = layers.Choose(identity)
+           let outputs = primary + optional
            let reads = inputs.Choose(identity)
-           from writable in IO.lift(Fault.Unless(primary.ForAll(FloatRgba) && layers.Choose(identity).ForAll(static texture => texture.PixelFormat is MTLPixelFormat.RGBA32Float)
+           from writable in IO.lift(Fault.Unless(primary.ForAll(FloatRgba) && optional.ForAll(static texture => texture.PixelFormat is MTLPixelFormat.RGBA32Float)
                && outputs.ForAll(texture => texture.Supports(encoder.Device, MTLTextureUsage.ShaderWrite)), ImagingReason.Unsupported, destinations))
            from matched in IO.lift(Fault.Unless(outputs.ForAll(texture => Extent(texture) == Extent(destinations.BaseColor)), MetalReason.Mismatch, destinations))
            from separate in IO.lift(Fault.Unless(outputs.Map((output, index) =>
@@ -222,14 +223,9 @@ public sealed class MaterialPattern {
         => new(default, extent, extent, plane.Content, pixels => {
             fixed (float* start = pixels) {
                 plane.Texture.GetBytes((nint)start, (nuint)(extent.Width * sizeof(Vector4)), MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
-                ignore(donors == nint.Zero ? unit : Extended((Vector4*)start, (uint*)donors, pixels.Length / 4, preserveCoverage));
+                ParallelHelper.For(0, donors == nint.Zero ? 0 : extent.Width * extent.Height, new Gutter((Vector4*)start, (uint*)donors, preserveCoverage));
             }
         });
-
-    private static unsafe Unit Extended(Vector4* samples, uint* donors, int count, bool preserveCoverage) {
-        ParallelHelper.For(0, count, new Gutter(samples, donors, preserveCoverage));
-        return unit;
-    }
 
     private readonly unsafe struct Gutter(Vector4* samples, uint* donors, bool preserveCoverage) : IAction {
         public void Invoke(int i) {

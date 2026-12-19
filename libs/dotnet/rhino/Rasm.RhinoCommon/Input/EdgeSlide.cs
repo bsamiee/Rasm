@@ -31,14 +31,11 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
     public Option<double> MinimumEdgeLength { get; init; }
 
     public IO<T> Within<T>(RhinoDoc doc, Func<EdgeSlider<TGeometry>, IO<T>> useSlider)
-        => (from slid in IO.lift(Geometry switch {
-            Mesh or SubD => Fin.Succ(Geometry),
-            var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
-        })
+        => (from supported in IO.lift(() => Fault.Unless(Geometry is Mesh or SubD, RhinoReason.Mismatched, Geometry.ObjectType))
             from minimum in MinimumEdgeLength.Match(
                 Some: static length => IO.pure(length),
                 None: () => Tolerances.Read(doc, Space.Model).Map(static tolerances => tolerances.Absolute))
-            from slider in EdgeSlider<TGeometry>.Open(slid, Components, minimum)
+            from slider in EdgeSlider<TGeometry>.Open(Geometry, Components, minimum)
             from result in useSlider(slider)
             select result).Bracket().OnMainThread;
 

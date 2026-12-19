@@ -24,7 +24,7 @@ static inline auto dithered_sdr(const Layer_site at, const half4 color) -> half4
 }
 
 static inline auto spiralled(const Layer_site at, const float radius, const float taps, const shader_blur_edge edge) -> half4 {
-    const auto filtered = [&] { return at.site.shown(blur_spiral(linear_taps(at, edge), Blur_footprint{at.site.position, radius, metal::max(taps, 1.0F), 0.5F})); };
+    const auto filtered = [&] { return at.site.shown(blur_spiral(linear_taps(at, edge), Blur_footprint{at.site.position, radius, taps, 0.5F}, at.site.pixel)); };
     return radius >= 0.25F ? filtered() : at.center();
 }
 
@@ -34,12 +34,11 @@ struct Gaussian_blur {
     shader_gaussian_blur record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const float limit = metal::clamp(record.taps, 1.0F, float(shader_blur_tap_limit));
         const auto filtered = [&] {
             const auto tap = linear_taps(at, record.edge);
-            const Blur_axis axis{record.direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F};
-            return metal::all(axis.direction == 0.0F) ? blur_spiral(tap, Blur_footprint{at.site.position, record.radius, limit, record.sigma / record.radius})
-                                                      : blur_gaussian(tap, Blur_footprint{at.site.position, record.radius, limit, record.sigma}, axis);
+            const bool round = metal::all(record.direction == 0.0F);
+            const Blur_footprint footprint{at.site.position, record.radius, record.taps, round ? record.sigma / record.radius : record.sigma};
+            return round ? blur_spiral(tap, footprint, at.site.pixel) : blur_gaussian(tap, footprint, Blur_axis{record.direction, at.site.pixel, transferred(at.site.encoding) ? 1.0F : 2.0F});
         };
         return record.radius >= 0.25F ? at.site.shown(filtered()) : at.center();
     }
@@ -55,11 +54,9 @@ struct Kawase_blur {
                 const auto sample = tap(at.site.position + offset, share);
                 return sample * (record.karis == 0U ? 1.0F : karis_weight(blur_average(sample)));
             };
-            const auto ring = [&](const float2 corner) __attribute__((always_inline)) { return shared(corner, 2.0F) + shared(corner + float2(-corner.y, corner.x), 1.0F); };
-            const auto octant = [&](const float d, const auto... corner) __attribute__((always_inline)) { return (... + ring(float2(corner) * d)); };
             const auto pyramid = fold(0U, uint(record.stages), 1U, shared(float2(0.0F), 4.0F), [&](const uint stage, const metal::float2x4 sum) {
                 const float radius = 0.45F * record.radius * metal::fast::exp2(-float(stage));
-                return sum + octant(radius, int2(1, 1), int2(-1, 1), int2(-1, -1), int2(1, -1));
+                return sum + kawase_ring<true>(shared, float2(radius));
             });
             return blur_average(pyramid);
         };
@@ -80,7 +77,7 @@ struct Backdrop_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         const float4 tint = unpremultiply(display_decoded_premultiplied(float4(at.site.colors[0]), at.site.encoding));
-        const auto filtered = [&] { return blur_spiral(linear_taps(at, shader_blur_edge_normalize), Blur_footprint{at.site.position, record.radius, record.taps, record.falloff}); };
+        const auto filtered = [&] { return blur_spiral(linear_taps(at, shader_blur_edge_normalize), Blur_footprint{at.site.position, record.radius, record.taps, record.falloff}, at.site.pixel); };
         const float4 sampled = record.radius >= 0.25F ? filtered() : display_decoded_premultiplied(float4(at.center()), at.site.encoding);
         return dithered_sdr(at, at.site.shown(blur_tint(sampled, record, tint)));
     }
@@ -114,7 +111,8 @@ struct Bokeh_blur {
         const auto blurred = [&] {
             const float inv_pixel = 1.0F / at.site.pixel;
             const float radius_pixels = radius * inv_pixel;
-            const float inv_taps = 1.0F / record.taps;
+            const float taps = metal::min(record.taps, disc_texels(radius / metal::min(record.iris.squeeze, 1.0F), at.site.pixel));
+            const float inv_taps = 1.0F / taps;
             const auto outline = iris_outline(record.iris);
             const auto aperture = iris_tap(record.iris, record.fringe);
             const float2 radial = 2.0F * (at.site.uv() - 0.5F);
@@ -122,7 +120,7 @@ struct Bokeh_blur {
             const float2 axes(1.0F / record.iris.squeeze, 1.0F);
             const float2 first = bearing(record.swirl * metal::fast::length(radial));
             const auto tap = linear_taps(at, shader_blur_edge_clamp);
-            const auto total = radial_sum(metal::float2x4(0.0F), first, math_golden_angle, record.taps, [&](const float2 heading, const float index) {
+            const auto total = radial_sum(metal::float2x4(0.0F), first, math_golden_angle, taps, [&](const float2 heading, const float index) {
                 const float2 offset = axes * heading * (radius * metal::fast::sqrt((index + 0.5F) * inv_taps));
                 const float2 offset_pixels = offset * inv_pixel;
                 const float4 color = tap(at.site.position + offset, 1.0F)[0];

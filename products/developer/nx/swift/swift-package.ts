@@ -50,9 +50,8 @@ const Dumped = Schema.Struct({
         Schema.Struct({
             name: Schema.String,
             type: Schema.String,
-            path: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+            ...Struct.Record(['path', 'pkgConfig', 'publicHeadersPath'], Schema.String.pipe(Schema.NullOr, Schema.optionalKey)),
             exclude: Strings,
-            publicHeadersPath: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
             resources: Schema.Array(Schema.Struct({ path: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
             settings: Settings,
             dependencies: Schema.Array(Schema.Struct({ byName: Schema.optionalKey(DependencyTuple), target: Schema.optionalKey(DependencyTuple), product: Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey) })),
@@ -85,6 +84,7 @@ const buildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
 });
 
 const scratch = (cacheRoot: string) => (folder: string) => join(cacheRoot, 'swiftpm', folder, '.build');
+const manifestSources = (file: string) => [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift')];
 
 const toolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -114,6 +114,7 @@ const SwiftPackage = {
     environment: TOOLCHAIN_ENVIRONMENT,
     cacheRoot: Config.NonEmptyString('CACHE_DIR'),
     scratch,
+    manifestSources,
     products: (scratchDir: string, configuration: 'Debug' | 'Release') => join(scratchDir, 'out', 'Products', configuration),
     traited: (scratchDir: string, traits: readonly string[]) => Array.match(traits, { onEmpty: () => ({ scratch: scratchDir, flags: Array.empty<string>() }), onNonEmpty: (enabled) => ({ scratch: `${scratchDir}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }) }),
     buildCache,
@@ -122,20 +123,9 @@ const SwiftPackage = {
         const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
         const deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(limit);
         const expired = (file: string) => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, file);
-        const [{ developer, installed, compiler, stamp }, sources] = yield* Effect.all(
-            [
-                toolchain,
-                Effect.tryPromise({
-                    try: () =>
-                        hashMultiGlobWithWorkspaceContext(
-                            workspaceRoot,
-                            manifests.map((file) => [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift')]),
-                        ),
-                    catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Swift package manifests'),
-                }),
-            ],
-            { concurrency: 'unbounded' },
-        ).pipe(Effect.timeoutOrElse({ duration: limit, orElse: () => expired(workspaceRoot) }));
+        const [{ developer, installed, compiler, stamp }, sources] = yield* Effect.all([toolchain, Effect.tryPromise({ try: () => hashMultiGlobWithWorkspaceContext(workspaceRoot, manifests.map(manifestSources)), catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Swift package manifests') })], {
+            concurrency: 'unbounded',
+        }).pipe(Effect.timeoutOrElse({ duration: limit, orElse: () => expired(workspaceRoot) }));
         const sourceHashes = new Map(Array.zip(manifests, sources));
         const scratchFor = scratch(cacheRoot);
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
@@ -211,6 +201,7 @@ const SwiftPackage = {
                         sources: found,
                         shaders: listed.some((entry) => extname(entry) === '.metal'),
                         exclude: target.exclude,
+                        pkgConfig: target.pkgConfig?.match(/\S+/gv) ?? [],
                         publicHeadersPath: target.publicHeadersPath ?? undefined,
                         settings: Record.values(Record.union(Array.groupBy(dumped.defaultSettings, Struct.get('tool')), Array.groupBy(target.settings, Struct.get('tool')), (base, own) => own.flatMap((row) => (row.kind.defaults === undefined ? [row] : base))))
                             .flat()

@@ -144,6 +144,6 @@ template <typename Read, typename Tint>
     };
     return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
                ? float3(0.0F)
-               : scatter_swept(scatter, at, finest, read, float3(0.0F), planned, near_site, lit, scatter_start(scatter), int(scatter.levels) - 1, Scatter_projection<float3>{}, placement, variation);
+               : scatter_swept(scatter, at, finest, read, float3(0.0F), planned, near_site, lit, scatter_start(scatter), int(scatter.levels) - 1, placement, variation);
 }
 #endif

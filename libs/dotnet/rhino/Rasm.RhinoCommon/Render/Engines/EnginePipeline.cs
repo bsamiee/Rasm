@@ -89,8 +89,8 @@ internal sealed class EnginePipeline : RenderPipeline {
         private static Fin<Unit> Ended(RenderWindow window, rhino_render_outcome outcome)
             => Native.Available
                 ? Native.Value<byte>(window.SessionId, _ => HostNative.rhino_render_window_finish(window.SessionId, outcome), window).Map(static _ => unit)
-                : Try.lift(() => window.EndAsyncRender(outcome is rhino_render_outcome.completed
-                    ? RenderWindow.RenderSuccessCode.Completed : RenderWindow.RenderSuccessCode.Failed)).Run();
+                : Try.lift(() => window.EndAsyncRender(outcome is rhino_render_outcome.failed
+                    ? RenderWindow.RenderSuccessCode.Failed : RenderWindow.RenderSuccessCode.Completed)).Run();
     }
 
     // --- [STATE]

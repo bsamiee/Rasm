@@ -10,6 +10,7 @@
 #include <expected>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -23,10 +24,9 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr unsigned int rgba_bytes = 4U;
-constexpr unsigned int rgb_bytes = rgba_bytes - 1U;
-constexpr int rgba_depth = static_cast<int>(rgba_bytes) * CHAR_BIT;
-constexpr int rgb_depth = static_cast<int>(rgb_bytes) * CHAR_BIT;
+constexpr int rgba_depth = sizeof(Pixel_8888) * CHAR_BIT;
+constexpr int rgb_depth = rgba_depth - sizeof(Pixel_8) * CHAR_BIT;
+constexpr auto swap_red_blue = std::to_array<Pixel_8>({2, 1, 0, 3});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ struct Dib_storage {
             .stride = bytes.rowBytes,
             .region = {.x = 0, .y = 0, .width = static_cast<int>(bytes.width), .height = static_cast<int>(bytes.height)},
             .format = format,
-            .pixel_size = rgba_bytes,
+            .pixel_size = sizeof(Pixel_8888),
             .bottom_up = bottom_up,
             .reserved = {}
         };
@@ -70,27 +70,6 @@ auto storage_of(const CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<
     });
 }
 
-auto permute(CRhinoDib::ComponentOrders order, rhino_pixel_format format) -> std::optional<std::array<std::uint8_t, rgba_bytes>> {
-    using enum CRhinoDib::ComponentOrders;
-    const bool bgra = format == rhino_pixel_format_bgra8;
-    switch (order) {
-    case BGRA:
-        return bgra ? std::array<std::uint8_t, rgba_bytes>{0U, 1U, 2U, 3U} : std::array<std::uint8_t, rgba_bytes>{2U, 1U, 0U, 3U};
-    case RGBA:
-        return bgra ? std::array<std::uint8_t, rgba_bytes>{2U, 1U, 0U, 3U} : std::array<std::uint8_t, rgba_bytes>{0U, 1U, 2U, 3U};
-    case ABGR:
-        return bgra ? std::array<std::uint8_t, rgba_bytes>{1U, 2U, 3U, 0U} : std::array<std::uint8_t, rgba_bytes>{3U, 2U, 1U, 0U};
-    case ARGB:
-        return bgra ? std::array<std::uint8_t, rgba_bytes>{3U, 2U, 1U, 0U} : std::array<std::uint8_t, rgba_bytes>{1U, 2U, 3U, 0U};
-    case None:
-    case L:
-    case BGR:
-    case RGB:
-        return std::nullopt;
-    }
-    return std::nullopt;
-}
-
 auto convert(const vImage_Buffer& from, const vImage_Buffer& to, int depth, CRhinoDib::ComponentOrders order, rhino_pixel_format layout) -> std::expected<void, Rhino_error> {
     using enum CRhinoDib::ComponentOrders;
     const auto expand = [&] {
@@ -101,7 +80,9 @@ auto convert(const vImage_Buffer& from, const vImage_Buffer& to, int depth, CRhi
         });
     };
     const auto swizzle = [&] {
-        return present(permute(order, layout), Rhino_error::unsupported).and_then([&](const std::array<std::uint8_t, rgba_bytes>& channels) {
+        const bool blue_first = layout == rhino_pixel_format_bgra8;
+        const auto channels = order == BGRA || order == RGBA ? swap_red_blue : (order == ABGR) == blue_first ? std::to_array<Pixel_8>({1, 2, 3, 0}) : std::to_array<Pixel_8>({3, 2, 1, 0});
+        return require(order == BGRA || order == RGBA || order == ABGR || order == ARGB, Rhino_error::unsupported).and_then([&] {
             return require(vImagePermuteChannels_ARGB8888(&from, &to, channels.data(), kvImageNoFlags) == kvImageNoError, Rhino_error::failed);
         });
     };
@@ -111,6 +92,36 @@ auto convert(const vImage_Buffer& from, const vImage_Buffer& to, int depth, CRhi
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::expected<void, Rhino_error> {
+    const bool coverage = into.pixel_size == sizeof(Pixel_8);
+    const auto color = [](const rhino_pixels& pixels) static {
+        return pixels.pixel_size == sizeof(Pixel_8888) && (pixels.format == rhino_pixel_format_bgra8 || pixels.format == rhino_pixel_format_rgba8);
+    };
+    const auto copy = [&](const vImage_Buffer& source, const vImage_Buffer& target) {
+        const auto result = coverage                     ? vImageExtractChannel_ARGB8888(&source, &target, sizeof(Pixel_8888) - 1, kvImageDoNotTile)
+                            : from.format == into.format ? vImageCopyBuffer(&source, &target, sizeof(Pixel_8888), kvImageDoNotTile)
+                                                         : vImagePermuteChannels_ARGB8888(&source, &target, swap_red_blue.data(), kvImageDoNotTile);
+        return require(result == kvImageNoError, Rhino_error::failed);
+    };
+    return all(require(from.region.width == into.region.width && from.region.height == into.region.height, Rhino_error::mismatched),
+        require(color(from) && (coverage || color(into)), Rhino_error::unsupported))
+        .and_then([&] {
+            return build_from(
+                [&](auto sources, auto targets) {
+                    const auto width = static_cast<vImagePixelCount>(from.region.width);
+                    const auto height = static_cast<vImagePixelCount>(from.region.height);
+                    const auto plane = [width, height](const rhino_pixels& pixels) { return vImage_Buffer{.data = pixels.data, .height = height, .width = width, .rowBytes = pixels.stride}; };
+                    const auto line = [width](auto row) { return vImage_Buffer{.data = row.data(), .height = 1U, .width = width, .rowBytes = row.size()}; };
+                    return from.bottom_up == into.bottom_up ? copy(plane(from), plane(into)) : each(std::views::zip(sources, targets), [&](const auto& pair) {
+                        const auto& [source, target] = pair;
+                        return copy(line(source), line(target));
+                    });
+                },
+                rows_of(from),
+                rows_of(into));
+        });
+}
 
 auto writable_dib_pixels(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rhino_pixels, Rhino_error> {
     return require(dib.ColorDepth() == rgba_depth && dib.ComponentOrder() == CRhinoDib::ComponentOrders::BGRA, Rhino_error::unsupported)
@@ -126,7 +137,7 @@ auto dib_pixels_of(CRhinoDib& dib [[clang::lifetimebound]], std::optional<rhino_
         const auto format = layout.value_or(order == RGBA || order == RGB ? rhino_pixel_format_rgba8 : rhino_pixel_format_bgra8);
         const auto converted = [&] {
             return require(depth == rgba_depth || depth == rgb_depth, Rhino_error::unsupported)
-                .and_then([&] { return product_of(std::array{source.bytes.width, std::size_t{rgba_bytes}}); })
+                .and_then([&] { return product_of(std::array{source.bytes.width, sizeof(Pixel_8888)}); })
                 .and_then([&](std::size_t stride) {
                     return product_of(std::array{stride, source.bytes.height}).and_then([&, stride](std::size_t length) {
                         std::vector<std::byte> buffer(length);

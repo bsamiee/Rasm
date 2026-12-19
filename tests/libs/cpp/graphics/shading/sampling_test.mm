@@ -3,7 +3,6 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
@@ -92,20 +91,22 @@ auto convolve_reference(std::span<const std::array<float, 4>> image, int width, 
     const auto steps = std::views::iota(1 - item.reach, item.reach + 1);
     const auto weight = [&item](double delta) { return filter_weight(item.sampling, item.reach, delta); };
     const auto total = [&](double share) { return std::ranges::fold_left(steps | std::views::transform([&](int tap) { return weight(share - double(tap)); }), 0.0, std::plus{}); };
-    const auto sum = std::ranges::fold_left(steps, std::array<double, 4>{}, [&](std::array<double, 4> acc, int row) {
-        return std::ranges::fold_left(steps, acc, [&](std::array<double, 4> inner, int col) {
-            const double gain = weight(fy - double(row)) * weight(fx - double(col));
-            const auto rx = wrap_index(item.wrap, ox + col, width);
-            const auto ry = wrap_index(item.wrap, oy + row, height);
-            return rx && ry && gain != 0.0 ? [&] {
-                const std::array<float, 4> texel = image[(std::size_t(*ry) * std::size_t(width)) + std::size_t(*rx)];
-                return std::array{inner[0] + (gain * double(texel[0])), inner[1] + (gain * double(texel[1])), inner[2] + (gain * double(texel[2])), inner[3] + (gain * double(texel[3]))};
-            }()
-                                           : inner;
-        });
-    });
     const double denom = total(fx) * total(fy);
-    return {sum[0] / denom, sum[1] / denom, sum[2] / denom, sum[3] / denom};
+    const auto taps =
+        steps
+        | std::views::transform([&](int row) {
+              return steps | std::views::transform([&, row](int col) {
+                  const auto rx = wrap_index(item.wrap, ox + col, width);
+                  const auto ry = wrap_index(item.wrap, oy + row, height);
+                  return std::pair{weight(fy - double(row)) * weight(fx - double(col)), rx && ry ? image[(std::size_t(*ry) * std::size_t(width)) + std::size_t(*rx)] : std::array<float, 4>{}};
+              });
+          })
+        | std::views::join
+        | std::ranges::to<std::vector>();
+    const auto channel = [&](std::size_t at) {
+        return std::ranges::fold_left(taps | std::views::transform([at](const auto& tap) { return tap.first * double(tap.second[at]); }), 0.0, std::plus{}) / denom;
+    };
+    return {channel(0), channel(1), channel(2), channel(3)};
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -163,17 +164,24 @@ TEST_CASE("Nonfinite sample positions cannot select an edge texel", "[gpu][shadi
 }
 
 TEST_CASE("Signed-lobe reconstruction clears negative alpha and retains straight color on overshoot", "[gpu][shading][sampling]") {
-    const auto [filter, reach] = GENERATE(table<metal_sampling_code, int>({{metal_sampling_code_cubic, 2}, {metal_sampling_code_lanczos, 3}}));
-    CAPTURE(filter, reach);
     constexpr std::array<float, 4> clear{};
     constexpr std::array<float, 4> opaque{0.25F, 0.5F, 0.75F, 1};
     constexpr std::array image{opaque, clear, clear, opaque, opaque, clear};
-    const std::array inputs{sample_at({2, 0.5F}, metal_wrap_mode_code_clamp, filter, reach), sample_at({4, 0.5F}, metal_wrap_mode_code_clamp, filter, reach)};
+    const std::array inputs{
+        sample_at({2, 0.5F}, metal_wrap_mode_code_clamp, metal_sampling_code_cubic, 2),
+        sample_at({4, 0.5F}, metal_wrap_mode_code_clamp, metal_sampling_code_cubic, 2),
+        sample_at({2, 0.5F}, metal_wrap_mode_code_clamp, metal_sampling_code_lanczos, 3),
+        sample_at({4, 0.5F}, metal_wrap_mode_code_clamp, metal_sampling_code_lanczos, 3)
+    };
     const auto result = texture_probe<std::array<float, 4>, sample_cases>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
-    REQUIRE(result[0][3] < 0);
-    CHECK(result[1] == clear);
-    REQUIRE(result[2][3] > 1);
-    CHECK_THAT(result[3], Catch::Matchers::RangeEquals(opaque, test::Tolerance{1e-6}));
+    std::ranges::for_each(std::views::indices(inputs.size()) | std::views::stride(2), [&](std::size_t index) {
+        CAPTURE(inputs[index].sampling, inputs[index].reach);
+        const auto lobes = std::span{result}.subspan(2 * index, 4);
+        REQUIRE(lobes[0][3] < 0);
+        CHECK(lobes[1] == clear);
+        REQUIRE(lobes[2][3] > 1);
+        CHECK_THAT(lobes[3], Catch::Matchers::RangeEquals(opaque, test::Tolerance{1e-6}));
+    });
 }
 
 }

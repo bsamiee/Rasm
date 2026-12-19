@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,7 +22,29 @@ namespace {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
-constexpr auto corners = std::views::indices(8) | std::views::transform([](int index) static { return std::array{index / 4, index / 2 % 2, index % 2}; });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto morph_of(const rhino_morph_definition& definition) -> std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> {
+    std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;
+    REQUIRE(rhino_morph_create(&definition, std::out_ptr(morph)) == rhino_status_done);
+    return morph;
+}
+
+auto lattice_of(std::invocable<double, double, double> auto place) -> std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> {
+    const auto points = std::views::indices(8) | std::views::transform([&place](int index) {
+        const auto [x, y, z] = std::array{index % 2, index / 2 % 2, index / 4};
+        return place(x, y, z);
+    }) | std::ranges::to<std::vector>();
+    return morph_of(
+        {.kind = rhino_morph_kind_lattice,
+            .reserved = 0U,
+            .source = {
+                .lattice = {
+                    .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(points.size()), .points = points.data()
+                }
+            }});
+}
 
 }
 
@@ -29,35 +52,14 @@ constexpr auto corners = std::views::indices(8) | std::views::transform([](int i
 
 TEST_CASE("A composed lattice preserves transformation order across parallel batches and their tails", "[modeling][morphs]") {
     const auto count = GENERATE(1UZ, 7UZ, 8UZ, 9UZ, 1024UZ, 1025UZ, 2051UZ);
-    const auto translated = corners | std::views::transform([](auto corner) static {
-        const auto [z, y, x] = corner;
-        return rhino_point{.x = x * 1.0, .y = y + 0.25, .z = z * 1.0};
-    }) | std::ranges::to<std::vector>();
-    const auto sheared = corners | std::views::transform([](auto corner) static {
-        const auto [z, y, x] = corner;
-        return rhino_point{.x = x + 0.5 * y, .y = y * 1.0, .z = z * 1.0};
-    }) | std::ranges::to<std::vector>();
-    const std::array controls{std::span{translated}, std::span{sheared}};
-    std::vector<std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>>> owners;
-    std::ranges::for_each(controls, [&](auto points) {
-        const rhino_morph_definition source{
-            .kind = rhino_morph_kind_lattice,
-            .reserved = 0U,
-            .source = {
-                .lattice = {
-                    .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(points.size()), .points = points.data()
-                }
-            }
-        };
-        auto& owner = owners.emplace_back();
-        REQUIRE(rhino_morph_create(&source, std::out_ptr(owner)) == rhino_status_done);
-    });
     const bool translate_first = GENERATE(false, true);
-    const std::array<const void*, 2> parts{owners[translate_first ? 0U : 1U].get(), owners[translate_first ? 1U : 0U].get()};
-    const rhino_morph_definition sequence{.kind = rhino_morph_kind_sequence, .reserved = 0U, .source = {.sequence = {.morphs = parts.data(), .count = parts.size()}}};
-    std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;
-    REQUIRE(rhino_morph_create(&sequence, std::out_ptr(morph)) == rhino_status_done);
-    owners.clear();
+    CAPTURE(count, translate_first);
+    const auto morph = [translate_first] {
+        const auto translated = lattice_of([](double x, double y, double z) static { return rhino_point{.x = x, .y = y + 0.25, .z = z}; });
+        const auto sheared = lattice_of([](double x, double y, double z) static { return rhino_point{.x = x + 0.5 * y, .y = y, .z = z}; });
+        const std::array<const void*, 2> parts{(translate_first ? translated : sheared).get(), (translate_first ? sheared : translated).get()};
+        return morph_of({.kind = rhino_morph_kind_sequence, .reserved = 0U, .source = {.sequence = {.morphs = parts.data(), .count = parts.size()}}});
+    }();
     const auto original = std::views::indices(count) | std::views::transform([count](auto index) {
         const auto t = static_cast<double>(index) / static_cast<double>(count);
         return rhino_point{.x = t / 3.0, .y = t * t / 2.0, .z = 1.0 - t};
@@ -75,21 +77,7 @@ TEST_CASE("A composed lattice preserves transformation order across parallel bat
 TEST_CASE("An unset source point or an overflowing morphed point refuses at its index and leaves the entire batch unchanged", "[modeling][morphs]") {
     const auto [scale, last] = GENERATE(table<double, double>({{0.0, ON_UNSET_VALUE}, {0x1p600, 0x1p600}}));
     CAPTURE(scale, last);
-    const auto lattice = corners | std::views::transform([scale](auto corner) {
-        const auto [z, y, x] = corner;
-        return rhino_point{.x = x * scale, .y = y * 1.0, .z = z * 1.0};
-    }) | std::ranges::to<std::vector>();
-    const rhino_morph_definition definition{
-        .kind = rhino_morph_kind_lattice,
-        .reserved = 0U,
-        .source = {
-            .lattice = {
-                .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(lattice.size()), .points = lattice.data()
-            }
-        }
-    };
-    std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;
-    REQUIRE(rhino_morph_create(&definition, std::out_ptr(morph)) == rhino_status_done);
+    const auto morph = lattice_of([scale](double x, double y, double z) { return rhino_point{.x = x * scale, .y = y, .z = z}; });
     const auto original =
         std::views::indices(9UZ) | std::views::transform([last](std::size_t index) { return rhino_point{.x = index == 8U ? last : 0x1p-600, .y = 0.25, .z = 0.75}; }) | std::ranges::to<std::vector>();
     auto points = original;
@@ -101,11 +89,8 @@ TEST_CASE("An unset source point or an overflowing morphed point refuses at its 
 }
 
 TEST_CASE("A twist refuses invalid settings before any subject and reports the first malformed plane", "[modeling][morphs]") {
-    const rhino_morph_definition twist{
-        .kind = rhino_morph_kind_twist, .reserved = 0U, .source = {.twist = {.axis = {.from = {}, .to = {.x = 0.0, .y = 0.0, .z = 2.0}}, .angle = ON_PI, .infinite = false, .reserved = {}}}
-    };
-    std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;
-    REQUIRE(rhino_morph_create(&twist, std::out_ptr(morph)) == rhino_status_done);
+    const auto morph = morph_of(
+        {.kind = rhino_morph_kind_twist, .reserved = 0U, .source = {.twist = {.axis = {.from = {}, .to = {.x = 0.0, .y = 0.0, .z = 2.0}}, .angle = ON_PI, .infinite = false, .reserved = {}}}});
     constexpr rhino_plane plane{
         .origin = {.x = 3.0, .y = 0.0, .z = 1.0},
         .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},

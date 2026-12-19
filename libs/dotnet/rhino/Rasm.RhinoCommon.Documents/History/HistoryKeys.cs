@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -20,13 +19,21 @@ public sealed record PolyEdge(Seq<PolyEdgeSegment> Segments, Seq<double> Paramet
 
 public sealed record SubDChain(Guid SubD, Seq<int> Edges);
 
-internal sealed unsafe class HistoryReadContext(ReplayHistoryData data) {
+internal sealed unsafe class HistoryReadContext(ReplayHistoryData data, bool composed) {
     private Fin<int>? _tableIndex;
 
     internal ReplayHistoryData Data { get; } = data;
 
-    internal Fin<int> TableIndex(RhinoDoc doc)
-        => _tableIndex ??= Native.Value<int>(Data.RecordId, index => DocumentNative.rhino_history_record_find(doc.RuntimeSerialNumber, Data.RecordId, index), Data);
+    internal Fin<Seq<T>> Read<TRow, T>(rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged {
+        Guid id = Data.RecordId;
+        return Conversions.Required(Data.Document, subject: id).Bind(doc => {
+            uint serial = doc.RuntimeSerialNumber;
+            return composed
+                ? (_tableIndex ??= Native.Value<int>(id, index => DocumentNative.rhino_history_record_find(serial, id, index), Data))
+                    .Bind(index => Native.Rows(slot, read, rows => DocumentNative.rhino_history_values_read_at(serial, index, kind, slot, *rows), Data))
+                : Native.Rows(slot, read, rows => DocumentNative.rhino_history_values_read(serial, id, kind, slot, *rows), Data);
+        });
+    }
 }
 
 public sealed class HistoryKey<T> where T : notnull {
@@ -44,7 +51,7 @@ public sealed class HistoryKey<T> where T : notnull {
 
     public IO<Unit> Write(RhinoDoc doc, HistoryRecord record, T value) => _write(0, doc, record, value).OnMainThread;
 
-    public IO<T> Read(ReplayHistoryData data) => _read(0, new HistoryReadContext(data)).OnMainThread;
+    public IO<T> Read(ReplayHistoryData data) => IO.lift(() => new HistoryReadContext(data, _slots > 1)).Bind(context => _read(0, context)).OnMainThread;
 
     // --- [COMPOSITION]
 
@@ -121,7 +128,7 @@ public static unsafe class HistoryKey {
 
     public static HistoryKey<Seq<Transform>> Transforms { get; }
         = Many<Transform, Transform>(rhino_history_value_kind.transforms,
-            static (id, _, record, values) => IO.lift(() => WritePooled(record, id, rhino_history_value_kind.transforms, values, static row => row)),
+            static (id, _, record, values) => IO.lift(() => Written(record, id, rhino_history_value_kind.transforms, values)),
             static row => row);
 
     public static HistoryKey<Seq<bool>> Bools { get; }
@@ -204,7 +211,7 @@ public static unsafe class HistoryKey {
     private static IO<Seq<T>> ReadObjects<T>(int slot, HistoryReadContext context, Func<ObjRef, IO<T>> read)
         => from doc in IO.lift(Fin<RhinoDoc> () => Conversions.Required(context.Data.Document, subject: context.Data.RecordId))
            from rows in IO.lift(Fin<Seq<rhino_object_component>> () =>
-               Read<rhino_object_component, rhino_object_component>(context, rhino_history_value_kind.obj_refs, slot, static row => row))
+               context.Read<rhino_object_component, rhino_object_component>(rhino_history_value_kind.obj_refs, slot, static row => row))
            from objects in rows.MapM(row => use(() => new ObjRef(doc, row.@object.id, row.component)).Bind(read).Bracket())
            select objects.Strict();
 
@@ -239,115 +246,60 @@ public static unsafe class HistoryKey {
 
     private static HistoryKey<Seq<T>> Many<TRow, T>(
         rhino_history_value_kind kind, Func<int, RhinoDoc, HistoryRecord, Seq<T>, IO<Unit>> write, Func<TRow, T> read) where TRow : unmanaged
-        => new(1, write, (id, context) => IO.lift(() => Read(context, kind, id, read)));
-
-    private static Fin<Seq<T>> Read<TRow, T>(HistoryReadContext context, rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
-        => from doc in Conversions.Required(context.Data.Document, subject: context.Data.RecordId)
-           from tableIndex in context.TableIndex(doc)
-           from rows in Native.Rows(slot, read, rows => DocumentNative.rhino_history_values_read_at(doc.RuntimeSerialNumber, tableIndex, kind, slot, *rows), context.Data)
-           select rows;
+        => new(1, write, (id, context) => IO.lift(() => context.Read(kind, id, read)));
 
     private static IO<Seq<GeometryBase>> Adopted(HistoryReadContext context, int slot)
-        => Scopes.Acquired(IO.lift(() => Read<nint, Option<GeometryBase>>(context, rhino_history_value_kind.geometries, slot,
+        => Scopes.Acquired(IO.lift(() => context.Read<nint, Option<GeometryBase>>(rhino_history_value_kind.geometries, slot,
                 static pointer => Optional(Interop.CreateFromNativePointer(pointer)))
             .Bind(rows => Calls.Each(rows, (row, index) => Conversions.Required(row, index, subject: slot))
                 .MapFail(error => Calls.Disposed(rows.Somes()).Return(error)))));
 
     private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
-        => WritePooled(record, slot, rhino_history_value_kind.geometries, values, Interop.NativeGeometryConstPointer, values);
+        => Written(record, slot, rhino_history_value_kind.geometries, values.Map(static value => Interop.NativeGeometryConstPointer(value)), values);
 
-    private static Fin<Unit> WriteObjRefs(RhinoDoc doc, HistoryRecord record, int slot, Seq<PickCapture> targets) {
-        uint serial = doc.RuntimeSerialNumber;
-        return WritePooled(record, slot, rhino_history_value_kind.obj_refs, targets, target => new rhino_object_component {
-            @object = new rhino_object { document = serial, id = target.ObjectId },
+    private static Fin<Unit> WriteObjRefs(RhinoDoc doc, HistoryRecord record, int slot, Seq<PickCapture> targets)
+        => Written(record, slot, rhino_history_value_kind.obj_refs, targets.Map(target => new rhino_object_component {
+            @object = new rhino_object { document = doc.RuntimeSerialNumber, id = target.ObjectId },
             component = Conversions.Unset(target.GeometryComponentIndex),
-        });
-    }
+        }));
 
-    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges) {
-        if (edges.IsEmpty) return WrittenRaw(record, slot, rhino_history_value_kind.poly_edges, rows: null, count: 0);
-        int segmentTotal = edges.Sum(static edge => edge.Segments.Count);
-        int parameterTotal = edges.Sum(static edge => edge.Parameters.Count);
-        uint serial = doc.RuntimeSerialNumber;
-        return WithPooled<rhino_curve_proxy, Fin<Unit>>(segmentTotal, span => {
-            int offset = 0;
-            foreach (PolyEdge edge in edges)
-                foreach (PolyEdgeSegment segment in edge.Segments)
-                    span[offset++] = new rhino_curve_proxy {
-                        curve = new rhino_object_component { @object = new rhino_object { document = serial, id = segment.Object }, component = segment.Component },
-                        real_curve = segment.RealCurve,
-                        sub_curve = segment.SubCurve,
-                        proxy = segment.Proxy,
-                        segment_edge = segment.SegmentEdge,
-                        segment_trim = segment.SegmentTrim,
-                        reversed = segment.Reversed,
-                    };
-        }, segments => WithPooled<double, Fin<Unit>>(parameterTotal, span => {
-            int offset = 0;
-            foreach (PolyEdge edge in edges)
-                foreach (double parameter in edge.Parameters)
-                    span[offset++] = parameter;
-        }, parameters => WithPooled<rhino_poly_edge, Fin<Unit>>(edges.Count, span => {
-            int row = 0;
-            int segmentOffset = 0;
-            int parameterOffset = 0;
-            foreach (PolyEdge edge in edges) {
-                span[row++] = new rhino_poly_edge {
-                    segments = segmentTotal is 0 ? null : (rhino_curve_proxy*)segments + segmentOffset,
-                    parameters = parameterTotal is 0 ? null : (double*)parameters + parameterOffset,
-                    segment_count = (nuint)edge.Segments.Count,
-                    parameter_count = (nuint)edge.Parameters.Count,
-                    evaluation_mode = edge.EvaluationMode,
-                };
-                segmentOffset += edge.Segments.Count;
-                parameterOffset += edge.Parameters.Count;
-            }
-        }, rows => WrittenRaw(record, slot, rhino_history_value_kind.poly_edges, (void*)rows, edges.Count))));
-    }
+    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges)
+        => Native.Pinned<rhino_curve_proxy, Fin<Unit>>(
+            edges.Bind(static edge => edge.Segments).Map(segment => new rhino_curve_proxy {
+                curve = new rhino_object_component { @object = new rhino_object { document = doc.RuntimeSerialNumber, id = segment.Object }, component = segment.Component },
+                real_curve = segment.RealCurve,
+                sub_curve = segment.SubCurve,
+                proxy = segment.Proxy,
+                segment_edge = segment.SegmentEdge,
+                segment_trim = segment.SegmentTrim,
+                reversed = segment.Reversed,
+            }),
+            segments => Native.Pinned<double, Fin<Unit>>(edges.Bind(static edge => edge.Parameters), parameters => Written(
+                record, slot, rhino_history_value_kind.poly_edges,
+                edges.Zip(
+                    edges.Scan((Segments: 0, Parameters: 0), static (at, edge) => (at.Segments + edge.Segments.Count, at.Parameters + edge.Parameters.Count)),
+                    (edge, at) => new rhino_poly_edge {
+                        segments = segments + at.Segments,
+                        parameters = parameters + at.Parameters,
+                        segment_count = (nuint)edge.Segments.Count,
+                        parameter_count = (nuint)edge.Parameters.Count,
+                        evaluation_mode = edge.EvaluationMode,
+                    }))));
 
-    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains) {
-        if (chains.IsEmpty) return WrittenRaw(record, slot, rhino_history_value_kind.subd_edge_chains, rows: null, count: 0);
-        int edgeTotal = chains.Sum(static chain => chain.Edges.Count);
-        uint serial = doc.RuntimeSerialNumber;
-        return WithPooled<int, Fin<Unit>>(edgeTotal, span => {
-            int offset = 0;
-            foreach (SubDChain chain in chains)
-                foreach (int edge in chain.Edges)
-                    span[offset++] = edge;
-        }, edges => WithPooled<rhino_subd_edge_chain, Fin<Unit>>(chains.Count, span => {
-            int row = 0;
-            int edgeOffset = 0;
-            foreach (SubDChain chain in chains) {
-                span[row++] = new rhino_subd_edge_chain {
-                    subd = new rhino_object { document = serial, id = chain.SubD },
-                    edges = edgeTotal is 0 ? null : (int*)edges + edgeOffset,
+    private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains)
+        => Native.Pinned<int, Fin<Unit>>(chains.Bind(static chain => chain.Edges), edges => Written(
+            record, slot, rhino_history_value_kind.subd_edge_chains,
+            chains.Zip(
+                chains.Scan(0, static (at, chain) => at + chain.Edges.Count),
+                (chain, at) => new rhino_subd_edge_chain {
+                    subd = new rhino_object { document = doc.RuntimeSerialNumber, id = chain.SubD },
+                    edges = edges + at,
                     count = (nuint)chain.Edges.Count,
-                };
-                edgeOffset += chain.Edges.Count;
-            }
-        }, rows => WrittenRaw(record, slot, rhino_history_value_kind.subd_edge_chains, (void*)rows, chains.Count)));
-    }
+                })));
 
-    private static Fin<Unit> WritePooled<TItem, TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, Seq<TItem> items, Func<TItem, TRow> encode, object? owner = null)
-        where TRow : unmanaged
-        => WithPooled<TRow, Fin<Unit>>(items.Count, span => {
-            int index = 0;
-            foreach (TItem item in items) span[index++] = encode(item);
-        }, rows => WrittenRaw(record, slot, kind, (void*)rows, items.Count, owner));
-
-    private static TResult WithPooled<TRow, TResult>(int count, Action<Span<TRow>> fill, Func<nint, TResult> use) where TRow : unmanaged {
-        if (count is 0) return use(0);
-        TRow[] rented = ArrayPool<TRow>.Shared.Rent(count);
-        try {
-            fill(rented.AsSpan(0, count));
-            fixed (TRow* pinned = rented) return use((nint)pinned);
-        } finally {
-            ArrayPool<TRow>.Shared.Return(rented);
-        }
-    }
-
-    private static Fin<Unit> WrittenRaw(HistoryRecord record, int slot, rhino_history_value_kind kind, void* rows, int count, object? owner = null)
-        => Native.Value<byte>((kind, slot), _ => DocumentNative.rhino_history_values_write((void*)record.Handle, kind, slot, rows, (nuint)count), record, owner)
+    private static Fin<Unit> Written<TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, Seq<TRow> rows, object? owner = null) where TRow : unmanaged
+        => Native.Pinned<TRow, Fin<byte>>(rows, pinned => Native.Value<byte>(
+                (kind, slot), _ => DocumentNative.rhino_history_values_write((void*)record.Handle, kind, slot, pinned, (nuint)rows.Count), record, owner))
             .Map(static _ => unit);
 
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)

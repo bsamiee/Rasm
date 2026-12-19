@@ -107,8 +107,6 @@ auto bounds_of(std::optional<const rhino_bounding_box&> stated) -> std::expected
 
 // --- [SHAPES]
 
-auto rail_of(const scene::Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
-
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
     -> std::expected<Settings, values::Rhino_error>;
 

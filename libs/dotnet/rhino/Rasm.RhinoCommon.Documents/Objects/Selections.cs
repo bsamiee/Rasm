@@ -17,8 +17,6 @@ public sealed partial class ObjectSelection {
     public bool PersistentSelect { get; }
 
     public static ObjectSelection Of(RhinoObject found) => Get(found.IsSelected(checkSubObjects: false));
-
-    public static ObjectSelection OfSubObject(RhinoObject found) => Get(found.IsSelected(checkSubObjects: true));
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -87,12 +85,7 @@ public sealed record Selection(
                     .Filter(static row => row.State.On)
                     .Strict();
                 Seq<(Guid ObjectId, ComponentIndex Component, ObjectSelection State)> subObjects = held.Objects
-                    .Bind(static found => {
-                        ObjectSelection state = ObjectSelection.OfSubObject(found);
-                        return state.On
-                            ? Conversions.Rows(found.GetSelectedSubObjects()).Map(component => (found.Id, component, state))
-                            : [];
-                    }).Strict();
+                    .Bind(static found => Conversions.Rows(found.GetSelectedSubObjects()).Map(component => (found.Id, component, ObjectSelection.Selected))).Strict();
                 Seq<(GripReference Grip, ObjectSelection State)> grips = toSeq(held.Grips.OfType<GripObject>())
                     .Choose(static grip => {
                         ObjectSelection state = ObjectSelection.Of(grip);
@@ -192,17 +185,12 @@ public sealed record Selection(
     }
 
     private Fin<(FrozenDictionary<Guid, RhinoObject> Objects, Seq<(GripReference Reference, GripObject Grip)> Grips)> Resolve(RhinoDoc doc) {
-        Seq<Guid> ids = (Objects.Map(static row => row.Id) + SubObjects.Map(static row => row.ObjectId) + Grips.Map(static row => row.OwnerId)).Distinct();
-        return Calls.Each(ids, (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
-            .Bind(found => {
-                FrozenDictionary<Guid, RhinoObject> owners = found.ToFrozenDictionary(static owner => owner.Id);
-                FrozenDictionary<GripReference, GripObject> available = Grips.Map(static row => row.OwnerId).Distinct()
-                    .Bind(id => GripReference.Available(owners[id])).ToFrozenDictionary(static row => row.Reference, static row => row.Grip);
-                return Calls.Each(Grips, (key, index) => available.TryGetValue(key, out GripObject? grip)
-                        ? Fin.Succ((Reference: key, Grip: grip))
-                        : Fault.Of(RhinoReason.Missing, key, index))
-                    .Map(grips => (owners, toSeq(grips.DistinctBy(static row => row.Grip.RuntimeSerialNumber)).Strict()));
-            });
+        Seq<Guid> gripOwners = Grips.Map(static row => row.OwnerId).Distinct();
+        Seq<Guid> ids = (Objects.Map(static row => row.Id) + SubObjects.Map(static row => row.ObjectId) + gripOwners).Distinct();
+        return from found in Calls.Each(ids, (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
+               let owners = found.ToFrozenDictionary(static owner => owner.Id)
+               from grips in GripReference.Resolve(Grips, gripOwners.Map(id => owners[id]))
+               select (owners, grips);
     }
 
     public static IO<Selection> Invert(RhinoDoc doc, Option<ObjectTarget> scope = default)

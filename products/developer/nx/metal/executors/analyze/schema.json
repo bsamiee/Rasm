@@ -13,7 +13,8 @@
                     "type": "object",
                     "properties": {
                         "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                        "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } }
+                        "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
+                        "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } }
                     },
                     "required": ["units"],
                     "additionalProperties": true
@@ -23,7 +24,8 @@
                 "type": "object",
                 "properties": {
                     "units": { "type": "array", "minItems": 1, "description": "Workspace-relative .metal translation units to compile and analyze", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                    "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } }
+                    "includes": { "type": "array", "description": "Workspace-relative include search directories passed as -I", "default": [], "items": { "type": "string" } },
+                    "pkgConfig": { "type": "array", "description": "pkg-config modules supplying system header and framework search paths", "default": [], "items": { "type": "string", "minLength": 1 } }
                 },
                 "required": ["units"],
                 "additionalProperties": true

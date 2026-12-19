@@ -37,10 +37,6 @@ typedef enum metal_spot_function_code : uint32_t {
     metal_spot_function_code_cross
 } metal_spot_function_code;
 
-static_assert(sizeof(metal_distance_field_code) == 4U && alignof(metal_distance_field_code) == 4U);
-static_assert(sizeof(metal_field_limit) == 4U && alignof(metal_field_limit) == 4U);
-static_assert(sizeof(metal_spot_function_code) == 4U && alignof(metal_spot_function_code) == 4U);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct metal_field_program_parameters {
@@ -271,28 +267,7 @@ static inline auto field_composed(const metal_field_instruction_parameters instr
     }
 }
 
-static inline auto field_arity(const metal_distance_field_code code) -> ushort {
-    switch (code) {
-    case metal_distance_field_code_empty:
-    case metal_distance_field_code_ellipse:
-    case metal_distance_field_code_box:
-    case metal_distance_field_code_polygon:
-    case metal_distance_field_code_ring:
-    case metal_distance_field_code_cross:
-    case metal_distance_field_code_heart:
-    case metal_distance_field_code_triangle:
-    case metal_distance_field_code_capsule:
-        return 0U;
-    case metal_distance_field_code_placed:
-    case metal_distance_field_code_inverted:
-        return 1U;
-    case metal_distance_field_code_union:
-    case metal_distance_field_code_difference:
-    case metal_distance_field_code_intersection:
-    case metal_distance_field_code_morph:
-        return 2U;
-    }
-}
+static inline auto field_arity(const metal_distance_field_code code) -> ushort { return ushort(int(code >= metal_distance_field_code_placed) + int(code >= metal_distance_field_code_union)); }
 
 template <ushort... Slot>
 [[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const uint count, const float2 pixel, const metal::integer_sequence<ushort, Slot...>) -> Field_sample {
@@ -418,9 +393,9 @@ static inline auto jump_flood_step(const metal::texture2d<Label, metal::access::
 constexpr constant float squircle_exponent = 3.2588473F;
 constexpr constant float squircle_extent = 1.52866495F;
 
-static inline auto sdf_rounded_box(const float2 point, const float2 half_size, const float radius) -> float {
-    return rounded_box(point, half_size, metal::clamp(radius, 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F)));
-}
+static inline auto corner_extent(const float2 half_size, const float radius) -> float { return metal::clamp(radius, 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F)); }
+
+static inline auto sdf_rounded_box(const float2 point, const float2 half_size, const float radius) -> float { return rounded_box(point, half_size, corner_extent(half_size, radius)); }
 
 static inline auto squircle_corner(const float2 q, const float extent) -> float3 {
     const float far = metal::max(q.x, q.y);
@@ -430,7 +405,7 @@ static inline auto squircle_corner(const float2 q, const float extent) -> float3
 }
 
 static inline auto sdf_continuous_squircle(const float2 point, const float2 half_size, const float radius) -> float {
-    const float extent = metal::clamp(radius * squircle_extent, 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F));
+    const float extent = corner_extent(half_size, radius * squircle_extent);
     const float2 q = metal::abs(point) - (half_size - extent);
     return extent > 1e-4F && metal::all(q > 0.0F) ? squircle_corner(q, extent).x : rounded_box(point, half_size, 0.0F);
 }
@@ -442,7 +417,7 @@ static inline auto sdf_shape_distance(const float2 local, const float2 half_size
 }
 
 static inline auto sdf_shape_contour(const float2 local, const float2 half_size, const float radius, const bool continuous) -> Field_contour {
-    const float extent = metal::clamp(radius * (continuous ? squircle_extent : 1.0F), 0.0F, metal::max(metal::min(half_size.x, half_size.y), 0.0F));
+    const float extent = corner_extent(half_size, radius * (continuous ? squircle_extent : 1.0F));
     const float2 q = metal::abs(local) - (half_size - extent);
     const bool2 farther = q >= q.yx;
     const auto round = [&] {

@@ -58,7 +58,7 @@ public static unsafe class Cages {
             .Found).OnMainThread;
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change)
-        => IO.lift(() => Conversions.Known(change).Bind(valid => Grips.Pin<Guid, Fin<Seq<Guid>>>(objects, captives => Native.Rows<Guid, Guid>(
+        => IO.lift(() => Conversions.Known(change).Bind(valid => Native.Pinned<Guid, Fin<Seq<Guid>>>(objects, captives => Native.Rows<Guid, Guid>(
             (valid, control, objects), static changed => changed, rows => {
                 rhino_captive_change request = new() {
                     control = new rhino_object { document = doc.RuntimeSerialNumber, id = control },

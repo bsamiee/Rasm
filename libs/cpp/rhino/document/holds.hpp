@@ -4,7 +4,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <variant>
 
 #include "data/handles/slot_map.hpp"
 #include "rhino/values/errors.hpp"
@@ -12,13 +11,11 @@
 
 class CRhinoDoc;
 class CRhinoObject;
+class CRhinoViewport;
 
 namespace rhino::document {
 
 // --- [SERVICES] ------------------------------------------------------------------------
-
-class Snapshot_hold;
-class History_pause;
 
 class Holds {
 public:
@@ -33,12 +30,14 @@ public:
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
 
 private:
-    data::handles::Slot_map<std::variant<std::shared_ptr<Snapshot_hold>, std::shared_ptr<History_pause>>, rhino_handle, values::Rhino_error> holds_;
+    class Hold;
+    data::handles::Slot_map<std::shared_ptr<Hold>, rhino_handle, values::Rhino_error> holds_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto document_at(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error>;
 auto object_at(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error>;
+auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error>;
 
 }

@@ -486,7 +486,7 @@ template <template <bool> class Effect>
     const uint2 pixel [[thread_position_in_grid]]) {
     const uint2 extent(output.get_width(), output.get_height());
     const bool sampled = is_function_constant_defined(sampled_field) && sampled_field;
-    const auto layer = texture_layer_site(pixel, extent, source, image, frame, colors, payload_of<Effect<false>>(record));
+    const auto layer = texture_layer_site(pixel, extent, source, image, frame, colors, step_after<Effect<false>>(record));
     output.write(sampled ? image_applied<Effect<true>>(layer, mask, record, frame.size, limit) : image_applied<Effect<false>>(layer, mask, record, frame.size, limit), pixel);
 }
 

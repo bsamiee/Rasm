@@ -1,22 +1,6 @@
 cmake_minimum_required(VERSION 4.5)
 
-function(require_symbols subject expected actual)
-    list(SORT expected)
-    list(SORT actual)
-    if(expected STREQUAL actual)
-        return()
-    endif()
-    set(missing "${expected}")
-    set(extra "${actual}")
-    list(REMOVE_ITEM missing ${actual})
-    list(REMOVE_ITEM extra ${expected})
-    if(NOT missing AND NOT extra)
-        message(FATAL_ERROR "${subject} has duplicate entries\nExpected: ${expected}\nActual: ${actual}")
-    endif()
-    list(JOIN missing "\n  " missing)
-    list(JOIN extra "\n  " extra)
-    message(FATAL_ERROR "${subject}\nMissing:\n  ${missing}\nUnexpected:\n  ${extra}")
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/inventory.cmake")
 
 function(declaration_command command directory)
     if(NOT compile_commands)
@@ -98,14 +82,18 @@ function(require_declarations architecture expected)
         endif()
     endforeach()
     list(REMOVE_DUPLICATES declared)
-    require_symbols("Installed C declarations differ from generated exports (${architecture})" "${expected}" "${declared}")
+    require_inventory("Installed C declarations (${architecture})" "${expected}" "${declared}")
 endfunction()
 
 function(read_dylib image architecture install_name)
     if(NOT IS_READABLE "${image}" OR IS_DIRECTORY "${image}")
         message(FATAL_ERROR "${install_name} (${architecture}) requires a readable library at ${image}")
     endif()
-    execute_process(COMMAND xcrun otool -arch "${architecture}" -l "${image}" OUTPUT_VARIABLE load_commands COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(
+        COMMAND xcrun otool -arch "${architecture}" -l "${image}"
+        OUTPUT_VARIABLE load_commands
+        COMMAND_ERROR_IS_FATAL ANY
+    )
     if(load_commands MATCHES "\n[ \t]+cmd LC_DYLD_ENVIRONMENT\n")
         message(FATAL_ERROR "LC_DYLD_ENVIRONMENT in ${image} (${architecture})")
     endif()
@@ -148,7 +136,14 @@ function(require_inside path subject)
     endif()
 endfunction()
 
-function(require_relocation image architecture install_name parent_rpaths ancestors)
+function(
+    require_relocation
+    image
+    architecture
+    install_name
+    parent_rpaths
+    ancestors
+)
     read_dylib("${image}" "${architecture}" "${install_name}" commands)
     file(REAL_PATH "${image}" physical)
     if(physical IN_LIST ancestors)
@@ -280,13 +275,17 @@ if(NOT architectures)
 endif()
 foreach(architecture IN LISTS architectures)
     require_relocation("${library}" "${architecture}" "@rpath/${filename}" "" "")
-    execute_process(COMMAND xcrun dyld_info -arch "${architecture}" -exports "${library}" OUTPUT_VARIABLE census COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(
+        COMMAND xcrun dyld_info -arch "${architecture}" -exports "${library}"
+        OUTPUT_VARIABLE census
+        COMMAND_ERROR_IS_FATAL ANY
+    )
     if(census MATCHES "\n[ \t]+\\[re-export\\]")
         message(FATAL_ERROR "Re-exported symbols in ${library} (${architecture})\n${census}")
     endif()
     string(REGEX MATCHALL "\n[ \t]+0x[0-9A-Fa-f]+[ \t]+[^\n]+" actual "${census}")
     list(TRANSFORM actual REPLACE "^\n[ \t]+0x[0-9A-Fa-f]+[ \t]+" "")
     list(TRANSFORM actual REPLACE " \\[(weak-def|function-variants-table#[0-9]+|dynamic-resolver=0x[0-9A-Fa-f]+)\\]$" "")
-    require_symbols("Mach-O exports differ from the generated inventory (${library}, ${architecture})" "${expected}" "${actual}")
+    require_inventory("Mach-O exports (${library}, ${architecture})" "${expected}" "${actual}")
     require_declarations("${architecture}" "${expected}")
 endforeach()

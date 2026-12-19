@@ -1,8 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <cstddef>
-#include <cstdint>
 
 #include "rhino/document/files.h"
 #include "rhino/headless_document.hpp"
@@ -44,23 +42,17 @@ TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native 
 TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", "[rhino][document]") {
     REQUIRE(ready());
     unsigned deliveries{};
-    const rhino_rows rows{.context = &deliveries, .receive = [](void* context, const void*, std::size_t) static { ++*static_cast<unsigned*>(context); }};
-    CHECK(test::off_main_thread(rhino_document_write_read, serial(), rows) == rhino_status_declined);
-    CHECK(rhino_document_write_read(serial(), rows) == rhino_status_missing);
+    CHECK(test::worker_then_caller(rhino_document_write_read, serial(), test::counting_rows(deliveries)) == std::array{rhino_status_declined, rhino_status_missing});
     CHECK(deliveries == 0U);
 }
 
 TEST_CASE("A terminated file target cannot silently select a prefix of the requested path", "[rhino][document]") {
     ON::Begin();
-    constexpr std::array<std::uint16_t, 3> units{u'a', 0U, u'b'};
     const CRhinoFileWriteOptions options;
     const rhino_write_request request{
-        .options = &options,
-        .target = {.units = units.data(), .count = units.size()},
-        .stated = rhino_write_flags_none,
-        .values = rhino_write_flags_none,
-        .document = CRhinoDoc::NullRuntimeSerialNumber,
-        .reserved = 0U
+        .options = &options, .target = test::nul_split_text(3UZ), .stated = rhino_write_flags_none, .values = rhino_write_flags_none, .document = CRhinoDoc::NullRuntimeSerialNumber, .reserved = 0U
     };
-    CHECK(rhino_document_file_write(&request, {.context = nullptr, .receive = [](void*, const void*, std::size_t) static {}}) == rhino_status_invalid);
+    unsigned deliveries{};
+    CHECK(rhino_document_file_write(&request, test::counting_rows(deliveries)) == rhino_status_invalid);
+    CHECK(deliveries == 0U);
 }

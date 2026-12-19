@@ -12,10 +12,6 @@ internal import simd
 
 @testable internal import Effects
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let jumpFloodMasks: [(width: Int, height: Int, seeds: [Int])] = [(1, 1, []), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])]
-
 // --- [SUITE] ---------------------------------------------------------------------------
 
 struct EffectsOracleTests {
@@ -70,6 +66,34 @@ struct EffectsOracleTests {
         let straight = pigment.x > opacity
         #expect(straight)
         expectNoDifference(SIMD2(pigment.w, surface.w), SIMD2(opacity, 1))
+    }
+
+    @Test(.tags(.metal), .metal4, arguments: [Float(0.5), 4]) func projectedReliefUsesWorldMetersAcrossTileEdges(_ scale: Float) async throws {
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .double)
+        let (width, height) = (35, 3)
+        let positions = try device.makeTexture(width: width, height: height, pixelFormat: .rgba32Float) { x, y in SIMD4<Float>(Float(x) / 64, Float(y) / 32, 0, 0.5) }
+        let source = try device.makeTexture(width: width, height: height, pixelFormat: .rgba32Float) { x, y in
+            let level = Float(8 + x - 2 * y) / 32
+            return SIMD4(level, level, level, 0.5)
+        }
+        let effect = MaterialEffect(pattern: .lit(colorReliefMeters: 0.25), lighting: MaterialLighting(roughness: 0.25, metalness: 0.5), opacity: 0.5, projectedScale: scale)
+        let properties = try device.makeTexture(width: width, height: height, pixelFormat: .rgba32Float)
+        let normals = try device.makeTexture(width: width, height: height, pixelFormat: .rgba32Float)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try effect.encode(to: properties, into: &graph, positions: positions, source: source, channels: .properties)
+            try effect.encode(to: normals, into: &graph, positions: positions, source: source, channels: .normal)
+        }
+        _ = try await ticket.completion()
+        let surfaces = try properties.texels(as: SIMD4<Float>.self)
+        let directions = try normals.texels(as: SIMD4<Float>.self)
+        let normal = SIMD4(simd_normalize(SIMD3<Float>(-0.5, 0.5, scale)), 0.125)
+        surfaces.indices.forEach { index in
+            let (y, x) = index.quotientAndRemainder(dividingBy: width)
+            let expected = SIMD4(Float(8 + x - 2 * y) / (128 * scale), 0.25, 0.5, 0.125)
+            #expect(simd_distance(surfaces[index], expected) <= 8 * Float.ulpOfOne, "Properties at (\(x), \(y))")
+            #expect(simd_distance(directions[index], normal) <= 64 * Float.ulpOfOne, "Normal at (\(x), \(y))")
+        }
     }
 
     @Test(.tags(.metal), .metal4) func vanishingGroovesPreserveTheFinishAtDistance() async throws {

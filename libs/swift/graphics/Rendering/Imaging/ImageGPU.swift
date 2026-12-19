@@ -11,7 +11,7 @@ enum ImageGPU {
     }
 
     static func table(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) -> any MTLTexture {
-        let width = rowWidth ?? min(samples.count, 4_096)
+        let width = rowWidth ?? min(samples.count, device.maximumTexture2DExtent)
         let height = width > 0 ? 1 + (samples.count - 1) / width : 0
         try RenderingError.require(!samples.isEmpty && width > 0 && width <= samples.count && height <= Int.max / width, .parameters)
         let target = try texture(on: device, width: width, height: height, format: .rgba32Float, storage: .shared, usage: .shaderRead)

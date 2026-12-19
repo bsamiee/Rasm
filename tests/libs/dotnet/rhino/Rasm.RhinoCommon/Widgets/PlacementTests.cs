@@ -10,17 +10,49 @@ using Xunit;
 namespace Rasm.RhinoCommon.Tests.Widgets;
 
 public sealed class PlacementTests {
-    private static readonly ScalarScope s_scope = new(static (_, _) => throw new InvalidOperationException(),
-        static (_, _) => throw new InvalidOperationException(), static (_, _) => false, default, 1d);
+    private static Bound<T> Held<T>(string name, T value) where T : notnull => new(new Key.Named(name), name, Some(value), static _ => unitIO);
+
+    [Fact]
+    public void TwoAxisMotionsComposeInFrameOrderAndLeaveTheSkippedScaleAxisAlone()
+        => ModelGrid.Frame.Select(ModelGrid.Point).Sample(static (frame, point) => {
+            Interval angles = new(0.4d, -0.7d);
+            Interval factors = new(3d, 6d);
+            Point3d Placed(Motion motion) => motion.Placed(ScalarScope.Still).ThrowIfFail() * point;
+            Transform turn = Transform.Rotation(angles.T0, frame.XAxis, frame.Origin) * Transform.Rotation(angles.T1, frame.ZAxis, frame.Origin);
+
+            RhinoHost.PointsClose(turn * point, Placed(new Motion.Rotate(Held(nameof(angles), angles), frame) { Axes = Axes.ZX }), RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(Transform.Scale(frame, factors.T0, 1d, factors.T1) * point,
+                Placed(new Motion.Scale(Held(nameof(factors), factors), frame, Axes.ZX)), RhinoMath.SqrtEpsilon);
+        });
+
+    [Fact]
+    public void APlaneDragTurnsAroundItsOwnAxesAndScalesFromTheStatedPivot()
+        => ModelGrid.Frame.Sample(static frame => {
+            Plane pose = frame with { Origin = frame.PointAt(2d, 4d, 5d) };
+            Bound<Plane> bound = Held(nameof(pose), pose);
+            Plane Moved(Motion motion, Point3d start, Point3d end) => motion.Moved(ScalarScope.Still, start, end).Bind(values => BoundComponents.With(pose, values)).ThrowIfFail();
+            Point3d scaled = frame.Origin + 2d * (pose.Origin - frame.Origin);
+            Plane moved = Moved(new Motion.Scale(bound, frame, Axes.XYZ), pose.Origin, scaled);
+
+            RhinoHost.PointsClose(scaled, moved.Origin, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(scaled + pose.XAxis, moved.PointAt(1d, 0d), RhinoMath.SqrtEpsilon);
+            Point3d start = pose.PointAt(0d, 1d);
+            Point3d end = Transform.Rotation(0.5d, pose.XAxis, pose.Origin) * start;
+            Assert.All(Seq(Axes.XY, Axes.XYZ), axes => {
+                Plane turned = Moved(new Motion.Rotate(bound, frame) { Axes = axes }, start, end);
+
+                RhinoHost.PointsClose(pose.Origin, turned.Origin, RhinoMath.SqrtEpsilon);
+                RhinoHost.PointsClose(end, turned.PointAt(0d, 1d), RhinoMath.SqrtEpsilon);
+            });
+        });
 
     [Fact]
     public void APolarOffsetFollowsTheLocalAxesAsTheViewportPointSizeChanges()
         => ModelGrid.Frame.Select(ModelGrid.Size, ModelGrid.Fraction).Sample(static (frame, radius, share) => {
-            ScalarScope scope = s_scope with { PointSize = radius };
-            double angle = share * Math.Tau;
+            ScalarScope scope = ScalarScope.Still with { PointSize = radius };
+            double angle = share * double.Tau;
             ScalarPoint marker = ScalarPoint.Polar(frame, Scalar.PointSize, angle);
-            Transform rotation = Transform.Rotation(angle, frame.ZAxis, frame.Origin);
-            Point3d expected = rotation * (frame.Origin + radius * frame.XAxis);
+            Point3d expected = new Circle(frame, radius).PointAt(angle);
 
             RhinoHost.PointsClose(expected, marker.Value(scope), RhinoMath.SqrtEpsilon);
             RhinoHost.PointsClose(frame.Origin + 2d * (expected - frame.Origin), marker.Value(scope with { PointSize = 2d * radius }), RhinoMath.SqrtEpsilon);
@@ -46,31 +78,24 @@ public sealed class PlacementTests {
 
     [Fact]
     public void AStringWithoutOfferedChoicesKeepsItsTextInAReadout() {
-        Readout readout = new Bound<string>(new Key.Named(nameof(Readout)), nameof(Readout), Some("East wall"), static _ => unitIO);
+        Readout readout = Held(nameof(Readout), "East wall");
         Assert.Equal(new ReadoutRun.Text("East wall"), Assert.Single(readout.Runs));
     }
 
     [Fact]
     public void IsHoldsOnlyForTheOfferedItemTheBoundCurrentlyPicks() {
-        Bound<string> choice = new(new Key.Named(nameof(choice)), nameof(choice), Some("second"), static _ => unitIO) {
-            Domain = new Domain<string>.Offered(Seq("first", "second")),
-        };
-        ScalarScope scope = s_scope with { Component = static (_, _) => 1d };
-
-        Assert.Equal(Seq(0d, 1d, 0d), Seq("first", "second", "absent").Map(item => choice.Is(item).Value(scope)));
+        Bound<string> choice = Held(nameof(choice), "second") with { Domain = new Domain<string>.Offered(Seq("first", "second")) };
+        Assert.Equal(Seq(0d, 1d, 0d), Seq("first", "second", "absent").Map(item => choice.Is(item).Value(ScalarScope.Still)));
     }
 
     [Fact]
     public void AnAreaOnASideSheetTracesItsFourCornersFromTheTopLeftOfTheSheet() {
         UnitRect area = new(new UnitPoint(Fraction.Clamped(0.25f), Fraction.Clamped(0.5f)), new UnitPoint(Fraction.Clamped(0.75f), Fraction.Clamped(1f)));
-        Seq<double> components = BoundComponents.Of(area).ThrowIfFail();
-        Bound<UnitRect> bound = new(new Key.Named(nameof(area)), nameof(area), Some(area), static _ => unitIO);
-        ScalarScope scope = s_scope with { Component = (_, index) => components[index] };
         Rectangle3d sheet = new(Plane.WorldYZ, new Interval(0d, 4d), new Interval(0d, 2d));
-        Primitive.Path outline = Assert.IsType<Primitive.Path>(Assert.Single(sheet.Area(bound).Parts[0].Primitives));
+        Primitive.Path outline = Assert.IsType<Primitive.Path>(Assert.Single(sheet.Area(Held(nameof(area), area)).Parts[0].Primitives));
 
         Assert.True(outline.Closed);
         Assert.Equal(Seq(new Point3d(0d, 1d, 1d), new Point3d(0d, 3d, 1d), new Point3d(0d, 3d, 0d), new Point3d(0d, 1d, 0d)),
-            outline.Through.Map(corner => corner.Value(scope)));
+            outline.Through.Map(static corner => corner.Value(ScalarScope.Still)));
     }
 }

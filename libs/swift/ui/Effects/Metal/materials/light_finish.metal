@@ -18,6 +18,15 @@ static inline auto reflected_surface(const Site at, const half4 base, const floa
     return at.shown(float4(original.rgb + bounced * original.a, original.a));
 }
 
+static inline auto specular_lobe(const float4 light, const float roughness) {
+    const float3 halfway = safe_normalize(light.xyz + float3(0.0F, 0.0F, 1.0F));
+    const float width = metal::max(roughness * roughness + light.w * light.w, 1e-5F);
+    return [=](const float3 normal) {
+        const float match = metal::saturate(metal::dot(normal, halfway));
+        return float2(match, metal::fast::exp((match - 1.0F) / width));
+    };
+}
+
 static inline auto foil_relief(const shader_foil record, const float2 point) -> float {
     const float2 field = point * record.scale;
     const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + second.value - first.value; };
@@ -44,14 +53,13 @@ static inline auto foil_relief(const shader_foil record, const float2 point) -> 
 }
 
 template <typename Paint>
-[[gnu::always_inline]] static inline auto flake_light(const Layer_site at, const shader_scatter scatter, const float softness, const Paint paint) -> float {
+[[gnu::always_inline]] static inline auto flake_light(const Layer_site at, const shader_scatter scatter, const float softness, const float finest, const float spread, const Paint paint) -> float {
     const float side = metal::min(at.site.extent().x, at.site.extent().y);
     const float pixel = at.site.pixel / side;
     const auto read = scatter_reader(scatter, at.place(), [&](const float2 position) { return at.clamped(position); });
-    const auto reach = [](const float size, const float, const Scatter_lattice lattice) { return metal::min(size, 2.0F * lattice.cell); };
-    return scatter_fold(scatter.elements, at.site.centered() / side, reach, pixel, read, 0.0F, [&](const float held, const Scattered element, const float2 offset, const Scatter_lattice) {
-        const float coverage = scatter_disc(element, offset, softness, pixel) * element.share;
-        return held + (coverage > 0.0F ? coverage * element.gain * paint(element) : 0.0F);
+    const auto reach = [=](const float size, const float, const Scatter_lattice lattice) { return metal::min(metal::max(size, metal::max(size, 1.5F * pixel) * spread), 2.0F * lattice.cell); };
+    return scatter_fold(scatter.elements, at.site.centered() / side, reach, finest * pixel, read, 0.0F, [&](const float held, const Scattered flake, const float2 offset, const Scatter_lattice) {
+        return held + flake.share * flake.gain * paint(flake, offset / flake.size, scatter_disc(flake, offset, softness, pixel));
     });
 }
 
@@ -67,15 +75,12 @@ struct Foil {
             const float2 aspect = extent / metal::min(extent.x, extent.y);
             const float2 point = (at.site.uv() - 0.5F) * aspect;
             const float3 normal = safe_normalize(float3(-(at.site.uv() - record.center) * aspect, 1.0F));
-            const float3 halfway = safe_normalize(record.light.xyz + float3(0.0F, 0.0F, 1.0F));
-            const float width = record.roughness * record.roughness + record.light.w * record.light.w;
-            const float match = metal::saturate(metal::dot(normal, halfway));
-            const float specular = metal::fast::exp((match - 1.0F) / metal::max(width, 1e-5F));
+            const auto [match, specular] = specular_lobe(record.light, record.roughness)(normal);
             const float relief = record.depth == 0.0F ? 0.0F : foil_relief(record, point) * record.depth;
             const float turn = record.phase + record.scale * (1.0F - match) + relief;
             const float phase = record.hue.y == 1.0F ? metal::fract(turn) : 0.5F - 0.5F * metal::cospi(2.0F * turn);
             const float3 fringe = foil_interference(2.0F * (record.hue.x + record.hue.y * phase), 0.0F);
-            const float stars = flake_light(at, record.stars, record.softness, [](const Scattered) { return 1.0F; });
+            const float stars = flake_light(at, record.stars, record.softness, 1.0F, 0.0F, [](const Scattered, const float2, const float disc) { return disc; });
             const float3 light = at.site.linear(at.site.colors[0]).rgb;
             const float4 base = at.site.linear(original);
             const float share = record.intensity * (0.28F + 0.72F * specular) * metal::saturate(metal::max3(light.x, light.y, light.z));
@@ -93,32 +98,19 @@ struct Glitter {
     auto operator()(const Layer_site at) const -> half4 {
         const half4 original = at.center();
         const auto glinted = [&] {
-            const float side = metal::min(at.site.extent().x, at.site.extent().y);
-            const float pixel = at.site.pixel / side;
-            const float3 halfway = safe_normalize(record.light.xyz + float3(0.0F, 0.0F, 1.0F));
-            const float width = record.roughness * record.roughness + record.light.w * record.light.w;
-            const auto read = scatter_reader(record.flakes, at.place(), [&](const float2 position) { return at.clamped(position); });
-            const float spike_reach = record.spike_gain > 0.0F ? record.spike_reach : 0.0F;
-            const auto reach = [pixel, spike_reach](const float size, const float, const Scatter_lattice lattice) {
-                return metal::min(metal::max(size, metal::max(size, 1.5F * pixel) * spike_reach), 2.0F * lattice.cell);
-            };
+            const auto lobe = specular_lobe(record.light, record.roughness);
             const auto spike_frame = rotation(record.spike_angle);
-            const float glint = scatter_fold(
-                record.flakes.elements, at.site.centered() / side, reach, 1.35F * pixel, read, 0.0F, [&](const float held, const Scattered flake, const float2 offset, const Scatter_lattice) {
-                    const float theta = record.tilt * metal::fast::sqrt(flake.draw.x);
-                    const float2 axis = bearing(math_tau * flake.draw.y);
-                    const float3 normal = float3(axis * metal::fast::sin(theta), metal::fast::cos(theta));
-                    const float align = metal::saturate(metal::dot(normal, halfway));
-                    const float spark = metal::fast::exp((align - 1.0F) / metal::max(width, 1e-5F));
-                    const float disc = scatter_disc(flake, offset, record.softness, pixel);
-                    const auto spikes = [&] {
-                        const float2 local = metal::abs(spike_frame * offset) / metal::max(flake.size, pixel);
-                        const float2 arms = metal::fast::exp(-(local * 3.2F + local.yx * 0.85F));
-                        return (arms.x + arms.y) * spark * spark * record.spike_gain;
-                    };
-                    const float star = spike_reach > 0.0F ? spikes() : 0.0F;
-                    return held + flake.share * flake.gain * (disc * spark + star);
-                });
+            const float spread = record.spike_gain > 0.0F ? record.spike_reach : 0.0F;
+            const float glint = flake_light(at, record.flakes, record.softness, 1.35F, spread, [&](const Scattered flake, const float2 offset, const float disc) {
+                const float theta = record.tilt * metal::fast::sqrt(flake.draw.x);
+                const float spark = lobe(float3(bearing(math_tau * flake.draw.y) * metal::fast::sin(theta), metal::fast::cos(theta))).y;
+                const auto spikes = [&] {
+                    const float2 local = metal::abs(spike_frame * offset);
+                    const float2 arms = metal::fast::exp(-(local * 3.2F + local.yx * 0.85F));
+                    return (arms.x + arms.y) * spark * spark * record.spike_gain;
+                };
+                return disc * spark + (spread > 0.0F ? spikes() : 0.0F);
+            });
             return reflected_surface(at.site, original, at.site.linear(at.site.colors[0]).rgb * (record.opacity * glint * 1.4F));
         };
         return original.a > 0.0H && record.opacity > 0.0F && record.light.z > 0.0F ? glinted() : original;
@@ -138,14 +130,16 @@ struct Coat {
             const float2 point = float2(metal::dot(local, grain), metal::dot(local, across));
             const float2 max_pitch = float2(0.24F * side / at.pixel);
             const float2 pitch = metal::min(record.pitch, max_pitch);
-            const float grooves = record.brush > 0.0F ? gradient_noise(pitch * point, record.seed) * record.brush : 0.0F;
-            const float fine = record.brush > 0.0F ? gradient_noise(metal::min(pitch * 2.1F, max_pitch) * point + 7.3F, branch(record.seed, 1U)) * (0.45F * record.brush) : 0.0F;
-            const float3 normal = safe_normalize(float3(-local * 0.55F + across * (0.28F * (grooves + fine)), 1.0F));
+            const auto brushed = [&] {
+                return record.brush * float2(gradient_noise(pitch * point, record.seed), 0.45F * gradient_noise(metal::min(pitch * 2.1F, max_pitch) * point + 7.3F, branch(record.seed, 1U)));
+            };
+            const float2 grooves = record.brush > 0.0F ? brushed() : float2(0.0F);
+            const float3 normal = safe_normalize(float3(-local * 0.55F + across * (0.28F * (grooves.x + grooves.y)), 1.0F));
             const float3 tangent = safe_normalize(float3(grain, 0.0F) - normal * metal::dot(normal.xy, grain));
             const float3 tint = unpremultiply(at.linear(at.colors[0])).rgb;
             const float3 specular_tint = unpremultiply(at.linear(at.colors[1])).rgb;
             const float3 view = float3(0.0F, 0.0F, 1.0F);
-            const float brushed_roughness = metal::saturate(record.roughness + 0.08F * metal::abs(grooves));
+            const float brushed_roughness = metal::saturate(record.roughness + 0.08F * metal::abs(grooves.x));
             const auto lobes = shading::make_brdf_lobes(normal,
                 tangent,
                 view,
@@ -155,7 +149,7 @@ struct Coat {
             const float3 env = studio_environment(reflected, float2(brushed_roughness, 1.15F));
             const float facing = metal::saturate(normal.z);
             const float3 fresnel_tint = metal::mix(float3(fresnel_schlick(facing, 0.04F)), tint, record.metalness);
-            const float3 metallic = (env * fresnel_tint + tint * ((1.0F - record.metalness) * 0.25F) + direct * 1.15F) * (1.0F + 0.14F * grooves);
+            const float3 metallic = (env * fresnel_tint + tint * ((1.0F - record.metalness) * 0.25F) + direct * 1.15F) * (1.0F + 0.14F * grooves.x);
             const float4 original = at.linear(at.color);
             const float blend = metal::saturate(record.intensity * (0.42F + 0.48F * record.metalness));
             const float3 tone = metallic / (1.0F + 0.35F * metal::max3(metallic.x, metallic.y, metallic.z));

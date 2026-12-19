@@ -89,10 +89,8 @@ target_sources(rasm-bench PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIR
 
 set(counting_value "")
 if(APPLE)
-    find_library(foundation_framework Foundation NO_CACHE REQUIRED)
-    find_library(iokit_framework IOKit NO_CACHE REQUIRED)
     target_sources(rasm-bench PRIVATE host_apple.mm)
-    target_link_libraries(rasm-bench PRIVATE "${foundation_framework}" "${iokit_framework}")
+    target_frameworks(rasm-bench PRIVATE CoreFoundation Foundation IOKit)
     set(counting_variable DYLD_INSERT_LIBRARIES)
     set(trace_source trace_apple.cpp)
     set(interposer_source interposer_apple.cpp)

@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Globalization;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Data.Files;
+using Rasm.RhinoCommon.Display.Styles;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -35,7 +36,7 @@ public sealed record ViewportLight(Vector3d Direction, Color Diffuse, Color Spec
     public double Intensity { get; init; } = 1d;
 
     internal static Fin<Seq<ViewportLight>> Profile(Seq<ViewportLight> lights)
-        => Fault.Unless(lights.Count is >= 1 and <= 8, RhinoReason.OutOfRange, lights.Count)
+        => Fault.Unless(!lights.IsEmpty, RhinoReason.OutOfRange, lights.Count)
             .Bind(_ => lights.Traverse(static light => light.Prepared).As());
 
     private Fin<ViewportLight> Prepared {
@@ -318,35 +319,29 @@ public static class DisplayModes {
     public static Step<DisplayModeDescription> Attributes(Action<DisplayPipelineAttributes> edit)
         => Step.Write<DisplayModeDescription>(mode => IO.lift(() => edit(mode.DisplayAttributes)));
 
-    /// <summary>Sets Rhino's custom camera-relative lighting, with one to eight directional lights.</summary>
     public static Step<DisplayModeDescription> Lighting(params Seq<(Vector3d Direction, Color Color)> lights)
         => Lighting(lights.Map(static light => new ViewportLight(light.Direction, light.Color, Color.White)));
 
     public static Step<DisplayModeDescription> Lighting(Seq<ViewportLight> lights) {
-        Fin<Seq<ViewportLight>> rig = ViewportLight.Profile(lights);
-        return Step.Write<DisplayModeDescription>(draft => IO.lift(rig).Bind(held => ModeStore.Lighting(draft, [.. held.Map(static light => light.NativeLight)])));
+        Fin<rhino_mode_light[]> rig = ViewportLight.Profile(lights).Map<rhino_mode_light[]>(static held => [.. held.Map(static light => light.NativeLight)]);
+        return Step.Write<DisplayModeDescription>(draft => IO.lift(rig).Bind(entries => ModeStore.Lighting(draft, entries)));
     }
 
     /// <summary>Composes a custom light rig as display-mode profile settings for registration and import.</summary>
     public static DisplayModeAppearance CustomLighting(Seq<ViewportLight> lights) {
         const string Section = "Lighting";
-        Fin<Seq<ViewportLight>> rig = ViewportLight.Profile(lights);
-        Step<DisplayModeDescription> enabled = Step.Write<DisplayModeDescription>(mode => IO.lift(rig).Bind(_ => IO.lift(() => {
-            DisplayPipelineAttributes attributes = mode.DisplayAttributes;
-            attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.CustomLighting;
-            attributes.UseLightColor = true;
-            attributes.ShowLighting = true;
-        })));
-        return new([enabled], rig.Match(
-            Succ: static held => HashMap<ModeKey, ModeValue>((new(Section, "LightCount"), new ModeValue.Whole(held.Count)))
-                .AddOrUpdateRange(held.Map(static (light, index) => {
+        return ViewportLight.Profile(lights).Match(
+            Succ: static held => new DisplayModeAppearance(
+                [ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.CustomLighting, lightColors: Some(value: true))],
+                HashMap<ModeKey, ModeValue>((new(Section, "LightCount"), new ModeValue.Whole(held.Count))).AddOrUpdateRange(held.Map(static (light, index) => {
                     string name = string.Create(CultureInfo.InvariantCulture, $"Light{index + 1}");
+                    Guid id = Uuid.NewNameBased(Guid.Empty, string.Create(CultureInfo.InvariantCulture, $"{name}/{light.Direction.X}/{light.Direction.Y}/{light.Direction.Z}"));
                     return Seq<(ModeKey, ModeValue)>((new(Section, $"{name}Direction"), new ModeValue.Vector(light.Direction)),
                         (new(Section, $"{name}Color"), new ModeValue.Colour(light.Diffuse)),
                         (new(Section, $"{name}Specular"), new ModeValue.Colour(light.Specular)),
-                        (new(Section, $"{name}ID"), new ModeValue.Id(Guid.Empty)));
-                }).Flatten()),
-            Fail: static _ => HashMap<ModeKey, ModeValue>()));
+                        (new(Section, $"{name}ID"), new ModeValue.Id(id)));
+                }).Flatten())),
+            Fail: static error => new DisplayModeAppearance([Step.Write<DisplayModeDescription>(_ => IO.fail<Unit>(error))], HashMap<ModeKey, ModeValue>()));
     }
 
     public static Step<DisplayModeDescription> Faces(Option<Material> front, Option<Material> back)

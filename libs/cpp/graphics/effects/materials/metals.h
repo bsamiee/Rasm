@@ -6,29 +6,9 @@
 #include "graphics/shading/color.h"
 
 static inline auto box_window(const float2 steps) -> float {
-    const float2 sinc = safe_div(metal::sinpi(steps), M_PI_F * steps, float2(1.0F));
+    const float2 sinc = box_sinc(steps);
     return sinc.x * sinc.y;
 }
-
-struct Footprint_section {
-    float2 steps;
-
-    auto positive(const float z) const -> float3 {
-        const float2 widths = metal::abs(steps);
-        const float wide = metal::max(widths.x, widths.y);
-        const float narrow = metal::min(widths.x, widths.y);
-        const float reach = 0.5F * (wide + narrow);
-        const float edge = metal::abs(z);
-        const float cap = metal::max(reach - edge, 0.0F);
-        const float strip = metal::max(0.5F * wide - edge, 0.0F);
-        const float variance = narrow * narrow / 12.0F;
-        const float3 full(1.0F, z, z * z + wide * wide / 12.0F + variance);
-        const float3 tail = cap < narrow ? (0.5F * (cap / wide) * (cap / narrow)) * float3(1.0F, cap / 3.0F, cap * cap / 6.0F)
-                                         : safe_div(float3(strip, 0.5F * (strip * strip + variance), strip * (strip * strip / 3.0F + variance)), float3(wide));
-        const float3 bound = metal::select(tail, float3(0.0F), bool3(edge >= reach));
-        return z >= 0.0F ? full + float3(-1.0F, 1.0F, -1.0F) * bound : bound;
-    }
-};
 
 struct Wave_moments {
     float height;
@@ -46,7 +26,8 @@ struct Wave_moments {
     }
 
     static auto turned(const float phase, const float2 steps) -> Wave_moments {
-        const float x = metal::fract(metal::fract(phase) + 0.5F) - 0.5F;
+        const auto wrapped = [](const auto turns) { return turns - metal::rint(turns); };
+        const float x = wrapped(phase);
         const float2 width = metal::abs(steps);
         const float wide = metal::max(width.x, width.y);
         const float narrow = metal::min(width.x, width.y);
@@ -54,21 +35,20 @@ struct Wave_moments {
         const auto sampled = [&] {
             const float spread = metal::dot(width, width) / 12.0F;
             const float edge = metal::abs(x) - 0.5F;
-            const Footprint_section section{steps};
-            const float3 spill = edge + reach.x > 0.0F ? section.positive(edge) : float3(0.0F);
+            const float3 spill = box_positive(edge, steps);
             const float mean_slope = 16.0F * metal::copysign(1.0F, x) * (metal::abs(x) - spill.x);
             const float slope_variance = 256.0F * (spread + spill.x * (1.0F - spill.x + 2.0F * edge) - 2.0F * spill.y);
             return float3(8.0F * (x * x + spread - 2.0F * spill.y) - 1.0F, mean_slope, slope_variance);
         };
         const auto integrated = [&] {
             const auto strip = [&] {
-                const float2 t = metal::fract(x + 0.5F + 0.5F * float2(wide, -wide)) - 0.5F;
+                const float2 t = wrapped(x + 0.5F * float2(wide, -wide));
                 const float2 q = t * t;
                 const float2 h = (8.0F / 3.0F) * t * (q - 0.25F);
                 return float2(h.x - h.y, 8.0F * (q.x - q.y)) / wide;
             };
             const auto area = [&] {
-                const float4 t = metal::fract(x + 0.5F + float4(reach, -reach.yx)) - 0.5F;
+                const float4 t = wrapped(x + float4(reach, -reach.yx));
                 const float4 q = t * t;
                 const float4 signs(1.0F, -1.0F, -1.0F, 1.0F);
                 return float2((2.0F / 3.0F) * metal::dot(signs, q * (q - 0.5F)), (8.0F / 3.0F) * metal::dot(signs, t * (q - 0.25F))) / (wide * narrow);
@@ -88,25 +68,21 @@ static inline auto sine_covariance(const float2 phase, const float2 first, const
     return metal::clamp(cross_moment - a.slope * b.slope, -bound, bound);
 }
 
-static inline auto slope_moment(const float2 slope) -> float3 { return float3(metal::length_squared(slope), axial_moment(slope)); }
+static inline auto slope_moment(const float2 a, const float2 b) -> float3 { return float3(metal::dot(a, b), a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
 
 static inline auto slope_moment(const metal::float2x2 basis, const float2 variance, const float covariance) -> float3 {
-    const float2 a = basis[0];
-    const float2 b = basis[1];
-    const float3 mixed(metal::dot(a, b), a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
-    return variance.x * slope_moment(a) + variance.y * slope_moment(b) + 2.0F * covariance * mixed;
+    return variance.x * slope_moment(basis[0], basis[0]) + variance.y * slope_moment(basis[1], basis[1]) + 2.0F * covariance * slope_moment(basis[0], basis[1]);
 }
 
 template <typename Sample>
 static inline auto split_footprint(const Surface_location at, const float weight, const Sample sample) {
-    const auto refined = [&] {
+    const auto split = [&] {
         const float3 dx = 0.5F * at.dx;
         const float3 dy = 0.5F * at.dy;
         const auto tap = [&](const float3 offset) { return sample({at.point + 0.5F * offset, dx, dy}); };
-        const auto split = 0.25F * (tap(dx + dy) + tap(dx - dy) + tap(dy - dx) + tap(-dx - dy));
-        return weight >= 1.0F ? split : sample(at) * (1.0F - weight) + split * weight;
+        return 0.25F * (tap(dx + dy) + tap(dx - dy) + tap(dy - dx) + tap(-dx - dy));
     };
-    return weight > 0.0F ? refined() : sample(at);
+    return crossfade(weight, split, [&] { return sample(at); });
 }
 
 struct Liquid_metal {
@@ -131,9 +107,9 @@ struct Liquid_metal {
             const float distance = norm + metal::min(metal::max(reach.x, reach.y), 0.0F) - radius;
             const float2 cap_gradient = solid ? safe_div(-normal, float2(inradius)) : float2(0.0F);
             const float cap_position = solid ? safe_div(-distance, inradius) : metal::saturate(source.a);
-            const Footprint_section footprint{site.differential(float3(cap_gradient, 0.0F))};
-            const float3 inside = footprint.positive(cap_position);
-            const float3 beyond = footprint.positive(cap_position - 1.0F);
+            const float2 cap_steps = site.differential(float3(cap_gradient, 0.0F));
+            const float3 inside = box_positive(cap_position, cap_steps);
+            const float3 beyond = box_positive(cap_position - 1.0F, cap_steps);
             const float coverage = solid ? metal::saturate(inside.x) : 1.0F;
             const auto flow = [&] {
                 const float dome = metal::saturate(safe_div(2.0F * inside.y - inside.z + beyond.z, coverage));
@@ -177,7 +153,6 @@ struct Liquid_metal {
             float2(1.0F, 0.0F),
             1.0F,
             1.0F,
-            1.0F,
             float4(slope, 0.0F, float(solid)));
     }
 };
@@ -186,86 +161,11 @@ static inline auto material_source_coverage(const device Liquid_metal& pattern, 
 
 static inline auto analytic_height(const Liquid_metal pattern) -> bool { return pattern.record.masked == 0U; }
 
-struct Flake_footprint {
-    float2 dx;
-    float2 dy;
-
-    auto operator()(const float2 offset, const float radius, const float2 slope) const -> float2 {
-        const float stretch = metal::sqrt(1.0F + metal::length_squared(slope));
-        const auto lift = [&](const float2 p) { return p + slope * (metal::dot(slope, p) / (1.0F + stretch)); };
-        const float2 center = lift(offset);
-        const float2 x = lift(dx);
-        const float2 second = lift(dy);
-        const float2 y = metal::copysign(1.0F, wedge(x, second)) * second;
-        const float2 right = 0.5F * (x + y);
-        const float2 left = 0.5F * (y - x);
-        const float area = wedge(x, y);
-        const float square = radius * radius;
-        const float reach = metal::max(metal::length_squared(right), metal::length_squared(left));
-        const float2 sides(metal::length_squared(x), metal::length_squared(y));
-        const float2 distances(wedge(x, center), wedge(center, y));
-        const bool contained = area > 0.0F && metal::all(metal::abs(distances) + radius * metal::sqrt(sides) <= 0.5F * area);
-        const float furthest = metal::length_squared(center)
-                               + metal::max(metal::length_squared(right) + 2.0F * metal::abs(metal::dot(center, right)), metal::length_squared(left) + 2.0F * metal::abs(metal::dot(center, left)));
-        const auto band = [&] {
-            const float2 axis = safe_normalize(sides.x >= sides.y ? x : y);
-            const float2 steps(metal::dot(x, axis), metal::dot(y, axis));
-            const float across = wedge(center, axis);
-            const float along = metal::dot(center, axis);
-            const float half_chord = metal::sqrt(metal::max(square - across * across, 0.0F));
-            const Footprint_section section{steps};
-            const float3 start = section.positive(along + half_chord);
-            const float3 end = section.positive(along - half_chord);
-            const float coverage = metal::saturate(start.x - end.x);
-            const float axial = start.y - end.y - half_chord * (start.x + end.x);
-            return float3(coverage, (coverage * across) * float2(axis.y, -axis.x) + axial * axis);
-        };
-        const auto clipped = [&] {
-            const auto arc = [&](const float2 a, const float2 b) {
-                const float angle = metal::precise::atan2(wedge(a, b), metal::dot(a, b));
-                const float2 direction = safe_normalize(b) - safe_normalize(a);
-                return square * float3(0.5F * angle, (radius / 3.0F) * float2(direction.y, -direction.x));
-            };
-            const auto edge = [&](const float2 a, const float2 b) {
-                const float2 step = b - a;
-                const float inverse = metal::rsqrt(metal::length_squared(step));
-                const float distance = wedge(a, step) * inverse;
-                const float chord = metal::sqrt(metal::max(square - distance * distance, 0.0F));
-                const float2 t = metal::saturate(inverse * (float2(-chord, chord) - metal::dot(a, step) * inverse));
-                const auto crossed = [&] {
-                    const float2 start = metal::mix(a, b, t.x);
-                    const float2 end = metal::mix(a, b, t.y);
-                    const float3 middle = (0.5F * wedge(start, end)) * float3(1.0F, (start + end) / 3.0F);
-                    return middle + (t.x > 0.0F ? arc(a, start) : float3(0.0F)) + (t.y < 1.0F ? arc(end, b) : float3(0.0F));
-                };
-                return t.x < t.y ? crossed() : arc(a, b);
-            };
-            const float2 a = center - right;
-            const float2 b = center - left;
-            const float2 c = center + right;
-            const float2 d = center + left;
-            return (edge(a, b) + edge(b, c) + edge(c, d) + edge(d, a)) / area;
-        };
-        const auto boundary = [&] {
-            const auto tangent = [&] {
-                const float distance = metal::length(center);
-                const float2 normal = safe_div(center, float2(distance));
-                const float coverage = footprint_half_plane(distance - radius, float2(metal::dot(normal, x), metal::dot(normal, y)));
-                return float3(coverage, coverage * center);
-            };
-            return reach <= metal::sqrt(FLT_EPSILON) * square ? tangent() : area <= metal::sqrt(FLT_EPSILON) * reach ? band() : clipped();
-        };
-        const float3 moments = furthest <= square ? float3(1.0F, center) : contained ? float3(M_PI_F * square / area, 0.0F, 0.0F) : boundary();
-        return float2(metal::saturate(moments.x), metal::dot(moments.yz, slope) / stretch);
-    }
-};
-
 struct Metal_flake {
     shader_metal_flake record;
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
-        const Flake_footprint footprint{at.dx.xy / record.pitch, at.dy.xy / record.pitch};
-        const float reach = 0.5F * metal::max(metal::length(footprint.dx + footprint.dy), metal::length(footprint.dx - footprint.dy));
+        const float reach = planar_reach(at) / record.pitch;
         const float2 size = 1.0F + float2(-1.0F, 1.0F) * metal::saturate(record.radius_variation);
         const float2 radii = metal::min(0.5F / size.y, record.flake_radius) * size;
         const float mean_area = record.density * M_PI_F * uniform_mean_square(radii);
@@ -289,12 +189,14 @@ struct Metal_flake {
             const float2 delta = point - center;
             const auto facet = [&] {
                 const float4 draw = field.drawn(id, 12U);
-                const float tilt = metal::mix(record.slope_range.x, record.slope_range.y, draw.y);
+                const float tilt = metal::mix(limits.x, limits.y, draw.y);
                 const float2 slope = tilt * bearing(math_tau * draw.x);
                 const float tint = metal::mix(record.tint_range.x, record.tint_range.y, draw.z);
-                const float2 integral = footprint(delta, radius, slope);
-                const float visible = integral.x * metal::mix(alpha.x, alpha.y, tint);
-                return metal::float2x4(float4(integral.x, integral.x * tint, integral.y, visible * tilt * tilt), visible * float4(slope, axial_moment(slope)));
+                const float secant = metal::sqrt(1.0F + tilt * tilt);
+                const auto lift = [&](const float2 p) { return p + slope * (metal::dot(slope, p) / (1.0F + secant)); };
+                const auto disc = disc_moments(lift(delta), lift(at.dx.xy / record.pitch), lift(at.dy.xy / record.pitch), radius);
+                const float visible = disc.area * metal::mix(alpha.x, alpha.y, tint);
+                return metal::float2x4(float4(disc.area, disc.area * tint, metal::dot(disc.first, slope) / secant, visible * tilt * tilt), visible * float4(slope, axial_moment(slope)));
             };
             return geometry.w < record.density && metal::length_squared(delta) < (radius + reach) * (radius + reach) ? facet() : metal::float2x4(0.0F);
         };
@@ -322,7 +224,6 @@ struct Metal_flake {
             orientation,
             1.0F,
             0.0F,
-            1.0F,
             float4(slope, 0.0F, 0.0F));
         surface.metalness = exposure;
         return surface;
@@ -364,7 +265,7 @@ struct Machined {
             const auto second = crossed ? Wave_moments::sampled(phase.y, v) : Wave_moments{};
             const float covariance = crossed ? sine_covariance(phase, u, v, first, second) : 0.0F;
             const float center = metal::saturate(radius / pitch);
-            const float fade = circular ? center * center * (3.0F - 2.0F * center) : 1.0F;
+            const float fade = circular ? metal::smoothstep(0.0F, 1.0F, center) : 1.0F;
             const float2 taper = circular ? (6.0F * center * (1.0F - center) / pitch) * radial : float2(0.0F);
             const float profile = first.height - 1.0F;
             const float height = fade * profile + second.height - float(crossed);
@@ -377,7 +278,7 @@ struct Machined {
             return metal::float2x4(float4(height, slope, mixed.x + metal::length_squared(slope)), float4(grain, response.x + response.y));
         };
         const float radius = metal::length(at.point.xy - record.center);
-        const float reach = 0.5F * metal::max(metal::length(at.dx.xy + at.dy.xy), metal::length(at.dx.xy - at.dy.xy));
+        const float reach = planar_reach(at);
         const float bend = safe_div(reach * metal::max(1.0F, reach / pitch), radius, float(reach > 0.0F));
         const float refine = circular ? metal::smoothstep(0.25F, 0.5F, bend) : 0.0F;
         const auto sample = split_footprint(at, refine, cut);
@@ -394,7 +295,6 @@ struct Machined {
             orientation,
             1.0F,
             0.0F,
-            1.0F,
             float4(depth * relief.yz, 0.0F, 1.0F));
     }
 };

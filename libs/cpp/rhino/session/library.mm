@@ -14,6 +14,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -56,26 +57,23 @@ namespace {
 
 template <auto... Members>
 struct Pools {
-    static constexpr auto ends = [] consteval {
-        constexpr std::array counts{std::remove_reference_t<decltype(*(std::declval<rhino_session&>().*Members))>::pool_count...};
-        return [&]<std::size_t... At>(std::index_sequence<At...>) { return std::array{std::ranges::fold_left(std::span{counts}.template first<At + 1U>(), std::uint32_t{}, std::plus{})...}; }(
-                   std::make_index_sequence<counts.size()>{});
-    }();
+    std::array<std::uint32_t, sizeof...(Members) + 1UZ> offsets{0U, std::remove_reference_t<decltype(*(std::declval<rhino_session&>().*Members))>::pool_count...};
+
+    consteval Pools() { std::partial_sum(offsets.begin(), offsets.end(), offsets.begin()); }
 
     template <auto Member>
     consteval auto offset() const -> std::uint32_t {
-        constexpr std::array matches{std::same_as<std::integral_constant<decltype(Member), Member>, std::integral_constant<decltype(Members), Members>>...};
+        constexpr std::array matches{std::same_as<std::constant_wrapper<Member>, std::constant_wrapper<Members>>...};
         static_assert(std::ranges::count(matches, true) == 1);
-        constexpr auto index = std::ranges::distance(matches.begin(), std::ranges::find(matches, true));
-        return index == 0 ? 0U : ends[static_cast<std::size_t>(index - 1)];
+        return offsets[static_cast<std::size_t>(std::ranges::find(matches, true) - matches.begin())];
     }
 
     auto operator()(rhino_session& session, rhino_handle handle) const -> std::expected<void, rhino::values::Rhino_error> {
         static constexpr std::array dispatch{+[](rhino_session& held, rhino_handle key) static { return (held.*Members)->release(key); }...};
         const auto index = handle.pool - session.first_pool;
-        return rhino::values::require(index < ends.back(), rhino::values::Rhino_error::mismatched).and_then([&] {
-            const auto owner = std::ranges::upper_bound(ends, index);
-            return dispatch[static_cast<std::size_t>(owner - ends.begin())](session, handle);
+        const auto ends = std::span{offsets}.template subspan<1>();
+        return rhino::values::require(index < offsets.back(), rhino::values::Rhino_error::mismatched).and_then([&] {
+            return dispatch[static_cast<std::size_t>(std::ranges::upper_bound(ends, index) - ends.begin())](session, handle);
         });
     }
 };
@@ -105,7 +103,7 @@ public:
     static auto open(const ON_UUID& product) -> std::expected<std::uintptr_t, values::Rhino_error> {
         auto& sessions = registry();
         const auto reserved = sessions.gate_.run([&] -> std::expected<std::uint32_t, values::Rhino_error> {
-            const auto next = sessions.next_pool_ + decltype(pools)::ends.back();
+            const auto next = sessions.next_pool_ + pools.offsets.back();
             return values::require(std::in_range<std::uint32_t>(next - 1U), values::Rhino_error::out_of_range).transform([&] {
                 return static_cast<std::uint32_t>(std::exchange(sessions.next_pool_, next));
             });

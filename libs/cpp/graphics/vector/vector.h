@@ -5,8 +5,6 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "../shading/blend.h"
-#include "../shading/fields.h"
 #include "bezier.h"
 #else
 #include <simd/vector_types.h>
@@ -102,17 +100,17 @@ static_assert(alignof(vector_tile_bin) == 4U);
 static_assert(__builtin_offsetof(vector_tile_bin, offset) == 0U);
 static_assert(__builtin_offsetof(vector_tile_bin, count) == 4U);
 
-#ifdef __METAL_VERSION__
-struct Vector_quad_vertex_out {
-    float4 position [[position]];
-    float2 sample_point;
-    uint primitive_index [[flat]];
-};
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline float vector_pad(const float stroke_width) { return 2.0F + (stroke_width > 0.0F ? 0.5F * stroke_width : 0.0F); }
+
+static inline simd_float4 vector_padded_bounds(const simd_float4 bounds, const float stroke_width) {
+    const float pad = vector_pad(stroke_width);
+    const simd_float2 low = bounds.xy - pad;
+    const simd_float2 high = bounds.xy + bounds.zw + pad;
+    const simd_float4 padded = {low.x, low.y, high.x, high.y};
+    return padded;
+}
 
 static inline simd_uint2 vector_tile_grid(const vector_tile_uniforms uniforms) {
     const uint32_t side = uniforms.tile_size != 0U ? uniforms.tile_size : 1U;
@@ -126,32 +124,16 @@ static inline simd_uint2 vector_tile_grid(const vector_tile_uniforms uniforms) {
 #ifndef __METAL_VERSION__
 static inline vector_tile_range vector_tiles_covered(const simd_float4 bounds, const float stroke_width, const vector_tile_uniforms uniforms) {
     const uint32_t size = uniforms.tile_size != 0U ? uniforms.tile_size : 1U;
-    const simd_uint2 tile = {size, size};
-    const simd_float2 side = __builtin_convertvector(tile, simd_float2);
-    const float pad = vector_pad(stroke_width);
+    const simd_uint4 tile = {size, size, size, size};
+    const simd_float4 edges = vector_padded_bounds(bounds, stroke_width) / __builtin_convertvector(tile, simd_float4);
     const simd_float2 none = {0.0F, 0.0F};
     const simd_float2 grid = __builtin_convertvector(vector_tile_grid(uniforms), simd_float2);
-    const simd_float2 low = (bounds.xy - pad) / side;
-    const simd_float2 high = (bounds.xy + bounds.zw + pad) / side;
-    const simd_float2 first = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_ceil(low) - 1.0F, none), grid);
-    const simd_float2 end = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_floor(high) + 1.0F, first), grid);
+    const simd_float2 first = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_ceil(edges.xy) - 1.0F, none), grid);
+    const simd_float2 end = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_floor(edges.zw) + 1.0F, first), grid);
     const vector_tile_range range = {.first = __builtin_convertvector(first, simd_uint2), .extent = __builtin_convertvector(end - first, simd_uint2)};
     return range;
 }
 #else
-static inline auto vector_padded_bounds(const device vector_primitive& primitive) -> float4 {
-    const float4 bounds = primitive.bounds;
-    const float pad = vector_pad(primitive.stroke_width);
-    return float4(bounds.xy - pad, bounds.xy + bounds.zw + pad);
-}
-
-static inline auto vector_reaches(const device vector_primitive& primitive, const float2 pixel) -> bool {
-    const float4 bounds = vector_padded_bounds(primitive);
-    return metal::all(float4(pixel, bounds.zw) >= float4(bounds.xy, pixel));
-}
-
-static inline auto unpack_point16(const uint32_t packed, const float4 bounds) -> float2 { return metal::fma(metal::unpack_snorm2x16_to_float(packed & 0x7FFF7FFFU), bounds.zw, bounds.xy); }
-
 struct Vector_measure {
     float squared;
     int winding;
@@ -161,10 +143,10 @@ template <typename Geometry>
 [[gnu::always_inline]] static inline auto vector_field(const Geometry geometry, const device uint32_t* const points, const float2 pixel, const float reach, const bool winding = true)
     -> Vector_measure {
 #pragma METAL fp math_mode(safe)
-    const float4 local(geometry.bounds.xy - pixel, geometry.bounds.zw);
+    const float2 origin = geometry.bounds.xy - pixel;
     return fold(0U, geometry.quad_count, 1U, Vector_measure{reach * reach, 0}, [&](const uint quad, const Vector_measure held) __attribute__((always_inline)) {
         const uint first = geometry.point_offset + quad * 3U;
-        const auto point = [&](const uint index) { return unpack_point16(points[first + index], local); };
+        const auto point = [&](const uint index) { return metal::fma(metal::unpack_snorm2x16_to_float(points[first + index] & 0x7FFF7FFFU), geometry.bounds.zw, origin); };
         const metal::float3x2 curve(point(0U), point(1U), point(2U));
         const float2 low = metal::min3(curve[0], curve[1], curve[2]);
         const float2 high = metal::max3(curve[0], curve[1], curve[2]);
@@ -176,11 +158,10 @@ template <typename Geometry>
     });
 }
 
-static inline auto vector_inside(const int winding, const uint rule) -> bool { return (winding & metal::select(~0, 1, rule == vector_fill_rule_even_odd)) != 0; }
-
 static inline auto vector_signed_distance(const Vector_measure field, const uint rule) -> float {
     const float distance = metal::fast::sqrt(field.squared);
-    return metal::select(distance, -distance, vector_inside(field.winding, rule));
+    const int mask = metal::select(~0, 1, rule == vector_fill_rule_even_odd);
+    return metal::select(distance, -distance, (field.winding & mask) != 0);
 }
 
 [[gnu::always_inline]] static inline auto vector_clip_coverage(

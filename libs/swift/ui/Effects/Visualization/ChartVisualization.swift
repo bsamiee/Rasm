@@ -150,17 +150,16 @@ public enum ChartVisualization: Sendable {
             self.children = children
         }
 
-        fileprivate func vertices(curvature: SIMD4<Float>, height: Float, attenuation: Float, inset: Float, extent: SIMD2<Float>) -> [SIMD4<Float>] {
+        fileprivate func vertices(curvature: SIMD4<Float>, height: Float, attenuation: Float, inset: Float, extent: SIMD2<Float>) -> [simd_float3x4] {
             let region = normalizedRegion
-            let square = region.extent * region.extent
-            let factors = -8 * height / square
+            let factors = -8 * height / (region.extent * region.extent)
             let midpoint = region.minimum + region.extent * 0.5
             let next = curvature + SIMD4(factors.x, factors.y, -factors.x * midpoint.x, -factors.y * midpoint.y)
             let gap = simd_min(SIMD2<Float>(repeating: inset) / extent, region.extent * 0.49)
             let origin = (region.minimum + gap) * extent
             let size = (region.extent - gap * 2) * extent
-            let entries = [SIMD4(origin.x, origin.y, size.x, size.y), next, color]
-            return entries + children.flatMap { child in child.vertices(curvature: next, height: height * attenuation, attenuation: attenuation, inset: inset, extent: extent) }
+            let node = simd_float3x4(SIMD4(origin.x, origin.y, size.x, size.y), next, color)
+            return [node] + children.flatMap { child in child.vertices(curvature: next, height: height * attenuation, attenuation: attenuation, inset: inset, extent: extent) }
         }
     }
 
@@ -270,7 +269,7 @@ public enum ChartVisualization: Sendable {
         case true: Pass.render(descriptor: .color(target, load: load), label: "Empty treemap", [], rasterization: rasterization)
         case false:
             Pass(
-                vertex: "treemap_vertex", fragment: "treemap_cushion", into: target, vertexCount: 4, primitive: .triangleStrip, instances: vertices.count / 3, blend: .premultipliedAlpha, load: load,
+                vertex: "treemap_vertex", fragment: "treemap_cushion", into: target, vertexCount: 4, primitive: .triangleStrip, instances: vertices.count, blend: .premultipliedAlpha, load: load,
                 library: .bundle(EffectLibrary.bundle), vertexBindings: Pass.bindings(buffers: [.buffer(try target.device.buffer(copying: vertices.span, label: "TreemapNodes")), .value(extent)]),
                 fragmentBindings: [.buffer(0): .value(SIMD4(simd_precise_normalize(light), RasterVisualization.unit(ambient)))], rasterization: rasterization)
         }

@@ -4,17 +4,9 @@ endif()
 
 project(rasm-denoising-tests LANGUAGES CXX OBJCXX)
 
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_library(foundation_framework Foundation NO_CACHE REQUIRED)
-find_library(metal_framework Metal NO_CACHE REQUIRED)
-find_library(metalfx_framework MetalFX NO_CACHE REQUIRED)
-
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_executable(rasm-denoising-tests denoiser_test.mm metalfx_test.mm)
-target_link_libraries(
-    rasm-denoising-tests
-    PRIVATE rasm-denoising rasm-test-metal OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${metalfx_framework}" "${foundation_framework}"
-)
+target_link_libraries(rasm-denoising-tests PRIVATE rasm-denoising rasm-test-metal OpenImageDenoise::OpenImageDenoise)
+target_frameworks(rasm-denoising-tests PRIVATE Metal MetalFX Foundation)
 catch2_suite(rasm-denoising-tests GPU TIMEOUT 180)

@@ -10,8 +10,10 @@ using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input;
+using Rhino.Input.Custom;
 using Rhino.UI.Gumball;
 using UnitsNet;
 
@@ -57,7 +59,7 @@ public closed record GumballDirections {
         };
 
     public static Option<GumballDirections> Of(GripObject grip)
-        => grip.GetGripDirections(out Vector3d u, out Vector3d v, out Vector3d normal) && normal.IsValid && !normal.IsZero
+        => grip.GetGripDirections(out Vector3d u, out Vector3d v, out Vector3d normal) && Usable(normal)
             ? Some((grip.Owner?.Geometry is SubD subd ? Optional(subd.Vertices.Find(grip.SubDComponentId)) : None)
                 .Filter(static vertex => vertex is not { IsSmooth: true, EdgeCount: 4, FaceCount: 4 })
                 .Map<GumballDirections>(vertex => new Edges(normal, toSeq(vertex.Edges)
@@ -188,9 +190,9 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered)
         => (from steps in IO.lift(Snap.Checked)
-            let stepped = Directions.IsSome || Snap.IsConfigured || Style is not GumballDragStyle.Host
-            let requiresNative = Whole || stepped || Menu is not GumballMenu.None || Appearance.RequiresNative
-            from paired in IO.lift(Fault.Unless(!Whole || (!stepped && Menu is GumballMenu.None), RhinoReason.Invalid, (nameof(Whole), Directions, Snap, Menu)))
+            let stepped = Directions.IsSome || Snap.IsConfigured || Style is not GumballDragStyle.Host || Menu is not GumballMenu.None
+            let requiresNative = Whole || stepped || Appearance.RequiresNative
+            from paired in IO.lift(Fault.Unless(!Whole || !stepped, RhinoReason.Invalid, (nameof(Whole), Directions, Snap, Menu)))
             from accepted in IO.lift(Fault.Unless(!requiresNative || asked.Bare, RhinoReason.Unsupported, asked.Text))
             from framed in IO.lift(Fault.Unless(Frame.Plane.IsValid && Frame.ScaleGripDistance.IsValid && Enum.IsDefined(Frame.ScaleMode), RhinoReason.Invalid, Frame))
             from placed in IO.lift(Fault.Unless(PreTransform.ForAll(static transform => transform.IsValid), RhinoReason.Invalid, PreTransform))
@@ -266,13 +268,13 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rhino_status Prepared(void* context, rhino_gumball_drag* drag)
-        => Native.Dispatch<PreviewContext>(context, held => Session.Run(held.Canvas.Update(*drag)).IfFail(static _ => rhino_status.failed));
+        => Native.Dispatch<PreviewContext>(context, held => Session.Run(held.Canvas.Update(*drag)).IfFail(static error => Session.Failed(error).Return(rhino_status.failed)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rhino_status Painted(void* context, void* pipeline)
-        => GCHandle<object>.FromIntPtr((nint)context).Target is PreviewContext held && held.Canvas.Shown.Handle is { pool: not 0 } handle
+        => Native.Dispatch<PreviewContext>(context, held => held.Canvas.Shown.Handle is { pool: not 0 } handle
             ? HostNative.rhino_display_list_draw((rhino_session*)held.Session, handle, pipeline)
-            : rhino_status.done;
+            : rhino_status.done);
 
     // --- [MANAGED]
 
@@ -288,34 +290,35 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             select answer).Bracket();
 
     private IO<T> Moved<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered, GumballDisplayConduit conduit, Seq<RhinoObject> objects) {
+        bool Picked() => conduit.PickResult.Mode is not (GumballMode.None or GumballMode.Menu);
+        void Update(RhinoViewport viewport, Point3d point, System.Drawing.Point window) {
+            conduit.CheckShiftAndControlKeys();
+            Point2d screen = window.X == RhinoMath.UnsetIntIndex || window.Y == RhinoMath.UnsetIntIndex ? viewport.WorldToClient(point) : new Point2d(window.X, window.Y);
+            Conversions.Present(viewport.ClientToWorld(screen)).Iter(ray => ignore(conduit.UpdateGumball(point, ray)));
+        }
+        IO<T> Finished(GetPoint getter) => IO.lift(() => Fault.Unless(Picked(), RhinoReason.Declined, asked.Text))
+            .Bind(_ => IO.lift(() => {
+                Optional(getter.View() ?? doc.Views.ActiveView).Filter(_ => !getter.GotDefault()).Iter(view => Update(view.ActiveViewport, getter.Point(), getter.Point2d()));
+                return Move(conduit);
+            })).Bind(answered);
         PointRequest request = new() {
-            On = PickMoment.Release,
             Handlers = [
-                PointHandler.MouseDown(args => when(conduit.PickResult.Mode is GumballMode.None, Picks.Within(args.Viewport,
-                    new PickRequest(new PickRegion.At(args.WindowPoint)) {
-                        PickGroupsEnabled = false,
-                        SubObjectSelectionEnabled = false,
-                    }, context => IO.lift(() => conduit.PickResult.SetToDefault()).Bind(_ => IO.lift(() => ignore(conduit.PickGumball(context, args.Source)))))).As()),
-                PointHandler.MouseMove(args => when(conduit.PickResult.Mode is not GumballMode.None, IO.lift(() => {
-                    conduit.CheckShiftAndControlKeys();
-                    Conversions.Present(args.Viewport.ClientToWorld(args.WindowPoint))
-                        .Iter(ray => ignore(conduit.UpdateGumball(args.Point, ray)));
-                })).As()),
+                PointHandler.MouseDown(args => when(conduit.PickResult.Mode is GumballMode.None,
+                    Picks.Within(args.Viewport, new PickRequest(new PickRegion.At(args.WindowPoint)), context => IO.lift(() => {
+                        conduit.PickResult.SetToDefault();
+                        return ignore(conduit.PickGumball(context, args.Source));
+                    }))).As()),
+                PointHandler.MouseMove(args => when(Picked(), IO.lift(() => Update(args.Viewport, args.Point, args.WindowPoint))).As()),
             ],
-            Preview = Preview.Map<Func<PointMove, Widget>>(show => _ => conduit.PickResult.Mode is GumballMode.None or GumballMode.Menu
-                ? Widget.Empty : show(Move(conduit))),
+            Preview = Preview.Map<Func<PointMove, Widget>>(show => _ => Picked() ? show(Move(conduit)) : Widget.Empty),
         };
-        IO<T> Finished() => IO.lift(() => Fault.Unless(conduit.PickResult.Mode is not (GumballMode.None or GumballMode.Menu), RhinoReason.Declined, asked.Text))
-            .Bind(_ => answered(Move(conduit)));
-        return objects.IsEmpty
-            ? request.Ask(doc, asked, _ => Finished())
-            : request.Asked(doc, asked, hovered => new TransformGetter(doc, request.Guide, (_, _) => ObjectTransform(conduit), hovered),
-                (getter, release) => IO.lift(() => {
-                    getter.ObjectList.DisplayFeedbackEnabled = true;
-                    objects.Iter(getter.ObjectList.Add);
-                    return getter.Get(release);
-                }),
-                (_, _) => new Route<T>(GetResult.Point, Finished()));
+        return request.Asked<GetPoint, T>(doc, asked,
+            hovered => objects.IsEmpty ? new GetPoint() : new TransformGetter(doc, request.Guide, (_, _) => ObjectTransform(conduit), hovered),
+            (getter, release) => getter is TransformGetter transform
+                ? Scopes.Changed(() => transform.ObjectList.DisplayFeedbackEnabled, enabled => transform.ObjectList.DisplayFeedbackEnabled = enabled, value: true)
+                    .Bind(_ => IO.lift(() => objects.Iter(transform.ObjectList.Add))).Bind(_ => IO.lift(() => transform.Get(release))).Bracket()
+                : IO.lift(() => getter.Get(release)),
+            (getter, _) => new Route<T>(GetResult.Point, Finished(getter)));
     }
 
     private static Transform ObjectTransform(GumballDisplayConduit conduit) => conduit.InRelocate ? conduit.PreTransform : conduit.TotalTransform;
