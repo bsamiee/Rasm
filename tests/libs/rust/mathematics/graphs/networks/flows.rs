@@ -81,12 +81,17 @@ where Ty: EdgeType {
         balances[right] -= flow;
         Ok(())
     })?;
-    balances.iter().enumerate().filter(|&(node, _)| (supply | demand) & (1 << node) == 0).try_for_each(|(node, &balance)| {
-        prop_assert_eq!(balance.abs().to_bits(), 0.0_f64.to_bits(), "interior node {}", node);
-        Ok(())
+    let (supplied, demanded) = balances.into_iter().enumerate().try_fold((0.0, 0.0), |(supplied, demanded), (index, balance)| {
+        let node = NodeIndex::new(index);
+        match (contains(supply, node), contains(demand, node)) {
+            (true, _) => Ok((supplied + balance, demanded)),
+            (_, true) => Ok((supplied, demanded + balance)),
+            (false, false) => {
+                prop_assert_eq!(balance.abs().to_bits(), 0.0_f64.to_bits(), "interior node {}", index);
+                Ok((supplied, demanded))
+            }
+        }
     })?;
-    let supplied = balances.iter().enumerate().filter(|&(node, _)| supply & (1 << node) != 0).map(|(_, balance)| balance).sum::<f64>();
-    let demanded = balances.iter().enumerate().filter(|&(node, _)| demand & (1 << node) != 0).map(|(_, balance)| balance).sum::<f64>();
     prop_assert_eq!((supplied - f64::from(expected)).abs().to_bits(), 0.0_f64.to_bits());
     prop_assert_eq!((demanded + f64::from(expected)).abs().to_bits(), 0.0_f64.to_bits());
     Ok(())

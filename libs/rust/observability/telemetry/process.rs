@@ -1,21 +1,17 @@
-use core::cell::OnceCell;
 use core::error::Error;
 use core::mem::DropGuard;
 use core::num::NonZero;
 use core::str::FromStr as _;
-use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
-use core::{any, iter};
-use std::collections::HashMap;
+use core::{any, iter, mem};
 use std::error::Report;
 use std::ffi::OsStr;
 use std::io::Write as _;
-use std::panic::{self, PanicHookInfo};
 use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::nonpoison::Mutex;
 use std::thread::{self, JoinHandle};
-use std::{io, process};
+use std::{io, panic, process};
 
 use anstream::{AutoStream, ColorChoice};
 use bytesize::ByteSize;
@@ -29,7 +25,8 @@ use enum_map::EnumMap;
 use itertools::Itertools as _;
 use jiff::{Span, SpanRelativeTo};
 use nonempty_collections::NEVec;
-use opentelemetry::propagation::{TextMapCompositePropagator, TextMapPropagator};
+use opentelemetry::context::FutureExt as _;
+use opentelemetry::propagation::{Extractor, TextMapCompositePropagator, TextMapPropagator};
 use opentelemetry::{Context, KeyValue, global};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, EXCEPTION_TYPE, SERVICE_NAME, SERVICE_VERSION};
@@ -41,7 +38,7 @@ use tracing_subscriber::layer::{self, Layered, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
-use crate::events::{PANIC, panicked};
+use crate::events::{PANIC, record_panics};
 use crate::export::{self, Providers};
 use crate::logs::Json;
 use crate::rotation::{Age, RotatingFile, Rotation};
@@ -81,6 +78,30 @@ enum Propagator {
     TraceContext,
     Baggage,
     None,
+}
+
+#[derive(Args, Debug)]
+#[group(skip)]
+struct Parent {
+    #[arg(long, global = true, hide = true, env, add = Variable::Standard)]
+    traceparent: Option<String>,
+    #[arg(long, global = true, hide = true, env, add = Variable::Standard)]
+    tracestate: Option<String>,
+    #[arg(long, global = true, hide = true, env, add = Variable::Standard)]
+    baggage: Option<String>,
+}
+
+impl Parent {
+    fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let Self { traceparent, tracestate, baggage } = self;
+        [(stringify!(traceparent), traceparent), (stringify!(tracestate), tracestate), (stringify!(baggage), baggage)].into_iter().filter_map(|(key, value)| Some((key, value.as_deref()?)))
+    }
+}
+
+impl Extractor for Parent {
+    fn get(&self, key: &str) -> Option<&str> { self.fields().find_map(|(name, value)| name.eq_ignore_ascii_case(key).then_some(value)) }
+
+    fn keys(&self) -> Vec<&str> { self.fields().map(|(key, _)| key).collect() }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -162,12 +183,8 @@ pub struct Options {
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_SDK_DISABLED", value_name = "BOOL", value_parser = Lenient(|text: &str| text.to_ascii_lowercase().parse::<bool>()))]
     #[arg(help = "Disable every signal's exporter")]
     sdk_disabled: Option<Result<Option<bool>, Refusal>>,
-    #[arg(long, global = true, hide = true, env, add = Variable::Standard)]
-    traceparent: Option<String>,
-    #[arg(long, global = true, hide = true, env, add = Variable::Standard)]
-    tracestate: Option<String>,
-    #[arg(long, global = true, hide = true, env, add = Variable::Standard)]
-    baggage: Option<String>,
+    #[command(flatten)]
+    parent: Parent,
 }
 
 impl Options {
@@ -206,7 +223,7 @@ impl Options {
             let text = file.map(|_| layer::Layer::with_filter(fmt::layer().without_time().with_ansi(AutoStream::choice(&io::stderr()) != ColorChoice::Never).with_writer(stderr.clone()), shown));
             let file = file.cloned();
             let records = json.writing(move |metadata, line| match file.as_deref() {
-                Some(file) => file.append(line),
+                Some(file) => file.append(mem::take(line)),
                 None => stderr.make_writer_for(metadata).write_all(line),
             });
             layer::Layer::with_filter(layer::Layer::and_then(records, text), export::diagnostics())
@@ -252,47 +269,37 @@ impl Options {
         let resource = export::resource(exported, iter::chain(described, versioned).chain(attributes)).with_attributes(self.service_name.map(|name| KeyValue::new(SERVICE_NAME, name))).build();
         let json = Json::new(|key| resource.get(key));
         let target = stated(self.log_target, &mut refused).unwrap_or_default();
-        let file = directory
-            .filter(|_| target == Target::File)
-            .map(|directory| DropGuard::new(Arc::new(Appender { directory, program: command.get_name().to_owned(), rotation, writer: Mutex::new(Some(OnceCell::new())) }), Appender::flushed));
-        let fields = [(stringify!(traceparent), self.traceparent), (stringify!(tracestate), self.tracestate), (stringify!(baggage), self.baggage)];
-        let carrier = HashMap::<_, _>::from_iter(fields.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))));
+        let file = directory.filter(|_| target == Target::File).map(|directory| {
+            let writer = Writer::Pending { directory, program: command.get_name().to_owned(), rotation };
+            DropGuard::new(Arc::new(Appender(Mutex::new(writer))), Appender::flushed)
+        });
         let local = Dispatch::new(tracing_subscriber::registry().with(LevelFilter::WARN).with(written(&json, file.as_deref(), stderr.clone())));
         let scoped = dispatcher::set_default(&local);
         let started = (try bikeshed Result<_, NEVec<ObservabilityError>> {
             (target == Target::Stderr || file.is_some()).ok_or(ObservabilityError::Folder)?;
-            let (filtered, handle) = reload::Layer::new(Filter::directed(&scopes, &directives, level)?);
-            let filter = Filter { handle, scopes: scopes.into(), directives: directives.into(), level: Arc::new(Mutex::new(level)) };
+            let settings = FilterSettings { scopes, directives, level: Mutex::new(level) };
+            let (filtered, handle) = reload::Layer::new(settings.directed(level)?);
+            let filter = Filter { handle, settings: Arc::new(settings) };
             let providers = Providers::otlp(exported, &resource)?;
             let exporting = exported.values().any(|&signal| signal).then(|| DropGuard::new((providers.clone(), local.clone()), stopped as fn(_)));
             let records = tracing_subscriber::registry().with(filtered).with(layer).with(written(&json, file.as_deref(), stderr)).with(providers.layer());
-            subscriber::set_global_default(records).map_err(|_| ObservabilityError::Dispatch)?;
-            LogTracer::init().map_err(|_| ObservabilityError::Forward)?;
+            subscriber::set_global_default(records).map_err(ObservabilityError::Dispatch)?;
+            LogTracer::init().map_err(ObservabilityError::Forward)?;
             global::set_tracer_provider(providers.tracer.clone());
             let propagator = TextMapCompositePropagator::new(composed);
-            let parent = propagator.extract(&carrier);
+            let parent = propagator.extract_with_context(&Context::new(), &self.parent);
             global::set_text_map_propagator(propagator);
             providers.meter.iter().for_each(|meter| {
                 global::set_meter_provider(meter.clone());
                 opentelemetry_instrumentation_tokio::observe_current_runtime();
                 metrics::process(meter, || [process::id()]).map_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable"), drop);
             });
-            let (exports, appender) = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.as_deref().cloned())).unzip();
-            let armed = Arc::new(AtomicBool::new(true));
-            let active = armed.clone();
-            let previous = Arc::<dyn Fn(&PanicHookInfo<'_>) + Send + Sync>::from(panic::take_hook());
-            let chained = previous.clone();
-            panic::set_hook(Box::new(move |info| {
-                active.load(Ordering::Relaxed).then(|| {
-                    panicked(info);
-                    exports.iter().flatten().cloned().for_each(stopped);
-                    appender.iter().flatten().cloned().for_each(Appender::flushed);
+            let abort = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.as_deref().cloned()));
+            let hook = record_panics(move || {
+                abort.iter().for_each(|(exports, appender)| {
+                    exports.iter().cloned().for_each(stopped);
+                    appender.iter().cloned().for_each(Appender::flushed);
                 });
-                chained(info);
-            }));
-            let hook = DropGuard::new(previous, move |previous| {
-                armed.store(false, Ordering::Relaxed);
-                (!thread::panicking()).then(|| panic::set_hook(Box::new(move |info| previous(info))));
             });
             (filter, parent, exporting, hook)
         })
@@ -303,7 +310,8 @@ impl Options {
             let (value, accepted) = (error.get(ContextKind::InvalidValue).map(field::display), error.get(ContextKind::ValidValue).map(field::display));
             tracing::warn!(setting = setting.as_deref(), value, accepted, { EXCEPTION_MESSAGE } = error.source().map(|source| field::display(Report::new(source))), "setting ignored, default stands");
         });
-        let worked = work(filter, parent).await.inspect_err(reported);
+        let active = parent.clone();
+        let worked = async move { work(filter, parent).await.inspect_err(reported) }.with_context(active).await;
         drop(hook);
         match (exporting, file) {
             (None, None) => Ok(()),
@@ -322,43 +330,51 @@ impl Options {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-struct Appender {
-    directory: Utf8PathBuf,
-    program: String,
-    rotation: Rotation,
-    writer: Mutex<Option<OnceCell<Writer>>>,
-}
+struct Appender(Mutex<Writer>);
 
 #[derive(Debug)]
-struct Writer {
-    lines: SyncSender<Vec<u8>>,
-    worker: JoinHandle<Option<io::Error>>,
+enum Writer {
+    Pending { directory: Utf8PathBuf, program: String, rotation: Rotation },
+    Running { lines: SyncSender<Vec<u8>>, worker: JoinHandle<io::Result<()>> },
+    Closed,
 }
 
 impl Appender {
-    fn append(&self, record: &[u8]) -> io::Result<()> {
+    fn append(&self, record: Vec<u8>) -> io::Result<()> {
         const QUEUE: usize = 1_024;
-        let state = self.writer.lock();
-        let writer = state.as_ref().ok_or(io::ErrorKind::BrokenPipe)?.get_or_try_init(|| -> io::Result<Writer> {
-            let mut file = RotatingFile::open(&self.directory, &self.program, self.rotation)?;
-            let (lines, incoming) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
-            let worker = thread::Builder::new().spawn(move || {
-                let failure = incoming.into_iter().filter_map(|line| file.write_all(&line).err()).reduce(|first, _| first);
-                failure.or(file.flush().err())
-            })?;
-            Ok(Writer { lines, worker })
-        })?;
-        writer.lines.send(record.to_vec()).map_err(|source| io::Error::new(io::ErrorKind::BrokenPipe, source))
+        let lines = {
+            let mut state = self.0.lock();
+            match &*state {
+                Writer::Pending { directory, program, rotation } => {
+                    let mut file = RotatingFile::open(directory, program, *rotation)?;
+                    let (lines, incoming) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
+                    let worker = thread::Builder::new().spawn(move || {
+                        let _dispatch = dispatcher::set_default(&Dispatch::none());
+                        let failure = incoming.into_iter().filter_map(|line| file.write_all(&line).err()).reduce(|first, _| first);
+                        failure.map_or(file.flush(), Err)
+                    })?;
+                    *state = Writer::Running { lines: lines.clone(), worker };
+                    Ok(lines)
+                }
+                Writer::Running { lines, .. } => Ok(lines.clone()),
+                Writer::Closed => Err(io::ErrorKind::BrokenPipe),
+            }
+        }?;
+        lines.send(record).map_err(|source| io::Error::new(io::ErrorKind::BrokenPipe, source))
     }
 
     fn flushed(self: Arc<Self>) {
-        let writer = self.writer.lock().take().and_then(OnceCell::into_inner);
-        writer.into_iter().for_each(|Writer { lines, worker }| {
-            drop(lines);
-            worker.join().ok().flatten().into_iter().for_each(|error| {
-                writeln!(io::stderr().lock(), "cannot write log record: {}", Report::new(&error)).unwrap_or_else(|source| {
-                    tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), stderr = %Report::new(&source), "cannot write log record");
-                });
+        let writer = self.0.replace(Writer::Closed);
+        let drained = match writer {
+            Writer::Running { lines, worker } if worker.thread().id() != thread::current().id() => {
+                drop(lines);
+                worker.join().unwrap_or_else(|_| Err(io::Error::other("log writer thread panicked")))
+            }
+            Writer::Pending { .. } | Writer::Running { .. } | Writer::Closed => Ok(()),
+        };
+        drained.unwrap_or_else(|error| {
+            writeln!(io::stderr().lock(), "cannot write log record: {}", Report::new(&error)).unwrap_or_else(|source| {
+                tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), stderr = %Report::new(&source), "cannot write log record");
             });
         });
     }
@@ -367,21 +383,34 @@ impl Appender {
 #[derive(Clone, Debug)]
 pub struct Filter {
     handle: reload::Handle<EnvFilter, Registry>,
-    scopes: Arc<[(&'static str, Option<LevelFilter>)]>,
-    directives: Arc<[Directive]>,
-    level: Arc<Mutex<LevelFilter>>,
+    settings: Arc<FilterSettings>,
+}
+
+#[derive(Debug)]
+struct FilterSettings {
+    scopes: Vec<(&'static str, Option<LevelFilter>)>,
+    directives: Vec<Directive>,
+    level: Mutex<LevelFilter>,
+}
+
+impl FilterSettings {
+    fn directed(&self, level: LevelFilter) -> Result<EnvFilter, ObservabilityError> {
+        let own = self.scopes.iter().map(|&(scope, fixed)| format!("{scope}={}", fixed.unwrap_or(level)).parse::<Directive>().map_err(|source| ObservabilityError::Scope { scope, source }));
+        own.chain(self.directives.iter().cloned().map(Ok)).try_fold(EnvFilter::default().add_directive(LevelFilter::WARN.into()), |filter, directive| Ok(filter.add_directive(directive?)))
+    }
 }
 
 impl Filter {
-    fn directed(scopes: &[(&'static str, Option<LevelFilter>)], directives: &[Directive], level: LevelFilter) -> Result<EnvFilter, ObservabilityError> {
-        let own = scopes.iter().map(|&(scope, fixed)| format!("{scope}={}", fixed.unwrap_or(level)).parse::<Directive>().map_err(|source| ObservabilityError::Scope { scope, source }));
-        own.chain(directives.iter().cloned().map(Ok)).try_fold(EnvFilter::default().add_directive(LevelFilter::WARN.into()), |filter, directive| Ok(filter.add_directive(directive?)))
-    }
-
     #[must_use]
-    pub fn level(&self) -> LevelFilter { self.level.get_cloned() }
+    pub fn level(&self) -> LevelFilter { self.settings.level.get_cloned() }
 
     pub fn reload(&self, level: LevelFilter) -> Result<(), ObservabilityError> {
-        Self::directed(&self.scopes, &self.directives, level).and_then(|filter| self.level.with_mut(|held| self.handle.reload(filter).map(|()| *held = level).map_err(ObservabilityError::Reload)))
+        let filter = self.settings.directed(level)?;
+        self.handle
+            .modify(|held| {
+                *held = filter;
+                self.settings.level.set(level);
+            })
+            .map_err(Into::into)
     }
 }

@@ -2,17 +2,18 @@ use core::iter;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ::typst::Features;
-use ::typst::foundations::Bytes;
+use ::typst::foundations::{Bytes, Label, Selector};
 use ::typst::layout::{Frame, FrameItem};
 use ::typst::model::PagedFormat;
 use ::typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use ::typst::utils::PicoStr;
+use ::typst::{Library, LibraryExt as _};
 use indexmap::IndexMap;
 use itertools::{Itertools as _, iproduct};
 use merman::{OperationControl, Renderer, SvgRequest};
 use merman_export::NativeFontLimits;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_typst::compilation::{compile, query, selector};
+use rasm_typst::compilation::{compile, query};
 use rasm_typst::export::{Raster, paged};
 use rasm_typst::files::Files;
 use rasm_typst::{Project, diagrams};
@@ -38,7 +39,8 @@ const PAGES: [u32; 2] = [4, 400];
 const MAIN: &str = "report.typ";
 const ORIGINAL: u32 = 1;
 const REVISED: u32 = 2;
-const SECTION: &str = "<section-record>";
+const SECTION: &str = "section-record";
+const RECORD: &str = "record";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -102,14 +104,7 @@ fn font_store() -> Arc<FontStore> {
 }
 
 fn project(fonts: Arc<FontStore>, files: HashMap<FileId, Bytes>) -> Project {
-    must(Project::new(
-        &HashMap::<String, String>::new(),
-        Features::default(),
-        fonts,
-        Files { overlay: files, ..Files::default() },
-        must(VirtualPath::new(MAIN)),
-        must("2026-06-15T12:00:00Z[UTC]".parse()),
-    ))
+    Project::from_library(Library::default(), fonts, Files { overlay: files, ..Files::default() }, file_id(MAIN), must("2026-06-15T12:00:00Z[UTC]".parse()))
 }
 
 fn section(page: u32, revision: u32) -> String {
@@ -124,7 +119,7 @@ fn section(page: u32, revision: u32) -> String {
     format!(
         "= Section {page} - Envelope and assembly survey\n\
          Revision {revision}\n\
-         #metadata(({page}, {revision})) {SECTION}\n\
+         #metadata(({page}, {revision})) <{SECTION}>\n\
          Field observations document opening dimensions, masonry tolerances, and coordination clearances. \
          The quantities below identify surveyed openings for design review and procurement.\n\
          == Opening schedule\n\
@@ -155,14 +150,13 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 None => project,
                 Some((id, source)) => {
                     drop(must(compile::<PagedDocument>(&project)));
-                    drop(project.files.loader_mut().overlay.insert(*id, source.clone()));
-                    project.files.reset();
+                    project.revise_files(|files| drop(files.overlay.insert(*id, source.clone())));
                     project
                 }
             }
         },
         |_, project| (compile::<PagedDocument>(&project), project),
-        |session, (compiled, project)| {
+        |session, (compiled, _)| {
             fn content(frame: &Frame) -> (usize, usize) {
                 frame
                     .items()
@@ -177,7 +171,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             let document = &compiled.as_ref().or_refuse("typst compile")?.output;
             let page_count = session.pages;
             Refused::equal(document.pages().len(), usize::try_from(page_count).or_refuse("page count fits")?, "compiled page count")?;
-            let found = selector(project, SECTION).or_refuse("section selector")?;
+            let found = Selector::Label(Label::new(PicoStr::intern(SECTION)).or_refuse("section label")?);
             let records = query::<PagedDocument, (u32, u32)>(document, &found).ok().map_err(Refused::joining("section records"))?;
             let last = session.revision.as_ref().map_or(ORIGINAL, |_| REVISED);
             let expected = (1..page_count).map(|page| (page, ORIGINAL)).chain([(page_count, last)]);
@@ -202,16 +196,16 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                     font_store(),
                     HashMap::from([(
                         file_id(MAIN),
-                        Bytes::from_string(
+                        Bytes::from_string(format!(
                             "\
 #set page(width: 420pt, height: 297pt, margin: 24pt)
 #set text(font: \"Libertinus Serif\", size: 9pt)
 #let record = sys.inputs
-#metadata(record) <record>
+#metadata(record) <{RECORD}>
 = Sheet #record.number - #record.title
 #table(columns: 4, ..record.marks.map(mark => [#mark]))
 ",
-                        ),
+                        )),
                     )]),
                 ),
                 records: (1..=count).map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=12).map(|mark| format!("W-{number:04}-{mark:02}")).collect() }).collect(),
@@ -219,7 +213,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             |ledger| ledger.project.compile_records::<PagedDocument, _>(&ledger.records),
             |ledger, compiled| {
                 Refused::equal(compiled.len(), ledger.records.len(), "one document per record")?;
-                let found = selector(&ledger.project, "<record>").or_refuse("record selector")?;
+                let found = Selector::Label(Label::new(PicoStr::intern(RECORD)).or_refuse("record label")?);
                 iter::zip(compiled, &ledger.records).try_for_each(|(result, record)| {
                     let document = &result.as_ref().or_refuse("record compile")?.output;
                     let queried = query::<PagedDocument, Sheet>(document, &found).ok().map_err(Refused::joining("record metadata"))?;
@@ -231,7 +225,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         .map(Case::pooled),
     )
     .chain(
-        Case::per_call(
+        Case::consumed_per_call(
             iproduct!([(PagedFormat::Pdf, "pdf"), (PagedFormat::Png, "png"), (PagedFormat::Svg, "svg")], PAGES),
             |((_, format), count)| Id::new("typst-export", format, Size::new(u64::from(count), "pages")),
             |((format, _), count)| {
@@ -241,18 +235,17 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             |_| IndexMap::new(),
             |rendition, prior| {
                 paged(&rendition.project, &rendition.document, rendition.format, &rendition.options, &rendition.raster, &prior)
-                    .ok()
                     .map(|export| (export.cache, export.files.collect::<Result<Vec<_>, _>>()))
             },
             |rendition, exported| {
-                let (cache, files) = exported.as_ref().map_err(Refused::joining("typst export"))?;
-                let files = files.as_ref().or_refuse("typst export files")?;
+                let (cache, files) = exported.ok().map_err(Refused::joining("typst export"))?;
+                let files = files.or_refuse("typst export files")?;
                 let expected = match rendition.format {
                     PagedFormat::Pdf => 1,
                     PagedFormat::Png | PagedFormat::Svg => rendition.document.pages().len(),
                 };
                 Refused::equal(files.len(), expected, "one file per document or page")?;
-                let rerun = paged(&rendition.project, &rendition.document, rendition.format, &rendition.options, &rendition.raster, cache).ok().map_err(Refused::joining("typst export rerun"))?;
+                let rerun = paged(&rendition.project, &rendition.document, rendition.format, &rendition.options, &rendition.raster, &cache).ok().map_err(Refused::joining("typst export rerun"))?;
                 Refused::unless(rerun.removed.is_empty() && rerun.files.count() == 0, "a rerun with the prior cache writes nothing")?;
                 Ok(digest(files.iter().map(|file| file.bytes.as_slice())))
             },

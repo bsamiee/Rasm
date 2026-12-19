@@ -14,7 +14,7 @@ use uom::si::angle::degree;
 use uom::si::f64::Angle;
 
 use crate::errors::Failure;
-use crate::{Drafting, fill_region, glyph_texts};
+use crate::fixture::{Drafting, fill_region, glyph_texts};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

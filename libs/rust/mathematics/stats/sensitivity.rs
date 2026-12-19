@@ -1,18 +1,17 @@
 use core::iter;
 use core::num::NonZero;
 
-use average::{Covariance, Variance};
+use average::{Covariance, Estimate as _, Variance};
 use itertools::Itertools as _;
-use nalgebra::{DMatrix, DMatrixView};
-use nonempty_collections::{NEBTreeMap, NonEmptyIterator as _};
+use nalgebra::{DMatrix, DMatrixView, DVector};
+use nonempty_collections::{NEBTreeMap, NEVec, NonEmptyIterator as _};
 use rand::RngExt as _;
 use rand::seq::SliceRandom as _;
 use rand_core::Rng;
-use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _};
 
-use crate::descriptive::symmetric;
 use crate::errors::{Moment, Sample};
-use crate::sampling::{Window, place, sobol};
+use crate::sampling::{Window, place, sobol_point};
 use crate::{Bounds, StatsError};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -41,41 +40,39 @@ impl<'space, K> Saltelli<'space, K> {
     pub fn new(space: &'space NEBTreeMap<K, Bounds>, window: Window, seed: u32) -> Self {
         let dimensions = space.len().get();
         let width = dimensions + 2;
-        let pairs = sobol(dimensions * 2, window, seed);
-        Self {
-            space,
-            points: place(
-                space,
-                DMatrix::from_fn(dimensions, pairs.ncols() * width, |row, column| {
-                    let slot = column % width;
-                    pairs[(row + dimensions * usize::from(slot == row + 1 || slot == width - 1), column / width)]
-                }),
-            ),
-        }
+        let mut points = DMatrix::zeros(dimensions, window.points() * width);
+        iter::zip(window.iter(), points.as_mut_slice().chunks_exact_mut(dimensions * width)).for_each(|(index, group)| {
+            let (primary, rest) = group.split_at_mut(dimensions);
+            let (hybrids, secondary) = rest.split_at_mut(dimensions * dimensions);
+            iter::zip(primary.iter_mut().chain(secondary.iter_mut()), iter::zip(space.values().into_iter().cycle(), sobol_point(index, seed)))
+                .for_each(|(slot, (bounds, unit))| *slot = bounds.at(unit));
+            hybrids.chunks_exact_mut(dimensions).enumerate().for_each(|(factor, hybrid)| {
+                hybrid.copy_from_slice(primary);
+                hybrid[factor] = secondary[factor];
+            });
+        });
+        Self { space, points }
     }
 
     pub fn indices(&self, outputs: DMatrixView<'_, f64>) -> Result<Vec<Result<Sensitivity<'space, K, Indices>, StatsError>>, StatsError>
     where K: Ord + Sync {
-        let width = self.space.len().get() + 2;
+        let dimensions = self.space.len();
+        let width = dimensions.get() + 2;
         grouped(self.points.ncols(), outputs, width, |output, groups| {
-            let value = |group, slot| outputs[(output, group * width + slot)];
-            let variance = [0, width - 1].into_iter().flat_map(|slot| groups.iter().map(move |&group| value(group, slot))).collect::<Variance>();
+            let row = outputs.row(output);
+            let group = |start| row.columns(start, width);
+            let variance = [0, width - 1].into_iter().flat_map(|slot| groups.iter().map(move |&start| row[start + slot])).collect::<Variance>();
             (variance.population_variance() > 0.0).ok_or(StatsError::Zero(Moment::Variance))?;
-            Ok(self
-                .space
-                .keys()
-                .enumerate()
-                .map(|(dimension, key)| {
-                    let (first, total) = groups
-                        .iter()
-                        .map(|&group| {
-                            let delta = value(group, dimension + 1) - value(group, 0);
-                            ((value(group, width - 1), delta), (delta * 0.5) * delta)
-                        })
-                        .collect();
-                    (key, Indices { first, total, variance: variance.clone() })
-                })
-                .collect())
+            let mut estimates = NEVec::from_elem((Covariance::new(), Variance::new()), dimensions);
+            groups.iter().copied().map(group).for_each(|group| {
+                let (primary, secondary) = (group[0], group[width - 1]);
+                iter::zip(group.iter().skip(1), estimates.iter_mut()).for_each(|(&hybrid, (first, total))| {
+                    let delta = hybrid - primary;
+                    first.add(secondary, delta);
+                    total.add((delta * 0.5) * delta);
+                });
+            });
+            Ok(self.space.keys().zip(estimates).map(|(key, (first, total))| (key, Indices { first, total, variance: variance.clone() })).collect())
         })
     }
 }
@@ -127,25 +124,19 @@ impl<'space, K> Morris<'space, K> {
                 }
             })
         };
-        let chosen = match surplus {
+        let (unit, steps) = match surplus {
             Some(_) => {
                 let pool = points(&candidates);
-                let slices = Vec::from_fn(count, |group| pool.columns(group * width, width));
-                let squared =
-                    symmetric(&slices, Some(0.0), |left, right| left.column_iter().cartesian_product(right.column_iter()).map(|(point, other)| point.metric_distance(&other)).sum::<f64>().powi(2));
-                let seed = squared.column_sum().argmax().0;
-                let mut scores = squared.column(seed).into_owned();
-                scores[seed] = f64::NEG_INFINITY;
-                (1..trajectories.get()).for_each(|_| {
-                    let pick = scores.argmax().0;
-                    scores.axpy(1.0, &squared.column(pick), 1.0);
-                    scores[pick] = f64::NEG_INFINITY;
-                });
-                iter::zip(candidates.chunks_exact(dimensions), scores.iter()).filter(|&(_, &score)| score == f64::NEG_INFINITY).flat_map(|(moves, _)| moves.iter().copied()).collect()
+                let chosen = select_trajectories(&pool, width, trajectories);
+                let block = dimensions * width;
+                let coordinates = pool.as_slice();
+                let unit = DMatrix::from_iterator(dimensions, chosen.len() * width, chosen.iter().flat_map(|&group| &coordinates[group * block..][..block]).copied());
+                let steps = chosen.into_iter().flat_map(|group| &candidates[group * dimensions..][..dimensions]).map(|&(rank, _, delta)| (rank, delta)).collect();
+                (unit, steps)
             }
-            None => candidates,
+            None => (points(&candidates), candidates.into_iter().map(|(rank, _, delta)| (rank, delta)).collect()),
         };
-        Self { space, points: place(space, points(&chosen)), steps: chosen.into_iter().map(|(rank, _, delta)| (rank, delta)).collect() }
+        Self { space, points: place(space, unit), steps }
     }
 
     pub fn effects(&self, outputs: DMatrixView<'_, f64>) -> Result<Vec<Result<Sensitivity<'space, K, Effects>, StatsError>>, StatsError>
@@ -160,9 +151,9 @@ impl<'space, K> Morris<'space, K> {
                 .map(|(dimension, key)| {
                     let (signed, absolute) = groups
                         .iter()
-                        .map(|&group| {
-                            let (position, delta) = self.steps[group * dimensions + dimension];
-                            let before = group * width + position;
+                        .map(|&start| {
+                            let (position, delta) = self.steps[start / width * dimensions + dimension];
+                            let before = start + position;
                             let effect = (outputs[(output, before + 1)] - outputs[(output, before)]) / delta;
                             (effect, effect.abs())
                         })
@@ -175,6 +166,33 @@ impl<'space, K> Morris<'space, K> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn select_trajectories(pool: &DMatrix<f64>, width: usize, trajectories: NonZero<u16>) -> Vec<usize> {
+    let count = pool.ncols() / width;
+    let squared = |left: usize, right: usize| match left.cmp(&right) {
+        core::cmp::Ordering::Equal => 0.0,
+        _ => {
+            let [left, right] = [left.min(right), left.max(right)].map(|group| pool.columns(group * width, width));
+            left.column_iter().cartesian_product(right.column_iter()).map(|(point, other)| point.metric_distance(&other)).sum::<f64>().powi(2)
+        }
+    };
+    let mut scores = DVector::<f64>::zeros(count);
+    let mut distances = Vec::with_capacity(count - 1);
+    (1..count).for_each(|right| {
+        (0..right).into_par_iter().map(|left| squared(left, right)).collect_into_vec(&mut distances);
+        scores[right] = distances.iter().sum();
+        iter::zip(scores.iter_mut(), &distances).for_each(|(score, distance)| *score += distance);
+    });
+    let seed = scores.argmax().0;
+    scores.as_mut_slice().par_iter_mut().enumerate().for_each(|(group, score)| *score = squared(seed, group));
+    scores[seed] = f64::NEG_INFINITY;
+    (1..trajectories.get()).for_each(|_| {
+        let pick = scores.argmax().0;
+        scores[pick] = f64::NEG_INFINITY;
+        scores.as_mut_slice().par_iter_mut().enumerate().filter(|(_, score)| !matches!(**score, f64::NEG_INFINITY)).for_each(|(group, score)| *score += squared(group, pick));
+    });
+    scores.iter().enumerate().filter_map(|(group, &score)| matches!(score, f64::NEG_INFINITY).then_some(group)).collect()
+}
 
 fn grouped<'space, K, E>(
     points: usize,
@@ -195,7 +213,7 @@ where
             |columns, output| {
                 let row = outputs.row(output);
                 columns.clear();
-                columns.extend((0..groups).filter(|&group| row.columns(group * width, width).iter().all(|run| run.is_finite())));
+                columns.extend((0..points).step_by(width).filter(|&start| row.columns(start, width).iter().all(|run| run.is_finite())));
                 let failed = groups - columns.len();
                 (!columns.is_empty()).ok_or(StatsError::Degenerate { found: failed, sample: Sample::Groups })?;
                 Ok(Sensitivity { dimensions: estimate(output, columns)?, non_finite: failed.strict_cast::<u64>() })

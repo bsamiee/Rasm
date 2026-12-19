@@ -21,7 +21,7 @@ use rustc_trait_selection::traits::{ObligationCause, ObligationCtxt};
 use rustc_type_ir::Upcast as _;
 use rustc_type_ir::elaborate::elaborate;
 
-use crate::duplication::{Bodies, canonical, normalized, ordered_groups, resolved_item};
+use crate::duplication::equivalence::{Bodies, canonical, normalized, ordered_groups, resolved_item};
 use crate::origins::{expanded_externally, exported};
 use crate::report::emit;
 

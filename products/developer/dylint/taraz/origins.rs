@@ -1,12 +1,16 @@
 use core::iter;
 
 use clippy_utils::macros::macro_backtrace;
+use clippy_utils::paths::PathNS;
 use clippy_utils::{is_entrypoint_fn, is_in_cfg_test, is_in_test_function, sym};
+use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::HirId;
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LocalDefId};
 use rustc_lint::LateContext;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, RemapPathScopeComponents, Span};
+
+use crate::definitions::paths;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,3 +44,13 @@ pub(crate) fn generated(cx: &LateContext<'_>, node: HirId) -> bool {
         .chain(cx.tcx.hir_parent_owner_iter(node).map(|(owner, _)| owner))
         .any(|owner| derived(cx.tcx, owner.to_def_id()) || macro_backtrace(cx.tcx.def_span(owner)).any(|call| call.kind == MacroKind::Attr))
 }
+
+pub(crate) fn assertions(tcx: TyCtxt<'_>) -> FxHashSet<DefId> {
+    [sym::assert_macro, sym::assert_eq_macro, sym::assert_ne_macro, sym::debug_assert_macro, sym::debug_assert_eq_macro, sym::debug_assert_ne_macro]
+        .into_iter()
+        .filter_map(|name| tcx.get_diagnostic_item(name))
+        .chain(paths(tcx, PathNS::Macro, &["core::assert_matches", "core::debug_assert_matches"]))
+        .collect()
+}
+
+pub(crate) fn cargo_test_target(tcx: TyCtxt<'_>) -> bool { tcx.sess.opts.test && tcx.env_var_os(std::ffi::OsStr::new("CARGO_TARGET_TMPDIR")).is_some() }

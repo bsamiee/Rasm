@@ -1,4 +1,5 @@
 use core::num::NonZero;
+use std::sync::nonpoison::Mutex;
 
 use kiddo::kd_tree::ConstructionError;
 use nalgebra::{Isometry3, Point3};
@@ -42,4 +43,12 @@ pub(super) fn representable(point: &Point3<f64>) -> bool { nalgebra::distance_sq
 
 pub(super) fn bounded<'point>(points: impl IntoIterator<Item = &'point Point3<f64>>) -> Result<(), ProximityError> {
     invalid(points.into_iter().enumerate().filter_map(|(index, point)| (!representable(point)).then_some(index)))
+}
+
+pub(super) fn collect_finite<T>(run: impl FnOnce(&Mutex<Vec<usize>>) -> T) -> Result<T, ProximityError> {
+    let indices = Mutex::new(Vec::new());
+    let output = run(&indices);
+    let mut indices = indices.into_inner();
+    indices.sort_unstable();
+    NEVec::try_from_vec(indices).map_or(Ok(output), |indices| Err(ProximityError::NonFinite { indices }))
 }

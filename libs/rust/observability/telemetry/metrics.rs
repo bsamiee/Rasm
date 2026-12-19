@@ -1,7 +1,6 @@
 use core::iter;
 use core::time::Duration;
 use std::collections::BTreeMap;
-#[cfg(unix)]
 use std::error::Report;
 #[cfg(unix)]
 use std::process;
@@ -19,9 +18,9 @@ use nix::sys::resource::{UsageWho, getrusage};
 use nix::sys::time::TimeValLike as _;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{AsyncInstrument, MeterProvider};
-use opentelemetry_semantic_conventions::attribute::{CPU_MODE, DISK_IO_DIRECTION, PROCESS_PID};
+use opentelemetry_semantic_conventions::attribute::{CPU_MODE, DISK_IO_DIRECTION, EXCEPTION_MESSAGE, PROCESS_PID};
 #[cfg(unix)]
-use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, PROCESS_CONTEXT_SWITCH_TYPE, SYSTEM_PAGING_FAULT_TYPE};
+use opentelemetry_semantic_conventions::attribute::{PROCESS_CONTEXT_SWITCH_TYPE, SYSTEM_PAGING_FAULT_TYPE};
 #[cfg(unix)]
 use opentelemetry_semantic_conventions::metric::{PROCESS_CONTEXT_SWITCHES, PROCESS_PAGING_FAULTS, PROCESS_UNIX_FILE_DESCRIPTOR_COUNT};
 use opentelemetry_semantic_conventions::metric::{PROCESS_CPU_TIME, PROCESS_DISK_IO, PROCESS_MEMORY_USAGE, PROCESS_MEMORY_VIRTUAL, PROCESS_THREAD_COUNT, PROCESS_UPTIME};
@@ -48,13 +47,13 @@ struct Usage {
 
 impl From<&Process> for Usage {
     fn from(value: &Process) -> Self {
-        let total = Duration::from_millis(value.accumulated_cpu_time());
+        let (pid, total) = (value.pid().as_u32(), Duration::from_millis(value.accumulated_cpu_time()));
         #[cfg(unix)]
-        let own = (value.pid().as_u32() == process::id())
+        let own = (pid == process::id())
             .then(|| getrusage(UsageWho::RUSAGE_SELF))
             .and_then(|usage| usage.inspect_err(|source| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(source), "resource usage unreadable")).ok());
         #[cfg(target_os = "macos")]
-        let task = i32::try_from(value.pid().as_u32())
+        let task = i32::try_from(pid)
             .ok()
             .and_then(|pid| pidinfo::<TaskInfo>(pid, 0).inspect_err(|source| tracing::debug!({ EXCEPTION_MESSAGE } = source.as_str(), { PROCESS_PID } = pid, "task information unreadable")).ok());
         #[cfg(target_os = "macos")]
@@ -70,7 +69,7 @@ impl From<&Process> for Usage {
         let disk = value.disk_usage();
         let threads = value.tasks().map(|tasks| tasks.len().saturating_add(1).saturating_cast());
         Self {
-            pid: value.pid().as_u32(),
+            pid,
             memory: value.memory(),
             virtual_memory: value.virtual_memory(),
             uptime: Duration::from_secs(value.run_time()),
@@ -118,6 +117,15 @@ where I: IntoIterator<Item = u32> {
             named.extend(pids().into_iter().map(Pid::from_u32));
             named.sort_unstable();
             named.dedup();
+            host.processes()
+                .keys()
+                .any(|pid| named.binary_search(pid).is_err())
+                .then(System::new)
+                .transpose()
+                .inspect_err(|source| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(source), "process cache could not be refreshed"))
+                .into_iter()
+                .flatten()
+                .for_each(|fresh| *host = fresh);
             host.refresh_processes_specifics(ProcessesToUpdate::Some(named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks());
             let current = named.iter().filter_map(|&pid| host.process(pid)).map(Usage::from);
             match Arc::get_mut(observations) {

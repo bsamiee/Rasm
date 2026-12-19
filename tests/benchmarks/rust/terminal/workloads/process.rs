@@ -48,7 +48,7 @@ impl Tally {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option<io::Result<Vec<u8>>>)> {
-    let mut command = rasm_testing::process::isolated(env!("CARGO_BIN_EXE_echo-peer"), folder);
+    let mut command = rasm_testing::process::isolated(env!("CARGO_BIN_EXE_echo-peer"), folder)?;
     command.stderr(Stdio::null());
     let (child, mut reader, mut writer) = rasm_cli::process::Group::connected(command, const { NonZero::new(4096).unwrap() }, GRACE).map_err(io::Error::other)?;
     let sending = async move {
@@ -74,7 +74,7 @@ async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+pub(super) fn cases() -> impl Iterator<Item = Case> {
     Case::awaited(
         || Builder::new_current_thread().build(),
         iproduct!(Lines::VARIANTS, [1 << 20, 128 << 20]),
@@ -117,21 +117,26 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |(children, bytes)| Id::new("spawn-reap", "default", Size::each(children, "children", bytes)),
         async |(children, bytes)| {
             let length = usize::try_from(bytes).or_refuse("payload length fits in memory")?;
-            let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).or_refuse("create echo fixture directory")?;
-            let payloads = (0..children).map(|child| ChaCha8Rng::seed_from_u64(SEED ^ child).random_iter().take(length).collect()).collect::<Vec<Vec<u8>>>();
-            Ok((folder, payloads))
+            (0..children)
+                .map(|child| {
+                    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).or_refuse("create echo fixture directory")?;
+                    let mut payload = Vec::with_capacity(length);
+                    payload.extend(ChaCha8Rng::seed_from_u64(SEED ^ child).random_iter::<u8>().take(length));
+                    Ok((folder, payload))
+                })
+                .collect::<Result<Vec<_>, _>>()
         },
-        async |(folder, payloads): &(TempDir, Vec<Vec<u8>>)| join_all(payloads.iter().map(|payload| echoed(folder.path(), payload))).await,
-        |(_, payloads), outcomes| {
-            let refusals = iter::zip(outcomes, payloads)
-                .map(|(outcome, payload)| {
+        async |fixtures: &Vec<(TempDir, Vec<u8>)>| join_all(fixtures.iter().map(|(folder, payload)| echoed(folder.path(), payload))).await,
+        |fixtures, outcomes| {
+            let refusals = iter::zip(outcomes, fixtures)
+                .map(|(outcome, (_, payload))| {
                     let (status, read) = outcome.as_ref().or_refuse("child spawns and is reaped")?;
                     let drained = read.as_ref().or_refuse("output drains before the child is reaped")?.as_ref().or_refuse("output reads")?;
                     Refused::unless(status.success() && drained == payload, "each child exits successfully and echoes its own payload")
                 })
                 .filter_map(Result::err)
                 .collect::<Vec<_>>();
-            refusals.is_empty().then(|| digest(payloads)).ok_or_else(|| Refused::joined("child outcomes", refusals))
+            refusals.is_empty().then(|| digest(fixtures.iter().map(|(_, payload)| payload))).ok_or_else(|| Refused::joined("child outcomes", refusals))
         },
     ))
 }

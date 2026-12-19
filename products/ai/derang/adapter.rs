@@ -85,7 +85,6 @@ pub(crate) enum Transport {
 
 #[derive(Debug)]
 pub(crate) struct Adapter {
-    pub(crate) transport: Transport,
     pub(crate) environment: Environment,
     pub(crate) root: Utf8PathBuf,
     pub(crate) release: Option<&'static str>,
@@ -94,8 +93,9 @@ pub(crate) struct Adapter {
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub(crate) adapter: Adapter,
+    pub(crate) transport: Transport,
     pub(crate) configuration: Value,
-    pub(crate) notices: Vec<Row>,
+    pub(crate) notice: Option<Row>,
 }
 
 #[derive(Debug, Deserialize)]

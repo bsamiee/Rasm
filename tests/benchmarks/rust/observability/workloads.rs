@@ -3,8 +3,10 @@ use core::fmt::{self, Write as _};
 use core::future::ready;
 use core::net::Ipv4Addr;
 use core::{iter, mem};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Report;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::nonpoison::Mutex;
 use std::sync::{Arc, LazyLock};
 use std::{io, process};
@@ -14,7 +16,7 @@ use opentelemetry::logs::Severity;
 use opentelemetry::metrics::{Histogram, MeterProvider as _};
 use opentelemetry::propagation::{TextMapCompositePropagator, TextMapPropagator as _};
 use opentelemetry::trace::{SpanContext, SpanId, TraceContextExt as _, TraceFlags, TraceId, TraceState};
-use opentelemetry::{Context, InstrumentationScope, KeyValue, StringValue, global};
+use opentelemetry::{Context, InstrumentationScope, KeyValue, StringValue};
 use opentelemetry_otlp::{LogExporter, MetricExporter};
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{self, any_value};
@@ -25,7 +27,9 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::metrics::{ManualReader, SdkMeterProvider};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
-use opentelemetry_sdk::trace::{OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT, SdkTracerProvider, SpanData, SpanExporter};
+use opentelemetry_sdk::trace::{
+    BatchConfigBuilder, BatchSpanProcessor, OTEL_BSP_MAX_EXPORT_BATCH_SIZE_DEFAULT, OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT, OTEL_BSP_SCHEDULE_DELAY_DEFAULT, SdkTracerProvider, SpanData, SpanExporter,
+};
 use opentelemetry_semantic_conventions::SCHEMA_URL;
 use opentelemetry_semantic_conventions::attribute::{ERROR_TYPE, RPC_METHOD, RPC_RESPONSE_STATUS_CODE, SERVICE_NAME};
 use opentelemetry_semantic_conventions::metric::RPC_SERVER_CALL_DURATION;
@@ -64,6 +68,11 @@ impl Spans {
             Self::Warned => Some(sequence + 4096),
         }
     }
+
+    fn emit(self, sequence: u64) {
+        let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
+        self.warning(sequence).into_iter().for_each(|bytes| span.in_scope(|| tracing::warn!(target: SCOPE, message = %WARNING, bytes)));
+    }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -84,46 +93,52 @@ static RESOURCE: LazyLock<Resource> = LazyLock::new(|| Resource::builder_empty()
 
 #[derive(Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
-enum LoggedFields {
+enum LoggedFields<'record> {
     Completed {
         sequence: u32,
         cached: bool,
-        route: String,
+        #[serde(borrow)]
+        route: Cow<'record, str>,
         peer: Ipv4Addr,
     },
     Failed {
         sequence: u32,
-        #[serde(rename = "code.file.path")]
-        file: String,
-        error: String,
+        #[serde(borrow, rename = "code.file.path")]
+        file: Cow<'record, str>,
+        #[serde(borrow)]
+        error: Cow<'record, str>,
         #[serde(rename = "code.line.number", skip_serializing)]
         _line: u64,
-        #[serde(rename = "exception.stacktrace", skip_serializing)]
-        stacktrace: String,
+        #[serde(borrow, rename = "exception.stacktrace", skip_serializing)]
+        stacktrace: Cow<'record, str>,
     },
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LoggedResource {
-    #[serde(rename = "service.name")]
-    service: String,
+struct LoggedResource<'record> {
+    #[serde(borrow, rename = "service.name")]
+    service: Cow<'record, str>,
     #[serde(rename = "process.pid")]
     pid: u32,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Recorded {
-    attributes: LoggedFields,
-    severity_text: String,
+struct Recorded<'record> {
+    #[serde(borrow)]
+    attributes: LoggedFields<'record>,
+    #[serde(borrow)]
+    severity_text: Cow<'record, str>,
     severity_number: u8,
-    body: String,
-    scope: String,
-    #[serde(rename = "timestamp", skip_serializing)]
-    _timestamp: String,
-    #[serde(skip_serializing)]
-    resource: LoggedResource,
+    #[serde(borrow)]
+    body: Cow<'record, str>,
+    #[serde(borrow)]
+    scope: Cow<'record, str>,
+    #[serde(borrow, rename = "timestamp", skip_serializing)]
+    _timestamp: Cow<'record, str>,
+    #[serde(borrow, skip_serializing)]
+    resource: LoggedResource<'record>,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -150,17 +165,16 @@ impl io::Write for &Sink {
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Wire {
     resource: ResourceAttributesWithSchema,
-    batches: Arc<Mutex<Vec<Vec<u8>>>>,
+    batches: Sender<Vec<u8>>,
 }
 
 impl SpanExporter for Wire {
     fn export(&self, batch: Vec<SpanData>) -> impl Future<Output = OTelSdkResult> + Send {
         let encoded = ExportTraceServiceRequest { resource_spans: group_spans_by_resource_and_scope(batch, &self.resource) }.encode_to_vec();
-        self.batches.lock().push(encoded);
-        ready(Ok(()))
+        ready(self.batches.send(encoded).map_err(|error| OTelSdkError::InternalFailure(error.to_string())))
     }
 
     fn set_resource(&mut self, resource: &Resource) { self.resource = resource.into(); }
@@ -169,27 +183,29 @@ impl SpanExporter for Wire {
 struct Pipeline {
     dispatch: Dispatch,
     tracer: SdkTracerProvider,
-    batches: Arc<Mutex<Vec<Vec<u8>>>>,
+    batches: Receiver<Vec<u8>>,
 }
 
 impl Pipeline {
-    fn new() -> Self {
-        let wire = Wire::default();
-        let batches = wire.batches.clone();
-        let providers = Providers::new(&RESOURCE, Some(wire), None::<MetricExporter>, None::<LogExporter>);
+    fn new(count: usize) -> Self {
+        let (sender, batches) = mpsc::channel();
+        let config = BatchConfigBuilder::default()
+            .with_max_queue_size(count.max(OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT))
+            .with_max_export_batch_size(OTEL_BSP_MAX_EXPORT_BATCH_SIZE_DEFAULT)
+            .with_scheduled_delay(OTEL_BSP_SCHEDULE_DELAY_DEFAULT)
+            .build();
+        let processor = BatchSpanProcessor::builder(Wire { resource: ResourceAttributesWithSchema::default(), batches: sender }).with_batch_config(config).build();
+        let providers = Providers::new(&RESOURCE, Some(processor), None::<MetricExporter>, None::<LogExporter>);
         Self { dispatch: Dispatch::new(tracing_subscriber::registry().with(providers.layer())), tracer: providers.tracer, batches }
     }
 
-    fn export<T>(&self, mut items: impl ExactSizeIterator<Item = T>, emit: impl Fn(T)) -> Result<Vec<Vec<u8>>, OTelSdkError> {
-        let capacity = OTEL_BSP_MAX_QUEUE_SIZE_DEFAULT;
-        let flushed = dispatcher::with_default(&self.dispatch, || {
-            (0..items.len().div_ceil(capacity)).try_for_each(|_| {
-                items.by_ref().take(capacity).for_each(&emit);
-                self.tracer.force_flush()
-            })
+    fn export(&self, emit: impl FnOnce()) -> Result<Vec<Vec<u8>>, OTelSdkError> {
+        let drained = dispatcher::with_default(&self.dispatch, || {
+            emit();
+            self.tracer.force_flush()
         });
-        let batches = mem::take(&mut *self.batches.lock());
-        flushed.map(|()| batches)
+        let batches = self.batches.try_iter().collect();
+        drained.map(|()| batches)
     }
 }
 
@@ -208,6 +224,7 @@ struct Batched {
 
 struct Requested {
     duration: Histogram<f64>,
+    propagation: TextMapCompositePropagator,
     carriers: Vec<HashMap<String, String>>,
     parents: Vec<([u8; 16], [u8; 8])>,
     pipeline: Pipeline,
@@ -275,15 +292,19 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         iproduct!(Outcome::VARIANTS, [128_u32, 32_768]),
         |(&outcome, events)| Id::new("json-event", outcome.into(), Size::new(u64::from(events), "events")),
         |(&outcome, events)| {
-            let (sink, json) = (Arc::new(Sink::default()), Json::new(|key| (key.as_str() == SERVICE_NAME).then_some(SERVICE.into())));
+            let (sink, json) = (Arc::new(Sink::default()), Json::new(|key| RESOURCE.get(key)));
             Logged { dispatch: Dispatch::new(tracing_subscriber::registry().with(json.layer(sink.clone()))), sink, outcome, events }
         },
         |logged| {
             let _dispatching = dispatcher::set_default(&logged.dispatch);
-            (0..logged.events).for_each(|sequence| match logged.outcome {
-                Outcome::Completed => tracing::info!(target: SCOPE, message = %COMPLETED, sequence, cached = sequence.is_multiple_of(2), route = ROUTE, peer = %Ipv4Addr::from_bits(sequence)),
-                Outcome::Failed => tracing::warn!(target: SCOPE, message = %FAILED, sequence, error = &Failure::new(sequence) as &(dyn Error + 'static)),
-            });
+            match logged.outcome {
+                Outcome::Completed => (0..logged.events).for_each(|sequence| {
+                    tracing::info!(target: SCOPE, message = %COMPLETED, sequence, cached = sequence.is_multiple_of(2), route = ROUTE, peer = %Ipv4Addr::from_bits(sequence));
+                }),
+                Outcome::Failed => (0..logged.events).for_each(|sequence| {
+                    tracing::warn!(target: SCOPE, message = %FAILED, sequence, error = &Failure::new(sequence) as &(dyn Error + 'static));
+                }),
+            }
             mem::take(&mut *logged.sink.0.lock())
         },
         |logged, written| {
@@ -294,10 +315,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .zip_longest(0..logged.events)
                 .map(|pair| {
                     let (line, sequence) = pair.both().or_refuse("one record per event")?;
-                    let record: Recorded = decoded(line, "record decodes")?;
+                    let record: Recorded<'_> = decoded(line, "record decodes")?;
                     let (severity, body, valid) = match (logged.outcome, &record.attributes) {
                         (Outcome::Completed, LoggedFields::Completed { sequence: actual, cached, route, peer }) =>
-                            Ok((Severity::Info, COMPLETED, (*actual, *cached, route.as_str(), *peer) == (sequence, sequence.is_multiple_of(2), ROUTE, Ipv4Addr::from_bits(sequence)))),
+                            Ok((Severity::Info, COMPLETED, (*actual, *cached, route.as_ref(), *peer) == (sequence, sequence.is_multiple_of(2), ROUTE, Ipv4Addr::from_bits(sequence)))),
                         (Outcome::Failed, LoggedFields::Failed { sequence: actual, file, error, stacktrace, .. }) => {
                             let failure = Failure::new(sequence);
                             let report = Report::new(&failure).pretty(true).show_backtrace(true);
@@ -307,7 +328,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     }?;
                     Refused::unless(
                         valid
-                            && (record.severity_text.as_str(), record.severity_number, record.body.as_str(), record.scope.as_str(), record.resource.service.as_str(), record.resource.pid)
+                            && (record.severity_text.as_ref(), record.severity_number, record.body.as_ref(), record.scope.as_ref(), record.resource.service.as_ref(), record.resource.pid)
                                 == (severity.name(), severity as u8, body, SCOPE, SERVICE, pid),
                         "each record holds its event's severity, body, scope, location, attributes, and resource",
                     )?;
@@ -319,17 +340,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let batches = Case::new(
         iproduct!(Spans::VARIANTS, [256_usize, 65_536]),
         |(&spans, count)| Id::new("otlp-batch", spans.into(), Size::new(count.strict_cast(), "spans")),
-        |(&spans, count)| Batched { pipeline: Pipeline::new(), spans, count },
-        |batched| {
-            batched.pipeline.export(0..batched.count, |sequence| {
-                let sequence: u64 = sequence.strict_cast();
-                let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
-                batched.spans.warning(sequence).into_iter().for_each(|bytes| {
-                    let _entered = span.enter();
-                    tracing::warn!(target: SCOPE, message = %WARNING, bytes);
-                });
-            })
-        },
+        |(&spans, count)| Batched { pipeline: Pipeline::new(count), spans, count },
+        |batched| batched.pipeline.export(|| (0..batched.count.strict_cast::<u64>()).for_each(|sequence| batched.spans.emit(sequence))),
         |batched, flushed| {
             let mut unseen = vec![true; batched.count];
             exported_spans(flushed.as_ref().or_refuse("span batches flush")?, OPERATION).try_for_each(|span| {
@@ -350,8 +362,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         [512, 65_536],
         |calls| Id::new("request-span", "default", Size::new(calls, "calls")),
         |calls| {
-            let propagation = TraceContextPropagator::new();
-            global::set_text_map_propagator(TextMapCompositePropagator::new(vec![Box::new(propagation.clone()), Box::new(BaggagePropagator::new())]));
+            let (propagation, count) = (TraceContextPropagator::new(), calls.strict_cast());
             let meter = SdkMeterProvider::builder().with_resource(RESOURCE.clone()).with_reader(ManualReader::default()).build();
             let scope = InstrumentationScope::builder(env!("CARGO_PKG_NAME")).with_schema_url(SCHEMA_URL).build();
             let duration = meter
@@ -369,15 +380,20 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 carrier.retain(|_, value| !value.is_empty());
                 (carrier, (trace, parent))
             })
-            .take(calls.strict_cast())
+            .take(count)
             .unzip();
             parents.sort_unstable();
-            Requested { duration, carriers, parents, pipeline: Pipeline::new(), _meter: meter }
+            let propagation = TextMapCompositePropagator::new(vec![Box::new(propagation), Box::new(BaggagePropagator::new())]);
+            Requested { duration, propagation, carriers, parents, pipeline: Pipeline::new(count), _meter: meter }
         },
         |requested| {
-            requested.pipeline.export(requested.carriers.iter(), |carrier| {
-                let span = tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty);
-                Call::start(span, Some(carrier), [KeyValue::new(RPC_METHOD, METHOD)]).finish(&requested.duration, Some(StringValue::from(STATUS)), None);
+            let context = Context::new();
+            requested.pipeline.export(|| {
+                requested.carriers.iter().for_each(|carrier| {
+                    let span = tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty);
+                    let parent = requested.propagation.extract_with_context(&context, carrier);
+                    Call::start(span, Some(parent), [KeyValue::new(RPC_METHOD, METHOD)]).finish(&requested.duration, Some(StringValue::from(STATUS)), None);
+                });
             })
         },
         |requested, flushed| {

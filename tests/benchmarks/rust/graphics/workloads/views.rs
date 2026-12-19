@@ -1,6 +1,6 @@
 use enum_map::EnumMap;
 use itertools::{Itertools as _, iproduct};
-use kurbo::{BezPath, ParamCurve as _, Point, Rect, Shape as _, Vec2};
+use kurbo::{BezPath, ParamCurve as _, Point, Rect, Shape as _, Vec2, segments};
 use nalgebra::{Isometry3, Orthographic3, Point2, Unit, UnitVector3, Vector3};
 use nonempty_collections::NEVec;
 use parry3d_f64::math::Vector;
@@ -8,7 +8,7 @@ use parry3d_f64::shape::TriMesh;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drawing::strokes::{Linetype, Pen};
 use rasm_drawing::views::{Body, Class, Edge, EdgeKind, Face, Projection, View, ViewError, shadows, strokes};
-use rasm_drawing::{Deflection, Visibility};
+use rasm_drawing::{Deflection, Element, Visibility};
 use rasm_mesh::{Extrusion, Solid};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
@@ -30,7 +30,7 @@ enum Elevation {
 
 const BAY: f64 = 16.0;
 const PANEL: f64 = 12.0;
-const FIN: f64 = 1.0;
+const FIN: Rect = Rect::new(0.0, 0.0, PANEL, 1.0);
 const LAYERS: u32 = 5;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,6 +46,8 @@ impl Panel {
         let vertices = self.bounds.path_elements(0.0).filter_map(|element| element.end_point()).map(|point| Vector::new(point.x, point.y, self.depth)).collect();
         Body::Surface(must(TriMesh::new(vertices, vec![[0, 1, 2], [0, 2, 3]])))
     }
+
+    fn spans(self) -> impl Iterator<Item = [Point; 2]> { segments(self.bounds.path_elements(0.0)).map(|side| [side.start(), side.end()]) }
 }
 
 struct Facade {
@@ -75,7 +77,7 @@ impl Sunlit {
         (0..self.bays).try_for_each(|index| {
             let origin = grid_origin(index, BAY);
             let parts = shaded.get(&(2 * index).strict_cast::<usize>()).or_refuse("each receiver holds shade")?;
-            let coverage = probes.iter().enumerate().map(|(probe, &(x, y))| u64::from(parts.iter().any(|region| region.winding(Point::new(origin.x + x, origin.y + y)) != 0)) << probe).sum::<u64>();
+            let coverage = probes.iter().enumerate().map(|(probe, &(x, y))| u64::from(parts.iter().any(|region| region.contains(Point::new(origin.x + x, origin.y + y)))) << probe).sum::<u64>();
             Refused::equal(coverage, 0b1111, "shade falls two metres left of its blocker")?;
             Refused::near(parts.iter().map(|region| region.area().abs()).sum::<f64>(), 4.0, 112.0 * epsilon, "each receiver holds four square metres of shade")
         })?;
@@ -128,8 +130,8 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 expected: panels
                     .flat_map(|(layer, panel)| {
                         let front = u64::from(layer == 0);
-                        panel.bounds.path_segments(0.0).map(move |side| {
-                            let [x0, y0, x1, y1] = must(key([side.start(), side.end()]).ok_or("fixture side off the grid"));
+                        panel.spans().map(move |ends| {
+                            let [x0, y0, x1, y1] = must(key(ends).ok_or("fixture side off the grid"));
                             [front, x0, y0, x1, y1]
                         })
                     })
@@ -174,11 +176,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                         None,
                     )
                 }),
-                expected: panels(bays, 1, 0.0)
-                    .flat_map(|(_, panel)| panel.bounds.path_segments(0.0))
-                    .map(|side| must(key([side.start(), side.end()]).ok_or("fixture side off the grid")))
-                    .sorted_unstable()
-                    .collect(),
+                expected: panels(bays, 1, 0.0).flat_map(|(_, panel)| panel.spans()).map(|ends| must(key(ends).ok_or("fixture side off the grid"))).sorted_unstable().collect(),
             }
         },
         |overdrawn| overdrawn.edges.clone(),
@@ -186,7 +184,11 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         |overdrawn, drawn| {
             let drawn = drawn.as_ref().map_err(Refused::joining("strokes refused the edges"))?;
             let keys = ordered_keys(stroke_paths(drawn).flat_map(|path| spans(path).map(key)), "stroke off the fixture grid")?;
-            Refused::unless(keys == overdrawn.expected, "no coincident stroke remains")?;
+            let (front, _) = &overdrawn.styles[Class { kind: EdgeKind::Boundary, visibility: Visibility::Visible }];
+            Refused::unless(
+                keys == overdrawn.expected && drawn.iter().all(|element| matches!(element, Element::Stroke { pen, .. } if pen == front)),
+                "each coincident span retains its visible stroke",
+            )?;
             Ok(key_digest(&keys))
         },
     ))
@@ -195,12 +197,17 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         |count| Id::new("visible-faces", "facade", Size::new(u64::from(count), "edges")),
         |count| {
             let bays = count / 4;
-            (view(panels(bays, 1, 0.0).map(|(_, panel)| panel.body()).collect(), bays), PANEL * PANEL * f64::from(bays))
+            (view(panels(bays, 1, 0.0).map(|(_, panel)| panel.body()).collect(), bays), bays.strict_cast::<usize>())
         },
         |(view, _)| view.faces(),
-        |(_, area), found| {
+        |(_, bays), found| {
             let found = found.as_ref().map_err(Refused::joining("faces refused the view"))?;
-            Refused::near(found.iter().map(|face| face.region.area().abs()).sum::<f64>(), *area, 1.0e-6 * area, "visible face areas sum to the silhouette")?;
+            let by_body = found.iter().into_grouping_map_by(|face| face.body).fold(0.0, |area, _, face| area + face.region.area().abs());
+            let area = PANEL * PANEL;
+            Refused::unless(
+                by_body.len() == *bays && (0..*bays).all(|body| by_body.get(&body).is_some_and(|covered| (covered - area).abs() <= 1.0e-6 * area)),
+                "visible faces cover each source panel",
+            )?;
             Ok(digest([found.len().to_le_bytes()]))
         },
     ))
@@ -232,8 +239,8 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 view(
                     (0..count)
                         .map(|index| {
-                            let Point { x, y } = grid_origin(index, BAY);
-                            let profile = [[Point2::new(x, y), Point2::new(x + PANEL, y), Point2::new(x + PANEL, y + FIN), Point2::new(x, y + FIN)]];
+                            let rectangle = FIN + grid_origin(index, BAY).to_vec2();
+                            let profile = [rectangle.path_elements(0.0).filter_map(|element| element.end_point()).map(|Point { x, y }| Point2::new(x, y))];
                             Body::Solid(must(must(Solid::extrude(profile, -6.0, Extrusion { .. }, None)).ok_or("fin profile extrudes to a solid")))
                         })
                         .collect(),
@@ -246,10 +253,10 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         |(_, fins), cut| {
             let cut = cut.as_ref().map_err(Refused::joining("sections refused the view"))?;
             Refused::equal(cut.len(), *fins, "one section per fin")?;
-            Refused::unless(cut.iter().map(|(body, _)| body).all_unique(), "each fin cuts once")?;
+            Refused::unless(cut.iter().map(|&(body, _)| body).sorted_unstable().eq(0..*fins), "each fin cuts once")?;
             cut.iter().try_for_each(|(_, region)| {
-                Refused::near(region.area().abs(), PANEL * FIN, 1.0e-6, "section area equals the fin profile")?;
-                Refused::near(region.perimeter(TOLERANCE.get()), 2.0 * (PANEL + FIN), 1.0e-6, "cut length equals the fin perimeter")
+                Refused::near(region.area().abs(), FIN.area(), 1.0e-6, "section area equals the fin profile")?;
+                Refused::near(region.perimeter(TOLERANCE.get()), FIN.perimeter(0.0), 1.0e-6, "cut length equals the fin perimeter")
             })?;
             Ok(digest([cut.len().to_le_bytes()]))
         },

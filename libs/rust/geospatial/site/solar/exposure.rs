@@ -1,18 +1,17 @@
 use core::borrow::Borrow;
 use core::hash::BuildHasher;
-use core::iter;
 use core::num::NonZero;
 use core::ops::{Bound, ControlFlow};
 use std::collections::HashMap;
 use std::hash::RandomState;
 
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use nalgebra::{Point3, UnitQuaternion, UnitVector3};
 use ndarray::{Array1, Array2, Axis, ShapeBuilder as _};
 use nonempty_collections::nev;
-use rasm_proximity::rays::{occluded, reduce_crossings};
+use rasm_proximity::rays::{Hit, map_batch};
 use rasm_proximity::{Assembly, ProximityError};
-use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+use rayon::iter::{IndexedParallelIterator, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use strict_num::NormalizedF64;
 use typed_floats::tf64::PositiveFinite;
 use uom::si::f64::{Ratio, Time};
@@ -55,12 +54,13 @@ where S: BuildHasher + Sync
 {
     pub fn incidence(&self, sensors: &[Sensor], directions: &[UnitVector3<f64>]) -> Result<Array2<f64>, SiteError> {
         refused(directions.iter().positions(|direction| !finite(direction.as_slice())).map(Input::Direction))?;
+        let sensors = self.offset_sensors(sensors);
         let mut matrix = Array2::zeros((sensors.len(), directions.len()).f());
         matrix
             .axis_iter_mut(Axis(1))
             .into_par_iter()
             .zip(directions)
-            .try_for_each(|(mut column, &direction)| self.exposed(sensors, direction).map(|values| iter::zip(&mut column, values).for_each(|(cell, (share, cosine))| *cell = share * cosine)))?;
+            .try_for_each(|(mut column, &direction)| self.expose(&sensors, direction, column.axis_iter_mut(Axis(0)).into_par_iter(), |cell, share, cosine| *cell.into_scalar() = share * cosine))?;
         Ok(matrix)
     }
 
@@ -89,41 +89,48 @@ where S: BuildHasher + Sync
         Ok(received.mapv(|received| Ratio::new::<ratio>(received / horizontal)))
     }
 
-    fn accumulated(&self, sensors: &[Sensor], weights: impl IntoIterator<Item = Result<(UnitVector3<f64>, f64), SiteError>>, response: impl Fn(f64) -> f64) -> Result<(Array1<f64>, f64), SiteError> {
-        weights.into_iter().filter_ok(|(direction, _)| direction.z > 0.0).try_fold((Array1::zeros(sensors.len()), 0.0), |(mut total, horizontal), weighted| {
+    fn accumulated(
+        &self,
+        sensors: &[Sensor],
+        weights: impl IntoIterator<Item = Result<(UnitVector3<f64>, f64), SiteError>>,
+        response: impl Fn(f64) -> f64 + Sync,
+    ) -> Result<(Array1<f64>, f64), SiteError> {
+        let sensors = self.offset_sensors(sensors);
+        let mut total = Array1::zeros(sensors.len());
+        let horizontal = weights.into_iter().filter_ok(|(direction, _)| direction.z > 0.0).try_fold(0.0, |horizontal, weighted| {
             let (direction, weight) = weighted?;
-            iter::zip(&mut total, self.exposed(sensors, direction)?).for_each(|(sum, (share, cosine))| *sum = (response(cosine) * share).mul_add(weight, *sum));
-            Ok((total, response(direction.z).mul_add(weight, horizontal)))
-        })
+            self.expose(&sensors, direction, total.axis_iter_mut(Axis(0)).into_par_iter(), |cell, share, cosine| {
+                let sum = cell.into_scalar();
+                *sum = (response(cosine) * share).mul_add(weight, *sum);
+            })?;
+            Ok::<_, SiteError>(response(direction.z).mul_add(weight, horizontal))
+        })?;
+        Ok((total, horizontal))
     }
 
-    fn exposed(&self, sensors: &[Sensor], direction: UnitVector3<f64>) -> Result<impl Iterator<Item = (f64, f64)>, ProximityError> {
+    fn offset_sensors(&self, sensors: &[Sensor]) -> Vec<Sensor> { sensors.iter().map(|&sensor| Sensor { point: sensor.point + sensor.normal.into_inner() * self.offset.get(), ..sensor }).collect() }
+
+    fn expose<T>(&self, sensors: &[Sensor], direction: UnitVector3<f64>, output: impl IndexedParallelIterator<Item = T>, write: impl Fn(T, f64, f64) + Sync) -> Result<(), ProximityError>
+    where T: Send {
         let Self { assembly, translucent, offset } = *self;
-        let rays = sensors.par_iter().map(move |&Sensor { point, normal }| {
-            let reach = match normal.dot(&direction) {
+        let rays = sensors.par_iter().zip(output).map(move |(&Sensor { point, normal }, cell)| {
+            let cosine = normal.dot(&direction);
+            let reach = match cosine {
                 cosine if cosine > 0.0 => (Bound::Unbounded, Bound::Unbounded),
                 _ => (Bound::Included(offset), Bound::Excluded(offset)),
             };
-            (point + normal.into_inner() * offset.get(), direction, reach)
+            ((cell, cosine.max(0.0)), (point, direction, reach))
         });
-        let shares = match translucent.len() {
-            0 => Either::Left(occluded(assembly, rays)?.into_iter().map(|shaded| f64::from(!shaded))),
-            _ => Either::Right(
-                reduce_crossings(
-                    assembly,
-                    rays,
-                    || 1.0,
-                    |share, hit| {
-                        let next = share * translucent.get(&hit.element).copied().map_or_default(NormalizedF64::get);
-                        match next {
-                            0.0 => ControlFlow::Break(next),
-                            _ => ControlFlow::Continue(next),
-                        }
-                    },
-                )?
-                .into_iter(),
-            ),
+        let transmit = |share, hit: Hit| match share * translucent.get(&hit.element).copied().map_or_default(NormalizedF64::get) {
+            0.0 => ControlFlow::Break(0.0),
+            passed => ControlFlow::Continue(passed),
         };
-        Ok(shares.zip(sensors.iter().map(move |Sensor { normal, .. }| normal.dot(&direction).max(0.0))))
+        let shares = match translucent.len() {
+            0 => map_batch(assembly, rays, |(cell, cosine), ray| write(cell, f64::from(!ray.occluded()), cosine)),
+            _ => map_batch(assembly, rays, |(cell, cosine), ray| match ray.crossings().try_fold(1.0, transmit) {
+                ControlFlow::Break(share) | ControlFlow::Continue(share) => write(cell, share, cosine),
+            }),
+        };
+        shares.map(|_| ())
     }
 }

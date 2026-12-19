@@ -13,6 +13,11 @@ pub struct Rate(Frequency);
 
 impl Rate {
     pub(super) fn matched(self, other: Self) -> Result<Self, SpectraError> { (self == other).then_some(self).ok_or(SpectraError::Rates { rates: [self, other] }) }
+
+    pub(super) fn cycles(self, frequency: Frequency) -> f64 {
+        let (frequency, rate) = (frequency.value, self.into_inner().value);
+        frequency.abs().rem_euclid(rate).copysign(frequency) / rate
+    }
 }
 
 #[nutype::nutype(
@@ -25,6 +30,10 @@ impl Rate {
     derive(Debug, Clone, PartialEq, Deref)
 )]
 pub struct Samples(Array1<f64>);
+
+impl Samples {
+    pub(super) fn peak(&self) -> f64 { self.iter().map(|sample| sample.abs()).fold(0.0, f64::max) }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {

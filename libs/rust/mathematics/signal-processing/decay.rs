@@ -12,6 +12,7 @@ use uom::si::frequency::hertz;
 use uom::si::ratio::ratio;
 use uom::si::time::second;
 
+use crate::convolution::{Boundary, Product, convolve};
 use crate::{Lagged, Rate, Samples, Series, SpectraError};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -57,9 +58,9 @@ pub struct Lateral {
 impl Decay {
     pub fn new(response: &Series, truncation: Option<Lundeby>) -> Result<Self, SpectraError> {
         const ONSET: f64 = 1.0e-2;
-        let peak = response.samples.iter().map(|sample| sample.abs()).max_by(f64::total_cmp).filter(|&peak| peak > 0.0).ok_or(SpectraError::Silent)?;
-        let padding = response.samples.iter().rev().take_while(|&&sample| sample == 0.0).count();
-        let powers = response.samples.iter().take(response.samples.len() - padding).map(|sample| (sample / peak).powi(2));
+        let peak = response.samples.peak();
+        let signal_end = response.samples.iter().rposition(|&sample| sample != 0.0).ok_or(SpectraError::Silent)?;
+        let powers = response.samples.iter().take(signal_end + 1).map(|sample| (sample / peak).powi(2));
         let onset = powers.clone().take_while(|&power| power < ONSET).count();
         let squared = powers.skip(onset).collect::<Array1<f64>>();
         let crossing = |noise: f64, [intercept, slope]: [f64; 2]| (level(noise) - intercept) / slope;
@@ -157,12 +158,19 @@ impl Decay {
         let [omni, _] = split(self, window.end)?;
         let late = energy_level(figure.samples.iter().skip(end), figure.rate).ok_or(SpectraError::Split { early: window.end })?;
         (omni > 0.0).ok_or(SpectraError::Split { early: window.end })?;
-        let segment = figure.samples.iter().enumerate().take(end).skip(start).map(|(index, sample)| (index, sample / self.peak));
-        Ok(Lateral {
-            fraction: Ratio::new::<ratio>(segment.clone().map(|(_, sample)| sample.powi(2)).sum::<f64>() / omni),
-            cosine: Ratio::new::<ratio>(segment.filter_map(|(index, sample)| self.energy.get(index - self.onset).map(|power| (sample * power.sqrt()).abs())).sum::<f64>() / omni),
-            level: late - free,
-        })
+        let [fraction, cosine] = figure
+            .samples
+            .iter()
+            .enumerate()
+            .take(end)
+            .skip(start)
+            .fold([0.0; 2], |[fraction, cosine], (index, sample)| {
+                let normalized = sample / self.peak;
+                let aligned = self.energy.get(index - self.onset).map_or(0.0, |power| (normalized * power.sqrt()).abs());
+                [normalized.mul_add(normalized, fraction), cosine + aligned]
+            })
+            .map(|value| Ratio::new::<ratio>(value / omni));
+        Ok(Lateral { fraction, cosine, level: late - free })
     }
 
     pub fn interaural(&self, left: &Series, right: &Series, window: Range<Time>, maximum_lag: Duration) -> Result<Ratio, SpectraError> {
@@ -188,9 +196,20 @@ impl Decay {
             let overlap = tail.len() - lag;
             head.slice_axis(Axis(0), Slice::from(..overlap)).dot(&tail.slice_axis(Axis(0), Slice::from(lag..))).abs()
         };
-        let [left, right] = [left.view(), right.view()];
-        let peak = (1..=reach).fold(left.dot(&right).abs(), |peak, lag| peak.max(correlation(lag, left, right)).max(correlation(lag, right, left)));
-        Ok(Ratio::new::<ratio>((peak / left_norm / right_norm).min(1.0)))
+        let length = end - start;
+        let normalized = match reach {
+            reach if reach > 3 * length.ilog2() as usize => {
+                let [left, right] = [(left, left_norm), (right, right_norm)]
+                    .try_map(|(samples, norm)| Samples::try_new(samples.into_owned().mapv_into(|sample| sample / norm)).map(|samples| Series { rate, samples }))?;
+                let response = convolve(&left, &right, Product::Correlation, Boundary { .. })?;
+                response.series.samples.iter().skip(length - 1 - reach).take(2 * reach + 1).map(|sample| sample.abs()).fold(0.0, f64::max)
+            }
+            _ => {
+                let [left, right] = [left.view(), right.view()];
+                (1..=reach).fold(left.dot(&right).abs(), |peak, lag| peak.max(correlation(lag, left, right)).max(correlation(lag, right, left))) / left_norm / right_norm
+            }
+        };
+        Ok(Ratio::new::<ratio>(normalized.min(1.0)))
     }
 }
 
@@ -223,7 +242,10 @@ fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
         .samples
         .get(index)
         .map_or_else(|| decay.attenuation.map_or(0.0, |slope| decay.remainder * (slope * (boundary - decay.energy.len() as f64)).exp()), |fraction| fraction * decay.total);
-    let prior = if late > decay.total / 2.0 && index < decay.energy.len() { decay.energy.slice_axis(Axis(0), Slice::from(..index)).sum() } else { decay.total - late };
+    let prior = match index {
+        index if index < decay.energy.len() && late > decay.total / 2.0 => decay.energy.slice_axis(Axis(0), Slice::from(..index)).sum(),
+        _ => decay.total - late,
+    };
     Ok([prior, late])
 }
 

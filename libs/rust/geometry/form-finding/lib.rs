@@ -1,4 +1,4 @@
-#![feature(control_flow_into_value, mut_restriction, try_blocks_heterogeneous)]
+#![feature(mut_restriction)]
 
 pub mod densities;
 mod errors;

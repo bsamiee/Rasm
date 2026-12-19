@@ -10,7 +10,8 @@ use serde_with::de::DeserializeAsWrap;
 use serde_with::ser::SerializeAsWrap;
 use serde_with::serde_as;
 use statrs::consts::EULER_MASCHERONI;
-use statrs::statistics::Statistics as _;
+use statrs::distribution::{ContinuousCDF as _, Gumbel};
+use statrs::statistics::{Accumulate as _, OnlineVariance};
 use uom::si::available_energy::joule_per_kilogram;
 use uom::si::f64::{Angle, AvailableEnergy, Frequency, Ratio, TemperatureInterval, ThermodynamicTemperature, Time, Velocity};
 use uom::si::ratio::ratio;
@@ -159,10 +160,7 @@ where S: AsRef<Place> {
         .records
         .iter()
         .map(|hour| -> Result<_, WeatherError> {
-            let state = match (hour.dry_bulb, hour.relative_humidity, hour.pressure) {
-                (Some(dry_bulb), Some(humidity), Some(pressure)) => psychrometrics(dry_bulb, humidity, pressure)?,
-                (None | Some(_), None | Some(_), None | Some(_)) => None,
-            };
+            let state = hour.dry_bulb.zip(hour.relative_humidity).zip(hour.pressure).map(|((air, humidity), pressure)| psychrometrics(air, humidity, pressure)).transpose()?.flatten();
             Ok((local(hours, hour), hour, state))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -204,20 +202,27 @@ where S: AsRef<Place> {
         humidity_ratio: coincident(&dew, share, band, humidity_ratio).map(Ratio::new::<ratio>),
         dry_bulb: temperature(coincident(&dew, share, band, dry_bulb)),
     };
-    let yearly = samples
+    let extremes = samples
         .iter()
-        .into_group_map_by(|sample| sample.0.year())
+        .filter_map(|sample| dry_bulb(sample).map(|air| (sample.0.year(), [air; 2])))
+        .into_grouping_map()
+        .reduce(|[low, high], _, [air, _]| [low.min(air), high.max(air)])
         .into_iter()
         .sorted_by_key(|&(year, _)| year)
-        .filter_map(|(_, year)| year.into_iter().filter_map(dry_bulb).minmax_by(f64::total_cmp).into_option())
-        .collect_vec();
-    let [highs, lows] = [yearly.iter().map(|&(_, high)| high).collect_vec(), yearly.iter().map(|&(low, _)| low).collect_vec()];
-    let [mean_high, mean_low] = [&highs, &lows].map(|values| (!values.is_empty()).then(|| values.mean()));
-    let [spread_high, spread_low] = [&highs, &lows].map(|values| (values.len() > 1).then(|| values.std_dev()));
+        .fold([OnlineVariance::default(), OnlineVariance::default()], |[highs, lows], (_, [low, high])| [highs.push(high), lows.push(low)]);
+    let means = extremes.each_ref().map(OnlineVariance::mean);
+    let spreads = extremes.each_ref().map(OnlineVariance::std_dev);
+    let distributions = core::array::from_fn(|index| {
+        let direction = [1.0, -1.0][index];
+        let mean = means[index]?;
+        let scale = spreads[index]? * (6.0_f64.sqrt() / PI);
+        Some((mean, direction, Gumbel::new(scale.mul_add(-EULER_MASCHERONI, direction * mean), scale).ok()))
+    });
     let returned = |period: f64| {
-        let factor = -(6.0_f64.sqrt() / PI) * (EULER_MASCHERONI + (period / (period - 1.0)).ln().ln());
-        [(mean_high, spread_high, 1.0), (mean_low, spread_low, -1.0)].map(|(mean, spread, direction): (Option<f64>, Option<f64>, f64)| {
-            mean.zip(spread).map(|(mean, spread)| ThermodynamicTemperature::new::<kelvin>((direction * factor).mul_add(spread, mean)))
+        distributions.map(|distribution| {
+            let (mean, direction, fitted) = distribution?;
+            let return_level = fitted.map_or(mean, |fitted| direction * fitted.inverse_cdf((period - 1.0) / period));
+            Some(ThermodynamicTemperature::new::<kelvin>(return_level))
         })
     };
     Ok(Design {
@@ -242,11 +247,7 @@ where S: AsRef<Place> {
         extremes: Extremes {
             wind: WIND.map(|share| velocity(level(&winds, share))),
             wet_bulb: temperature(wet.last().map(|&(value, _)| value)),
-            dry_bulb: Annual {
-                mean: [temperature(mean_high), temperature(mean_low)],
-                deviation: [spread_high, spread_low].map(|spread| spread.map(TemperatureInterval::new::<temperature_interval::kelvin>)),
-                returns: RETURNS.map(returned),
-            },
+            dry_bulb: Annual { mean: means.map(temperature), deviation: spreads.map(|spread| spread.map(TemperatureInterval::new::<temperature_interval::kelvin>)), returns: RETURNS.map(returned) },
         },
     })
 }
@@ -254,13 +255,15 @@ where S: AsRef<Place> {
 pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error> {
     let missing = |field: &str| matches!(field, "N/A" | "N_A");
     let normalized = record.iter().any(missing).then(|| {
-        record
+        let mut normalized = record
             .iter()
             .map(|field| match field {
                 absent if missing(absent) => "",
                 value => value,
             })
-            .collect::<StringRecord>()
+            .collect::<StringRecord>();
+        normalized.set_position(record.position().cloned());
+        normalized
     });
     let record = normalized.as_ref().unwrap_or(record);
     macro_rules! measure {

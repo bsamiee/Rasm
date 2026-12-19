@@ -3,14 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use itertools::Itertools as _;
 use ordered_float::OrderedFloat;
-use petgraph::Undirected;
 use petgraph::algo::kosaraju_scc;
 use petgraph::graphmap::UnGraphMap;
 use petgraph::visit::{EdgeRef as _, IntoNeighborsDirected, Visitable};
 use rustworkx_core::connectivity::{articulation_points, connected_components, stoer_wagner_min_cut};
 use typed_floats::tf64::PositiveFinite;
 
-use super::{Network, compact, indexed};
+use super::Network;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -74,11 +73,25 @@ where G: Network {
 #[must_use]
 pub fn min_cut<G>(graph: G, weight: impl Fn(G::EdgeRef) -> PositiveFinite) -> Option<Cut<G::NodeId, G::EdgeId>>
 where G: Network {
-    let network = compact(graph, &indexed(graph), |edge| (OrderedFloat(weight(edge).get()), edge.id())).into_edge_type::<Undirected>();
-    let cut = stoer_wagner_min_cut(&network, |edge| Ok::<_, !>(edge.weight().0)).into_ok();
+    let mut network = UnGraphMap::<_, _>::new();
+    graph.node_identifiers().sorted_unstable().for_each(|node| {
+        network.add_node(node);
+    });
+    let links = graph
+        .edge_references()
+        .map(|edge| (cmp::minmax(edge.source(), edge.target()), OrderedFloat(weight(edge).get())))
+        .filter(|([left, right], _)| left != right)
+        .into_grouping_map()
+        .sum()
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    links.into_iter().for_each(|([left, right], capacity)| {
+        network.add_edge(left, right, capacity);
+    });
+    let cut = stoer_wagner_min_cut(&network, |edge| Ok::<_, !>(*edge.weight())).into_ok();
     cut.map(|(OrderedFloat(value), side)| {
         let side = side.into_iter().collect::<BTreeSet<_>>();
-        let edges = network.edge_references().filter(|edge| side.contains(&edge.source()) != side.contains(&edge.target())).map(|edge| edge.weight().1).collect();
-        Cut { value, side: side.into_iter().map(|node| network[node]).collect(), edges }
+        let edges = graph.edge_references().filter(|edge| side.contains(&edge.source()) != side.contains(&edge.target())).map(|edge| edge.id()).collect();
+        Cut { value, side, edges }
     })
 }

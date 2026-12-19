@@ -1,6 +1,7 @@
 use core::num::NonZero;
 use core::ops::ControlFlow;
-use core::{iter, mem};
+use core::pin::pin;
+use core::{future, iter, mem};
 use std::collections::VecDeque;
 use std::error::Report;
 use std::io::{self, Write};
@@ -10,13 +11,15 @@ use std::{panic, thread};
 
 use clap::builder::Styles;
 use crossterm::cursor::Show;
-use crossterm::event::{DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event, KeyEvent};
+use crossterm::event::{DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event, EventStream};
 #[cfg(unix)]
 use crossterm::event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use crossterm::queue;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use futures::future::Either;
-use futures::{Stream, executor};
+use futures::{Stream, StreamExt as _, executor, stream};
+use futures_channel::mpsc;
+use futures_core::stream::BoxStream;
 use itertools::Itertools as _;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
@@ -29,6 +32,9 @@ use ratatui::{DefaultTerminal, Terminal};
 use ratatui_core::style::Style;
 #[cfg(unix)]
 use rustix::process::{Signal, kill_current_process_group};
+use sysexits::ExitCode;
+use tokio::time::{self, MissedTickBehavior};
+use tokio_stream::wrappers::IntervalStream;
 use tracing_log::AsTrace as _;
 use tui_logger::{LevelFilter, TuiLoggerWidget, TuiWidgetEvent, TuiWidgetState};
 use validated::Validated;
@@ -71,7 +77,57 @@ impl Write for &Held {
 impl Held {
     pub(super) fn new(depth: NonZero<usize>, modes: &'static [Mode]) -> Self { Self { active: Mutex::default(), depth, modes } }
 
-    pub(super) fn open<'held>(self: &'held Arc<Self>, filter: &'held Filter, level: LevelFilter) -> (Screen<'held>, io::Result<DefaultTerminal>) {
+    pub(super) fn interact<P>(
+        self: &Arc<Self>,
+        program: P,
+        items: impl Stream<Item = Result<P::Item, P::Error>>,
+        mut signals: BoxStream<'static, ()>,
+        filter: &Filter,
+        level: LevelFilter,
+        styles: Styles,
+    ) -> Result<ExitCode, NEVec<P::Error>>
+    where
+        P: Program,
+    {
+        const BATCH: usize = 256;
+        let mut ticks = time::interval(P::REFRESH);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let (mut screen, entering) = self.open(filter, level);
+        let outcome = entering.map_err(|source| NEVec::new(P::Error::from(failed(Operation::Enter)(source)))).and_then(|terminal| {
+            let (effects, requested) = mpsc::unbounded();
+            let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
+            let mut inputs = pin!(
+                stream::select(
+                    EventStream::new().map(|event| event.map(Input::Event).map_err(Either::Left)),
+                    stream::select(
+                        stream::select(items.map(delivered).chain(stream::once(future::ready(Ok(Input::End)))), requested.flatten_unordered(None).map(delivered)),
+                        IntervalStream::new(ticks).map(|instant| Ok(Input::Tick(instant.into_std()))),
+                    ),
+                )
+                .take_until(signals.next())
+                .ready_chunks(BATCH)
+            );
+            Session {
+                terminal,
+                program,
+                pane: None,
+                level,
+                logs: TuiWidgetState::new().set_default_display_level(level),
+                filter,
+                styles,
+                effects: Effects(effects),
+                #[cfg(unix)]
+                held: self,
+                failures: Vec::new(),
+            }
+            .run(inputs.as_mut())
+            .map(|()| inputs.get_ref().is_stopped())
+        });
+        let released = screen.close().map_err(|sources| sources.into_nonempty_iter().map(P::Error::from).collect());
+        outcome.map_or_else(Validated::Fail, Validated::Good).map2(released.map_or_else(Validated::Fail, Validated::Good), |stopped, ()| if stopped { ExitCode::TempFail } else { ExitCode::Ok }).ok()
+    }
+
+    fn open<'held>(self: &'held Arc<Self>, filter: &'held Filter, level: LevelFilter) -> (Screen<'held>, io::Result<DefaultTerminal>) {
         let (owner, held) = (thread::current_id(), Arc::downgrade(self));
         panic::update_hook(move |hook, info| {
             let screen = (cfg!(panic = "abort") || thread::current_id() == owner).then(|| held.upgrade()).flatten();
@@ -117,14 +173,14 @@ impl Held {
     }
 }
 
-pub(super) struct Screen<'held> {
+struct Screen<'held> {
     held: Option<&'held Held>,
     filter: &'held Filter,
     level: LevelFilter,
 }
 
 impl Screen<'_> {
-    pub(super) fn close(&mut self) -> Result<(), NEVec<ScreenError>> {
+    fn close(&mut self) -> Result<(), NEVec<ScreenError>> {
         self.held.take().map_or(Ok(()), |held| {
             reloaded(self.filter, self.level);
             held.release().map_err(|sources| sources.into_nonempty_iter().map(failed(Operation::Leave)).collect())
@@ -136,24 +192,24 @@ impl Drop for Screen<'_> {
     fn drop(&mut self) { reported(self.close().err().into_iter().flatten()); }
 }
 
-pub(super) struct Session<'screen, P>
+struct Session<'screen, P>
 where P: Program
 {
-    pub(super) terminal: DefaultTerminal,
-    pub(super) program: P,
-    pub(super) pane: Option<Pane>,
-    pub(super) level: LevelFilter,
-    pub(super) logs: TuiWidgetState,
-    pub(super) filter: &'screen Filter,
-    pub(super) styles: Styles,
-    pub(super) effects: Effects<P::Item, P::Error>,
+    terminal: DefaultTerminal,
+    program: P,
+    pane: Option<Pane>,
+    level: LevelFilter,
+    logs: TuiWidgetState,
+    filter: &'screen Filter,
+    styles: Styles,
+    effects: Effects<P::Item, P::Error>,
     #[cfg(unix)]
-    pub(super) held: &'screen Held,
-    pub(super) failures: Vec<P::Error>,
+    held: &'screen Held,
+    failures: Vec<P::Error>,
 }
 
 impl<P: Program> Session<'_, P> {
-    pub(super) fn run<B>(mut self, batches: impl Stream<Item = B> + Unpin) -> Result<(), NEVec<P::Error>>
+    fn run<B>(mut self, batches: impl Stream<Item = B> + Unpin) -> Result<(), NEVec<P::Error>>
     where B: IntoIterator<Item = Result<Input<P::Action, P::Item>, Either<io::Error, P::Error>>> {
         _ = executor::block_on_stream(batches).try_for_each(|batch| self.batch(batch));
         NEVec::try_from_vec(self.failures).map_or(Ok(()), Err)
@@ -174,11 +230,9 @@ impl<P: Program> Session<'_, P> {
             .terminal
             .draw(|frame| {
                 let styles = &self.styles;
-                let rows = keymap::resolved(self.program.keys())
-                    .map(|row| (keymap::active(&row.action, self.pane), row))
-                    .filter(|&(active, _)| active || self.pane == Some(Pane::Keys))
-                    .unique_by(|(active, row)| (KeyEvent::from(&**row), *active))
-                    .map(|(active, row)| (if row.modifiers.is_empty() { row.code.to_string() } else { format!("{}+{}", row.modifiers, row.code) }, row.action.to_string(), active))
+                let rows = keymap::resolved(self.program.keys(), self.pane)
+                    .unique_by(|(chord, _, active)| (*chord, *active))
+                    .map(|(_, row, active)| (row.chord().to_string(), row.action.to_string(), active))
                     .collect::<Vec<_>>();
                 let toned = |active: bool, &style: &anstyle::Style| {
                     if active { style } else { *styles.get_placeholder() }
@@ -254,7 +308,7 @@ impl<P: Program> Session<'_, P> {
             .as_key_event()
             .filter(|key| !key.is_release())
             .map(keymap::normalized)
-            .and_then(|pressed| keymap::resolved(self.program.keys()).find(|row| keymap::active(&row.action, self.pane) && KeyEvent::from(&**row) == pressed).map(|row| row.into_owned().action));
+            .and_then(|pressed| keymap::resolved(self.program.keys(), self.pane).find_map(|(chord, row, active)| (active && chord == pressed).then(|| row.into_owned().action)));
         match bound {
             Some(Action::Quit) => ControlFlow::Break(()),
             #[cfg(unix)]
@@ -289,7 +343,7 @@ impl<P: Program> Session<'_, P> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn failed(operation: Operation) -> impl Fn(io::Error) -> ScreenError { move |source| ScreenError::Terminal { operation, source } }
+fn failed(operation: Operation) -> impl Fn(io::Error) -> ScreenError { move |source| ScreenError::Terminal { operation, source } }
 
 fn reported(errors: impl IntoIterator<Item = ScreenError>) { errors.into_iter().for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed")); }
 

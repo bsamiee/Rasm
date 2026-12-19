@@ -30,12 +30,14 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
 </ProjectExtension>"#;
     let xsd = r#"<?xml version="1.0" encoding="UTF-8"?>
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:simpleType name="TopicType">
-    <xs:restriction base="xs:string">
-      <xs:enumeration value="Issue"/>
-      <xs:enumeration value="Request"/>
-    </xs:restriction>
-  </xs:simpleType>
+  <xs:redefine schemaLocation="markup.xsd">
+    <xs:simpleType name="TopicType">
+      <xs:restriction base="TopicType">
+        <xs:enumeration value="Issue"/>
+        <xs:enumeration value="Request"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:redefine>
   <xs:simpleType name="TopicStatus">
     <xs:restriction base="xs:string">
       <xs:enumeration value="Active"/>

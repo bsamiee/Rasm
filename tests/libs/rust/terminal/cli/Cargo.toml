@@ -6,6 +6,9 @@ edition.workspace = true
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
+[lib]
+path = "lib.rs"
+
 [[bin]]
 name  = "cli-fixture"
 path  = "command/fixture.rs"
@@ -37,6 +40,7 @@ path = "cli.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
+camino               = { workspace = true, public = true }
 clap                 = { workspace = true }
 crossterm            = { workspace = true }
 derive_more          = { workspace = true }
@@ -49,12 +53,11 @@ serde                = { workspace = true, features = ["rc"] }
 serde_json           = { workspace = true }
 sysexits             = { workspace = true }
 thiserror            = { workspace = true }
-tokio                = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt", "signal", "time"] }
+tokio                = { workspace = true, public = true, features = ["io-std", "io-util", "macros", "process", "rt", "signal", "time"] }
 tracing              = { workspace = true }
 tracing-subscriber   = { workspace = true }
 
 [dev-dependencies]
-camino              = { workspace = true }
 csv                 = { workspace = true }
 fs-err              = { workspace = true, features = ["tokio"] }
 insta               = { workspace = true }
@@ -63,7 +66,7 @@ rasm-testing        = { workspace = true }
 rstest              = { workspace = true }
 serde_path_to_error = { workspace = true }
 tempfile            = { workspace = true }
-tokio               = { workspace = true, features = ["sync"] }
+tokio               = { workspace = true, features = ["net", "sync"] }
 tokio-test          = { workspace = true }
 toml                = { workspace = true }
 

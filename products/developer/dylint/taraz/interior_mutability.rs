@@ -1,6 +1,2 @@
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod interior_mutable_static;
-mod needless_cell;
-
-rules! { Passes<'tcx>; interior_mutable_static<'tcx>, needless_cell }
+pub(super) mod interior_mutable_static;
+pub(super) mod needless_cell;

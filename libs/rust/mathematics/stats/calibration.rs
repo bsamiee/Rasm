@@ -5,7 +5,7 @@ use core::ops::ControlFlow;
 use std::collections::HashMap;
 
 use average::{Mean, Variance};
-use itertools::Itertools as _;
+use itertools::{EitherOrBoth, Itertools as _};
 use nalgebra::{DMatrix, DMatrixView};
 use nonempty_collections::{NEBTreeMap, NEVec, NonEmptyIterator as _};
 use num_complex::Complex64;
@@ -137,7 +137,7 @@ where
         .collect::<Validated<Vec<_>, StatsError>>()
         .ok()?;
     let coordinates = space.values().into_iter().map(|&bounds| (bounds, (bounds.last - bounds.start).ln())).collect::<Vec<_>>();
-    let constrain = |(z, &(bounds, log_span)): (f64, &(Bounds, f64))| bounded(z, bounds, log_span).0;
+    let span = settings.hint_num_tune().saturating_add(settings.hint_num_draws());
     positions
         .into_par_iter()
         .map(|(chain, position)| -> Result<Trace, StatsError> {
@@ -147,21 +147,30 @@ where
             let posterior = Posterior { coordinates: &coordinates, density: &density, constrained: vec![0.0; dimensions], jacobians: vec![(0.0, 0.0); dimensions] };
             let mut sampler = settings.new_chain(chain, CpuMath::new(posterior), &mut rng).map_err(failed)?;
             sampler.set_position(&position).map_err(failed)?;
-            let mut draws = Vec::new();
-            let progress = iter::repeat_with(|| sampler.draw().map_err(failed)).take(settings.hint_num_tune().saturating_add(settings.hint_num_draws())).process_results(|drawn| {
-                drawn
-                    .take_while_inclusive(|(_, progress)| stop(progress).is_continue())
-                    .filter(|(_, progress)| !progress.tuning)
-                    .map(|(draw, progress)| {
-                        draws.extend(iter::zip(draw, &coordinates).map(constrain));
-                        progress
-                    })
-                    .collect::<Vec<_>>()
-            })?;
-            Ok(Trace { draws: DMatrix::from_vec(dimensions, progress.len(), draws), progress })
+            iter::repeat_with(|| sampler.draw().map_err(failed)).take(span).process_results(|drawn| retained(drawn, &coordinates, &stop))
         })
         .collect::<Validated<Vec<Trace>, StatsError>>()
         .ok()
+}
+
+fn retained(draws: impl Iterator<Item = (Box<[f64]>, Progress)>, coordinates: &[(Bounds, f64)], stop: impl Fn(&Progress) -> ControlFlow<()>) -> Trace {
+    let dimensions = coordinates.len();
+    let mut samples = Vec::new();
+    let progress: Vec<_> = draws
+        .take_while_inclusive(|(_, progress)| stop(progress).is_continue())
+        .filter(|(_, progress)| !progress.tuning)
+        .scan(None::<Box<[f64]>>, |previous, (draw, progress)| {
+            match previous.as_deref() {
+                Some(prior) if iter::zip(prior, &draw).all(|(left, right)| left.to_bits() == right.to_bits()) => samples.extend_from_within(samples.len() - dimensions..),
+                _ => {
+                    samples.extend(iter::zip(&draw, coordinates).map(|(&z, &(bounds, log_span))| bounded(z, bounds, log_span).0));
+                    *previous = Some(draw);
+                }
+            }
+            Some(progress)
+        })
+        .collect();
+    Trace { draws: DMatrix::from_vec(dimensions, progress.len(), samples), progress }
 }
 
 fn bounded(z: f64, bounds: Bounds, log_span: f64) -> (f64, f64, f64) {
@@ -198,7 +207,6 @@ where K: Ord {
     let stages = padded.ilog2().strict_cast::<usize>();
     let total = half * chains;
     let size = total as f64;
-    let normal = Normal::standard();
     let split = |scores: &mut [f64]| {
         let (within, between): (Mean, Variance) = scores
             .chunks_exact_mut(half)
@@ -210,18 +218,6 @@ where K: Ord {
             .collect();
         let within = within.mean();
         (within, within.mul_add((half - 1) as f64 / half as f64, between.sample_variance()))
-    };
-    let rank = |ordered: &mut [(usize, f64)], scores: &mut [f64]| {
-        ordered.sort_unstable_by(|(_, left), (_, right)| left.total_cmp(right));
-        ordered
-            .chunk_by(|(_, left), (_, right)| left.partial_cmp(right).is_some_and(core::cmp::Ordering::is_eq))
-            .filter_map(|group| ordered.subslice_range(group).map(|range| (group, range)))
-            .for_each(|(group, range)| {
-                let average = f64::midpoint((range.start + 1) as f64, range.end as f64);
-                let score = normal.inverse_cdf((average - 0.375) / (size + 0.25));
-                group.iter().for_each(|&(index, _)| scores[index] = score);
-            });
-        split(scores)
     };
     let mut workspace = None;
     let mut effective = |values: &[f64], (within, plus)| {
@@ -249,11 +245,11 @@ where K: Ord {
         };
         match within {
             variance if variance > 0.0 => {
-                let pairs = iter::once(1.0).chain((1..half).map(autocorrelation)).tuples().take(half / 2).scan(f64::INFINITY, |minimum, (even, odd)| {
-                    let pair = even + odd;
-                    *minimum = minimum.min(pair);
-                    (pair > 0.0).then_some(*minimum)
-                });
+                let pairs =
+                    iter::once(1.0).chain((1..half).map(autocorrelation)).tuples().take(half / 2).map(|(even, odd)| even + odd).take_while(|&pair| pair > 0.0).scan(f64::INFINITY, |minimum, pair| {
+                        *minimum = minimum.min(pair);
+                        Some(*minimum)
+                    });
                 size / 2.0_f64.mul_add(pairs.sum::<f64>(), -1.0).max(size.log10().recip())
             }
             _ => 0.0,
@@ -276,12 +272,17 @@ where K: Ord {
                     value.is_finite().then_some((index, value)).ok_or(StatsError::Draw { trace, dimension, draw })
                 })
                 .process_results(|draws| sorted.extend(draws))?;
-            let bulk = rank(&mut sorted, &mut centered);
+            sorted.sort_unstable_by(|(_, left), (_, right)| left.total_cmp(right));
+            let tied = |left: &(usize, f64), right: &(usize, f64)| left.1.partial_cmp(&right.1).is_some_and(core::cmp::Ordering::is_eq);
+            rank_scores(&mut centered, sorted.chunk_by(tied).map(|group| (group, &[][..])));
+            let bulk = split(&mut centered);
             let ess_bulk = effective(&centered, bulk);
             let neighbors = |lower: u128, upper: u128| Some((sorted[lower.strict_cast::<usize>()].1, sorted[upper.strict_cast::<usize>()].1));
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| type8(total.strict_cast::<u128>(), tail, neighbors).unwrap_or(f64::NAN));
             let [below, above] = [low, high].map(|quantile| {
-                sorted.iter().for_each(|&(index, value)| centered[index] = f64::from(value <= quantile));
+                let (inside, outside) = sorted.split_at(sorted.partition_point(|&(_, value)| value <= quantile));
+                inside.iter().for_each(|&(index, _)| centered[index] = 1.0);
+                outside.iter().for_each(|&(index, _)| centered[index] = 0.0);
                 let moments = split(&mut centered);
                 effective(&centered, moments)
             });
@@ -289,8 +290,12 @@ where K: Ord {
                 f64::INFINITY => 0.5,
                 _ => 1.0,
             };
-            sorted.iter_mut().for_each(|(_, value)| *value = value.mul_add(scale, -median * scale).abs());
-            let [bulk_rhat, folded_rhat] = [bulk, rank(&mut sorted, &mut centered)].map(|(within, plus)| (plus / within).sqrt());
+            sorted.iter_mut().for_each(|(_, value)| *value = value.mul_add(scale, -median * scale));
+            let split_at = sorted.partition_point(|&(_, value)| value.is_sign_negative());
+            let (left, right) = sorted.split_at(split_at);
+            let folded = left.chunk_by(tied).rev().merge_join_by(right.chunk_by(tied), |left, right| (-left[0].1).total_cmp(&right[0].1)).map(EitherOrBoth::or_default);
+            rank_scores(&mut centered, folded);
+            let [bulk_rhat, folded_rhat] = [bulk, split(&mut centered)].map(|(within, plus)| (plus / within).sqrt());
             let rhat = match bulk_rhat.max(folded_rhat) {
                 value if value.is_nan() => f64::INFINITY,
                 value => value,
@@ -298,6 +303,21 @@ where K: Ord {
             Ok((key, Convergence { rhat, ess_bulk, ess_tail: below.min(above) }))
         })
         .collect()
+}
+
+fn rank_scores<'draw>(scores: &mut [f64], groups: impl Iterator<Item = (&'draw [(usize, f64)], &'draw [(usize, f64)])>) {
+    let normal = Normal::standard();
+    let denominator = scores.len() as f64 + 0.25;
+    groups
+        .scan(0, |passed, (left, right)| {
+            let start = *passed + 1;
+            *passed += left.len() + right.len();
+            Some((left, right, f64::midpoint(start as f64, *passed as f64)))
+        })
+        .for_each(|(left, right, rank)| {
+            let score = normal.inverse_cdf((rank - 0.375) / denominator);
+            iter::chain(left, right).for_each(|&(index, _)| scores[index] = score);
+        });
 }
 
 fn add_power(fft: &dyn Fft<f64>, pair: &[f64], buffer: &mut [Complex64], power: &mut [Complex64], scratch: &mut [Complex64]) {

@@ -1,9 +1,9 @@
 use core::panic::Location;
 
 use nonempty_collections::NEVec;
-use rasm_drafting::DraftingError;
 use rasm_drafting::notation::{DenominatorError, IncrementError};
 use rasm_drafting::terminators::IncludedAngleError;
+use rasm_drafting::{DraftingError, Graphics};
 use rasm_drawing::{LineworkError, PositiveLengthError, ResolutionError};
 use ttf_parser::FaceParsingError;
 use typed_floats::InvalidNumber;
@@ -26,6 +26,8 @@ pub(super) enum Failure {
     IncludedAngle(IncludedAngleError),
     Increment(IncrementError),
     Denominator(DenominatorError),
+    #[display("expected one annotation graphic, found {_0:?}")]
+    Graphics(#[error(not(source))] Vec<Graphics>),
     #[display("missing expected value at {_0}")]
     Missing(#[error(not(source))] &'static Location<'static>),
 }

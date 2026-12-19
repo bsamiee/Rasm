@@ -1,7 +1,7 @@
 use core::assert_matches;
 
 use rasm_typst::TypstError;
-use rasm_typst::compilation::{compile, query, selector};
+use rasm_typst::compilation::{compile, query, query_iter, selector};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use typst::Features;
@@ -68,10 +68,13 @@ fn query_decodes_content_fields_by_name_and_retains_document_order() -> Result<(
 #[test]
 fn query_preserves_binary_metadata_not_its_display_representation() -> Result<(), Failure> {
     let source = "#metadata(bytes((1, 2, 3, 255))) <raw>\n";
-    let project = project_at("bytes.typ", source, Features::default())?;
-    let warned = compile::<PagedDocument>(&project)?;
-    let values = query::<PagedDocument, Vec<u8>>(&warned.output, &selector(&project, "<raw>")?).ok()?;
-    assert_eq!(values.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [[1_u8, 2, 3, 255]]);
+    let matches = {
+        let project = project_at("bytes.typ", source, Features::default())?;
+        let wanted = selector(&project, "<raw>")?;
+        query_iter::<_, Vec<u8>>(&compile::<PagedDocument>(&project)?.output, &wanted)
+    };
+    let values = matches.map(|item| item.map(|(_, value)| value)).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(values, [[1_u8, 2, 3, 255]]);
     Ok(())
 }
 

@@ -2,7 +2,7 @@ use core::iter;
 use std::error::Report;
 
 use opentelemetry_semantic_conventions::attribute::{EXCEPTION_MESSAGE, OTEL_STATUS_CODE};
-use serde::Serialize;
+use serde_core::Serialize;
 use serde_core::de::DeserializeOwned;
 use tracing::field::{self, Empty};
 use typst::comemo::Track as _;
@@ -47,8 +47,9 @@ where T: Output {
 
 pub fn selector(world: &dyn DiagnosticWorld, text: &str) -> Result<Selector, TypstError> {
     let mut sink = Sink::new();
+    let compiler_world: &dyn World = world;
     (world.library().routines.eval_string)(
-        (world as &dyn World).track(),
+        compiler_world.track(),
         world.library(),
         sink.track_mut(),
         EmptyIntrospector.track(),
@@ -69,20 +70,24 @@ where
     T: Output,
     R: DeserializeOwned,
 {
+    query_iter(output, selector).collect()
+}
+
+pub fn query_iter<T, R>(output: &T, selector: &Selector) -> impl ExactSizeIterator<Item = Result<(Option<introspection::Location>, R), TypstError>> + use<T, R>
+where
+    T: Output,
+    R: DeserializeOwned,
+{
+    let matches = output.introspector().query(selector);
     let mut encoded = Vec::new();
-    output
-        .introspector()
-        .query(selector)
-        .iter()
-        .enumerate()
-        .map(|(index, content)| {
-            let decoded = match content.to_packed::<MetadataElem>() {
-                Some(metadata) => transfer(&metadata.value, &mut encoded, Some(index)),
-                None => transfer(content, &mut encoded, Some(index)),
-            };
-            decoded.map(|element| (content.location(), element))
-        })
-        .collect()
+    (0..matches.len()).map(move |index| {
+        let content = &matches[index];
+        let decoded = match content.to_packed::<MetadataElem>() {
+            Some(metadata) => transfer(&metadata.value, &mut encoded, Some(index)),
+            None => transfer(content, &mut encoded, Some(index)),
+        };
+        decoded.map(|element| (content.location(), element))
+    })
 }
 
 pub(crate) fn transfer<I, O>(value: &I, buffer: &mut Vec<u8>, element: Option<usize>) -> Result<O, TypstError>

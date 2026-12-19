@@ -33,13 +33,6 @@ use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(PartialEq, Eq, Hash)]
-struct Face {
-    id: u64,
-    index: u32,
-    coordinates: SmallVec<[(Tag, u32); 4]>,
-}
-
 struct Asset<T>(HashMap<usize, (Arc<[u8]>, T)>);
 
 impl<T> Asset<T> {
@@ -52,18 +45,18 @@ impl<T> Asset<T> {
     }
 }
 
-pub(crate) struct Drawing<'options> {
+pub(super) struct Drawing<'options> {
     options: &'options Options,
     trees: Asset<Tree>,
     rasters: Asset<(Raster, HashMap<(u32, u32), Image>)>,
     documents: Asset<(PdfDocument, usize)>,
-    faces: HashMap<Face, Option<Font>>,
+    faces: HashMap<(u64, u32, SmallVec<[(Tag, u32); 4]>), Option<Font>>,
     positioned: Vec<KrillaGlyph>,
     resizer: Resizer,
 }
 
 impl<'options> Drawing<'options> {
-    pub(crate) fn new(options: &'options Options) -> Self {
+    pub(super) fn new(options: &'options Options) -> Self {
         Self { options, trees: Asset(HashMap::new()), rasters: Asset(HashMap::new()), documents: Asset(HashMap::new()), faces: HashMap::new(), positioned: Vec::new(), resizer: Resizer::new() }
     }
 }
@@ -71,12 +64,12 @@ impl<'options> Drawing<'options> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[stacksafe::stacksafe]
-pub(crate) fn draw(
+pub(super) fn draw(
     surface: &mut Surface<'_>,
     elements: &[Element],
     sheet: Rect,
     drawing: &mut Drawing<'_>,
-    leaves: &mut Leaves,
+    leaves: &mut Leaves<'_>,
     subjects: &dyn Fn(usize) -> Subject,
 ) -> Validated<(), (Subject, PdfError)> {
     fn path<I>(elements: I) -> Option<geom::Path>
@@ -128,7 +121,7 @@ pub(crate) fn draw(
                     leaves.graphic(surface);
                     match linetype {
                         None => stroked(surface, centerline.iter(), pen, None),
-                        Some(dashed) => strokes::phases(centerline, dashed, tolerance).into_iter().for_each(|(piece, offset, dashes)| {
+                        Some(dashed) => strokes::phases(centerline, dashed, tolerance).for_each(|(piece, offset, dashes)| {
                             let period = dashes.iter().sum::<f64>();
                             let dash = StrokeDash { array: dashes.iter().map(|length| length.cast::<f32>()).collect(), offset: offset.rem_euclid(period).cast::<f32>() };
                             stroked(surface, piece.iter().copied(), pen, Some(dash));
@@ -179,15 +172,15 @@ fn transform(affine: Affine) -> Transform {
     Transform::from_row(xx, xy, yx, yy, tx, ty)
 }
 
-fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves) -> Result<(), PdfError> {
+fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves<'_>) -> Result<(), PdfError> {
     let index = run.font.index;
     let coordinates = run.variations.iter().map(|variation| (Tag::new(&variation.tag.to_bytes()), variation.value.to_bits())).collect();
     let font = drawing
         .faces
-        .entry(Face { id: run.font.data.id(), index, coordinates })
-        .or_insert_with_key(|face| {
-            let variations = face.coordinates.iter().map(|&(tag, bits)| (tag, f32::from_bits(bits))).collect::<SmallVec<[_; 4]>>();
-            Font::new_variable(Data::from(run.font.data.clone().into_raw_parts().0), face.index, &variations)
+        .entry((run.font.data.id(), index, coordinates))
+        .or_insert_with(|| {
+            let variations = run.variations.iter().map(|variation| (Tag::new(&variation.tag.to_bytes()), variation.value)).collect::<SmallVec<[_; 4]>>();
+            Font::new_variable(Data::from(run.font.data.clone().into_raw_parts().0), index, &variations)
         })
         .clone()
         .ok_or_else(|| PdfError::Font { family: run.family.clone(), index })?;
@@ -207,8 +200,8 @@ fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: Nor
     Ok(())
 }
 
-fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves) -> Result<(), PdfError> {
-    fn enclosed<F>(surface: &mut Surface<'_>, placement: Placement, opacity: NormalizedF64, leaves: &mut Leaves, draw: F)
+fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, opacity: NormalizedF64, drawing: &mut Drawing<'_>, leaves: &mut Leaves<'_>) -> Result<(), PdfError> {
+    fn enclosed<F>(surface: &mut Surface<'_>, placement: Placement, opacity: NormalizedF64, leaves: &mut Leaves<'_>, draw: F)
     where F: FnOnce(&mut Surface<'_>) {
         leaves.graphic(surface);
         surface.push_opacity(normalized(opacity));

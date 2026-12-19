@@ -19,11 +19,8 @@ fn forms<'source>(structure: &lopdf::Document, roots: impl IntoIterator<Item = R
     #[stacksafe::stacksafe]
     fn visit(structure: &lopdf::Document, resources: &Dictionary, found: &mut BTreeSet<ObjectId>) -> Result<(), lopdf::Error> {
         nested(structure, resources, &[XOBJECT])?.into_iter().flat_map(Dictionary::iter).try_for_each(|(_, object)| match structure.dereference(object)? {
-            (Some(id), Object::Stream(form)) if !found.contains(&id) && matches!(entry(structure, &form.dict, SUBTYPE)?, Some(Object::Name(subtype)) if subtype == FORM) => {
-                found.insert(id);
-                let children = nested(structure, &form.dict, &[RESOURCES])?;
-                children.into_iter().try_for_each(|held| visit(structure, held, found))
-            }
+            (Some(id), Object::Stream(form)) if matches!(entry(structure, &form.dict, SUBTYPE)?, Some(Object::Name(subtype)) if subtype == FORM) && found.insert(id) =>
+                nested(structure, &form.dict, &[RESOURCES])?.into_iter().try_for_each(|held| visit(structure, held, found)),
             _ => Ok(()),
         })
     }

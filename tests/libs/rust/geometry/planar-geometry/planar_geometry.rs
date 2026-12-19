@@ -1,4 +1,4 @@
-#![feature(array_try_map, min_adt_const_params)]
+#![feature(array_try_map, deref_patterns, min_adt_const_params)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

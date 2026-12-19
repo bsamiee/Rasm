@@ -1,4 +1,3 @@
-use core::cell::Cell;
 use core::error::Error;
 use core::num::NonZero;
 use std::error::Report;
@@ -15,8 +14,10 @@ use tokio::time;
 use super::breakpoints::{self, BindingUpdate};
 use super::{Core, Debuggee, GRACE, Phase, Suspension};
 use crate::adapter::attach::{Liveness, ProcessObservation};
-use crate::adapter::target::{AttachTarget, Target};
+use crate::adapter::target::Target;
 use crate::errors::DerangError;
+#[cfg(unix)]
+use crate::errors::Fault;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -28,7 +29,7 @@ pub(crate) enum Ending {
     Terminate,
 }
 
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, Clone, derive_more::Display)]
 pub(crate) enum DetachOutcome {
     #[display("ended")]
     Ended,
@@ -41,14 +42,21 @@ pub(crate) enum DetachOutcome {
 }
 
 #[derive(Debug)]
-pub(super) enum Released {
-    Ended,
-    Unwatched,
-    Unread(Arc<DerangError>),
-    Process { observed: ProcessObservation, suspension: Option<Suspension>, resume_fault: Option<Arc<DerangError>> },
+pub(super) struct Released {
+    outcome: DetachOutcome,
+    observed: Option<ProcessObservation>,
 }
 
 impl Released {
+    pub(super) async fn outcome(&self, refresh: bool) -> DetachOutcome {
+        match OptionFuture::from(self.observed.filter(|_| refresh).map(ProcessObservation::refresh)).await {
+            Some(Ok(None)) => DetachOutcome::Ended,
+            Some(Err(error)) => DetachOutcome::Unread(Arc::new(error)),
+            Some(Ok(Some(held))) if matches!(self.outcome, DetachOutcome::Live(_)) => DetachOutcome::Live(held.liveness),
+            Some(Ok(Some(_))) | None => self.outcome.clone(),
+        }
+    }
+
     pub(super) async fn end(session: &Core, ending: Ending) -> Self {
         async fn attempt<T, E>(step: &'static str, work: Option<impl Future<Output = Result<T, E>>>) -> Option<T>
         where E: Error {
@@ -59,23 +67,15 @@ impl Released {
             Ending::Terminate => true,
             Ending::Detach => matches!(session.start.target, Target::Launch(_)),
         };
-        let snapshot = Cell::new((Phase::Detached, Vec::new()));
-        session.state.send_modify(|held| {
+        let (phase, debuggees) = session.state.send_modify(|held| {
             let phase = held.phase.clone();
             (!phase.ended()).then(|| held.phase = Phase::Detached);
             held.containers.clear();
-            snapshot.set((phase, held.debuggees.clone()));
+            (phase, held.debuggees.clone())
         });
-        let (phase, debuggees) = snapshot.into_inner();
         let live = !phase.ended();
-        session.closing.cancel();
-        let pid = match &session.start.target {
-            Target::Attach(AttachTarget::Pid(pid)) => Some(*pid),
-            Target::Launch(_)
-            | Target::Attach(AttachTarget::Address(_) | AttachTarget::Websocket(_) | AttachTarget::Uxp(_) | AttachTarget::Specifier(_) | AttachTarget::Wait(_) | AttachTarget::Core { .. }) =>
-                debuggees.get(session.first_program()).and_then(|debuggee| debuggee.pid),
-        };
-        let released = stream::iter(debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.connection.is_closed()));
+        let pid = session.attached.map(|held| held.pid).or_else(|| debuggees.get(session.first_program()).and_then(|debuggee| debuggee.pid));
+        let released = stream::iter(debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.ended && !debuggee.connection.is_closed()));
         released
             .for_each(async |(index, debuggee)| {
                 let Debuggee { connection, capabilities, threads, .. } = debuggee.as_ref();
@@ -96,29 +96,48 @@ impl Released {
         session.spawned.close();
         session.spawned.wait().await;
         let ended = ends || matches!(phase, Phase::Exited);
-        let exited = OptionFuture::from(pid.map(|pid| attempt("program exit", NonZero::new(pid).filter(|_| ends).map(rasm_cli::process::exited)))).await;
+        let wait = async |target_pid| match session.attached {
+            Some(original) if original.refresh().await?.is_none() => Ok(()),
+            _ => rasm_cli::process::exited(target_pid).await.map_err(DerangError::from),
+        };
+        let exited = attempt("program exit", pid.filter(|_| ends).and_then(NonZero::new).map(wait)).await;
         let suspension = match &phase {
             Phase::Failed(failed) if let DerangError::Died { suspension: Some(suspension), .. } = failed.as_ref() => Some(*suspension),
             Phase::Failed(_) => session.start.language.profile().refused,
             Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited | Phase::Detached => None,
         };
-        match (pid, exited.flatten().map(drop), ended) {
-            (None, _, true) | (Some(_), Some(()), _) => Self::Ended,
-            (None, _, false) => Self::Unwatched,
+        let (outcome, observed) = match (pid, exited, ended) {
+            (None, _, true) | (Some(_), Some(()), _) => (DetachOutcome::Ended, None),
+            (None, _, false) => (DetachOutcome::Unwatched, None),
             (Some(pid), None, _) => {
-                let observed = ProcessObservation::observe(pid).await;
-                let halted = observed.as_ref().ok().copied().flatten().filter(|held| !ends && held.liveness == Liveness::Stopped);
-                let resumed = cfg_select! {
-                    unix => OptionFuture::from(halted.map(ProcessObservation::continued)).await,
-                    _ => halted.and(None),
-                };
-                match (observed, resumed) {
-                    (Err(error), _) | (Ok(_), Some(Ok(Err(error)))) => Self::Unread(Arc::new(error)),
-                    (Ok(None), _) | (Ok(_), Some(Ok(Ok(None)))) => Self::Ended,
-                    (Ok(Some(observed)), None) | (Ok(_), Some(Ok(Ok(Some(observed))))) => Self::Process { observed, suspension, resume_fault: None },
-                    (Ok(Some(observed)), Some(Err(fault))) => Self::Process { observed, suspension, resume_fault: Some(Arc::new(fault)) },
+                let resume = cfg!(unix) && !ends;
+                let current = observe_released(session.attached, pid, resume).await;
+                match current {
+                    Err(error) => (DetachOutcome::Unread(Arc::new(error)), None),
+                    Ok(None) => (DetachOutcome::Ended, None),
+                    Ok(Some((held, resume_fault))) => {
+                        let outcome = resume_fault.map(DetachOutcome::Unread).or_else(|| suspension.map(DetachOutcome::Suspension)).unwrap_or(DetachOutcome::Live(held.liveness));
+                        (outcome, Some(held))
+                    }
                 }
             }
-        }
+        };
+        Self { outcome, observed }
+    }
+}
+
+async fn observe_released(original: Option<ProcessObservation>, pid: u32, resume: bool) -> Result<Option<(ProcessObservation, Option<Arc<DerangError>>)>, DerangError> {
+    let observed = match original {
+        Some(held) => held.refresh().await?,
+        None => ProcessObservation::observe(pid).await?,
+    };
+    match observed.filter(|held| resume && held.liveness == Liveness::Stopped) {
+        #[cfg(unix)]
+        Some(held) => match held.continued().await {
+            Err(error) if matches!(&error, DerangError::Fault(Fault::Signal { .. })) => Ok(Some((held, Some(Arc::new(error))))),
+            Ok(resumed) => Ok(resumed.map(|current| (current, None))),
+            Err(error) => Err(error),
+        },
+        _ => Ok(observed.map(|current| (current, None))),
     }
 }

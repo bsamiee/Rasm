@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use itertools::{Either, Itertools as _};
@@ -8,6 +8,7 @@ use nalgebra::Point3;
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
+use parry3d_f64::utils::HashablePartialEq;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::solid::trimesh;
@@ -33,6 +34,7 @@ pub struct Reduced {
     pub mut(self) pinched: Vec<[u32; 2]>,
     pub mut(self) mesh: TriMesh,
     pub mut(self) error: f64,
+    pub mut(self) source_vertices: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,12 +47,13 @@ pub enum Cloud<'points> {
 
 pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, mesh: &TriMesh) -> Result<Option<Reduced>, MeshError> {
     let Reduction { target_error, triangles, simplifier } = reduction;
-    let indices = mesh.indices().as_flattened();
+    let indices = mesh.flat_indices();
     let target = triangles.saturating_mul(3).min(indices.len());
     let target_error = target_error.map_or(f64::INFINITY, f64::from);
     let mut result_error = 0.0;
     let (mut simplified, error) = {
-        let (positions, scale) = positions(mesh.vertices().iter().copied(), mesh.local_aabb());
+        let (normalize, scale) = normalization(mesh.local_aabb());
+        let positions = mesh.vertices().iter().copied().map(normalize).collect::<Vec<_>>();
         let vertices = adapter(&positions);
         let locks = Vec::from_fn(positions.len(), lock);
         let target_error = target_error / scale;
@@ -68,9 +71,19 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
         [] => Ok(None),
         remaining => {
             meshopt::optimize_vertex_cache_in_place(remaining, mesh.vertices().len());
-            let mesh = trimesh(meshopt::optimize_vertex_fetch(remaining, mesh.vertices()), simplified, mesh.flags(), Operation::Reduce)?;
-            let mut edges = HashSet::with_capacity(mesh.indices().as_flattened().len());
-            let pinched = mesh
+            let mut source_vertices = meshopt::optimize_vertex_fetch(remaining, &(0..mesh.vertices().len().strict_cast::<u32>()).collect::<Vec<_>>());
+            source_vertices.shrink_to_fit();
+            let vertices = source_vertices.iter().map(|index| mesh.vertices()[index.strict_cast::<usize>()]).collect();
+            let reduced = trimesh(vertices, simplified, mesh.flags(), Operation::Reduce)?;
+            let source_vertices = match reduced.vertices().len() {
+                count if count == source_vertices.len() => source_vertices,
+                _ => {
+                    let origins = source_vertices.into_iter().rev().map(|index| (HashablePartialEq::new(mesh.vertices()[index.strict_cast::<usize>()]), index)).collect::<HashMap<_, _>>();
+                    reduced.vertices().iter().map(|&vertex| origins[&HashablePartialEq::new(vertex)]).collect()
+                }
+            };
+            let mut edges = HashSet::with_capacity(reduced.flat_indices().len());
+            let pinched = reduced
                 .indices()
                 .iter()
                 .flat_map(|&[first, second, third]| [[first, second], [second, third], [third, first]])
@@ -79,7 +92,7 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
                 .sorted_unstable()
                 .dedup()
                 .collect();
-            Ok(Some(Reduced { pinched, mesh, error }))
+            Ok(Some(Reduced { pinched, mesh: reduced, error, source_vertices }))
         }
     }
 }
@@ -98,17 +111,18 @@ pub fn reduce_points(cloud: Cloud<'_>, target: usize) -> Vec<u32> {
         0 => Vec::new(),
         target => {
             let points = points.map(|point| Vector::from(point.coords));
-            let (positions, _) = positions(points.clone(), Aabb::from_points(points));
+            let (normalize, _) = normalization(Aabb::from_points(points.clone()));
+            let positions = points.map(normalize).collect::<Vec<_>>();
             meshopt::simplify_points(&adapter(&positions), colors.map(Iterator::collect::<Vec<_>>).as_deref(), color_weight, target)
         }
     }
 }
 
-fn positions(points: impl Iterator<Item = Vector>, bounds: Aabb) -> (Vec<[f32; 3]>, f64) {
+fn normalization(bounds: Aabb) -> (impl Fn(Vector) -> [f32; 3], f64) {
     let [min, max] = [&bounds.mins, &bounds.maxs].map(Vector::to_array);
     let origin = Vector::from_array(core::array::from_fn(|axis| min[axis].midpoint(max[axis])));
     let scale = (bounds.maxs - origin).max(origin - bounds.mins).max_element().max(f64::MIN_POSITIVE);
-    (points.map(|point| ((point.clamp(bounds.mins, bounds.maxs) - origin) / scale).to_array().map(f64::cast::<f32>)).collect(), scale)
+    (move |point| ((point.clamp(bounds.mins, bounds.maxs) - origin) / scale).to_array().map(f64::cast::<f32>), scale)
 }
 
 fn adapter(positions: &[[f32; 3]]) -> VertexDataAdapter<'_> {

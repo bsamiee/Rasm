@@ -18,7 +18,7 @@ use crate::tables::Table;
 use crate::terminators::Terminator;
 use crate::text::{Label, Lettering, Note, Typesetter};
 use crate::tolerances::FeatureControl;
-use crate::{DraftingError, Graphics, dimensions, leaders, legends, marks, notation, symbols, tables, text, tolerances};
+use crate::{DraftingError, Graphics, dimensions, leaders, legends, marks, notation, symbols, tables, text};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -61,6 +61,21 @@ pub enum Annotation {
     Table(Box<Table>),
 }
 
+impl Annotation {
+    pub fn render(&self, typesetter: &mut Typesetter, style: &Style, placement: Placement) -> Result<Graphics, NEVec<DraftingError>> {
+        match self {
+            Self::Note(note) => text::draw(typesetter, style, placement, note),
+            Self::Dimension(dimension) => dimensions::draw(typesetter, style, placement, dimension),
+            Self::FeatureControl(control) => control.draw(typesetter, style, placement, control.at),
+            Self::Leader(leader) => leaders::draw(typesetter, style, placement, leader),
+            Self::Mark(mark) => marks::draw(typesetter, style, placement, mark),
+            Self::Symbol(instance) => symbols::draw(typesetter, style, placement, instance, instance.at, None),
+            Self::Legend(legend) => legends::draw(typesetter, style, placement, legend),
+            Self::Table(table) => tables::draw(typesetter, style, placement, table),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
     pub graphics: Vec<Graphics>,
@@ -71,16 +86,7 @@ pub struct Drawing {
 
 pub fn draw<I>(typesetter: &mut Typesetter, style: &Style, placement: Placement, annotations: I) -> Result<Drawing, NEVec<DraftingError>>
 where I: IntoIterator<Item: Borrow<Annotation>> {
-    let graphics = indexed::<_, Vec<_>>(annotations.into_iter().map(|annotation| match annotation.borrow() {
-        Annotation::Note(note) => text::draw(typesetter, style, placement, note),
-        Annotation::Dimension(dimension) => dimensions::draw(typesetter, style, placement, dimension),
-        Annotation::FeatureControl(control) => tolerances::draw(typesetter, style, placement, control, control.at),
-        Annotation::Leader(leader) => leaders::draw(typesetter, style, placement, leader),
-        Annotation::Mark(mark) => marks::draw(typesetter, style, placement, mark),
-        Annotation::Symbol(instance) => symbols::draw(typesetter, style, placement, instance, instance.at, None),
-        Annotation::Legend(legend) => legends::draw(typesetter, style, placement, legend),
-        Annotation::Table(table) => tables::draw(typesetter, style, placement, table),
-    }))?;
+    let graphics = indexed::<_, Vec<_>>(annotations.into_iter().map(|annotation| annotation.borrow().render(typesetter, style, placement)))?;
     let mask = Region::union(graphics.iter().flat_map(|drawn| &drawn.masks), style.tolerance).map_err(DraftingError::from)?;
     Ok(Drawing { graphics, mask })
 }
@@ -89,7 +95,7 @@ pub(crate) fn drawn(typesetter: &mut Typesetter, style: &Style, placement: Place
     match content {
         Content::Label(label) => text::labelled(typesetter, style, label, at, Vec2::new(1.0, 0.0), anchor, baseline),
         Content::Symbol(instance) => symbols::draw(typesetter, style, placement, instance, placement.inverse() * at, None),
-        Content::Control(control) => tolerances::draw(typesetter, style, placement, control, placement.inverse() * at).and_then(|frame| {
+        Content::Control(control) => control.draw(typesetter, style, placement, placement.inverse() * at).and_then(|frame| {
             let shift = at.y - frame.bounds(Affine::IDENTITY).center().y;
             transformed(frame, Affine::translate((0.0, shift)))
         }),

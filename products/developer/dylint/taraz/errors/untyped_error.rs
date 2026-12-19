@@ -19,7 +19,7 @@ use rustc_span::{DesugaringKind, Span, Symbol};
 
 use crate::bodies::{constructed, literal_or_const, parameter_of};
 use crate::definitions::{associated_trait, impl_owner};
-use crate::errors::{UntypedKind, body_output, text_source, untyped_kind};
+use crate::errors::classification::{UntypedKind, body_output, text_source, untyped_kind};
 use crate::origins::{expanded_externally, exported, workspace_def};
 use crate::report::emit;
 use crate::types::{awaited_output, fn_once_outputs, is_error, is_text, result_parts, signature};

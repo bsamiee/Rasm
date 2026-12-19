@@ -1,20 +1,20 @@
 use core::panic::Location;
 use std::process::Stdio;
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
+use nix::sys::signal::Signal;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::time::timeout;
 
 use super::{LIMIT, command};
 use crate::errors::Failure;
+use crate::process::signal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[tokio::test]
 async fn broken_stdout_pipe_ends_successfully() -> Result<(), Failure> {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut child = command(directory.path(), &["--format", "jsonl", "rows", "--count", "32768"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut child = command(directory.path(), &["--format", "jsonl", "rows", "--count", "32768"])?.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     drop(child.stdout.take().ok_or(Location::caller())?);
     assert_eq!(timeout(LIMIT, child.wait()).await??.code(), Some(0));
     Ok(())
@@ -23,12 +23,11 @@ async fn broken_stdout_pipe_ends_successfully() -> Result<(), Failure> {
 #[tokio::test]
 async fn graceful_termination_after_first_record_returns_temporary_failure() -> Result<(), Failure> {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut child = command(directory.path(), &["--format", "jsonl", "held"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut child = command(directory.path(), &["--format", "jsonl", "held"])?.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Location::caller())?).lines();
     assert_eq!(timeout(LIMIT, lines.next_line()).await??.as_deref(), Some("{\"id\":0,\"label\":\"oak\"}"));
-    let pid = child.id().and_then(|id| i32::try_from(id).ok()).ok_or(Location::caller())?;
-    kill(Pid::from_raw(pid), Signal::SIGTERM)?;
+    signal(&child, Signal::SIGTERM)?;
     assert_eq!(timeout(LIMIT, child.wait()).await??.code(), Some(75));
-    assert_eq!(lines.next_line().await?, None);
+    assert_eq!(timeout(LIMIT, lines.next_line()).await??, None);
     Ok(())
 }

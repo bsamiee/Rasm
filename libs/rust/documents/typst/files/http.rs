@@ -46,6 +46,8 @@ struct Body {
 
 impl Read for Body {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> { self.span.in_scope(|| self.response.read(buf)).map_err(|error| failure(&self.span, error)) }
+
+    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> { self.span.in_scope(|| self.response.read_to_end(buf)).map_err(|error| failure(&self.span, error)) }
 }
 
 fn kind(error: &reqwest::Error) -> io::ErrorKind {

@@ -13,7 +13,7 @@ use rustc_parse_format::{ParseMode, Parser, Piece, Position};
 use rustc_span::{Span, Symbol};
 
 use crate::definitions::helper_arguments;
-use crate::errors::derives;
+use crate::errors::classification::derives;
 use crate::origins::expanded_externally;
 use crate::report::emit;
 

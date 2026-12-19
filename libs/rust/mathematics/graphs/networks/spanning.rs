@@ -1,16 +1,17 @@
 use core::borrow::Borrow;
+use core::cmp;
 use std::collections::BTreeSet;
 
+use itertools::Itertools as _;
 use petgraph::Undirected;
-use petgraph::algo::min_spanning_tree;
-use petgraph::data::Element;
-use petgraph::graph::NodeIndex;
-use petgraph::visit::{EdgeRef as _, GraphProp};
+use petgraph::graphmap::UnGraphMap;
+use petgraph::unionfind::UnionFind;
+use petgraph::visit::{EdgeRef as _, GraphProp, NodeIndexable as _};
 use rustworkx_core::steiner_tree::{SteinerTreeResult, steiner_tree};
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use super::{Network, NetworkError, compact, indexed, locate};
+use super::{Network, NetworkError, Topology};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,13 +19,15 @@ use super::{Network, NetworkError, compact, indexed, locate};
 pub fn tree<G, W>(graph: G, weight: impl Fn(G::EdgeRef) -> W) -> BTreeSet<G::EdgeId>
 where
     G: Network,
-    W: Ord + Clone,
+    W: Ord,
 {
-    min_spanning_tree(&compact(graph, &indexed(graph), |edge| (weight(edge), edge.id())))
-        .filter_map(|element| match element {
-            Element::Edge { weight: (_, edge), .. } => Some(edge),
-            Element::Node { .. } => None,
-        })
+    let topology = Topology::new(graph);
+    let mut forest = UnionFind::new(topology.nodes.len());
+    topology
+        .arcs()
+        .map(|(source, target, edge)| (weight(edge), edge.id(), source, target))
+        .sorted_unstable()
+        .filter_map(|(_, edge, source, target)| forest.union(source, target).then_some(edge))
         .collect()
 }
 
@@ -38,14 +41,17 @@ where
     G::NodeId: Send + Sync,
     G::EdgeId: Send + Sync,
 {
-    let nodes = indexed(graph);
-    let network = compact(graph, &nodes, |edge| (cost(edge), edge.id()));
-    let located = terminals.into_iter().map(|node| locate(&nodes, *node.borrow()).map(NodeIndex::new)).collect::<Validated<BTreeSet<_>, _>>().ok().map_err(NetworkError::Refused)?;
+    let topology = Topology::new(graph);
+    let located = terminals.into_iter().map(|node| topology.locate(*node.borrow()).map(|index| topology.nodes[index])).collect::<Validated<BTreeSet<_>, _>>().ok().map_err(NetworkError::Refused)?;
+    let mut network = UnGraphMap::<_, _>::new();
+    topology.nodes.into_iter().for_each(|node| {
+        network.add_node(node);
+    });
+    graph.edge_references().map(|edge| (cmp::minmax(edge.source(), edge.target()), (cost(edge), edge.id()))).into_grouping_map().min().into_iter().sorted_unstable_by_key(|&(ends, _)| ends).for_each(
+        |([source, target], edge)| {
+            network.add_edge(source, target, edge);
+        },
+    );
     let tree = steiner_tree(&network, &located.into_iter().collect::<Vec<_>>(), |edge| Ok::<f64, !>(edge.weight().0.get())).into_ok();
-    Ok(tree.map(|SteinerTreeResult { used_edge_endpoints, .. }| {
-        used_edge_endpoints
-            .into_iter()
-            .filter_map(|(source, target)| network.edges_connecting(NodeIndex::new(source), NodeIndex::new(target)).map(|edge| *edge.weight()).min().map(|(_, edge)| edge))
-            .collect()
-    }))
+    Ok(tree.map(|SteinerTreeResult { used_edge_endpoints, .. }| used_edge_endpoints.into_iter().map(|(source, target)| network[(network.from_index(source), network.from_index(target))].1).collect()))
 }

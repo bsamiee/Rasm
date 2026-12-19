@@ -1,4 +1,5 @@
 use core::iter;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use dap_types::{ExceptionBreakMode, ExceptionFilterOptions, ExceptionOptions, ExceptionPathSegment, SetExceptionBreakpointsArguments, requests};
@@ -78,11 +79,11 @@ pub(super) async fn apply(session: &Core, index: usize, debuggee: &Debuggee, fil
     Ok(())
 }
 
-pub(super) fn effective(session: &Core, debuggee: &Debuggee, stated: Option<&[ExceptionFilter]>) -> Vec<ExceptionFilter> {
+pub(super) fn effective<'filters>(session: &Core, debuggee: &Debuggee, stated: Option<&'filters [ExceptionFilter]>) -> Cow<'filters, [ExceptionFilter]> {
     let declared = debuggee.capabilities.exception_breakpoint_filters.iter().flatten();
     let defaults =
         || declared.filter(|filter| session.start.language.arms_by_default(&session.start.target, filter)).map(|filter| ExceptionFilter { filter: filter.filter.clone(), condition: None }).collect();
-    stated.map_or_else(defaults, <[ExceptionFilter]>::to_vec)
+    stated.map_or_else(|| Cow::Owned(defaults()), Cow::Borrowed)
 }
 
 pub(super) fn rows(debuggee: &Debuggee, armed: &[ExceptionFilter], state: Option<&ExceptionBindings>) -> impl Iterator<Item = Row> {

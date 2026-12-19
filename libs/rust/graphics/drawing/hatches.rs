@@ -1,9 +1,8 @@
+use core::ops::RangeInclusive;
 use core::{cmp, iter};
 
-use geo::BooleanOps as _;
-use geo_types::{Coord, LineString, MultiLineString};
-use itertools::Itertools as _;
-use kurbo::{Affine, BezPath, ParamCurve as _, ParamCurveArclen as _, PathEl, Point, Shape as _, Vec2, dash, segments};
+use itertools::{Either, Itertools as _};
+use kurbo::{Affine, BezPath, ParamCurve as _, ParamCurveArclen as _, PathEl, Point, Rect, Shape as _, Vec2, dash, segments};
 use linesweeper::Error;
 use nonempty_collections::NEVec;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
@@ -12,9 +11,9 @@ use uom::si::angle::radian;
 use uom::si::f64::Angle;
 use validated::Validated;
 
-use crate::regions::Region;
+use crate::regions::{LinearRegion, Region};
 use crate::strokes::Dashes;
-use crate::{LineworkError, Placement, Target};
+use crate::{LineworkError, Placement, Side, Target};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,43 +39,63 @@ pub struct Pattern {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn expand<'pattern>(region: &Region, pattern: &'pattern Pattern, placement: Placement, tolerance: StrictlyPositiveFinite) -> Result<BezPath, NEVec<LineworkError>> {
-    fn solid(line: &LineString<f64>) -> impl Iterator<Item = PathEl> + '_ {
-        let closed = line.0.len() > 2 && line.is_closed();
-        let (head, tail) = line.0[..line.0.len() - usize::from(closed)].split_at_checked(1).unwrap_or_default();
-        iter::chain(head.iter().map(Coord::x_y).map(Point::from).map(PathEl::MoveTo), tail.iter().map(Coord::x_y).map(Point::from).map(PathEl::LineTo)).chain(closed.then_some(PathEl::ClosePath))
-    }
-    let accuracy = tolerance.get();
-    let (polygons, extent) = (crate::regions::polygons(region, tolerance), region.bounding_box());
-    let framed = |(family, descriptor): (usize, &'pattern Family)| {
-        let frame = *placement * Affine::rotate(descriptor.angle.get::<radian>()).then_translate(descriptor.origin.to_vec2());
+pub fn expand(region: &Region, pattern: &Pattern, placement: Placement, tolerance: StrictlyPositiveFinite) -> Result<BezPath, NEVec<LineworkError>> {
+    let extent = region.bounding_box();
+    let families = pattern.families.iter().enumerate().map(|(index, family)| Rows::new(family, placement, extent, tolerance, index)).collect::<Validated<Vec<_>, _>>().ok()?;
+    let boundary = region.linearized(tolerance);
+    Ok(BezPath::from_vec(families.into_par_iter().flat_map_iter(|family| family.elements(&boundary, tolerance)).collect()))
+}
+
+struct Rows<'family> {
+    frame: Affine,
+    inverse: Affine,
+    extent: Rect,
+    indices: RangeInclusive<f64>,
+    family: &'family Family,
+}
+
+impl<'family> Rows<'family> {
+    fn new(family: &'family Family, placement: Placement, extent: Rect, tolerance: StrictlyPositiveFinite, index: usize) -> Result<Self, LineworkError> {
+        let frame = *placement * Affine::rotate(family.angle.get::<radian>()).then_translate(family.origin.to_vec2());
         let [x, y, ..] = frame.as_coeffs();
-        let spacing = (frame.determinant() * descriptor.delta.y).abs() / Vec2::new(x, y).hypot();
-        (spacing >= accuracy).ok_or(LineworkError::Spacing { family, spacing })?;
+        let spacing = (frame.determinant() * family.delta.y).abs() / Vec2::new(x, y).hypot();
+        (spacing >= tolerance.get()).ok_or(LineworkError::Spacing { family: index, spacing })?;
         let inverse = frame.inverse();
         let local = inverse.transform_rect_bbox(extent);
-        let rows @ [first, last] = cmp::minmax_by((local.y0 / descriptor.delta.y).round(), (local.y1 / descriptor.delta.y).round(), f64::total_cmp);
+        let [first, last] = cmp::minmax_by((local.y0 / family.delta.y).round(), (local.y1 / family.delta.y).round(), f64::total_cmp);
         let values = [frame.as_coeffs(), inverse.as_coeffs(), [local.x0, local.y0, local.x1, local.y1, first, last]];
         values.as_flattened().iter().all(|value| !value.is_nan()).ok_or(LineworkError::Sweep(Error::NaN))?;
         values.as_flattened().iter().all(|value| value.is_finite()).ok_or(LineworkError::Sweep(Error::Infinity))?;
-        Ok((frame, inverse, local, rows, descriptor))
-    };
-    let lines = |(frame, inverse, local, [first, last], family): (Affine, Affine, kurbo::Rect, [f64; 2], &Family)| {
+        Ok(Self { frame, inverse, extent: local, indices: first..=last, family })
+    }
+
+    fn elements(self, boundary: &LinearRegion, tolerance: StrictlyPositiveFinite) -> impl Iterator<Item = PathEl> + use<'family> {
+        let Self { frame, inverse, extent, indices, family } = self;
+        let accuracy = tolerance.get();
         let spacing = family.delta.y;
-        let rows = iter::successors(Some(first), |row| Some(row.next_up().ceil()))
-            .take_while(|&row| row <= last)
-            .map(|row| LineString::new(vec![crate::regions::coord(frame * Point::new(local.x0, row * spacing)), crate::regions::coord(frame * Point::new(local.x1, row * spacing))]))
-            .collect::<MultiLineString<f64>>();
-        let clipped = polygons.clip(&rows, false);
-        let spans = |line: LineString<f64>| line.into_iter().map(|world| inverse * Point::from(world.x_y())).minmax_by(|left, right| left.x.total_cmp(&right.x)).into_option();
+        let rows = iter::successors(Some(*indices.start()), |row| Some(row.next_up().ceil()))
+            .take_while(|row| indices.contains(row))
+            .map(|row| {
+                [extent.x0, extent.x1].map(|x| {
+                    let Point { x, y } = frame * Point::new(x, row * spacing);
+                    [x, y]
+                })
+            })
+            .collect::<Vec<_>>();
+        let clipped = boundary.clip(&rows.iter().map(<[[f64; 2]; 2]>::as_slice).collect::<Vec<_>>(), Side::Inside);
         match &family.dashes {
-            None => clipped.iter().flat_map(solid).collect(),
+            None => Either::Left(clipped.into_iter().flat_map(|mut line| {
+                let closed = line.len() > 2 && line.first() == line.last();
+                line.truncate(line.len() - usize::from(closed));
+                let mut points = line.into_iter().map(|[x, y]| Point::new(x, y));
+                iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).chain(closed.then_some(PathEl::ClosePath))
+            })),
             Some(dashes) => {
                 let dotted = dashes.contains(&0.0_f64);
                 let traced = clipped
                     .into_iter()
-                    .filter_map(spans)
-                    .flat_map(|(left, right)| {
+                    .filter_map(move |line| line.into_iter().map(|[x, y]| inverse * Point::new(x, y)).minmax_by(|left, right| left.x.total_cmp(&right.x)).into_option())
+                    .flat_map(move |(left, right)| {
                         let row = (left.y.midpoint(right.y) / spacing).round();
                         let height = row * spacing;
                         let (start, end) = (Point::new(left.x, height), Point::new(right.x, height));
@@ -85,14 +104,13 @@ pub fn expand<'pattern>(region: &Region, pattern: &'pattern Pattern, placement: 
                             iter::repeat([frame * start, frame * end]),
                         )
                     })
-                    .filter_map(|(segment, [start, end])| {
+                    .filter_map(move |(segment, [start, end])| {
                         let piece = frame * segment;
                         let length = piece.arclen(accuracy);
                         (length >= accuracy || (length == 0.0_f64 && dotted) || (piece.start().distance(start) >= accuracy && piece.start().distance(end) >= accuracy)).then_some(piece)
                     });
-                BezPath::from_path_segments(traced).into_elements()
+                Either::Right(BezPath::from_path_segments(traced).into_iter())
             }
         }
-    };
-    pattern.families.iter().enumerate().map(framed).collect::<Validated<Vec<_>, _>>().ok().map(|families| BezPath::from_vec(families.into_par_iter().flat_map_iter(lines).collect()))
+    }
 }

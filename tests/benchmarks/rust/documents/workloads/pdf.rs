@@ -6,14 +6,14 @@ use std::sync::Arc;
 use color::{OpaqueColor, Srgb};
 use criterion::Throughput;
 use image::RgbaImage;
-use itertools::{Itertools as _, iproduct};
+use itertools::{Either, Itertools as _, iproduct};
 use jiff::Timestamp;
 use krilla::metadata::Metadata;
 use kurbo::{Affine, Rect, Shape as _, Vec2};
 use linebender_resource_handle::{Blob, FontData};
 use linesweeper::FillRule;
 use lopdf::{Dictionary, Object, Stream, dictionary};
-use nonempty_collections::{NEVec, nev};
+use nonempty_collections::NEVec;
 use pdf_oxide::PdfDocument;
 use pdf_oxide::layout::TextSpan;
 use rand::rngs::ChaCha8Rng;
@@ -195,7 +195,7 @@ struct Specification {
 }
 
 struct Assembly {
-    parts: NEVec<Part>,
+    part: Part,
     pages: usize,
     expected: u64,
 }
@@ -238,11 +238,11 @@ fn probed(document: &Document, probes: &[Probe]) -> Result<u64, Refused> {
     let raster = raster(PROBE_DPI);
     [0, document.page_count() - 1]
         .into_iter()
-        .map(|page| {
-            let image = render(document, page, &raster).or_refuse("probe render")?;
-            probes.iter().map(|probe| probe.sampled(PROBE_DPI, &image)).collect::<Result<Vec<_>, _>>()
+        .flat_map(|page| match render(document, page, &raster).or_refuse("probe render") {
+            Ok(image) => Either::Left(probes.iter().map(move |probe| probe.sampled(PROBE_DPI, &image))),
+            Err(error) => Either::Right(iter::once(Err(error))),
         })
-        .process_results(|pages| digest(pages.flatten()))
+        .process_results(|colors| digest(colors))
 }
 
 fn specification(pages: u32) -> (Document, Vec<String>) {
@@ -295,9 +295,9 @@ fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
                 "spans keep the left margin inside the page",
             )?;
             Refused::unless(page.array_windows().all(|[upper, lower]| (12.0..=16.0).contains(&(upper.bbox.y - lower.bbox.y).abs())), "spans keep the 14-point row pitch")
-                .map(|()| page.iter().map(|span| span.text.as_str()).join("\n"))
+                .map(|()| Iterator::intersperse(page.iter().map(|span| span.text.as_bytes()), b"\n".as_slice()))
         })
-        .process_results(|pages| digest(pages))
+        .process_results(|pages| digest(pages.flatten()))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -388,9 +388,9 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             |count| {
                 let (document, text) = specification(count);
                 let reversed = must(NEVec::try_from_vec((0..text.len()).rev().collect()).ok_or("assembly selects a page"));
-                Assembly { parts: nev![Part { document, pages: Some(reversed) }], pages: text.len(), expected: digest(text.iter().rev().map(String::as_bytes)) }
+                Assembly { part: Part { document, pages: Some(reversed) }, pages: text.len(), expected: digest(text.iter().rev().map(String::as_bytes)) }
             },
-            |assembly| assemble(&assembly.parts, APPLICATION),
+            |assembly| assemble(nonempty_collections::iter::once(&assembly.part), APPLICATION),
             |assembly, assembled| {
                 let document = assembled.as_ref().or_refuse("pdf assemble")?;
                 Refused::equal(document.page_count(), assembly.pages, "assembled page count")?;

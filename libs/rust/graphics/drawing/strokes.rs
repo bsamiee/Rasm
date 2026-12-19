@@ -69,7 +69,7 @@ pub struct Linetype {
 }
 
 impl Linetype {
-    pub(crate) fn scaled(self, scale: f64, target: Target) -> Validated<Self, LineworkError> {
+    pub(crate) fn scaled(self, scale: f64) -> Validated<Self, LineworkError> {
         let mut pattern = self.dashes.into_inner();
         pattern.iter_mut().for_each(|dash| *dash *= scale);
         let dashes = Dashes::try_new(pattern).map_err(|DashesError::PredicateViolated| LineworkError::Scaled(Dash::Array));
@@ -78,59 +78,62 @@ impl Linetype {
             alignment @ (Alignment::Center | Alignment::Corners { .. }) => Ok(alignment),
         }
         .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| LineworkError::Scaled(Dash::Offset));
-        Validated::from(dashes).map2(alignment.into(), |dashes, alignment| Self { dashes, alignment, target })
+        Validated::from(dashes).map2(alignment.into(), |dashes, alignment| Self { dashes, alignment, target: Target::Model })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[must_use]
-pub fn phases<'path>(path: &'path BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFinite) -> Vec<(Cow<'path, [PathEl]>, f64, kurbo::Dashes)> {
+pub fn phases<'path>(path: &'path BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFinite) -> impl Iterator<Item = (Cow<'path, [PathEl]>, f64, kurbo::Dashes)> + use<'path> {
     let pattern: kurbo::Dashes = SmallVec::from_iter(linetype.dashes.iter().copied());
     let first = *linetype.dashes.first();
     let period = linetype.dashes.iter().sum::<f64>();
-    let length = |elements: &[PathEl]| elements.perimeter(tolerance.get() / elements.len().saturating_sub(1).max(1) as f64);
-    let fitted = |piece: Cow<'path, [PathEl]>| {
+    let length = move |elements: &[PathEl]| elements.perimeter(tolerance.get() / elements.len().saturating_sub(1).max(1) as f64);
+    let subpaths = path.subpaths().filter(|elements| segments(elements.iter().copied()).next().is_some());
+    let aligned = |pieces, dashes: kurbo::Dashes, cursor: Option<f64>| {
+        Iterator::map(pieces, move |elements: &'path [PathEl]| (Cow::Borrowed(elements), cursor.unwrap_or_else(|| first.midpoint(-length(elements))), dashes.clone()))
+    };
+    let fitted = move |piece: Cow<'path, [PathEl]>, dashes: &kurbo::Dashes| {
         let length = length(&piece);
         let cycles = length / period;
         let scale = match cycles {
             cycles if cycles.is_finite() => cycles / cycles.round().max(1.0_f64),
             _ => 1.0,
         };
-        (length > 0.0_f64).then(|| (piece, scale * (first / 2.0_f64), pattern.iter().map(|dash| dash * scale).collect()))
+        (length > 0.0_f64).then(|| (piece, scale * (first / 2.0_f64), dashes.iter().map(|dash| dash * scale).collect()))
     };
-    let subpaths = path.subpaths().filter(|elements| segments(elements.iter().copied()).next().is_some());
     match linetype.alignment {
-        Alignment::Start { dash_offset } => subpaths.map(|elements| (Cow::Borrowed(elements), dash_offset.get(), pattern.clone())).collect(),
-        Alignment::Center => subpaths.map(|elements| (Cow::Borrowed(elements), first.midpoint(-length(elements)), pattern.clone())).collect(),
+        Alignment::Start { dash_offset } => Either::Left(aligned(subpaths, pattern, Some(dash_offset.get()))),
+        Alignment::Center => Either::Left(aligned(subpaths, pattern, None)),
         Alignment::Corners { angle } => {
-            let corner = |[&(_, (_, incoming)), &(_, (outgoing, _))]: [&(PathSeg, (Vec2, Vec2)); 2]| crate::paths::deflection(incoming, outgoing) > angle.into_inner();
-            let closed_seam = |runs: &[(PathSeg, (Vec2, Vec2))]| runs.iter().circular_array_windows().position(corner).map(|seam| (seam + 1) % runs.len());
-            let continuous = |left: &(PathSeg, (Vec2, Vec2)), right: &(PathSeg, (Vec2, Vec2))| !corner([left, right]);
+            let corner = move |[&(_, (_, incoming)), &(_, (outgoing, _))]: [&(PathSeg, (Vec2, Vec2)); 2]| crate::paths::deflection(incoming, outgoing) > angle.into_inner();
+            let closed_seam = move |runs: &[(PathSeg, (Vec2, Vec2))]| runs.iter().circular_array_windows().position(corner).map(|seam| (seam + 1) % runs.len());
+            let continuous = move |left: &(PathSeg, (Vec2, Vec2)), right: &(PathSeg, (Vec2, Vec2))| !corner([left, right]);
             let run = |pieces: &[(PathSeg, (Vec2, Vec2))]| Cow::Owned(BezPath::from_path_segments(pieces.iter().map(|&(segment, _)| segment)).into_elements());
-            subpaths
-                .flat_map(|elements| {
-                    let mut runs = segments(elements.iter().copied()).filter_map(|segment| Some(segment).zip(crate::paths::tangents(&segment))).collect::<Vec<_>>();
-                    let seam = match elements.last() {
-                        Some(PathEl::ClosePath) => closed_seam(&runs),
-                        Some(PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..)) | None => Some(0),
-                    };
-                    match seam {
-                        Some(seam) => {
-                            runs.rotate_left(seam);
-                            Either::Left(runs.chunk_by(continuous).map(run).collect::<Vec<_>>().into_iter())
+            Either::Right(
+                subpaths
+                    .flat_map(move |elements| {
+                        let mut runs = segments(elements.iter().copied()).filter_map(|segment| Some(segment).zip(crate::paths::tangents(&segment))).collect::<Vec<_>>();
+                        let seam = match elements.last() {
+                            Some(PathEl::ClosePath) => closed_seam(&runs),
+                            Some(PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..)) | None => Some(0),
+                        };
+                        match seam {
+                            Some(seam) => {
+                                runs.rotate_left(seam);
+                                Either::Left(runs.chunk_by(continuous).map(run).collect::<Vec<_>>().into_iter())
+                            }
+                            None => Either::Right(iter::once(Cow::Borrowed(elements))),
                         }
-                        None => Either::Right(iter::once(Cow::Borrowed(elements))),
-                    }
-                })
-                .filter_map(fitted)
-                .collect()
+                    })
+                    .filter_map(move |piece| fitted(piece, &pattern)),
+            )
         }
     }
 }
 
 #[must_use]
-pub fn dash(path: &BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFinite) -> BezPath { joined(&phases(path, linetype, tolerance), tolerance).collect() }
+pub fn dash(path: &BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFinite) -> BezPath { joined(phases(path, linetype, tolerance), tolerance).collect() }
 
 #[must_use]
 pub fn outline(path: &BezPath, pen: &Pen, linetype: Option<&Linetype>, tolerance: StrictlyPositiveFinite) -> BezPath {
@@ -144,37 +147,43 @@ pub fn outline(path: &BezPath, pen: &Pen, linetype: Option<&Linetype>, tolerance
         });
         (dot / 2.0, pattern)
     };
-    let centerline = linetype.map_or(Cow::Borrowed(path), |linetype| {
-        let pieces = phases(path, linetype, tolerance)
-            .into_iter()
-            .map(|(piece, offset, pattern)| {
+    let style = Stroke::new(pen.width.get()).with_caps(pen.cap).with_join(pen.join).with_miter_limit(pen.miter_limit.into_inner());
+    match linetype {
+        None => stroke(path.iter(), &style, &StrokeOpts::default(), tolerance.get()),
+        Some(linetype) => {
+            let pieces = phases(path, linetype, tolerance).map(|(piece, offset, pattern)| {
                 let (shift, pattern) = dotted(pattern);
                 (piece, offset + shift, pattern)
-            })
-            .collect::<Vec<_>>();
-        Cow::Owned(joined(&pieces, tolerance).collect())
-    });
-    stroke(centerline.iter(), &Stroke::new(pen.width.get()).with_caps(pen.cap).with_join(pen.join).with_miter_limit(pen.miter_limit.into_inner()), &StrokeOpts::default(), tolerance.get())
+            });
+            stroke(joined(pieces, tolerance), &style, &StrokeOpts::default(), tolerance.get())
+        }
+    }
 }
 
-fn joined(pieces: &[(Cow<'_, [PathEl]>, f64, kurbo::Dashes)], tolerance: StrictlyPositiveFinite) -> impl Iterator<Item = PathEl> {
+fn joined<'path>(pieces: impl Iterator<Item = (Cow<'path, [PathEl]>, f64, kurbo::Dashes)>, tolerance: StrictlyPositiveFinite) -> impl Iterator<Item = PathEl> {
     fn elements<'run>(run: &'run [&'run [PathEl]]) -> impl Iterator<Item = PathEl> + 'run { run.iter().enumerate().flat_map(|(index, part)| part.iter().skip(index.min(1))).copied() }
     let touching = move |end: Option<Point>, start: Option<Point>| end.zip(start).is_some_and(|(end, start)| end.distance(start) <= tolerance.get());
     let cyclic = move |start: Option<Point>, end, run: &[&[PathEl]]| {
         let spans = |at| elements(run).filter_map(|element| element.end_point()).any(|point| point.distance(at) > tolerance.get());
         touching(end, start) && start.is_some_and(spans)
     };
-    pieces.chunk_by(|(left, ..), (right, ..)| left.last().and_then(PathEl::end_point).is_some_and(|end| right.first() == Some(&PathEl::MoveTo(end)))).flat_map(move |group| {
-        let dashed = group.iter().map(|(piece, offset, pattern)| (piece.first(), kurbo::dash(piece.iter().copied(), *offset, pattern).collect::<BezPath>())).collect::<Vec<_>>();
+    let mut pieces = pieces.peekable();
+    iter::from_fn(move || {
+        let seed = pieces.next()?;
+        let group = iter::successors(Some(seed), |(previous, ..)| {
+            let after = previous.last().and_then(PathEl::end_point).map(PathEl::MoveTo)?;
+            pieces.next_if(|(piece, ..)| piece.first() == Some(&after))
+        });
+        let dashed = group.map(|(piece, offset, pattern)| (piece.first().copied(), kurbo::dash(piece.iter().copied(), offset, &pattern).collect::<BezPath>())).collect::<Vec<_>>();
         let parts = dashed
             .iter()
             .flat_map(|(head, dashed)| {
-                let start = dashed.subpaths().position(|part| part.first() == *head).unwrap_or_default();
+                let start = dashed.subpaths().position(|part| part.first().copied() == *head).unwrap_or_default();
                 dashed.subpaths().skip(start).chain(dashed.subpaths().take(start))
             })
             .collect::<Vec<_>>();
         let runs = parts.chunk_by(|previous, part| touching(previous.last().and_then(PathEl::end_point), part.first().and_then(PathEl::end_point))).collect::<Vec<_>>();
-        match runs.as_slice() {
+        Some(match runs.as_slice() {
             [only] => {
                 let start = only.first().and_then(|part| part.first()).and_then(PathEl::end_point);
                 let end = only.last().and_then(|part| part.last()).and_then(PathEl::end_point);
@@ -184,6 +193,7 @@ fn joined(pieces: &[(Cow<'_, [PathEl]>, f64, kurbo::Dashes)], tolerance: Strictl
             [head, middle @ .., tail] if touching(tail.last().and_then(|part| part.last()).and_then(PathEl::end_point), head.first().and_then(|part| part.first()).and_then(PathEl::end_point)) =>
                 middle.iter().flat_map(|run| elements(run)).chain(elements(tail)).chain(elements(head).skip(1)).collect(),
             runs => runs.iter().flat_map(|run| elements(run)).collect(),
-        }
+        })
     })
+    .flatten()
 }

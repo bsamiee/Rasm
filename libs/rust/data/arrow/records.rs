@@ -1,64 +1,88 @@
-use core::borrow::Borrow;
 use core::iter;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use arrow::array::{Array, ArrayRef, AsArray as _, GenericListArray, LargeListArray, MapArray, OffsetSizeTrait, StructArray, UInt64Array, new_null_array};
-use arrow::compute::{CastOptions, cast_with_options, take};
-use arrow::datatypes::{ArrowNativeType as _, DataType, FieldRef, Fields, SchemaRef};
+use arrow::array::{Array, ArrayRef, AsArray as _, GenericListArray, LargeListArray, MapArray, MutableArrayData, OffsetSizeTrait, StructArray, make_array, new_empty_array, new_null_array};
+use arrow::buffer::{NullBuffer, OffsetBuffer};
+use arrow::compute::{CastOptions, cast_with_options};
+use arrow::datatypes::{DataType, FieldRef, Fields, SchemaRef};
 use arrow::error::ArrowError;
 use arrow::util::display::FormatOptions;
 use arrow_array::RecordBatch;
-use serde::de::DeserializeOwned;
-use serde::de::value::MapDeserializer;
+use serde_core::de::DeserializeOwned;
+use serde_core::de::value::MapDeserializer;
 use validated::Validated;
 
 use crate::RecordError;
+
+pub(super) struct Projection {
+    fields: Fields,
+    source: SchemaRef,
+    positions: Vec<Option<usize>>,
+}
+
+impl Projection {
+    pub(super) fn new(fields: &Fields, source: &SchemaRef) -> Self {
+        let positions = fields.iter().map(|field| source.fields().find(field.name()).map(|(position, _)| position)).collect();
+        Self { fields: fields.clone(), source: source.clone(), positions }
+    }
+
+    pub(super) fn positions(&self) -> impl Iterator<Item = usize> + Clone + '_ { self.positions.iter().copied().flatten() }
+
+    pub(super) fn columns<'batch>(&self, batch: Option<&'batch RecordBatch>) -> Result<Cow<'batch, [ArrayRef]>, RecordError> {
+        let rows = batch.map_or(0, RecordBatch::num_rows);
+        let find = |index: usize| {
+            let declared = &self.source.fields()[index];
+            let array = batch.map_or_else(|| Cow::Owned(new_empty_array(declared.data_type())), |batch| Cow::Borrowed(batch.column(index)));
+            (declared, array)
+        };
+        let conform = |(field, position): (&FieldRef, Option<usize>)| {
+            let found = position.map(find);
+            aligned(field, found.as_ref().map(|(declared, array)| (*declared, array.as_ref())), rows)
+                .and_then(|array| match array {
+                    array
+                        if !field.is_nullable()
+                            && let null_rows @ 1.. = array.logical_null_count() =>
+                        Err(RecordError::Nulls { rows: null_rows }),
+                    array => Ok(array),
+                })
+                .map_err(|error| (field.clone(), error))
+        };
+        match batch {
+            Some(batch)
+                if self.fields == *self.source.fields()
+                    && self.positions.iter().copied().eq((0..self.fields.len()).map(Some))
+                    && self.fields.iter().zip(batch.columns()).all(|(field, array)| field.is_nullable() || array.logical_null_count() == 0) =>
+                Ok(Cow::Borrowed(batch.columns())),
+            _ => self
+                .fields
+                .iter()
+                .zip(self.positions.iter().copied())
+                .map(conform)
+                .collect::<Validated<Vec<_>, _>>()
+                .ok()
+                .map(Cow::Owned)
+                .map_err(|columns| RecordError::Columns { found: self.source.clone(), columns }),
+        }
+    }
+
+    pub(super) fn decode<T>(&self, batch: &RecordBatch) -> Result<Vec<T>, RecordError>
+    where T: DeserializeOwned {
+        match self.fields.as_ref() {
+            [] => iter::repeat_with(|| T::deserialize(MapDeserializer::new(iter::empty::<(&str, &str)>()))).take(batch.num_rows()).collect(),
+            [_, ..] => serde_arrow::from_arrow(&self.fields, &self.columns(Some(batch))?),
+        }
+        .map_err(RecordError::from)
+    }
+}
 
 pub trait Record {
     fn schema() -> SchemaRef;
 
     fn decode(batch: &RecordBatch) -> Result<Vec<Self>, RecordError>
     where Self: Sized + DeserializeOwned {
-        let schema = Self::schema();
-        let fields = schema.fields();
-        rows(fields, batch, positions(fields, batch.schema_ref().fields()))
+        Projection::new(Self::schema().fields(), batch.schema_ref()).decode(batch)
     }
-}
-
-pub(super) fn positions<'fields>(expected: &'fields Fields, found: &'fields Fields) -> impl Iterator<Item = Option<usize>> + 'fields {
-    expected.iter().map(move |field| found.find(field.name()).map(|(index, _)| index))
-}
-
-pub(super) fn rows<T>(fields: &Fields, batch: &RecordBatch, positions: impl IntoIterator<Item = Option<usize>>) -> Result<Vec<T>, RecordError>
-where T: DeserializeOwned {
-    match fields.as_ref() {
-        [] => iter::repeat_with(|| T::deserialize(MapDeserializer::new(iter::empty::<(&str, &str)>()))).take(batch.num_rows()).collect(),
-        [_, ..] => serde_arrow::from_arrow(fields, &columns(fields, batch.schema_ref(), batch.num_rows(), positions, |index| batch.column(index))?),
-    }
-    .map_err(RecordError::from)
-}
-
-pub(super) fn columns<A>(fields: &Fields, source: &SchemaRef, count: usize, positions: impl IntoIterator<Item = Option<usize>>, get: impl Fn(usize) -> A) -> Result<Vec<ArrayRef>, RecordError>
-where A: Borrow<ArrayRef> {
-    fields
-        .iter()
-        .zip(positions)
-        .map(|(field, position)| {
-            let found = position.map(|index| (&source.fields()[index], get(index)));
-            aligned(field, found.as_ref().map(|(declared, column)| (*declared, column.borrow())), count)
-                .and_then(|array| match field {
-                    field
-                        if !field.is_nullable()
-                            && let rows @ 1.. = array.logical_null_count() =>
-                        Err(RecordError::Nulls { rows }),
-                    _ => Ok(array),
-                })
-                .map_err(|error| (field.clone(), error))
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
-        .map_err(|columns| RecordError::Columns { found: source.clone(), columns })
 }
 
 pub(super) fn cast(array: &ArrayRef, target: &DataType) -> Result<ArrayRef, ArrowError> {
@@ -76,28 +100,39 @@ fn aligned(expected: &FieldRef, found: Option<(&FieldRef, &ArrayRef)>, rows: usi
     }
 }
 
-fn conformed(expected: &FieldRef, found: &FieldRef, array: &ArrayRef) -> Result<ArrayRef, RecordError> {
-    const fn item(data_type: &DataType) -> Option<&FieldRef> {
-        match data_type {
-            DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _) => Some(item),
-            _ => None,
+const fn item(data_type: &DataType) -> Option<&FieldRef> {
+    match data_type {
+        DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _) => Some(item),
+        _ => None,
+    }
+}
+
+fn visible<Offset>(offsets: &OffsetBuffer<Offset>, values: &dyn Array, nulls: Option<&NullBuffer>) -> Result<(OffsetBuffer<Offset>, Option<ArrayRef>), ArrowError>
+where Offset: OffsetSizeTrait {
+    let base = offsets.first();
+    let bounds = base.as_usize()..offsets.last().as_usize();
+    match nulls {
+        Some(nulls) if nulls.null_count() != 0 && nulls.iter().zip(offsets.lengths()).any(|(valid, len)| !valid && len != 0) => {
+            let lengths = offsets.lengths().zip(nulls.iter()).map(|(len, valid)| len * usize::from(valid));
+            let offsets_for_visible = OffsetBuffer::<Offset>::from_lengths(lengths);
+            let data = values.to_data();
+            let mut selected = MutableArrayData::try_new(vec![&data], false, offsets_for_visible.last().as_usize())?;
+            nulls.valid_slices().try_for_each(|(start, end)| selected.try_extend(0, offsets[start].as_usize(), offsets[end].as_usize()))?;
+            Ok((offsets_for_visible, Some(make_array(selected.freeze()))))
         }
+        _ if bounds.start == 0 && bounds.end == values.len() => Ok((offsets.clone(), None)),
+        _ => Ok((offsets.clone().subtract(base), Some(values.slice(bounds.start, bounds.len())))),
     }
-    fn compacted(array: &dyn Array, lengths: impl Iterator<Item = usize>) -> Result<Option<ArrayRef>, ArrowError> {
-        array.nulls().filter(|nulls| nulls.iter().zip(lengths).any(|(valid, len)| !valid && len != 0)).map(|_| take(array, &UInt64Array::from_iter_values(0..array.len() as u64), None)).transpose()
-    }
-    fn list_values<Offset>(list: &GenericListArray<Offset>, field: &FieldRef) -> Result<ArrayRef, RecordError>
-    where Offset: OffsetSizeTrait {
-        let compacted = compacted(list, list.offsets().lengths())?;
-        let list = compacted.as_ref().map_or(list, |array| array.as_list::<Offset>());
-        let start = list.offsets().first();
-        let len = (list.offsets().last() - start).as_usize();
-        let values = match list.values() {
-            values if start.as_usize() == 0 && len == values.len() => conformed(field, list.value_field(), values)?,
-            values => conformed(field, list.value_field(), &values.slice(start.as_usize(), len))?,
-        };
-        Ok(Arc::new(GenericListArray::try_new(field.clone(), list.offsets().clone().subtract(start), values, list.nulls().cloned())?))
-    }
+}
+
+fn list_values<Offset>(list: &GenericListArray<Offset>, field: &FieldRef) -> Result<ArrayRef, RecordError>
+where Offset: OffsetSizeTrait {
+    let (offsets, selected) = visible(list.offsets(), list.values().as_ref(), list.nulls())?;
+    let values = conformed(field, list.value_field(), selected.as_ref().unwrap_or(list.values()))?;
+    Ok(Arc::new(GenericListArray::try_new(field.clone(), offsets, values, list.nulls().cloned())?))
+}
+
+fn conformed(expected: &FieldRef, found: &FieldRef, array: &ArrayRef) -> Result<ArrayRef, RecordError> {
     let [into, from] = [expected, found].map(|side| (side.extension_type_name(), side.extension_type_metadata().filter(|metadata| !metadata.is_empty())));
     match (expected.data_type(), array.data_type()) {
         (target, DataType::Null) if from == (None, None) || from == into => Ok(new_null_array(target, array.len())),
@@ -122,17 +157,11 @@ fn conformed(expected: &FieldRef, found: &FieldRef, array: &ArrayRef) -> Result<
                 && let [key, value] = &**fields =>
         {
             let maps = array.as_map();
-            let compacted = compacted(maps, maps.offsets().lengths())?;
-            let maps = compacted.as_ref().map_or(maps, |column| column.as_map());
-            let start = maps.offsets().first();
-            let len = (maps.offsets().last() - start).as_usize();
-            let pairs = match maps.entries() {
-                pairs if start == 0 && len == pairs.len() => Cow::Borrowed(pairs),
-                pairs => Cow::Owned(pairs.slice(start.as_usize(), len)),
-            };
+            let (offsets, selected) = visible(maps.offsets(), maps.entries(), maps.nulls())?;
+            let pairs = selected.as_ref().map_or(maps.entries(), |column| column.as_struct());
             let columns = itertools::izip!([key, value], pairs.fields(), pairs.columns()).map(|(field, source, column)| conformed(field, source, column)).collect::<Result<_, _>>()?;
             let values = StructArray::try_new(fields.clone(), columns, None)?;
-            Ok(Arc::new(MapArray::try_new(entries.clone(), maps.offsets().clone().subtract(start), values, maps.nulls().cloned(), *sorted)?))
+            Ok(Arc::new(MapArray::try_new(entries.clone(), offsets, values, maps.nulls().cloned(), *sorted)?))
         }
         (target, DataType::ListView(field) | DataType::LargeListView(field)) if target.is_list() => conformed(expected, found, &cast(array, &DataType::LargeList(field.clone()))?),
         (target, DataType::List(_)) if let Some(item) = item(target) => cast(&list_values(array.as_list::<i32>(), item)?, target).map_err(RecordError::from),

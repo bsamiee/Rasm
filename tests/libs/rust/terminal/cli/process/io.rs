@@ -2,9 +2,9 @@ use std::io;
 #[cfg(unix)]
 use std::process::Stdio;
 
-use futures::future::join;
 use proptest::{prop_assert_eq, property_test};
 use rasm_cli::process::{Group, lines};
+use rasm_cli_tests::peer::Mode;
 use rstest::rstest;
 use tempfile::TempDir;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -38,10 +38,10 @@ async fn exchange(mut reader: impl AsyncRead + Unpin, mut writer: impl AsyncWrit
         writer.shutdown().await
     };
     let reading = async move {
-        let mut received = Vec::new();
+        let mut received = Vec::with_capacity(input.len());
         reader.read_to_end(&mut received).await.map(|_| received)
     };
-    let (sent, received) = join(sending, reading).await;
+    let (sent, received) = tokio::join!(sending, reading);
     sent.and(received)
 }
 
@@ -86,7 +86,7 @@ async fn split_async_reads_reassemble_utf8_and_crlf() -> Result<(), Failure> {
 
 #[property_test]
 fn unicode_records_keep_whole_character_prefixes(#[strategy = "[^\\r\\n]{0,64}"] first: String, #[strategy = "[^\\r\\n]{0,64}"] second: String, #[strategy = 1_usize..128] limit: usize) {
-    let expected = [&first, &second].map(|record| record.char_indices().take_while(|(offset, character)| offset + character.len_utf8() <= limit).map(|(_, character)| character).collect::<String>());
+    let expected = [&first, &second].map(|record| record.split_at(record.floor_char_boundary(limit)).0);
     let input = format!("{first}\n{second}\n");
     let runtime = Builder::new_current_thread().build()?;
     let got = runtime.block_on(records(input.as_bytes(), limit.try_into()?));
@@ -102,7 +102,7 @@ async fn a_record_larger_than_the_internal_buffer_does_not_create_extra_records(
 #[tokio::test]
 async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let (mut child, reader, writer) = Group::connected(peer(folder.path(), "echo"), BUFFER, GRACE)?;
+    let (mut child, reader, writer) = Group::connected(peer(folder.path(), Mode::Echo)?, BUFFER, GRACE)?;
     let payload = (0_u32..150_000).flat_map(u32::to_be_bytes).collect::<Vec<_>>();
     assert_eq!(timeout(BOUND, exchange(reader, writer, &payload)).await??, payload);
     assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
@@ -126,7 +126,7 @@ async fn stream_spawn_reports_missing_executable_and_io_cause() -> Result<(), Fa
 #[tokio::test]
 async fn standard_streams_preserve_binary_bytes_until_eof(#[case] stream: StandardStream) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = peer(folder.path(), "standard");
+    let mut command = peer(folder.path(), Mode::Standard)?;
     let input = b"stdin\0binary\xff\n";
     let (status, echoed) = timeout(BOUND, async {
         match stream {

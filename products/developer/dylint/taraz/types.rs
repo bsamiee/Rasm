@@ -75,3 +75,7 @@ pub(crate) fn collects_vec<'tcx>(cx: &LateContext<'tcx>, item: Ty<'tcx>, collect
         && uses_global_allocator(cx, owner, arguments)
         && cx.tcx.erase_and_anonymize_regions(item) == cx.tcx.erase_and_anonymize_regions(arguments.type_at(0)))
 }
+
+pub(crate) fn fieldless_local_enum(held: Ty<'_>) -> Option<AdtDef<'_>> {
+    held.peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && adt.did().is_local() && adt.variants().len() > 1 && adt.all_fields().next().is_none())
+}

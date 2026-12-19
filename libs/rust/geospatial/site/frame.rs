@@ -65,9 +65,10 @@ impl Frame {
             Scale::Stated(stated) => stated.get::<ratio>(),
         };
         let turn = match north {
-            North::Grid => rotation.get::<radian>(),
-            North::True => rotation.get::<radian>() + factors.meridian_convergence.get::<radian>(),
-        };
+            North::Grid => rotation,
+            North::True => rotation + factors.meridian_convergence,
+        }
+        .get::<radian>();
         let vertical = projection.vertical_unit();
         let stretch = Vector3::new(horizontal / units.easting.get::<meter>(), horizontal / units.northing.get::<meter>(), vertical.get::<meter>().recip());
         let elevation = Elevation::try_new(vertical * anchor.z).ok().filter(|_| horizontal > 0.0 && turn.is_finite() && stretch.iter().all(|factor| factor.is_normal())).ok_or_else(refused)?;

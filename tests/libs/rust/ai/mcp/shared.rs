@@ -23,16 +23,16 @@ use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::{tool, tool_router};
 use rstest::rstest;
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
-use crate::Failure;
+use crate::errors::Failure;
 use crate::http::endpoint;
 use crate::protocol::Client;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
-struct SharedApp(Arc<Notify>);
+struct SharedApp(CancellationToken);
 
 impl Server for SharedApp {}
 
@@ -40,7 +40,7 @@ impl Server for SharedApp {}
 impl SharedApp {
     #[tool(description = "Blocks until slow_gate notifies")]
     async fn slow(&self) -> String {
-        self.0.notified().await;
+        self.0.cancelled().await;
         "finished".to_owned()
     }
 }
@@ -83,13 +83,13 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     );
     let captured = Cell::new(None);
     let hub = Hub::routed(Implementation::new("shared", "1.0.0"), Settings { task_after: Some(Duration::ZERO), .. }, async |routers: Routers<SharedApp>| {
-        captured.set(Some(routers.clone()));
         routers.tools(SharedApp::tool_router())?;
         routers.resources(resources)?;
+        captured.set(Some(routers));
         Ok(app.clone())
     })
     .await?;
-    let routers = captured.take().ok_or(Location::caller())?;
+    let routers = captured.into_inner().ok_or(Location::caller())?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
     let subscribe = ClientRequest::SubscribeRequest(Request::new(SubscribeRequestParams::new(uri)));
@@ -104,16 +104,16 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     assert!(saw_resync_uri, "lagged broadcast triggers resync for subscribed URI");
 
     let task_caps = ClientCapabilities::builder().enable_tasks().build();
-    let mut task_client = Client::opened_with(&hub, task_caps.clone()).await?;
-    let mut other_client = Client::opened_with(&hub, task_caps).await?;
+    let (mut task_client, mut other_client) = (Client::opened_with(&hub, task_caps.clone()).await?, Client::opened_with(&hub, task_caps).await?);
     let created: CreateTaskResult = task_client.asked(10, CallToolRequest::new(CallToolRequestParams::new("slow").with_arguments(JsonObject::new()))).await?;
     let stolen = other_client.answer(11, GetTaskRequest::new(GetTaskParams::new(created.task.task_id))).await?;
     assert_matches!(stolen, Err(error) if error.code == ErrorCode::INVALID_PARAMS && error.data.as_ref().is_some_and(|data| data["_tag"] == "Task"), "other connection cannot read task");
 
-    app.0.notify_one();
+    app.0.cancel();
     hub.drain().await;
     let after_drain = task_client.answer(12, PingRequest::default()).await?;
     assert_matches!(after_drain, Err(error) if error.code == ErrorCode::INTERNAL_ERROR && error.data.as_ref().is_some_and(|data| data["_tag"] == "Stopping"), "requests after drain are refused");
+    assert_matches!(tokio::join!(first.close(), second.close(), task_client.close(), other_client.close()), (Ok(()), Ok(()), Ok(()), Ok(())), "all peers close cleanly");
     Ok(())
 }
 
@@ -123,10 +123,12 @@ async fn hub_http_enforces_bound_origin_allowlist() -> Result<(), Failure> {
     let config = StreamableHttpServerConfig::default().with_allowed_hosts(vec!["localhost".to_owned()]);
     endpoint(&hub, config, async |address| {
         let client = reqwest::Client::builder().no_proxy().build()?;
+        let bound_origin = format!("http://{address}");
+        let url = format!("{bound_origin}/mcp");
         let params = InitializeRequestParams::new(ClientCapabilities::default(), Implementation::new("origin-client", "1")).with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
         let initialize = JsonRpcRequest::new(RequestId::Number(1), InitializeRequest::new(params));
-        let sent = |origin: &str| client.post(format!("http://{address}/mcp")).header(ORIGIN, origin).header(ACCEPT, "application/json, text/event-stream").json(&initialize).send();
-        let allowed = sent(&format!("http://{address}")).await?;
+        let sent = |origin: &str| client.post(&url).header(ORIGIN, origin).header(ACCEPT, "application/json, text/event-stream").json(&initialize).send();
+        let allowed = sent(&bound_origin).await?;
         assert_eq!(allowed.status(), StatusCode::OK, "bound origin allowed: {allowed:?}");
         let rejected = sent("http://elsewhere.example").await?;
         assert_eq!(rejected.status(), StatusCode::FORBIDDEN, "foreign origin rejected with 403: {rejected:?}");

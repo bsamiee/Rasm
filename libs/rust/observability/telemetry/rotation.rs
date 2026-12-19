@@ -54,22 +54,23 @@ impl RotatingFile {
 }
 
 impl Write for RotatingFile {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> { self.write_all(buf).map(|()| buf.len()) }
+
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         let Self { path, rotation, lock, active } = self;
         locked(path, lock, || {
             let now = Timestamp::now();
             let observed = cfg_select! {
-                unix => fs_err::metadata(&*path).map(|metadata| (FileId::new_inode(metadata.dev(), metadata.ino()), metadata)),
-                _ => file_id::get_file_id(&*path).and_then(|identity| fs_err::metadata(&*path).map(|metadata| (identity, metadata))),
+                unix => fs_err::metadata(&*path).map(|metadata| (inode(&metadata), metadata)),
+                _ => fs_err::metadata(&*path).and_then(|metadata| file_id::get_file_id(&*path).map(|id| (id, metadata))),
             };
-            let observed = match observed {
-                Ok((identity, metadata)) => Ok((identity == active.1).then_some(metadata)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error),
+            let metadata = match observed {
+                Err(source) if source.kind() == io::ErrorKind::NotFound => None,
+                outcome => Some(outcome?),
             };
-            let metadata = match observed? {
-                Some(metadata) => metadata,
-                None => {
+            let metadata = match metadata {
+                Some((id, metadata)) if id == active.1 => metadata,
+                _ => {
                     *active = opened(path, Some(now))?;
                     active.0.metadata()?
                 }
@@ -78,13 +79,16 @@ impl Write for RotatingFile {
             let exceeded = len.saturating_add(buf.len().saturating_cast()) > rotation.bytes.get();
             (len > 0 && (exceeded || active_age(&metadata, now)? >= *rotation.age))
                 .then(|| {
-                    retained(path, rotation.files.get() - 1, rotation.age, now)?.into_iter().rev().try_for_each(|(index, archive)| fs_err::rename(archive, format!("{path}.{}", index + 1)))?;
-                    fs_err::rename(&*path, format!("{path}.1"))?;
+                    retained(path, rotation.files.get() - 1, rotation.age, now)?
+                        .into_iter()
+                        .rev()
+                        .try_for_each(|(index, archive)| fs_err::rename(archive, path.with_added_extension((index + 1).to_string())))?;
+                    fs_err::rename(&*path, path.with_added_extension("1"))?;
                     *active = opened(path, Some(now))?;
                     Ok::<_, io::Error>(())
                 })
                 .transpose()?;
-            active.0.write_all(buf).map(|()| buf.len())
+            active.0.write_all(buf)
         })
     }
 
@@ -96,7 +100,7 @@ impl Write for RotatingFile {
 fn locked<T>(path: &Utf8Path, lock: &mut Option<File>, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let held = match lock.take() {
         Some(file) => file,
-        None => OpenOptions::new().create(true).write(true).truncate(false).open(format!("{path}.lock"))?,
+        None => OpenOptions::new().create(true).write(true).truncate(false).open(path.with_added_extension("lock"))?,
     };
     held.lock()?;
     let result = operation();
@@ -104,7 +108,8 @@ fn locked<T>(path: &Utf8Path, lock: &mut Option<File>, operation: impl FnOnce() 
         Ok(()) => *lock = Some(held),
         Err(source) => {
             drop(held);
-            tracing::warn!(path = %path, error = %Report::new(&source), "closed log lock after unlock failure");
+            let reported = writeln!(io::stderr().lock(), "closed log lock {path} after unlock failure: {}", Report::new(&source));
+            reported.unwrap_or_else(|stderr| tracing::warn!(path = %path, error = %Report::new(&source), stderr = %Report::new(&stderr), "closed log lock after unlock failure"));
         }
     }
     result
@@ -118,11 +123,11 @@ fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) ->
             let entry = entry?;
             let name = entry.file_name();
             let suffix = name.to_str().and_then(|name| name.strip_prefix(&prefix)).filter(|suffix| matches!(suffix.as_bytes(), [b'1'..=b'9', ..]));
-            let index = suffix.map(str::parse::<usize>).transpose().or_else(|source| match source.kind() {
-                IntErrorKind::InvalidDigit | IntErrorKind::PosOverflow => Ok(None),
-                _ => Err(io::Error::new(io::ErrorKind::InvalidData, source)),
-            });
-            match index? {
+            let index = match suffix.map(str::parse::<usize>).transpose() {
+                Err(source) if matches!(source.kind(), IntErrorKind::InvalidDigit | IntErrorKind::PosOverflow) => None,
+                outcome => outcome.map_err(|source| io::Error::new(io::ErrorKind::InvalidData, source))?,
+            };
+            match index {
                 Some(index) if index <= count && age(entry.metadata()?.modified()?, now)? < *rotation_age => Ok(Some((index, entry.path()))),
                 Some(_) => fs_err::remove_file(entry.path()).map(|()| None),
                 None => Ok(None),
@@ -132,7 +137,7 @@ fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) ->
         .collect()
 }
 
-fn opened(path: &Utf8Path, now: Option<Timestamp>) -> io::Result<(File, FileId)> {
+fn opened(path: &Utf8Path, #[cfg(windows)] now: Option<Timestamp>, #[cfg(not(windows))] _: Option<Timestamp>) -> io::Result<(File, FileId)> {
     let file = OpenOptions::new().create(true).append(true).open(path)?;
     #[cfg(windows)]
     (file.metadata()?.len() == 0)
@@ -140,14 +145,15 @@ fn opened(path: &Utf8Path, now: Option<Timestamp>) -> io::Result<(File, FileId)>
         .flatten()
         .map(|now| SystemTime::try_from(now).map_err(io::Error::other).and_then(|created| file.set_times(FileTimes::new().set_created(created))))
         .transpose()?;
-    #[cfg(unix)]
-    let (metadata, _) = (file.metadata()?, now);
-    let identity = cfg_select! {
-        unix => FileId::new_inode(metadata.dev(), metadata.ino()),
+    let id = cfg_select! {
+        unix => inode(&file.metadata()?),
         _ => file_id::get_file_id(path)?,
     };
-    Ok((file, identity))
+    Ok((file, id))
 }
+
+#[cfg(unix)]
+fn inode(metadata: &Metadata) -> FileId { FileId::new_inode(metadata.dev(), metadata.ino()) }
 
 fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }
 

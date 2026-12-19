@@ -36,7 +36,6 @@ tokio-util      = "0.7.20"
 # --- [CONCURRENCY]
 
 arc-swap = "1.9.5"
-papaya   = "0.2.5"
 rayon    = "1.12.0"
 
 # --- [CACHES]
@@ -193,9 +192,10 @@ url               = { version = "2.5.9", features = ["serde"] }
 
 # --- [REMOTE_PROCEDURE_CALLS]
 
-dap-types = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Revision Zed pins
-prost     = "0.14.6"
-rmcp      = { version = "3.14.0", default-features = false }                                                          # Default `chrono` adds chrono beside jiff, and consumers name their roles and transports
+dap-types  = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Revision Zed pins
+prost      = "0.14.6"
+rmcp       = { version = "3.16.0", default-features = false }                                                          # Default `chrono` adds chrono beside jiff, and consumers name their roles and transports
+sse-stream = "0.2.6"
 
 # --- [OBSERVABILITY]
 
@@ -300,11 +300,12 @@ rustworkx-core  = "0.18.1"
 # --- [GEOMETRY]
 
 cavalier_contours   = "0.9.0"
-fidget              = { version = "0.5.1", default-features = false, features = ["jit", "mesh", "shapes"] } # Defaults `gui`, `rhai`, `wgpu`, and `raster` add UI, scripting, GPU, and raster stacks
-fidget-core         = "0.5.1"                                                                               # Defines fidget types
-fidget-jit          = "0.5.1"                                                                               # Defines fidget types
+fidget              = { version = "0.6.0", default-features = false, features = ["jit", "mesh", "shapes"] } # Defaults `gui`, `rhai`, `wgpu`, and `raster` add UI, scripting, GPU, and raster stacks
+fidget-core         = "0.6.0"                                                                               # Defines fidget types
+fidget-jit          = "0.6.0"                                                                               # Defines fidget types
+i_overlay           = { version = "9.3.0", features = ["allow_multithreading"] }
 kiddo               = { version = "6.4.0", default-features = false, features = ["multi-threaded"] }        # Default `fixed` adds fixed-point coordinates
-manifold-rust       = { version = "0.19.8", features = ["parallel"] }
+manifold-rust       = { version = "0.19.9", features = ["parallel"] }
 meshopt             = "0.7.0"
 parry3d-f64         = { version = "0.31.1", features = ["parallel"] }
 spade               = "2.15.1"
@@ -320,7 +321,7 @@ pcd-rs   = "0.13.0"
 geo               = { version = "0.34.0", features = ["serde"] }
 geo-types         = { version = "0.7.21", features = ["serde"] }
 geographiclib-rs  = { version = "0.2.7", default-features = false }                                                                                                        # Default `accurate` adds exact summation for polygon areas
-grib              = { version = "0.21.0", default-features = false, features = ["jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate", "ccsds-unpack-with-rust-aec"] } # Defaults `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C; its hayro-jpeg2000 sits beside typst's
+grib              = { version = "0.21.1", default-features = false, features = ["jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate", "ccsds-unpack-with-rust-aec"] } # Defaults `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C
 proj              = "0.32.0"                                                                                                                                               # Links system PROJ through pkg-config, else builds it from source with `cmake` and a `sqlite3` binary
 proj-sys          = "0.28.0"                                                                                                                                               # PROJ calls `proj` wraps none of (`proj_factors`)
 rstar             = "0.14.0"
@@ -380,6 +381,7 @@ ironcalc_base    = "0.9.1"                                                      
 krilla           = { version = "0.8.2", features = ["pdf", "rayon"] }                                                          # Defaults stay, as krilla-svg requests them
 krilla-svg       = "0.8.1"                                                                                                     # Turns on krilla defaults (rustybuzz) and usvg and fontdb defaults (system-font code)
 lopdf            = { version = "0.48.0", default-features = false, features = ["rayon"] }                                      # Default `chrono-clock` adds chrono beside jiff
+pdf-writer       = "0.15.0"
 msoffice-crypto  = { version = "0.1.1", features = ["legacy-binary"] }
 pdf_oxide        = { version = "0.3.78", default-features = false, features = ["icc", "signatures", "jpeg2000", "ocr-tract"] } # Default `legacy-crypto` stays off; adds chrono and env_logger beside jiff and tracing, and `icc` adds qcms beside moxcms
 rust_xlsxwriter  = "0.106.0"                                                                                                   # `jiff` dates go unchecked against the year range Excel holds
@@ -396,7 +398,7 @@ typst-render     = "0.15.1"
 typst-svg        = "0.15.1"
 typst-syntax     = "0.15.1"                                                                                                    # Defines typst types
 typst-utils      = "0.15.1"                                                                                                    # Defines typst types
-umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "e14032bc282a6d0707f704d2d70f1e1677583458" }   # Commit linking the catalog's zip, which the stable release does not, ahead of a prerelease capping jiff 0.2; adds chrono and older quick-xml and imagesize
+umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "1fba1b2ef936a75711cbce2890c6e66c6be0e864" }
 
 # --- [BUILD]
 

@@ -18,7 +18,6 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-papaya                             = { workspace = true, public = true }
 stacksafe                          = { workspace = true }
 rayon                              = { workspace = true, public = true }
 thiserror                          = { workspace = true }
@@ -27,7 +26,7 @@ derive_more                        = { workspace = true }
 indexmap                           = { workspace = true, public = true }
 itertools                          = { workspace = true }
 rmp-serde                          = { workspace = true, public = true }
-serde                              = { workspace = true, public = true }
+serde                              = { workspace = true }
 serde_core                         = { workspace = true, public = true }
 serde_path_to_error                = { workspace = true, public = true }
 toml                               = { workspace = true }

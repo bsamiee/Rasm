@@ -55,30 +55,32 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
                     (aabb.mins - bounds.maxs).max(bounds.mins - aabb.maxs).max(Vector::ZERO).length()
                 },
                 |partner, _| {
-                    let candidate @ (_, candidate_pose, candidate_shape, _) = candidates.leaf(partner).filter(|&(partner, ..)| (other.is_some() || partner != index) && rule(index, partner))?;
+                    let (candidate, candidate_pose, candidate_shape) = candidates.element(partner).filter(|&(partner, ..)| (other.is_some() || partner != index) && rule(index, partner))?;
                     Some(match query::distance(pose, &**shape, candidate_pose, &**candidate_shape) {
-                        Ok(ShapeDistance { distance, .. }) => (distance, Ok(candidate)),
-                        Err(Unsupported) => (f64::NEG_INFINITY, Err(unsupported(element, candidate))),
+                        Ok(ShapeDistance { distance, .. }) => (distance, Ok(partner)),
+                        Err(Unsupported) => (f64::NEG_INFINITY, Err(ProximityError::Unsupported { left: index, right: candidate, shapes: [shape.shape_type(), candidate_shape.shape_type()] })),
                     })
                 },
             )?;
-            nearest.and_then(|candidate| clash(element, candidate, f64::INFINITY)).transpose()
+            nearest.map(|partner| candidates.leaf(partner)).and_then(|partner| partner.map_or(Ok(None), |candidate| clash(element, candidate, f64::INFINITY))).transpose()
         })
         .collect::<Validated<Vec<Clash>, ProximityError>>()
         .ok()
 }
 
 fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, &SharedShape, Aabb), clearance: f64) -> Result<Option<Clash>, ProximityError> {
-    fn enclosed_witness(pose: &Pose, shape: &dyn Shape, outer @ (outer_pose, outer_shape, outer_aabb): (&Pose, &SharedShape, Aabb)) -> Option<Vector> {
+    fn enclosed_witness(pose: &Pose, shape: &dyn Shape, bounds: Aabb, outer @ (outer_pose, outer_shape, outer_aabb): (&Pose, &SharedShape, Aabb)) -> Option<Vector> {
         match shape.as_composite_shape() {
-            None => {
-                let bounds = shape.compute_aabb(pose);
-                outer_aabb.contains(&bounds).then(|| shape.project_point(pose, bounds.maxs, false).point).filter(|&point| outer_shape.contains_point(outer_pose, point))
-            }
+            None => outer_aabb.contains(&bounds).then(|| shape.project_point(pose, bounds.maxs, false).point).filter(|&point| outer_shape.contains_point(outer_pose, point)),
             Some(parts) => {
                 let local = outer_aabb.transform_by(&pose.inverse());
                 let compose = |&placement: &Pose| *pose * placement;
-                parts.bvh().intersect_aabb(&local).find_map(|part| parts.map_untyped_part_at(part, |placement, part, _| enclosed_witness(&placement.map_or(*pose, compose), part, outer))?)
+                parts.bvh().intersect_aabb(&local).find_map(|part| {
+                    parts.map_untyped_part_at(part, |placement, part, _| {
+                        let pose = placement.map_or(*pose, compose);
+                        enclosed_witness(&pose, part, part.compute_aabb(&pose), outer)
+                    })?
+                })
             }
         }
     }
@@ -89,11 +91,19 @@ fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, 
         dist,
         subshapes: [subshape1, subshape2],
     };
-    let nested = |(inner, inner_pose, inner_shape, _): (usize, &Pose, &SharedShape, Aabb), (_, outer_pose, outer_shape, outer_aabb): (usize, &Pose, &SharedShape, Aabb)| {
-        enclosed_witness(inner_pose, &**inner_shape, (outer_pose, outer_shape, outer_aabb)).map(|point| Interference::Nested { point: Point3::from(point), inner })
+    let nested = |(inner, inner_pose, inner_shape, inner_bounds): (usize, &Pose, &SharedShape, Aabb), (_, outer_pose, outer_shape, outer_aabb): (usize, &Pose, &SharedShape, Aabb)| {
+        enclosed_witness(inner_pose, &**inner_shape, inner_bounds, (outer_pose, outer_shape, outer_aabb)).map(|point| Interference::Nested { point: Point3::from(point), inner })
     };
-    let contact =
-        query::contact(element.1, &**element.2, candidate.1, &**candidate.2, f64::INFINITY).map_err(|Unsupported| unsupported(element, candidate))?.filter(|contact| contact.dist <= clearance);
+    let prediction = match (element.2.as_composite_shape(), candidate.2.as_composite_shape()) {
+        (None, None) => f64::INFINITY,
+        _ => {
+            let scale = (element.1.translation - candidate.1.translation).abs().max_element().max(element.3.extents().max_element()).max(candidate.3.extents().max_element());
+            scale.mul_add(f64::EPSILON, clearance).next_up()
+        }
+    };
+    let contact = query::contact(element.1, &**element.2, candidate.1, &**candidate.2, prediction)
+        .map_err(|Unsupported| ProximityError::Unsupported { left: element.0, right: candidate.0, shapes: [element.2.shape_type(), candidate.2.shape_type()] })?
+        .filter(|contact| contact.dist <= clearance);
     Ok(contact
         .filter(|contact| contact.dist <= 0.0)
         .map(witness)
@@ -101,8 +111,4 @@ fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, 
         .or_else(|| nested(candidate, element))
         .or_else(|| contact.map(witness))
         .map(|interference| Clash { left: element.0, right: candidate.0, interference }))
-}
-
-fn unsupported((left, _, shape, _): (usize, &Pose, &SharedShape, Aabb), (right, _, candidate, _): (usize, &Pose, &SharedShape, Aabb)) -> ProximityError {
-    ProximityError::Unsupported { left, right, shapes: [shape.shape_type(), candidate.shape_type()] }
 }

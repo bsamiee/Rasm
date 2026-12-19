@@ -35,7 +35,7 @@ use rustc_lint::LintStore;
 use rustc_session::Session;
 use rustc_span::Symbol;
 
-use crate::passes::Shared;
+use crate::passes::{LINTS, Passes, Shared};
 use crate::renderings::{FormatArgsCollector, Renderings};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -44,29 +44,25 @@ dylint_linting::dylint_library!();
 
 #[macro_use]
 mod passes;
-
 mod bodies;
-mod definitions;
-mod gate;
-mod origins;
-mod places;
-mod renderings;
-mod report;
-mod template;
-mod types;
-
 mod concurrency;
+mod definitions;
 mod duplication;
 mod errors;
 mod expressions;
+mod gate;
 mod interior_mutability;
 mod items;
 mod macros;
 mod manual;
+mod origins;
 mod patterns;
+mod places;
+mod renderings;
+mod report;
 mod representation;
-
-driver! { concurrency, duplication<'tcx>, errors<'tcx>, expressions<'tcx>, interior_mutability<'tcx>, items, macros, manual<'tcx>, patterns, representation }
+mod template;
+mod types;
 
 #[expect(unsafe_code, reason = "dylint-driver loads register_lints by its unmangled symbol")]
 #[unsafe(no_mangle)]

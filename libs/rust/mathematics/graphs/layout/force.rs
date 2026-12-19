@@ -11,7 +11,7 @@ use manatee::algo::fcose::{
     layout_indexed_with_random_policy_and_work_control,
 };
 use manatee::{Anchor, BoundsExtras, FcoseRandomPolicy, FcoseRandomSource, LayoutRect, WorkControl};
-use nonempty_collections::{NEBTreeMap, NonEmptyIterator as _};
+use nonempty_collections::NEBTreeMap;
 use petgraph::EdgeType;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableGraph};
 use typed_floats::as_const;
@@ -97,7 +97,7 @@ where
     let Hierarchy { nodes, titles, .. } = &hierarchy;
     let bounds = |center: Point| Rect::from_points(center, center);
     let start_bounds = LazyCell::new(|| hierarchy.aggregate(centers.into_iter().flatten().map(|(&index, &center)| (index, bounds(center))), Rect::union));
-    let global_start_bounds = LazyCell::new(|| centers.map(|starts| starts.values().copied().map(bounds).reduce(|whole, rect| whole.union(rect))));
+    let global_start_bounds = LazyCell::new(|| centers.into_iter().flat_map(|starts| starts.values().into_iter()).copied().map(bounds).reduce(|whole, rect| whole.union(rect)));
     let start_center = |index: NodeIndex| {
         let starts = centers?;
         start_bounds
@@ -116,7 +116,7 @@ where
             .map(|rect| rect.center())
     };
     let (leaves, compounds): (IndexMap<_, _>, IndexMap<_, _>) = nodes.iter().map(|(&index, &record)| (index, record)).partition(|&(index, _)| !hierarchy.is_cluster(index));
-    let title_positions = iter::zip(titles.keys().copied(), leaves.len()..).collect::<HashMap<_, _>>();
+    let title_position = |cluster| titles.get_index_of(&cluster).map(|index| leaves.len() + index);
     let leaf = |index| leaves.get_index_of(&index);
     let compound = |index| compounds.get_index_of(&index);
     let springs = edges.iter().copied().filter(|&(_, source, target, _)| hierarchy.linked(source, target));
@@ -171,8 +171,8 @@ where
             Some(IndexedRelativePlacementConstraint {
                 left: None,
                 right: None,
-                top: Some(*title_positions.get(&cluster)?),
-                bottom: Some(title_positions.get(&member).copied().or_else(|| leaf(member))?),
+                top: Some(title_position(cluster)?),
+                bottom: Some(title_position(member).or_else(|| leaf(member))?),
                 gap: f64::midpoint(title.into_inner().height, extent.into_inner().height),
             })
         }))
@@ -190,8 +190,8 @@ where
     };
     let IndexedLayoutResult { node_positions, compound_bounds, .. } = layout_indexed_with_random_policy_and_work_control(&indexed_graph, &indexed_opts, options.random_policy, work)?;
     let title_frame = |cluster| {
-        let (&position, &extent) = title_positions.get(&cluster).zip(titles.get(&cluster))?;
-        node_positions.get(position).map(|&manatee::Point { x, y }| Rect::from_center_size((x, y), extent.into_inner()))
+        let (index, _, extent) = titles.get_full(&cluster)?;
+        node_positions.get(leaves.len() + index).map(|&manatee::Point { x, y }| Rect::from_center_size((x, y), extent.into_inner()))
     };
     let frames = iter::chain(
         iter::zip(&leaves, &node_positions).map(|((&index, &Node { extent, .. }), &manatee::Point { x, y })| (index, (Rect::from_center_size((x, y), extent.into_inner()), None))),

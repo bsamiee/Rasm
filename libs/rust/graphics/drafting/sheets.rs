@@ -95,9 +95,8 @@ impl Set {
                 within(
                     &Subject::Named { lookup: Lookup::Sheet, name: key.clone() },
                     iter::once(unresolved(&sheet.layers))
-                        .chain(sheet.viewports.iter().map(|(name, viewport)| within(&Subject::Named { lookup: Lookup::Viewport, name: name.clone() }, unresolved(&viewport.layers).ok())))
-                        .collect::<Validated<(), _>>()
-                        .ok(),
+                        .chain(sheet.viewports.iter().map(|(name, viewport)| within(&Subject::Named { lookup: Lookup::Viewport, name: name.clone() }, unresolved(&viewport.layers))))
+                        .collect(),
                 )
             })
             .collect::<Validated<(), _>>();
@@ -178,9 +177,8 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
     let order = table
         .iter()
         .flat_map(|(name, &states)| iter::once((name, states)).chain(usage_names.get(name).into_iter().flat_map(|names| names.iter().map(|(usage, channel_name)| (channel_name, visible_for(usage))))))
-        .enumerate()
-        .map(|(index, (name, states))| (name, (index, states)))
-        .collect::<HashMap<_, _>>();
+        .map(|(name, states)| (name, (states, Vec::new())))
+        .collect::<IndexMap<_, _>>();
     let layered = |label: &Arc<str>, visibility: &EnumMap<Usage, Visibility>, elements: Vec<Element>| {
         (!elements.is_empty()).then(|| pages::Layer { name: label.clone(), print: visibility[Usage::Print], view: visibility[Usage::View], elements })
     };
@@ -188,13 +186,13 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
         Some(view) if print != view => [layered(&usage_names[name][Usage::Print], &visible_for(Usage::Print), print), layered(&usage_names[name][Usage::View], &visible_for(Usage::View), view)],
         Some(_) | None => [layered(name, states, print), None],
     };
-    let resolve = |Reference { view, mut marker, mentions }: Reference| -> Result<_, DraftingError> {
-        let (texts, destination) = targets.get(&view).ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Viewport, name: view.clone() })?;
+    let resolve = |Reference { view, mut marker, mentions }: Reference| {
+        let (texts, destination) = &targets[&view];
         marker.slots.extend(mentions.into_iter().filter_map(|(mention, slot)| Some((slot?, texts[mention].clone()))));
-        Ok((Annotation::Symbol(marker), destination.clone()))
+        (Annotation::Symbol(marker), destination.clone())
     };
     let mut annotate = |style: &Style, placement: Placement, Layer { elements: model, annotations, references }: Layer| -> Result<_, NEVec<DraftingError>> {
-        let (symbols, destinations) = references.into_iter().map(resolve).process_results(|links| links.unzip::<_, _, Vec<_>, Vec<_>>())?;
+        let (symbols, destinations) = references.into_iter().map(resolve).unzip::<_, _, Vec<_>, Vec<_>>();
         let Drawing { graphics, mask } = draw(typesetter, style, placement, iter::chain(&annotations, &symbols))?;
         let links = graphics.iter().skip(annotations.len()).zip(destinations).map(|(annotation, destination)| Link { area: annotation.bounds(Affine::IDENTITY), destination }).collect::<Vec<_>>();
         let paper = graphics.into_iter().flat_map(|Graphics { elements, .. }| elements).collect::<Vec<_>>();
@@ -209,18 +207,19 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
             .filter_map(|(key, layer)| table.get_full(&key).map(|(index, name, states)| (index, name, states, layer)))
             .sorted_by_key(|&(index, ..)| index)
             .map(|(_, name, states, layer)| {
-                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, annotate(style, placement, layer)).map(|(model, paper, links, mask)| (name, states, model, paper, links, mask))
+                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, validated(annotate(style, placement, layer)))
+                    .map(|(model, paper, links, mask)| (name, states, model, paper, links, mask))
             })
             .collect::<Validated<Vec<_>, _>>()
             .ok()?;
         let masks = |usage| marked.iter().filter(move |(_, states, .., mask)| states[usage] == Visibility::Visible && !mask.contours.is_empty()).map(|(.., mask)| mask);
         let union = |usage| masks(usage).try_into_nonempty_iter().map(|masks| Region::union(masks, style.tolerance)).transpose().map_err(DraftingError::from);
         let on_paper = union(Usage::Print)?;
-        let on_screen = (!masks(Usage::Print).eq(masks(Usage::View))).then(|| union(Usage::View)).transpose()?;
+        let on_screen = (!masks(Usage::Print).eq(masks(Usage::View))).then(|| union(Usage::View)).transpose()?.unwrap_or_else(|| on_paper.clone());
         let distinct = match (&on_paper, &on_screen) {
-            (_, None) | (None, Some(None)) => false,
-            (Some(left), Some(Some(right))) if left == right => false,
-            (Some(left), Some(Some(right))) if left.bounding_box() == right.bounding_box() => !boolean(left, [right], BinaryOp::Xor, style.tolerance).map_err(DraftingError::from)?.contours.is_empty(),
+            (None, None) => false,
+            (Some(left), Some(right)) if left == right => false,
+            (Some(left), Some(right)) if left.bounding_box() == right.bounding_box() => !boolean(left, [right], BinaryOp::Xor, style.tolerance).map_err(DraftingError::from)?.contours.is_empty(),
             _ => true,
         };
         let trim = |region: Region| -> Result<_, DraftingError> {
@@ -229,13 +228,16 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
             Ok((region, tolerance))
         };
         let print_mask = on_paper.map(trim).transpose()?;
-        let view_mask = on_screen.filter(|_| distinct).map(|region| region.map(trim).transpose()).transpose()?;
+        let view_mask = distinct.then(|| on_screen.map(trim).transpose()).transpose()?;
         let clipped = |mask: Option<&(Region, StrictlyPositiveFinite)>, elements: Vec<Element>| match mask {
             Some((region, tolerance)) => cleanup::clip(elements, region, Side::Outside, *tolerance).map_err(DraftingError::linework),
             None => Ok(elements),
         };
         let print = print_mask.as_ref();
         let view = view_mask.as_ref().unwrap_or(&print_mask).as_ref();
+        let mut linework = Vec::new();
+        let mut annotations = Vec::new();
+        let mut hyperlinks = Vec::new();
         marked
             .into_iter()
             .map(|(name, states, model, paper, links, _)| {
@@ -249,26 +251,20 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                     Some(region) if !paper.is_empty() => vec![Element::Clip { region: region.clone(), keep: Side::Inside, elements: paper.into() }],
                     Some(_) | None => paper,
                 };
-                let linework = validated(printing).map2(validated(viewing.transpose()), |printing, viewing| (printing, viewing));
-                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, linework.ok())
-                    .map(|(printed, viewed)| (rendered(name, states, printed, viewed), layered(name, states, paper), links))
+                let channel_linework = validated(printing).map2(validated(viewing.transpose()), |printing, viewing| (printing, viewing));
+                let links = links.into_iter().filter_map(|Link { area, destination }| {
+                    let overlap = area.intersect(frame.unwrap_or(area));
+                    (frame.is_none() || !overlap.is_zero_area()).then_some(Link { area: overlap, destination })
+                });
+                within(&Subject::Named { lookup: Lookup::Layer, name: name.clone() }, channel_linework).map(|(printed, viewed)| {
+                    linework.extend(rendered(name, states, printed, viewed).into_iter().flatten());
+                    annotations.extend(layered(name, states, paper));
+                    hyperlinks.extend(links);
+                })
             })
-            .collect::<Validated<(Vec<_>, Vec<_>, Vec<Vec<_>>), _>>()
+            .collect::<Validated<(), _>>()
+            .map(|()| (linework, annotations, hyperlinks))
             .ok()
-            .map(|(model, paper, links)| {
-                (
-                    model.into_iter().flatten().flatten().collect::<Vec<_>>(),
-                    paper.into_iter().flatten().collect::<Vec<_>>(),
-                    links
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|Link { area, destination }| {
-                            let overlap = area.intersect(frame.unwrap_or(area));
-                            (frame.is_none() || !overlap.is_zero_area()).then_some(Link { area: overlap, destination })
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            })
     };
     sheets
         .into_iter()
@@ -280,36 +276,26 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                     let flat = pages::Viewport { boundary, placement, scale, layers: Vec::new() };
                     within(
                         &Subject::Named { lookup: Lookup::Viewport, name },
-                        drawn(&style, Some(&flat), model).map(|(linework, framed, linked)| (pages::Viewport { layers: linework, ..flat }, framed, linked)),
+                        validated(drawn(&style, Some(&flat), model)).map(|(linework, framed, linked)| (pages::Viewport { layers: linework, ..flat }, framed, linked)),
                     )
                 })
                 .collect::<Validated<Vec<_>, _>>();
             let page = paper.map2(viewed, |(linework, annotation, derived), views| {
                 let (flat, framed, linked) = views.into_iter().collect::<(Vec<_>, Vec<_>, Vec<_>)>();
+                let mut layers = order.clone();
+                framed.into_iter().flatten().chain(linework).chain(annotation).for_each(|layer| {
+                    layers[&layer.name].1.extend(layer.elements);
+                });
                 Page {
                     size,
                     unit: style.unit,
                     viewports: flat,
-                    layers: framed
-                        .into_iter()
-                        .flatten()
-                        .chain(linework)
-                        .chain(annotation)
-                        .map(|pages::Layer { name, elements, .. }| (name, elements))
-                        .into_group_map()
-                        .into_iter()
-                        .filter_map(|(name, groups)| {
-                            let &(index, states) = order.get(&name)?;
-                            Some((index, pages::Layer { name, print: states[Usage::Print], view: states[Usage::View], elements: groups.into_iter().flatten().collect() }))
-                        })
-                        .sorted_by_key(|&(index, _)| index)
-                        .map(|(_, layer)| layer)
-                        .collect(),
+                    layers: layers.into_iter().filter_map(|(name, (states, elements))| layered(name, &states, elements)).collect(),
                     links: iter::chain(links, linked.into_iter().flatten()).chain(derived).collect(),
                     fields,
                 }
             });
-            within(&Subject::Named { lookup: Lookup::Sheet, name: key }, page.ok())
+            within(&Subject::Named { lookup: Lookup::Sheet, name: key }, page)
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()

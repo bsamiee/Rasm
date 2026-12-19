@@ -21,13 +21,8 @@ path = "mcp.rs"
 
 [dev-dependencies]
 http                   = { workspace = true }
-http-body-util         = { workspace = true }
-hyper                  = { workspace = true }
-hyper-util             = { workspace = true }
-nonempty-collections   = { workspace = true }
 tracing                = { workspace = true }
 tracing-test           = { workspace = true, features = ["no-env-filter"] }
-validated              = { workspace = true }
 axum                   = { workspace = true }
 bytes                  = { workspace = true }
 futures                = { workspace = true }

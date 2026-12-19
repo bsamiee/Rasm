@@ -5,9 +5,9 @@ use rasm_bench::{Case, Refused};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn near_each(actual: impl IntoIterator<Item: Borrow<f64>>, expected: impl IntoIterator<Item: Borrow<f64>>, tolerance: f64, fact: &'static str) -> Result<(), Refused> {
+fn near_each(actual: impl IntoIterator<Item: Borrow<f64>>, expected: impl IntoIterator<Item: Borrow<f64>>, tolerance: impl Fn(f64) -> f64, fact: &'static str) -> Result<(), Refused> {
     actual.into_iter().zip_longest(expected).try_for_each(|pair| match pair {
-        EitherOrBoth::Both(found, wanted) => Refused::near(*found.borrow(), *wanted.borrow(), tolerance, fact),
+        EitherOrBoth::Both(found, wanted) => Refused::near(*found.borrow(), *wanted.borrow(), tolerance(*wanted.borrow()), fact),
         EitherOrBoth::Left(_) | EitherOrBoth::Right(_) => Err(Refused::from(fact)),
     })
 }

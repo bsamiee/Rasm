@@ -1,6 +1,6 @@
 use core::cell::LazyCell;
 use core::num::NonZero;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use bytes::Bytes;
 use data_encoding::BASE64;
@@ -63,10 +63,38 @@ where
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-pub(super) struct Route<A> {
-    pub(super) read: Box<dyn Fn(A, &str, &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError> + Send + Sync>,
-    pub(super) subscribe: Box<dyn Fn(A, &str, &str) -> Result<BoxStream<'static, ()>, RouterError> + Send + Sync>,
-    pub(super) accepts: fn(A, &str, &str) -> Result<(), RouterError>,
+pub(super) trait Route<A>: Send + Sync {
+    fn read(&self, app: A, uri: &str, variables: &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError>;
+    fn subscribe(&self, app: A, uri: &str, variables: &str) -> Result<BoxStream<'static, ()>, RouterError>;
+    fn accepts(&self, uri: &str, variables: &str) -> Result<(), RouterError>;
+}
+
+struct Handler<R, S, P> {
+    mime: Option<String>,
+    read: R,
+    subscribe: S,
+    parameters: fn(&str, &str) -> Result<P, RouterError>,
+}
+
+impl<A, P, Read, Subscribe, R, S> Route<A> for Handler<Read, Subscribe, P>
+where
+    Read: Fn(A, P) -> R + Send + Sync,
+    Subscribe: Fn(A, P) -> S + Send + Sync,
+    R: Future<Output: IntoResourceContents> + Send + 'static,
+    S: Stream<Item = ()> + Send + 'static,
+{
+    fn read(&self, app: A, uri: &str, variables: &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError> {
+        let read = (self.read)(app, (self.parameters)(uri, variables)?);
+        let uri = uri.to_owned();
+        let mime = self.mime.clone();
+        Ok(read.map(move |contents| contents.into_resource_contents(uri, mime)).boxed())
+    }
+
+    fn subscribe(&self, app: A, uri: &str, variables: &str) -> Result<BoxStream<'static, ()>, RouterError> {
+        (self.parameters)(uri, variables).map(|parameters| (self.subscribe)(app, parameters).boxed())
+    }
+
+    fn accepts(&self, uri: &str, variables: &str) -> Result<(), RouterError> { (self.parameters)(uri, variables).map(drop) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -74,8 +102,8 @@ pub(super) struct Route<A> {
 #[derive_where(Debug, Default)]
 #[derive_where(skip_inner(Debug))]
 pub struct ResourceRouter<A> {
-    resources: Vec<(Resource, Route<A>)>,
-    templates: Vec<(ResourceTemplate, Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>, Route<A>)>,
+    resources: Vec<(Resource, Box<dyn Route<A>>)>,
+    templates: Vec<(ResourceTemplate, Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>, Box<dyn Route<A>>)>,
     lists: Vec<Box<dyn Fn(A, Option<String>, NonZero<usize>) -> BoxFuture<'static, Result<Vec<Resource>, ErrorData>> + Send + Sync>>,
 }
 
@@ -96,7 +124,8 @@ where A: 'static
         S: Stream<Item = ()> + Send + 'static,
     {
         let mime = resource.mime_type.clone();
-        self.resources.push((resource, route(mime, move |app, ()| read(app), move |app, ()| subscribe(app))));
+        let handler = Handler { mime, read: move |app, ()| read(app), subscribe: move |app, ()| subscribe(app), parameters: |_, _| Ok(()) };
+        self.resources.push((resource, Box::new(handler)));
         self
     }
 
@@ -115,16 +144,19 @@ where A: 'static
         Q: TryFuture<Ok = Vec<String>, Error: Into<ErrorData>> + Send + 'static,
     {
         let mime = template.mime_type.clone();
-        self.templates.push((template, box_completer(complete), route(mime, read, subscribe)));
+        let parameters = |uri: &str, variables: &str| {
+            serde_path_to_error::deserialize(Deserializer::new(form_urlencoded::parse(variables.as_bytes()))).map_err(|source| RouterError::Variables { uri: uri.to_owned(), source })
+        };
+        self.templates.push((template, box_completer(complete), Box::new(Handler { mime, read, subscribe, parameters })));
         self
     }
 }
 
 pub(super) struct Resources<A> {
-    patterns: matchit::Router<(Route<A>, Vec<(String, String)>, HashSet<String>)>,
+    patterns: matchit::Router<(Box<dyn Route<A>>, Vec<(String, String)>, HashSet<String>)>,
     pub(super) lists: Vec<Box<dyn Fn(A, Option<String>, NonZero<usize>) -> BoxFuture<'static, Result<Vec<Resource>, ErrorData>> + Send + Sync>>,
-    pub(super) declared: HashMap<String, (Resource, Route<A>)>,
-    pub(super) templates: HashMap<String, (ResourceTemplate, Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>)>,
+    pub(super) declared: BTreeMap<String, (Resource, Box<dyn Route<A>>)>,
+    pub(super) templates: BTreeMap<String, (ResourceTemplate, Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>)>,
 }
 
 impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
@@ -142,10 +174,10 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
             .into_iter()
             .map(|(template, complete, route)| {
                 let (pattern, literals, variables) = translate(&template.uri_template)?;
-                patterns.insert(&pattern, (route, literals, variables)).map_err(|source| DeclarationError::Route { pattern, source })?;
+                patterns.insert(pattern, (route, literals, variables)).map_err(|source| DeclarationError::Route { pattern: template.uri_template.clone(), source })?;
                 Ok::<_, DeclarationError>((template.uri_template.clone(), (template, complete)))
             })
-            .collect::<Validated<HashMap<_, _>, _>>();
+            .collect::<Validated<BTreeMap<_, _>, _>>();
         conflicts
             .map2(templates, |(), templates| Self { patterns, lists, declared: resources.into_iter().map(|(resource, route)| (resource.uri.clone(), (resource, route))).collect(), templates })
             .ok()
@@ -154,7 +186,7 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
 }
 
 impl<A> Resources<A> {
-    pub(super) fn resolve<T>(&self, app: A, uri: &str, handler: impl FnOnce(&Route<A>) -> &(dyn Fn(A, &str, &str) -> Result<T, RouterError> + Send + Sync)) -> Result<T, McpError> {
+    pub(super) fn resolve<T>(&self, uri: &str, handler: impl FnOnce(&dyn Route<A>, &str) -> Result<T, RouterError>) -> Result<T, McpError> {
         let refuse = || McpError::ResourceNotFound { uri: uri.to_owned() };
         let (route, variables) = self.declared.get(uri).map_or_else(
             || -> Result<_, McpError> {
@@ -176,7 +208,7 @@ impl<A> Resources<A> {
             },
             |(_, route)| Ok((route, String::new())),
         )?;
-        Ok(handler(route)(app, uri, &variables)?)
+        Ok(handler(route.as_ref(), &variables)?)
     }
 }
 
@@ -232,26 +264,4 @@ fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<S
         Ok::<_, DeclarationError>((pattern, literals, variables, next))
     })?;
     Ok((pattern, literals, variables))
-}
-
-fn route<A, P, R, S>(mime: Option<String>, read: impl Fn(A, P) -> R + Send + Sync + 'static, subscribe: impl Fn(A, P) -> S + Send + Sync + 'static) -> Route<A>
-where
-    P: DeserializeOwned + 'static,
-    R: Future<Output: IntoResourceContents> + Send + 'static,
-    S: Stream<Item = ()> + Send + 'static,
-{
-    fn decode<P>(uri: &str, variables: &str) -> Result<P, RouterError>
-    where P: DeserializeOwned {
-        serde_path_to_error::deserialize(Deserializer::new(form_urlencoded::parse(variables.as_bytes()))).map_err(|source| RouterError::Variables { uri: uri.to_owned(), source })
-    }
-    Route {
-        read: Box::new(move |app, uri, variables| {
-            let params = decode(uri, variables)?;
-            let uri = uri.to_owned();
-            let mime = mime.clone();
-            Ok(read(app, params).map(move |contents| contents.into_resource_contents(uri, mime)).boxed())
-        }),
-        subscribe: Box::new(move |app, uri, variables| decode(uri, variables).map(|params| subscribe(app, params).boxed())),
-        accepts: |_, uri, variables| decode::<P>(uri, variables).map(drop),
-    }
 }

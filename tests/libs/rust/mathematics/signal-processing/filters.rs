@@ -10,7 +10,7 @@ use rstest::rstest;
 use uom::si::f64::Frequency;
 use uom::si::frequency::hertz;
 
-use crate::{band, close, rate, series};
+use crate::fixtures::{band, close, rate, series};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

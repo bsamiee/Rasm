@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nonempty_collections::NEBTreeSet;
 use petgraph::Direction;
-use petgraph::stable_graph::{NodeIndex, StableDiGraph};
-use petgraph::visit::{Dfs, Walker as _};
+use petgraph::stable_graph::NodeIndex;
+use petgraph::visit::{Dfs, IntoNodeReferences as _, Reversed, Walker as _};
 use proptest::property_test;
-use rasm_graphs::dependencies::invalidation::{Outcome, Propagation, Ready, propagate, reach};
+use rasm_graphs::dependencies::invalidation::{Outcome, Propagation, Ready, propagate, reach, reachable};
 use rasm_graphs::dependencies::{DependencyError, Refusal, evaluation};
 
 use super::forward_pairs;
@@ -33,8 +33,8 @@ fn reach_slices_forward_and_backward_subgraphs_and_refuses_missing_nodes() -> Re
     let network = evaluation(graph)?;
     let forward = reach(&network, [left], Direction::Outgoing)?;
     assert_eq!(forward.node_weights().copied().copied().collect::<BTreeSet<_>>(), BTreeSet::from(["left", "leaf"]), "forward reach from left");
-    let backward = reach(&network, [leaf], Direction::Incoming)?;
-    assert_eq!(backward.node_weights().copied().copied().collect::<BTreeSet<_>>(), BTreeSet::from(["root", "left", "leaf"]), "backward reach from leaf");
+    let backward = reachable(&network, [leaf], Direction::Incoming)?;
+    assert_eq!((&backward).node_references().map(|(id, &name)| (id, name)).collect::<BTreeMap<_, _>>(), BTreeMap::from([(root, "root"), (left, "left"), (leaf, "leaf")]), "backward reach from leaf");
     assert_eq!(reach(&network, [isolated], Direction::Outgoing)?.node_count(), 1, "isolated node reaches only itself");
     let missing = NodeIndex::new(99);
     let refused = DependencyError::Refused { reason: Refusal::Missing, nodes: NEBTreeSet::new(missing) };
@@ -56,21 +56,20 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
 ) {
     let count = dirty.len();
     let linked = forward_pairs(count).zip(edges).filter_map(|(pair, linked)| linked.then_some(pair));
-    let graph: StableDiGraph<(), ()> = from_parts(iter::repeat_n((), count), linked.map(|(source, target)| (source, target, ())));
-    let network = evaluation(graph.clone())?;
+    let network = evaluation(from_parts(iter::repeat_n((), count), linked.map(|(source, target)| (source, target, ()))))?;
+    let graph = network.inner();
     let flags = |mask: &[bool]| graph.node_indices().zip(mask.iter().copied()).filter_map(|(node, marked)| marked.then_some(node)).collect::<Vec<_>>();
     let marked = flags(&dirty);
     let requested = requested_mask.as_deref().map(flags);
-    let (ran, deferred_dirty, outstanding_map) = propagate(&network, marked, requested.as_deref(), |propagation, ready| settled(propagation, ready, &outcomes))?;
+    let (ran, deferred_dirty, outstanding_map) = propagate(&network, marked.iter().copied(), requested.as_deref(), |propagation, ready| settled(propagation, ready, &outcomes))?;
 
     let incoming = |node| graph.neighbors_directed(node, Direction::Incoming);
-    let mut downstream = dirty.clone();
-    graph.node_indices().for_each(|node| downstream[node.index()] = downstream[node.index()] || incoming(node).any(|source| downstream[source.index()]));
-    let upstream = requested_mask.map(|mut upstream| {
-        graph.node_indices().rev().for_each(|node| upstream[node.index()] = upstream[node.index()] || graph.neighbors(node).any(|target| upstream[target.index()]));
-        upstream
+    let downstream = marked.into_iter().flat_map(|seed| Dfs::new(graph, seed).iter(graph)).collect::<BTreeSet<_>>();
+    let upstream = requested.map(|seeds| {
+        let reversed = Reversed(graph);
+        seeds.into_iter().flat_map(|seed| Dfs::new(reversed, seed).iter(reversed)).collect::<BTreeSet<_>>()
     });
-    let member = |node: NodeIndex| downstream[node.index()] && upstream.as_ref().is_none_or(|up| up[node.index()]);
+    let member = |node: NodeIndex| downstream.contains(&node) && upstream.as_ref().is_none_or(|up| up.contains(&node));
 
     let mut expected_runs = BTreeSet::new();
     let mut received = vec![None; count];
@@ -106,6 +105,6 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
     let expected_outstanding = received.into_iter().enumerate().filter_map(|(node, outcome)| (outcome == Some(Outcome::Failed)).then_some((node, Outcome::Failed))).collect::<BTreeMap<_, _>>();
     proptest::prop_assert_eq!(outstanding_map, expected_outstanding, "outstanding failed nodes match reference model");
 
-    let ordered = positions.iter().all(|(&ancestor, position)| Dfs::new(&graph, NodeIndex::new(ancestor)).iter(&graph).filter_map(|node| positions.get(&node.index())).all(|later| position <= later));
+    let ordered = positions.iter().all(|(&ancestor, position)| Dfs::new(graph, NodeIndex::new(ancestor)).iter(graph).filter_map(|node| positions.get(&node.index())).all(|later| position <= later));
     proptest::prop_assert!(ordered, "ancestors always execute before descendants");
 }

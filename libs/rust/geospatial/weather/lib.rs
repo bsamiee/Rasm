@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, deref_patterns, float_conversions, integer_casts, mut_restriction, type_changing_struct_update)]
+#![feature(array_try_map, const_trait_impl, default_field_values, deref_patterns, float_conversions, integer_casts, mut_restriction, type_changing_struct_update)]
 
 pub mod climate;
 pub mod comfort;

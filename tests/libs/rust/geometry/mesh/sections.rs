@@ -4,23 +4,23 @@ use core::{assert_matches, iter};
 use std::borrow::Cow;
 
 use approx::assert_abs_diff_eq;
+use itertools::Itertools as _;
 use manifold_rust::types::OpType;
 use nalgebra::{Isometry3, Point2, Translation3, UnitQuaternion, Vector3};
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::query::SplitResult;
 use proptest::{prop_assert, property_test};
 use rasm_mesh::csg::Csg;
-use rasm_mesh::measures::measure;
 use rasm_mesh::sections::{Contour, contours, segments, split, trim};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::cuboid;
+use crate::fixtures::{cuboid, volume};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn polygon_area(ring: &[Point2<f64>]) -> f64 {
-    ring.split_first().map_or_default(|(origin, remainder)| remainder.array_windows().map(|[start, end]| (start - origin).perp(&(end - origin))).sum::<f64>().abs() / 2.0)
+fn signed_ring_area(ring: &[Point2<f64>]) -> f64 {
+    ring.split_first().map_or_default(|(origin, remainder)| remainder.array_windows().map(|[start, end]| (start - origin).perp(&(end - origin))).sum::<f64>() / 2.0)
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn trim_across_solid_exports_owned_cut_with_outward_tagged_cap() -> Result<(), F
     let cut = trim(&cube, &mid, None)?.ok_or(Location::caller())?;
     assert_matches!(cut.solid, Cow::Owned(_));
     let cap_id = cut.cap.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(measure(&cut.solid).mass_properties.mass(), 0.7, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(volume(&cut.solid), 0.7, epsilon = 1.0e-10);
     let (mesh, sources) = cut.solid.export()?;
     assert_eq!(sources.len(), mesh.indices().len());
     let cap_area = iter::zip(mesh.triangles(), &sources)
@@ -67,8 +67,7 @@ fn complementary_plane_trims_conserve_solid_volume(
     let origin = Translation3::from(normal * offset);
     let [vol_pos, vol_neg] = [0.0, PI].try_map(|angle| -> Result<_, Failure> {
         let plane = Isometry3::from_parts(origin, rotation * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), angle));
-        let trimmed = trim(&cube, &plane, None)?.ok_or(Location::caller())?;
-        Ok(measure(&trimmed.solid).mass_properties.mass())
+        Ok(volume(&trim(&cube, &plane, None)?.ok_or(Location::caller())?.solid))
     })?;
 
     prop_assert!(vol_pos > 0.0 && vol_neg > 0.0, "both halfspaces intersect cube interior");
@@ -81,9 +80,8 @@ fn complementary_plane_trims_conserve_solid_volume(
 #[case::tilted_cube_silhouette([1.0; 3], Isometry3::from_parts(Translation3::identity(), UnitQuaternion::from_axis_angle(&Vector3::x_axis(), FRAC_PI_4)), Contour::Silhouette, SQRT_2, 1.0e-7)]
 fn contour_matches_analytic_area(#[case] size: [f64; 3], #[case] plane: Isometry3<f64>, #[case] contour: Contour, #[case] expected: f64, #[case] epsilon: f64) -> Result<(), Failure> {
     let block = cuboid([0.0; 3], size)?;
-    let results = contours(&block, &plane, [contour]);
-    assert_eq!(results.len(), 1);
-    let area = results[0].iter().filter_map(|poly| poly.first()).map(|ring| polygon_area(ring)).sum::<f64>();
+    let [polygons] = contours(&block, &plane, [contour]).collect_array().ok_or(Location::caller())?;
+    let area = polygons.iter().filter_map(|polygon| polygon.first()).map(|ring| signed_ring_area(ring).abs()).sum::<f64>();
     assert_abs_diff_eq!(area, expected, epsilon = epsilon);
     Ok(())
 }
@@ -91,8 +89,7 @@ fn contour_matches_analytic_area(#[case] size: [f64; 3], #[case] plane: Isometry
 #[test]
 fn section_segments_have_exact_cube_perimeter() -> Result<(), Failure> {
     let (mesh, _) = cuboid([0.0; 3], [1.0; 3])?.export()?;
-    let section = segments(&mesh, &Isometry3::translation(0.0, 0.0, 0.5), None);
-    let perimeter: f64 = section.iter().map(|[start, end]| nalgebra::distance(start, end)).sum();
+    let perimeter = segments(&mesh, &Isometry3::translation(0.0, 0.0, 0.5), None).into_iter().map(|[start, end]| nalgebra::distance(&start, &end)).sum::<f64>();
     assert_abs_diff_eq!(perimeter, 4.0, epsilon = 1.0e-9);
     Ok(())
 }
@@ -120,7 +117,7 @@ fn split_returns_meshes_on_their_named_halfspaces() -> Result<(), Failure> {
 fn trim_matches_exact_box_volume_at_plane_boundaries(#[case] height: f64) -> Result<(), Failure> {
     let cube = cuboid([0.0; 3], [1.0; 3])?;
     let part = trim(&cube, &Isometry3::translation(0.0, 0.0, height), None)?;
-    assert_abs_diff_eq!(part.map(|part| measure(&part.solid).mass_properties.mass()), (height < 1.0).then_some(1.0 - height), epsilon = 1.0e-10);
+    assert_abs_diff_eq!(part.map(|part| volume(&part.solid)), (height < 1.0).then_some(1.0 - height), epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -128,11 +125,10 @@ fn trim_matches_exact_box_volume_at_plane_boundaries(#[case] height: f64) -> Res
 fn section_through_cavity_keeps_outer_ring_and_hole() -> Result<(), Failure> {
     let [outer, inner] = [4.0, 2.0].try_map(|side| cuboid([-side / 2.0; 3], [side; 3]))?;
     let hollow = Csg::op(OpType::Subtract, [Csg::leaf(outer), Csg::leaf(inner)]).evaluate(None, None)?.ok_or(Location::caller())?;
-    let result = contours(&hollow, &Isometry3::identity(), [Contour::Section { height: 0.0 }, Contour::Section { height: 3.0 }]);
-    let [through, above] = result.as_array().ok_or(Location::caller())?;
+    let [through, above] = contours(&hollow, &Isometry3::identity(), [Contour::Section { height: 0.0 }, Contour::Section { height: 3.0 }]).collect_array().ok_or(Location::caller())?;
     let [polygon] = through.as_array().ok_or(Location::caller())?;
     let rings = polygon.as_array::<2>().ok_or(Location::caller())?;
-    assert_abs_diff_eq!(rings.each_ref().map(|ring| polygon_area(ring)), [16.0, 4.0], epsilon = 1.0e-9);
+    assert_abs_diff_eq!(rings.each_ref().map(|ring| signed_ring_area(ring)), [16.0, -4.0], epsilon = 1.0e-9);
     assert_matches!(above.as_slice(), []);
     Ok(())
 }

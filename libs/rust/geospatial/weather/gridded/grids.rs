@@ -1,12 +1,10 @@
-use core::{convert, iter};
-
 use grib::def::grib2::GridDefinitionTemplate;
 use grib::def::grib2::table::ScanningMode;
 use grib::def::grib2::template::param_set::{EarthShape, Grid, Rotation};
 use grib::def::grib2::template::{Template3_10, Template3_20, Template3_30};
 use grib::projection::{self, Lcc, LccParams, Merc, MercParams, Project, Stere, StereParams};
 use grib::{GridPointIndex, LatLons};
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use nalgebra::{Rotation2, Rotation3, Vector2, Vector3};
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
@@ -112,18 +110,22 @@ pub(super) fn projected((ni, nj): (usize, usize), template: &GridDefinitionTempl
     }
 }
 
-pub(super) fn geographic<G>(grid: &G, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Cell<(usize, usize)>>, Malformed>
-where G: GridPointIndex + LatLons {
+pub(super) fn geographic<G>(grid: &G, geometry: impl Fn(&mut G) -> &mut Grid, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Cell<(usize, usize)>>, Malformed>
+where G: Clone + GridPointIndex + LatLons {
     let full = Angle::FULL_TURN.get::<degree>();
     let (ni, nj) = grid.grid_shape();
     (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
     let sign = directed(grid.scanning_mode().scans_positively_for_i());
-    let (mut latitudes, mut meridians): (Vec<_>, Vec<_>) = Validated::from(grid.ij())
-        .map2(Validated::from(grid.latlons()), Iterator::zip)
+    let [mut meridian, mut parallel] = [grid.clone(), grid.clone()];
+    geometry(&mut meridian).ni = 2;
+    geometry(&mut parallel).nj = 2;
+    let coordinates = |view: &G, coordinate: fn((usize, usize), (f64, f64)) -> Option<(usize, f64)>| {
+        Validated::from(view.ij()).map2(Validated::from(view.latlons()), |indices, points| indices.zip(points).filter_map(|(index, point)| coordinate(index, point)).collect_vec())
+    };
+    let (mut latitudes, mut meridians) = coordinates(&meridian, |(column, row), (latitude, _)| (column == 0).then_some((row, latitude)))
+        .map2(coordinates(&parallel, |(column, row), (_, longitude)| (row == 0).then_some((column, longitude))), |latitudes, meridians| (latitudes, meridians))
         .ok()
-        .map_err(Malformed::Decode)?
-        .flat_map(|((column, row), (latitude, longitude))| iter::chain((column == 0).then_some(Either::Left((row, latitude))), (row == 0).then_some(Either::Right((column, longitude)))))
-        .partition_map(convert::identity);
+        .map_err(Malformed::Decode)?;
     let &(_, origin) = meridians.iter().find(|&&(column, _)| column == 0).ok_or(Malformed::Grid)?;
     latitudes.sort_by(|south, north| south.1.total_cmp(&north.1));
     meridians.iter_mut().for_each(|(_, longitude)| *longitude = sign.mul_add((sign * (*longitude - origin)).rem_euclid(full), origin));

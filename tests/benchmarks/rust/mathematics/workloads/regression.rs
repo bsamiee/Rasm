@@ -60,7 +60,7 @@ struct Exponential;
 impl Model for Exponential {
     fn evaluate<D>(&self, site: DVectorView<'_, D>, parameters: DVectorView<'_, D>) -> D
     where D: DualNum<Primitive = f64> {
-        parameters[1].clone() + parameters[2].clone() * (-(parameters[0].clone() * site[0].clone())).exp()
+        parameters[1].clone() + parameters[2].clone() * self.basis(site, parameters, 1)
     }
 }
 
@@ -212,7 +212,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let errors = &response - &design * (&inverse * design.tr_mul(&response));
             let terms = design.ncols();
             let (deflation, reach, correction) = match sandwich {
-                Sandwich::Hc3 => (DVector::from_fn(samples, |row, _| 1.0 - (design.row(row) * &inverse).dot(&design.row(row))), 0, 1.0),
+                Sandwich::Hc3 => (DVector::from_iterator(samples, iter::zip(design.row_iter(), (&design * &inverse).row_iter()).map(|(row, projected)| 1.0 - row.dot(&projected))), 0, 1.0),
                 Sandwich::NeweyWest => (DVector::from_element(samples, 1.0), LAGS.get().min(samples - 1), samples as f64 / (samples - terms) as f64),
             };
             let scores = DMatrix::from_fn(samples, terms, |row, column| design[(row, column)] * errors[row] / deflation[row]);

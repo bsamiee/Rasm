@@ -14,7 +14,7 @@ use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
 use super::connectivity::Cut;
-use super::{Network, NetworkError, Refusal, arcs, indexed, locate};
+use super::{Network, NetworkError, Refusal, Topology};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,16 +51,17 @@ pub fn maximum<G>(
 where
     G: Network,
 {
-    let nodes = indexed(graph);
+    let topology = Topology::new(graph);
+    let nodes = &topology.nodes;
     let undirected = !graph.is_directed();
     let supply = sources.into_iter().map(|node| *node.borrow()).collect::<BTreeSet<_>>();
     let demand = sinks.into_iter().map(|node| *node.borrow()).collect::<BTreeSet<_>>();
-    let located = |terminals: &BTreeSet<G::NodeId>| terminals.iter().map(|&node| locate(&nodes, node)).collect::<Validated<Vec<_>, _>>();
+    let located = |terminals: &BTreeSet<G::NodeId>| terminals.iter().map(|&node| topology.locate(node)).collect::<Validated<Vec<_>, _>>();
     let coincident = supply.intersection(&demand).map(|&node| Validated::<(), _>::fail(Refusal::Coincident(node))).collect::<Validated<(), _>>();
     let (from, to) = located(&supply).map3(located(&demand), coincident, |from, to, ()| (from, to)).ok().map_err(NetworkError::Refused)?;
     let [origin, terminus] = [0, 1].map(|offset| NodeIndex::new(nodes.len() + offset));
     let mut identities = Vec::new();
-    let mut network = Graph::<(), Capacity, Directed>::from_elements(iter::repeat_n(Element::Node { weight: () }, nodes.len() + 2).chain(arcs(graph, &nodes).map(|(source, target, edge)| {
+    let mut network = Graph::<(), Capacity, Directed>::from_elements(iter::repeat_n(Element::Node { weight: () }, nodes.len() + 2).chain(topology.arcs().map(|(source, target, edge)| {
         identities.push(edge.id());
         Element::Edge { source, target, weight: Capacity(f128::from(capacity(edge).get())) }
     })));

@@ -3,16 +3,20 @@ use core::pin::pin;
 use core::time::Duration;
 #[cfg(windows)]
 use core::{iter, ptr, slice};
+#[cfg(unix)]
+use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::io;
 #[cfg(unix)]
-use std::os::unix::ffi::OsStringExt as _;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::Path;
 #[cfg(unix)]
 use std::process::Stdio;
 
+#[cfg(unix)]
+use bstr::ByteSlice as _;
 #[cfg(unix)]
 use futures::FutureExt as _;
 #[cfg(unix)]
@@ -27,7 +31,7 @@ use tokio::io::AsyncReadExt as _;
 use tokio::process::Command;
 #[cfg(windows)]
 use tokio::time::timeout;
-#[cfg(target_vendor = "apple")]
+#[cfg(unix)]
 use tokio::time::timeout_at;
 #[cfg(unix)]
 use tokio::time::{Instant, sleep, sleep_until};
@@ -54,8 +58,13 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
         unix => {{
             let deadline = sleep(limit).deadline();
             let user = Uid::effective();
-            let account =
-                User::from_uid(user).and_then(|account| account.ok_or(nix::errno::Errno::ENOENT)).map_err(|source| ProgramError { program: format!("user {user}").into(), source: source.into() })?;
+            let account = timeout_at(deadline, crate::worker::blocking(move || User::from_uid(user)))
+                .await
+                .map_err(io::Error::from)
+                .and_then(|joined| joined.map_err(io::Error::other))
+                .and_then(|resolved| resolved.map_err(io::Error::from))
+                .and_then(|resolved| resolved.ok_or_else(|| io::ErrorKind::NotFound.into()))
+                .map_err(|source| ProgramError { program: format!("user {user}").into(), source })?;
             let mut command = Command::new(&account.shell);
             command.env_clear().current_dir(directory);
             #[cfg(target_vendor = "apple")]
@@ -93,13 +102,15 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
                 unsafe { CreateEnvironmentBlock(&raw mut block, Some(*token), false) }?;
                 let at = |start: *const u16| unsafe { slice::from_raw_parts(start, PCWSTR(start).len()) };
                 let variables = iter::successors(Some(at(block.cast_const().cast())), |held| (!held.is_empty()).then(|| at(unsafe { held.as_ptr_range().end.add(1) })))
-                    .filter_map(|entry| entry.split_once(|&unit| unit == u16::from(b'=')))
-                    .map(|entry| <[_; 2]>::from(entry).map(OsString::from_wide).into())
+                    .filter_map(|entry| {
+                        let separator = entry.get(1..)?.iter().position(|&unit| unit == u16::from(b'='))? + 1;
+                        Some((OsString::from_wide(&entry[..separator]), OsString::from_wide(&entry[separator + 1..])))
+                    })
                     .collect();
                 unsafe { DestroyEnvironmentBlock(block) }?;
                 Ok::<_, io::Error>(variables)
             });
-            timeout(limit, read).await.map_err(io::Error::from).flatten().map_err(|source| ProgramError { program: "user".into(), source })
+            timeout(limit, read).await.map_err(io::Error::from).and_then(|joined| joined.map_err(io::Error::other)).flatten().map_err(|source| ProgramError { program: "user".into(), source })
         }}
     }
 }
@@ -107,9 +118,10 @@ pub async fn login(directory: &Path, home: &Path, limit: Duration, grace: Durati
 #[cfg(unix)]
 pub async fn shell(mut command: Command, deadline: Instant, grace: Duration) -> Result<Vec<(OsString, OsString)>, ProgramError> {
     let program = command.as_std().get_program().to_owned();
-    let captured = try bikeshed io::Result<Vec<u8>> {
+    let removed = command.as_std().get_envs().filter(|(_, value)| value.is_none()).map(|(key, _)| key.to_owned()).collect::<std::collections::HashSet<_>>();
+    let (captured, start) = try bikeshed io::Result<(Vec<u8>, usize)> {
         (deadline > Instant::now()).ok_or(io::ErrorKind::TimedOut)?;
-        command.args(["-i", "-l", "-c", "printf '\\0'; exec /usr/bin/env -0"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        command.args(["-i", "-l", "-c", "printf '\\0\\0'; exec /usr/bin/env -0"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut expiry = pin!(maybe_done(sleep_until(deadline)));
         let mut child = Group::spawn(command, grace)?;
         let mut stdout = child.stdout().take().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -119,14 +131,14 @@ pub async fn shell(mut command: Command, deadline: Instant, grace: Duration) -> 
         let (status, read) = reaped?;
         read.ok_or(io::ErrorKind::TimedOut)??;
         status.exit_ok().map_err(io::Error::other)?;
-        bytes.contains(&0).ok_or(io::ErrorKind::InvalidData)?;
-        bytes
+        let marker = bytes.rfind(b"\0\0").ok_or(io::ErrorKind::InvalidData)?;
+        (bytes, marker + 2)
     }
     .map_err(|source| ProgramError { program, source })?;
-    Ok(captured
+    Ok(captured[start..]
         .split(|&byte| byte == 0)
-        .skip(1)
         .filter_map(|entry| entry.split_once(|&byte| byte == b'='))
+        .filter(|(key, _)| !removed.contains(OsStr::from_bytes(key)))
         .map(|entry| <[_; 2]>::from(entry).map(|text| OsString::from_vec(text.to_vec())).into())
         .collect())
 }

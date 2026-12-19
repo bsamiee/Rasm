@@ -1,4 +1,3 @@
-use core::borrow::Borrow;
 use core::cell::RefCell;
 use core::cmp::Ordering;
 use core::ops::ControlFlow;
@@ -12,7 +11,7 @@ use acadrust::entities::{
 };
 use acadrust::objects::{KnownXRecordKind, ObjectType, XRecordValue};
 use acadrust::plot_style::PlotStyleTable;
-use acadrust::tables::{BlockRecord, Layer, LayerFlags};
+use acadrust::tables::{Layer, LayerFlags};
 use acadrust::types::{Matrix3, Transform};
 use acadrust::{CadDocument, Color, Handle, LineWeight, Transparency, Vector3};
 use color::{OpaqueColor, Srgb};
@@ -67,7 +66,8 @@ impl Projection {
 
     pub(crate) fn insertion_unit(&self, document: &CadDocument) -> Result<PositiveLength, NEVec<CadError>> {
         let code = document.header.insertion_units;
-        self.unit.or_else(|| Unit::from_repr(code)).and_then(|unit| PositiveLength::try_new(Length::from(unit)).ok()).ok_or(CadError::Unit { code }).map_err(NEVec::new)
+        let unit = self.unit.map_or_else(|| Unit::try_from(code), Ok)?;
+        PositiveLength::try_new(Length::from(unit)).map_err(|source| NEVec::new(CadError::UnitLength { code, source }))
     }
 }
 
@@ -99,20 +99,30 @@ impl DrawOrder {
             document
                 .block_records
                 .iter()
-                .filter_map(|record| {
-                    let table = tables.get(&record.handle)?;
-                    Some((record.handle, record.entity_handles.iter().copied().sorted_by_cached_key(|&handle| table.effective_sort_handle(handle)).collect()))
+                .map(|record| {
+                    let handles = match tables.get(&record.handle) {
+                        Some(table) => record.entity_handles.iter().copied().sorted_by_cached_key(|&handle| table.effective_sort_handle(handle)).collect(),
+                        None => record.entity_handles.clone(),
+                    };
+                    (record.handle, handles)
                 })
                 .collect(),
         )
     }
 
-    fn handles<'record>(&'record self, record: &'record BlockRecord) -> &'record [Handle] { self.0.get(&record.handle).unwrap_or(&record.entity_handles) }
+    fn handles(&self, owner: Handle) -> &[Handle] { self.0.get(&owner).map_or(&[], Vec::as_slice) }
 }
 
-enum Expansion {
+enum Expansion<'entity> {
     Parts(Vec<EntityType>),
-    Reference(Box<Insert>),
+    Reference(Either<&'entity Insert, &'entity str>),
+}
+
+#[derive(Clone, Copy)]
+enum LinetypeSource<'entity> {
+    Layer,
+    Block,
+    Named(&'entity str, Option<Handle>),
 }
 
 #[derive(Clone, Copy)]
@@ -121,8 +131,7 @@ struct Appearance<'entity> {
     color: Color,
     weight: LineWeight,
     transparency: Transparency,
-    linetype: &'entity str,
-    linetype_handle: Option<Handle>,
+    linetype: LinetypeSource<'entity>,
 }
 
 struct Traversal<'document> {
@@ -162,81 +171,108 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
 
     #[stacksafe::stacksafe]
     fn walked(
-        drew: &impl Fn(&mut CadDocument, &EntityType, &mut [pages::Layer], &Subject, &Transform, Appearance<'_>) -> Result<ControlFlow<Expansion, Option<pages::Layer>>, NEVec<CadError>>,
+        drew: &impl for<'shape> Fn(
+            &mut CadDocument,
+            &'shape EntityType,
+            &mut [pages::Layer],
+            &Subject,
+            &Transform,
+            Appearance<'_>,
+        ) -> Result<ControlFlow<Expansion<'shape>, Option<pages::Layer>>, NEVec<CadError>>,
         walk: &mut Traversal<'_>,
         inherited: Option<&Subject>,
         parent: Option<Appearance<'_>>,
         frame: &Transform,
-        entities: &[impl Borrow<EntityType>],
+        entities: impl IntoIterator<Item = Either<Handle, EntityType>>,
     ) -> Validated<(), CadError> {
         entities
-            .iter()
-            .map(Borrow::borrow)
-            .map(|entity: &EntityType| {
-                let common = entity.common();
-                let own = Subject::Record { handle: common.handle, kind: entity.as_entity().entity_type() };
-                let subject = inherited.unwrap_or(&own);
-                let (linetype, linetype_handle) =
-                    parent.filter(|_| common.linetype.eq_ignore_ascii_case("ByBlock")).map_or((common.linetype.as_str(), common.linetype_handle), |parent| (parent.linetype, parent.linetype_handle));
-                let appearance = Appearance {
-                    layer: parent.filter(|_| common.layer == "0").map_or(common.layer.as_str(), |parent| parent.layer),
-                    color: parent.filter(|_| common.color == Color::ByBlock).map_or(common.color, |parent| parent.color),
-                    weight: parent.filter(|_| common.line_weight == LineWeight::ByBlock).map_or(common.line_weight, |parent| parent.weight),
-                    transparency: parent.filter(|_| common.transparency.is_by_block()).map_or(common.transparency, |parent| parent.transparency),
-                    linetype,
-                    linetype_handle,
+            .into_iter()
+            .map(|entity| {
+                let entity = match entity {
+                    Either::Left(handle) => walk.document.get_entity_arc(handle).map(Either::Left),
+                    Either::Right(entity) => Some(Either::Right(entity)),
                 };
-                let shown = match (entity, parent) {
-                    (EntityType::AttributeDefinition(definition), Some(_)) =>
-                        definition.is_constant().then(|| Cow::Owned(EntityType::AttributeEntity(AttributeEntity::from_definition(definition, Some(definition.default_value.clone()))))),
-                    _ => Some(Cow::Borrowed(entity)),
-                };
-                let outcome = shown.as_deref().map_or(Ok(ControlFlow::Continue(None)), |shape| drew(walk.document, shape, &mut walk.layers, subject, frame, appearance));
-                match outcome {
-                    Ok(ControlFlow::Continue(Some(added))) => {
-                        match walk.layers.last_mut() {
-                            Some(last) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => last.elements.extend(added.elements),
-                            _ => walk.layers.push(added),
+                entity.map_or(Validated::Good(()), |entity| {
+                    let entity: &EntityType = entity.as_ref().either(Arc::as_ref, core::convert::identity);
+                    let common = entity.common();
+                    let own = Subject::Record { handle: common.handle, kind: entity.as_entity().entity_type() };
+                    let subject = inherited.unwrap_or(&own);
+                    let linetype = match common.linetype.as_str() {
+                        name if name.eq_ignore_ascii_case("ByBlock") => parent.map_or(LinetypeSource::Block, |parent| parent.linetype),
+                        name if name.is_empty() || name.eq_ignore_ascii_case("ByLayer") => LinetypeSource::Layer,
+                        name => LinetypeSource::Named(name, common.linetype_handle),
+                    };
+                    let appearance = Appearance {
+                        layer: parent.filter(|_| common.layer == "0").map_or(common.layer.as_str(), |parent| parent.layer),
+                        color: parent.filter(|_| common.color == Color::ByBlock).map_or(common.color, |parent| parent.color),
+                        weight: parent.filter(|_| common.line_weight == LineWeight::ByBlock).map_or(common.line_weight, |parent| parent.weight),
+                        transparency: parent.filter(|_| common.transparency.is_by_block()).map_or(common.transparency, |parent| parent.transparency),
+                        linetype,
+                    };
+                    let shown = match (entity, parent) {
+                        (EntityType::AttributeDefinition(definition), Some(_)) =>
+                            definition.is_constant().then(|| Cow::Owned(EntityType::AttributeEntity(AttributeEntity::from_definition(definition, Some(definition.default_value.clone()))))),
+                        _ => Some(Cow::Borrowed(entity)),
+                    };
+                    let outcome = shown.as_deref().map_or(Ok(ControlFlow::Continue(None)), |shape| drew(walk.document, shape, &mut walk.layers, subject, frame, appearance));
+                    match outcome {
+                        Ok(ControlFlow::Continue(Some(added))) => {
+                            match walk.layers.last_mut() {
+                                Some(last) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => last.elements.extend(added.elements),
+                                _ => walk.layers.push(added),
+                            }
+                            Validated::Good(())
                         }
-                        Validated::Good(())
-                    }
-                    Ok(ControlFlow::Continue(None)) => Validated::Good(()),
-                    Ok(ControlFlow::Break(Expansion::Parts(parts))) => walked(drew, walk, Some(subject), parent, frame, &parts),
-                    Ok(ControlFlow::Break(Expansion::Reference(insert))) => {
-                        let refusing = |reason| NEVec::new(CadError::Refused { subject: subject.clone(), reason });
-                        let entered = (|| {
-                            let record = walk.document.block_records.get(&insert.block_name).ok_or_else(|| refusing(Refusal::Undefined))?;
-                            (!walk.chain.contains(&record.handle)).then_some(()).ok_or_else(|| refusing(Refusal::Cycle))?;
-                            let members = walk.order.handles(record).iter().filter_map(|&handle| walk.document.get_entity_arc(handle)).collect::<Vec<_>>();
-                            let points = if insert.is_minsert() { insert.array_points() } else { vec![insert.insert_point] };
-                            (!points.is_empty() || members.is_empty()).then_some(()).ok_or_else(|| refusing(Refusal::Unsupported))?;
-                            let base = match walk.document.get_entity(record.block_entity_handle) {
-                                Some(EntityType::Block(block)) => block.base_point,
-                                _ => record.base_point,
+                        Ok(ControlFlow::Continue(None)) => Validated::Good(()),
+                        Ok(ControlFlow::Break(Expansion::Parts(parts))) => walked(drew, walk, Some(subject), parent, frame, parts.into_iter().map(Either::Right)),
+                        Ok(ControlFlow::Break(Expansion::Reference(reference))) => {
+                            let dimension;
+                            let insert = match reference {
+                                Either::Left(insert) => insert,
+                                Either::Right(name) => {
+                                    dimension = Insert::new(name, Vector3::ZERO);
+                                    &dimension
+                                }
                             };
-                            Ok((record.handle, members, points, base))
-                        })();
-                        match entered {
-                            Err(errors) => Validated::Fail(errors),
-                            Ok((handle, members, points, base)) => {
-                                walk.chain.insert(handle);
-                                let local = insert.get_transform() * Transform::from_translation(-base);
-                                let axes = Matrix3::arbitrary_axis(insert.normal);
-                                let placed = points
-                                    .into_iter()
-                                    .map(|at| {
-                                        let frame = *frame * Transform::from_translation(axes * (at - insert.insert_point)) * local;
-                                        walked(drew, walk, Some(subject), Some(appearance), &frame, &members)
-                                    })
-                                    .collect::<Validated<(), _>>();
-                                walk.chain.remove(&handle);
-                                let attributes = insert.attributes.into_iter().map(EntityType::AttributeEntity).collect::<Vec<_>>();
-                                placed.map2(walked(drew, walk, Some(subject), Some(appearance), frame, &attributes), |(), ()| ())
+                            let refusing = |reason| NEVec::new(CadError::Refused { subject: subject.clone(), reason });
+                            let order = walk.order;
+                            let entered = (|| {
+                                let record = walk.document.block_records.get(&insert.block_name).ok_or_else(|| refusing(Refusal::Undefined))?;
+                                (!walk.chain.contains(&record.handle)).then_some(()).ok_or_else(|| refusing(Refusal::Cycle))?;
+                                let members = order.handles(record.handle);
+                                let points = match insert {
+                                    insert if insert.is_minsert() => Either::Left(insert.array_points().into_iter()),
+                                    insert => Either::Right(iter::once(insert.insert_point)),
+                                };
+                                (points.len() != 0 || members.iter().all(|&handle| walk.document.get_entity(handle).is_none())).then_some(()).ok_or_else(|| refusing(Refusal::Unsupported))?;
+                                let base = match walk.document.get_entity(record.block_entity_handle) {
+                                    Some(EntityType::Block(block)) => block.base_point,
+                                    _ => record.base_point,
+                                };
+                                Ok((record.handle, members, points, base))
+                            })();
+                            match entered {
+                                Err(errors) => Validated::Fail(errors),
+                                Ok((handle, members, points, base)) => {
+                                    walk.chain.insert(handle);
+                                    let local = insert.get_transform() * Transform::from_translation(-base);
+                                    let axes = Matrix3::arbitrary_axis(insert.normal);
+                                    let placed = points
+                                        .into_iter()
+                                        .map(|at| {
+                                            let frame = *frame * Transform::from_translation(axes * (at - insert.insert_point)) * local;
+                                            walked(drew, walk, Some(subject), Some(appearance), &frame, members.iter().copied().map(Either::Left))
+                                        })
+                                        .collect::<Validated<(), _>>();
+                                    walk.chain.remove(&handle);
+                                    let attributes = insert.attributes.iter().cloned().map(EntityType::AttributeEntity).map(Either::Right);
+                                    placed.map2(walked(drew, walk, Some(subject), Some(appearance), frame, attributes), |(), ()| ())
+                                }
                             }
                         }
+                        Err(errors) => Validated::Fail(errors),
                     }
-                    Err(errors) => Validated::Fail(errors),
-                }
+                })
             })
             .collect()
     }
@@ -348,10 +384,10 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
 
     let linetype = |document: &CadDocument, common: Appearance<'_>, layer: &Layer, scale: f64| -> Result<Option<Linetype>, Refusal> {
         let by_handle = |handle| document.line_types.iter().find(|entry| entry.handle == handle);
-        let stated = match &common.linetype {
-            name if name.eq_ignore_ascii_case("ByBlock") => None,
-            name if !name.is_empty() && !name.eq_ignore_ascii_case("ByLayer") => document.line_types.get(name).or_else(|| common.linetype_handle.and_then(by_handle)),
-            _ => overridden(document, layer, KnownXRecordKind::LayerViewportLinetypeOverride)
+        let stated = match common.linetype {
+            LinetypeSource::Block => None,
+            LinetypeSource::Named(name, handle) => document.line_types.get(name).or_else(|| handle.and_then(by_handle)),
+            LinetypeSource::Layer => overridden(document, layer, KnownXRecordKind::LayerViewportLinetypeOverride)
                 .as_ref()
                 .and_then(XRecordValue::as_handle)
                 .and_then(by_handle)
@@ -385,165 +421,153 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: Handle, context: &Cont
         .map_err(|FamilyError::PredicateViolated| LineworkError::Spacing { family: index, spacing: delta.y })
     };
 
-    let drew = |document: &mut CadDocument,
-                entity: &EntityType,
-                earlier: &mut [pages::Layer],
-                subject: &Subject,
-                frame: &Transform,
-                appearance: Appearance<'_>|
-     -> Result<ControlFlow<Expansion, Option<pages::Layer>>, NEVec<CadError>> {
-        let common = entity.common();
-        let layer = document.layers.get(appearance.layer).map_or_else(|| Cow::Owned(Layer::new(appearance.layer)), Cow::Borrowed);
-        let tolerance = projection.tolerance;
-        let print = match (layer.is_plottable, layer.name.as_str()) {
-            (true, layer_name) if !layer_name.eq_ignore_ascii_case("DEFPOINTS") => Visibility::Visible,
-            _ => Visibility::Hidden,
-        };
-        let view = match layer.flags {
-            LayerFlags { off: true, .. } => Visibility::Hidden,
-            _ => Visibility::Visible,
-        };
-        let piece = |elements| ControlFlow::Continue(Some(pages::Layer { name: Arc::from(layer.name.as_str()), print, view, elements }));
-        let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
-        let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
-        let penned = || Validated::from(plot_pen(document, appearance, &layer).map_err(refusing));
-        let stroked = |outline: BezPath| {
-            Validated::from(Path::try_new(outline).map_err(LineworkError::from).map_err(misshapen))
-                .map3(penned(), Validated::from(linetype(document, appearance, &layer, common.linetype_scale).map_err(refusing)), |path, pen, linetype| {
-                    piece(vec![Element::Stroke { path, pen, linetype }])
-                })
-                .ok()
-        };
-        let filled = |region: Region| penned().map(|pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok();
-        let lettered = |shape: Either<&Text, &MText>| -> Result<_, NEVec<CadError>> {
-            let (text::Lettering { text, background }, pen) = text::lifted(shape, &document.text_styles, &projection.families, frame, tolerance, subject)
-                .map_or_else(Validated::Fail, Validated::Good)
-                .map2(penned(), |lettering, pen| (lettering, pen))
-                .ok()?;
-            Ok(piece(
-                iter::chain(
-                    background.map(|(region, color)| Element::Fill { region, color: rasm_drawing::Color::Srgb(plotted(document, color, &layer).0), opacity: pen.opacity }),
-                    iter::once(Element::Text { text, color: pen.color, opacity: pen.opacity }),
-                )
-                .collect(),
-            ))
-        };
-        let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| refusing(reason).into()).and_then(|outline| outline.map_or(Ok(ControlFlow::Continue(None)), stroked));
-        let expanded = |entities: Vec<EntityType>| match entities {
-            [] => Err(refusing(Refusal::Unsupported).into()),
-            entities => Ok(ControlFlow::Break(Expansion::Parts(entities))),
-        };
-        let polygon = |corners: &[Vector3], projected: &dyn Fn(Vector3) -> Point| {
-            let mut points = corners.iter().copied().map(projected);
-            Region::new(iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).collect::<BezPath>(), FillRule::NonZero, tolerance).map_err(|source| misshapen(source).into())
-        };
-        let projected = |vertex| {
-            let located = frame.apply(vertex);
-            Point::new(located.x, located.y)
-        };
-        let hatched = |hatch: &acadrust::entities::Hatch| {
-            let plane = curves::ocs(frame, hatch.normal, hatch.elevation);
-            (plane, Validated::from(curves::boundary(hatch, plane, tolerance, subject)))
-        };
-        let hidden = layer.flags.frozen || common.invisible || context.viewport.is_some_and(|viewport| viewport.frozen_layers.contains(&layer.handle));
-        match entity {
-            _ if hidden => Ok(ControlFlow::Continue(None)),
-            EntityType::LwPolyline(_) | EntityType::Polyline2D(_) => {
-                let converted = curves::lightweight(entity).ok_or_else(|| refusing(Refusal::Unsupported))?;
-                curves::polyline(&converted, frame, tolerance).map_err(|source| misshapen(source).into()).and_then(|shape| shape.either(stroked, filled))
-            }
-            EntityType::Text(text) => lettered(Either::Left(text)),
-            EntityType::MText(mtext) => lettered(Either::Right(&**mtext)),
-            EntityType::AttributeEntity(attribute) if !attribute.is_visible() => Ok(ControlFlow::Continue(None)),
-            EntityType::AttributeEntity(attribute) => attribute.embedded_mtext.as_deref().map_or_else(|| lettered(Either::Left(&attributed(attribute))), |mtext| lettered(Either::Right(mtext))),
-            EntityType::AttributeDefinition(definition) => lettered(Either::Left(&attributed(&AttributeEntity::from_definition(definition, Some(definition.tag.clone()))))),
-            EntityType::Hatch(hatch) if hatch.gradient_color.is_enabled() => Err(refusing(Refusal::Gradient).into()),
-            EntityType::Hatch(hatch) if hatch.is_solid => hatched(hatch).1.map2(penned(), |region, pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok(),
-            EntityType::Hatch(hatch) => {
-                let (plane, boundary) = hatched(hatch);
-                let (region, pen, placement, families) = boundary
-                    .map4(
-                        penned(),
-                        Validated::from(Placement::try_new(plane).map_err(misshapen)),
-                        hatch.pattern.lines.iter().enumerate().map(|line| family(line).map_err(misshapen)).collect::<Validated<Vec<_>, _>>(),
-                        |region, pen, placement, families| (region, pen, placement, families),
-                    )
-                    .ok()?;
-                Ok(NEVec::try_from_vec(families)
-                    .map_or_else(|| ControlFlow::Continue(None), |families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }])))
-            }
-            EntityType::Solid(solid) => {
-                let plane = curves::ocs(frame, solid.normal, solid.first_corner.z);
-                polygon(&solid.boundary_corners(), &|corner| plane * Point::new(corner.x, corner.y)).and_then(filled)
-            }
-            EntityType::Point(marker) => {
-                let header = &document.header;
-                let viewed = |share: f64| context.view_height * Ratio::new::<percent>(share).get::<ratio>();
-                let stated = header.point_display_size;
-                let size = match stated.partial_cmp(&0.0) {
-                    Some(Ordering::Greater) => stated,
-                    Some(Ordering::Less) => viewed(-stated),
-                    Some(Ordering::Equal) | None => viewed(5.0),
-                };
-                let plane = curves::plane(frame, Vector3::UNIT_Z, marker.location);
-                let (half, mode, local) = (size / 2.0, header.point_display_mode, tolerance.get() / plane.spectral_norm());
-                let (right, up, diagonal, antidiagonal) = (Vec2::new(half, 0.0), Vec2::new(0.0, half), Vec2::new(half, half), Vec2::new(half, -half));
-                let figure: &[(Vec2, Vec2)] = match mode.rem_euclid(32) {
-                    0 => &[(Vec2::ZERO, Vec2::ZERO)],
-                    2 => &[(-right, right), (-up, up)],
-                    3 => &[(-diagonal, diagonal), (-antidiagonal, antidiagonal)],
-                    4 => &[(Vec2::ZERO, up)],
-                    _ => &[],
-                };
-                let circle = ((mode & 32) != 0).then(|| Circle::new(Point::ORIGIN, half).path_elements(local));
-                let square = ((mode & 64) != 0).then(|| Rect::from_center_size(Point::ORIGIN, (size, size)).path_elements(local));
-                let elements = figure
-                    .iter()
-                    .flat_map(|&(from, to)| Line::new(from.to_point(), to.to_point()).path_elements(local))
-                    .chain(circle.into_iter().flatten())
-                    .chain(square.into_iter().flatten())
-                    .map(|element| plane * element)
-                    .collect::<BezPath>();
-                match elements.elements() {
-                    [] => Ok(ControlFlow::Continue(None)),
-                    [_, ..] => stroked(elements),
-                }
-            }
-            EntityType::Wipeout(wipeout) => {
-                let region = match wipeout.clip_type {
-                    WipeoutClipType::Rectangular => polygon(&wipeout.corners(), &projected),
-                    WipeoutClipType::Polygonal => polygon(&wipeout.world_boundary_vertices(), &projected),
-                }?;
-                earlier.iter_mut().for_each(|shown| {
-                    let elements = mem::take(&mut shown.elements).into();
-                    shown.elements.push(Element::Clip { region: region.clone(), keep: Side::Outside, elements });
-                });
-                Ok(ControlFlow::Continue(None))
-            }
-            EntityType::Insert(insert) => Ok(ControlFlow::Break(Expansion::Reference(Box::new(insert.clone())))),
-            EntityType::Dimension(dimension) if document.block_records.contains(&dimension.base().block_name) => {
-                let mut insert = Insert::new(dimension.base().block_name.clone(), Vector3::ZERO);
-                insert.common = dimension.base().common.clone();
-                Ok(ControlFlow::Break(Expansion::Reference(Box::new(insert))))
-            }
-            EntityType::Dimension(_) | EntityType::MLine(_) | EntityType::MultiLeader(_) => expanded(document.explode_entity(entity)),
-            EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(ControlFlow::Continue(None)),
-            EntityType::Helix(_) | EntityType::Polyline(_) | EntityType::Polyline3D(_) => outlined(),
-            _ => match entity.explode() {
-                [] => outlined(),
-                parts => expanded(parts),
-            },
-        }
-    };
-
-    let entities = drawing
-        .block_records
-        .iter()
-        .find(|record| record.handle == space)
-        .into_iter()
-        .flat_map(|record| context.order.handles(record))
-        .filter_map(|&handle| drawing.get_entity_arc(handle))
-        .collect::<Vec<_>>();
     let mut walk = Traversal { document: drawing, order: context.order, chain: HashSet::from([space]), layers: Vec::new() };
-    walked(&drew, &mut walk, None, None, &curves::transform(context.frame), &entities).ok().map(|()| walk.layers)
+    walked(
+        &|document, entity, earlier, subject, frame, appearance| {
+            let common = entity.common();
+            let layer = document.layers.get(appearance.layer).map_or_else(|| Cow::Owned(Layer::new(appearance.layer)), Cow::Borrowed);
+            let tolerance = projection.tolerance;
+            let print = match (layer.is_plottable, layer.name.as_str()) {
+                (true, layer_name) if !layer_name.eq_ignore_ascii_case("DEFPOINTS") => Visibility::Visible,
+                _ => Visibility::Hidden,
+            };
+            let view = match layer.flags {
+                LayerFlags { off: true, .. } => Visibility::Hidden,
+                _ => Visibility::Visible,
+            };
+            let piece = |elements| ControlFlow::Continue(Some(pages::Layer { name: Arc::from(layer.name.as_str()), print, view, elements }));
+            let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
+            let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
+            let penned = || Validated::from(plot_pen(document, appearance, &layer).map_err(refusing));
+            let stroked = |outline: BezPath| {
+                Validated::from(Path::try_new(outline).map_err(LineworkError::from).map_err(misshapen))
+                    .map3(penned(), Validated::from(linetype(document, appearance, &layer, common.linetype_scale).map_err(refusing)), |path, pen, linetype| {
+                        piece(vec![Element::Stroke { path, pen, linetype }])
+                    })
+                    .ok()
+            };
+            let filled = |region: Region| penned().map(|pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok();
+            let lettered = |shape: Either<&Text, &MText>| -> Result<_, NEVec<CadError>> {
+                let (text::Lettering { text, background }, pen) = text::lifted(shape, &document.text_styles, &projection.families, frame, tolerance, subject)
+                    .map_or_else(Validated::Fail, Validated::Good)
+                    .map2(penned(), |lettering, pen| (lettering, pen))
+                    .ok()?;
+                Ok(piece(
+                    iter::chain(
+                        background.map(|(region, color)| Element::Fill { region, color: rasm_drawing::Color::Srgb(plotted(document, color, &layer).0), opacity: pen.opacity }),
+                        iter::once(Element::Text { text, color: pen.color, opacity: pen.opacity }),
+                    )
+                    .collect(),
+                ))
+            };
+            let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| refusing(reason).into()).and_then(|outline| outline.map_or(Ok(ControlFlow::Continue(None)), stroked));
+            let expanded = |entities: Vec<EntityType>| match entities {
+                [] => Err(refusing(Refusal::Unsupported).into()),
+                entities => Ok(ControlFlow::Break(Expansion::Parts(entities))),
+            };
+            let polygon = |corners: &[Vector3], projected: &dyn Fn(Vector3) -> Point| {
+                let mut points = corners.iter().copied().map(projected);
+                Region::new(iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).collect::<BezPath>(), FillRule::NonZero, tolerance).map_err(|source| misshapen(source).into())
+            };
+            let projected = |vertex| {
+                let located = frame.apply(vertex);
+                Point::new(located.x, located.y)
+            };
+            let hatched = |hatch: &acadrust::entities::Hatch| {
+                let plane = curves::ocs(frame, hatch.normal, hatch.elevation);
+                (plane, Validated::from(curves::boundary(hatch, plane, tolerance, subject)))
+            };
+            let hidden = layer.flags.frozen || common.invisible || context.viewport.is_some_and(|viewport| viewport.frozen_layers.contains(&layer.handle));
+            match entity {
+                _ if hidden => Ok(ControlFlow::Continue(None)),
+                EntityType::LwPolyline(_) | EntityType::Polyline2D(_) =>
+                    curves::polyline(entity, frame, tolerance).map_err(misshapen)?.map_or_else(|| Err(refusing(Refusal::Unsupported).into()), |shape| shape.either(stroked, filled)),
+                EntityType::Text(text) => lettered(Either::Left(text)),
+                EntityType::MText(mtext) => lettered(Either::Right(&**mtext)),
+                EntityType::AttributeEntity(attribute) if !attribute.is_visible() => Ok(ControlFlow::Continue(None)),
+                EntityType::AttributeEntity(attribute) => attribute.embedded_mtext.as_deref().map_or_else(|| lettered(Either::Left(&attributed(attribute))), |mtext| lettered(Either::Right(mtext))),
+                EntityType::AttributeDefinition(definition) => lettered(Either::Left(&attributed(&AttributeEntity::from_definition(definition, Some(definition.tag.clone()))))),
+                EntityType::Hatch(hatch) if hatch.gradient_color.is_enabled() => Err(refusing(Refusal::Gradient).into()),
+                EntityType::Hatch(hatch) if hatch.is_solid => hatched(hatch).1.map2(penned(), |region, pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok(),
+                EntityType::Hatch(hatch) => {
+                    let (plane, boundary) = hatched(hatch);
+                    let (region, pen, placement, families) = boundary
+                        .map4(
+                            penned(),
+                            Validated::from(Placement::try_new(plane).map_err(misshapen)),
+                            hatch.pattern.lines.iter().enumerate().map(|line| family(line).map_err(misshapen)).collect::<Validated<Vec<_>, _>>(),
+                            |region, pen, placement, families| (region, pen, placement, families),
+                        )
+                        .ok()?;
+                    Ok(NEVec::try_from_vec(families)
+                        .map_or_else(|| ControlFlow::Continue(None), |families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }])))
+                }
+                EntityType::Solid(solid) => {
+                    let plane = curves::ocs(frame, solid.normal, solid.first_corner.z);
+                    polygon(&solid.boundary_corners(), &|corner| plane * Point::new(corner.x, corner.y)).and_then(filled)
+                }
+                EntityType::Point(marker) => {
+                    let header = &document.header;
+                    let viewed = |share: f64| context.view_height * Ratio::new::<percent>(share).get::<ratio>();
+                    let stated = header.point_display_size;
+                    let size = match stated.partial_cmp(&0.0) {
+                        Some(Ordering::Greater) => stated,
+                        Some(Ordering::Less) => viewed(-stated),
+                        Some(Ordering::Equal) | None => viewed(5.0),
+                    };
+                    let plane = curves::plane(frame, Vector3::UNIT_Z, marker.location);
+                    let (half, mode, local) = (size / 2.0, header.point_display_mode, tolerance.get() / plane.spectral_norm());
+                    let (right, up, diagonal, antidiagonal) = (Vec2::new(half, 0.0), Vec2::new(0.0, half), Vec2::new(half, half), Vec2::new(half, -half));
+                    let figure: &[(Vec2, Vec2)] = match mode.rem_euclid(32) {
+                        0 => &[(Vec2::ZERO, Vec2::ZERO)],
+                        2 => &[(-right, right), (-up, up)],
+                        3 => &[(-diagonal, diagonal), (-antidiagonal, antidiagonal)],
+                        4 => &[(Vec2::ZERO, up)],
+                        _ => &[],
+                    };
+                    let circle = ((mode & 32) != 0).then(|| Circle::new(Point::ORIGIN, half).path_elements(local));
+                    let square = ((mode & 64) != 0).then(|| Rect::from_center_size(Point::ORIGIN, (size, size)).path_elements(local));
+                    let elements = figure
+                        .iter()
+                        .flat_map(|&(from, to)| Line::new(from.to_point(), to.to_point()).path_elements(local))
+                        .chain(circle.into_iter().flatten())
+                        .chain(square.into_iter().flatten())
+                        .map(|element| plane * element)
+                        .collect::<BezPath>();
+                    match elements.elements() {
+                        [] => Ok(ControlFlow::Continue(None)),
+                        [_, ..] => stroked(elements),
+                    }
+                }
+                EntityType::Wipeout(wipeout) => {
+                    let region = match wipeout.clip_type {
+                        WipeoutClipType::Rectangular => polygon(&wipeout.corners(), &projected),
+                        WipeoutClipType::Polygonal => polygon(&wipeout.world_boundary_vertices(), &projected),
+                    }?;
+                    earlier.iter_mut().for_each(|shown| {
+                        let elements = mem::take(&mut shown.elements).into();
+                        shown.elements.push(Element::Clip { region: region.clone(), keep: Side::Outside, elements });
+                    });
+                    Ok(ControlFlow::Continue(None))
+                }
+                EntityType::Insert(insert) => Ok(ControlFlow::Break(Expansion::Reference(Either::Left(insert)))),
+                EntityType::Dimension(dimension) if document.block_records.contains(&dimension.base().block_name) =>
+                    Ok(ControlFlow::Break(Expansion::Reference(Either::Right(&dimension.base().block_name)))),
+                EntityType::Dimension(_) | EntityType::MLine(_) | EntityType::MultiLeader(_) => expanded(document.explode_entity(entity)),
+                EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(ControlFlow::Continue(None)),
+                EntityType::Helix(_) | EntityType::Polyline(_) | EntityType::Polyline3D(_) => outlined(),
+                _ => match entity.explode() {
+                    [] => outlined(),
+                    parts => expanded(parts),
+                },
+            }
+        },
+        &mut walk,
+        None,
+        None,
+        &curves::transform(context.frame),
+        context.order.handles(space).iter().copied().map(Either::Left),
+    )
+    .ok()
+    .map(|()| walk.layers)
 }

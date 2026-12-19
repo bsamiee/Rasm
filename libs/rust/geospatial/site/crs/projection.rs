@@ -52,15 +52,15 @@ pub struct Projection {
     geographic: Object,
     wgs84: Option<Object>,
     crs: Crs,
-    units: GridUnits,
-    vertical: Length,
+    axes: [Length; 3],
     semi_minor: f64,
     eccentricity_squared: f64,
+    prime_meridian: f64,
 }
 
 impl Projection {
     #[expect(unsafe_code, reason = "PROJ supplies geographic CRS, ellipsoid and coordinate-system metadata through its native API")]
-    pub(super) fn new(crs: Crs, context: Context<'_>) -> Result<Self, SiteError> {
+    pub(super) fn new(crs: &Crs, context: Context<'_>) -> Result<Self, SiteError> {
         fn components(reference: Object, definition: &Crs) -> Result<(Object, Option<Object>, Option<Object>), SiteError> {
             match unsafe { proj_sys::proj_get_type(reference.handle.as_ptr()) } {
                 PJ_TYPE_PJ_TYPE_COMPOUND_CRS => {
@@ -78,13 +78,14 @@ impl Projection {
         }
 
         let native = NativeContext::new(context.search_path, || Operation::Crs(crs.clone()))?;
-        let reference = native.create(&crs).map_err(crs.refused())?;
-        let (horizontal, bound, height_crs) = components(reference, &crs)?;
+        let reference = native.create(crs).map_err(crs.refused())?;
+        let (horizontal, bound, height_crs) = components(reference, crs)?;
         let prepare = || {
             let visual = horizontal.derive(proj_sys::proj_normalize_for_visualization)?;
-            let (units, vertical) = visual.grid_units(height_crs.as_ref())?;
+            let axes = visual.grid_units(height_crs.as_ref())?;
             let base = horizontal.derive(proj_sys::proj_crs_get_geodetic_crs)?;
             let (semi_minor, eccentricity_squared) = base.ellipsoid()?;
+            let prime_meridian = base.prime_meridian()?;
             let degree_base = base.with(|ctx, geodetic| unsafe { proj_sys::proj_crs_alter_cs_angular_unit(ctx, geodetic, ptr::null(), 0.0, ptr::null(), ptr::null()) })?;
             let geographic = visual.between(&degree_base, None)?;
             let world = native.create(&Crs::WGS84)?;
@@ -101,21 +102,23 @@ impl Projection {
                 None if same_datum => None,
                 None => Some(visual.between(&world, context.area)?),
             };
-            Ok((geographic, wgs84, units, vertical, semi_minor, eccentricity_squared))
+            Ok(Self { horizontal, geographic, wgs84, crs: crs.clone(), axes, semi_minor, eccentricity_squared, prime_meridian })
         };
-        let (geographic, wgs84, units, vertical, semi_minor, eccentricity_squared) = prepare().map_err(crs.refused())?;
-        Ok(Self { horizontal, geographic, wgs84, crs, units, vertical, semi_minor, eccentricity_squared })
+        prepare().map_err(crs.refused())
     }
 
     #[must_use]
-    pub const fn units(&self) -> GridUnits { self.units }
+    pub const fn units(&self) -> GridUnits {
+        let [easting, northing, vertical] = self.axes;
+        GridUnits { easting, northing, vertical: Length { value: vertical.value.abs(), ..vertical } }
+    }
 
-    pub(crate) const fn vertical_unit(&self) -> Length { self.vertical }
+    pub(crate) const fn vertical_unit(&self) -> Length { self.axes[2] }
 
     pub fn grid_position(&self, position: Position, elevation: Elevation) -> Result<Point3<f64>, SiteError> {
         let projection = self.wgs84.as_ref().unwrap_or(&self.geographic);
-        let [x, y] = projection.transform(PJ_DIRECTION_PJ_INV, position.0.x_y()).map_err(|failure| self.crs.failed()(failure.source))?;
-        let grid = Point3::new(x, y, (*elevation / self.vertical).get::<ratio>());
+        let [x, y] = projection.transform(PJ_DIRECTION_PJ_INV, position.0.x_y()).map_err(|code| self.crs.failed()(projection.context.conversion(code.get())))?;
+        let grid = Point3::new(x, y, (*elevation / self.vertical_unit()).get::<ratio>());
         grid.iter().all(|coordinate| coordinate.is_finite()).then_some(grid).ok_or_else(|| SiteError::Domain { crs: self.crs.clone(), grid, source: None })
     }
 
@@ -123,20 +126,25 @@ impl Projection {
     pub fn factors(&self, grid: Point3<f64>) -> Result<Factors, SiteError> {
         let outside = |source| SiteError::Domain { crs: self.crs.clone(), grid, source };
         let locate = |projection: &Object| {
-            projection.transform(PJ_DIRECTION_PJ_FWD, (grid.x, grid.y)).map_err(|failure| match u32::try_from(failure.code) {
-                Ok(PROJ_ERR_COORD_TRANSFM_INVALID_COORD | PROJ_ERR_COORD_TRANSFM_NO_CONVERGENCE | PROJ_ERR_COORD_TRANSFM_OUTSIDE_PROJECTION_DOMAIN) => outside(Some(failure.source)),
-                _ => self.crs.failed()(failure.source),
+            projection.transform(PJ_DIRECTION_PJ_FWD, (grid.x, grid.y)).map_err(|code| {
+                let source = projection.context.conversion(code.get());
+                match u32::try_from(code.get()) {
+                    Ok(PROJ_ERR_COORD_TRANSFM_INVALID_COORD | PROJ_ERR_COORD_TRANSFM_NO_CONVERGENCE | PROJ_ERR_COORD_TRANSFM_OUTSIDE_PROJECTION_DOMAIN) => outside(Some(source)),
+                    _ => self.crs.failed()(source),
+                }
             })
         };
         let native = locate(&self.geographic)?;
         let [east, north] = self.wgs84.as_ref().map_or(Ok(native), locate)?;
         let position = Position::from_point(Point::new(east, north)).ok_or_else(|| outside(None))?;
         let [longitude, latitude] = native.map(f64::to_radians);
-        let factors =
-            self.horizontal.run(|horizontal| unsafe { proj_sys::proj_factors(horizontal, PJ_COORD { v: [longitude, latitude, 0.0, 0.0] }) }).map_err(|failure| outside(Some(failure.source)))?;
+        let factors = self
+            .horizontal
+            .run(|horizontal| unsafe { proj_sys::proj_factors(horizontal, PJ_COORD { v: [longitude + self.prime_meridian, latitude, 0.0, 0.0] }) })
+            .map_err(|code| outside(Some(self.horizontal.context.conversion(code.get()))))?;
         let sin = latitude.sin();
         let radius = self.semi_minor / (self.eccentricity_squared * sin).mul_add(-sin, 1.0);
-        let raised = grid.z.mul_add(self.vertical.get::<meter>(), radius);
+        let raised = grid.z.mul_add(self.vertical_unit().get::<meter>(), radius);
         let elevation_scale = radius / raised;
         (elevation_scale.is_finite() && elevation_scale > 0.0).ok_or_else(|| outside(None))?;
         Ok(Factors {
@@ -165,7 +173,7 @@ impl Transformation {
     }
 
     pub fn coordinate(&self, Coord { x, y }: Coord<f64>) -> Result<Coord<f64>, SiteError> {
-        self.project.transform(PJ_DIRECTION_PJ_FWD, (x, y)).map(|[x, y]| Coord { x, y }).map_err(|failure| self.failed(failure.source))
+        self.project.transform(PJ_DIRECTION_PJ_FWD, (x, y)).map(|[x, y]| Coord { x, y }).map_err(|code| self.failed(self.project.context.conversion(code.get())))
     }
 
     pub fn apply<G>(&self, mut geometry: G) -> Result<G, SiteError>
@@ -200,7 +208,7 @@ impl Object {
         visual.with(|ctx, base| unsafe { proj_sys::proj_crs_create_bound_crs(ctx, base, hub.handle.as_ptr(), shift.handle.as_ptr()) })
     }
 
-    fn grid_units(&self, height_crs: Option<&Self>) -> Result<(GridUnits, Length), ProjCreateError> {
+    fn grid_units(&self, height_crs: Option<&Self>) -> Result<[Length; 3], ProjCreateError> {
         let axes = self.derive(proj_sys::proj_crs_get_coordinate_system)?;
         let easting = axes.rate(0)?;
         let northing = axes.rate(1)?;
@@ -209,8 +217,14 @@ impl Object {
             None if unsafe { proj_sys::proj_cs_get_axis_count(self.context.handle.as_ptr(), axes.handle.as_ptr()) } >= 3 => axes.rate(2)?,
             None => easting,
         };
-        let units = GridUnits { easting: Length::new::<meter>(easting), northing: Length::new::<meter>(northing), vertical: Length::new::<meter>(vertical.abs()) };
-        Ok((units, Length::new::<meter>(vertical)))
+        Ok([easting, northing, vertical].map(Length::new::<meter>))
+    }
+
+    fn prime_meridian(&self) -> Result<f64, ProjCreateError> {
+        let meridian = self.derive(proj_sys::proj_get_prime_meridian)?;
+        let (mut longitude, mut radians) = (0.0, 0.0);
+        let result = unsafe { proj_sys::proj_prime_meridian_get_parameters(self.context.handle.as_ptr(), meridian.handle.as_ptr(), &raw mut longitude, &raw mut radians, ptr::null_mut()) };
+        (result != 0).then_some(longitude * radians).ok_or_else(|| self.context.refused())
     }
 
     fn ellipsoid(&self) -> Result<(f64, f64), ProjCreateError> {
@@ -258,17 +272,14 @@ impl Object {
             .derive(proj_sys::proj_normalize_for_visualization)
     }
 
-    fn run<T>(&self, transform: impl FnOnce(*mut PJ) -> T) -> Result<T, ConversionFailure> {
+    fn run<T>(&self, transform: impl FnOnce(*mut PJ) -> T) -> Result<T, NonZero<i32>> {
         let handle = self.handle.as_ptr();
         unsafe { proj_sys::proj_errno_reset(handle) };
         let result = transform(handle);
-        match unsafe { proj_sys::proj_errno(handle) } {
-            0 => Ok(result),
-            code => Err(ConversionFailure { code, source: self.context.conversion(code) }),
-        }
+        NonZero::new(unsafe { proj_sys::proj_errno(handle) }).map_or(Ok(result), Err)
     }
 
-    fn transform(&self, direction: PJ_DIRECTION, (x, y): (f64, f64)) -> Result<[f64; 2], ConversionFailure> {
+    fn transform(&self, direction: PJ_DIRECTION, (x, y): (f64, f64)) -> Result<[f64; 2], NonZero<i32>> {
         self.run(|handle| unsafe {
             let [x, y, ..] = proj_sys::proj_trans(handle, direction, PJ_COORD { v: [x, y, 0.0, f64::INFINITY] }).v;
             [x, y]
@@ -290,13 +301,6 @@ impl Object {
 impl Drop for Object {
     #[expect(unsafe_code, reason = "the native object must be destroyed before its context")]
     fn drop(&mut self) { unsafe { proj_sys::proj_destroy(self.handle.as_ptr()) }; }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("PROJ coordinate conversion failed with code {code}")]
-struct ConversionFailure {
-    code: i32,
-    source: ProjError,
 }
 
 #[derive(Debug)]
@@ -338,12 +342,7 @@ impl NativeContext {
 
 impl Drop for NativeContext {
     #[expect(unsafe_code, reason = "the native context is destroyed before the file finder data is released")]
-    fn drop(&mut self) {
-        unsafe {
-            proj_sys::proj_context_set_file_finder(self.handle.as_ptr(), None, ptr::null_mut());
-            proj_sys::proj_context_destroy(self.handle.as_ptr());
-        }
-    }
+    fn drop(&mut self) { unsafe { proj_sys::proj_context_destroy(self.handle.as_ptr()) }; }
 }
 
 #[derive(Debug)]

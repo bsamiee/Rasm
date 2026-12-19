@@ -1,12 +1,13 @@
 use core::{iter, ptr};
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use color::{AlphaColor, OpaqueColor, Srgb};
-use itertools::Itertools as _;
+use indexmap::IndexMap;
 use nalgebra::{Affine3, Matrix4, Point3};
-use nonempty_collections::{NEVec, NonEmptyIterator as _};
+use nonempty_collections::NEVec;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{Polyline, TriMesh, TriMeshBuilderError, TriMeshFlags};
 #[cfg(feature = "pcd")]
@@ -74,6 +75,8 @@ impl Points {
             }
         }
     }
+
+    fn shape(self) -> Option<Shape> { (!self.positions.is_empty()).then(|| Shape::Points(Arc::new(self))) }
 }
 
 #[derive(Debug, Clone)]
@@ -269,11 +272,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
     fn cloud(node: &Composed, id: &str, positions: Vec<Point3<f64>>, colors: Option<Vec<[f32; 3]>>) -> Result<Option<Shape>, IfcError> {
         let shade =
             |rgb: [f32; 3]| rgb.iter().copied().find(|component| !(0.0..=1.0).contains(component)).map_or_else(|| Ok(OpaqueColor::new(rgb)), |outside| Err(Fault::Range { value: f64::from(outside) }));
-        Points::with_colors(positions, colors, shade).map(|points| (!points.positions.is_empty()).then(|| Shape::Points(Arc::new(points)))).map_err(|reason| IfcError::Attribute {
-            node: node.path.clone(),
-            attribute: id.into(),
-            reason,
-        })
+        Points::with_colors(positions, colors, shade).map(Points::shape).map_err(|reason| IfcError::Attribute { node: node.path.clone(), attribute: id.into(), reason })
     }
     #[cfg(feature = "pcd")]
     fn point_cloud(node: &Composed, value: &Value) -> Result<Option<Shape>, NEVec<IfcError>> {
@@ -306,7 +305,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
                 .map(|(positions, colors)| Points { positions, colors: Some(colors) }),
             None => records.map(|record| record.map_or_else(Validated::fail, |DynRecord(fields)| point(&fields))).collect::<Validated<Vec<_>, _>>().map(|positions| Points { positions, colors: None }),
         };
-        points.map(|points| (!points.positions.is_empty()).then(|| Shape::Points(Arc::new(points)))).ok()
+        points.map(Points::shape).ok()
     }
     let point_array = |node: &Composed, value: &Value| -> Result<_, NEVec<IfcError>> {
         let PointBase64 { positions, colors } = schemas::decode(node, POINT_ARRAY_BASE64, value)?;
@@ -367,43 +366,56 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             let mut scoped = HashSet::with_capacity(paths.len());
             let chains = paths
                 .iter()
-                .filter(|&path| scoped.insert(path.0.iter().as_slice()))
+                .filter(|&path| scoped.insert(path.parts()))
                 .map(|path| model.lineage(path).map(|(root, chain)| (path, root, chain)).ok_or_else(|| IfcError::Missing { path: path.clone() }))
                 .collect::<Validated<Vec<_>, _>>()
                 .ok()?;
             chains
                 .into_iter()
                 .filter(|&(path, ..)| {
-                    let names = path.0.iter().as_slice();
+                    let names = path.parts();
                     !(1..names.len()).any(|length| scoped.contains(&names[..length]))
                 })
                 .collect::<Vec<_>>()
         }
     };
-    let subtrees = reached(chains.iter().map(|&(_, root, _)| root), ptr::from_ref, |node| node.children.values().map(Arc::as_ref)).collect::<Vec<_>>();
-    let placements = chains
-        .iter()
-        .flat_map(|(_, root, chain)| chain.iter().copied().chain([*root]))
-        .chain(subtrees.iter().copied())
-        .unique_by(|&node| ptr::from_ref(node))
-        .map(|node| own(node).map(|placement| (ptr::from_ref(node), placement)))
-        .collect::<Validated<HashMap<_, _>, _>>();
-    let mut decoded = HashMap::new();
-    let mut failures = Vec::new();
+    let mut placements = HashMap::new();
+    let mut rejected_placements = HashSet::new();
+    let mut placement_errors = Vec::new();
+    let mut place = |node: &Composed| {
+        let needed = match placements.entry(ptr::from_ref(node)) {
+            Entry::Vacant(vacant) if !rejected_placements.contains(vacant.key()) => Some(vacant),
+            Entry::Occupied(_) | Entry::Vacant(_) => None,
+        };
+        needed.into_iter().for_each(|vacant| match own(node) {
+            Validated::Good(placed) => _ = vacant.insert(placed),
+            Validated::Fail(errors) => {
+                rejected_placements.insert(*vacant.key());
+                placement_errors.extend(errors);
+            }
+        });
+    };
+    chains.iter().flat_map(|(_, root, chain)| chain.iter().copied().chain([*root])).for_each(&mut place);
+    let mut decoded = IndexMap::new();
+    let mut shape_errors = Vec::new();
     let mut refused = |errors: NEVec<IfcError>| {
-        failures.extend(errors);
+        shape_errors.extend(errors);
         None
     };
-    let shapes = subtrees
-        .into_iter()
-        .flat_map(|node| forms.iter().filter_map(move |&(id, decode)| Some((node, id, node.attributes.get(id)?, decode))))
-        .filter_map(|(node, id, value, decode)| {
-            let shape = decoded.entry((id, Arc::as_ptr(value))).or_insert_with(|| decode(node, value).unwrap_or_else(&mut refused)).as_ref()?;
-            Some((ptr::from_ref(node), shape.clone()))
+    let shapes = reached(chains.iter().map(|&(_, root, _)| root), ptr::from_ref, |node| node.children.values().map(Arc::as_ref))
+        .filter_map(|node| {
+            place(node);
+            let indices = forms.map(|(id, decode)| {
+                let value = node.attributes.get(id)?;
+                let entry = decoded.entry((id, Arc::as_ptr(value)));
+                let index = entry.index();
+                entry.or_insert_with(|| decode(node, value).unwrap_or_else(&mut refused)).as_ref().map(|_| index)
+            });
+            indices.iter().any(Option::is_some).then_some((ptr::from_ref(node), indices))
         })
-        .into_grouping_map()
-        .collect::<Vec<_>>();
-    let placements = placements.map2(NEVec::try_from_vec(failures).map_or(Validated::Good(()), Validated::Fail), |placements, ()| placements).ok()?;
+        .collect::<HashMap<_, _>>();
+    placement_errors.extend(shape_errors);
+    NEVec::try_from_vec(placement_errors).map_or(Ok(()), Err)?;
     let placed = |(inherited, inherited_alpha): &(Placement, Option<f32>), node: &Composed| {
         let (local, diffuse, opacity, material, shown) = &placements[&ptr::from_ref(node)];
         let alpha = opacity.map(NormalizedF32::get).or(*inherited_alpha);
@@ -411,7 +423,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         (Placement { world: inherited.world * local, color, material: material.clone().or_else(|| inherited.material.clone()), visible: inherited.visible && *shown }, alpha)
     };
     let origin = (Placement { world: Affine3::identity(), color: None, material: None, visible: true }, None);
-    let (placed, shapes) = (&placed, &shapes);
+    let (placed, shapes, decoded) = (&placed, &shapes, &decoded);
     Ok(chains
         .into_iter()
         .flat_map(|(scoped, root, chain)| {
@@ -421,10 +433,15 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
                 move |(node, inherited)| node.children.iter().map(move |(name, child)| (name, (child.as_ref(), placed(&inherited, child)))),
                 move |(node, (placement, _)), names| {
                     let found = shapes.get(&ptr::from_ref(*node))?;
-                    let path = Path(scoped.0.nonempty_iter().chain(names.iter().copied()).cloned().collect());
+                    let path = scoped.join(names.iter().copied());
                     let placement = placement.clone();
                     let node = *node;
-                    Some(found.iter().map(move |shape| Instance { path: path.clone(), node: node.path.clone(), shape: shape.clone(), placement: placement.clone() }))
+                    Some(found.iter().flatten().filter_map(|&index| decoded[index].as_ref()).map(move |shape| Instance {
+                        path: path.clone(),
+                        node: node.path.clone(),
+                        shape: shape.clone(),
+                        placement: placement.clone(),
+                    }))
                 },
             )
             .flatten()

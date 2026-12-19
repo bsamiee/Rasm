@@ -1,7 +1,7 @@
 use core::borrow::Borrow;
 use core::cell::LazyCell;
 use core::cmp::Ordering;
-use core::{convert, iter};
+use core::iter;
 use std::borrow::Cow;
 
 use cavalier_contours::core::math::Vector2;
@@ -51,18 +51,22 @@ impl Region {
 
     #[must_use]
     pub fn polygons(&self) -> Vec<(Polyline<{ Closure::Closed }>, Vec<Polyline<{ Closure::Closed }>>)> {
-        rings(self).map(|(body, holes)| (measured(body.clone()), holes.into_iter().map(|hole| measured(hole.clone())).collect())).collect()
+        let mut polygons = self.shape.ccw_plines.iter().map(|ring| (measured(ring.clone()), Vec::new())).collect_vec();
+        iter::zip(&self.owners, &self.shape.cw_plines).for_each(|(&owner, ring)| polygons[owner].1.push(measured(ring.clone())));
+        polygons
     }
 
     #[must_use]
     pub fn area(&self) -> f64 { self.outlines().map(|ring| signed_area(&ring.polyline)).sum() }
 
+    #[must_use]
+    pub const fn is_empty(&self) -> bool { self.shape.ccw_plines.is_empty() }
+
     pub fn to_multi_polygon(&self, tolerance: StrictlyPositiveFinite) -> Result<MultiPolygon<f64>, PlanarError> {
         let line = |outline: &IndexedPolyline<f64>| flattened(&outline.polyline, tolerance).map(Iterator::collect::<LineString<_>>);
-        rings(self)
-            .map(|(body, holes)| line(body).and_then(|exterior| holes.into_iter().map(line).collect::<Result<Vec<_>, _>>().map(|interiors| Polygon::new(exterior, interiors))))
-            .collect::<Result<Vec<_>, _>>()
-            .map(MultiPolygon::new)
+        let mut polygons = self.shape.ccw_plines.iter().map(|body| line(body).map(|exterior| Polygon::new(exterior, Vec::new()))).collect::<Result<Vec<_>, _>>()?;
+        iter::zip(&self.owners, &self.shape.cw_plines).try_for_each(|(&owner, hole)| line(hole).map(|interior| polygons[owner].interiors_push(interior)))?;
+        Ok(MultiPolygon::new(polygons))
     }
 
     pub fn transformed(&self, placement: &Similarity2<f64>, mirror: Option<&Reflection2<f64>>, tolerance: StrictlyPositiveFinite) -> Result<Self, PlanarError> {
@@ -75,17 +79,18 @@ impl Region {
         (point.x.is_finite() && point.y.is_finite()).then_some(())?;
         let (at, reach) = (Vector2::new(point.x, point.y), tolerance.get());
         let [min_x, min_y, max_x, max_y] = [point.x - reach, point.y - reach, point.x + reach, point.y + reach];
+        let mut stack = Vec::new();
         self.shape
             .plines_index
             .query_iter(min_x, min_y, max_x, max_y)
             .map(|index| boundary(&self.shape, index))
             .map(|IndexedPolyline { polyline: outline, spatial_index }| {
                 spatial_index
-                    .query_iter(min_x, min_y, max_x, max_y)
+                    .query_iter_with_stack(min_x, min_y, max_x, max_y, &mut stack)
                     .all(|index| {
                         let (start, end) = segment(outline, index);
-                        let near = segment_closest(start, end, at, reach);
-                        (near.x - at.x).hypot(near.y - at.y) > reach
+                        let near = segment_closest(start, end, at, reach) - at;
+                        near.x.hypot(near.y) > reach
                     })
                     .then(|| outline.winding_number(at))
             })
@@ -94,13 +99,8 @@ impl Region {
 
     pub fn boolean(left: &Polyline<{ Closure::Closed }>, right: &Polyline<{ Closure::Closed }>, operation: BooleanOp, tolerance: StrictlyPositiveFinite) -> Result<Self, PlanarError> {
         let scaling = Scaling::of([&left.outline.polyline, &right.outline.polyline]);
-        let first = scaling.indexed(&left.outline);
-        let IndexedPolyline { polyline: first, spatial_index } = first.as_ref();
-        let BooleanResult { pos_plines: bodies, neg_plines: holes, .. } = first.boolean_opt(scaling.outline(&right.outline.polyline).as_ref(), operation, &PlineBooleanOptions {
-            pline1_aabb_index: Some(spatial_index),
-            pos_equal_eps: scaling.length(tolerance.get()),
-            collapsed_area_eps: None,
-        });
+        let BooleanResult { pos_plines: bodies, neg_plines: holes, .. } =
+            boolean(&scaling.indexed(&left.outline), &scaling.outline(&right.outline.polyline), operation, scaling.length(tolerance.get()));
         let restored = scaling.inverse();
         resulting(bodies.iter().map(|body| restored.vertices(&body.pline)), holes.iter().map(|hole| restored.vertices(&hole.pline)), tolerance)
     }
@@ -185,20 +185,37 @@ impl Scaling {
 
 pub(crate) fn boundary(shape: &Shape<f64>, index: usize) -> &IndexedPolyline<f64> { index.checked_sub(shape.ccw_plines.len()).map_or_else(|| &shape.ccw_plines[index], |hole| &shape.cw_plines[hole]) }
 
+pub(crate) fn boolean(source: &IndexedPolyline<f64>, other: &polyline::Polyline<f64>, operation: BooleanOp, pos_equal_eps: f64) -> BooleanResult<polyline::Polyline<f64>> {
+    source.polyline.boolean_opt(other, operation, &PlineBooleanOptions { pline1_aabb_index: Some(&source.spatial_index), pos_equal_eps, collapsed_area_eps: None })
+}
+
 fn nested<I, R>(polygons: I, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError>
 where
     I: IntoIterator<Item = (usize, R)>,
     R: IntoIterator<Item = Result<IndexedPolyline<f64>, Defect>>,
 {
-    let (kept, refused): (Vec<_>, Vec<_>) = polygons
-        .into_iter()
-        .flat_map(|(polygon, rings)| rings.into_iter().enumerate().map(move |(ring, outline)| outline.map(|outline| ([polygon, ring], outline)).map_err(|defect| ([polygon, ring], defect))))
-        .partition_result();
-    let grouped = kept.into_iter().chunk_by(|([polygon, _], _)| *polygon);
-    let loops = grouped.into_iter().filter_map(|(_, mut group)| group.next().filter(|([_, ring], _)| *ring == 0).map(|exterior| (exterior, group))).enumerate().flat_map(
-        |(owner, ((subject, exterior), holes))| iter::once(Either::Left(((subject, None), exterior))).chain(holes.map(move |(interior, hole)| Either::Right(((interior, Some(owner)), hole)))),
-    );
-    enclosed(loops, refused, tolerance).map_err(|rings| PlanarError::Region { rings })
+    let (mut bodies, mut holes, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+    polygons.into_iter().for_each(|(polygon, rings)| {
+        let mut rings = rings.into_iter().enumerate();
+        let owner = match rings.next() {
+            Some((ring, Ok(exterior))) => {
+                let owner = bodies.len();
+                bodies.push(([polygon, ring], exterior));
+                Some(owner)
+            }
+            Some((ring, Err(defect))) => {
+                refused.push(([polygon, ring], defect));
+                None
+            }
+            None => None,
+        };
+        rings.for_each(|(ring, outline)| match (owner, outline) {
+            (Some(owner), Ok(hole)) => holes.push((([polygon, ring], Some(owner)), hole)),
+            (_, Err(defect)) => refused.push(([polygon, ring], defect)),
+            (None, Ok(_)) => (),
+        });
+    });
+    enclosed(bodies, holes, refused, tolerance).map_err(|rings| PlanarError::Region { rings })
 }
 
 pub(crate) fn resulting<B, H, V>(bodies: B, holes: H, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError>
@@ -207,12 +224,12 @@ where
     H: IntoIterator<Item = V>,
     V: IntoIterator<Item = PlineVertex<f64>> + Clone,
 {
-    fn split<V>(vertices: V, tolerance: StrictlyPositiveFinite) -> Result<Vec<IndexedPolyline<f64>>, Defect>
+    fn split<V>(vertices: V, tolerance: StrictlyPositiveFinite) -> Result<Either<IndexedPolyline<f64>, Vec<IndexedPolyline<f64>>>, Defect>
     where V: IntoIterator<Item = PlineVertex<f64>> + Clone {
         match checked::<{ Closure::Closed }>(vertices.clone().into_iter(), tolerance) {
-            Ok(outline) => Ok(vec![outline]),
-            Err(Defect::Collapsed) => Ok(Vec::new()),
-            Err(Defect::SelfIntersecting { points }) => lobes(vertices.into_iter(), points, tolerance),
+            Ok(outline) => Ok(Either::Left(outline)),
+            Err(Defect::Collapsed) => Ok(Either::Right(Vec::new())),
+            Err(Defect::SelfIntersecting { points }) => lobes(vertices.into_iter(), points, tolerance).map(Either::Right),
             Err(defect) => Err(defect),
         }
     }
@@ -236,48 +253,50 @@ where
         }
     }
 
-    let oriented = |index, body, pieces: Vec<IndexedPolyline<f64>>| {
-        let areas = pieces.iter().map(|piece| signed_area(&piece.polyline)).collect_vec();
-        let whole = areas.iter().sum::<f64>() < 0.0;
-        iter::zip(pieces, areas).map(move |(piece, area)| {
-            let along = (area < 0.0) == whole;
-            Ok(match ((index, None), piece) {
-                subject if along == body => Either::Left(subject),
-                subject => Either::Right(subject),
-            })
-        })
-    };
-    let (kept, refused): (Vec<_>, Vec<_>) = bodies
-        .into_iter()
-        .map(Either::Left)
-        .chain(holes.into_iter().map(Either::Right))
-        .enumerate()
-        .flat_map(|(index, role)| {
-            let body = role.is_left();
-            match split(role.into_inner(), tolerance) {
-                Err(defect) => Either::Left(iter::once(Err((index, defect)))),
-                Ok(pieces) => Either::Right(oriented(index, body, pieces)),
+    let (mut exteriors, mut interiors, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+    bodies.into_iter().map(Either::Left).chain(holes.into_iter().map(Either::Right)).enumerate().for_each(|(index, role)| {
+        let side: Either<(), ()> = role.as_ref().map(|_| ());
+        let winding = |piece: IndexedPolyline<f64>, area: f64, clockwise: bool| {
+            let matching = side.map(|()| piece);
+            match area {
+                area if (area < 0.0) == clockwise => matching,
+                _ => matching.flip(),
             }
-        })
-        .partition_result();
-    enclosed(kept, refused, tolerance).map_err(|loops| PlanarError::Output { loops })
+        };
+        let mut assign = |ring| match ring {
+            Either::Left(piece) => exteriors.push((index, piece)),
+            Either::Right(piece) => interiors.push(((index, None), piece)),
+        };
+        match split(role.into_inner(), tolerance) {
+            Err(defect) => refused.push((index, defect)),
+            Ok(Either::Left(outline)) => assign(side.map(|()| outline)),
+            Ok(Either::Right(pieces)) => {
+                let areas = pieces.iter().map(|piece| signed_area(&piece.polyline)).collect_vec();
+                let clockwise = areas.iter().sum::<f64>() < 0.0;
+                iter::zip(pieces, areas).for_each(|(piece, area)| assign(winding(piece, area, clockwise)));
+            }
+        }
+    });
+    enclosed(exteriors, interiors, refused, tolerance).map_err(|loops| PlanarError::Output { loops })
 }
 
-fn enclosed<S, L, R>(loops: L, refused: R, tolerance: StrictlyPositiveFinite) -> Result<Region, NEVec<(S, Defect)>>
+fn enclosed<S>(
+    bodies: Vec<(S, IndexedPolyline<f64>)>,
+    holes: Vec<((S, Option<usize>), IndexedPolyline<f64>)>,
+    refused: Vec<(S, Defect)>,
+    tolerance: StrictlyPositiveFinite,
+) -> Result<Region, NEVec<(S, Defect)>>
 where
     S: Copy + Ord,
-    L: IntoIterator<Item = Either<((S, Option<usize>), IndexedPolyline<f64>), ((S, Option<usize>), IndexedPolyline<f64>)>>,
-    R: IntoIterator<Item = (S, Defect)>,
 {
-    let (bodies, holes): (Vec<_>, Vec<_>) = loops.into_iter().partition_map(convert::identity);
-    let ((body_subjects, bodies), (hole_subjects, holes)): ((Vec<_>, Vec<_>), (Vec<_>, Vec<_>)) = (bodies.into_iter().unzip(), holes.into_iter().unzip());
-    let shape = oriented(bodies, holes);
+    let (body_subjects, bodies) = bodies.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
+    let (hole_subjects, holes) = holes.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
+    let shape = assembled(bodies, holes);
     let scaling = Scaling::of(iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| &ring.polyline));
     let framed = iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| LazyCell::new(move || scaling.indexed(ring))).collect_vec();
     let (pos_equal_eps, plines_index) = (scaling.length(tolerance.get()), &shape.plines_index);
     let remains = |left: &IndexedPolyline<f64>, right: &IndexedPolyline<f64>, operation: BooleanOp| {
-        let BooleanResult { pos_plines: kept, neg_plines: carved, .. } =
-            left.polyline.boolean_opt(&right.polyline, operation, &PlineBooleanOptions { pline1_aabb_index: Some(&left.spatial_index), pos_equal_eps, collapsed_area_eps: None });
+        let BooleanResult { pos_plines: kept, neg_plines: carved, .. } = boolean(left, &right.polyline, operation, pos_equal_eps);
         iter::chain(&kept, &carved).any(|piece| !collapsed(&piece.pline, pos_equal_eps))
     };
     let nesting = |first: &IndexedPolyline<f64>, second: &IndexedPolyline<f64>| match first
@@ -285,58 +304,47 @@ where
         .contains_opt(&second.polyline, &PlineContainsOptions { pline1_aabb_index: Some(&first.spatial_index), pos_equal_eps })
     {
         PlineContainsResult::Disjoint => None,
-        PlineContainsResult::Pline1InsidePline2 => Some([true, false]),
-        PlineContainsResult::Pline2InsidePline1 => Some([false, true]),
+        PlineContainsResult::Pline1InsidePline2 => Some(Ordering::Less),
+        PlineContainsResult::Pline2InsidePline1 => Some(Ordering::Greater),
         PlineContainsResult::Intersected | PlineContainsResult::InvalidInput =>
-            remains(first, second, BooleanOp::And).then(|| [!remains(first, second, BooleanOp::Not), !remains(second, first, BooleanOp::Not)]),
+            remains(first, second, BooleanOp::And).then(|| remains(first, second, BooleanOp::Not).cmp(&remains(second, first, BooleanOp::Not))),
     };
     let solid = shape.ccw_plines.len();
-    let subjects = iter::chain(&body_subjects, &hole_subjects).enumerate();
+    let subject = |index: usize| index.checked_sub(solid).map_or_else(|| (body_subjects[index], None), |hole| hole_subjects[hole]);
     let areas = framed.iter().map(|ring| LazyCell::new(move || signed_area(&ring.polyline).abs())).collect_vec();
     let by_area = |&left: &usize, &right: &usize| areas[left].total_cmp(&areas[right]).then(left.cmp(&right));
-    let mut enclosures = subjects.clone().map(|(_, &(_, owner))| (0, None, None, owner)).collect_vec();
+    let mut enclosures = vec![(0, None); solid + hole_subjects.len()];
     let mut overlapping = FixedBitSet::with_capacity(framed.len());
     let mut enclose = |inner: usize, outer: usize| {
-        let (depth, nearest, exterior, missing) = &mut enclosures[inner];
-        let closest = |previous: Option<usize>| previous.map_or(outer, |previous| core::cmp::min_by(previous, outer, by_area));
+        let (depth, nearest) = &mut enclosures[inner];
         *depth += match outer.cmp(&solid) {
-            Ordering::Less => {
-                *exterior = Some(closest(*exterior));
-                1
-            }
+            Ordering::Less => 1,
             Ordering::Equal | Ordering::Greater => -1,
         };
-        *nearest = Some(closest(*nearest));
-        *missing = missing.filter(|&owner| owner != outer);
+        *nearest = Some(nearest.map_or(outer, |previous| core::cmp::min_by(previous, outer, by_area)));
     };
-    iter::chain(&shape.ccw_plines, &shape.cw_plines)
-        .enumerate()
-        .flat_map(|(first, outline)| {
-            outline
-                .spatial_index
-                .bounds()
-                .into_iter()
-                .flat_map(move |bounds| plines_index.query_iter(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y).filter(move |&second| second > first).map(move |second| (first, second)))
-        })
-        .for_each(|(first, second)| match nesting(&framed[first], &framed[second]) {
-            Some([true, false]) => enclose(first, second),
-            Some([false, true]) => enclose(second, first),
-            Some([true, true] | [false, false]) => overlapping.extend([first, second]),
-            None => (),
+    let mut stack = Vec::new();
+    iter::chain(&shape.ccw_plines, &shape.cw_plines).enumerate().filter_map(|(index, outline)| outline.spatial_index.bounds().map(|bounds| (index, bounds))).for_each(|(first, bounds)| {
+        plines_index.query_iter_with_stack(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y, &mut stack).filter(|&second| second > first).for_each(|second| {
+            match nesting(&framed[first], &framed[second]) {
+                Some(Ordering::Less) => enclose(first, second),
+                Some(Ordering::Greater) => enclose(second, first),
+                Some(Ordering::Equal) => overlapping.extend([first, second]),
+                None => (),
+            }
         });
-    let enclosure = enclosures.iter().enumerate().flat_map(|(index, &(depth, nearest, _, missing))| match (index.cmp(&solid), depth, nearest, missing) {
-        (Ordering::Less, 0, ..) | (Ordering::Equal | Ordering::Greater, 1, Some(_), None) => [None, None],
-        (Ordering::Equal | Ordering::Greater, _, None, _) | (Ordering::Equal | Ordering::Greater, _, _, Some(_)) => [Some((index, Defect::Unenclosed)), None],
+    });
+    let enclosure = enclosures.iter().enumerate().flat_map(|(index, &(depth, nearest))| match (index.cmp(&solid), depth, nearest) {
+        (Ordering::Less, 0, _) => [None, None],
+        (Ordering::Equal | Ordering::Greater, _, None) => [Some((index, Defect::Unenclosed)), None],
+        (Ordering::Equal | Ordering::Greater, _, Some(outer)) if subject(index).1.is_some_and(|owner| owner != outer) => [Some((index, Defect::Unenclosed)), None],
+        (Ordering::Equal | Ordering::Greater, 1, Some(outer)) if outer < solid => [None, None],
         _ => [Some((index, Defect::Overlapping)), nearest.map(|outer| (outer, Defect::Overlapping))],
     });
-    let defects = enclosure
-        .flatten()
-        .chain(overlapping.ones().map(|index| (index, Defect::Overlapping)))
-        .unique_by(|(index, _)| *index)
-        .map(|(index, defect)| (index.checked_sub(solid).map_or_else(|| body_subjects[index].0, |hole| hole_subjects[hole].0), defect));
-    match iter::chain(refused, defects).sorted_by_key(|(subject, _)| *subject).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>) {
+    let defects = enclosure.flatten().chain(overlapping.ones().map(|index| (index, Defect::Overlapping))).unique_by(|(index, _)| *index).map(|(index, defect)| (subject(index).0, defect));
+    match iter::chain(refused, defects).sorted_by_key(|(index, _)| *index).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>) {
         Some(defects) => Err(defects),
-        None => Ok(Region { shape, owners: enclosures.into_iter().skip(solid).filter_map(|(_, _, exterior, _)| exterior).collect() }),
+        None => Ok(Region { shape: oriented(shape.ccw_plines, shape.cw_plines), owners: enclosures.into_iter().skip(solid).filter_map(|(_, owner)| owner).collect() }),
     }
 }
 
@@ -370,10 +378,4 @@ pub(crate) fn loop_index<'ring>(rings: impl Iterator<Item = &'ring IndexedPolyli
         builder.add(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y);
     });
     builder.build()
-}
-
-fn rings(region: &Region) -> impl Iterator<Item = (&IndexedPolyline<f64>, Vec<&IndexedPolyline<f64>>)> {
-    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &region.shape;
-    let mut owned = iter::zip(region.owners.iter().copied(), holes).into_group_map();
-    bodies.iter().enumerate().map(move |(body, outline)| (outline, owned.remove(&body).unwrap_or_default()))
 }

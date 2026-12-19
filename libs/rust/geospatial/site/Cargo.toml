@@ -27,7 +27,6 @@ validated            = { workspace = true }
 derive_more          = { workspace = true }
 itertools            = { workspace = true }
 serde                = { workspace = true, public = true }
-serde_core           = { workspace = true, public = true }
 nutype               = { workspace = true }
 jiff                 = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
@@ -42,7 +41,7 @@ fs-err               = { workspace = true }
 
 gauss-quad        = { workspace = true, public = true, optional = true }
 ndarray           = { workspace = true, public = true, optional = true }
-rstar             = { workspace = true, optional = true }
+parry3d-f64       = { workspace = true, optional = true }
 solar-positioning = { workspace = true, public = true, optional = true }
 rasm-proximity    = { workspace = true, public = true, optional = true }
 rayon             = { workspace = true, optional = true }
@@ -50,7 +49,7 @@ strict-num        = { workspace = true, public = true, optional = true }
 typed_floats      = { workspace = true, public = true, optional = true }
 
 [features]
-solar          = ["dep:gauss-quad", "dep:ndarray", "dep:rstar", "dep:solar-positioning"]
+solar          = ["dep:gauss-quad", "dep:ndarray", "dep:parry3d-f64", "dep:solar-positioning"]
 solar-exposure = ["solar", "dep:rasm-proximity", "dep:rayon", "dep:strict-num", "dep:typed_floats"]
 
 # --- [LINTS] ----------------------------------------------------------------------------

@@ -1,9 +1,12 @@
 use core::marker::ConstParamTy;
+use core::num::NonZero;
 use core::{cmp, iter};
 
 use cavalier_contours::core::math::{self, Vector2};
 use cavalier_contours::polyline::internal::pline_intersects::{self, OverlappingSlice, sort_and_join_overlapping_intersects};
-use cavalier_contours::polyline::{self, FindIntersectsOptions, PlineBasicIntersect, PlineCreation as _, PlineIntersectsCollection, PlineSource as _, PlineVertex, PlineViewData};
+use cavalier_contours::polyline::{
+    self, FindIntersectsOptions, PlineBasicIntersect, PlineCreation as _, PlineIntersectVisitContext, PlineIntersectsCollection, PlineSegIntr, PlineSource as _, PlineVertex, PlineViewData,
+};
 use cavalier_contours::shape_algorithms::IndexedPolyline;
 use either::Either;
 use geo_types::LineString;
@@ -83,7 +86,7 @@ pub fn closest<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, point: Poin
 }
 
 #[must_use]
-pub fn station<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: NonNaNFinite, _tolerance: StrictlyPositiveFinite) -> Station<1> {
+pub fn station<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: NonNaNFinite) -> Station<1> {
     let (index, point, length) = located(polyline, length.get());
     Station { point: Point2::new(point.x, point.y), lengths: [length], tangents: [tangent(segment(&polyline.outline.polyline, index), point)] }
 }
@@ -124,32 +127,39 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
     let IndexedPolyline { polyline: path, spatial_index } = &polyline.outline;
     let shape = &region.shape;
     let (reach, total) = (tolerance.get(), polyline.length());
-    let boundaries = spatial_index
-        .bounds()
-        .into_iter()
-        .flat_map(|bounds| shape.plines_index.query_iter(bounds.min_x - reach, bounds.min_y - reach, bounds.max_x + reach, bounds.max_y + reach))
-        .map(|index| boundary(shape, index))
-        .collect_vec();
-    let scaling = Scaling::of(iter::once(path).chain(boundaries.iter().map(|ring| &ring.polyline)));
+    let boundaries = || {
+        spatial_index
+            .bounds()
+            .into_iter()
+            .flat_map(|bounds| shape.plines_index.query_iter(bounds.min_x - reach, bounds.min_y - reach, bounds.max_x + reach, bounds.max_y + reach))
+            .map(|index| &boundary(shape, index).polyline)
+    };
+    let scaling = Scaling::of(iter::once(path).chain(boundaries()));
     let (framed, restored) = (scaling.indexed(&polyline.outline), scaling.inverse());
     let options = FindIntersectsOptions { pline1_aabb_index: Some(&framed.spatial_index), pos_equal_eps: scaling.length(reach) };
-    let cuts = boundaries
-        .into_iter()
-        .flat_map(|boundary| {
-            let PlineIntersectsCollection { basic_intersects: crossings, overlapping_intersects: overlaps } =
-                framed.polyline.find_intersects_opt(scaling.outline(&boundary.polyline).as_ref(), &options);
-            crossings
-                .into_iter()
-                .map(|PlineBasicIntersect { start_index1, point, .. }| (start_index1, point))
-                .chain(overlaps.into_iter().flat_map(|overlap| [(overlap.start_index1, overlap.point1), (overlap.start_index1, overlap.point2)]))
-                .map(move |(index, point)| distance_along(polyline, index, restored.point(point), tolerance))
-        })
-        .sorted_by(f64::total_cmp)
-        .dedup_by(|before, after| (after - before).abs() <= reach)
-        .collect_vec();
-    let (start, end) = match (CLOSURE, cuts.as_slice()) {
-        (Closure::Open, _) | (Closure::Closed, []) => (Some(0.0), total),
-        (Closure::Closed, [first, ..]) => (None, first + total),
+    let mut cuts = Vec::new();
+    let mut visit = |event, source: &PlineIntersectVisitContext<f64>, _: &PlineIntersectVisitContext<f64>| {
+        let mut mark = |point| {
+            let distance = distance_along(polyline, source.vertex_index, restored.point(point), tolerance);
+            cuts.push(match CLOSURE {
+                Closure::Closed if total - distance <= reach => 0.0,
+                Closure::Open | Closure::Closed => distance,
+            });
+        };
+        match event {
+            PlineSegIntr::NoIntersect => (),
+            PlineSegIntr::OneIntersect { point } | PlineSegIntr::TangentIntersect { point } => mark(point),
+            PlineSegIntr::TwoIntersects { point1, point2 } | PlineSegIntr::OverlappingLines { point1, point2 } | PlineSegIntr::OverlappingArcs { point1, point2 } => {
+                [point1, point2].into_iter().for_each(mark);
+            }
+        }
+    };
+    boundaries().for_each(|ring| framed.polyline.visit_intersects_opt(scaling.outline(ring).as_ref(), &mut visit, &options));
+    cuts.sort_unstable_by(f64::total_cmp);
+    cuts.dedup_by(|after, before| (*after - *before).abs() <= reach);
+    let (start, end) = match (CLOSURE, cuts.first()) {
+        (Closure::Closed, Some(first)) => (None, first + total),
+        (Closure::Open, _) | (Closure::Closed, None) => (Some(0.0), total),
     };
     iter::chain(start, cuts)
         .chain([end])
@@ -203,20 +213,21 @@ fn nearest(outline: &IndexedPolyline<f64>, at: Vector2<f64>, tolerance: Strictly
         let near = segment_closest(start, end, at, tolerance.get());
         (index, near, (near.x - at.x).hypot(near.y - at.y))
     };
-    let mut closest = projected(0);
+    let mut closest: Option<(usize, Vector2<f64>, f64)> = None;
     spatial_index.visit_neighbors_with_queue(
         at.x,
         at.y,
-        &mut |index: usize, squared: f64| match squared {
-            beyond if beyond.is_finite() && beyond.sqrt() > closest.2 => Control::Break(()),
-            _ => {
-                closest = cmp::min_by(closest, projected(index), |left, right| left.2.total_cmp(&right.2).then(left.0.cmp(&right.0)));
+        &mut |index: usize, squared: f64| match closest {
+            Some((.., distance)) if squared.is_finite() && squared.sqrt() > distance => Control::Break(()),
+            previous => {
+                let found = projected(index);
+                closest = Some(cmp::min_by(previous.unwrap_or(found), found, |left, right| left.2.total_cmp(&right.2).then(left.0.cmp(&right.0))));
                 Control::Continue
             }
         },
         pending,
     );
-    closest
+    closest.unwrap_or_else(|| projected(0))
 }
 
 fn along<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, index: usize, point: Vector2<f64>, tolerance: StrictlyPositiveFinite) -> (f64, UnitVector2<f64>) {
@@ -283,7 +294,7 @@ fn located<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: f64) ->
 fn point_on_segment(start: PlineVertex<f64>, end: PlineVertex<f64>, fraction: f64) -> Vector2<f64> {
     let chord = end.pos() - start.pos();
     match start.bulge {
-        _ if start.bulge_is_zero() => start.pos() + chord.scale(fraction),
+        _ if start.bulge_is_zero() => math::point_from_parametric(start.pos(), end.pos(), fraction),
         bulge => {
             let (sine, cosine) = (math::angle_from_bulge(bulge) * fraction / 2.0).sin_cos();
             let offset = (sine / bulge) * ((1.0 - bulge) * (1.0 + bulge) / 2.0);
@@ -317,14 +328,7 @@ fn sliced<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, [from, to]: [f64
 }
 
 pub(crate) fn checked<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f64>>, tolerance: StrictlyPositiveFinite) -> Result<IndexedPolyline<f64>, Defect> {
-    let source = polyline::Polyline::from_iter(vertices, match CLOSURE {
-        Closure::Open => false,
-        Closure::Closed => true,
-    });
-    source.iter_vertexes().position(|vertex| ![vertex.x, vertex.y, vertex.bulge].into_iter().all(f64::is_finite)).map_or(Ok(()), |vertex| Err(Defect::NonFinite { vertex }))?;
-    let distinct = source.remove_repeat_pos(tolerance.get()).unwrap_or(source);
-    (distinct.vertex_count() > 1).ok_or(Defect::Collapsed)?;
-    let outline = spatially_indexed(distinct);
+    let outline = spatially_indexed(normalized::<CLOSURE>(vertices, tolerance)?);
     match CLOSURE {
         Closure::Open => Ok(outline),
         Closure::Closed => {
@@ -344,16 +348,20 @@ pub(crate) fn checked<const CLOSURE: Closure>(vertices: impl Iterator<Item = Pli
     }
 }
 
+pub(crate) fn normalized<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f64>>, tolerance: StrictlyPositiveFinite) -> Result<polyline::Polyline<f64>, Defect> {
+    let source = polyline::Polyline::from_iter(vertices, CLOSURE == Closure::Closed);
+    source.iter_vertexes().position(|vertex| ![vertex.x, vertex.y, vertex.bulge].into_iter().all(f64::is_finite)).map_or(Ok(()), |vertex| Err(Defect::NonFinite { vertex }))?;
+    let distinct = source.remove_repeat_pos(tolerance.get()).unwrap_or(source);
+    (distinct.vertex_count() > 1).then_some(distinct).ok_or(Defect::Collapsed)
+}
+
 pub(crate) fn measured<const CLOSURE: Closure>(outline: IndexedPolyline<f64>) -> Polyline<CLOSURE> {
-    let ends = outline
-        .polyline
-        .iter_segments()
-        .scan(0.0, |length, (start, end)| {
-            *length += segment_length(start, end);
-            Some(*length)
-        })
-        .collect_vec();
-    Polyline { outline, lengths: NEVec::from((0.0, ends)) }
+    let mut lengths = NEVec::with_capacity(NonZero::<usize>::MIN.saturating_add(outline.polyline.segment_count()), 0.0);
+    lengths.extend(outline.polyline.iter_segments().scan(0.0, |length, (start, end)| {
+        *length += segment_length(start, end);
+        Some(*length)
+    }));
+    Polyline { outline, lengths }
 }
 
 fn indexed<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f64>>, tolerance: StrictlyPositiveFinite) -> Result<Polyline<CLOSURE>, PlanarError> {

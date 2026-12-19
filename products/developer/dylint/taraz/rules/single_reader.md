@@ -1,16 +1,14 @@
 # [SINGLE_READER]
 
-Reports a private function, inherent method, constant or static whose single expression can move to its only reference site.
+Reports a private function, inherent method, constant, or static when its single expression can move to its only reference site.
 
 ## [01]-[REASON]
 
 Inline a calculation at its only use. Distinct sites can share a definition even inside the same function.
 
-Local bindings, nested definitions and sequences of statements introduce a scope with its own evaluation order and lifetimes. Keep that scope with the operation it implements. Inspect the body of an async function inside the compiler's generated future.
+Local bindings, statement sequences, loops, and explicit unsafe blocks keep their own scope and evaluation order. A decision over a workspace enum belongs with its operation. Resource release and dispatch across foreign operations also keep their definition.
 
-Keep an implementation with the module that handles its enum variant. Keep a sequence of foreign calls with the type responsible for cleanup.
-
-Keep a calculation separate when moving it inside a callback would exceed the limit in `NESTED_LOGIC`.
+The rule uses the authored body inside an async function's generated future. It counts the nesting at every candidate reference, including a direct call. Keep the definition when its body and destination would exceed the limit in `NESTED_LOGIC`.
 
 ## [02]-[REWRITE]
 

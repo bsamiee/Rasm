@@ -1,3 +1,4 @@
+use clap::builder::StyledStr;
 use clap::{Args, CommandFactory as _, Parser};
 use rasm_cli::command::Augmented;
 
@@ -21,17 +22,10 @@ struct Arguments {
 
 #[test]
 fn augmentation_keeps_program_descriptions_and_parses_both_arg_sets() -> Result<(), clap::Error> {
-    let command = Augmented::<Options, Arguments>::command();
-    let updated = Augmented::<Options, Arguments>::command_for_update();
-    assert_eq!(
-        (
-            command.get_about().map(ToString::to_string),
-            command.get_long_about().map(ToString::to_string),
-            updated.get_about().map(ToString::to_string),
-            updated.get_long_about().map(ToString::to_string)
-        ),
-        (Some("Short program description".into()), Some("Long program description".into()), Some("Short program description".into()), Some("Long program description".into()))
-    );
+    let commands = [Augmented::<Options, Arguments>::command(), Augmented::<Options, Arguments>::command_for_update()];
+    let about = StyledStr::from("Short program description");
+    let long_about = StyledStr::from("Long program description");
+    assert_eq!(commands.each_ref().map(|command| (command.get_about(), command.get_long_about())), [(Some(&about), Some(&long_about)); 2]);
     let mut parsed = Augmented::<Options, Arguments>::try_parse_from(["example", "--count", "3", "--verbose"])?;
     assert_eq!((parsed.args.count, parsed.options.verbose), (3, true));
     parsed.try_update_from(["example", "--count", "8"])?;

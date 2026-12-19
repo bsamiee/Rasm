@@ -21,7 +21,7 @@ use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
 use crate::errors::Failure;
-use crate::{Drafting, glyph_run};
+use crate::fixture::{Drafting, glyph_run};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

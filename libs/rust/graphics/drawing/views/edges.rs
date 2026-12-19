@@ -6,7 +6,6 @@ use enum_map::EnumMap;
 use itertools::Itertools as _;
 use nalgebra::{Point3, Vector3, distance_squared};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
-use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{TopoHalfEdge, TriMesh};
 use rasm_mesh::Source;
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
@@ -46,16 +45,8 @@ pub(super) fn outline(frame: &Frame, scene: &Scene, seams: &HashSet<(usize, Sour
     let noise = f64::EPSILON.sqrt();
     let crease = crease.into_inner().get::<radian>();
     let features = |element, prepared: &Prepared| -> Vec<Feature> {
-        let mesh = &prepared.mesh;
+        let Prepared { mesh, normals, .. } = prepared;
         let point = |vertex: u32| Point3::from(mesh.vertices()[vertex.strict_cast::<usize>()]);
-        let normals = mesh
-            .triangles()
-            .map(|triangle| {
-                let scaled = triangle.robust_scaled_normal();
-                let [first, second, third] = triangle.edges_scaled_directions().map(Vector::length_squared);
-                scaled.try_normalize().filter(|_| scaled.length() > noise * first.max(second).max(third)).map(Vector3::from)
-            })
-            .collect::<Vec<_>>();
         let facet = |face: u32| (scene.facet(seams, element, face), normals[face.strict_cast::<usize>()]);
         let half_edges = mesh.topology().map_or_default(|topology| topology.half_edges.as_slice());
         let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next.strict_cast::<usize>()].vertex)];

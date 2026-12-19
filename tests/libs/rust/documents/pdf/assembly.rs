@@ -7,8 +7,11 @@ use approx::assert_abs_diff_eq;
 use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, DEST, FIELDS, K, NUMS, PARENT_TREE, PARENT_TREE_NEXT_KEY, STRUCT_PARENTS, STRUCT_TREE_ROOT};
 use image_compare::Algorithm;
 use kurbo::{Rect, Size};
-use lopdf::{Dictionary, Object, ObjectId, dictionary};
+use lopdf::Object;
 use nonempty_collections::{NEVec, nev};
+use pdf_writer::types::{AnnotationType, StructRole};
+use pdf_writer::writers::{Form, StructTreeRoot};
+use pdf_writer::{Finish as _, Name, Pdf, Ref};
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_drawing::Visibility;
@@ -20,17 +23,9 @@ use rasm_pdf::proofs::compare;
 use rasm_pdf::{Document, PdfError, Subject};
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, filled_layer, raster, raw_pages, serialize, simple_page, text_widget};
+use crate::fixtures::{RAW_SIZE, base_options, filled_layer, optional_content, raster, raw_pages, simple_page, text_widget};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn page_annots(document: &lopdf::Document, page: ObjectId) -> Result<&[Object], Failure> {
-    match document.get_dictionary(page)?.get_deref(ANNOTS, document) {
-        Ok(object) => Ok(object.as_array()?),
-        Err(lopdf::Error::DictKey(_)) => Ok(&[]),
-        Err(error) => Err(error.into()),
-    }
-}
 
 fn colored_doc(colors: impl IntoIterator<Item = [f32; 3]>, layer_name: &str, visibility: Visibility) -> Result<Document, Failure> {
     let name: Arc<str> = Arc::from(layer_name);
@@ -44,31 +39,51 @@ fn colored_doc(colors: impl IntoIterator<Item = [f32; 3]>, layer_name: &str, vis
     Ok(author(NEVec::try_from_vec(pages).ok_or(Location::caller())?, base_options()?)?)
 }
 
-fn tag_with_widget(mut pdf: lopdf::Document, page: ObjectId, kids: impl FnOnce(ObjectId) -> Object, name: &str) -> Result<Document, Failure> {
-    let content = pdf.get_page_content(page);
-    pdf.change_page_content(page, [b"/P << /MCID 0 >> BDC\n".as_slice(), &content, b"\nEMC"].concat())?;
-    let root = pdf.try_new_object_id()?;
-    let child = pdf.try_add_object(dictionary! { "Type" => "StructElem", "S" => "P", "P" => root, "Pg" => page, "K" => 0 })?;
-    let parents = pdf.try_add_object(dictionary! { "Nums" => vec![Object::Integer(0), Object::Array(vec![child.into()])] })?;
-    pdf.set_object(root, dictionary! { "Type" => "StructTreeRoot", "K" => kids(child), "ParentTree" => parents, "ParentTreeNextKey" => 1 });
-    pdf.get_dictionary_mut(page)?.set(STRUCT_PARENTS, 0);
-    let form = text_widget(&mut pdf, page, name, "initial", [10, 10, 80, 30])?;
-    let form = pdf.try_add_object(form)?;
-    let catalog = pdf.catalog_mut()?;
-    catalog.set(STRUCT_TREE_ROOT, root);
-    catalog.set(ACRO_FORM, form);
-    serialize(pdf)
+fn tagged_document(size: [f32; 2], paint: &[u8], layer: Option<&str>, field: &str, kids: impl FnOnce(&mut StructTreeRoot<'_>, Ref)) -> Result<Document, Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let widget = ids.bump();
+    let group = layer.map(|label| optional_content(&mut pdf, &mut ids, [(label, Visibility::Visible)]));
+    let content = [b"/P << /MCID 0 >> BDC\n".as_slice(), paint, b"\nEMC"].concat();
+    let (tree, [page]) = raw_pages(&mut pdf, &mut ids, size, [&content], |_, page| {
+        page.annotations([widget]).struct_parents(0);
+        group.iter().for_each(|&(_, [id])| {
+            page.resources().insert(Name(b"Properties")).dict().pair(Name(b"Layer"), id);
+        });
+    })?;
+    let [root, child, parents, form] = core::array::from_fn(|_| ids.bump());
+    let mut element = pdf.struct_element(child);
+    element.kind(StructRole::P).parent(root).page(page).pair(Name(K), 0);
+    element.finish();
+    let mut tree_root = pdf.indirect(root).start::<StructTreeRoot<'_>>();
+    kids(&mut tree_root, child);
+    tree_root.pair(Name(PARENT_TREE), parents);
+    tree_root.parent_tree_next_key(1);
+    tree_root.finish();
+    let mut parent_dict = pdf.indirect(parents).dict();
+    let mut numbers = parent_dict.insert(Name(NUMS)).array();
+    numbers.item(0).push().array().item(child);
+    numbers.finish();
+    parent_dict.finish();
+    text_widget(&mut pdf, widget, page, field, "initial", pdf_writer::Rect::new(10.0, 10.0, 80.0, 30.0));
+    pdf.indirect(form).start::<Form<'_>>().fields([widget]).pair(Name(b"NeedAppearances"), true);
+    let mut catalog = pdf.catalog(ids.bump());
+    catalog.pages(tree).pair(Name(STRUCT_TREE_ROOT), root).pair(Name(ACRO_FORM), form);
+    group.iter().for_each(|(properties, _)| {
+        catalog.pair(Name(b"OCProperties"), *properties);
+    });
+    catalog.finish();
+    Ok(Document::new(pdf.finish(), None)?)
 }
 
 #[test]
 fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layers() -> Result<(), Failure> {
-    let doc_a = colored_doc([[0.9, 0.1, 0.1]], "LayerA", Visibility::Visible)?;
+    let doc_a = tagged_document([100.0; 2], b"/OC /Layer BDC 0.9 0.1 0.1 rg 10 30 60 60 re f EMC", Some("LayerA"), "FieldA", |root, child| {
+        root.child(child);
+    })?;
     let doc_b = colored_doc([[0.1, 0.1, 0.9]], "LayerB", Visibility::Hidden)?;
-    let source = lopdf::Document::load_mem(doc_a.bytes())?;
-    let page = source.page_iter().next().ok_or(Location::caller())?;
-    let with_widget = tag_with_widget(source, page, Object::Reference, "FieldA")?;
 
-    let merged = assemble(nev![Part { document: with_widget, pages: Some(nev![0, 0]) }, Part { document: doc_b, pages: None },], "rasm-test")?;
+    let merged = assemble(nev![Part { document: doc_a, pages: Some(nev![0, 0]) }, Part { document: doc_b, pages: None },], "rasm-test")?;
     assert_eq!(merged.page_count(), 3);
 
     let structure = lopdf::Document::load_mem(merged.bytes())?;
@@ -102,21 +117,20 @@ fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Resu
     let parts = split(&source, [nev![0], nev![1, 0]], "rasm-test")?;
     assert_eq!(parts.len(), 2);
 
-    let first_only = lopdf::Document::load_mem(parts[0].bytes())?;
+    let [first, both] = parts.as_array::<2>().ok_or(Location::caller())?;
+    let first_only = first.structure()?;
     let p0_only = first_only.page_iter().next().ok_or(Location::caller())?;
-    let retained_only = page_annots(&first_only, p0_only)?;
-    assert!(retained_only.is_empty(), "link to excluded page 1 must be dropped");
+    assert_matches!(first_only.get_page_annotations(p0_only)?.as_slice(), [], "link to excluded page 1");
 
-    let both = lopdf::Document::load_mem(parts[1].bytes())?;
+    let both = both.structure()?;
     let pages = both.page_iter().collect::<Vec<_>>();
     let [target, p0_both] = pages.as_array::<2>().ok_or(Location::caller())?;
-    let retained_both = page_annots(&both, *p0_both)?;
-    assert_eq!(retained_both.len(), 1, "link to included page 1 must be kept");
-    let link_dict = both.dereference(&retained_both[0])?.1.as_dict()?;
+    let retained_both = both.get_page_annotations(*p0_both)?;
+    let [link_dict] = retained_both.as_array::<1>().ok_or(Location::caller())?;
     let destination = match link_dict.get(DEST) {
-        Ok(value) => value,
-        Err(_) => both.dereference(link_dict.get(b"A")?)?.1.as_dict()?.get(b"D")?,
-    };
+        Err(lopdf::Error::DictKey(_)) => link_dict.get_deref(b"A", both)?.as_dict()?.get(b"D"),
+        result => result,
+    }?;
     let explicit = both.dereference(destination)?.1.as_array()?;
     assert_eq!(explicit[0].as_reference()?, *target, "link must target original page 1 now at position 0");
     Ok(())
@@ -124,10 +138,12 @@ fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Resu
 
 #[test]
 fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Result<(), Failure> {
-    let (alpha, [alpha_page]) = raw_pages([b"BT /F1 12 Tf 20 80 Td (alpha) Tj ET"])?;
-    let (beta, [beta_page]) = raw_pages([b"BT /F1 12 Tf 20 80 Td (beta) Tj ET"])?;
-    let doc_a = tag_with_widget(alpha, alpha_page, Object::Reference, "AlphaField")?;
-    let doc_b = tag_with_widget(beta, beta_page, |child| Object::Array(vec![child.into()]), "BetaField")?;
+    let doc_a = tagged_document(RAW_SIZE, b"BT /F1 12 Tf 20 80 Td (alpha) Tj ET", None, "AlphaField", |root, child| {
+        root.child(child);
+    })?;
+    let doc_b = tagged_document(RAW_SIZE, b"BT /F1 12 Tf 20 80 Td (beta) Tj ET", None, "BetaField", |root, child| {
+        root.children().item(child);
+    })?;
 
     let merged = assemble(nev![Part { document: doc_a, pages: None }, Part { document: doc_b, pages: None }], "rasm-test")?;
     let structure = lopdf::Document::load_mem(merged.bytes())?;
@@ -166,8 +182,9 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
     assert_eq!(struct_root.get(PARENT_TREE_NEXT_KEY)?.as_i64()?, 2);
 
     let split_first = split(&merged, [nev![1]], "rasm-test")?;
-    let first_struct = lopdf::Document::load_mem(split_first[0].bytes())?;
-    let first_form = first_struct.catalog()?.get_deref(ACRO_FORM, &first_struct)?.as_dict()?;
+    let [first] = split_first.as_array::<1>().ok_or(Location::caller())?;
+    let first_struct = first.structure()?;
+    let first_form = first_struct.catalog()?.get_deref(ACRO_FORM, first_struct)?.as_dict()?;
     let first_fields = first_form.get(FIELDS)?.as_array()?;
     let [field] = first_fields.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!(lopdf::decode_text_string(first_struct.dereference(field)?.1.as_dict()?.get(b"T")?)?, "BetaField");
@@ -191,23 +208,25 @@ fn assemble_and_split_refuse_out_of_bounds_page_indices() -> Result<(), Failure>
 
 #[test]
 fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure> {
-    let (mut named_doc, [page, target]) = raw_pages([b"", b""])?;
-    let dest = Object::Array(vec![Object::Reference(target), Object::from("Fit")]);
-    named_doc.catalog_mut()?.set(b"Dests", Dictionary::from_iter([(b"Home".to_vec(), dest)]));
-    let link = named_doc.try_add_object(dictionary! {
-        "Type" => "Annot",
-        "Subtype" => "Link",
-        "Rect" => [0, 0, 20, 20].map(Object::from).to_vec(),
-        "Dest" => Object::from("Home"),
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [link, destinations] = core::array::from_fn(|_| ids.bump());
+    let (tree, [_, target]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"", b""], |index, page| {
+        [Some(link), None][index].iter().copied().for_each(|link| {
+            page.annotations([link]);
+        });
     })?;
-    named_doc.get_dictionary_mut(page)?.set(ANNOTS, vec![Object::Reference(link)]);
-    let with_named = serialize(named_doc)?;
+    let home = Name(b"Home");
+    pdf.destinations(destinations).insert(home).page(target).fit();
+    pdf.annotation(link).subtype(AnnotationType::Link).rect(pdf_writer::Rect::new(0.0, 0.0, 20.0, 20.0)).pair(Name(DEST), home);
+    pdf.catalog(ids.bump()).pages(tree).destinations(destinations);
+    let with_named = Document::new(pdf.finish(), None)?;
     let reassembled = assemble(nev![Part { document: with_named, pages: Some(nev![1, 0]) }], "rasm-test")?;
-    let check = lopdf::Document::load_mem(reassembled.bytes())?;
+    let check = reassembled.structure()?;
     let reordered = check.page_iter().collect::<Vec<_>>();
     let [destination, source] = reordered.as_array::<2>().ok_or(Location::caller())?;
-    let check_annots = check.get_dictionary(*source)?.get(ANNOTS)?.as_array()?;
-    let rewritten = check.dereference(&check_annots[0])?.1.as_dict()?;
+    let check_annots = check.get_page_annotations(*source)?;
+    let [rewritten] = check_annots.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!(rewritten.get(DEST)?.as_array()?, &[Object::Reference(*destination), Object::from("Fit")]);
     Ok(())
 }

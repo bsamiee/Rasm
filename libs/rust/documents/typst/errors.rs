@@ -1,6 +1,7 @@
 use core::fmt;
 use core::num::NonZero;
 use std::io;
+use std::sync::Arc;
 
 use merman::RenderError;
 use merman_export::NativeFontError;
@@ -37,7 +38,7 @@ pub enum TypstError {
     #[error(transparent)]
     NativeFont(NativeFontError),
     #[error("cannot render diagram {}", path.get_without_slash())]
-    Diagram { path: VirtualPath, source: Box<RenderError> },
+    Diagram { path: VirtualPath, source: Arc<RenderError> },
     #[error("cannot read diagram source {path}")]
     DiagramSource { path: String, source: FileError },
 }

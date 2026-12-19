@@ -13,7 +13,7 @@ use crate::errors::GeometryDefect;
 pub struct Position(pub(super) Point<f64>);
 
 impl Position {
-    pub fn try_new(latitude: Angle, longitude: Angle) -> Result<Self, SiteError> { Self::try_from(Degrees { latitude: latitude.get::<degree>(), longitude: longitude.get::<degree>() }) }
+    pub fn try_new(latitude: Angle, longitude: Angle) -> Result<Self, SiteError> { Self::try_from(Point::new(longitude.get::<degree>(), latitude.get::<degree>())) }
 
     #[must_use]
     pub fn latitude(&self) -> Angle { Angle::new::<degree>(self.0.y()) }
@@ -30,7 +30,20 @@ impl Position {
         }
     }
 
-    pub(super) fn from_point(point: Point<f64>) -> Option<Self> { (point.x().abs() <= half_turn() && point.y().abs() <= half_turn() / 2.0).then_some(Self(point)) }
+    pub(super) fn from_point(point: Point<f64>) -> Option<Self> {
+        let half = half_turn();
+        (point.x().abs() <= half && point.y().abs() <= half * 0.5).then_some(Self(point))
+    }
+}
+
+impl TryFrom<Point<f64>> for Position {
+    type Error = SiteError;
+
+    fn try_from(value: Point<f64>) -> Result<Self, SiteError> { Self::from_point(value).ok_or_else(|| nev![GeometryDefect::Geographic(value)].into()) }
+}
+
+impl From<Position> for Point<f64> {
+    fn from(value: Position) -> Self { value.0 }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,10 +59,7 @@ impl From<Position> for Degrees {
 impl TryFrom<Degrees> for Position {
     type Error = SiteError;
 
-    fn try_from(Degrees { latitude, longitude }: Degrees) -> Result<Self, SiteError> {
-        let point = Point::new(longitude, latitude);
-        Self::from_point(point).ok_or_else(|| nev![GeometryDefect::Geographic(point)].into())
-    }
+    fn try_from(Degrees { latitude, longitude }: Degrees) -> Result<Self, SiteError> { Self::try_from(Point::new(longitude, latitude)) }
 }
 
 #[nutype::nutype(validate(predicate = |length: &Length| length.is_finite()), derive(Debug, Clone, Copy, PartialEq, Deref, Serialize, Deserialize))]

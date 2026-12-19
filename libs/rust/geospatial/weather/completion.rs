@@ -1,4 +1,5 @@
 use core::f64::consts::PI;
+use core::iter;
 use core::num::NonZero;
 use core::range::Range;
 
@@ -6,7 +7,7 @@ use gauss_quad::GaussLegendre;
 use itertools::Itertools as _;
 use jiff::Timestamp;
 use rasm_site::Place;
-use rasm_site::solar::events::sampled;
+use rasm_site::solar::events::samples;
 use rasm_site::solar::{Sun, lapsed};
 use solar_positioning::{PreparedPositions, SolarPosition};
 use uom::ConstZero as _;
@@ -64,19 +65,22 @@ impl Hours<Sun> {
 
         let missing = |hour: &Hour| hour.extraterrestrial_horizontal.is_none() || hour.extraterrestrial_normal.is_none();
         let lacking = self.records.iter().positions(missing).collect_vec();
-        let incoming = sampled(&self.site, lacking.iter().map(|&index| self.records[index].interval), &GaussLegendre::new(const { NonZero::new(3).unwrap() }))?
-            .into_iter()
-            .into_grouping_map_by(|&(member, ..)| lacking[member])
-            .fold((HeatFluxDensity::ZERO, HeatFluxDensity::ZERO), |(on_horizontal, on_normal), &index, (_, prepared, position, duration)| {
-                let arriving = extraterrestrial(&prepared) * (duration.get::<second>() / length(self.records[index].interval).as_secs_f64());
-                (on_horizontal + arriving * cos_zenith(&position), on_normal + arriving)
-            });
+        let mut incoming = vec![[HeatFluxDensity::ZERO; 2]; lacking.len()];
+        samples(&self.site, lacking.iter().map(|&index| self.records[index].interval), &GaussLegendre::new(const { NonZero::new(3).unwrap() }))?.try_for_each(|entry| {
+            let (member, prepared, position, duration) = entry?;
+            let arriving = extraterrestrial(&prepared) * (duration.get::<second>() / length(self.records[lacking[member]].interval).as_secs_f64());
+            let [on_horizontal, on_normal] = &mut incoming[member];
+            *on_horizontal += arriving * cos_zenith(&position);
+            *on_normal += arriving;
+            Ok::<_, rasm_site::SiteError>(())
+        })?;
+        let mut incoming = iter::zip(lacking, incoming).peekable();
         let records = self
             .records
             .iter()
             .enumerate()
             .map(|(index, hour)| {
-                let incident = missing(hour).then(|| incoming.get(&index).copied().unwrap_or_default());
+                let incident = incoming.next_if(|&(member, _)| member == index).map(|(_, flux)| flux);
                 let relative_humidity = hour.relative_humidity.or_else(|| hour.dry_bulb.zip(hour.dew_point).map(|(dry_bulb, dew_point)| relative_humidity(dry_bulb, dew_point)));
                 let dew_point = match (hour.dew_point, hour.dry_bulb, relative_humidity) {
                     (None, Some(dry_bulb), Some(humidity)) => dew_point(dry_bulb, humidity)?,
@@ -92,8 +96,8 @@ impl Hours<Sun> {
                 Ok(Hour {
                     dew_point,
                     relative_humidity,
-                    extraterrestrial_horizontal: hour.extraterrestrial_horizontal.or_else(|| incident.map(|(on_horizontal, _)| on_horizontal)),
-                    extraterrestrial_normal: hour.extraterrestrial_normal.or_else(|| incident.map(|(_, on_normal)| on_normal)),
+                    extraterrestrial_horizontal: hour.extraterrestrial_horizontal.or(incident.map(|[on_horizontal, _]| on_horizontal)),
+                    extraterrestrial_normal: hour.extraterrestrial_normal.or(incident.map(|[_, on_normal]| on_normal)),
                     infrared,
                     direct_irradiance,
                     diffuse_irradiance,

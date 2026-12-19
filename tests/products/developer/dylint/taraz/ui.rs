@@ -1,4 +1,4 @@
-#![feature(error_reporter, rustc_private, str_split_whitespace_remainder, try_blocks)]
+#![feature(error_reporter, rustc_private, try_blocks)]
 
 extern crate rustc_driver as _;
 extern crate rustc_lexer;
@@ -6,9 +6,11 @@ extern crate rustc_lexer;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
-use std::io;
+use std::io::{self, BufReader};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Output, Stdio};
+use std::thread;
 
 use cargo_metadata::diagnostic::{Diagnostic, DiagnosticLevel};
 use cargo_metadata::{CompilerMessage, Message, MetadataCommand};
@@ -148,11 +150,15 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         .filter(|package| package.manifest_path.as_std_path().starts_with(manifest))
         .flat_map(|package| package.targets.iter().filter(|target| target.is_example() || target.is_test() && !target.test).map(|target| (package.name.as_str(), target)))
         .collect::<Vec<_>>();
-    let output = dylint(&[])
+    let (stdout, writer) = io::pipe().map_err(Failure::Read)?;
+    let child = dylint(&[])
         .args(targets.iter().map(|(package, _)| *package).unique().flat_map(|package| ["-p", package]))
         .args(["--", "--locked", "--keep-going", "--examples", "--message-format=json"])
         .args(targets.iter().filter(|(_, target)| target.is_test()).flat_map(|(_, target)| ["--test", target.name.as_str()]))
-        .output()
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|source| Failure::Start { source })?;
     let mut errors = String::new();
     let mut uncompiled = targets.into_iter().map(|(_, target)| (target.src_path.clone(), target.name.clone())).collect::<BTreeSet<_>>();
@@ -166,26 +172,25 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             errors.extend([diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end(), "\n\n"]),
         _ => {}
     };
-    let finished = Message::parse_stream(output.stdout.as_slice())
-        .filter_map_ok(|message| match message {
-            Message::BuildFinished(build) => Some(build.success),
-            Message::CompilerArtifact(artifact) => {
-                uncompiled.remove(&(artifact.target.src_path, artifact.target.name));
-                None
-            }
-            Message::CompilerMessage(message) => {
-                record(message);
-                None
-            }
-            _ => None,
-        })
-        .process_results(|results| results.last())
-        .map_err(Failure::Read)?;
-    (output.status.success() && finished == Some(true) && errors.is_empty()).ok_or_else(|| Failure::Compile {
-        errors,
-        status: output.status,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    let (finished, Output { status, stderr, .. }) = thread::scope(|scope| {
+        let output = scope.spawn(move || child.wait_with_output());
+        let finished = Message::parse_stream(BufReader::new(stdout))
+            .filter_map_ok(|message| match message {
+                Message::BuildFinished(build) => Some(build.success),
+                Message::CompilerArtifact(artifact) => {
+                    uncompiled.remove(&(artifact.target.src_path, artifact.target.name));
+                    None
+                }
+                Message::CompilerMessage(message) => {
+                    record(message);
+                    None
+                }
+                _ => None,
+            })
+            .process_results(|results| results.last());
+        Ok::<_, Failure>((finished?, output.join().unwrap_or_else(|panic| resume_unwind(panic))?))
     })?;
+    (status.success() && finished == Some(true) && errors.is_empty()).ok_or_else(|| Failure::Compile { errors, status, stderr: String::from_utf8_lossy(&stderr).into_owned() })?;
     let mut problems = Vec::new();
     let met = cases
         .iter()

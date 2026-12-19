@@ -71,6 +71,10 @@ pub enum Value {
     Blob(#[serde_as(as = "Base64")] Box<[u8]>),
 }
 
+fn object(entries: &IndexMap<Box<str>, Value>) -> MapDeserializer<'_, impl Iterator<Item = (BorrowedStrDeserializer<'_, serde_json::Error>, &Value)>, serde_json::Error> {
+    MapDeserializer::new(entries.iter().map(|(key, value)| (BorrowedStrDeserializer::new(key), value)))
+}
+
 impl<'de> Deserializer<'de> for &'de Value {
     type Error = serde_json::Error;
 
@@ -86,7 +90,7 @@ impl<'de> Deserializer<'de> for &'de Value {
             Value::Reference(path) => visitor.visit_string(path.to_string()),
             Value::Blob(bytes) => visitor.visit_borrowed_bytes(bytes),
             Value::Array(items) => SeqDeserializer::new(items.iter()).deserialize_any(visitor),
-            Value::Object(entries) => MapDeserializer::new(entries.iter().map(|(key, value)| (BorrowedStrDeserializer::new(key), value))).deserialize_any(visitor),
+            Value::Object(entries) => object(entries).deserialize_any(visitor),
         }
     }
 
@@ -104,8 +108,7 @@ impl<'de> Deserializer<'de> for &'de Value {
     where V: Visitor<'de> {
         match self {
             Value::String(text) => visitor.visit_enum(BorrowedStrDeserializer::new(text)),
-            Value::Object(entries) if entries.len() == 1 =>
-                visitor.visit_enum(MapAccessDeserializer::new(MapDeserializer::new(entries.iter().map(|(key, value)| (BorrowedStrDeserializer::new(key), value))))),
+            Value::Object(entries) if entries.len() == 1 => visitor.visit_enum(MapAccessDeserializer::new(object(entries))),
             Value::Boolean(_) | Value::Integer(_) | Value::Real(_) | Value::Quantity(_) | Value::DateTime(_) | Value::Array(_) | Value::Object(_) | Value::Reference(_) | Value::Blob(_) =>
                 self.deserialize_any(visitor),
         }

@@ -45,8 +45,13 @@ impl Statement {
         };
         authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, written))).into_iter().for_each(|span| {
             let (message, help) = match self {
-                Self::Loop(source) =>
-                    (format!("`{}` loop runs statements", source.name()), "restate the loop as an iterator or stream chain over `map`, `filter`, `fold`, `try_fold`, or `for_each`".to_owned()),
+                Self::Loop(source) => {
+                    let help = match source {
+                        LoopSource::ForLoop => "choose the iterator or stream operation that yields the result or performs the effect",
+                        LoopSource::Loop | LoopSource::While => "express the advancing state and stopping condition together, and retain work discovered during traversal",
+                    };
+                    (format!("`{}` loop runs statements", source.name()), help.to_owned())
+                }
                 Self::Conditional => ("`if` without `else` runs a statement".to_owned(), "restate the branch with `bool::then` or `Option::filter`".to_owned()),
                 Self::Inert => (
                     "`match` with an empty arm runs its other arm as a statement".to_owned(),

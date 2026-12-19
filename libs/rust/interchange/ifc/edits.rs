@@ -13,7 +13,7 @@ use validated::Validated;
 
 use crate::composition::{self, Subject};
 use crate::model::{descend, reached};
-use crate::schemas::{self, DataType, Schema, ValueDescription};
+use crate::schemas::{DataType, Decoder, Schema, ValueDescription};
 use crate::{Composed, Header, IfcError, Import, Layer, Model, Node, Path, Value};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,11 +23,11 @@ use crate::{Composed, Header, IfcError, Import, Layer, Model, Node, Path, Value}
 pub fn overlay<I>(model: &Model, header: Header, schemas: &IndexMap<Box<str>, Schema>, imports: Vec<Import>, nodes: I) -> Result<Layer, NEVec<IfcError>>
 where I: IntoIterator<Item = Node<Value>> {
     let described = iter::chain(&model.schemas, schemas).map(|(id, schema)| (&**id, schema)).collect::<IndexMap<_, _>>();
-    let decode = schemas::decoder(described.iter().map(|(&id, &schema)| (id, schema)));
+    let decode = Decoder::new(described.iter().map(|(&id, &schema)| (id, schema)));
     let (data, refused) = composition::transcoded(composition::flatten(nodes), |node, id, value: Value| {
         serde_path_to_error::serialize(&value, Serializer)
             .map_err(|source| IfcError::Invalid { node: node.clone(), attribute: id.into(), source })
-            .and_then(|json| decode(node, id, &json).map(|_| json))
+            .and_then(|json| decode.decode(node, id, &json).map(|_| json))
     });
     NEVec::try_from_vec(refused).map_or_else(
         || {
@@ -50,12 +50,12 @@ pub fn merge(header: Header, base: &Layer, left: &Layer, right: &Layer) -> Resul
         K: Hash + Eq + Clone,
         T: PartialEq + Clone,
     {
-        keys(left, right)
-            .filter_map(|key| {
-                let (stated, ours, theirs) = (base.and_then(|held| held.get(key)), left.and_then(|held| held.get(key)), right.and_then(|held| held.get(key)));
-                match (ours, theirs) {
-                    (ours, theirs) if ours == theirs || theirs == stated => Ok(ours),
-                    (ours, theirs) if ours == stated => Ok(theirs),
+        paired(left, right)
+            .filter_map(|(key, sides)| {
+                let stated = base.and_then(|held| held.get(key));
+                match sides {
+                    [ours, theirs] if ours == theirs || theirs == stated => Ok(ours),
+                    [ours, theirs] if ours == stated => Ok(theirs),
                     _ => Err(IfcError::Conflict { path: path.clone(), opinion: subject(key) }),
                 }
                 .map(|chosen| chosen.map(|chosen| (key.clone(), chosen.clone())))
@@ -64,9 +64,9 @@ pub fn merge(header: Header, base: &Layer, left: &Layer, right: &Layer) -> Resul
             .collect()
     }
     let (held, ours, theirs) = (borrowed(base), borrowed(left), borrowed(right));
-    let data = keys(Some(&ours), Some(&theirs))
-        .map(|&path| {
-            let (stated, left_node, right_node) = (held.get(path), ours.get(path), theirs.get(path));
+    let data = paired(Some(&ours), Some(&theirs))
+        .map(|(&path, [left_node, right_node])| {
+            let stated = held.get(path);
             let children = merged(path, |name| Subject::Child(name.clone()), stated.map(|node| &node.children), left_node.map(|node| &node.children), right_node.map(|node| &node.children));
             let inherits = merged(path, |name| Subject::Inherit(name.clone()), stated.map(|node| &node.inherits), left_node.map(|node| &node.inherits), right_node.map(|node| &node.inherits));
             let attributes = merged(path, |id| Subject::Attribute(id.clone()), stated.map(|node| &node.attributes), left_node.map(|node| &node.attributes), right_node.map(|node| &node.attributes));
@@ -91,17 +91,11 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
         K: Hash + Eq + Clone,
         T: PartialEq + Clone,
     {
-        keys(before, after)
-            .filter_map(|key| {
-                let restated = after.and_then(|opinions| opinions.get(key));
-                (before.and_then(|opinions| opinions.get(key)) != restated).then(|| (key.clone(), restated.cloned().flatten()))
-            })
-            .collect()
+        paired(before, after).filter(|(_, [stated, restated])| stated != restated).map(|(key, [_, restated])| (key.clone(), restated.cloned().flatten())).collect()
     }
     let (base, revised) = (borrowed(before), borrowed(after));
-    let data = keys(Some(&base), Some(&revised))
-        .flat_map(|&path| {
-            let (stated, restated) = (base.get(path), revised.get(path));
+    let data = paired(Some(&base), Some(&revised))
+        .flat_map(|(&path, [stated, restated])| {
             let children = changed(stated.map(|node| &node.children), restated.map(|node| &node.children));
             let attributes = changed(stated.map(|node| &node.attributes), restated.map(|node| &node.attributes));
             let (held, listed) = (stated.map(|node| &node.inherits), restated.map(|node| &node.inherits));
@@ -142,26 +136,17 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
             }
         }
     }
-    let mut pending = keys(Some(&before.heads), Some(&after.heads))
-        .filter_map(|head| {
-            let nodes @ [left, right] = [before, after].map(|model| model.heads.get(head));
-            (!left.zip(right).is_some_and(|(left, right)| Arc::ptr_eq(left, right))).then(|| (Path(NEVec::new(head.clone())), nodes))
-        })
+    let mut pending = paired(Some(&before.heads), Some(&after.heads))
+        .filter(|&(_, [left, right])| !left.zip(right).is_some_and(|(left, right)| Arc::ptr_eq(left, right)))
+        .map(|(head, nodes)| (Path(NEVec::new(head.clone())), nodes))
         .collect::<Vec<_>>();
     iter::from_fn(move || {
         let (path, nodes) = pending.pop()?;
         let [attributes, revised] = nodes.map(|node| node.map(|node| &node.attributes));
-        let changed = keys(attributes, revised)
-            .filter_map(|id| {
-                let current = revised.and_then(|entries| entries.get(id));
-                (attributes.and_then(|entries| entries.get(id)) != current).then(|| (id.clone(), current.map(Arc::as_ref).cloned()))
-            })
-            .collect();
+        let changed = paired(attributes, revised).filter(|(_, [previous, current])| previous != current).map(|(id, [_, current])| (id.clone(), current.map(Arc::as_ref).cloned())).collect();
         let [children, listed] = nodes.map(|node| node.map(|node| &node.children));
-        let targets = keys(children, listed)
-            .filter_map(|name| {
-                let previous = children.and_then(|entries| entries.get(name));
-                let current = listed.and_then(|entries| entries.get(name));
+        let targets = paired(children, listed)
+            .filter_map(|(name, [previous, current])| {
                 pending.extend(occurrence(before, after, [previous, current]).map(|pair| (path.child(name.clone()), pair)));
                 let from = previous.map(|node| &node.path);
                 let to = current.map(|node| &node.path);
@@ -176,9 +161,13 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
 
 // --- [SHARED]
 
-fn keys<'map, K, T>(first: Option<&'map IndexMap<K, T>>, second: Option<&'map IndexMap<K, T>>) -> impl Iterator<Item = &'map K>
+fn paired<'map, K, T>(first: Option<&'map IndexMap<K, T>>, second: Option<&'map IndexMap<K, T>>) -> impl Iterator<Item = (&'map K, [Option<&'map T>; 2])>
 where K: Hash + Eq {
-    first.into_iter().flat_map(IndexMap::keys).chain(second.into_iter().flat_map(IndexMap::keys).filter(move |&key| first.is_none_or(|first| !first.contains_key(key))))
+    first
+        .into_iter()
+        .flatten()
+        .map(move |(key, value)| (key, [Some(value), second.and_then(|other| other.get(key))]))
+        .chain(second.into_iter().flatten().filter(move |&(key, _)| first.is_none_or(|other| !other.contains_key(key))).map(|(key, value)| (key, [None, Some(value)])))
 }
 
 fn borrowed(layer: &Layer) -> IndexMap<&Path, Cow<'_, Node>> {

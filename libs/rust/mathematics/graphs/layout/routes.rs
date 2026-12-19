@@ -41,24 +41,6 @@ pub(super) fn route(
     interpolation: Interpolation,
     label: Option<Extent>,
 ) -> (BezPath, Option<Rect>) {
-    let border = |shape: Shape, frame: Rect, toward: Point| -> Point {
-        let center = frame.center();
-        let Vec2 { x: dx, y: dy } = toward - center;
-        let relative = |distance: f64, span: f64| match distance {
-            0.0 => 0.0,
-            _ => (distance / span).abs(),
-        };
-        let (x, y) = (relative(dx, frame.width()), relative(dy, frame.height()));
-        let radius = match shape {
-            Shape::Rectangle => x.max(y),
-            Shape::Ellipse => x.hypot(y),
-            Shape::Diamond => x + y,
-        };
-        match radius {
-            radius if radius.is_finite() && radius > 0.0 => center + Vec2::new(dx / radius, dy / radius) * 0.5,
-            _ => center,
-        }
-    };
     let normal = |side: Anchor| match side {
         Anchor::Left => Vec2::new(-1.0, 0.0),
         Anchor::Right => Vec2::new(1.0, 0.0),
@@ -68,7 +50,7 @@ pub(super) fn route(
     let half = |size: Size, axis: Vec2| Vec2::new(axis.x.abs(), axis.y.abs()).dot(size.to_vec2()) / 2.0;
     let port = |frame: Rect, side: Anchor| frame.center() + normal(side) * half(frame.size(), normal(side));
     let aim = |(frame, _, anchor): (Rect, Shape, Option<Anchor>)| anchor.map_or_else(|| frame.center(), |side| port(frame, side));
-    let end = |(frame, shape, anchor): (Rect, Shape, Option<Anchor>), toward: Point| anchor.map_or_else(|| border(shape, frame, toward), |side| port(frame, side));
+    let end = |(frame, shape, anchor): (Rect, Shape, Option<Anchor>), toward: Point| anchor.map_or_else(|| shape.border(frame, toward), |side| port(frame, side));
     let centered = |center: Point| label.map(|extent| Rect::from_center_size(center, extent.into_inner()));
     let straight = |(start, finish): (Point, Point)| (interpolation.path(&[start, finish]), centered(start.midpoint(finish)));
     let contained = |(outer, outer_shape, outer_anchor): (Rect, Shape, Option<Anchor>), (inner, inner_shape, inner_anchor): (Rect, Shape, Option<Anchor>), spread: f64| {
@@ -82,9 +64,9 @@ pub(super) fn route(
         let finish = port(inner, inner_anchor.unwrap_or(side));
         let shift = normal(side).turn_90() * spread;
         let start = outer_anchor.map_or_else(|| finish + normal(side) * depth(side, finish), |anchor| port(outer, anchor));
-        (border(outer_shape, outer, start + shift), border(inner_shape, inner, finish + shift))
+        (outer_shape.border(outer, start + shift), inner_shape.border(inner, finish + shift))
     };
-    let ((first, shape, tail), (_, _, head)) = (source, target);
+    let ((first, _, tail), (_, _, head)) = (source, target);
     let (from, to) = (aim(source), aim(target));
     let delta = to - from;
     let diagonal = delta.x != 0.0 && delta.y != 0.0;
@@ -95,7 +77,7 @@ pub(super) fn route(
             let [rise, crest, apex, trough, fall] = [(2.0 / 3.0, -1.0), (5.0 / 6.0, -1.0), (1.0, 0.0), (5.0 / 6.0, 1.0), (2.0 / 3.0, 1.0)]
                 .map(|(along, across): (f64, f64)| first.center() + outward * (width + offset).mul_add(along, depth) + outward.turn_90() * (offset.mul_add(0.5, width) * across));
             (
-                interpolation.path(&[border(shape, first, rise), rise, crest, apex, trough, fall, border(shape, first, fall)]),
+                interpolation.path(&[end(source, rise), rise, crest, apex, trough, fall, end(target, fall)]),
                 label.map(Extent::into_inner).map(|size| Rect::from_center_size(apex + outward * half(size, outward), size)),
             )
         }
@@ -123,6 +105,25 @@ pub(super) fn route(
 }
 
 impl Shape {
+    fn border(self, frame: Rect, toward: Point) -> Point {
+        let center = frame.center();
+        let Vec2 { x: dx, y: dy } = toward - center;
+        let relative = |distance: f64, span: f64| match distance {
+            0.0 => 0.0,
+            _ => (distance / span).abs(),
+        };
+        let (x, y) = (relative(dx, frame.width()), relative(dy, frame.height()));
+        let radius = match self {
+            Self::Rectangle => x.max(y),
+            Self::Ellipse => x.hypot(y),
+            Self::Diamond => x + y,
+        };
+        match radius {
+            radius if radius.is_finite() && radius > 0.0 => center + Vec2::new(dx / radius, dy / radius) * 0.5,
+            _ => center,
+        }
+    }
+
     pub(super) fn outline(self, frame: Rect) -> BezPath {
         let center = frame.center();
         match self {

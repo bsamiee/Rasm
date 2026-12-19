@@ -30,9 +30,49 @@ pub(super) struct Lines {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Piece {
     pub(super) ends: [usize; 2],
-    pub(super) depths: [f64; 2],
+    pub(super) depth: f64,
     pub(super) kind: Option<EdgeKind>,
     pub(super) visibility: Visibility,
+}
+
+struct Projected {
+    feature: Feature,
+    weights: [f64; 2],
+    line: Line,
+    length: f64,
+}
+
+impl Projected {
+    fn new(frame: &Frame, feature: Feature) -> Option<Self> {
+        let [head, tail] = feature.ends.map(|point| frame.clip(&point));
+        let line = Line::new(frame.picture(head)?, frame.picture(tail)?);
+        Some(Self { feature, weights: [head.w, tail.w], line, length: line.length() })
+    }
+
+    fn position(&self, station: f64) -> Point3<f64> {
+        let [start, end] = self.feature.ends;
+        match station {
+            0.0 => start,
+            1.0 => end,
+            _ => {
+                let [entering, leaving] = self.weights.map(|weight| weight / self.weights[0].max(self.weights[1]));
+                let numerator = station * entering;
+                start.lerp(&end, numerator / (1.0 - station).mul_add(leaving, numerator))
+            }
+        }
+    }
+
+    const fn contour(&self) -> bool {
+        match self.feature.kind {
+            Some(EdgeKind::Silhouette | EdgeKind::Boundary | EdgeKind::Cut) => true,
+            Some(EdgeKind::Crease) | None => false,
+        }
+    }
+
+    fn bounds(&self) -> Aabb {
+        let Rect { x0, y0, x1, y1 } = self.line.bounding_box();
+        Aabb::new(Vector::new(x0, y0, 0.0), Vector::new(x1, y1, 0.0))
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,65 +111,41 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
                 .map(move |time| start + direction.scale(time));
             iter::once(start).chain(piercings).chain([end]).array_windows().map(move |ends| Feature { ends, kind })
         })
-        .filter_map(|feature @ Feature { ends: [start, end], .. }| {
-            let [head, tail] = [start, end].map(|point| frame.clip(&point));
-            let line = Line::new(frame.picture(head)?, frame.picture(tail)?);
-            (cell(line.p0) != cell(line.p1)).then_some((feature, [head.w, tail.w], line))
-        })
+        .filter_map(|feature| Projected::new(frame, feature))
+        .filter(|Projected { line, .. }| cell(line.p0) != cell(line.p1))
         .collect::<Vec<_>>();
-    let contour = |feature: &Feature| {
-        feature.kind.is_some_and(|kind| match kind {
-            EdgeKind::Crease => false,
-            EdgeKind::Silhouette | EdgeKind::Boundary | EdgeKind::Cut => true,
-        })
-    };
     let endpoints = |segment: usize| [segment * 2, segment * 2 + 1];
-    let placed = |segment: usize, line: &Line, point: Point| {
+    let placed = |segment: usize, Projected { line, length, .. }: &Projected, point: Point| {
         let Nearest { distance_sq, t: station } = line.nearest(point, 0.0);
         let [first, last] = endpoints(segment);
-        let length = line.length();
         (distance_sq <= squared).then_some((station, match (station * length <= tolerance, (1.0 - station) * length <= tolerance) {
             (true, _) => Some(first),
             (false, true) => Some(last),
             (false, false) => None,
         }))
     };
-    let position = |&(Feature { ends: [start, end], .. }, weights, _): &(Feature, [f64; 2], Line), station: f64| match station {
-        0.0 => start,
-        1.0 => end,
-        _ => {
-            let scale = weights[0].max(weights[1]);
-            let [entering, leaving] = weights.map(|weight| weight / scale);
-            let numerator = station * entering;
-            start.lerp(&end, numerator / (1.0 - station).mul_add(leaving, numerator))
-        }
-    };
-    let bounds = |line: &Line| {
-        let Rect { x0, y0, x1, y1 } = line.bounding_box();
-        Aabb::new(Vector::new(x0, y0, 0.0), Vector::new(x1, y1, 0.0))
-    };
-    let (contour_indices, contour_bounds): (Vec<_>, Vec<_>) = segments.iter().enumerate().filter(|(_, (feature, ..))| contour(feature)).map(|(index, (_, _, line))| (index, bounds(line))).unzip();
-    let contours = Bvh::from_leaves(BvhBuildStrategy::default(), &contour_bounds);
+    let contour_indices = segments.iter().enumerate().filter_map(|(index, segment)| segment.contour().then_some(index)).collect::<Vec<_>>();
+    let contours = Bvh::from_iter(BvhBuildStrategy::default(), contour_indices.iter().map(|&index| segments[index].bounds()).enumerate());
     let (probes, crossings): (Vec<_>, Vec<_>) = segments
         .par_iter()
         .enumerate()
-        .flat_map_iter(|(index, segment @ (feature, _, line))| {
-            let reach = bounds(line).loosened(tolerance);
+        .flat_map_iter(|(index, segment @ Projected { line, .. })| {
+            let reach = segment.bounds().loosened(tolerance);
             contours
                 .leaves(move |node| node.aabb().intersects(&reach))
                 .map(|leaf| contour_indices[leaf.strict_cast::<usize>()])
-                .filter(move |&other| other != index && (!contour(feature) || index < other))
+                .filter(move |&other| other != index && (!segment.contour() || index < other))
                 .map(move |other| (other, &segments[other]))
-                .flat_map(move |(other, crossed @ (_, _, over))| {
-                    let node = move |point: Point| Some((point, placed(index, line, point)?, placed(other, over, point)?));
+                .flat_map(move |(other, crossed @ &Projected { line: over, .. })| {
+                    let node = move |point: Point| Some((point, placed(index, segment, point)?, placed(other, crossed, point)?));
                     let contacts = [line.p0, line.p1, over.p0, over.p1].map(node);
-                    let crossing = contacts.iter().all(Option::is_none).then(|| line.crossing_point(*over).and_then(node)).flatten();
+                    let crossing = contacts.iter().all(Option::is_none).then(|| line.crossing_point(over).and_then(node)).flatten();
                     contacts.into_iter().flatten().chain(crossing).map(move |contact| (other, crossed, contact))
                 })
                 .filter_map(move |(other, crossed, (point, (near, here), (far, there)))| match (here, there) {
                     (None, None) => {
-                        let [own, opposite] = [frame.depth(&position(segment, near)), frame.depth(&position(crossed, far))];
-                        (opposite <= own + tolerance || (contour(feature) && own <= opposite + tolerance)).then_some(Either::Right(([(index, near), (other, far)], point)))
+                        let [own, opposite] = [frame.depth(&segment.position(near)), frame.depth(&crossed.position(far))];
+                        (opposite <= own + tolerance || (segment.contour() && own <= opposite + tolerance)).then_some(Either::Right(([(index, near), (other, far)], point)))
                     }
                     (Some(vertex), None) => Some(Either::Left((other, (far, vertex)))),
                     (None, Some(vertex)) => Some(Either::Left((index, (near, vertex)))),
@@ -138,16 +154,14 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
         })
         .partition_map(convert::identity);
     let shared = segments.len() * 2;
-    let vertices = segments.iter().flat_map(|(_, _, line)| [line.p0, line.p1]).chain(crossings.iter().map(|&(_, point)| point)).collect::<Vec<_>>();
+    let vertices = segments.iter().flat_map(|Projected { line, .. }| [line.p0, line.p1]).chain(crossings.iter().map(|&(_, point)| point)).collect::<Vec<_>>();
     let stations =
         iter::chain(probes, crossings.iter().enumerate().flat_map(|(crossing, &(sides, _))| sides.into_iter().map(move |(segment, station)| (segment, (station, shared + crossing))))).into_group_map();
     let (near, far): (Vec<_>, Vec<_>) = segments
         .par_iter()
         .enumerate()
-        .flat_map_iter(|(index, segment @ &(Feature { kind, .. }, _, line))| {
-            let length = line.length();
+        .flat_map_iter(|(index, segment @ &Projected { feature: Feature { kind, .. }, length, .. })| {
             let [first, last] = endpoints(index);
-            let point = move |station: f64| position(segment, station);
             iter::once((0.0, first))
                 .chain(
                     stations
@@ -161,11 +175,12 @@ pub(super) fn lines(frame: &Frame, scene: &Scene, features: impl rayon::iter::Pa
                 .chain([(1.0, last)])
                 .array_windows()
                 .map(move |[(from, tail), (to, head)]| {
-                    (Piece { ends: [tail, head], depths: [from, to].map(|station| frame.depth(&point(station))), kind, visibility: Visibility::Visible }, point(f64::midpoint(from, to)))
+                    let [from_depth, to_depth] = [from, to].map(|station| frame.depth(&segment.position(station)));
+                    (Piece { ends: [tail, head], depth: from_depth.min(to_depth), kind, visibility: Visibility::Visible }, segment.position(f64::midpoint(from, to)))
                 })
         })
         .partition_map(|(piece, middle)| {
-            let (start, _) = frame.sight(&middle);
+            let start = frame.sight_start(&middle);
             match Unit::try_new_and_get(middle - start, 0.0).filter(|_| frame.depth(&middle) > tolerance).map(|(direction, length)| (direction, PositiveFinite::new(length - tolerance))) {
                 Some((direction, Ok(reach))) => Either::Right((piece, (start, direction, ..reach))),
                 None | Some((_, Err(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite))) => Either::Left(piece),

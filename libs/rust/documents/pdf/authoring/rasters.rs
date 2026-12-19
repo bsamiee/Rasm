@@ -1,3 +1,4 @@
+use core::cell::OnceCell;
 use core::iter;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -15,10 +16,10 @@ use tiff::decoder::ifd::Value;
 use tiff::decoder::{Decoder, DecodingResult, Limits};
 use tiff::tags::{PlanarConfiguration, ResolutionUnit, Tag};
 use tiff::{ColorType, TiffError, TiffFormatError, TiffResult, TiffUnsupportedError};
-use uom::si::f64::{Length, Ratio};
+use uom::si::f64::Length;
 use uom::si::length::{centimeter, inch, point_computer};
-use uom::si::ratio::ratio;
 
+use crate::proofs::per_point;
 use crate::{PdfError, Refusal};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,7 +49,7 @@ impl CustomImage for Frame {
 }
 
 pub(crate) enum Raster {
-    Encoded { image: Image, bytes: Arc<[u8]> },
+    Encoded { image: Image, bytes: Arc<[u8]>, pixels: OnceCell<RgbaImage> },
     Frame(Frame),
     Pixels(RgbaImage),
 }
@@ -58,7 +59,9 @@ pub(crate) enum Raster {
 pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
     let encoded = |read: fn(Data, bool) -> Result<Image, String>| {
         let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.clone());
-        read(shared.into(), false).map(|image| Raster::Encoded { image, bytes: bytes.clone() }).map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
+        read(shared.into(), false)
+            .map(|image| Raster::Encoded { image, bytes: bytes.clone(), pixels: OnceCell::new() })
+            .map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
     };
     match image::guess_format(bytes)? {
         ImageFormat::Tiff => frames(bytes)?.next().0.map(|(_, raster)| raster),
@@ -136,10 +139,8 @@ pub(crate) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> 
         Raster::Pixels(pixels) => pixels.dimensions(),
     };
     cap.map_or((width, height), |density| {
-        let limited = |pixels: u32, paper: f64| {
-            let measure: Ratio = Length::new::<point_computer>(paper) * *density;
-            measure.get::<ratio>().ceil().to_int_saturating::<u32>().clamp(1, pixels.max(1))
-        };
+        let scale = per_point(density);
+        let limited = |pixels: u32, paper: f64| (paper * scale).ceil().to_int_saturating::<u32>().clamp(1, pixels.max(1));
         (limited(width, placed.width), limited(height, placed.height))
     })
 }
@@ -154,14 +155,21 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
         };
         Data::from(bytes)
     }
+    let mut rgba = |source: &RgbaImage| {
+        let pixels = match source.dimensions() {
+            dimensions if dimensions == (across, down) => source.as_raw().clone(),
+            _ => {
+                let mut pixels = RgbaImage::new(across, down);
+                resizer.resize(source, &mut pixels, None::<&ResizeOptions>)?;
+                pixels.into_raw()
+            }
+        };
+        Ok::<_, PdfError>(Image::from_rgba8(pixels, across, down))
+    };
     match raster {
         Raster::Encoded { image, .. } if image.size() == (across, down) => Ok(image.clone()),
-        Raster::Encoded { bytes, .. } => image(&Raster::Pixels(image::load_from_memory(bytes)?.into_rgba8()), (across, down), resizer),
-        Raster::Pixels(source) => {
-            let mut pixels = RgbaImage::new(across, down);
-            resizer.resize(source, &mut pixels, None::<&ResizeOptions>)?;
-            Ok(Image::from_rgba8(pixels.into_raw(), across, down))
-        }
+        Raster::Encoded { bytes, pixels, .. } => rgba(pixels.get_or_try_init(|| image::load_from_memory(bytes).map(image::DynamicImage::into_rgba8))?),
+        Raster::Pixels(source) => rgba(source),
         Raster::Frame(held) => {
             let (width, height) = held.size;
             let mut scaled = |pixel_type: PixelType, samples: &[u8]| -> Result<Vec<u8>, PdfError> {

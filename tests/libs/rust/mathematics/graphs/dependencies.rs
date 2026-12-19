@@ -1,4 +1,6 @@
-fn forward_pairs(count: usize) -> impl Iterator<Item = (usize, usize)> { (0..count).flat_map(move |source| (source + 1..count).map(move |target| (source, target))) }
+use itertools::Itertools as _;
+
+fn forward_pairs(count: usize) -> impl Iterator<Item = (usize, usize)> { (0..count).array_combinations().map(<(usize, usize)>::from) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

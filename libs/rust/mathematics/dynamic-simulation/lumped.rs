@@ -7,11 +7,9 @@ use diffsol::{
     DefaultSolver, FaerContext, FaerSparseMat, FaerVec, NewtonNonlinearSolver, NoLineSearch, NonLinearOp as _, OdeEquations as _, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint,
     OdeEquationsImplicitSens, OdeSolverMethod, OdeSolverProblem, OdeSolverState as _, OdeSolverStopReason, VectorCommon as _,
 };
-use equations::{Equations, transient};
+use equations::{Equations, Structure, transient};
+use faer::ColMut;
 use faer::linalg::solvers::Solve as _;
-use faer::sparse::linalg::solvers::Llt;
-use faer::sparse::{SparseColMat, Triplet};
-use faer::{ColMut, Side};
 use itertools::{Either, Itertools as _, izip};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use petgraph::algo::kosaraju_scc;
@@ -73,7 +71,7 @@ pub struct Network {
     states: Vec<usize>,
     differential: Vec<usize>,
     links: Vec<(usize, usize, usize)>,
-    steady: Arc<OnceLock<Llt<usize, f64>>>,
+    structure: Arc<OnceLock<Arc<Structure>>>,
 }
 
 impl Network {
@@ -102,7 +100,7 @@ impl Network {
                 (source != target && (rows[source].is_some() || rows[target].is_some())).then_some((edge.id().index(), source, target))
             })
             .collect();
-        Ok(Self { graph, rows, states, differential, links, steady: Arc::default() })
+        Ok(Self { graph, rows, states, differential, links, structure: Arc::default() })
     }
 
     fn row(&self, node: NodeIndex) -> Option<usize> { self.rows[node.index()] }
@@ -156,12 +154,7 @@ impl Network {
 
     pub fn steady(&self, time: Time, temperature: impl Fn(Time, &mut [ThermodynamicTemperature]), heat: impl Fn(Time, &mut [Power])) -> Result<Vec<ThermodynamicTemperature>, DynamicsError> {
         let conductance = |edge: usize| self.graph.raw_edges()[edge].weight.get::<watt_per_kelvin>();
-        let factor = self.steady.get_or_try_init(|| {
-            floating(self, |node| matches!(node, Node::Boundary))?;
-            let states = self.states.len();
-            let entries = self.stiffness().filter(|&(row, column, ..)| row >= column).map(|(row, column, edge, sign)| Triplet::new(row, column, sign * conductance(edge))).collect::<Vec<_>>();
-            Ok::<_, DynamicsError>(SparseColMat::try_new_from_triplets(states, states, &entries)?.sp_cholesky(Side::Lower)?)
-        })?;
+        let factor = self.structure.get_or_try_init(|| Structure::new(self).map(Arc::new))?.steady(self, conductance)?;
         let mut scratch = Scratch::new(self, vec![ThermodynamicTemperature::default(); self.graph.node_count()]);
         temperature(time, &mut scratch.prescribed);
         heat(time, &mut scratch.heats);

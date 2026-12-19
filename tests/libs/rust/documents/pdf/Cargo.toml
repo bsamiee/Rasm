@@ -26,6 +26,7 @@ linesweeper                = { workspace = true }
 lopdf                      = { workspace = true }
 moxcms                     = { workspace = true }
 nonempty-collections       = { workspace = true }
+pdf-writer                 = { workspace = true }
 pdf_oxide                  = { workspace = true }
 proptest                   = { workspace = true }
 rand                       = { workspace = true }

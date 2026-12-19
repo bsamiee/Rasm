@@ -1,7 +1,8 @@
 use core::iter;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use itertools::{Itertools as _, iproduct};
+use itertools::{Either, Itertools as _, iproduct};
 use kurbo::Rect;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
@@ -71,56 +72,46 @@ fn geometry(drawing: &Drawing<(), ()>) -> u64 {
     digest(iter::once(drawing.canvas).chain(drawing.graph.node_weights().map(|placed| placed.frame)).flat_map(|Rect { x0, y0, x1, y1 }| [x0, y0, x1, y1]).map(|value| value.to_bits().to_le_bytes()))
 }
 
-fn graphml(bytes: &[u8]) -> Result<(BTreeSet<usize>, Vec<(usize, usize)>), Refused> {
-    let mut reader = Reader::from_reader(bytes);
-    let index = |tag: &BytesStart<'_>, key: &str| {
-        tag.try_get_attribute(key)
-            .or_refuse("GraphML attribute")?
-            .or_refuse("GraphML attribute missing")?
-            .value
-            .strip_prefix('n')
-            .or_refuse("GraphML node prefix")?
-            .parse::<usize>()
-            .or_refuse("GraphML node index")
+fn topology(syntax: Syntax, bytes: &[u8]) -> Result<(BTreeSet<usize>, Vec<(usize, usize)>), Refused> {
+    let records = match syntax {
+        Syntax::Graphml => {
+            let mut reader = Reader::from_reader(bytes);
+            let index = |tag: &BytesStart<'_>, key: &str| {
+                tag.try_get_attribute(key)
+                    .or_refuse("GraphML attribute")?
+                    .or_refuse("GraphML attribute missing")?
+                    .value
+                    .strip_prefix('n')
+                    .or_refuse("GraphML node prefix")?
+                    .parse::<usize>()
+                    .or_refuse("GraphML node index")
+            };
+            Either::Left(
+                iter::from_fn(move || match reader.read_event() {
+                    Ok(Event::Eof) => None,
+                    event => Some(event),
+                })
+                .map(move |event| match event.or_refuse("GraphML document")? {
+                    Event::Start(tag) | Event::Empty(tag) if tag.name().as_ref() == "node" => index(&tag, "id").map(Either::Left).map(Some),
+                    Event::Start(tag) | Event::Empty(tag) if tag.name().as_ref() == "edge" => Ok(Some(Either::Right((index(&tag, "source")?, index(&tag, "target")?)))),
+                    _ => Ok(None),
+                })
+                .filter_map(Result::transpose),
+            )
+        }
+        Syntax::Dot =>
+            Either::Right(core::str::from_utf8(bytes).or_refuse("DOT text")?.lines().map(str::trim).filter_map(|line| line.split_once(" [")).filter(|&(head, _)| head != "graph").map(|(head, _)| {
+                match head.split_once(" -> ") {
+                    Some((source, target)) => Ok(Either::Right((source.parse::<usize>().or_refuse("DOT source index")?, target.parse::<usize>().or_refuse("DOT target index")?))),
+                    None => Ok(Either::Left(head.parse::<usize>().or_refuse("DOT node index")?)),
+                }
+            })),
     };
-    let mut nodes = BTreeSet::new();
-    let mut edges = Vec::new();
-    iter::from_fn(|| match reader.read_event() {
-        Ok(Event::Eof) => None,
-        event => Some(event),
+    records.process_results(|records| {
+        let (nodes, mut edges): (_, Vec<_>) = records.partition_map(core::convert::identity);
+        edges.sort_unstable();
+        (nodes, edges)
     })
-    .try_for_each(|event| match event.or_refuse("GraphML document")? {
-        Event::Start(tag) | Event::Empty(tag) if tag.name().as_ref() == "node" => {
-            nodes.insert(index(&tag, "id")?);
-            Ok(())
-        }
-        Event::Start(tag) | Event::Empty(tag) if tag.name().as_ref() == "edge" => {
-            edges.push((index(&tag, "source")?, index(&tag, "target")?));
-            Ok(())
-        }
-        _ => Ok::<_, Refused>(()),
-    })?;
-    edges.sort_unstable();
-    Ok((nodes, edges))
-}
-
-fn dot(bytes: &[u8]) -> Result<(BTreeSet<usize>, Vec<(usize, usize)>), Refused> {
-    let text = core::str::from_utf8(bytes).or_refuse("DOT text")?;
-    let mut heads = text.lines().map(str::trim).filter_map(|line| line.split_once(" [")).map(|(head, _)| head).filter(|&head| head != "graph");
-    let mut nodes = BTreeSet::new();
-    let mut edges = Vec::new();
-    heads.try_for_each(|head| match head.split_once(" -> ") {
-        Some((source, target)) => {
-            edges.push((source.parse::<usize>().or_refuse("DOT source index")?, target.parse::<usize>().or_refuse("DOT target index")?));
-            Ok(())
-        }
-        None => {
-            nodes.insert(head.parse::<usize>().or_refuse("DOT node index")?);
-            Ok::<_, Refused>(())
-        }
-    })?;
-    edges.sort_unstable();
-    Ok((nodes, edges))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -180,14 +171,16 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             }
         },
         |exported| {
+            fn attributes(_: &()) -> Vec<(Cow<'static, str>, Cow<'_, str>)> { Vec::new() }
+
             let mut bytes = Vec::new();
             write(
                 match exported.syntax {
                     Syntax::Graphml => Format::GraphMl,
                     Syntax::Dot => Format::Dot(Length::new::<point_computer>(1.0)),
                 },
-                |&()| Vec::new(),
-                |&()| Vec::new(),
+                &attributes,
+                &attributes,
                 &exported.drawing,
                 &mut bytes,
             )
@@ -195,10 +188,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         },
         |exported, written| {
             let bytes = written.as_ref().or_refuse("export refused the drawing")?;
-            let (nodes, edges) = match exported.syntax {
-                Syntax::Graphml => graphml(bytes)?,
-                Syntax::Dot => dot(bytes)?,
-            };
+            let (nodes, edges) = topology(exported.syntax, bytes)?;
             Refused::unless(nodes == exported.nodes && edges == exported.edges, "the parsed graph equals the drawn graph")?;
             Ok(digest([bytes]))
         },

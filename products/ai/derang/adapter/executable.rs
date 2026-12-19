@@ -1,8 +1,11 @@
 use core::convert::identity;
+use core::iter;
+use core::ops::ControlFlow;
 use std::error::Report;
 use std::{env, fs, panic};
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
+use futures::future::OptionFuture;
 use itertools::{Either, Itertools as _};
 use memchr::memmem;
 #[cfg(target_os = "macos")]
@@ -28,17 +31,7 @@ pub(super) const NODE_START: &[u8] = cfg_select! {
 };
 
 impl Target {
-    pub(crate) async fn language(&self) -> Result<Option<Language>, DerangError> {
-        fn compiled<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<Language>> {
-            let swift = image.sections().map(|section| Ok::<_, object::Error>(section.name()?.contains("swift5_"))).process_results(|mut swift| swift.any(identity))?;
-            Ok(Some(if swift { Language::Swift } else { rustc_commit(image)?.map_or(Language::Cpp, |_| Language::Rust) }))
-        }
-        fn interpreted<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<Language>> {
-            Ok(match imports_or_exports(image, NODE_START)? {
-                Some(()) => Some(Language::Javascript),
-                None => imports_or_exports(image, PYTHON_MAIN)?.map(|()| Language::Python),
-            })
-        }
+    pub(crate) async fn language(&self, process: Option<&TargetProcess>) -> Result<Option<Language>, DerangError> {
         match self {
             Self::Launch(Launch { program: LaunchTarget::Module(_) | LaunchTarget::Test(_), .. }) => Ok(Some(Language::Python)),
             Self::Launch(Launch { program: LaunchTarget::Url(_), .. }) | Self::Attach(AttachTarget::Websocket(_) | AttachTarget::Uxp(_)) => Ok(Some(Language::Javascript)),
@@ -49,34 +42,63 @@ impl Target {
                 Some("js" | "cjs" | "mjs" | "ts" | "cts" | "mts") => Ok(Some(Language::Javascript)),
                 Some("jsx" | "jsxinc") => Ok(Some(Language::Extendscript)),
                 Some("dll") => Ok(Some(Language::Dotnet)),
-                Some(_) | None => {
-                    let apphost = Utf8Path::new(program.as_str().strip_suffix(env::consts::EXE_SUFFIX).unwrap_or(program.as_str()));
-                    let hosted = fs_err::tokio::try_exists(apphost.with_added_extension("runtimeconfig.json")).await?;
-                    if hosted { Ok(Some(Language::Dotnet)) } else { search_image(program, compiled).await }
-                }
+                Some(_) | None => program_language(program).await,
             },
-            Self::Attach(AttachTarget::Pid(pid)) => {
-                let process = TargetProcess::read(*pid).await?;
-                match process.executable.as_deref() {
-                    Some(executable) => match search_image(executable, interpreted).await? {
-                        Some(language) => Ok(Some(language)),
-                        None if process.debugger_pipe().await?.is_some() => Ok(Some(Language::Dotnet)),
-                        None => search_image(executable, compiled).await,
-                    },
-                    None => Ok(None),
-                }
-            }
+            Self::Attach(AttachTarget::Pid(pid)) => process_language(process.ok_or(Fault::Gone { pid: *pid })?).await,
         }
     }
 }
 
-pub(super) async fn search_image<T>(
-    executable: &Utf8Path,
-    read: impl for<'data> Fn(&object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<T>> + Send + 'static,
-) -> Result<Option<T>, DerangError>
-where
-    T: Send + 'static,
-{
+async fn program_language(program: &Utf8Path) -> Result<Option<Language>, DerangError> {
+    let apphost = Utf8Path::new(program.as_str().strip_suffix(env::consts::EXE_SUFFIX).unwrap_or(program.as_str()));
+    let hosted = fs_err::tokio::try_exists(apphost.with_added_extension("runtimeconfig.json")).await?;
+    match hosted.then_some(Language::Dotnet) {
+        Some(language) => Ok(Some(language)),
+        None => inspect_images(program, |images| images.find(compiled)).await,
+    }
+}
+
+async fn process_language(process: &TargetProcess) -> Result<Option<Language>, DerangError> {
+    let inspect = |images: &Images| {
+        let runtime = images.find(|image| find_symbol(image, &[(NODE_START, Language::Javascript), (PYTHON_MAIN, Language::Python)]))?;
+        Ok(runtime.map_or_else(|| Either::Right(images.find(compiled)), Either::Left))
+    };
+    let images = OptionFuture::from(process.executable.as_deref().map(|executable| inspect_images(executable, inspect))).await.transpose()?;
+    match images {
+        Some(Either::Left(language)) => Ok(Some(language)),
+        Some(Either::Right(_)) if process.debugger_pipe().await?.is_some() => Ok(Some(Language::Dotnet)),
+        Some(Either::Right(native)) => native,
+        None => Ok(None),
+    }
+}
+
+fn compiled<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<Language>> {
+    let swift = image.sections().map(|section| Ok::<_, object::Error>(section.name()?.contains("swift5_").then_some(Language::Swift))).process_results(|mut sections| sections.find_map(identity))?;
+    swift.map_or_else(|| rustc_commit(image).map(|commit| commit.map_or(Language::Cpp, |_| Language::Rust)), Ok).map(Some)
+}
+
+pub(super) struct Images {
+    executable: Utf8PathBuf,
+    cache: ReadCache<fs::File>,
+    kind: Option<FileKind>,
+    size: u64,
+}
+
+impl Images {
+    pub(super) fn find<T>(&self, inspect: impl for<'data> Fn(&object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<T>>) -> Result<Option<T>, DerangError> {
+        let Self { executable, cache, kind, size } = self;
+        let unreadable = |source| DerangError::from(Fault::Object { program: executable.clone(), source });
+        let arches = match kind {
+            Some(FileKind::MachOFat32) => Either::Left(Either::Left(MachOFatFile32::parse(cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
+            Some(FileKind::MachOFat64) => Either::Left(Either::Right(MachOFatFile64::parse(cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
+            Some(_) | None => Either::Right(kind.map(|_| (0, *size)).into_iter()),
+        };
+        arches.map(|(offset, length)| inspect(&object::File::parse(cache.range(offset, length))?)).process_results(|mut images| images.find_map(identity)).map_err(unreadable)
+    }
+}
+
+pub(super) async fn inspect_images<T>(executable: &Utf8Path, inspect: impl FnOnce(&Images) -> Result<T, DerangError> + Send + 'static) -> Result<T, DerangError>
+where T: Send + 'static {
     let executable = executable.to_owned();
     let parsed = task::spawn_blocking(move || {
         let image = cfg_select! {
@@ -90,27 +112,43 @@ where
         let size = file.metadata()?.len();
         let cache = ReadCache::new(file.into_file());
         let kind = FileKind::parse(&cache).inspect_err(|error| tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(error), "executable holds no object file")).ok();
-        let unreadable = |source| DerangError::from(Fault::Object { program: executable.clone(), source });
-        let inspect = |(offset, length)| read(&object::File::parse(cache.range(offset, length))?);
-        let arches = match kind {
-            Some(FileKind::MachOFat32) => Either::Left(Either::Left(MachOFatFile32::parse(&cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
-            Some(FileKind::MachOFat64) => Either::Left(Either::Right(MachOFatFile64::parse(&cache).map_err(unreadable)?.arches().iter().map(FatArch::file_range))),
-            Some(_) | None => Either::Right(kind.map(|_| (0, size)).into_iter()),
-        };
-        arches.map(inspect).process_results(|mut images| images.find_map(identity)).map_err(unreadable)
+        inspect(&Images { executable, cache, kind, size })
     });
     parsed.await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
 }
 
-pub(super) fn imports_or_exports<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>, symbol: &[u8]) -> object::Result<Option<()>> {
+fn best_rank(mut ranks: impl Iterator<Item = usize>) -> Option<usize> {
+    let rank = ranks.try_fold(usize::MAX, |seen, rank| match rank {
+        0 => ControlFlow::Break(rank),
+        _ => ControlFlow::Continue(seen.min(rank)),
+    });
+    match rank {
+        ControlFlow::Break(rank) | ControlFlow::Continue(rank) => (rank != usize::MAX).then_some(rank),
+    }
+}
+
+pub(super) fn find_symbol<'data, T>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>, symbols: &[(&[u8], T)]) -> object::Result<Option<T>>
+where T: Copy {
     let prefix: &[u8] = match image.format() {
         BinaryFormat::MachO => b"_",
         _ => b"",
     };
-    let named = |name: NameOrOrdinal<&[u8]>| matches!(name, NameOrOrdinal::Name(name) if name.strip_prefix(prefix) == Some(symbol));
-    let exported = image.exports()?.process_results(|mut exports| exports.any(|export| named(export.name())))?;
-    let found = exported || image.imports()?.process_results(|mut imports| imports.any(|import| named(import.name())))?;
-    Ok(found.then_some(()))
+    let rank = |symbol: NameOrOrdinal<&[u8]>| {
+        let raw = match symbol {
+            NameOrOrdinal::Name(name) => name.strip_prefix(prefix),
+            NameOrOrdinal::Ordinal(_) => None,
+        };
+        raw.and_then(|name| symbols.iter().position(|(wanted, _)| name == *wanted))
+    };
+    let exported = image.exports()?.process_results(|exports| best_rank(exports.filter_map(|export| rank(export.name()))))?;
+    let found = match exported {
+        Some(0) => exported,
+        _ => {
+            let imported = image.imports()?.process_results(|imports| best_rank(imports.filter_map(|import| rank(import.name()))))?;
+            iter::chain(exported, imported).min()
+        }
+    };
+    Ok(found.and_then(|position| symbols.get(position)).map(|(_, evidence)| *evidence))
 }
 
 pub(super) fn rustc_commit<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<String>> {

@@ -20,7 +20,7 @@ use validated::Validated;
 use crate::document::frame;
 use crate::layers::{self, Group};
 use crate::proofs::{self, Raster};
-use crate::{Document, PdfError, Subject};
+use crate::{Document, PageError, PdfError, Subject};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,17 +38,20 @@ where
     P: IntoIterator<Item = usize>,
     PdfError: From<E>,
 {
-    extract_pages(document, pages, |engine, index, _| read(engine, index).map_err(PdfError::from))
-}
-
-fn extract_pages<T>(document: &Document, pages: impl IntoIterator<Item = usize>, mut read: impl FnMut(&PdfDocument, usize, &Page<'_>) -> Result<T, PdfError>) -> Result<Vec<T>, PdfError> {
-    let engine = document.engine()?;
-    pages
-        .into_iter()
-        .map(|index| document.page(index).and_then(|page| read(&engine, index, page)).map_err(|error| (Subject::Page(index), error)))
+    page_results(document, pages, move |engine, index, _| read(engine, index).map_err(PdfError::from))?
+        .map(|result| result.map_err(Into::into))
         .collect::<Validated<Vec<_>, _>>()
         .ok()
         .map_err(PdfError::Refused)
+}
+
+pub fn page_results<T, P, F>(document: &Document, pages: P, mut read: F) -> Result<impl Iterator<Item = Result<T, PageError>>, PdfError>
+where
+    P: IntoIterator<Item = usize>,
+    F: FnMut(&PdfDocument, usize, &Page<'_>) -> Result<T, PdfError>,
+{
+    let engine = document.engine()?;
+    Ok(pages.into_iter().map(move |index| document.page(index).and_then(|page| read(&engine, index, page)).map_err(|source| PageError { index, source })))
 }
 
 pub fn paths<P>(document: &Document, pages: P, area: Option<Rect>, tolerance: StrictlyPositiveFinite) -> Result<Vec<Paths>, PdfError>
@@ -99,7 +102,7 @@ where P: IntoIterator<Item = usize> {
         iter::chain(filled, stroked)
     };
     let groups = layers::groups(document)?;
-    extract_pages(document, pages, |engine, index, page| {
+    page_results(document, pages, move |engine, index, page| {
         let (frame, size) = frame(page);
         let [horizontal, vertical, ..] = frame.as_coeffs();
         let scale = horizontal.hypot(vertical);
@@ -122,7 +125,11 @@ where P: IntoIterator<Item = usize> {
             .map(|(Group { name, print, view }, members)| drawn(&name, &members).map(|elements| Layer { name, print, view, elements }))
             .collect::<Validated<Vec<_>, _>>();
         drawn(&Arc::default(), &outside).map2(grouped, |elements, layers| Paths { size, elements, layers }).ok().map_err(PdfError::Refused)
-    })
+    })?
+    .map(|result| result.map_err(Into::into))
+    .collect::<Validated<Vec<_>, _>>()
+    .ok()
+    .map_err(PdfError::Refused)
 }
 
 fn layered_elements<'path, I>(members: &[&'path PathContent], locate: impl Fn(usize) -> Subject + Copy, painted: impl Fn(&'path PathContent) -> I) -> Validated<Vec<Element>, (Subject, PdfError)>
@@ -136,7 +143,7 @@ where I: IntoIterator<Item = Validated<Element, PdfError>> {
 }
 
 pub fn recognize(document: &Document, index: usize, engine: &OcrEngine, raster: &Raster, area: Option<Rect>) -> Result<OcrOutput, PdfError> {
-    let (image, origin) = proofs::rasterize(document, index, raster, area)?;
+    let (image, origin) = proofs::render_window(document, index, raster, area)?;
     match image.dimensions() {
         (0, _) | (_, 0) => Ok(OcrOutput { spans: Vec::new(), total_confidence: 0.0 }),
         _ => {

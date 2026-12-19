@@ -6,9 +6,10 @@ use dugong::{NoopWorkControl, RankDir};
 use itertools::Itertools as _;
 use kurbo::Size;
 use petgraph::stable_graph::NodeIndex;
+use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use proptest::arbitrary::any;
 use proptest::strategy::Just;
-use proptest::{prop_assert, prop_assert_eq, property_test};
+use proptest::{prop_assert, property_test};
 use rasm_graphs::layout::{Drawing, Interpolation, Node, layered};
 use rstest::rstest;
 
@@ -24,11 +25,13 @@ fn dag_ranks_follow_every_arc_in_each_direction(
     let (count, adjacency) = input;
     let edges = (0..count).array_combinations().filter(|&[source, target]| (source == 0 && target == count - 1) || adjacency[source * count + target]).map(<(usize, usize)>::from);
     let graph = graph(count, edges)?;
-    let drawing = layered::layout(&layered::Options { rankdir: Some(direction), .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph.clone())?;
-    prop_assert_eq!(drawing.graph.node_indices().collect::<Vec<_>>(), graph.node_indices().collect::<Vec<_>>());
-    prop_assert_eq!(drawing.graph.edge_indices().collect::<Vec<_>>(), graph.edge_indices().collect::<Vec<_>>());
-    graph.edge_indices().try_for_each(|index| {
-        let (source, target) = graph.edge_endpoints(index).ok_or(Failure::Missing(Location::caller()))?;
+    let original_nodes = graph.node_indices().collect::<Vec<_>>();
+    let original_edges = graph.edge_references().map(|arc| (arc.id(), arc.source(), arc.target())).collect::<Vec<_>>();
+    let drawing = layered::layout(&layered::Options { rankdir: Some(direction), .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph)?;
+    prop_assert!(drawing.graph.node_indices().eq(original_nodes));
+    prop_assert!(drawing.graph.edge_references().map(|arc| (arc.id(), arc.source(), arc.target())).eq(original_edges));
+    drawing.graph.edge_references().try_for_each(|arc| {
+        let (source, target) = (arc.source(), arc.target());
         let (left, right) = (drawing.graph[source].frame, drawing.graph[target].frame);
         prop_assert!(
             match direction {

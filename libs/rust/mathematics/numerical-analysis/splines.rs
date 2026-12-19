@@ -5,7 +5,7 @@ use core::range::RangeInclusive;
 use csaps::CubicSmoothingSpline;
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrixView, DVector};
-use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayView, ArrayView1, ArrayView2, Axis, Dimension, IxDyn, Slice, Zip, concatenate};
+use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayRef2, ArrayView, ArrayView1, ArrayView2, ArrayViewD, Axis, Dimension, IxDyn, Slice, Zip, concatenate};
 use nonempty_collections::{NESlice, NEVec};
 use rasm_stats::Bounds;
 use strict_num::NormalizedF64;
@@ -108,6 +108,10 @@ impl Spline {
                 .collect::<Vec<_>>();
             (0..4).flat_map(|block| rows.iter().map(move |row| row[block])).collect()
         };
+        let fitted_value = |constants: &ArrayRef2<f64>, endpoint: &ArrayRef2<f64>, row, point: usize| match point.checked_sub(constants.ncols()) {
+            Some(boundary) => endpoint[(row, boundary)],
+            None => constants[(row, point)],
+        };
         let cross_validated = |sites: ArrayView1<'_, f64>, weights: Option<ArrayView1<'_, f64>>, lanes: ArrayView2<'_, f64>| -> Result<(Array2<f64>, Option<f64>, f64), AnalysisError> {
             let points = sites.len();
             let responses = Array2::from_shape_fn((points + lanes.nrows(), points), |(lane, point)| match lane.checked_sub(points) {
@@ -117,10 +121,13 @@ impl Spline {
             let weight = |point: usize| weights.map_or(1.0, |axis| axis[point]);
             let scored = |smooth| -> Result<_, AnalysisError> {
                 let fit = CubicSmoothingSpline::new(sites, responses.view()).with_optional_weights(weights).with_smooth(smooth).make()?;
-                let readings = fit.evaluate(sites)?;
-                let (hat, fitted) = readings.view().split_at(Axis(0), points);
-                let freedom = hat.diag().iter().map(|&entry| 1.0 - entry).sum::<f64>().max(f64::EPSILON * points as f64);
-                let lack = Zip::indexed(lanes).and(&fitted).fold(0.0, |sum, (_, point), observed, fitted| (observed - fitted).powi(2).mul_add(weight(point), sum));
+                let spline = fit.spline().ok_or(AnalysisError::Underdetermined { found: points, needed: 2 })?;
+                let pieces = spline.pieces();
+                let coefficients = spline.coeffs();
+                let constants = coefficients.slice_axis(Axis(1), Slice::from((spline.order() - 1) * pieces..));
+                let endpoint = fit.evaluate(sites.slice_axis_move(Axis(0), Slice::from(pieces..)))?;
+                let freedom = constants.diag().iter().copied().chain(iter::once(endpoint[(pieces, 0)])).map(|entry| 1.0 - entry).sum::<f64>().max(f64::EPSILON * points as f64);
+                let lack = Zip::indexed(lanes).fold(0.0, |sum, (lane, point), observed| (observed - fitted_value(&constants, &endpoint, points + lane, point)).powi(2).mul_add(weight(point), sum));
                 Ok((fit, (lack / freedom) * (points as f64 / freedom), points as f64 - freedom))
             };
             let reach = -f64::EPSILON.ln();
@@ -195,7 +202,7 @@ impl Spline {
     }
 
     pub fn curve(observations: &Observations, method: Method, period: Option<f64>, hooks: SearchControl<'_>) -> Result<Self, NEVec<AnalysisError>> {
-        let Observations { sites, values, weights } = observations;
+        let Observations { sites, values, weights, .. } = observations;
         [Input::Sites.expects(1, sites.nrows()), Input::Responses.expects(1, values.nrows())].into_iter().collect::<Validated<(), _>>().ok()?;
         let axes = NEVec::new(GridAxis { sites: ArrayView1::from(sites.as_slice()), weights: Some(ArrayView1::from(weights.as_slice())), method, period });
         Self::grid(axes.as_nonempty_slice(), ArrayView1::from(values.as_slice()), hooks)
@@ -204,23 +211,16 @@ impl Spline {
     // --- [READINGS]
 
     pub fn evaluate(&self, sites: DMatrixView<'_, f64>, readings: &[Reading], extrapolation: Extrapolation) -> Result<DVector<f64>, NEVec<AnalysisError>> {
-        fn contract(coefficients: &ArrayD<f64>, terms: &[Vec<(usize, f64)>], indices: &mut [usize], axis: usize, weight: f64) -> f64 {
+        fn contract(coefficients: &ArrayViewD<'_, f64>, terms: &[Vec<(usize, f64)>], weight: f64) -> f64 {
             match terms.split_first() {
-                Some((choices, remaining)) => choices
-                    .iter()
-                    .map(|&(index, factor)| {
-                        indices[axis] = index;
-                        contract(coefficients, remaining, indices, axis + 1, weight * factor)
-                    })
-                    .sum(),
-                None => coefficients[&*indices] * weight,
+                Some((choices, remaining)) => choices.iter().map(|&(index, factor)| contract(&coefficients.index_axis(Axis(0), index), remaining, weight * factor)).sum(),
+                None => coefficients[[]] * weight,
             }
         }
         let dimensions = self.axes.len();
         iter::chain([Input::Sites.expects(dimensions, sites.nrows()), Input::Readings.expects(dimensions, readings.len())], refused_sites(&sites, |coordinate: &f64| coordinate.is_finite()))
             .collect::<Validated<(), _>>()
             .ok()?;
-        let mut index = vec![0; dimensions];
         joined(
             sites
                 .column_iter()
@@ -230,7 +230,7 @@ impl Spline {
                         .collect::<Validated<Vec<_>, _>>()
                         .ok()
                 })
-                .map_ok(|terms| contract(&self.coefficients, &terms, &mut index, 0, 1.0)),
+                .map_ok(|terms| contract(&self.coefficients.view(), &terms, 1.0)),
         )
         .map(DVector::from_vec)
     }

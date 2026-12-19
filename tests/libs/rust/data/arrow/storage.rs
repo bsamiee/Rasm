@@ -2,10 +2,12 @@ use core::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use arrow::array::{ArrayRef, AsArray as _, Int32Array, StringArray};
-use arrow::datatypes::{DataType, Field, Float64Type, Int32Type, Schema, SchemaRef, TimestampNanosecondType};
+use arrow::array::{ArrayRef, FixedSizeBinaryArray, Float64Array, Int32Array, ListArray, StringArray, TimestampNanosecondArray};
+use arrow::buffer::OffsetBuffer;
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
 use bytes::Bytes;
+use futures::executor::block_on;
 use futures::{TryStreamExt as _, stream};
 use jiff::Timestamp;
 use parquet::arrow::ParquetRecordBatchStreamBuilder;
@@ -18,7 +20,6 @@ use proptest::{prop_assert_eq, property_test};
 use rasm_arrow::storage::{properties, read, write};
 use rasm_arrow::{Record, RecordError};
 use serde::Deserialize;
-use tokio::runtime::Builder;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
@@ -72,10 +73,11 @@ async fn write_honors_explicit_bloom_configuration_in_file_metadata() -> Result<
 #[tokio::test]
 async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failure> {
     let mut buffer = Vec::new();
-    let rejected = Failure::Tables(RecordError::KeyColumn { column: "input failure".to_owned() });
+    let column = "input failure";
+    let rejected = Failure::Record(RecordError::KeyColumn { column: column.to_owned() });
     let chunks = stream::iter([Ok(Vec::<Sample>::new()), Err(rejected)]);
     let got = write::<Sample, _, _, Failure>(&mut buffer, chunks, None).await;
-    assert_matches!(got, Err(Failure::Tables(RecordError::KeyColumn { column })) if column == "input failure");
+    assert_matches!(got, Err(Failure::Record(RecordError::KeyColumn { column: refused })) if refused == column);
     Ok(())
 }
 
@@ -83,7 +85,7 @@ async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failur
 async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
     let batch = RecordBatch::try_from_iter([("count", Arc::new(Int32Array::from(vec![1, 2])) as ArrayRef), ("extra", Arc::new(StringArray::from(vec!["a", "b"])) as ArrayRef)])?;
     let builder = ParquetRecordBatchStreamBuilder::new(parquet_batch(&batch, None)?.0).await?;
-    assert_refused!(read::<Sample, _>(builder).err(), [("id", RecordError::Absent), ("recorded_at", RecordError::Absent), ("span", RecordError::Absent), ("tags", RecordError::Absent)]);
+    assert_refused!(read::<Sample, _>(builder).map(|_| ()), [("id", RecordError::Absent), ("recorded_at", RecordError::Absent), ("span", RecordError::Absent), ("tags", RecordError::Absent)]);
     Ok(())
 }
 
@@ -105,13 +107,15 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
     assert_eq!(metadata.file_metadata().num_rows(), 1);
     assert_matches!(metadata.row_group(0).column(0).bloom_filter_offset(), Some(_), "default write creates UUID bloom filter");
     assert_eq!(metadata.row_group(0).column(3).bloom_filter_offset(), None);
-    let batches = ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes))?.build()?.collect::<Result<Vec<_>, _>>()?;
-    let batch = &batches[0];
-    assert_eq!(batch.column(0).as_fixed_size_binary().iter().collect::<Vec<_>>(), [Some(id.as_slice())]);
-    assert_eq!(batch.column(1).as_primitive::<TimestampNanosecondType>().iter().collect::<Vec<_>>(), [Some(123_456_789)]);
-    assert_eq!(batch.column(2).as_primitive::<Float64Type>().iter().collect::<Vec<_>>(), [Some(-3.75)]);
-    assert_eq!(batch.column(3).as_string::<i32>().iter().collect::<Vec<_>>(), [None]);
-    assert_eq!(batch.column(4).as_list::<i32>().value(0).as_primitive::<Int32Type>().iter().collect::<Vec<_>>(), [Some(12), Some(-8)]);
+    let tags = [12, -8];
+    let expected = RecordBatch::try_new(Sample::schema(), vec![
+        Arc::new(FixedSizeBinaryArray::try_from_iter([id].into_iter())?),
+        Arc::new(TimestampNanosecondArray::from_iter_values([123_456_789]).with_timezone("UTC")),
+        Arc::new(Float64Array::from_iter_values([-3.75])),
+        Arc::new(StringArray::from_iter([None::<&str>])),
+        Arc::new(ListArray::try_new(Arc::new(Field::new_list_field(DataType::Int32, false)), OffsetBuffer::from_lengths([tags.len()]), Arc::new(Int32Array::from_iter_values(tags)), None)?),
+    ])?;
+    assert_eq!(ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes))?.build()?.collect::<Result<Vec<_>, _>>()?, [expected]);
     Ok(())
 }
 
@@ -120,8 +124,7 @@ fn parquet_preserves_row_order_across_uneven_and_empty_chunks(
     #[strategy = proptest::collection::vec(proptest::collection::vec(sample_strategy(), 0..7), 0..8)] chunks: Vec<Vec<Result<Sample, jiff::Error>>>,
 ) -> proptest::test_runner::TestCaseResult {
     let chunks = chunks.into_iter().map(|chunk| chunk.into_iter().collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?;
-    let runtime = Builder::new_current_thread().build()?;
-    let loaded = runtime.block_on(async {
+    let loaded = block_on(async {
         let mut buffer = Vec::new();
         write::<Sample, _, _, RecordError>(&mut buffer, stream::iter(chunks.iter().map(|chunk| Ok(chunk.as_slice()))), None).await?;
         let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;

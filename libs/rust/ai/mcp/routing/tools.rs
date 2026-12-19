@@ -2,7 +2,7 @@ use core::future::ready;
 use core::iter;
 use core::pin::pin;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use futures::future::{BoxFuture, Either, OptionFuture};
@@ -19,11 +19,11 @@ use rmcp::model::{
     CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, CreateTaskResult, ElicitRequest, ElicitRequestParams, ElicitationAction, ElicitationSchema, InputRequest,
     InputRequiredResult, JsonObject, object,
 };
-use rmcp::service::{ElicitationSafe, RequestContext};
+use rmcp::service::{ElicitationSafe, Peer, RequestContext};
 use rmcp::task_manager::{TaskContext, TaskExit, TaskOptions};
 use rmcp::{ErrorData, RoleServer, ServiceError};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time;
@@ -34,18 +34,32 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 use validated::Validated;
 
-use super::{DeclarationError, Router, RouterError, Server};
+use super::{Catalog, DeclarationError, Router, RouterError, Server};
 use crate::Progress;
 use crate::errors::{ToolError, fail};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize, derive_more::Display)]
+#[serde(untagged)]
+enum Constant {
+    Text(String),
+    Json(Value),
+}
+
+impl Constant {
+    fn present<'de, D>(deserializer: D) -> Result<Option<Self>, D::Error>
+    where D: Deserializer<'de> {
+        Self::deserialize(deserializer).map(Some)
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 struct PropertySchema {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
-    #[serde(rename = "const", skip_serializing_if = "Option::is_none")]
-    constant: Option<String>,
+    #[serde(rename = "const", default, deserialize_with = "Constant::present", skip_serializing_if = "Option::is_none")]
+    constant: Option<Constant>,
     #[serde(flatten)]
     rest: JsonObject,
 }
@@ -54,11 +68,11 @@ struct PropertySchema {
 struct Branch {
     properties: BTreeMap<String, PropertySchema>,
     required: BTreeSet<String>,
-    tags: BTreeMap<String, PropertySchema>,
+    tags: BTreeMap<String, (Constant, Option<String>)>,
 }
 
 impl Branch {
-    fn constant(&self, key: &str) -> Option<&String> { self.tags.get(key)?.constant.as_ref() }
+    fn constant(&self, key: &str) -> Option<&Constant> { self.tags.get(key).map(|(constant, _)| constant) }
 }
 
 #[derive(Default, Serialize)]
@@ -75,7 +89,7 @@ struct FlatSchema {
 impl FlatSchema {
     fn new(name: &str, branches: &[Branch], cardinalities: &HashMap<&String, usize>) -> Self {
         let holding = branches.iter().filter_map(|branch| branch.properties.get(name).map(|schema| (branch, schema))).collect_vec();
-        let schemas = holding.iter().map(|&(_, schema)| schema).unique();
+        let mut schemas = holding.iter().map(|&(_, schema)| schema).unique();
         let scope = holding
             .iter()
             .flat_map(|(branch, _)| branch.tags.keys())
@@ -91,8 +105,12 @@ impl FlatSchema {
             schemas.clone().cloned().map(|schema| PropertySchema { description: iter::chain(lead.clone(), schema.description).reduce(|prefix, text| format!("{prefix}: {text}")), ..schema });
         match holding.iter().map(|(branch, _)| branch.tags.get(name)).collect::<Option<Vec<_>>>() {
             Some(tags) => Self {
-                one_of: tags.into_iter().unique().cloned().collect(),
-                schema: schemas.map(|schema| PropertySchema { description: None, constant: None, ..schema.clone() }).next().unwrap_or_default(),
+                one_of: tags
+                    .into_iter()
+                    .unique()
+                    .map(|(constant, description)| PropertySchema { description: description.clone(), constant: Some(constant.clone()), ..PropertySchema::default() })
+                    .collect(),
+                schema: schemas.next().map_or_default(|schema| PropertySchema { description: None, constant: None, rest: schema.rest.clone() }),
                 ..Self::default()
             },
             None => described.unique().exactly_one().map_or_else(|rows| Self { any_of: rows.collect(), ..Self::default() }, |schema| Self { schema, ..Self::default() }),
@@ -142,20 +160,26 @@ pub(super) struct ToolCall {
 }
 
 impl ToolCall {
-    fn start<A>(server: &Router<A>, tools: Arc<ToolRouter<A>>, request: CallToolRequestParams, context: &RequestContext<RoleServer>, destructive: bool) -> Self
+    fn start<A>(server: &Router<A>, tools: Arc<Catalog<ToolRouter<A>>>, request: CallToolRequestParams, context: &RequestContext<RoleServer>, destructive: bool) -> Self
     where A: Server {
         let progress = Progress::default();
         let (asked, questions) = mpsc::unbounded_channel();
         let mut called = context.clone();
         called.ct = CancellationToken::new();
         called.extensions.insert(progress.clone());
-        called.extensions.insert(Elicitation { context: called.clone(), asked: (!crate::hub::uses_legacy_lifecycle(context)).then_some(asked) });
+        let elicitation = context
+            .client_capabilities()
+            .and_then(|capabilities| capabilities.elicitation)
+            .as_ref()
+            .filter(|capability| capability.supports_form())
+            .map(|_| context.protocol_version().filter(|version| !version.has_initialize()).map_or_else(|| Input::Peer(context.peer.clone()), |_| Input::Response(asked)));
+        called.extensions.insert(Elicitation(elicitation));
         let released = called.ct.clone().drop_guard();
         let left = destructive.then(|| called.ct.clone());
         let app = server.app.clone();
         let tool = request.name.clone();
         let arguments = request.arguments.clone();
-        let operation = async move { tools.call(ToolCallContext::new(&app, request, called)).await };
+        let operation = async move { tools.router.call(ToolCallContext::new(&app, request, called)).await };
         let call = match left {
             None => operation.boxed(),
             Some(cancellation) => {
@@ -198,12 +222,12 @@ impl ToolCall {
         let mut settled = pin!(async {
             let completed = tokio::select! {
                 biased;
-                completed = &mut call => completed,
                 () = task.cancelled() => {
                     drop(released);
                     destructive.ok_or(TaskExit::Cancelled)?;
                     call.await
                 }
+                completed = &mut call => completed,
             };
             match completed? {
                 CallToolResponse::Complete(result) => Ok(result),
@@ -233,21 +257,23 @@ pub enum Violation {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
-pub struct Elicitation {
-    context: RequestContext<RoleServer>,
-    asked: Option<mpsc::UnboundedSender<(String, Question)>>,
+enum Input {
+    Peer(Peer<RoleServer>),
+    Response(mpsc::UnboundedSender<(String, Question)>),
 }
+
+#[derive(Clone, Debug)]
+pub struct Elicitation(Option<Input>);
 
 impl Elicitation {
     pub async fn elicit<T>(&self, message: impl Into<String>) -> Result<T, RouterError>
     where T: ElicitationSafe + DeserializeOwned {
         let requested_schema = ElicitationSchema::from_type::<T>().map_err(|source| RouterError::Form { source })?;
-        let supported = self.context.client_capabilities().and_then(|capabilities| capabilities.elicitation).is_some_and(|modes| modes.form.is_some() || modes.url.is_none());
-        supported.ok_or(RouterError::Unsupported)?;
+        let input = self.0.as_ref().ok_or(RouterError::Unsupported)?;
         let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.into(), requested_schema };
-        let result = match &self.asked {
-            None => self.context.peer.create_elicitation(params).await.map_err(|source| RouterError::Service { source })?,
-            Some(asked) => {
+        let result = match input {
+            Input::Peer(peer) => peer.create_elicitation(params).await.map_err(|source| RouterError::Service { source })?,
+            Input::Response(asked) => {
                 let (responder, answered) = oneshot::channel();
                 let question = Question { request: InputRequest::Elicitation(ElicitRequest::new(params)), responder };
                 asked.send((Uuid::new_v4().to_string(), question)).map_err(|mpsc::error::SendError(_)| RouterError::Abandoned)?;
@@ -270,10 +296,7 @@ where A: Send + Sync + 'static {
             serde_path_to_error::deserialize::<_, PropertySchema>(declared).map(|schema| (name.clone(), PropertySchema { description: schema.description.or_else(|| inherited.clone()), ..schema }))
         });
         let properties = decoded.collect::<Result<BTreeMap<_, _>, _>>()?;
-        let tags = properties
-            .iter()
-            .filter_map(|(name, schema)| Some((name.clone(), PropertySchema { description: node.description.clone(), constant: Some(schema.constant.clone()?), rest: JsonObject::new() })))
-            .collect();
+        let tags = properties.iter().filter_map(|(name, schema)| Some((name.clone(), (schema.constant.clone()?, node.description.clone())))).collect();
         let own = Branch { properties, required: node.required.clone(), tags };
         let unions = [&node.one_of, &node.any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter().map(branched).flatten_ok().collect());
         let factors = iter::once(Ok(vec![own])).chain(node.all_of.iter().map(branched)).chain(unions).collect::<Result<Vec<Vec<_>>, _>>()?;
@@ -322,7 +345,7 @@ where A: Send + Sync + 'static {
         .map(|root| -> Result<_, serde_path_to_error::Error<serde_json::Error>> {
             let node = serde_path_to_error::deserialize::<_, Node>(&root)?;
             let branches = branched(&node)?;
-            let cardinalities = branches.iter().flat_map(|branch| &branch.tags).map(|(key, tag)| (key, &tag.constant)).unique().counts_by(|(key, _)| key);
+            let cardinalities = branches.iter().flat_map(|branch| &branch.tags).map(|(name, (constant, _))| (name, constant)).unique().counts_by(|(key, _)| key);
             let names = branches.iter().flat_map(|branch| branch.properties.keys()).unique();
             let properties = names
                 .map(|name| serde_path_to_error::serialize(&FlatSchema::new(name, &branches, &cardinalities), serde_json::value::Serializer).map(|schema| (name.clone(), schema)))
@@ -354,7 +377,7 @@ where A: Send + Sync + 'static {
                 .iter()
                 .filter(|error| matches!(error.kind(), ValidationErrorKind::OneOfNotValid { .. } | ValidationErrorKind::AnyOf { .. }))
                 .map(|error| error.instance_path().clone())
-                .collect_vec();
+                .collect::<HashSet<_>>();
             let violations = errors
                 .into_iter()
                 .filter(|error| !matches!(error.kind(), ValidationErrorKind::UnevaluatedProperties { .. }) || !unioned.contains(error.instance_path()))
@@ -373,9 +396,9 @@ where A: Send + Sync + 'static {
 pub(super) async fn call<A>(server: &Router<A>, mut request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData>
 where A: Server {
     let tools = server.routers.tools.load_full().ok_or_else(ErrorData::method_not_found::<CallToolRequestMethod>)?;
-    let declared = tools.get(&request.name).ok_or_else(|| RouterError::ToolNotFound {
+    let declared = tools.router.get(&request.name).ok_or_else(|| RouterError::ToolNotFound {
         tool: request.name.clone(),
-        nearest: rank_nearest(&request.name, tools.map.keys().filter(|name| tools.has_route(name))).into_iter().cloned().collect(),
+        nearest: rank_nearest(&request.name, tools.router.map.keys().filter(|name| tools.router.has_route(name))).into_iter().cloned().collect(),
     })?;
     let destructive = declared.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive());
     let resuming = request.request_state.is_some();
@@ -394,13 +417,13 @@ where A: Server {
         .relay(&context, async {
             tokio::select! {
                 biased;
+                () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
                 Some(()) = OptionFuture::from(task_after.map(time::sleep)) => {
                     let options = TaskOptions::default().with_ttl_ms(server.retention.as_millis().saturating_cast::<u64>());
-                    Ok(CreateTaskResult::new(server.tasks.spawn(options, |task: TaskContext| server.routers.tracker.track_future(running.tasked(task)).boxed())).into())
+                    Ok(CreateTaskResult::new(server.tasks.spawn(options, |task: TaskContext| server.routers.tracker.track_future(running.tasked(task)).in_current_span().boxed())).into())
                 }
                 None | Some(1..) = OptionFuture::from(running.pending.is_empty().then_some(running.questions.recv_many(&mut asked, usize::MAX))) => Ok(running.pause(server, asked).into()),
                 completed = &mut running.call => completed,
-                () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
             }
         })
         .await

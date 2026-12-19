@@ -116,11 +116,11 @@ fn set_fields_removes_only_requested_application_and_accumulates_invalid_page_in
     let retained = BTreeMap::from([(Arc::from("number"), Arc::from("17"))]);
     let replacement = BTreeMap::from([(Arc::from("updated"), Arc::from("value"))]);
     let with_fields = set_fields(&doc, "app", [(0, initial.clone()), (0, replacement.clone())], now)?;
-    assert_eq!(fields(&with_fields, "app")?, vec![replacement]);
+    assert_eq!(fields(&with_fields, "app")?, [replacement]);
     let with_both = set_fields(&with_fields, "other", [(0, retained.clone())], now)?;
     let cleared = set_fields(&with_both, "app", [(0, initial), (0, BTreeMap::new())], now)?;
-    assert_eq!(fields(&cleared, "app")?, vec![BTreeMap::new()]);
-    assert_eq!(fields(&cleared, "other")?, vec![retained]);
+    assert_eq!(fields(&cleared, "app")?, [BTreeMap::new()]);
+    assert_eq!(fields(&cleared, "other")?, [retained]);
 
     let refused = set_fields(&doc, "app", [(3, BTreeMap::new()), (5, BTreeMap::new())], now);
     assert_matches!(refused.err(), Some(PdfError::Refused(errors)) if matches!(errors.as_ref(), [

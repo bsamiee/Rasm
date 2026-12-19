@@ -1,3 +1,4 @@
+use core::cell::OnceCell;
 use core::fmt::NumBuffer;
 use core::iter;
 use std::collections::HashMap;
@@ -110,7 +111,10 @@ where
     let slots = nodes
         .iter()
         .map(|(&index, &Node { extent, .. })| {
-            let size = if hierarchy.is_cluster(index) { Size::ZERO } else { extent.into_inner() };
+            let size = match titles.get(&index) {
+                Some(_) => Size::ZERO,
+                None => extent.into_inner(),
+            };
             (index, place(index.index(), size))
         })
         .collect::<HashMap<_, _>>();
@@ -139,6 +143,11 @@ where
     let placed = |slot| layered.node_label_by_ix(slot).and_then(|label| label.x.zip(label.y).map(|center| Rect::from_center_size(center, (label.width, label.height))));
     let frames = slots.into_iter().filter_map(|(index, slot)| placed(slot).map(|frame| (index, (frame, title_slots.get(&index).copied().and_then(placed))))).collect::<HashMap<_, _>>();
     let shaped = |member: NodeIndex| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape));
+    let outlines = ranked.iter().flat_map(|&((_, source, target, _), ..)| [source, target]).unique().map(|index| (index, OnceCell::new())).collect::<HashMap<_, _>>();
+    let outline = |member| {
+        let (frame, shape) = shaped(member)?;
+        Some(outlines.get(&member)?.get_or_init(|| shape.outline(frame)))
+    };
     let beside = |rect: Rect, label: &EdgeLabel| {
         let shift = match layered.graph().rankdir {
             RankDir::TB | RankDir::BT => Vec2::new(label.labeloffset + rect.width() / 2.0, 0.0),
@@ -152,8 +161,8 @@ where
     };
     let spread = offsets(layered.graph().edgesep, &direct);
     let clipped = |points: &[Point], source: &BezPath, target: &BezPath| {
-        let crossed = |outline: &BezPath, outside: usize, inside: Option<usize>| {
-            points.get(outside).zip(inside.and_then(|inside| points.get(inside))).and_then(|(&outer, &inner)| crossing(outline, Line::new(outer, inner)))
+        let crossed = |boundary: &BezPath, outside: usize, inside: Option<usize>| {
+            points.get(outside).zip(inside.and_then(|inside| points.get(inside))).and_then(|(&outer, &inner)| crossing(boundary, Line::new(outer, inner)))
         };
         match (points.iter().position(|&point| !source.contains(point)), points.iter().rposition(|&point| !target.contains(point))) {
             (Some(exit), Some(entry)) if exit <= entry =>
@@ -165,13 +174,13 @@ where
         .iter()
         .filter_map(|&((index, source, target, Edge { label, interpolation, .. }), tail, head, slot)| {
             let laid = layered.edge_label_by_ix(slot)?;
-            let (((source_frame, source_shape), (target_frame, target_shape)), ((tail_frame, _), (head_frame, _))) = shaped(source).zip(shaped(target)).zip(shaped(tail).zip(shaped(head)))?;
+            let (tail_frame, head_frame) = (frames.get(&tail)?.0, frames.get(&head)?.0);
             let bends = laid.points.iter().map(|&dugong::Point { x, y }| Point::new(x, y)).dropping(1).dropping_back(1);
             let points = iter::once(tail_frame.center()).chain(bends).chain(iter::once(head_frame.center())).collect::<Vec<_>>();
             Some((
                 index,
                 (
-                    interpolation.path(&clipped(&points, &source_shape.outline(source_frame), &target_shape.outline(target_frame))),
+                    interpolation.path(&clipped(&points, outline(source)?, outline(target)?)),
                     label.zip(laid.x.zip(laid.y)).map(|(Label { extent, .. }, center)| Rect::from_center_size(center, extent.into_inner())),
                 ),
             ))

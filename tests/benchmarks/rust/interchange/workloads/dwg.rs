@@ -5,13 +5,13 @@ use std::io::Cursor;
 use acadrust::entities::{EntityType, Insert, Line, Spline, SplineFlags, Viewport};
 use acadrust::objects::{ObjectType, PlotPaperUnits};
 use acadrust::tables::BlockRecord;
-use acadrust::{CadDocument, DwgReadOptions, DxfVersion, Vector3};
+use acadrust::{CadDocument, DwgReadOptions, DwgReader, DwgWriter, DxfVersion, Vector3};
 use itertools::{Itertools as _, iproduct};
-use kurbo::{PathEl, Rect, Shape as _};
+use kurbo::{Affine, PathEl, Point, Rect, Shape as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_drawing::pages::Layer;
 use rasm_drawing::{Element, Path, PositiveLength};
-use rasm_dwg::{Authoring, Format, Projection, Reading, Unit, layouts};
+use rasm_dwg::{Authoring, Projection, Unit, layouts};
 use strum::VariantArray as _;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
@@ -100,7 +100,7 @@ impl Mix {
         let unit = Unit::Millimeters;
         document.header.insertion_units = unit as i16;
         document.header.measurement = unit.measurement() as i16;
-        document.reserve_entities(must(usize::try_from(model)));
+        document.reserve_entities(must(usize::try_from(model + viewports)) + self.block.len() + 2);
         let block = BlockRecord { handle: document.allocate_handle(), block_entity_handle: document.allocate_handle(), block_end_handle: document.allocate_handle(), ..BlockRecord::new(BLOCK) };
         let owner = block.handle;
         document.block_records.add_or_replace(block);
@@ -132,35 +132,35 @@ impl Mix {
             EntityType::Viewport(Box::new(Viewport { id: 1, ..Viewport::with_size(Vector3::new(PAPER_SIZE[0] / 2.0, PAPER_SIZE[1] / 2.0, 0.0), PAPER_SIZE[0], PAPER_SIZE[1]) })),
             PAPER,
         ));
-        frames(viewports).zip(2..).for_each(|([x, y, width, height], id)| {
-            let detail = Viewport { id, view_center: Vector3::new(span / 2.0, 2.0, 0.0), view_height: span, ..Viewport::with_size(Vector3::new(x, y, 0.0), width, height) };
+        frames(viewports).zip(2..).for_each(|((center, size), id)| {
+            let detail = Viewport { id, view_center: Vector3::new(span / 2.0, 2.0, 0.0), view_height: span, ..Viewport::with_size(Vector3::new(center.x, center.y, 0.0), size.width, size.height) };
             _ = must(document.add_entity_to_layout(EntityType::Viewport(Box::new(detail)), PAPER));
         });
         _ = must(document.add_entity_to_layout(EntityType::Line(Line::from_coords(10.0, 10.0, 0.0, 410.0, 10.0, 0.0)), PAPER));
-        let mut sink = Cursor::new(Vec::new());
-        must(Format::Dwg.write(&document, |_| false, &mut sink));
-        must(Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. }.read(Cursor::new(sink.into_inner()))).document
+        let mut stream = Cursor::new(Vec::new());
+        must(DwgWriter::write_to_writer(&mut stream, &document));
+        stream.set_position(0);
+        must(DwgReader::from_stream_with_options(stream, DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }).read())
     }
+}
 
-    fn traced(self, model: u32, layers: &[Layer]) -> Result<u64, Refused> {
-        let found = strokes(layers).process_results(|paths| {
-            paths
-                .map(|(path, bounds)| {
-                    let commands = path.elements();
-                    let stroke = match (commands.iter().any(|command| matches!(command, PathEl::CurveTo(..))), commands.len()) {
-                        (true, _) => Stroke::Arc,
-                        (false, 0..=2) => Stroke::Line,
-                        (false, _) => Stroke::Spline,
-                    };
-                    (stroke, bounds)
-                })
-                .sorted_by(ordered)
-        })?;
-        let expected = self.strokes(model).sorted_by(ordered);
-        Refused::equal(found.len(), expected.len(), "stroke count with inserts expanded")?;
-        iter::zip(found.as_slice(), expected).try_for_each(|(&(stroke, bounds), (wanted, bound))| Refused::unless(stroke == wanted && close(bounds, bound), "stroke kind and curve bounds"))?;
-        Ok(digest(found.flat_map(|(stroke, bounds)| [f64::from(stroke as u8), bounds.x0, bounds.y0, bounds.x1, bounds.y1]).map(|value| ((value * 10.0).round() + 0.0).to_le_bytes())))
-    }
+fn traced(expected: &[(Stroke, Rect)], layers: &[Layer]) -> Result<u64, Refused> {
+    let found = strokes(layers).process_results(|paths| {
+        paths
+            .map(|(path, bounds)| {
+                let commands = path.elements();
+                let stroke = match commands {
+                    _ if commands.iter().any(|command| matches!(command, PathEl::CurveTo(..))) => Stroke::Arc,
+                    [] | [_] | [_, _] => Stroke::Line,
+                    _ => Stroke::Spline,
+                };
+                (stroke, bounds)
+            })
+            .sorted_by(ordered)
+    })?;
+    Refused::equal(found.len(), expected.len(), "stroke count with inserts expanded")?;
+    iter::zip(found.as_slice(), expected).try_for_each(|(&(stroke, bounds), &(wanted, bound))| Refused::unless(stroke == wanted && close(bounds, bound), "stroke kind and curve bounds"))?;
+    Ok(digest(found.flat_map(|(stroke, bounds)| [f64::from(stroke as u8), bounds.x0, bounds.y0, bounds.x1, bounds.y1]).map(|value| ((value * 10.0).round() + 0.0).to_le_bytes())))
 }
 
 #[derive(Clone)]
@@ -207,7 +207,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         |drafted| drafted.projection.layers(&mut drafted.document),
         |drafted, found| {
             let (_, layers) = found.as_ref().map_err(Refused::joining("DWG linework"))?;
-            drafted.mix.traced(drafted.model, layers)
+            traced(drafted.mix.strokes(drafted.model).sorted_by(ordered).as_slice(), layers)
         },
     )
     .chain(Case::mutating(
@@ -222,12 +222,13 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(page.viewports.len(), must(usize::try_from(drafted.viewports)), "one projected viewport per detail viewport")?;
             let (_, border) = strokes(&page.layers).exactly_one().ok().or_refuse("one paper border stroke")??;
             Refused::unless(close(border, Rect::new(10.0, PAPER_SIZE[1] - 10.0, 410.0, PAPER_SIZE[1] - 10.0)), "paper border")?;
+            let expected = drafted.mix.strokes(drafted.model).sorted_by(ordered);
+            let paper = Affine::translate((0.0, PAPER_SIZE[1])) * Affine::FLIP_Y;
             iter::zip(&page.viewports, frames(drafted.viewports))
-                .map(|(viewport, [x, y, width, height])| {
+                .map(|(viewport, (center, size))| {
                     let clip = viewport.boundary.as_ref().or_refuse("viewport clip")?.bounding_box();
-                    let framed = Rect::new(x - width / 2.0, PAPER_SIZE[1] - (y + height / 2.0), x + width / 2.0, PAPER_SIZE[1] - (y - height / 2.0));
-                    Refused::unless(close(clip, framed), "viewport clip on its paper frame")?;
-                    drafted.mix.traced(drafted.model, &viewport.layers)
+                    Refused::unless(close(clip, paper.transform_rect_bbox(Rect::from_center_size(center, size))), "viewport clip on its paper frame")?;
+                    traced(expected.as_slice(), &viewport.layers)
                 })
                 .process_results(|traced| digest(traced.map(u64::to_le_bytes)))
         },
@@ -265,11 +266,12 @@ fn station(index: u32) -> f64 { 10.0 * f64::from(index) }
 
 fn projection() -> Projection { Projection { tolerance: must(StrictlyPositiveFinite::new(TOLERANCE)), .. } }
 
-fn frames(viewports: u32) -> impl Iterator<Item = [f64; 4]> {
+fn frames(viewports: u32) -> impl Iterator<Item = (Point, kurbo::Size)> {
     let root = viewports.isqrt();
     let columns = root + u32::from(root * root < viewports);
     let (width, height) = ((PAPER_SIZE[0] - 20.0) / f64::from(columns), (PAPER_SIZE[1] - 40.0) / f64::from(viewports.div_ceil(columns)));
-    (0..viewports).map(move |index| [(f64::from(index % columns) + 0.5).mul_add(width, 10.0), (f64::from(index / columns) + 0.5).mul_add(height, 20.0), width - 10.0, height - 10.0])
+    let size = kurbo::Size::new(width - 10.0, height - 10.0);
+    (0..viewports).map(move |index| (Point::new((f64::from(index % columns) + 0.5).mul_add(width, 10.0), (f64::from(index / columns) + 0.5).mul_add(height, 20.0)), size))
 }
 
 fn strokes(layers: &[Layer]) -> impl Iterator<Item = Result<(&Path, Rect), Refused>> {

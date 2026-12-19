@@ -7,8 +7,8 @@ use petgraph::Directed;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::{EdgeRef, IntoEdgeReferences as _};
 use proptest::test_runner::TestCaseError;
-use proptest::{prop_assert_eq, property_test};
-use rasm_graphs::networks::paths::{Catchment, catchment};
+use proptest::{prop_assert, prop_assert_eq, property_test};
+use rasm_graphs::networks::paths::{Catchment, Paths, route, segments};
 use typed_floats::as_const;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
@@ -20,13 +20,12 @@ use crate::Failure;
 #[test]
 fn radius_rejects_cheaper_queued_path_without_losing_feasible_successors() -> Result<(), Failure> {
     let network = graph::<_, Directed>(5, [(0, 1, (5_u16, 1_u16)), (0, 2, (1, 1)), (2, 1, (1, 2)), (1, 3, (1, 1)), (3, 4, (1, 1))]);
-    let got = catchment(&network, NodeIndex::new(0), |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment {
-        radius: Some(PositiveFinite::from(2_u16)),
-        ..
-    })?;
-    assert_eq!(got.keys().map(|node| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2, 3]));
-    assert_eq!(got[&NodeIndex::new(3)].distance.to_bits(), 6.0_f64.to_bits());
-    assert_eq!(got[&NodeIndex::new(3)].extent.to_bits(), 2.0_f64.to_bits());
+    let mut search = Paths::new(&network);
+    let got = search
+        .catchment(NodeIndex::new(0), |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment { radius: Some(PositiveFinite::from(2_u16)), .. })?;
+    let target = got.get(NodeIndex::new(3)).ok_or(Location::caller())?;
+    assert_eq!(got.into_iter().map(|(node, _)| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2, 3]));
+    assert_eq!([target.distance, target.extent].map(f64::to_bits), [6.0_f64, 2.0].map(f64::to_bits));
     Ok(())
 }
 
@@ -36,8 +35,10 @@ fn radius_rejects_cheaper_queued_path_without_losing_feasible_successors() -> Re
 #[case::at_relative_limit(Some(0.05), 2.0, &[2, 3])]
 fn tolerance_retains_eligible_paths_without_changing_minimum_cost(#[case] tolerance: Option<f64>, #[case] paths: f64, #[case] predecessors: &[usize]) -> Result<(), Failure> {
     let network = positive_graph::<Directed>(4, [(0, 1, 4.0), (0, 2, 4.0), (1, 3, 6.0), (2, 3, 6.5)])?;
-    let reached = catchment(&network, NodeIndex::new(0), |edge| *edge.weight(), |_, cost| cost, Catchment { tolerance: tolerance.map(StrictlyPositiveFinite::new).transpose()?, .. })?;
-    let target = &reached[&NodeIndex::new(3)];
+    let target = Paths::new(&network)
+        .catchment(NodeIndex::new(0), |edge| *edge.weight(), |_, cost| cost, Catchment { tolerance: tolerance.map(StrictlyPositiveFinite::new).transpose()?, .. })?
+        .get(NodeIndex::new(3))
+        .ok_or(Location::caller())?;
     approx::assert_relative_eq!(target.distance, 10.0);
     approx::assert_relative_eq!(target.extent, 10.0);
     approx::assert_relative_eq!(target.paths, paths);
@@ -51,13 +52,14 @@ fn tolerance_retains_eligible_paths_without_changing_minimum_cost(#[case] tolera
 #[case::one_prefix_runs_out_of_room(Some(11.0), 1.0)]
 fn tolerated_prefixes_keep_their_extent_through_the_next_leg(#[case] radius: Option<f64>, #[case] paths: f64) -> Result<(), Failure> {
     let network = positive_graph::<Directed>(5, [(0, 1, 4.0), (0, 2, 4.0), (1, 3, 6.0), (2, 3, 6.5), (3, 4, 1.0)])?;
-    let reached = catchment(&network, NodeIndex::new(0), |edge| *edge.weight(), |_, cost| cost, Catchment {
+    let mut search = Paths::new(&network);
+    let reached = search.catchment(NodeIndex::new(0), |edge| *edge.weight(), |_, cost| cost, Catchment {
         radius: radius.map(PositiveFinite::new).transpose()?,
         tolerance: Some(as_const!(StrictlyPositiveFinite, 0.05)),
         ..
     })?;
-    approx::assert_relative_eq!(reached[&NodeIndex::new(3)].paths, 2.0);
-    let target = &reached[&NodeIndex::new(4)];
+    approx::assert_relative_eq!(reached.get(NodeIndex::new(3)).ok_or(Location::caller())?.paths, 2.0);
+    let target = reached.get(NodeIndex::new(4)).ok_or(Location::caller())?;
     approx::assert_relative_eq!(target.distance, 11.0);
     approx::assert_relative_eq!(target.extent, 11.0);
     approx::assert_relative_eq!(target.paths, paths);
@@ -68,23 +70,24 @@ fn tolerated_prefixes_keep_their_extent_through_the_next_leg(#[case] radius: Opt
 #[test]
 fn catchment_incoming_reverses_the_search_but_retains_original_edges() -> Result<(), Failure> {
     let network = positive_graph::<Directed>(3, [(0, 1, 2.0), (1, 2, 3.0)])?;
-    let reached = catchment(&network, NodeIndex::new(2), |edge| *edge.weight(), |_, cost| cost, Catchment { direction: petgraph::Direction::Incoming, .. })?;
-    approx::assert_relative_eq!(reached[&NodeIndex::new(0)].distance, 5.0);
-    assert_eq!(reached[&NodeIndex::new(0)].predecessors.iter().map(|edge| (edge.source(), edge.target(), edge.id())).collect::<Vec<_>>(), vec![(
-        NodeIndex::new(0),
-        NodeIndex::new(1),
-        EdgeIndex::new(0)
-    )]);
+    let reached = Paths::new(&network)
+        .catchment(NodeIndex::new(2), |edge| *edge.weight(), |_, cost| cost, Catchment { direction: petgraph::Direction::Incoming, .. })?
+        .get(NodeIndex::new(0))
+        .ok_or(Location::caller())?;
+    approx::assert_relative_eq!(reached.distance, 5.0);
+    assert_eq!(reached.predecessors.iter().map(|edge| (edge.source(), edge.target(), edge.id())).collect::<Vec<_>>(), vec![(NodeIndex::new(0), NodeIndex::new(1), EdgeIndex::new(0))]);
     Ok(())
 }
 
 #[test]
 fn route_chooses_the_cheapest_parallel_leg_and_returns_no_reverse_route() -> Result<(), Failure> {
     let network = positive_graph::<Directed>(3, [(0, 1, 9.0), (0, 1, 2.0), (1, 2, 3.0), (0, 2, 8.0)])?;
-    let route = rasm_graphs::networks::paths::route(&network, NodeIndex::new(0), |node| node == NodeIndex::new(2), |edge| *edge.weight(), |_| typed_floats::tf64::ZERO)?.ok_or(Location::caller())?;
-    approx::assert_relative_eq!(route.distance, 5.0);
-    assert_eq!(route.steps.iter().map(EdgeRef::id).collect::<Vec<_>>(), vec![EdgeIndex::new(1), EdgeIndex::new(2)]);
-    assert_eq!(rasm_graphs::networks::paths::route(&network, NodeIndex::new(2), |node| node == NodeIndex::new(0), |edge| *edge.weight(), |_| typed_floats::tf64::ZERO)?, None);
+    let [source, target] = [0, 2].map(NodeIndex::new);
+    let between = |from, to| route(&network, from, |node| node == to, |edge| *edge.weight(), |_| typed_floats::tf64::ZERO);
+    let forward = between(source, target)?.ok_or(Location::caller())?;
+    approx::assert_relative_eq!(forward.distance, 5.0);
+    assert_eq!(forward.steps.iter().map(EdgeRef::id).collect::<Vec<_>>(), [EdgeIndex::new(1), EdgeIndex::new(2)]);
+    assert_eq!(between(target, source)?, None);
     Ok(())
 }
 
@@ -96,7 +99,7 @@ fn route_chooses_the_cheapest_parallel_leg_and_returns_no_reverse_route() -> Res
 #[case::reversal(180.0, 2.0)]
 fn segment_turns_measure_angle_in_right_angle_units(#[case] degrees: f64, #[case] expected: f64) -> Result<(), Failure> {
     let network = graph::<_, Directed>(3, [(0, 1, 0.0), (1, 2, degrees.to_radians())]);
-    let segments = rasm_graphs::networks::paths::segments(&network, |edge| {
+    let segments = segments(&network, |edge| {
         let (sine, cosine) = edge.weight().sin_cos();
         [nalgebra::Unit::new_normalize(nalgebra::Vector2::new(cosine, sine)); 2]
     })?;
@@ -113,13 +116,14 @@ fn radius_pruning_uses_discovered_nodes_extent_even_when_distance_overflows() ->
     let largest_cost = as_const!(PositiveFinite, f64::MAX);
     let unit = PositiveFinite::from(1_u16);
     let network = graph::<_, Directed>(4, [(0, 1, (largest_cost, unit)), (1, 2, (largest_cost, unit)), (2, 3, (unit, unit))]);
-    let reached = catchment(&network, NodeIndex::new(0), |edge| edge.weight().0, |edge, _| edge.weight().1, Catchment {
+    let mut search = Paths::new(&network);
+    let reached = search.catchment(NodeIndex::new(0), |edge| edge.weight().0, |edge, _| edge.weight().1, Catchment {
         radius: Some(PositiveFinite::from(2_u16)),
         tolerance: Some(as_const!(StrictlyPositiveFinite, 0.1)),
         ..
     })?;
-    assert_eq!(reached.keys().map(|node| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2]));
-    let overflowed = &reached[&NodeIndex::new(2)];
+    let overflowed = reached.get(NodeIndex::new(2)).ok_or(Location::caller())?;
+    assert_eq!(reached.into_iter().map(|(node, _)| node.index()).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1, 2]));
     assert_eq!(overflowed.distance.to_bits(), f64::INFINITY.to_bits());
     approx::assert_relative_eq!(overflowed.extent, 2.0);
     approx::assert_relative_eq!(overflowed.paths, 1.0);
@@ -133,10 +137,11 @@ fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
 ) {
     let network = graph::<_, Directed>(5, edges);
     let origin = NodeIndex::new(0);
+    let mut search = Paths::new(&network);
     let reached =
-        catchment(&network, origin, |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment { radius: Some(PositiveFinite::from(radius)), .. })?;
+        search.catchment(origin, |edge| PositiveFinite::from(edge.weight().0), |edge, _| PositiveFinite::from(edge.weight().1), Catchment { radius: Some(PositiveFinite::from(radius)), .. })?;
     let mut pending = vec![(origin, 0_u32, 0_u32, 1_usize, None)];
-    let wanted = iter::from_fn(|| {
+    let mut wanted = iter::from_fn(|| {
         let (node, cost, extent, visited, last) = pending.pop()?;
         pending.extend(network.edges(node).filter_map(|edge| {
             let target = edge.target();
@@ -158,11 +163,11 @@ fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
             _ => (cost, extent, 1_u32, BTreeSet::from_iter(last)),
         })
     });
-    prop_assert_eq!(reached.keys().copied().collect::<BTreeSet<_>>(), wanted.keys().copied().collect::<BTreeSet<_>>());
-    wanted.into_iter().try_for_each(|(node, (cost, extent, count, predecessors))| {
-        let found = reached.get(&node).ok_or_else(|| TestCaseError::fail("bounded path missing"))?;
+    reached.into_iter().try_for_each(|(node, found)| {
+        let (cost, extent, count, predecessors) = wanted.remove(&node).ok_or_else(|| TestCaseError::fail(format!("unexpected reachable node {node:?}")))?;
         prop_assert_eq!([found.distance, found.extent, found.paths].map(f64::to_bits), [cost, extent, count].map(|value| f64::from(value).to_bits()));
         prop_assert_eq!(found.predecessors.iter().map(EdgeRef::id).collect::<BTreeSet<_>>(), predecessors);
         Ok(())
     })?;
+    prop_assert!(wanted.is_empty(), "bounded walks missing for {:?}", wanted.keys().collect::<Vec<_>>());
 }

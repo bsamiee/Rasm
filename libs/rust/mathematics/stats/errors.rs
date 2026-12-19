@@ -1,6 +1,5 @@
 use core::num::NonZero;
 
-use datasketches::error::Error;
 use nonempty_collections::NEVec;
 use statrs::distribution::StudentsTError;
 
@@ -53,8 +52,6 @@ pub enum StatsError {
     Degenerate { found: usize, sample: Sample },
     #[error("{0} is zero")]
     Zero(Moment),
-    #[error(transparent)]
-    Sketch(#[from] Error),
 }
 
 impl From<StatsError> for NEVec<StatsError> {

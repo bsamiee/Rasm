@@ -30,19 +30,31 @@ pub enum Format {
     Dot(Length),
 }
 
+pub trait Attributes<T> {
+    type Values<'value>: IntoIterator<Item = (Cow<'static, str>, Cow<'value, str>)>
+    where
+        T: 'value,
+        Self: 'value;
+
+    fn values<'value>(&'value self, value: &'value T) -> Self::Values<'value>;
+}
+
+impl<T, F> Attributes<T> for F
+where F: for<'value> Fn(&'value T) -> Vec<(Cow<'static, str>, Cow<'value, str>)>
+{
+    type Values<'value>
+        = Vec<(Cow<'static, str>, Cow<'value, str>)>
+    where
+        T: 'value,
+        Self: 'value;
+
+    fn values<'value>(&'value self, value: &'value T) -> Self::Values<'value> { self(value) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn write<N, E, Ty, W>(
-    format: Format,
-    node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
-    edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
-    drawing: &Drawing<N, E, Ty>,
-    mut writer: W,
-) -> Result<(), DrawingError>
-where
-    Ty: EdgeType,
-    W: io::Write,
-{
+pub fn write<N, E, Ty>(format: Format, node: &impl Attributes<N>, edge: &impl Attributes<E>, drawing: &Drawing<N, E, Ty>, writer: &mut dyn io::Write) -> Result<(), DrawingError>
+where Ty: EdgeType {
     match format {
         Format::GraphMl => graphml(node, edge, drawing, writer),
         Format::Dot(unit) => write!(writer, "{}", dot(unit, node, edge, drawing)?),
@@ -50,16 +62,8 @@ where
     .map_err(|source| DrawingError::Export { format, source })
 }
 
-fn graphml<N, E, Ty, W>(
-    node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
-    edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
-    drawing: &Drawing<N, E, Ty>,
-    writer: W,
-) -> io::Result<()>
-where
-    Ty: EdgeType,
-    W: io::Write,
-{
+fn graphml<N, E, Ty>(node: &impl Attributes<N>, edge: &impl Attributes<E>, drawing: &Drawing<N, E, Ty>, writer: &mut dyn io::Write) -> io::Result<()>
+where Ty: EdgeType {
     let corner = |keys: [&'static str; 4], rect: Rect| iter::zip(keys, [rect.x0, rect.y0, rect.width(), rect.height()]).map(|(key, value)| (key, value.to_string()));
     let labeled = move |label: Option<Rect>| label.into_iter().flat_map(move |rect| corner(["label_x", "label_y", "label_width", "label_height"], rect));
     let nodes = drawing
@@ -73,7 +77,7 @@ where
                         .chain(iter::once(("shape", shape.to_string())))
                         .chain(parent.map(|cluster| ("parent", format!("n{}", cluster.index()))))
                         .chain(labeled(*label)),
-                    node(weight),
+                    node.values(weight),
                 ),
             )
         })
@@ -83,7 +87,7 @@ where
         .edge_references()
         .map(|reference| {
             let Routed { weight, path, label } = reference.weight();
-            (reference, merged(iter::once(("path", path.to_svg())).chain(labeled(*label)), edge(weight)))
+            (reference, merged(iter::once(("path", path.to_svg())).chain(labeled(*label)), edge.values(weight)))
         })
         .collect::<Vec<_>>();
     let keys = nodes
@@ -95,7 +99,7 @@ where
         .enumerate()
         .map(|(index, key)| (key, format!("d{index}")))
         .collect::<BTreeMap<_, _>>();
-    let element = |xml: &mut Writer<W>, scope: &'static str, identity: &[(&str, &str)], attributes: &[(Cow<'static, str>, Cow<'_, str>)]| {
+    let element = |xml: &mut Writer<&mut dyn io::Write>, scope: &'static str, identity: &[(&str, &str)], attributes: &[(Cow<'static, str>, Cow<'_, str>)]| {
         xml.create_element(scope)
             .with_attributes(identity.iter().copied())
             .write_inner_content(|xml| {
@@ -131,21 +135,21 @@ where
         .map(|_| ())
 }
 
-fn merged<'value>(geometry: impl IntoIterator<Item = (&'static str, String)>, attributes: Vec<(Cow<'static, str>, Cow<'value, str>)>) -> Vec<(Cow<'static, str>, Cow<'value, str>)> {
-    let mut kept: Vec<_> = geometry.into_iter().filter(|&(key, _)| attributes.iter().all(|(name, _)| *name != key)).map(|(key, value)| (Cow::Borrowed(key), Cow::Owned(value))).collect();
-    kept.extend(attributes);
-    kept
+fn merged<'value>(
+    geometry: impl IntoIterator<Item = (&'static str, String)>,
+    attributes: impl IntoIterator<Item = (Cow<'static, str>, Cow<'value, str>)>,
+) -> Vec<(Cow<'static, str>, Cow<'value, str>)> {
+    let mut attributes = attributes.into_iter().collect::<Vec<_>>();
+    let provided = attributes.len();
+    geometry.into_iter().for_each(|(key, value)| {
+        attributes.extend(attributes[..provided].iter().all(|(name, _)| *name != key).then_some((Cow::Borrowed(key), Cow::Owned(value))));
+    });
+    attributes.rotate_left(provided);
+    attributes
 }
 
-fn dot<N, E, Ty>(
-    unit: Length,
-    node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
-    edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
-    drawing: &Drawing<N, E, Ty>,
-) -> Result<impl fmt::Display, DrawingError>
-where
-    Ty: EdgeType,
-{
+fn dot<'draw, N, E, Ty>(unit: Length, node: &'draw impl Attributes<N>, edge: &'draw impl Attributes<E>, drawing: &'draw Drawing<N, E, Ty>) -> Result<impl fmt::Display + 'draw, DrawingError>
+where Ty: EdgeType {
     const ARROW_GAP: (&str, f64) = ("none", 0.5);
     const ARROW_LENGTH: f64 = 10.0;
     const ARROW_MODIFIERS: [&str; 5] = ["o", "l", "r", "e", "half"];
@@ -258,7 +262,7 @@ where
         .edge_references()
         .map(|reference| {
             let Routed { weight, path, label } = reference.weight();
-            let given = edge(weight);
+            let given = edge.values(weight).into_iter().collect::<Vec<_>>();
             let [tail, head] = arrows(reference.id(), &given)?;
             let pos = path
                 .subpaths()
@@ -282,7 +286,7 @@ where
                     ("shape", shape.to_string()),
                     ("fixedsize", "true".to_owned()),
                 ],
-                node(weight),
+                node.values(weight),
             );
             writeln!(formatter, "    {} [{}]", index.index(), listed(&attributes))
         })?;

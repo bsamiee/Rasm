@@ -13,7 +13,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, AdtDef};
 
 use crate::definitions::{associated_trait, path};
-use crate::duplication::Bodies;
+use crate::duplication::equivalence::Bodies;
 use crate::gate::Gate;
 use crate::origins::{derived_impl, expanded_externally, exported};
 use crate::report::emit;

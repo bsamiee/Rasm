@@ -3,8 +3,7 @@ use core::f64::consts::{FRAC_PI_3, PI};
 
 use approx::assert_abs_diff_eq;
 use cavalier_contours::polyline::BooleanOp;
-use geo::Area;
-use itertools::Itertools as _;
+use geo::Area as _;
 use nalgebra::{Point2, Reflection2, Similarity2, Unit, Vector2};
 use proptest::{prop_assert, property_test};
 use rasm_planar_geometry::paths::{Closure, Polyline};
@@ -31,12 +30,12 @@ fn three_level_island_in_hole_region_preserves_nesting_and_winding_numbers() -> 
     let region = island_in_moat()?;
 
     assert_abs_diff_eq!(region.area(), 400.0 - 144.0 + 16.0, epsilon = 1.0e-9);
-    let polygons = region.polygons();
-    assert_eq!(polygons.len(), 2);
-    assert_eq!(polygons.iter().map(|(_, holes)| holes.len()).sum::<usize>(), 1);
+    assert_matches!(region.polygons().as_slice(), [(_, first), (_, second)] if first.len() + second.len() == 1);
     let converted = region.to_multi_polygon(as_const!(StrictlyPositiveFinite, 1.0e-3))?;
-    let areas = converted.iter().map(Area::unsigned_area).sorted_by(f64::total_cmp).collect_vec();
-    assert_abs_diff_eq!(areas.as_slice(), [16.0, 256.0].as_slice(), epsilon = 1.0e-9);
+    assert_eq!(converted.0.len(), 2);
+    let mut areas = [0, 1].map(|index| converted.0[index].unsigned_area());
+    areas.sort_unstable_by(f64::total_cmp);
+    assert_abs_diff_eq!(areas, [16.0, 256.0], epsilon = 1.0e-9);
 
     let winding = [8.0, 4.0, 0.0, 15.0, 10.0].map(|x| region.winding_number(Point2::new(x, 0.0), EPSILON));
     assert_eq!(winding, [Some(1), Some(0), Some(1), Some(0), None]);
@@ -54,7 +53,7 @@ fn winding_number_returns_none_for_non_finite_points(#[case] query: Point2<f64>)
 }
 
 #[test]
-fn owners_preserves_hole_tangent_to_exterior_at_segment_zero() -> Result<(), PlanarError> {
+fn region_retains_hole_tangent_to_exterior_at_segment_zero() -> Result<(), PlanarError> {
     let tangent_hole_cw = linear([(2.0, 10.0), (6.0, 10.0), (6.0, 6.0), (2.0, 6.0)], EPSILON)?;
     let region = Region::new([(rect(0.0, 0.0, 10.0, 10.0)?, [tangent_hole_cw])], EPSILON)?;
     assert_matches!(region.polygons().as_slice(), [(_, holes)] if holes.len() == 1, "tangent CW hole touching exterior on segment 0 must retain its owner");

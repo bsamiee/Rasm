@@ -1,7 +1,8 @@
 use core::iter;
 use std::sync::Arc;
 
-use hayro_syntax::object::dict::keys::{DEST_OUTPUT_PROFILE, INFO, METADATA, N, OUTPUT_CONDITION, OUTPUT_CONDITION_IDENTIFIER, OUTPUT_INTENT, OUTPUT_INTENTS, S, TYPE};
+use hayro_syntax::object::dict::keys::{DEST_OUTPUT_PROFILE, INFO, METADATA, N, OUTPUT_CONDITION, OUTPUT_CONDITION_IDENTIFIER, OUTPUT_INTENT, OUTPUT_INTENTS, RANGE, S, TYPE};
+use itertools::Itertools as _;
 use krilla::SerializeSettings;
 use krilla::configure::{Accessibility, Archival, ConfigurationBuilder, PdfVersion, ValidationError};
 use lopdf::{Dictionary, Object, Stream, dictionary, text_string};
@@ -10,6 +11,7 @@ use pdf_oxide::compliance::PdfXLevel;
 use xot::{Element, NameId, Node, Xot};
 
 use crate::conformance::{GTS_PDFX_VERSION, OutputIntent, PDFXID_NAMESPACE};
+use crate::objects::stream_content;
 use crate::{PdfError, Refusal};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -86,9 +88,23 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             Some(ProfileText::Description(description)) => description.ascii_string.as_str(),
             None => CUSTOM_CONDITION,
         };
-        let mut stream = Stream::new(dictionary! { N => 4 }, press.intent.data.to_vec());
-        stream.compress()?;
-        let destination = structure.try_add_object(Object::Stream(stream))?;
+        let existing_profile = structure
+            .objects
+            .iter()
+            .filter_map(|(&id, object)| match object {
+                Object::Stream(stream) if stream.dict.has(RANGE) && matches!(stream.dict.as_hashmap().get(N), Some(Object::Integer(4))) => Some((id, stream)),
+                _ => None,
+            })
+            .map(|(id, stream)| stream_content(stream).map(|bytes| (id, bytes)))
+            .process_results(|mut profiles| profiles.find(|(_, bytes)| bytes.as_ref() == press.intent.data.as_ref()).map(|(id, _)| id))?;
+        let destination = existing_profile.map_or_else(
+            || {
+                let mut stream = Stream::new(dictionary! { N => 4 }, press.intent.data.to_vec());
+                stream.compress()?;
+                structure.try_add_object(stream)
+            },
+            Ok,
+        )?;
         let described = [
             (OUTPUT_CONDITION_IDENTIFIER, text_string(CUSTOM_CONDITION)),
             (OUTPUT_CONDITION, text_string(condition)),
@@ -132,7 +148,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
                 .ok_or_else(|| PdfError::Named { name: Arc::from(xot.name_ns_str(name).0), refusal: Refusal::Metadata })
         };
         let metadata = structure.catalog()?.get(METADATA)?.as_reference()?;
-        let packet = structure.get_object(metadata)?.as_stream()?.get_plain_content()?;
+        let packet = stream_content(structure.get_object(metadata)?.as_stream()?)?;
         let mut xot = Xot::new();
         let document = xot.parse(str::from_utf8(&packet)?).map_err(xot::Error::from)?;
         let rdf = xot.add_namespace(RDF_NAMESPACE);

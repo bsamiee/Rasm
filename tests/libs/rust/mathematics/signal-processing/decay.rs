@@ -10,7 +10,7 @@ use uom::si::f64::Time;
 use uom::si::ratio::ratio;
 use uom::si::time::second;
 
-use crate::{close, series};
+use crate::fixtures::{close, series};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -15,7 +15,7 @@ use rstest::rstest;
 use typed_floats::as_const;
 
 use crate::errors::Failure;
-use crate::{Drafting, black_pen, glyph_run, glyph_texts, stroke_path};
+use crate::fixture::{Drafting, black_pen, glyph_run, glyph_texts, stroke_path};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

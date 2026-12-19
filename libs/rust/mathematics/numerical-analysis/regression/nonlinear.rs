@@ -126,12 +126,12 @@ where
         .collect::<Validated<(), _>>()
         .ok()?;
     let (function, scale) = options.loss.function();
+    let search = Constrained::new(Search { residual, jacobian }, ConstraintSet::new().with_bounds(BoxBounds::new(Some(lower.clone()), Some(upper.clone()))));
     let (failed, solved): (Vec<_>, Vec<_>) = starts
         .par_column_iter()
         .map(|start| {
-            let search = Constrained::new(Search { residual, jacobian }, ConstraintSet::new().with_bounds(BoxBounds::new(Some(lower.clone()), Some(upper.clone()))));
             let executor = Executor::from_start(
-                RobustLeastSquares::new(search, function).with_scale(scale),
+                RobustLeastSquares::new(&search, function).with_scale(scale),
                 TrustRegionReflective::new().with_relative_cost_change_tolerance(options.tolerance.get()),
                 start.into_owned(),
             )
@@ -200,11 +200,11 @@ where
         .map(|result| result.map_err(EstimationError::from))
         .collect::<Validated<(), _>>()
         .ok()?;
-    let scales = observations.scales();
-    let derivatives = differentiation(model, observations, &scales);
+    let scales = &observations.scales;
+    let derivatives = differentiation(model, observations, scales);
     let finite = |values: &DVector<f64>| values.iter().position(|entry| !entry.is_finite()).map_or(Ok(()), |point| Err(EstimationError::Model { point }));
     let residual = |point: &DVector<f64>| {
-        let values = DVector::from_iterator(scales.len(), residuals(model, &observations.sites, &observations.values, &scales, point.as_view()));
+        let values = DVector::from_iterator(scales.len(), residuals(model, &observations.sites, &observations.values, scales, point.as_view()));
         finite(&values).map(|()| values)
     };
     let (distinct, failures) = minima(space, &bounds(space), starts, options, hooks, &residual, &|point: &DVector<f64>| {
@@ -235,20 +235,23 @@ where
         .map(|result| result.map_err(EstimationError::from))
         .collect::<Validated<(), _>>()
         .ok()?;
-    let scales = observations.scales();
-    let target = DMatrix::from_fn(points, 1, |point, _| observations.values[(0, point)] * scales[point]);
+    let scales = &observations.scales;
+    let target = observations.weighted_targets();
     let projected = |shape: DVectorView<'_, f64>| {
         let basis = DMatrix::from_fn(points, model.terms(), |point, term| model.basis(observations.sites.column(point), shape.as_view(), term) * scales[point]);
         refused_slopes(&basis).next().transpose()?;
-        robust(&basis, &target, options, hooks).map(|solved| (basis, solved.parameters, solved.lambda))
+        robust(&basis, &target, options, hooks).map(|solved| (basis, solved))
     };
     let (function, scale) = options.loss.function();
     let rooted = |residual: f64| (SQRT_2 * function.evaluate_scaled(residual, scale).value.sqrt()).copysign(residual);
     let residual = |shape: &DVector<f64>| {
-        let (basis, coefficients, lambda) = projected(shape.as_view())?;
-        let lack = basis * &coefficients - &target;
+        let (basis, solved) = projected(shape.as_view())?;
+        let lack = match options.loss {
+            Loss::Squared => -solved.residuals,
+            Loss::Huber(_) | Loss::SoftL1(_) | Loss::Cauchy(_) | Loss::Arctan(_) => basis * &solved.parameters - &target,
+        };
         lack.iter().position(|residual| !residual.is_finite()).map_or_else(
-            || Ok(DVector::from_iterator(points + coefficients.len(), lack.iter().copied().map(rooted).chain(coefficients.iter().map(|coefficient| lambda.sqrt() * coefficient)))),
+            || Ok(DVector::from_iterator(points + solved.parameters.len(), lack.iter().copied().map(rooted).chain(solved.parameters.iter().map(|coefficient| solved.lambda.sqrt() * coefficient)))),
             |point| Err(EstimationError::Model { point }),
         )
     };
@@ -262,20 +265,20 @@ where
     };
     let (distinct, failures) = minima(space, &box_bounds, starts, Options { loss: Loss::Squared, ..options }, hooks, &residual, &jacobian)?;
     let shape = &distinct.first().point;
-    let (_, coefficients, _) = projected(shape.as_view())?;
-    let joint = DVector::from_iterator(shapes + coefficients.len(), iter::chain(shape.iter(), coefficients.iter()).copied());
-    let linearization = differentiation(&Joint { separable: model, shapes }, observations, &scales)(&joint);
+    let (_, solved) = projected(shape.as_view())?;
+    let joint = DVector::from_iterator(shapes + solved.parameters.len(), iter::chain(shape.iter(), solved.parameters.iter()).copied());
+    let linearization = differentiation(&Joint { separable: model, shapes }, observations, scales)(&joint);
     Ok(Fit { estimate: linearized(linearization, options, &joint, hooks)?, active: active(space, shape), minima: distinct, failures })
 }
 
 pub fn log_density<'call, M>(model: &'call M, observations: &'call Observations, sigma: StrictlyPositiveFinite) -> Result<impl Fn(&[f64], &mut [f64]) -> f64 + Sync + 'call, EstimationError>
 where M: Model {
     Input::Responses.expects(1, observations.values.nrows())?;
-    let scales = observations.scales();
+    let scales = &observations.scales;
     let sites = observations.sites.map(DualDVec64::from_re);
     Ok(move |point: &[f64], slot: &mut [f64]| {
         let (value, slope) = gradient(
-            |parameters: DVector<DualDVec64>| residuals(model, &sites, &observations.values, &scales, parameters.as_view()).map(|residual| (residual / sigma.get()).powi(2)).sum::<DualDVec64>(),
+            |parameters: DVector<DualDVec64>| residuals(model, &sites, &observations.values, scales, parameters.as_view()).map(|residual| (residual / sigma.get()).powi(2)).sum::<DualDVec64>(),
             &DVector::from_column_slice(point),
         );
         slot.copy_from_slice((slope * -0.5).as_slice());

@@ -5,6 +5,7 @@
 
 mod case;
 mod errors;
+mod id;
 mod instructions;
 mod output;
 mod qos;
@@ -18,8 +19,9 @@ mod rusage;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use case::{Case, Held, Id, Label, Size, Threads};
+pub use case::{Case, Held, Threads};
 pub use errors::{BenchError, Refuse, Refused, must};
+pub use id::{Id, Label, Size};
 pub use output::{decoded, digest};
 pub use report::{counters, smoke};
 pub use timing::timing;

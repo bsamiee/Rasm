@@ -39,17 +39,20 @@ fn two_vertex_circle_matches_exact_circumference_area_and_flattening_tolerance()
 
 #[test]
 fn transformed_scales_length_and_area_and_reflection_negates_bulge() -> Result<(), PlanarError> {
-    let ring = circle(Point2::origin(), 2.0)?;
+    let radius = 2.0;
+    let ring = circle(Point2::origin(), radius)?;
     let similarity = Similarity2::new(Vector2::new(5.0, -3.0), FRAC_PI_3, 2.5);
     let mirror = Reflection2::new(Unit::new_normalize(Vector2::new(1.0, 1.0)), 0.0);
+    let scaled_radius = radius * similarity.scaling();
+    let area = PI * scaled_radius * scaled_radius;
 
     let scaled = ring.transformed(&similarity, None, EPSILON)?;
-    assert_abs_diff_eq!(scaled.length(), TAU * 2.0 * 2.5, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(scaled.signed_area(), PI * 4.0 * 6.25, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(scaled.length(), TAU * scaled_radius, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(scaled.signed_area(), area, epsilon = 1.0e-9);
 
     let mirrored = ring.transformed(&similarity, Some(&mirror), EPSILON)?;
     assert_matches!(mirrored.vertices().next(), Some((_, bulge)) if (bulge + 1.0).abs() < 1.0e-12);
-    assert_abs_diff_eq!(mirrored.signed_area(), -(PI * 4.0 * 6.25), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(mirrored.signed_area(), -area, epsilon = 1.0e-9);
     Ok(())
 }
 

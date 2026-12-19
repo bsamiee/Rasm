@@ -56,7 +56,7 @@ fn only_sdk_prefixed_variables_are_exported(#[case] variable: &str, #[case] want
 #[tokio::test]
 async fn fixture_reports_refused_env_and_reloads_only_unfixed_scope() -> Result<(), Failure> {
     let dir = directory()?;
-    let output = isolated(FIXTURE, dir.path()).args(["--log-target", "stderr"]).env("OTEL_TRACES_EXPORTER", "unknown").output().await?;
+    let output = isolated(FIXTURE, dir.path())?.args(["--log-target", "stderr"]).env("OTEL_TRACES_EXPORTER", "unknown").output().await?;
     assert_success(&output);
     let records = ndjson(&output.stderr)?;
     assert_eq!(bodies(&records).collect::<Vec<_>>(), iter::chain(["setting ignored, default stands"], EMISSIONS).collect::<Vec<_>>());
@@ -70,7 +70,7 @@ async fn fixture_reports_refused_env_and_reloads_only_unfixed_scope() -> Result<
 #[tokio::test]
 async fn file_target_flushes_ndjson_and_mirrors_only_warning_text_to_stderr() -> Result<(), Failure> {
     let dir = directory()?;
-    let output = isolated(FIXTURE, dir.path()).arg("--folder").arg(dir.path()).output().await?;
+    let output = isolated(FIXTURE, dir.path())?.arg("--folder").arg(dir.path()).output().await?;
     assert_success(&output);
     let file = fs_err::tokio::read_to_string(dir.path().join("telemetry-fixture.log")).await?;
     let records = file.lines().map(serde_json::from_str::<Value>).collect::<Result<Vec<_>, _>>()?;
@@ -89,7 +89,7 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
     trace_mock.mount(&server).await;
     log_mock.mount(&server).await;
     let dir = directory()?;
-    let output = isolated(FIXTURE, dir.path())
+    let output = isolated(FIXTURE, dir.path())?
         .args(["--log-target", "stderr"])
         .env("OTEL_TRACES_EXPORTER", "otlp")
         .env("OTEL_LOGS_EXPORTER", "otlp")
@@ -130,7 +130,7 @@ fn lenient_parser_preserves_completion_values_of_underlying_parser() -> Result<(
 #[tokio::test]
 async fn missing_file_target_directory_is_reported_and_work_does_not_run() -> Result<(), Failure> {
     let dir = directory()?;
-    let output = isolated(FIXTURE, dir.path()).output().await?;
+    let output = isolated(FIXTURE, dir.path())?.output().await?;
     assert!(!output.status.success(), "file target unexpectedly started without a log directory");
     let records = ndjson(&output.stderr)?;
     assert_eq!(bodies(&records).collect::<Vec<_>>(), ["command failed"]);
@@ -141,7 +141,7 @@ async fn missing_file_target_directory_is_reported_and_work_does_not_run() -> Re
 #[tokio::test]
 async fn installed_panic_hook_exports_real_panic_as_fatal_with_location_and_stacktrace() -> Result<(), Failure> {
     let dir = directory()?;
-    let output = isolated(FIXTURE, dir.path()).args(["--log-target", "stderr", "--panic-after-start"]).output().await?;
+    let output = isolated(FIXTURE, dir.path())?.args(["--log-target", "stderr", "--panic-after-start"]).output().await?;
     assert!(!output.status.success(), "a panicking fixture exited successfully");
     let records = output.stderr.split(|&byte| byte == b'\n').filter(|line| line.starts_with(b"{")).map(serde_json::from_slice::<Value>).collect::<Result<Vec<_>, _>>()?;
     let fatal = records.iter().find(|record| record["severity_number"] == 21).ok_or(Location::caller())?;

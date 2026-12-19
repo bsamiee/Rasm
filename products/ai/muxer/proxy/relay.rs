@@ -1,17 +1,14 @@
 use core::future::ready;
-use core::mem::{self, DropGuard};
+use core::mem;
 use core::pin::pin;
-use core::ptr;
 use core::time::Duration;
 use std::error::Report;
-use std::sync::nonpoison::Mutex;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
 use futures::future::{OptionFuture, join};
 use futures::stream::FuturesUnordered;
-use futures::{FutureExt as _, StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
-use itertools::Itertools as _;
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::errors::{ToolError, fail, refuse};
 use rasm_mcp::hub::uses_legacy_lifecycle;
@@ -21,26 +18,26 @@ use rmcp::model::{
     CustomResult, DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, GetMeta as _, GetPromptRequest, GetPromptRequestParams, GetPromptResponse, GetSkillRequest, GetSkillRequestParams, GetSkillResult,
     GetTaskParams, GetTaskRequest, GetTaskResult, InitializeRequestParams, InitializeResult, InputRequest, InputRequiredResult, InputResponses, ListPromptsRequest, ListPromptsResult,
     ListResourceTemplatesRequest, ListResourceTemplatesResult, ListResourcesRequest, ListResourcesResult, ListSkillsRequest, ListSkillsResult, ListToolsRequest, ListToolsResult,
-    PaginatedRequestParams, PingRequest, ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams,
-    ReadResourceResponse, RequestMetaObject, ResultType, ServerConfig, ServerNotification, ServerRequest, ServerResult, SubscriptionFilter, UpdateTaskParams, UpdateTaskRequest,
+    PaginatedRequestParams, ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams, ReadResourceResponse,
+    RequestMetaObject, ServerConfig, ServerNotification, ServerPeerInfo, ServerRequest, ServerResult, SubscriptionFilter, UpdateTaskParams, UpdateTaskRequest,
 };
 use rmcp::service::{PeerRequestOptions, RequestContext};
 use rmcp::{ErrorData, Peer, RoleClient, RoleServer, ServerHandler, ServiceError};
-use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use tracing::Instrument as _;
 
-use super::errors::{Cause, Outage, ProxyError, RouteRefusal};
-use super::generation::{Generation, answer};
-use super::{Server, State};
-use crate::command::{Command, Launch};
-
-// --- [MODELS] --------------------------------------------------------------------------
+use super::errors::{Outage, ProxyError};
+use super::generation::{Generation, Termination, answer};
+use super::{Route, State};
+use crate::command::{Command, Timeouts};
 
 #[derive(Debug)]
 pub(super) struct Caller {
-    callbacks: Option<mpsc::Sender<Callback>>,
-    key: (String, Option<String>),
+    pub(super) callbacks: Option<mpsc::Sender<Callback>>,
+    pub(super) key: (String, Option<String>),
 }
 
 #[derive(Debug)]
@@ -81,15 +78,15 @@ impl Caller {
             let answered = ask(peer, asked, round.cancelled()).await.map_err(refuse)?;
             serde_json::to_value(answered).map(|answered| (name, answered)).map_err(fail)
         });
-        let responses = answers
-            .collect::<FuturesUnordered<_>>()
-            .inspect(|answer| {
-                answer.is_err().then(|| round.cancel());
-            })
-            .collect::<Vec<_>>()
-            .await
-            .into_iter()
-            .collect::<Result<InputResponses, _>>()?;
+        let mut pending = answers.collect::<FuturesUnordered<_>>();
+        let responses = match (&mut pending).try_collect::<InputResponses>().await {
+            Ok(responses) => Ok(responses),
+            Err(error) => {
+                round.cancel();
+                pending.for_each(async |_| {}).await;
+                Err(error)
+            }
+        }?;
         *input_responses = match responses {
             responses if responses.is_empty() => cancelled.run_until_cancelled(time::sleep(pause)).await.map(|()| None).ok_or_else(|| refuse(ServiceError::Cancelled { reason: None }))?,
             responses => Some(responses),
@@ -97,174 +94,132 @@ impl Caller {
         *request_state = required.request_state;
         Ok(())
     }
+
+    async fn drive<F>(generation: &Generation, context: &RequestContext<RoleServer>, incoming: ClientRequest, exchange: impl Fn(ClientRequest) -> F + Send + Sync) -> Result<ServerResult, ErrorData>
+    where F: Future<Output = Result<ServerResult, ErrorData>> + Send {
+        const PACING: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_millis(50)).with_max_delay(Duration::from_millis(250)).with_max_times(DEFAULT_MRTR_MAX_ROUNDS);
+        let exhausted = || refuse(ServiceError::InputRequiredRoundsExceeded { max_rounds: DEFAULT_MRTR_MAX_ROUNDS });
+        let round = async |mut request: ClientRequest, (index, pause)| match exchange(request.clone()).await {
+            Ok(ServerResult::InputRequiredResult(required)) if index + 1 < DEFAULT_MRTR_MAX_ROUNDS => {
+                {
+                    let round = context.ct.child_token();
+                    let mut resumed = pin!(Self::resume(&context.peer, &mut request, required, pause, &round));
+                    tokio::select! {
+                        biased;
+                        () = generation.stopping.cancelled() => {
+                            round.cancel();
+                            resumed.await.unwrap_or_else(|error| tracing::debug!(error = %error.message, "closing input round"));
+                            Err(Err(generation.disconnected(Outage::Dropped, &context.ct).await))
+                        }
+                        result = &mut resumed => result.map_err(Err),
+                    }
+                }?;
+                Ok(request)
+            }
+            Ok(ServerResult::InputRequiredResult(_)) => Err(Err(exhausted())),
+            answered => Err(answered),
+        };
+        stream::iter(PACING.build().enumerate().map(Ok)).try_fold(incoming, round).await.err().unwrap_or_else(|| Err(exhausted()))
+    }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Relay {
     pub(super) command: Arc<Command>,
-    pub(super) launch: Mutex<Launch>,
+    pub(super) timeouts: Timeouts,
+    pub(super) stopping: CancellationToken,
+    pub(super) tasks: TaskTracker,
     pub(super) state: watch::Sender<State>,
-    pub(super) demand: Notify,
     pub(super) notifier: broadcast::Sender<ServerNotification>,
 }
 
 impl Relay {
-    // --- [STATE]
-
-    async fn reach<T>(&self, mut take: impl FnMut(&mut State) -> Option<T>) -> Result<T, ErrorData> {
-        let woken = stream::once(ready(())).chain(stream::unfold(self.state.subscribe(), async |mut state| {
-            state.changed().await.ok()?;
-            Some(((), state))
-        }));
-        let reached = woken.filter_map(|()| {
-            let mut taken = None;
-            self.state.send_if_modified(|held| {
-                let (result, changed) = match &held.server {
-                    Server::Up { linger: Some(_), .. } => {
-                        let found = take(held);
-                        let changed = found.is_some();
-                        (found.map(Ok), changed)
-                    }
-                    Server::Down { cause } => (Some(Err(ToolError(ProxyError::Unavailable { outage: Outage::Down, cause }).into())), false),
-                    Server::Idle { .. } => {
-                        held.server = Server::Starting;
-                        self.demand.notify_one();
-                        (None, true)
-                    }
-                    Server::Starting | Server::Up { .. } => (None, false),
-                    Server::Stopped => (Some(Err(McpError::Stopping.into())), false),
-                };
-                taken = result;
-                changed
-            });
-            ready(taken)
+    async fn reach<T>(&self, cancelled: &CancellationToken, mut take: impl FnMut(&Arc<Generation>) -> Option<T>) -> Result<T, ErrorData> {
+        let mut states = self.state.subscribe();
+        states.mark_changed();
+        let changes = stream::unfold(states, async |mut watched| {
+            watched.changed().await.ok()?;
+            Some(((), watched))
         });
-        pin!(reached).next().await.unwrap_or_else(|| Err(McpError::Stopping.into()))
-    }
-
-    pub(super) fn hear(&self) {
-        self.state.send_if_modified(|held| {
-            held.heard = Instant::now();
-            false
-        });
-    }
-
-    pub(super) fn caller(&self, method: &str) -> Result<mpsc::Sender<Callback>, ErrorData> {
-        let routed = match &self.state.borrow().calls {
-            deref!([caller]) => caller.callbacks.clone().ok_or(RouteRefusal::InputRequired),
-            deref!([]) => Err(RouteRefusal::Idle),
-            deref!([_, _, ..]) => Err(RouteRefusal::CallerAmbiguous),
-        };
-        routed.map_err(|reason| ToolError(ProxyError::Unrouted { method: method.to_owned(), reason }).into())
-    }
-
-    pub(super) async fn retired(&self) {
-        let woken = stream::unfold(self.state.subscribe(), async |mut state| {
-            let at = state.borrow_and_update().due().map(|(at, _)| at);
-            let awoken = tokio::select! {
-                Some(()) = OptionFuture::from(at.map(time::sleep_until)) => Ok(()),
-                changed = state.changed() => changed,
-            };
-            awoken.ok()?;
-            Some(((), state))
-        });
-        woken
-            .any(|()| {
-                ready(self.state.send_if_modified(|held| match held.due() {
-                    Some((at, stop)) if at <= Instant::now() => {
-                        stop.cancel();
-                        true
-                    }
-                    Some(_) | None => false,
-                }))
-            })
-            .await;
-    }
-
-    pub(super) async fn halted(&self, peer: &Peer<RoleClient>) -> bool {
-        const QUIET: Duration = Duration::from_mins(2);
-        const PING: Duration = Duration::from_mins(1);
-        let quiet = stream::unfold(self.state.subscribe(), async |mut state| {
-            let heard = state.wait_for(|held| !held.calls.is_empty()).await.ok()?.heard;
-            let lapsed = match time::timeout_at(heard + QUIET, state.changed()).await {
-                Ok(changed) => {
-                    changed.ok()?;
+        let ready = changes.filter_map(|()| {
+            let held = self.state.borrow();
+            ready(match &held.route {
+                Route::Stopped => Some(Err(McpError::Stopping.into())),
+                Route::Active(generation) if generation.available() => take(generation).map(Ok),
+                Route::Active(_) => None,
+                Route::Down { retry_at, cause } if *retry_at > Instant::now() => Some(Err(ToolError(ProxyError::Unavailable { outage: Outage::Down, cause }).into())),
+                Route::Idle | Route::Down { .. } => {
+                    drop(held);
+                    self.start();
                     None
                 }
-                Err(time::error::Elapsed { .. }) => {
-                    let held = state.borrow_and_update();
-                    (held.heard == heard && !held.calls.is_empty()).then(|| (heard, held.calls.clone()))
-                }
-            };
-            Some((lapsed, state))
-        });
-        quiet
-            .filter_map(ready)
-            .any(async |(heard, waiting)| {
-                let retry_at = Instant::now() + PING;
-                let sending = peer.send_cancellable_request(PingRequest::default().into(), PeerRequestOptions::default());
-                let response = match time::timeout_at(retry_at, sending).await {
-                    Ok(Ok(mut probe)) => {
-                        probe.options.timeout = Some(retry_at.saturating_duration_since(Instant::now()));
-                        probe.await_response().await
-                    }
-                    Ok(Err(error)) => Err(error),
-                    Err(time::error::Elapsed { .. }) => Err(ServiceError::Timeout { timeout: PING }),
-                };
-                match response {
-                    Ok(_) | Err(ServiceError::McpError(_)) => {
-                        let answered = waiting.iter().map(|caller| caller.key.clone());
-                        self.state.send_modify(|held| {
-                            held.responsive.extend(answered);
-                            held.heard = Instant::now();
-                        });
-                        false
-                    }
-                    Err(unanswered) => {
-                        let halted = {
-                            let held = self.state.borrow();
-                            held.heard == heard && !held.calls.is_empty() && waiting.iter().all(|caller| held.responsive.contains(&caller.key))
-                        };
-                        tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&unanswered), halted, "server probe unanswered");
-                        OptionFuture::from((!halted).then(|| time::sleep_until(retry_at))).await;
-                        halted
-                    }
-                }
             })
-            .await
+        });
+        let mut ready = pin!(ready);
+        let reached = self.stopping.run_until_cancelled(ready.next());
+        cancelled.run_until_cancelled(reached).await.ok_or_else(|| refuse(ServiceError::Cancelled { reason: None }))?.flatten().unwrap_or_else(|| Err(McpError::Stopping.into()))
     }
 
-    pub(super) async fn backoff(&self, cause: Arc<[Cause]>) {
-        const CEILING: Duration = Duration::from_mins(5);
-        const RESTART: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(CEILING).without_max_times();
-        let failures = self.state.borrow().failures;
-        let delay = RESTART.build().enumerate().find_map(|(attempt, delay)| (attempt == failures || delay == CEILING).then_some(delay)).unwrap_or(CEILING);
-        tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures, ?delay, "server down");
-        self.state.send_modify(|held| {
-            held.server = Server::Down { cause: cause.clone() };
-            held.failures = failures.saturating_add(1);
+    fn start(&self) {
+        self.state.send_if_modified(|held| match &held.route {
+            Route::Down { retry_at, .. } if *retry_at > Instant::now() => false,
+            Route::Idle | Route::Down { .. } => {
+                let generation = Generation::new(self.stopping.child_token());
+                let span = tracing::info_span!(parent: None, "server", program = %self.command.program.display(), directory = %self.command.directory.display());
+                drop(self.tasks.spawn(generation.clone().run(self.clone()).instrument(span)));
+                held.route = Route::Active(generation);
+                held.starts = held.starts.saturating_add(1);
+                true
+            }
+            Route::Active(_) | Route::Stopped => false,
         });
-        time::sleep(delay).await;
-        self.state.send_modify(|held| held.server = Server::Idle { cause: Some(cause) });
+    }
+
+    pub(super) fn finished(&self, generation: &Arc<Generation>, ended: &Termination) {
+        self.state.send_if_modified(|held| match &held.route {
+            Route::Active(current) if Arc::ptr_eq(current, generation) => {
+                held.launch = generation.launch.lock().clone();
+                held.route = match ended {
+                    Termination::Retired => Route::Idle,
+                    Termination::Stopped => Route::Stopped,
+                    Termination::Failed(cause) => {
+                        let down = Route::backoff(cause.clone(), held.failures);
+                        held.failures = held.failures.saturating_add(1);
+                        down
+                    }
+                };
+                true
+            }
+            Route::Active(_) | Route::Idle | Route::Down { .. } | Route::Stopped => {
+                held.draining.retain(|old| !Arc::ptr_eq(old, generation));
+                false
+            }
+        });
     }
 
     pub(super) fn follow(&self, requested: SubscriptionFilter) -> impl Future<Output = ()> + Send + 'static + use<> {
-        stream::unfold((self.state.subscribe(), Weak::<Generation>::new(), self.notifier.clone(), requested), async |(mut state, previous, notifier, filter)| {
-            let newer = |held: &State| held.serving().is_some_and(|uplink| !ptr::eq(previous.as_ptr(), Arc::as_ptr(uplink)));
-            let uplink = state.wait_for(newer).await.ok()?.serving().cloned()?;
-            let followed = uplink.follow(&notifier, &filter).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server subscription failed"));
-            uplink.stopping.run_until_cancelled(followed).await;
-            Some(((), (state, Arc::downgrade(&uplink), notifier, filter)))
-        })
-        .for_each(ready)
+        Box::pin(
+            stream::unfold((self.state.subscribe(), self.notifier.clone(), requested), async |(mut state, notifier, filter)| {
+                let generation = state.wait_for(|held| held.route.active().is_some_and(|generation| generation.available())).await.ok()?.route.active()?.clone();
+                let connection = generation.ready.get()?;
+                let changed = {
+                    let mut replaced = pin!(state.wait_for(|held| !held.route.active().is_some_and(|current| Arc::ptr_eq(current, &generation))).map(|changed| changed.is_ok()));
+                    let following = generation.stopping.run_until_cancelled(generation.follow(connection, &notifier, &filter));
+                    tokio::select! {
+                        changed = &mut replaced => changed,
+                        result = following => {
+                            result.and_then(|result| result.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "server subscription failed")).ok());
+                            replaced.await
+                        }
+                    }
+                };
+                changed.then_some(((), (state, notifier, filter)))
+            })
+            .for_each(ready),
+        )
     }
 
-    // --- [FORWARDING]
-
     async fn forward(&self, mut incoming: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
-        const PACING: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_millis(50)).with_max_delay(Duration::from_millis(250)).with_max_times(DEFAULT_MRTR_MAX_ROUNDS);
         *incoming.get_meta_mut() = context.meta.clone();
         let target = match &incoming {
             ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
@@ -272,115 +227,88 @@ impl Relay {
             ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
             _ => None,
         };
-        let initialized = uses_legacy_lifecycle(&context);
-        let (dispatch, callbacks) = initialized.then(|| mpsc::channel(1)).unzip();
+        let legacy = uses_legacy_lifecycle(&context);
+        let (dispatch, callbacks) = legacy.then(|| mpsc::channel(1)).unzip();
         let caller = Arc::new(Caller { callbacks: dispatch, key: (incoming.method().to_owned(), target.map(str::to_owned)) });
-        let admitted = self.reach(|held| {
-            let uplink = held.serving().cloned()?;
-            held.calls.is_empty().then(|| held.heard = Instant::now());
-            held.calls.push(caller.clone());
-            Some(uplink)
-        });
-        let uplink = context.ct.run_until_cancelled(admitted).await.ok_or_else(|| refuse(ServiceError::Cancelled { reason: None }))??;
-        let uplink = DropGuard::new(uplink, |_| {
-            self.state.send_if_modified(|held| {
-                held.calls.iter().position(|call| Arc::ptr_eq(call, &caller)).is_some_and(|index| {
-                    drop(held.calls.swap_remove(index));
-                    held.touched = Instant::now();
-                    true
-                })
-            });
-        });
-        let meta =
-            context.client_info().zip(context.client_capabilities()).map(|(client, capabilities)| RequestMetaObject::with_client_context(uplink.info.protocol_version.clone(), client, capabilities));
+        let (generation, (peer, info), registration) =
+            self.reach(&context.ct, |generation| generation.register(&caller).map(|(connection, registration)| (generation.clone(), connection, registration))).await?;
+        let meta = context.client_info().zip(context.client_capabilities()).map(|(client, capabilities)| RequestMetaObject::with_client_context(info.protocol_version.clone(), client, capabilities));
         let progress = Progress::default();
-        let confirmed = |held: &mut State| match held.serving() {
-            Some(current) if Arc::ptr_eq(current, &uplink) => {
-                held.heard = Instant::now();
-                mem::take(&mut held.failures) > 0
-            }
-            Some(_) | None => false,
-        };
-        let exchange = async |request, metadata| {
+        let exchange = |request| {
             let mut options = PeerRequestOptions::default();
-            options.meta = metadata;
-            let sent = tokio::select! {
-                biased;
-                () = context.ct.cancelled() => Err(ServiceError::Cancelled { reason: None }),
-                () = uplink.stopping.cancelled() => Err(ServiceError::TransportClosed),
-                opened = uplink.peer.send_cancellable_request(request, options) => opened,
-            };
-            let (outage, result) = match sent {
-                Ok(handle) => (Outage::Dropped, uplink.receive(handle, &context.ct, &progress).await),
-                Err(error) => (Outage::Down, Err(error)),
-            };
-            match result {
-                Ok(answer) => {
-                    self.state.send_if_modified(confirmed);
-                    Ok(answer)
-                }
-                Err(ServiceError::McpError(refused)) => {
-                    self.hear();
-                    Err(refused)
-                }
-                Err(error) => Err(uplink.refusal(outage, error, &context.ct).await),
-            }
-        };
-        let resume = async |mut request: ClientRequest, required, pause| {
-            let round = context.ct.child_token();
-            let result = {
-                let mut resumed = pin!(Caller::resume(&context.peer, &mut request, required, pause, &round));
-                tokio::select! {
-                    biased;
-                    () = uplink.stopping.cancelled() => {
-                        round.cancel();
-                        resumed.await.unwrap_or_else(|error| tracing::debug!(error = %error.message, "closing input round"));
-                        Err(uplink.disconnected(Outage::Dropped, &context.ct).await)
-                    }
-                    result = &mut resumed => result,
-                }
-            };
-            result.map(|()| request)
+            options.meta.clone_from(&meta);
+            self.exchange(&generation, &peer, request, options, &context.ct, &progress)
         };
         let finished = context.ct.child_token();
         let served = async {
-            let round = async |request: ClientRequest, pause| match exchange(request.clone(), meta.clone()).await {
-                Ok(ServerResult::InputRequiredResult(required)) => resume(request, required, pause).await.map_err(Err),
-                answered => Err(answered),
+            let served = match (&caller.key.1, legacy, info.protocol_version.has_initialize()) {
+                (Some(_), true, false) => Caller::drive(&generation, &context, incoming, exchange).await,
+                _ => exchange(incoming).await,
             };
-            match (caller.key.1.as_ref(), initialized, uplink.info.protocol_version.has_initialize()) {
-                (Some(_), true, false) => stream::iter(PACING.build().map(Ok))
-                    .try_fold(incoming, round)
-                    .await
-                    .err()
-                    .unwrap_or_else(|| Err(refuse(ServiceError::InputRequiredRoundsExceeded { max_rounds: DEFAULT_MRTR_MAX_ROUNDS }))),
-                _ => exchange(incoming, meta).await,
-            }
+            drop(registration);
+            finished.cancel();
+            served
         };
-        let served = progress.relay(&context, served.inspect(|_| finished.cancel()));
-        let (peer, stopping) = (&context.peer, &finished);
-        let callbacks = OptionFuture::from(callbacks.map(async move |mut queued| {
-            stream::poll_fn(|task| queued.poll_recv(task)).take_until(stopping.cancelled()).for_each_concurrent(None, |callback: Callback| callback.reply(peer, stopping)).await;
+        let callbacks = OptionFuture::from(callbacks.map(async |mut queued| {
+            stream::poll_fn(|task| queued.poll_recv(task)).take_until(finished.cancelled()).for_each_concurrent(None, |callback: Callback| callback.reply(&context.peer, &finished)).await;
         }));
-        Box::pin(join(served, callbacks)).await.0
+        Box::pin(join(progress.relay(&context, served), callbacks)).await.0
     }
+
+    async fn exchange(
+        &self,
+        generation: &Arc<Generation>,
+        peer: &Peer<RoleClient>,
+        request: ClientRequest,
+        options: PeerRequestOptions,
+        cancelled: &CancellationToken,
+        progress: &Progress,
+    ) -> Result<ServerResult, ErrorData> {
+        let sent = tokio::select! {
+            biased;
+            () = cancelled.cancelled() => Err(ServiceError::Cancelled { reason: None }),
+            () = generation.stopping.cancelled() => Err(ServiceError::TransportClosed),
+            opened = peer.send_cancellable_request(request, options) => opened,
+        };
+        let (outage, result) = match sent {
+            Ok(handle) => (Outage::Dropped, generation.receive(handle, cancelled, progress).await),
+            Err(error) => (Outage::Down, Err(error)),
+        };
+        match result {
+            Ok(answer) => {
+                generation.hear();
+                self.state.send_if_modified(|held| matches!(&held.route, Route::Active(current) if Arc::ptr_eq(current, generation)) && mem::take(&mut held.failures) > 0);
+                Ok(answer)
+            }
+            Err(ServiceError::McpError(refused)) => {
+                generation.hear();
+                Err(refused)
+            }
+            Err(error) => Err(generation.refusal(outage, error, cancelled).await),
+        }
+    }
+}
+
+fn server_config(info: &ServerPeerInfo) -> ServerConfig {
+    let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
+    let mut config = ServerConfig::new(info.capabilities.clone()).with_server_info(server);
+    config.capabilities.logging = None;
+    config.instructions.clone_from(&info.instructions);
+    config.meta.clone_from(&info.meta);
+    config
 }
 
 macro_rules! forward {
     (@optional $request:ident, $params:ident) => { $request { params: $params, ..Default::default() } };
+    (@binding (), $result:ident) => { _ };
+    (@binding $answer:ident, $result:ident) => { $result };
+    (@answer (), $result:ident) => { () };
+    (@answer $answer:ident, $result:ident) => { $result.into() };
     (@$build:ident $request:ident, $params:ident) => { $request::$build($params) };
-    (@()) => { drop };
-    (@$answer:ident) => { Into::into };
-    (@result $result:ident) => { $result };
-    (@result $result:ident complete) => {{
-        let mut result = $result;
-        result.result_type.get_or_insert(ResultType::COMPLETE);
-        result
-    }};
-    ($($method:ident($params:ty) $build:ident $request:ident -> $answer:tt { $($variant:ident $($kind:ident)?),+ };)*) => {$(
+    ($($method:ident($params:ty) $build:ident $request:ident -> $answer:tt { $($variant:ident),+ };)*) => {$(
         async fn $method(&self, request: $params, context: RequestContext<RoleServer>) -> Result<$answer, ErrorData> {
             match self.forward(ClientRequest::$request(forward!(@$build $request, request)), context).await? {
-                $(ServerResult::$variant(result) => Ok(forward!(@result result $($kind)?)).map(forward!(@$answer)),)+
+                $(ServerResult::$variant(forward!(@binding $answer, result)) => Ok(forward!(@answer $answer, result)),)+
                 _ => Err(refuse(ServiceError::UnexpectedResponse)),
             }
         }
@@ -389,58 +317,41 @@ macro_rules! forward {
 
 impl ServerHandler for Relay {
     forward! {
-        complete(CompleteRequestParams) new CompleteRequest -> CompleteResult { CompleteResult complete };
-        get_prompt(GetPromptRequestParams) new GetPromptRequest -> GetPromptResponse { GetPromptResult complete, InputRequiredResult };
-        list_prompts(Option<PaginatedRequestParams>) optional ListPromptsRequest -> ListPromptsResult { ListPromptsResult complete };
-        list_resources(Option<PaginatedRequestParams>) optional ListResourcesRequest -> ListResourcesResult { ListResourcesResult complete };
-        list_resource_templates(Option<PaginatedRequestParams>) optional ListResourceTemplatesRequest -> ListResourceTemplatesResult { ListResourceTemplatesResult complete };
-        read_resource(ReadResourceRequestParams) new ReadResourceRequest -> ReadResourceResponse { ReadResourceResult complete, InputRequiredResult };
-        call_tool(CallToolRequestParams) new CallToolRequest -> CallToolResponse { CallToolResult complete, CreateTaskResult, InputRequiredResult };
-        list_tools(Option<PaginatedRequestParams>) optional ListToolsRequest -> ListToolsResult { ListToolsResult complete };
+        complete(CompleteRequestParams) new CompleteRequest -> CompleteResult { CompleteResult };
+        get_prompt(GetPromptRequestParams) new GetPromptRequest -> GetPromptResponse { GetPromptResult, InputRequiredResult };
+        list_prompts(Option<PaginatedRequestParams>) optional ListPromptsRequest -> ListPromptsResult { ListPromptsResult };
+        list_resources(Option<PaginatedRequestParams>) optional ListResourcesRequest -> ListResourcesResult { ListResourcesResult };
+        list_resource_templates(Option<PaginatedRequestParams>) optional ListResourceTemplatesRequest -> ListResourceTemplatesResult { ListResourceTemplatesResult };
+        read_resource(ReadResourceRequestParams) new ReadResourceRequest -> ReadResourceResponse { ReadResourceResult, InputRequiredResult };
+        call_tool(CallToolRequestParams) new CallToolRequest -> CallToolResponse { CallToolResult, CreateTaskResult, InputRequiredResult };
+        list_tools(Option<PaginatedRequestParams>) optional ListToolsRequest -> ListToolsResult { ListToolsResult };
         get_task(GetTaskParams) new GetTaskRequest -> GetTaskResult { GetTaskResult };
         update_task(UpdateTaskParams) new UpdateTaskRequest -> () { TaskAckResult, EmptyResult };
         cancel_task(CancelTaskParams) new CancelTaskRequest -> () { TaskAckResult, EmptyResult };
-        list_skills(Option<PaginatedRequestParams>) optional ListSkillsRequest -> ListSkillsResult { ListSkillsResult complete };
-        get_skill(GetSkillRequestParams) new GetSkillRequest -> GetSkillResult { GetSkillResult complete };
-        read_resource_directory(ReadResourceDirectoryRequestParams) new ReadResourceDirectoryRequest -> ReadResourceDirectoryResult { ListResourcesResult complete };
+        list_skills(Option<PaginatedRequestParams>) optional ListSkillsRequest -> ListSkillsResult { ListSkillsResult };
+        get_skill(GetSkillRequestParams) new GetSkillRequest -> GetSkillResult { GetSkillResult };
+        read_resource_directory(ReadResourceDirectoryRequestParams) new ReadResourceDirectoryRequest -> ReadResourceDirectoryResult { ListResourcesResult };
         on_custom_request(CustomRequest) from CustomRequest -> CustomResult { CustomResult };
     }
 
     async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
-        let initialize = async {
-            self.reach(|held| held.serving().map(|_| ())).await?;
-            let negotiated = self.negotiate_initialize(&request);
-            context.peer.set_peer_info(request);
-            negotiated
-        };
-        context.ct.run_until_cancelled(initialize).await.unwrap_or_else(|| Err(refuse(ServiceError::Cancelled { reason: None })))
+        self.reach(&context.ct, |_| Some(())).await?;
+        let negotiated = self.negotiate_initialize(&request);
+        context.peer.set_peer_info(request);
+        negotiated
     }
 
     async fn discover(&self, context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
-        let discover = async {
-            self.reach(|held| held.serving().map(|_| ())).await?;
-            Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), self.get_info()))
-        };
-        context.ct.run_until_cancelled(discover).await.unwrap_or_else(|| Err(refuse(ServiceError::Cancelled { reason: None })))
+        let info = self.reach(&context.ct, |generation| generation.ready.get().map(|(_, info)| info.clone())).await?;
+        Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), server_config(&info)))
     }
 
-    fn get_info(&self) -> ServerConfig {
-        self.state.borrow().last.as_ref().map_or_default(|(info, _)| {
-            let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
-            let mut config = ServerConfig::new(info.capabilities.clone()).with_server_info(server);
-            config.capabilities.logging = None;
-            config.instructions.clone_from(&info.instructions);
-            config.meta.clone_from(&info.meta);
-            config
-        })
-    }
+    fn get_info(&self) -> ServerConfig { self.state.borrow().last.as_ref().map_or_default(|(info, _)| server_config(info)) }
 }
 
 impl Publisher for Relay {
     fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> { Ok(self.follow(SubscriptionFilter::builder().resource_subscription(uri).build())) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn ask(peer: &Peer<RoleServer>, request: ServerRequest, cancelled: impl Future<Output = ()>) -> Result<ClientResult, ServiceError> {
     let mut cancelled = pin!(cancelled);

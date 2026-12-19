@@ -5,8 +5,10 @@ use core::panic::Location;
 use approx::assert_abs_diff_eq;
 use itertools::Either;
 use nalgebra::{Point2, Vector2, distance};
+use proptest::strategy::Just;
+use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_oneof, property_test};
-use rasm_planar_geometry::paths::{Closure, Polyline, clearance, closest, intersections, pieces, slice, station};
+use rasm_planar_geometry::paths::{Closure, clearance, closest, intersections, pieces, slice, station};
 use rasm_planar_geometry::{PlanarError, Region};
 use rstest::rstest;
 use typed_floats::as_const;
@@ -22,7 +24,7 @@ fn closest_and_station_match_the_analytic_circle_projection() -> Result<(), Fail
     let ring = circle(Point2::origin(), 2.0)?;
     let probe = Point2::new(4.0, 3.0);
     let near = closest(&ring, probe, EPSILON);
-    let roundtrip = station(&ring, NonNaNFinite::try_from(near.lengths[0])?, EPSILON);
+    let roundtrip = station(&ring, NonNaNFinite::try_from(near.lengths[0])?);
     let expected = Point2::new(1.6, 1.2);
     assert_abs_diff_eq!([near.point, roundtrip.point].map(|point| distance(&point, &expected)), [0.0; 2], epsilon = 1.0e-8);
     assert_abs_diff_eq!(near.lengths[0], 2.0 * (PI + 3.0_f64.atan2(4.0)), epsilon = 1.0e-8);
@@ -35,9 +37,12 @@ fn intersections_reports_crossings_and_overlaps_sorted_along_left() -> Result<()
     let horizontal = linear::<{ Closure::Open }>([(0.0, 0.0), (10.0, 0.0)], EPSILON)?;
     let zigzag = linear::<{ Closure::Open }>([(2.0, -1.0), (2.0, 1.0), (5.0, 0.0), (8.0, 0.0)], EPSILON)?;
     let found = intersections(&horizontal, &zigzag, EPSILON);
-    assert_eq!(found.len(), 2);
-    assert_matches!(found[0], Either::Left(hit) if (hit.point - Point2::new(2.0, 0.0)).norm() < 1e-7 && (hit.lengths[0] - 2.0).abs() < 1e-7 && (hit.lengths[1] - 1.0).abs() < 1e-7);
-    assert_matches!(found[1], Either::Right([start, end]) if (start.lengths[0] - 5.0).abs() < 1e-7 && (end.lengths[0] - 8.0).abs() < 1e-7);
+    assert_matches!(found.as_slice(), [Either::Left(hit), Either::Right([start, end])]
+        if distance(&hit.point, &Point2::new(2.0, 0.0)) < EPSILON.get()
+            && (hit.lengths[0] - 2.0).abs() < EPSILON.get()
+            && (hit.lengths[1] - 1.0).abs() < EPSILON.get()
+            && (start.lengths[0] - 5.0).abs() < EPSILON.get()
+            && (end.lengths[0] - 8.0).abs() < EPSILON.get());
     Ok(())
 }
 
@@ -74,13 +79,13 @@ fn non_finite_clearance_is_undefined() -> Result<(), PlanarError> {
 }
 
 #[rstest]
-#[case::exact_cycle(8.0, 0.0, Point2::origin())]
-#[case::tiny_negative(-f64::EPSILON / 8.0, 0.0, Point2::origin())]
-#[case::negative_wrap(-1.0, 7.0, Point2::new(0.0, 1.0))]
-#[case::multiple_cycles(19.0, 3.0, Point2::new(2.0, 1.0))]
-fn closed_station_returns_canonical_arc_length(#[case] length: f64, #[case] represented: f64, #[case] point: Point2<f64>) -> Result<(), Failure> {
+#[case::exact_cycle(as_const!(NonNaNFinite, 8.0), 0.0, Point2::origin())]
+#[case::tiny_negative(as_const!(NonNaNFinite, -f64::EPSILON / 8.0), 0.0, Point2::origin())]
+#[case::negative_wrap(as_const!(NonNaNFinite, -1.0), 7.0, Point2::new(0.0, 1.0))]
+#[case::multiple_cycles(as_const!(NonNaNFinite, 19.0), 3.0, Point2::new(2.0, 1.0))]
+fn closed_station_returns_canonical_arc_length(#[case] length: NonNaNFinite, #[case] represented: f64, #[case] point: Point2<f64>) -> Result<(), PlanarError> {
     let square = rect(0.0, 0.0, 2.0, 2.0)?;
-    let found = station(&square, NonNaNFinite::try_from(length)?, EPSILON);
+    let found = station(&square, length);
     assert_eq!(found.lengths, [represented]);
     assert_abs_diff_eq!((found.point - point).norm(), 0.0, epsilon = 1.0e-9);
     Ok(())
@@ -90,37 +95,41 @@ fn closed_station_returns_canonical_arc_length(#[case] length: f64, #[case] repr
 fn reversed_open_slice_matches_interval_endpoints_and_length(#[strategy = 0.1_f64..4.9] low: f64, #[strategy = 5.1_f64..9.9] high: f64) {
     let line = linear::<{ Closure::Open }>([(0.0, 0.0), (10.0, 0.0)], EPSILON)?;
     let lengths = [NonNaNFinite::try_from(high)?, NonNaNFinite::try_from(low)?];
-    let reversed = slice(&line, lengths, EPSILON)?.ok_or(Failure::Missing(Location::caller()))?;
+    let reversed = slice(&line, lengths, EPSILON)?.ok_or_else(|| TestCaseError::fail(format!("missing reversed slice for {low}..{high}")))?;
     let points = reversed.points(EPSILON)?;
-    prop_assert!((points[0] - Point2::new(high, 0.0)).norm() < 1.0e-9 && (points[points.len() - 1] - Point2::new(low, 0.0)).norm() < 1.0e-9, "{low}..{high}: {points:?}");
+    prop_assert!(matches!(&points, [first, .., last] if distance(first, &Point2::new(high, 0.0)) < 1.0e-9 && distance(last, &Point2::new(low, 0.0)) < 1.0e-9), "{low}..{high}: {points:?}");
     prop_assert!((reversed.length() - (high - low)).abs() < 1.0e-9, "incorrect length for reversed {low}..{high}");
 }
 
 #[property_test(config = proptest::test_runner::Config::with_cases(32))]
-fn pieces_conserves_total_polyline_length_across_holed_region(#[strategy = prop_oneof![0.5_f64..2.9, 3.1_f64..6.9, 7.1_f64..9.5]] y_cut: f64) {
-    let split = cut_holed_square(y_cut)?;
-    let total: f64 = split.iter().map(|(piece, _)| piece.length()).sum();
+fn pieces_conserves_total_polyline_length_across_holed_region(
+    #[strategy = prop_oneof![(0.5_f64..2.9, Just(10.0)), (3.1_f64..6.9, Just(6.0)), (7.1_f64..9.5, Just(10.0))]] (y_cut, expected_inside): (f64, f64),
+) {
+    let (total, [inside, ..]) = holed_square_cut_lengths(y_cut)?;
     prop_assert!((total - 14.0).abs() < 1.0e-7, "piece lengths sum to 14.0, got {total}");
-    let inside_len: f64 = split.iter().filter(|(_, winding)| *winding == Some(1)).map(|(piece, _)| piece.length()).sum();
-    let expected_inside = match y_cut {
-        cut if (3.0..7.0).contains(&cut) => 6.0,
-        _ => 10.0,
-    };
-    prop_assert!((inside_len - expected_inside).abs() < 1.0e-5, "inside length {inside_len} vs {expected_inside}");
+    prop_assert!((inside - expected_inside).abs() < 1.0e-5, "inside length {inside} vs {expected_inside}");
 }
 
 #[rstest]
 #[case::lower_wall(3.0)]
 #[case::upper_wall(7.0)]
 fn pieces_labels_overlapping_boundary_as_indeterminate(#[case] y_cut: f64) -> Result<(), PlanarError> {
-    let sections = cut_holed_square(y_cut)?;
-    let lengths = [Some(1), None, Some(0)].map(|kind| sections.iter().filter(|(_, winding)| *winding == kind).map(|(piece, _)| piece.length()).sum::<f64>());
+    let (_, lengths) = holed_square_cut_lengths(y_cut)?;
     assert_abs_diff_eq!(lengths, [6.0, 4.0, 4.0], epsilon = 1.0e-8);
     Ok(())
 }
 
-fn cut_holed_square(y: f64) -> Result<Vec<(Polyline<{ Closure::Open }>, Option<i32>)>, PlanarError> {
+fn holed_square_cut_lengths(y: f64) -> Result<(f64, [f64; 3]), PlanarError> {
     let plate = Region::new([(rect(0.0, 0.0, 10.0, 10.0)?, [rect(3.0, 3.0, 7.0, 7.0)?])], EPSILON)?;
     let line = linear::<{ Closure::Open }>([(-2.0, y), (12.0, y)], EPSILON)?;
-    pieces(&line, &plate, EPSILON)
+    Ok(pieces(&line, &plate, EPSILON)?.into_iter().fold((0.0, [0.0; 3]), |(total, [inside, wall, outside]), (piece, winding)| {
+        let length = piece.length();
+        let lengths = match winding {
+            Some(1) => [inside + length, wall, outside],
+            None => [inside, wall + length, outside],
+            Some(0) => [inside, wall, outside + length],
+            Some(_) => [inside, wall, outside],
+        };
+        (total + length, lengths)
+    }))
 }

@@ -42,6 +42,7 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
     use core::time::Duration;
     use std::collections::{BTreeMap, HashMap};
 
+    use opentelemetry::propagation::TextMapPropagator as _;
     use opentelemetry::trace::{SpanId, Status, TraceId, TracerProvider as _};
     use opentelemetry::{InstrumentationScope, KeyValue, global};
     use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
@@ -57,13 +58,13 @@ async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labe
     let tracer = SdkTracerProvider::builder().with_simple_exporter(spans.clone()).build();
     let meter = SdkMeterProvider::builder().with_periodic_exporter(metrics.clone()).build();
     global::set_meter_provider(meter.clone());
-    global::set_text_map_propagator(TraceContextPropagator::new());
-    let parent = HashMap::from([("traceparent".to_owned(), "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01".to_owned())]);
+    let carrier = HashMap::from([("traceparent".to_owned(), "00-0123456789abcdef0123456789abcdef-fedcba9876543210-01".to_owned())]);
+    let parent = TraceContextPropagator::new().extract(&carrier);
     let duration = duration("fixture", "rpc.duration", vec![0.25, 0.75, 1.25]);
     let scope = InstrumentationScope::builder("fixture").with_version(env!("CARGO_PKG_VERSION")).build();
     let call = tracing::subscriber::with_default(tracing_subscriber::registry().with(tracing_opentelemetry::layer().with_tracer(tracer.tracer_with_scope(scope))), || {
         let span = tracing::info_span!("read", { "rpc.response.status_code" } = tracing::field::Empty, { "error.type" } = tracing::field::Empty);
-        Call::start(span, Some(&parent), [KeyValue::new("rpc.method", "read")])
+        Call::start(span, Some(parent), [KeyValue::new("rpc.method", "read")])
     });
     let elapsed = Duration::from_millis(500);
     tokio::time::advance(elapsed).await;

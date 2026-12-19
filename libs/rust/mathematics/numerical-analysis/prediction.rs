@@ -37,10 +37,10 @@ impl<T> Prediction<T> {
 impl Prediction<f64> {
     pub fn bands(&self, level: OpenUnitInterval, band: Band) -> Result<Vec<RangeInclusive<f64>>, StudentsTError> {
         let probability = (1.0 - level.into_inner()) / 2.0;
-        let critical = (self.freedom != f64::INFINITY)
-            .then(|| StudentsT::new(0.0, 1.0, self.freedom))
-            .transpose()?
-            .map_or_else(|| Normal::standard().inverse_cdf(probability), |distribution| distribution.inverse_cdf(probability));
+        let critical = match self.freedom {
+            f64::INFINITY => Normal::standard().inverse_cdf(probability),
+            freedom => StudentsT::new(0.0, 1.0, freedom)?.inverse_cdf(probability),
+        };
         Ok(izip!(self.mean.iter(), self.variance.iter(), self.noise.iter())
             .map(|(&mean, &variance, &noise)| {
                 let half = -critical

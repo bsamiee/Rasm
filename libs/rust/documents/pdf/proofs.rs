@@ -45,9 +45,9 @@ pub struct Raster {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<RgbaImage, PdfError> { rasterize(document, index, raster, None).map(|(image, _)| image) }
+pub fn render(document: &Document, index: usize, raster: &Raster) -> Result<RgbaImage, PdfError> { render_window(document, index, raster, None).map(|(image, _)| image) }
 
-pub(crate) fn rasterize(document: &Document, index: usize, raster: &Raster, area: Option<Rect>) -> Result<(RgbaImage, Point), PdfError> {
+pub fn render_window(document: &Document, index: usize, raster: &Raster, area: Option<Rect>) -> Result<(RgbaImage, Point), PdfError> {
     let page = document.page(index)?;
     let (frame, paper) = frame(page);
     let density = per_point(raster.resolution);
@@ -59,9 +59,9 @@ pub(crate) fn rasterize(document: &Document, index: usize, raster: &Raster, area
     let origin = window.origin();
     let [width, height] = [window.width(), window.height()].map(f64::to_int_saturating::<u64>);
     let refused = || PdfError::Raster { width, height };
-    let [columns, rows] = [width, height].try_map(u32::try_from).map_err(lopdf::Error::from)?;
+    let [columns, rows] = [width, height].try_map(|side| side.checked_cast::<u32>().ok_or_else(refused))?;
     let channels = <Rgba<u8> as Pixel>::CHANNEL_COUNT;
-    let length = (width * height).checked_mul(u64::from(channels)).and_then(|length| usize::try_from(length).ok()).ok_or_else(refused)?;
+    let length = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(u64::from(channels))).and_then(|length| usize::try_from(length).ok()).ok_or_else(refused)?;
     let mut image = RgbaImage::from_raw(columns, rows, zeroed(length)?).ok_or_else(refused)?;
     (!image.is_empty()).then(|| render_tiles(page, raster, &mut image, frame.then_scale(density).then_translate(-origin.to_vec2()))).transpose()?;
     Ok((image, origin))

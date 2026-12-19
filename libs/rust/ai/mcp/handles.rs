@@ -1,4 +1,3 @@
-use core::fmt::Display;
 use core::future::ready;
 use core::mem;
 use std::collections::{BTreeMap, VecDeque};
@@ -10,16 +9,6 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::time::Instant;
 use tokio::{task, time};
 use tokio_util::task::{AbortOnDropHandle, TaskTracker};
-use uuid::Uuid;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub trait Handle: From<Uuid> + Copy + Ord + Display + Send + Sync + 'static {
-    #[must_use]
-    fn mint() -> Self { Uuid::new_v4().into() }
-}
-
-impl<K> Handle for K where K: From<Uuid> + Copy + Ord + Display + Send + Sync + 'static {}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,13 +26,20 @@ struct Store<K, V> {
     ended: VecDeque<(K, Ending, Timestamp)>,
 }
 
-impl<K: Copy + Ord, V> Store<K, V> {
-    fn end(&mut self, handle: K, by: Ending) -> Option<V> {
+impl<K: Ord, V> Store<K, V> {
+    fn end(&mut self, handle: &K, by: Ending) -> Option<(V, Instant, AbortOnDropHandle<()>)> {
         const ENDED: usize = 64;
-        let (value, ..) = self.live.remove(&handle)?;
-        self.ended.push_front((handle, by, Timestamp::now()));
+        let (registered, held) = self.live.remove_entry(handle)?;
+        self.ended.push_front((registered, by, Timestamp::now()));
         self.ended.truncate(ENDED);
-        Some(value)
+        Some(held)
+    }
+
+    fn missing(&self, handle: K, started: Timestamp) -> HandleError<K> {
+        match self.ended.iter().find(|(ended, ..)| ended == &handle) {
+            Some((_, by, at)) => HandleError::Ended { handle, by: *by, at: *at },
+            None => HandleError::Unknown { handle, started },
+        }
     }
 }
 
@@ -69,8 +65,8 @@ pub struct Handles<K, V> {
 
 impl<K, V> Handles<K, V>
 where
-    K: Handle,
-    V: Clone + Send + Sync + 'static,
+    K: Copy + Ord + Send + 'static,
+    V: Send + 'static,
 {
     #[must_use]
     pub fn new(retention: SignedDuration, tracker: TaskTracker) -> Arc<Self> {
@@ -86,26 +82,37 @@ where
             let (_, deadline, expiry) = store.live.get(&key)?;
             (expiry.as_ref().id() == task::id()).then_some(())?;
             let deadline = *deadline;
-            let ended = (deadline <= Instant::now()).then(|| store.end(key, Ending::Idle(held.retention)));
+            let ended = (deadline <= Instant::now()).then(|| store.end(&key, Ending::Idle(held.retention)));
             drop(store);
             ended.is_none().then_some(((), (handles, key, deadline)))
         });
         drop(self.store.with_mut(|store| store.live.insert(handle, (value, expires, AbortOnDropHandle::new(self.tracker.spawn(idle.for_each(ready)))))));
     }
 
-    pub fn get(&self, handle: K) -> Result<V, HandleError<K>> {
+    pub fn get(&self, handle: K) -> Result<V, HandleError<K>>
+    where V: Clone {
         self.store.with_mut(|store| match store.live.get_mut(&handle) {
             Some((value, deadline, _)) => {
                 *deadline = time::sleep(self.retention.unsigned_abs()).deadline();
                 Ok(value.clone())
             }
-            None => Err(store.ended.iter().find(|&&(ended, ..)| ended == handle).map_or(HandleError::Unknown { handle, started: self.started }, |&(_, by, at)| HandleError::Ended { handle, by, at })),
+            None => Err(store.missing(handle, self.started)),
         })
     }
 
-    pub fn close(&self, handle: K) -> Option<V> { self.store.with_mut(|store| store.end(handle, Ending::Closed)) }
+    pub fn take(&self, handle: K) -> Result<V, HandleError<K>> {
+        let taken = self.store.with_mut(|store| store.end(&handle, Ending::Closed).ok_or_else(|| store.missing(handle, self.started)));
+        taken.map(|(value, ..)| value)
+    }
 
-    pub fn list(&self) -> Vec<(K, V)> { self.store.with_mut(|store| store.live.iter().map(|(&handle, (value, ..))| (handle, value.clone())).collect()) }
+    pub fn list(&self) -> Vec<(K, V)>
+    where V: Clone {
+        self.store.lock().live.iter().map(|(&handle, (value, ..))| (handle, value.clone())).collect()
+    }
 
-    pub fn drain(&self) -> impl Iterator<Item = (K, V)> { self.store.with_mut(|store| mem::take(&mut store.live)).into_iter().map(|(handle, (value, ..))| (handle, value)) }
+    pub fn drain(&self) -> impl Iterator<Item = (K, V)> + use<K, V> {
+        let live = self.store.with_mut(|store| mem::take(&mut store.live));
+        live.values().for_each(|(.., expiry)| expiry.abort());
+        live.into_iter().map(|(handle, (value, ..))| (handle, value))
+    }
 }

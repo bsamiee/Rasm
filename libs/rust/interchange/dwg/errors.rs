@@ -8,7 +8,7 @@ use acadrust::Handle;
 use acadrust::{AuditIssue, AuditLocation, DxfError, DxfOmission};
 use nonempty_collections::NEVec;
 #[cfg(feature = "drawing")]
-use rasm_drawing::LineworkError;
+use rasm_drawing::{LineworkError, PositiveLengthError};
 
 use crate::Format;
 
@@ -21,6 +21,9 @@ pub enum CadError {
     Drawing { operation: Operation, source: DxfError },
     #[error("drawing unit code {code} names no length")]
     Unit { code: i16 },
+    #[cfg(feature = "drawing")]
+    #[error("drawing unit code {code} has an invalid length")]
+    UnitLength { code: i16, source: PositiveLengthError },
     #[error("audit refuses the drawing{}", fmt::from_fn(|formatter| .issues.iter().try_for_each(|AuditIssue { location, message, .. }| match location {
         AuditLocation::Document => write!(formatter, "\ndocument: {message}"),
         AuditLocation::TableEntry { table, name, handle } => write!(formatter, "\n{table} entry {name} {handle}: {message}"),

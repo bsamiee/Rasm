@@ -13,7 +13,7 @@ use rustc_middle::ty::{self, VariantDef};
 use crate::definitions::paths;
 use crate::origins::{derived_impl, expanded_externally, generated};
 use crate::report::emit;
-use crate::representation::fieldless_local_enum;
+use crate::types::fieldless_local_enum;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

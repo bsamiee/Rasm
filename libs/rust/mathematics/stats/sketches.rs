@@ -3,13 +3,12 @@ use core::num::FpCategory;
 use std::borrow::Cow;
 
 use average::{Estimate as _, Merge, Variance};
+use datasketches::error::Error;
 use datasketches::tdigest::{TDigest, TDigestMut};
 use rayon::iter::{FromParallelIterator, IntoParallelIterator, ParallelIterator as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_core::de::Error as _;
 use serde_with::{Bytes, DeserializeAs as _};
-
-use crate::StatsError;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,7 +22,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    pub fn new(compression: u16) -> Result<Self, StatsError> { Ok(Self { digest: TDigestMut::new(compression)?, ..Self::default() }) }
+    pub fn new(compression: u16) -> Result<Self, Error> { Ok(Self { digest: TDigestMut::new(compression)?, ..Self::default() }) }
 
     #[must_use]
     pub const fn non_finite(&self) -> u64 { self.non_finite }
@@ -39,8 +38,8 @@ impl Extend<f64> for Summary {
         iter.into_iter().for_each(|value| match value.classify() {
             FpCategory::Nan | FpCategory::Infinite => self.non_finite += 1,
             FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
-                self.moments.add(value);
                 self.digest.update(value);
+                self.moments.add(value);
             }
         });
     }
@@ -57,9 +56,10 @@ impl FromIterator<f64> for Summary {
 
 impl Merge for Summary {
     fn merge(&mut self, other: &Self) {
-        self.moments.merge(&other.moments);
+        let non_finite = self.non_finite + other.non_finite;
         self.digest.merge(&other.digest);
-        self.non_finite += other.non_finite;
+        self.moments.merge(&other.moments);
+        self.non_finite = non_finite;
     }
 }
 

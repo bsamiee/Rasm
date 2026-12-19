@@ -18,14 +18,16 @@ fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy 
     (2..count).map(NodeIndex::new).for_each(|node| graph[node].parent = Some(NodeIndex::new(0)));
     let options = force::Options { random_policy: FcoseRandomPolicy::seeded(FcoseRandomSource::XorShift64Star, seed), .. };
     let label_extent = extent(10.0, 5.0)?;
-    let laid = || force::layout(&options, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { label: Some(label_extent), .. }, graph.clone());
-    let (first, second) = (laid()?, laid()?);
+    let nodes = graph.node_indices().collect::<Vec<_>>();
+    let edges = graph.edge_indices().collect::<Vec<_>>();
+    let laid = |network| force::layout(&options, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { label: Some(label_extent), .. }, network);
+    let (first, second) = (laid(graph.clone())?, laid(graph)?);
     prop_assert_eq!(first.canvas, second.canvas);
-    prop_assert_eq!(first.graph.node_indices().collect::<Vec<_>>(), graph.node_indices().collect::<Vec<_>>());
-    prop_assert_eq!(first.graph.edge_indices().collect::<Vec<_>>(), graph.edge_indices().collect::<Vec<_>>());
+    prop_assert!(first.graph.node_indices().eq(nodes.iter().copied()) && second.graph.node_indices().eq(nodes));
+    prop_assert!(first.graph.edge_indices().eq(edges.iter().copied()) && second.graph.edge_indices().eq(edges));
     first.graph.node_indices().try_for_each(|index| {
         prop_assert_eq!(&first.graph[index], &second.graph[index]);
-        graph[index].parent.map_or(Ok(()), |parent| {
+        (index.index() >= 2).then_some(NodeIndex::new(0)).map_or(Ok(()), |parent| {
             let cluster = &first.graph[parent];
             let child = &first.graph[index];
             let title = cluster.label.ok_or(Failure::Missing(Location::caller()))?;

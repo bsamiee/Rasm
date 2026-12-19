@@ -1,5 +1,5 @@
 use core::any::Any;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
@@ -7,16 +7,24 @@ use std::sync::Arc;
 use jiff::ZonedDateTime;
 use rasm_typst::Project;
 use rasm_typst::files::Files;
-use typst::Features;
 use typst::diag::{PackageError, eco_format};
 use typst::foundations::Bytes;
 use typst::syntax::package::PackageSpec;
 use typst::syntax::{FileId, RootedPath, VirtualPath, VirtualRoot};
+use typst::{Features, Library, LibraryExt as _};
 use typst_kit::downloader::Downloader;
 use typst_kit::fonts::FontStore;
 use typst_kit::packages::{FsPackages, SystemPackages, UniversePackages};
 
 use crate::errors::Failure;
+
+// --- [STATE] ---------------------------------------------------------------------------
+
+pub(super) fn embedded() -> Arc<FontStore> {
+    let mut fonts = FontStore::new();
+    fonts.extend(typst_kit::fonts::embedded());
+    Arc::new(fonts)
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,9 +44,7 @@ pub(super) fn project_at(path: &str, source: impl AsRef<str> + Send + Sync + 'st
     let main = file_id(path)?;
     let files = Files { overlay: HashMap::from([(main, Bytes::from_string(source))]), ..Files::default() };
     let now: ZonedDateTime = "2026-06-15T14:30:00+02:00[Europe/Berlin]".parse()?;
-    let mut fonts = FontStore::new();
-    fonts.extend(typst_kit::fonts::embedded());
-    Ok(Project::new(&BTreeMap::<String, String>::new(), features, Arc::new(fonts), files, main.vpath().clone(), now)?)
+    Ok(Project::from_library(Library::builder().with_features(features).build(), embedded(), files, main, now))
 }
 
 pub(super) fn tempdir() -> io::Result<tempfile::TempDir> { tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")) }

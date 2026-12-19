@@ -1,4 +1,5 @@
 use core::iter;
+use core::panic::Location;
 use std::collections::BTreeMap;
 
 use enum_map::{EnumMap, enum_map};
@@ -28,7 +29,7 @@ fn schedule_matches_hand_computed_critical_path() -> Result<(), Failure> {
     let network = evaluation(graph)?;
     let planned = schedule(&network, |duration: &u32| *duration, |_: &u32| EnumMap::default(), finish_to_start, 0, None)?;
     let activity = |early, late, float| Activity { early: EnumMap::from_array(early), late: EnumMap::from_array(late), float: EnumMap::from_array(float) };
-    let edge = |source, target| network.find_edge(source, target).ok_or(Failure::Missing(core::panic::Location::caller()));
+    let edge = |source, target| network.find_edge(source, target).ok_or(Failure::Missing(Location::caller()));
     assert_eq!(planned.makespan, 8, "makespan is the longest path 3 + 4 + 1");
     assert_eq!(
         planned.activities,

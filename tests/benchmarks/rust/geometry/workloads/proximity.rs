@@ -2,7 +2,7 @@ use core::num::NonZero;
 use core::ops::RangeFull;
 use core::{iter, mem};
 
-use itertools::{Itertools as _, iproduct};
+use itertools::{Itertools as _, iproduct, izip};
 use nalgebra::{Isometry3, Point3, Rotation3, Unit, Vector3};
 use nonempty_collections::NESlice;
 use parry3d_f64::partitioning::BvhBuildStrategy;
@@ -121,9 +121,12 @@ fn ray_batch(count: u32, stride: u32) -> Casting {
         .map(|index| (u64::from(index) * u64::from(stride) % u64::from(count)).strict_cast::<u32>())
         .map(|index| {
             let element = index % SIDE.pow(2);
-            let miss = index.is_multiple_of(5);
-            let origin = center(element, SIDE) + Vector3::new(if miss { 1.5 } else { 0.1 }, 0.1, 10.0);
-            ((origin, -Vector3::z_axis(), ..), (!miss).then_some(element))
+            let (offset, expected) = match index % 5 {
+                0 => (1.5, None),
+                _ => (0.1, Some(element)),
+            };
+            let origin = center(element, SIDE) + Vector3::new(offset, 0.1, 10.0);
+            ((origin, -Vector3::z_axis(), ..), expected)
         })
         .unzip();
     Casting { assembly: grid(SIDE), rays, expected }
@@ -131,32 +134,31 @@ fn ray_batch(count: u32, stride: u32) -> Casting {
 
 fn probes(count: u32) -> Probes {
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-    let (points, expected) = (0..count)
-        .map(|index| {
+    let (points, expected) = iter::zip(0..count, [DEPTH, -DEPTH].into_iter().cycle())
+        .map(|(index, depth)| {
             let element = (u64::from(index) * u64::from(SHUFFLE) % u64::from(SIDE.pow(2))).strict_cast::<u32>();
             let surface = center(element, SIDE) + Vector3::new(rng.random_range(-0.5..0.5), rng.random_range(-0.5..0.5), 1.0);
-            let depth = if index.is_multiple_of(2) { DEPTH } else { -DEPTH };
             (surface + Vector3::z() * depth, (element.strict_cast::<usize>(), surface, depth))
         })
         .unzip();
     Probes { assembly: grid(SIDE), points, expected }
 }
 
-fn scan([columns, rows]: [u32; 2]) -> (Vec<Point3<f64>>, Rotation3<f64>, ChaCha8Rng) {
+fn scan([columns, rows]: [u32; 2], rng: &mut ChaCha8Rng) -> (Vec<Point3<f64>>, Rotation3<f64>) {
     let tilt = Rotation3::from_euler_angles(0.3, -0.2, 0.5);
-    let mut rng = ChaCha8Rng::seed_from_u64(SEED);
     let points = iproduct!(0..rows, 0..columns)
         .map(|(row, column)| tilt * Point3::new(f64::from(column) + rng.random_range(-JITTER..JITTER), f64::from(row) + rng.random_range(-JITTER..JITTER), 0.0))
         .collect();
-    (points, tilt, rng)
+    (points, tilt)
 }
 
 fn cloud(points: &[Point3<f64>]) -> Cloud { must(Cloud::new(&must(NESlice::try_from_slice(points).ok_or("empty point cloud")))) }
 
-fn checked_projection(found: &Projection, &(element, surface, depth): &(usize, Point3<f64>, f64)) -> Result<(), Refused> {
+fn projected_element(found: &Projection, &(element, surface, depth): &(usize, Point3<f64>, f64)) -> Result<[u8; 8], Refused> {
     Refused::equal(found.element, element, "element nearest a probe")?;
     Refused::near((found.point - surface).norm(), 0.0, 1.0e-12, "projected point on the element top")?;
-    Refused::near(found.distance, depth, 1.0e-12, "signed distance to the element top")
+    Refused::near(found.distance, depth, 1.0e-12, "signed distance to the element top")?;
+    Ok(found.element.strict_cast::<u64>().to_le_bytes())
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -173,7 +175,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .collect();
             Refit { assembly: grid(side), moves, side }
         },
-        |input| input.assembly.place(input.moves.drain(..)),
+        |Refit { assembly, moves, .. }| assembly.place(mem::take(moves)),
         |input, output| {
             output.as_ref().map_err(Refused::joining("placement refused"))?;
             let elements = input.side.pow(2);
@@ -182,7 +184,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             iter::zip(0..elements, &hits).try_for_each(|(index, hit)| {
                 let hit = hit.as_ref().or_refuse("probe ray missed its element")?;
                 Refused::equal(hit.element, index.strict_cast::<usize>(), "element a probe ray strikes")?;
-                Refused::near(hit.time_of_impact, 9.0 - if index.is_multiple_of(MOVED) { LIFT } else { 0.0 }, 1.0e-12, "probe ray time to the element top")
+                let height = match index % MOVED {
+                    0 => 1.0 + LIFT,
+                    _ => 1.0,
+                };
+                Refused::near(hit.time_of_impact, 10.0 - height, 1.0e-12, "probe ray time to the element top")
             })?;
             Ok(digest(hits.iter().flatten().map(|hit| hit.element.strict_cast::<u64>().to_le_bytes())))
         },
@@ -200,19 +206,22 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |input, output| {
             let hits = output.as_ref().or_refuse("ray batch refused")?;
             Refused::equal(hits.len(), input.expected.len(), "one answer per ray")?;
-            iter::zip(hits, &input.expected).try_for_each(|(hit, &element)| match (hit, element) {
-                (None, None) => Ok(()),
-                (Some(_), None) => Err(Refused::from("ray between elements struck one")),
-                (None, Some(_)) => Err(Refused::from("ray above an element missed it")),
-                (Some(hit), Some(element)) => {
-                    let contact = center(element, SIDE) + Vector3::new(0.1, 0.1, 1.0);
-                    Refused::equal(hit.element, element.strict_cast::<usize>(), "element a ray strikes")?;
-                    Refused::near(hit.time_of_impact, 9.0, 1.0e-12, "ray time to the element top")?;
-                    Refused::near((hit.normal - Vector3::z()).norm(), 0.0, 1.0e-12, "hit normal")?;
-                    Refused::near((hit.point - contact).norm(), 0.0, 1.0e-12, "hit point")
-                }
-            })?;
-            Ok(digest(hits.iter().map(|hit| hit.as_ref().map_or(u64::MAX, |hit| hit.element.strict_cast::<u64>()).to_le_bytes())))
+            izip!(hits, &input.expected, &input.rays)
+                .map(|(hit, &element, (origin, direction, _))| match (hit, element) {
+                    (None, None) => Ok(u64::MAX.to_le_bytes()),
+                    (Some(_), None) => Err(Refused::from("ray between elements struck one")),
+                    (None, Some(_)) => Err(Refused::from("ray above an element missed it")),
+                    (Some(hit), Some(element)) => {
+                        let travel = origin.z - 1.0;
+                        let contact = origin + direction.as_ref() * travel;
+                        Refused::equal(hit.element, element.strict_cast::<usize>(), "element a ray strikes")?;
+                        Refused::near(hit.time_of_impact, travel, 1.0e-12, "ray time to the element top")?;
+                        Refused::near((hit.normal - Vector3::z()).norm(), 0.0, 1.0e-12, "hit normal")?;
+                        Refused::near((hit.point - contact).norm(), 0.0, 1.0e-12, "hit point")?;
+                        Ok(hit.element.strict_cast::<u64>().to_le_bytes())
+                    }
+                })
+                .process_results(|elements| digest(elements))
         },
     ))
     .chain(Case::new(
@@ -263,8 +272,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |input, output| {
             let found = output.as_ref().map_err(Refused::joining("projection refused"))?;
             Refused::equal(found.len(), input.expected.len(), "one projection per probe")?;
-            iter::zip(found, &input.expected).try_for_each(|(found, expected)| checked_projection(found.as_ref().or_refuse("probe projected onto no element")?, expected))?;
-            Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
+            iter::zip(found, &input.expected)
+                .map(|(found, expected)| projected_element(found.as_ref().or_refuse("probe projected onto no element")?, expected))
+                .process_results(|elements| digest(elements))
         },
     ))
     .chain(Case::new(
@@ -275,8 +285,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |input, output| {
             let found = output.as_ref().or_refuse("containment refused")?;
             Refused::equal(found.len(), input.expected.len(), "one element set per probe")?;
-            iter::zip(found, &input.expected).try_for_each(|(found, expected)| checked_projection(found.iter().exactly_one().ok().or_refuse("probe within reach of one element")?, expected))?;
-            Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
+            iter::zip(found, &input.expected)
+                .map(|(found, expected)| projected_element(found.iter().exactly_one().ok().or_refuse("probe within reach of one element")?, expected))
+                .process_results(|elements| digest(elements))
         },
     ))
     .chain(Case::new(
@@ -302,7 +313,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         SCANS,
         |[columns, rows]| Id::new("point-cloud", "knn", Size::new(u64::from(columns) * u64::from(rows), "points")),
         |scanned| {
-            let (points, tilt, mut rng) = scan(scanned);
+            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+            let (points, tilt) = scan(scanned, &mut rng);
             let (queries, offsets) = iter::zip(&points, iter::repeat_with(|| rng.random_range(-0.05..0.05)).tuples())
                 .map(|(point, (x, y, z))| {
                     let nudge = Vector3::new(x, y, z);
@@ -315,18 +327,21 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |input, output| {
             let found = output.as_ref().or_refuse("nearest query refused")?;
             Refused::equal(found.len(), input.queries.len(), "one neighbor per query")?;
-            iter::zip(found, &input.offsets).enumerate().try_for_each(|(index, (neighbor, &offset))| {
-                Refused::equal(neighbor.item, index, "nearest point is the query's own scan point")?;
-                Refused::near(neighbor.distance, offset, 1.0e-9, "distance to the nearest point")
-            })?;
-            Ok(digest(found.iter().map(|neighbor| neighbor.item.strict_cast::<u64>().to_le_bytes())))
+            iter::zip(found, &input.offsets)
+                .enumerate()
+                .map(|(index, (neighbor, &offset))| {
+                    Refused::equal(neighbor.item, index, "nearest point is the query's own scan point")?;
+                    Refused::near(neighbor.distance, offset, 1.0e-9, "distance to the nearest point")?;
+                    Ok(neighbor.item.strict_cast::<u64>().to_le_bytes())
+                })
+                .process_results(|elements| digest(elements))
         },
     ))
     .chain(Case::new(
         SCANS,
         |[columns, rows]| Id::new("point-cloud", "normals", Size::new(u64::from(columns) * u64::from(rows), "points")),
         |scanned| {
-            let (points, tilt, _) = scan(scanned);
+            let (points, tilt) = scan(scanned, &mut ChaCha8Rng::seed_from_u64(SEED));
             Orientation { cloud: cloud(&points), points, viewpoint: tilt * Point3::new(0.0, 0.0, 10.0), normal: tilt * Vector3::z_axis() }
         },
         |input| input.cloud.normals(&input.points, Neighborhood::Nearest { max_qty: NEIGHBORS }, Some(input.viewpoint)),

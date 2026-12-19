@@ -202,10 +202,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |critical| schedule(&critical.evaluation, |&duration| duration, |_| EnumMap::default(), |&()| Precedence { predecessor: Event::Finish, successor: Event::Start, lag: 0 }, 0, None),
         |critical, scheduled| {
             let Schedule { activities, makespan, .. } = scheduled.as_ref().or_refuse("schedule refused the layered plan")?;
-            let zero = activities.iter().filter(|(_, activity)| activity.float[Float::Total] == 0).map(|(node, _)| node.index()).collect::<Vec<_>>();
             Refused::equal(*makespan, critical.makespan, "makespan equals the slot-zero chain")?;
-            Refused::unless(zero.len() == critical.chain && zero.iter().all(|index| index % WIDTH == 0), "zero float lies on the slot-zero chain alone")?;
-            Ok(digest([makespan.to_le_bytes(), zero.len().to_le_bytes()]))
+            let zero = activities
+                .iter()
+                .filter(|(_, activity)| activity.float[Float::Total] == 0)
+                .try_fold(0_usize, |count, (node, _)| Refused::unless(node.index().is_multiple_of(WIDTH), "zero float lies on the slot-zero chain alone").map(|()| count + 1))?;
+            Refused::equal(zero, critical.chain, "the slot-zero chain holds every zero-float node")?;
+            Ok(digest([makespan.to_le_bytes(), zero.to_le_bytes()]))
         },
     ))
     .chain(Case::new(

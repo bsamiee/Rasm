@@ -12,8 +12,8 @@ use rustc_middle::ty::AdtDef;
 use rustc_span::Span;
 
 use crate::definitions::{associated_trait, impl_owner};
-use crate::macros::has_temporary_drop;
 use crate::origins::expanded_externally;
+use crate::places::has_temporary_drop;
 use crate::renderings::{Renderings, displayed};
 use crate::report::{emit, suggest};
 

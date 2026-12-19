@@ -23,17 +23,17 @@ use crate::Failure;
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-enum Step {
-    Place { slot: usize, pose: Isometry3<f64>, shape: SharedShape },
-    Move { slot: usize, pose: Isometry3<f64> },
-    Remove(usize),
+enum Placement {
+    Set(Isometry3<f64>, SharedShape),
+    Move(Isometry3<f64>),
+    Remove,
 }
 
 struct AssemblyRef;
 
 impl ReferenceStateMachine for AssemblyRef {
     type State = BTreeMap<usize, (Isometry3<f64>, SharedShape)>;
-    type Transition = Step;
+    type Transition = (usize, Placement);
 
     fn init_state() -> BoxedStrategy<Self::State> { Just(BTreeMap::new()).boxed() }
 
@@ -48,30 +48,30 @@ impl ReferenceStateMachine for AssemblyRef {
                 .prop_map(|([tx, ty, tz], [rx, ry])| Isometry3::from_parts(Translation3::new(tx, ty, tz), UnitQuaternion::from_scaled_axis(Vector3::new(rx, ry, 0.0))))
         };
         let slots = prop_oneof![0_usize..8, 40_usize..48];
-        let place = (slots.clone(), pose(), shape).prop_map(|(slot, pose, shape)| Step::Place { slot, pose, shape });
-        let remove = slots.prop_map(Step::Remove);
+        let place = (slots.clone(), pose(), shape).prop_map(|(slot, pose, shape)| (slot, Placement::Set(pose, shape)));
+        let remove = (slots, Just(Placement::Remove));
         match state.keys().copied().collect::<Vec<_>>() {
             [] => prop_oneof![3 => place, 1 => remove].boxed(),
             keys => {
                 let occupied = proptest::sample::select(keys);
-                let move_occupied = (occupied.clone(), pose()).prop_map(|(slot, pose)| Step::Move { slot, pose });
-                prop_oneof![3 => place, 1 => remove, 2 => occupied.prop_map(Step::Remove), 3 => move_occupied].boxed()
+                let move_occupied = (occupied.clone(), pose().prop_map(Placement::Move));
+                prop_oneof![3 => place, 1 => remove, 2 => (occupied, Just(Placement::Remove)), 3 => move_occupied].boxed()
             }
         }
     }
 
-    fn preconditions(state: &Self::State, transition: &Self::Transition) -> bool {
-        match transition {
-            Step::Move { slot, .. } => state.contains_key(slot),
-            Step::Place { .. } | Step::Remove(_) => true,
+    fn preconditions(state: &Self::State, (slot, placement): &Self::Transition) -> bool {
+        match placement {
+            Placement::Move(_) => state.contains_key(slot),
+            Placement::Set(..) | Placement::Remove => true,
         }
     }
 
-    fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
-        match transition {
-            Step::Place { slot, pose, shape } => state.insert(*slot, (*pose, shape.clone())),
-            Step::Move { slot, pose } => state.insert(*slot, (*pose, state[slot].1.clone())),
-            Step::Remove(slot) => state.remove(slot),
+    fn apply(mut state: Self::State, (slot, placement): &Self::Transition) -> Self::State {
+        match placement {
+            Placement::Set(pose, shape) => state.insert(*slot, (*pose, shape.clone())),
+            Placement::Move(pose) => state.insert(*slot, (*pose, state[slot].1.clone())),
+            Placement::Remove => state.remove(slot),
         };
         state
     }
@@ -85,10 +85,7 @@ impl StateMachineTest for AssemblyRef {
     fn init_test(_: &<Self as ReferenceStateMachine>::State) -> Self::SystemUnderTest { Assembly::new(BvhBuildStrategy::Binned, []).expect("empty model assembly constructs") }
 
     #[expect(clippy::expect_used, reason = "generated placements are finite and fit the index")]
-    fn apply(mut state: Self::SystemUnderTest, ref_state: &<Self as ReferenceStateMachine>::State, transition: Step) -> Self::SystemUnderTest {
-        let slot = match transition {
-            Step::Place { slot, .. } | Step::Move { slot, .. } | Step::Remove(slot) => slot,
-        };
+    fn apply(mut state: Self::SystemUnderTest, ref_state: &<Self as ReferenceStateMachine>::State, (slot, _): <Self as ReferenceStateMachine>::Transition) -> Self::SystemUnderTest {
         state.place([(slot, ref_state.get(&slot).cloned())]).expect("valid placement succeeds");
         state
     }
@@ -149,15 +146,14 @@ impl StateMachineTest for AssemblyRef {
         let [live_sweeps, fresh_sweeps] = assemblies.map(|assembly| {
             rays::sweeps(assembly, tol, ray_inputs().map(|(probe, dir, bound)| (Isometry3::translation(probe.x, probe.y, probe.z), body.clone(), dir, bound))).expect("sweeps succeeds")
         });
-        assert!(
-            live_sweeps.iter().map(|entry| entry.map(|hit| hit.element)).eq(fresh_sweeps.iter().map(|entry| entry.map(|hit| slots[hit.element]))),
-            "sweep elements differ for slots {slots:?}: {live_sweeps:?} vs {fresh_sweeps:?}"
-        );
-        live_sweeps.into_iter().flatten().zip(fresh_sweeps.into_iter().flatten()).for_each(|(got, want)| {
-            assert_abs_diff_eq!(got.time_of_impact, want.time_of_impact, epsilon = 1.0e-8);
-            assert_abs_diff_eq!(got.points[0].coords.as_slice(), want.points[0].coords.as_slice(), epsilon = 1.0e-8);
-            assert_abs_diff_eq!(got.points[1].coords.as_slice(), want.points[1].coords.as_slice(), epsilon = 1.0e-8);
-            assert_eq!((got.status, got.subshapes), (want.status, want.subshapes));
+        live_sweeps.into_iter().zip_eq(fresh_sweeps).for_each(|(got, want)| match (got, want) {
+            (Some(got), Some(want)) => {
+                assert_eq!(got.element, slots[want.element], "sweep elements for slots {slots:?}: {got:?} vs {want:?}");
+                assert_abs_diff_eq!(got.time_of_impact, want.time_of_impact, epsilon = 1.0e-8);
+                iter::zip(got.points, want.points).for_each(|(got, want)| assert_abs_diff_eq!(got.coords.as_slice(), want.coords.as_slice(), epsilon = 1.0e-8));
+                assert_eq!((got.status, got.subshapes), (want.status, want.subshapes));
+            }
+            presence => assert_matches!(presence, (None, None), "sweep presence for slots {slots:?}"),
         });
     }
 }
@@ -203,7 +199,7 @@ fn placement_batch_obeys_sparse_indices_and_last_change_for_repeated_slot() -> R
     ])?;
     let probes = [Point3::origin(), Point3::new(11.0, 0.0, 0.0), Point3::new(20.0, 0.0, 0.0), Point3::new(33.0, 0.0, 0.0), Point3::new(41.0, 0.0, 0.0)];
     let answers = project(&assembly, &probes, Some(as_const!(PositiveFinite, 0.0)))?;
-    assert_eq!(answers.iter().map(|entry| entry.map(|projection| projection.element)).collect::<Vec<_>>(), vec![None, Some(1), None, Some(20), Some(2)]);
+    assert!(answers.into_iter().map(|entry| entry.map(|projection| projection.element)).eq([None, Some(1), None, Some(20), Some(2)]));
     Ok(())
 }
 

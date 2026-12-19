@@ -78,30 +78,32 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         Legend::Key { at, entries, swatch, columns } => {
             let origin = *placement * *at;
             (swatch.is_finite() && swatch.width > 0.0 && swatch.height >= 0.0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let labels = entries.iter().map(|entry| labelled(typesetter, style, &entry.label, Point::ORIGIN, Vec2::new(1.0, 0.0), Anchor::Start, Baseline::Middle)).collect::<Vec<_>>();
-            let sizes = labels.iter().map(|set| set.as_ref().map_or(Size::ZERO, |graphics| graphics.bounds(Affine::IDENTITY).size())).collect::<Vec<_>>();
-            let depth = entries.len().div_ceil(NonZero::from(*columns)).get();
-            let lefts = edges(sizes.chunks(depth).map(|column| swatch.width + gap + column.iter().map(|size| size.width).fold(0.0, f64::max))).flat_map(|left| iter::repeat_n(left + origin.x, depth));
-            let middles = sizes.chunks(depth).flat_map(|column| {
-                column.iter().scan(0.0, move |top, size| {
-                    let height = swatch.height.max(gap.mul_add(-2.0, size.height));
-                    let middle = height.mul_add(0.5, origin.y + *top);
-                    *top += height + gap;
-                    Some(middle)
+            let labels = entries
+                .iter()
+                .map(|entry| {
+                    labelled(typesetter, style, &entry.label, Point::ORIGIN, Vec2::new(1.0, 0.0), Anchor::Start, Baseline::Middle).map(|graphics| (graphics.bounds(Affine::IDENTITY), graphics))
                 })
+                .collect::<Vec<_>>();
+            let depth = entries.len().div_ceil(NonZero::from(*columns)).get();
+            let lefts = edges(labels.chunks(depth).map(|column| swatch.width + gap + column.iter().flat_map(Result::iter).map(|(extent, _)| extent.width()).fold(0.0, f64::max))).collect::<Vec<_>>();
+            let rows = labels.into_iter().enumerate().scan(0.0, |top, (index, label)| {
+                let start = match index % depth {
+                    0 => 0.0,
+                    _ => *top,
+                };
+                let height = label.as_ref().map_or(0.0, |(extent, _)| extent.height());
+                let height = swatch.height.max(gap.mul_add(-2.0, height));
+                let rect = Rect::from_center_size((swatch.width.mul_add(0.5, lefts[index / depth] + origin.x), height.mul_add(0.5, origin.y + start)), *swatch);
+                *top = start + (height + gap);
+                Some((label, rect))
             });
-            let rects = iter::zip(lefts, middles).map(|(left, middle)| Rect::from_center_size((swatch.width.mul_add(0.5, left), middle), *swatch));
-            let mut entered = |Entry { swatches, outline, .. }: &Entry, set: Result<Graphics, NEVec<DraftingError>>, rect: Rect| {
+            indexed(iter::zip(entries.iter(), rows).map(|(Entry { swatches, outline, .. }, (set, rect))| {
                 let clearance = style.mask(rect.inflate(gap, gap)).map(|region| Graphics { masks: vec![region], .. }).map_err(NEVec::from);
                 let samples = swatches.iter().map(|sample| swatched(typesetter, style, placement, sample, rect));
                 let boxed = outline.as_ref().map(|pen| joined([stroked(rect.to_path(accuracy), pen, None)], []));
-                let text = set.and_then(|graphics| {
-                    let bounds = graphics.bounds(Affine::IDENTITY);
-                    transformed(graphics, Affine::translate((rect.x1 - bounds.x0, rect.center().y - bounds.center().y)))
-                });
+                let text = set.and_then(|(bounds, graphics)| transformed(graphics, Affine::translate((rect.x1 - bounds.x0, rect.center().y - bounds.center().y))));
                 joined([], iter::once(clearance).chain(samples).chain(boxed).chain(iter::once(text)))
-            };
-            indexed(iter::zip(entries.iter(), labels).zip(rects).map(|((entry, set), rect)| entered(entry, set, rect)))
+            }))
         }
         Legend::Ramp { at, gradient, bands, ticks, decimal, extent } => {
             let origin = *placement * *at;

@@ -28,14 +28,11 @@ impl Graphics {
     pub fn bounds(&self, frame: Affine) -> Rect { self.extent(frame).unwrap_or_default() }
 
     pub(crate) fn extent(&self, frame: Affine) -> Option<Rect> {
-        self.masks
-            .iter()
-            .flat_map(|mask| &*mask.contours)
-            .map(|contour| match frame {
-                frame if frame == Affine::IDENTITY => contour.path.bounding_box(),
-                _ => contour.path.segments().map(|segment| (frame * segment).bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default(),
-            })
-            .reduce(|left, right| left.union(right))
+        let paths = self.masks.iter().flat_map(|mask| mask.contours.iter().map(|contour| &contour.path));
+        match frame.as_coeffs() {
+            [_, 0.0, 0.0, _, _, _] | [0.0, _, _, 0.0, _, _] => paths.map(|path| frame.transform_rect_bbox(path.bounding_box())).reduce(|left, right| left.union(right)),
+            _ => paths.flat_map(BezPath::segments).map(|segment| (frame * segment).bounding_box()).reduce(|left, right| left.union(right)),
+        }
     }
 }
 

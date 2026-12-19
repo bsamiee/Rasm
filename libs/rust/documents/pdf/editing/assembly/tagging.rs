@@ -9,14 +9,6 @@ use super::placement::Placement;
 use super::{Assembly, annotations};
 use crate::objects::{entry, leaves, nested, references, resolved};
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Tagging {
-    kids: Vec<Object>,
-    numbers: Vec<(i64, Object)>,
-    span: i64,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary], placements: &[Placement], structure_root: ObjectId) -> Result<Option<Dictionary>, lopdf::Error> {
@@ -31,10 +23,10 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary], placements
         Ok::<_, lopdf::Error>(())
     };
     let mut append = |target: &mut Assembly, tree: &Dictionary, placement: &Placement, base: i64| {
-        let tagged = tagging(target, tree, &placement.originals, base, structure_root)?;
-        let next_key = i64::try_from(i128::from(base) + i128::from(tagged.span))?;
-        kids.extend(tagged.kids);
-        numbers.extend(tagged.numbers);
+        let (children, parents, span) = tagging(target, tree, &placement.originals, base, structure_root)?;
+        let next_key = i64::try_from(i128::from(base) + i128::from(span))?;
+        kids.extend(children);
+        numbers.extend(parents);
         [(ROLE_MAP, &mut roles), (CLASS_MAP, &mut classes)].into_iter().try_for_each(|(key, entries)| merge_entries(&target.structure, tree, key, entries))?;
         Ok::<_, lopdf::Error>(Some(next_key))
     };
@@ -54,7 +46,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary], placements
     }))
 }
 
-fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], base: i64, root: ObjectId) -> Result<Tagging, lopdf::Error> {
+fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], base: i64, root: ObjectId) -> Result<(Vec<Object>, BTreeMap<i64, Object>, i64), lopdf::Error> {
     fn children<'tree>(structure: &'tree lopdf::Document, node: &'tree Dictionary) -> Result<Option<&'tree [Object]>, lopdf::Error> {
         let raw = node.as_hashmap().get(K);
         Ok(match raw.map(|value| resolved(structure, value)).transpose()? {
@@ -125,7 +117,7 @@ fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], b
             _ => Ok(None),
         })
         .filter_map(Result::transpose)
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     let top_ids = children(&assembly.structure, tree)?.map_or_else(Vec::new, |children| references(children).collect());
     let mut path = HashSet::new();
     let kids = top_ids
@@ -140,5 +132,5 @@ fn tagging(assembly: &mut Assembly, tree: &Dictionary, originals: &[ObjectId], b
         })
         .filter_map(Result::transpose)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Tagging { kids, numbers, span })
+    Ok((kids, numbers, span))
 }

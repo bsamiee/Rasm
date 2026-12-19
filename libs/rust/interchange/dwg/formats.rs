@@ -1,3 +1,4 @@
+use core::num::NonZero;
 use std::io::{Read, Seek, Write};
 use std::sync::Arc;
 
@@ -24,7 +25,7 @@ impl Format {
     where W: Write + Seek {
         NEVec::try_from_vec(document.audit().issues.into_iter().filter(refused).collect()).map_or(Ok(()), |issues| Err(CadError::Audit { issues }))?;
         let drawing = |source| CadError::Drawing { operation: Operation::Write(self), source };
-        let dxf = |writer: DxfWriter<'_>, target: W| {
+        let dxf = |writer: DxfWriter<'_>, target| {
             let writer = writer.with_version(document.version);
             match NEVec::try_from_vec(writer.omitted_architecture_records()) {
                 Some(records) => Err(CadError::Omitted { records }),
@@ -51,14 +52,24 @@ pub struct Reading {
 }
 
 impl Reading {
-    pub fn read<R>(self, mut stream: R) -> Result<ReadOutcome, CadError>
+    pub fn read<R>(self, stream: R) -> Result<ReadOutcome, CadError>
+    where R: Read + Seek + 'static {
+        self.decode(stream, (), |mut reader, ()| reader.read_with_stats(), |reader, ()| reader.read_with_stats())
+    }
+
+    pub fn read_sharded<R>(self, stream: R, max_entities: NonZero<usize>, each: impl FnMut(ReadOutcome) -> Result<(), DxfError>) -> Result<usize, CadError>
+    where R: Read + Seek + 'static {
+        self.decode(stream, each, |mut reader, each| reader.read_sharded(max_entities.get(), each), |reader, each| reader.read_with_stats().and_then(each).map(|()| 1))
+    }
+
+    fn decode<R, T, C>(self, mut stream: R, context: C, dwg: impl FnOnce(DwgReader<R>, C) -> Result<T, DxfError>, dxf: impl FnOnce(DxfReader, C) -> Result<T, DxfError>) -> Result<T, CadError>
     where R: Read + Seek + 'static {
         let Self { options, default_encoding, progress } = self;
-        let drawing = |source| CadError::Drawing { operation: Operation::Read, source };
+        let failed = |source| CadError::Drawing { operation: Operation::Read, source };
         let mut signature = [0_u8; 2];
-        stream.read_exact(&mut signature).and_then(|()| stream.rewind()).map_err(|source| drawing(DxfError::from(source)))?;
+        stream.read_exact(&mut signature).map_err(DxfError::from).map_err(failed)?;
         match signature {
-            [b'A', b'C'] => {
+            [b'A', b'C' | b'D'] => {
                 let reader = DwgReader::from_stream_with_options(stream, options);
                 match default_encoding {
                     Some(encoding) => reader.with_r12_code_page(encoding),
@@ -66,11 +77,11 @@ impl Reading {
                 }
                 .and_then(|mut reader| {
                     progress.into_iter().for_each(|progress| reader.set_progress_callback(progress));
-                    reader.read_with_stats()
+                    dwg(reader, context)
                 })
             }
-            _ => DxfReader::from_reader(stream).and_then(|reader| reader.with_configuration(DxfReaderConfiguration { failsafe: options.failsafe, default_encoding }).read_with_stats()),
+            _ => DxfReader::from_reader(stream).and_then(|reader| dxf(reader.with_configuration(DxfReaderConfiguration { failsafe: options.failsafe, default_encoding }), context)),
         }
-        .map_err(drawing)
+        .map_err(failed)
     }
 }

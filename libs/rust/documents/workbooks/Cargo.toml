@@ -18,20 +18,21 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-thiserror        = { workspace = true }
-derive_more      = { workspace = true }
-serde_core       = { workspace = true, public = true }
-bytes            = { workspace = true, public = true }
-jiff             = { workspace = true, public = true }
-secrecy          = { workspace = true, public = true }
-calamine         = { workspace = true, public = true }
-msoffice-crypto  = { workspace = true, public = true }
-ironcalc         = { workspace = true, public = true }
-ironcalc_base    = { workspace = true, public = true }
-rust_xlsxwriter  = { workspace = true, public = true }
-umya-spreadsheet = { workspace = true, public = true }
-roxmltree        = { workspace = true, public = true }
-zip              = { workspace = true, public = true }
+thiserror           = { workspace = true }
+derive_more         = { workspace = true }
+serde_core          = { workspace = true, public = true }
+serde_path_to_error = { workspace = true, public = true }
+bytes               = { workspace = true, public = true }
+jiff                = { workspace = true, public = true }
+secrecy             = { workspace = true, public = true }
+calamine            = { workspace = true, public = true }
+msoffice-crypto     = { workspace = true, public = true }
+ironcalc            = { workspace = true, public = true }
+ironcalc_base       = { workspace = true, public = true }
+rust_xlsxwriter     = { workspace = true, public = true }
+umya-spreadsheet    = { workspace = true, public = true }
+roxmltree           = { workspace = true, public = true }
+zip                 = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

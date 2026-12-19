@@ -111,9 +111,9 @@ async fn closure_orders_diamond_dependencies_after_all_importers_without_duplica
     let documents = [(left, layer_bytes("left", vec![imp("base.ifcx")])?), (right, layer_bytes("right", vec![imp("base.ifcx")])?), (base, layer_bytes("base", Vec::new())?)];
     let (got, calls) = resolve(Fetch { .. }, head, documents).await;
     let got = got?;
-    let ids = got.iter().map(|(_, layer)| &*layer.header.id).collect::<Vec<_>>();
+    let mut ids = got.iter().map(|(_, layer)| &*layer.header.id);
     assert_eq!(calls, 4);
-    assert_matches!(&ids, ["main", middle @ .., "base"] if middle.iter().copied().collect::<BTreeSet<_>>() == BTreeSet::from(["left", "right"]));
+    assert_eq!((ids.next(), ids.next_back(), ids.collect::<BTreeSet<_>>()), (Some("main"), Some("base"), BTreeSet::from(["left", "right"])));
     Ok(())
 }
 

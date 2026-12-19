@@ -1,27 +1,25 @@
 use core::iter;
 
-use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
-use clippy_utils::{desugar_await, get_async_fn_body, get_parent_expr, peel_blocks_with_stmt, peel_hir_expr_refs};
+use clippy_utils::res::MaybeQPath as _;
 use itertools::{Either, Itertools as _};
 use rustc_attr_ir::find_attr;
-use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
-use rustc_hir::def::{DefKind, Res};
+use rustc_data_structures::fx::{FxHashSet, FxIndexMap};
+use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::FnKind;
-use rustc_hir::{Body, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, LetStmt, LocalSource, MatchSource, Node, Pat, StmtKind};
+use rustc_hir::{Body, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, LetStmt, MatchSource, Node, Pat, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
-use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TypingEnv, Unnormalized};
 use rustc_span::Span;
 
 use self::files::Sources;
+use self::forwarding::forwarded;
+use self::inlining::movable;
 use self::visibility::Reach;
-use crate::bodies::{NESTING_LIMIT, deepest, fn_item_value, levels};
-use crate::definitions::{impl_owner, item_path};
+use crate::bodies::fn_item_value;
+use crate::definitions::item_path;
 use crate::origins::{entry, expanded_externally, exported, generated, in_test, workspace_def};
 use crate::places::pattern_variant;
 use crate::report::emit;
-use crate::types::{awaited_output, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -31,7 +29,6 @@ lint!(|_, shared| Pass {
     forwarding: bool = shared.active(FORWARDING_FUNCTION),
     sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
     forwards: FxHashSet<HirId>,
-    natives: FxHashMap<LocalDefId, FxHashSet<DefId>>,
 };
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
     SINGLE_READER: "private items whose single expression can move to their only reader",
@@ -105,80 +102,7 @@ fn dispatched(cx: &LateContext<'_>, read: HirId) -> bool {
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {
         let tcx = cx.tcx;
-        let forwarded: Option<_> = try {
-            ((self.readers || self.forwarding) && !matches!(kind, FnKind::Closure)).then_some(())?;
-            let typeck = cx.typeck_results();
-            let inner = get_async_fn_body(tcx, body);
-            let result = peel_blocks_with_stmt(inner.unwrap_or(body.value));
-            let call = match inner {
-                Some(_) => desugar_await(result)?,
-                None => result,
-            };
-            let (callee, generics, receiver, arguments) = match call.kind {
-                _ if call.span.from_expansion() => None,
-                ExprKind::Call(&Expr { kind: ExprKind::Path(qpath), hir_id, .. }, arguments) if let Res::Def(DefKind::Fn | DefKind::AssocFn, callee) = typeck.qpath_res(&qpath, hir_id) =>
-                    Some((callee, typeck.node_args(hir_id), None, arguments)),
-                ExprKind::MethodCall(_, receiver, arguments, _) => Some((typeck.type_dependent_def_id(call.hir_id)?, typeck.node_args(call.hir_id), Some(receiver), arguments)),
-                _ => None,
-            }?;
-            (callee != function.to_def_id() && arguments.len() + usize::from(receiver.is_some()) == body.params.len()).then_some(())?;
-            let moved = match body.value.kind {
-                ExprKind::Closure(closure)
-                    if inner.is_some()
-                        && let ExprKind::Block(block, _) = tcx.hir_body(closure.body).value.kind =>
-                    block.stmts,
-                _ => &[],
-            }
-            .iter()
-            .filter_map(|stmt| match stmt.kind {
-                StmtKind::Let(binding) if matches!(binding.source, LocalSource::AsyncFn) => Some((binding.pat.hir_id, binding.init?.res_local_id()?)),
-                _ => None,
-            })
-            .collect::<FxHashMap<_, _>>();
-            let environment = TypingEnv::post_analysis(tcx, function);
-            let unchanged = |held| tcx.normalize_erasing_regions(environment, Unnormalized::new(tcx.erase_and_anonymize_regions(held)));
-            let contract = signature(tcx, function.to_def_id());
-            let mut inputs = body.params.iter().map(|parameter| parameter.pat.hir_id).zip(contract.inputs().iter().copied()).collect::<FxHashMap<_, _>>();
-            let forwarded = |argument: &Expr<'_>| {
-                let local = peel_hir_expr_refs(argument).0.res_local_id()?;
-                let input = inputs.remove(moved.get(&local).unwrap_or(&local))?;
-                (unchanged(typeck.expr_ty_adjusted(argument)) == unchanged(input)).then_some(())
-            };
-            iter::chain(receiver, arguments).try_for_each(forwarded)?;
-            let target = signature(tcx, callee);
-            let tracks_caller = |item| tcx.codegen_fn_attrs(item).flags.contains(CodegenFnAttrFlags::TRACK_CALLER);
-            let selected = |argument: GenericArg<'_>| match argument.kind() {
-                GenericArgKind::Type(held) => !matches!(held.kind(), ty::Param(_)),
-                GenericArgKind::Const(held) => !matches!(held.kind(), ty::ConstKind::Param(_)),
-                GenericArgKind::Lifetime(_) => false,
-            };
-            let mut parts = tcx.expand_free_alias_tys(Ty::new_tup(tcx, target.inputs())).walk();
-            let inferred = iter::from_fn(|| {
-                let part = parts.next()?;
-                Some(match part.kind() {
-                    GenericArgKind::Type(held) if let ty::Param(parameter) = held.kind() => Some(parameter.index),
-                    GenericArgKind::Const(held) if let ty::ConstKind::Param(parameter) = held.kind() => Some(parameter.index),
-                    _ if part.as_term().and_then(ty::Term::to_alias_term).is_some() => {
-                        parts.skip_current_subtree();
-                        None
-                    }
-                    GenericArgKind::Type(_) | GenericArgKind::Const(_) | GenericArgKind::Lifetime(_) => None,
-                })
-            })
-            .flatten()
-            .collect::<FxHashSet<_>>();
-            (unchanged(typeck.expr_ty(result)) == unchanged(awaited_output(tcx, function.to_def_id()))
-                && contract.abi() == target.abi()
-                && contract.c_variadic() == target.c_variadic()
-                && (!target.safety().is_unsafe() || contract.safety().is_unsafe())
-                && (tracks_caller(tcx.hir_enclosing_body_owner(call.hir_id).to_def_id())
-                    || !tracks_caller(callee)
-                        && (tcx.trait_of_assoc(callee).is_none()
-                            || matches!(ty::Instance::try_resolve(tcx, cx.typing_env(), callee, generics), Ok(Some(instance)) if !instance.def.requires_caller_location(tcx))))
-                && (!exported(cx, function) || callee.as_local().is_none_or(|callee| exported(cx, callee)))
-                && generics.iter().enumerate().all(|(index, argument)| !selected(argument) || u32::try_from(index).is_ok_and(|index| inferred.contains(&index))))
-            .then_some((call, callee))?
-        };
+        let forwarded = ((self.readers || self.forwarding) && !matches!(kind, FnKind::Closure)).then(|| forwarded(cx, body, function)).flatten();
         self.forwards.extend(forwarded.filter(|_| self.readers).map(|(call, _)| match call.kind {
             ExprKind::Call(path, _) => path.hir_id,
             _ => call.hir_id,
@@ -209,11 +133,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         match expr.kind {
             ExprKind::Path(qpath) if self.readers => self.reference(cx, cx.qpath_res(&qpath, expr.hir_id).opt_def_id(), expr.hir_id),
             ExprKind::MethodCall(..) if self.readers => self.reference(cx, cx.typeck_results().type_dependent_def_id(expr.hir_id), expr.hir_id),
-            ExprKind::Call(function, _)
-                if self.readers
-                    && let Some(native) = function.basic_res().opt_def_id()
-                    && cx.tcx.def_kind(cx.tcx.parent(native)) == DefKind::ForeignMod =>
-                _ = self.natives.entry(cx.tcx.hir_enclosing_body_owner(expr.hir_id)).or_default().insert(native),
             _ => {}
         }
     }
@@ -248,45 +167,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && !files.references(tcx, target, name))
                 .then_some((target, caller, name, read, module, module == tcx.parent_module_from_def_id(target)))
             })
-            .filter(|&(target, _, _, read, _, co_located)| {
-                let single = tcx.hir_maybe_body_owned_by(target).is_some_and(|body| {
-                    let expression = get_async_fn_body(tcx, body).unwrap_or(body.value);
-                    match peel_blocks_with_stmt(expression).kind {
-                        ExprKind::Block(block, _) => block.stmts.is_empty(),
-                        _ => true,
-                    }
-                });
-                let native_protocol =
-                    impl_owner(tcx, target.to_def_id()).and_then(Ty::ty_adt_def).is_some_and(|adt| adt.has_dtor(tcx)) && self.natives.get(&target).is_some_and(|natives| natives.len() > 1);
-                single && !native_protocol && (co_located || !dispatched(cx, read))
-            })
-            .filter(|&(target, _, _, _, module, co_located)| co_located || Reach::movable(tcx, target, module.to_def_id()))
-            .filter(|&(target, caller, _, read, ..)| {
-                let exceeds: Option<bool> = try {
-                    let reading = match tcx.hir_node(read) {
-                        Node::Expr(expr) => Some(expr),
-                        _ => None,
-                    }?;
-                    let call = match reading.kind {
-                        ExprKind::MethodCall(..) => Some(reading),
-                        _ => get_parent_expr(cx, reading).filter(|call| matches!(call.kind, ExprKind::Call(callee, _) if callee.hir_id == read)),
-                    };
-                    let body = tcx.hir_maybe_body_owned_by(caller)?;
-                    let root = get_async_fn_body(tcx, body).unwrap_or(body.value).hir_id;
-                    let enclosed = tcx
-                        .hir_parent_iter(read)
-                        .take_while(|&(node, _)| node != root)
-                        .any(|(_, node)| matches!(node, Node::Expr(closure @ Expr { kind: ExprKind::Closure(_), .. }) if !closure.span.from_expansion()));
-                    (enclosed || call.is_none() && fn_item_value(cx, reading).is_some()).then_some(())?;
-                    let depth = levels(tcx, root, read)?;
-                    let awaited = call
-                        .and_then(|call| tcx.hir_parent_id_iter(call.hir_id).filter(|&parent| matches!(tcx.hir_node(parent), Node::Expr(_))).nth(1))
-                        .is_some_and(|scrutinee| matches!(tcx.hir_node(scrutinee), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::AwaitDesugar), .. })));
-                    let wrapped = call.is_none() || tcx.asyncness(target).is_async() && !awaited;
-                    depth + usize::from(wrapped) + deepest(tcx, target).map_or(0, |(levels, _)| levels) > NESTING_LIMIT
-                };
-                exceeds != Some(true)
-            })
+            .filter(|&(target, caller, _, read, module, co_located)| (co_located || !dispatched(cx, read) && Reach::movable(tcx, target, module.to_def_id())) && movable(cx, target, caller, read))
             .for_each(|(target, caller, name, read, ..)| {
                 let caller_name = tcx.item_name(caller);
                 emit(cx, SINGLE_READER, tcx.local_def_id_to_hir_id(target), tcx.def_span(target), format!("`{name}` has one reader, `{caller_name}`"), |diag| {
@@ -297,4 +178,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 }
 
 mod files;
+mod forwarding;
+mod inlining;
 mod visibility;

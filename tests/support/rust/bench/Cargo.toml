@@ -23,8 +23,8 @@ itertools            = { workspace = true }
 nonempty-collections = { workspace = true, public = true }
 serde                = { workspace = true, public = true }
 serde_core           = { workspace = true, public = true }
-serde_json           = { workspace = true }
-serde_path_to_error  = { workspace = true }
+serde_json           = { workspace = true, public = true }
+serde_path_to_error  = { workspace = true, public = true }
 thiserror            = { workspace = true }
 tokio                = { workspace = true, features = ["rt"], public = true } # Runtime an awaited case's server and requests share
 validated            = { workspace = true }

@@ -1,3 +1,4 @@
+use core::cell::RefCell;
 use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
@@ -66,7 +67,52 @@ pub struct Solution {
     pub status: SuccessState,
 }
 
+struct Iterates {
+    point: Vec<f64>,
+    objective: Option<f64>,
+    feasible: Vec<bool>,
+    best: Option<(DVector<f64>, f64)>,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Constraint<'_> {
+    fn violation(&self, constraint: usize, values: &[f64]) -> Option<OptimizeError> {
+        iter::zip(values, &self.tolerances).enumerate().find_map(|(row, (&value, tolerance))| {
+            let tolerance = tolerance.map_or_default(f64::from);
+            let residual = match self.relation {
+                Relation::Inequality => value,
+                Relation::Equality => value.abs(),
+            };
+            (!value.is_finite() || residual > tolerance).then_some(OptimizeError::ConstraintViolation { constraint, row, value, tolerance })
+        })
+    }
+}
+
+impl Iterates {
+    fn observe(&mut self, point: &[f64], improves: fn(f64, f64) -> bool, update: impl FnOnce(&mut Self)) {
+        let same = self.feasible.is_empty() || self.point.len() == point.len() && iter::zip(&self.point, point).all(|(left, right)| left.to_bits() == right.to_bits());
+        self.objective = match self.objective {
+            objective if same => objective,
+            _ => {
+                self.point.clear();
+                self.point.extend_from_slice(point);
+                self.feasible.fill(false);
+                None
+            }
+        };
+        update(self);
+        self.objective.filter(|&value| self.best.as_ref().is_none_or(|(_, best)| improves(value, *best)) && self.feasible.iter().all(|&feasible| feasible)).into_iter().for_each(
+            |value| match &mut self.best {
+                Some((best, objective)) => {
+                    best.as_mut_slice().copy_from_slice(point);
+                    *objective = value;
+                }
+                None => self.best = Some((DVector::from_column_slice(point), value)),
+            },
+        );
+    }
+}
 
 impl Settings<'_> {
     pub fn optimize<F, E>(
@@ -104,38 +150,34 @@ impl Settings<'_> {
             .ok()
             .map_err(Either::Right)?;
         let mut values = Vec::new();
-        let solution = match bounds.iter().find(|range| range.start < range.last) {
-            Some(_) => self.search(&bounds, start, target, evaluate_objective, &mut values)?,
+        match bounds.iter().find(|range| range.start < range.last) {
+            Some(_) => self.search(&bounds, start, target, evaluate_objective, &mut values),
             None => {
                 let objective = evaluate_objective(start.as_slice(), None).map_err(Either::Left)?;
-                Solution { point: start, objective, status: SuccessState::Success }
+                self.solution(&bounds, start, objective, SuccessState::Success, &mut values).map_err(|error| Either::Right(error.into()))
             }
-        };
-        match solution {
-            Solution { point, objective, .. } if !objective.is_finite() || iter::zip(&point, &bounds).any(|(coordinate, range)| !coordinate.is_finite() || !range.contains(coordinate)) =>
-                Err(Either::Right(OptimizeError::Nonlinear { point, objective, termination: None }.into())),
-            solution => self
-                .constraints
-                .iter()
-                .enumerate()
-                .find_map(|(constraint, Constraint { relation, tolerances, evaluate })| {
-                    values.clear();
-                    values.resize(tolerances.len().get(), f64::NAN);
-                    evaluate(&mut values, solution.point.as_slice(), None, &mut ());
-                    let residual = match relation {
-                        Relation::Inequality => core::convert::identity::<f64>,
-                        Relation::Equality => f64::abs,
-                    };
-                    iter::zip(&values, tolerances).enumerate().find_map(|(row, (&value, tolerance))| {
-                        let tolerance = tolerance.map_or_default(f64::from);
-                        (!value.is_finite() || residual(value) > tolerance).then_some(OptimizeError::ConstraintViolation { constraint, row, value, tolerance })
-                    })
-                })
-                .map_or(Ok(solution), |error| Err(Either::Right(error.into()))),
         }
     }
 
-    fn search<F, E>(&self, bounds: &[RangeInclusive<f64>], mut point: DVector<f64>, target: Target, objective: F, values: &mut Vec<f64>) -> Result<Solution, Either<E, NEVec<OptimizeError>>>
+    fn solution(&self, bounds: &[RangeInclusive<f64>], point: DVector<f64>, objective: f64, status: SuccessState, values: &mut Vec<f64>) -> Result<Solution, OptimizeError> {
+        match point {
+            point if !objective.is_finite() || iter::zip(&point, bounds).any(|(coordinate, range)| !coordinate.is_finite() || !range.contains(coordinate)) =>
+                Err(OptimizeError::Nonlinear { point, objective, termination: None }),
+            point => self
+                .constraints
+                .iter()
+                .enumerate()
+                .find_map(|(index, constraint)| {
+                    values.clear();
+                    values.resize(constraint.tolerances.len().get(), f64::NAN);
+                    (constraint.evaluate)(values, point.as_slice(), None, &mut ());
+                    constraint.violation(index, values)
+                })
+                .map_or(Ok(Solution { point, objective, status }), Err),
+        }
+    }
+
+    fn search<F, E>(&self, bounds: &[RangeInclusive<f64>], mut point: DVector<f64>, target: Target, evaluate_objective: F, values: &mut Vec<f64>) -> Result<Solution, Either<E, NEVec<OptimizeError>>>
     where F: FnMut(&[f64], Option<&mut [f64]>) -> Result<f64, E> {
         fn configure<O, U>(nlopt: &mut Nlopt<O, U>, optimizer: &Optimizer, values: &mut Vec<f64>) -> Result<(), FailState>
         where O: ObjFn<U> {
@@ -157,31 +199,35 @@ impl Settings<'_> {
             nlopt.set_vector_storage(optimizer.vector_storage.map(|storage| NonZero::<usize>::from(storage).get())).map(drop)
         }
         values.extend(bounds.iter().map(|range| range.start));
-        let worst = match target {
-            Target::Minimize => f64::INFINITY,
-            Target::Maximize => f64::NEG_INFINITY,
+        let (worst, improves): (f64, fn(f64, f64) -> bool) = match target {
+            Target::Minimize => (f64::INFINITY, |candidate, incumbent| candidate < incumbent),
+            Target::Maximize => (f64::NEG_INFINITY, |candidate, incumbent| candidate > incumbent),
         };
+        let iterates = RefCell::new(Iterates { point: Vec::new(), objective: None, feasible: vec![false; self.constraints.len()], best: None });
+        let history = &iterates;
         let algorithm = self.optimizer.algorithm;
         let mut nlopt = Nlopt::new(
             algorithm,
             bounds.len(),
-            |candidate: &[f64], mut slot: Option<&mut [f64]>, (objective, failure, observed): &mut (F, Option<E>, bool)| {
+            move |candidate: &[f64], mut slot: Option<&mut [f64]>, (objective, failure, observed): &mut (F, Option<E>, bool)| {
                 slot.as_deref_mut().into_iter().for_each(|gradient| gradient.fill(f64::NAN));
                 let result = (failure.is_none() && candidate.iter().all(|value| value.is_finite())).then(|| objective(candidate, slot.as_deref_mut()));
                 match result {
                     Some(Ok(value)) if value.is_finite() && slot.as_deref().is_none_or(|gradient| gradient.iter().all(|slope| slope.is_finite())) => {
                         *observed = true;
+                        history.borrow_mut().observe(candidate, improves, |iterate| iterate.objective = Some(value));
                         value
                     }
                     invalid => {
                         *failure = failure.take().or_else(|| invalid.and_then(Result::err));
                         slot.into_iter().for_each(|gradient| gradient.fill(0.0));
+                        history.borrow_mut().observe(candidate, improves, |iterate| iterate.objective = None);
                         worst
                     }
                 }
             },
             target,
-            (objective, None, false),
+            (evaluate_objective, None, false),
         );
         let reject = |method, state| Either::Right(OptimizeError::Algorithm { algorithm: method, state }.into());
         (try {
@@ -201,24 +247,43 @@ impl Settings<'_> {
                 configure(&mut local_optimizer, local, values).and_then(|()| nlopt.set_local_optimizer(local_optimizer)).map_err(|state| reject(local.algorithm, state))
             })
             .transpose()?;
-        self.constraints.iter().enumerate().try_for_each(|(constraint, Constraint { relation, tolerances, evaluate })| {
+        self.constraints.iter().enumerate().try_for_each(|(index, constraint)| {
             values.clear();
-            values.extend(tolerances.iter().map(|tolerance| tolerance.map_or_default(f64::from)));
-            match relation {
-                Relation::Inequality => nlopt.add_inequality_mconstraint(values.len(), *evaluate, (), values),
-                Relation::Equality => nlopt.add_equality_mconstraint(values.len(), *evaluate, (), values),
+            values.extend(constraint.tolerances.iter().map(|tolerance| tolerance.map_or_default(f64::from)));
+            let evaluate = move |residuals: &mut [f64], candidate: &[f64], slot: Option<&mut [f64]>, data: &mut ()| {
+                residuals.fill(f64::NAN);
+                (constraint.evaluate)(residuals, candidate, slot, data);
+                let feasible = constraint.violation(index, residuals).is_none();
+                history.borrow_mut().observe(candidate, improves, |iterate| iterate.feasible[index] = feasible);
+            };
+            match constraint.relation {
+                Relation::Inequality => nlopt.add_inequality_mconstraint(values.len(), evaluate, (), values),
+                Relation::Equality => nlopt.add_equality_mconstraint(values.len(), evaluate, (), values),
             }
             .map(drop)
-            .map_err(|state| Either::Right(OptimizeError::Constraint { constraint, state }.into()))
+            .map_err(|state| Either::Right(OptimizeError::Constraint { constraint: index, state }.into()))
         })?;
         Nlopt::<fn(&[f64], Option<&mut [f64]>, &mut ()) -> f64, ()>::srand_seed(Some(u64::from(self.seed)));
         let outcome = nlopt.optimize(point.as_mut_slice());
-        match (outcome, nlopt.recover_user_data()) {
-            (_, (_, Some(failure), _)) => Err(Either::Left(failure)),
-            (Err((state @ (FailState::InvalidArgs | FailState::OutOfMemory), _)), _) => Err(reject(algorithm, state)),
-            (Err((state, value)), _) => Err(Either::Right(OptimizeError::Nonlinear { point, objective: value, termination: Some(state) }.into())),
-            (Ok((..)), (_, None, false)) => Err(Either::Right(OptimizeError::Nonlinear { point, objective: worst, termination: None }.into())),
-            (Ok((status, value)), _) => Ok(Solution { point, objective: value, status }),
+        let (_, failure, observed) = nlopt.recover_user_data();
+        let incumbent = iterates.into_inner().best;
+        match (outcome, failure) {
+            (_, Some(failure)) => Err(Either::Left(failure)),
+            (Err((state @ (FailState::InvalidArgs | FailState::OutOfMemory), _)), None) => Err(reject(algorithm, state)),
+            (Err((state @ (FailState::RoundoffLimited | FailState::ForcedStop), objective)), None) => {
+                let (point, objective) = incumbent.unwrap_or((point, objective));
+                Err(Either::Right(OptimizeError::Nonlinear { point, objective, termination: Some(state) }.into()))
+            }
+            (Err((state, objective)), None) => Err(Either::Right(OptimizeError::Nonlinear { point, objective, termination: Some(state) }.into())),
+            (Ok(_), None) if !observed => Err(Either::Right(OptimizeError::Nonlinear { point, objective: worst, termination: None }.into())),
+            (Ok((status, objective)), None) => {
+                let solution = self.solution(bounds, point, objective, status, values);
+                match (status, incumbent) {
+                    (SuccessState::MaxEvalReached | SuccessState::MaxTimeReached, Some((best, value))) if solution.as_ref().map_or(true, |current| improves(value, current.objective)) =>
+                        Ok(Solution { point: best, objective: value, status }),
+                    _ => solution.map_err(|error| Either::Right(error.into())),
+                }
+            }
         }
     }
 }

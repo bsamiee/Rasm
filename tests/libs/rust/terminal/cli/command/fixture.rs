@@ -6,11 +6,12 @@ use std::process::ExitCode;
 use clap::Parser;
 use futures::StreamExt as _;
 use futures::future::OptionFuture;
+use futures::stream::BoxStream;
 use nonempty_collections::NEVec;
 use rasm_cli::command::{Artifact, Folder, Invocation, InvocationError, Operation};
 use rasm_cli::settings::Layers;
+use rasm_cli_tests::invocation::Report;
 use rasm_telemetry::process::{Program, Variable};
-use serde_json::json;
 use tokio::io::AsyncWriteExt as _;
 use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
@@ -30,38 +31,36 @@ struct Arguments {
     wait: bool,
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn report(Invocation { args, mut folders, settings, export, .. }: Invocation<Arguments>, mut signals: BoxStream<'static, ()>) -> Result<(), NEVec<InvocationError>> {
+    let mut encoded = serde_json::to_vec(&Report {
+        required: args.required,
+        tags: args.tag,
+        layers: args.layers.settings,
+        settings: Report::variables(settings),
+        export: Report::variables(export),
+        log: folders[Folder::Output(Artifact::Log)].take(),
+        image: folders[Folder::Output(Artifact::Image)].take(),
+        cache: folders[Folder::Cache].take(),
+        state: folders[Folder::State].take(),
+        runtime: folders[Folder::Runtime].take(),
+    })
+    .map_err(|error| InvocationError::from(io::Error::other(error)))?;
+    encoded.push(b'\n');
+    let mut stdout = tokio::io::stdout();
+    stdout.write_all(&encoded).await.map_err(InvocationError::from)?;
+    stdout.flush().await.map_err(InvocationError::from)?;
+    OptionFuture::from(args.wait.then(async || {
+        signals.next().await.ok_or_else(|| InvocationError::Io { operation: Operation::Signal, source: io::ErrorKind::UnexpectedEof.into() })?;
+        stdout.write_all(b"shutdown\n").await?;
+        stdout.flush().await.map_err(InvocationError::from)
+    }))
+    .await
+    .transpose()?;
+    Ok(())
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-fn main() -> ExitCode {
-    let variables = |rows: Vec<(std::ffi::OsString, std::ffi::OsString)>| rows.into_iter().map(|(name, value)| (name.into_string().ok(), value.into_string().ok())).collect::<Vec<_>>();
-    rasm_cli::command::run(
-        Program { scopes: vec![], .. },
-        io::stderr,
-        Identity::new(),
-        |_: &Arguments| Builder::new_current_thread(),
-        async move |Invocation { args, folders, settings, export, .. }, mut signals| {
-            let rendered = json!({
-                "required": args.required,
-                "tags": args.tag,
-                "layers": args.layers.settings,
-                "settings": variables(settings),
-                "export": variables(export),
-                "log": folders[Folder::Output(Artifact::Log)].as_ref(),
-                "image": folders[Folder::Output(Artifact::Image)].as_ref(),
-                "cache": folders[Folder::Cache].as_ref(),
-                "state": folders[Folder::State].as_ref(),
-                "runtime": folders[Folder::Runtime].as_ref(),
-            });
-            let mut stdout = tokio::io::stdout();
-            stdout.write_all(format!("{rendered}\n").as_bytes()).await.map_err(InvocationError::from)?;
-            OptionFuture::from(args.wait.then(async || {
-                stdout.flush().await?;
-                signals.next().await.ok_or_else(|| InvocationError::Io { operation: Operation::Signal, source: io::ErrorKind::UnexpectedEof.into() })?;
-                stdout.write_all(b"shutdown\n").await.map_err(InvocationError::from)
-            }))
-            .await
-            .transpose()?;
-            Ok::<_, NEVec<InvocationError>>(())
-        },
-    )
-}
+fn main() -> ExitCode { rasm_cli::command::run(Program { scopes: vec![], .. }, io::stderr, Identity::new(), |_| Builder::new_current_thread(), report) }

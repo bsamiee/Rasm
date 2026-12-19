@@ -1,5 +1,6 @@
+use core::cell::LazyCell;
 use core::ops::ControlFlow;
-use core::{fmt, iter, slice};
+use core::{fmt, iter};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -65,7 +66,7 @@ impl Row {
             .into_iter()
             .try_fold((Vec::new(), None, 0), |(mut shown, cursor, used), (key, row)| {
                 let call = next(Some(&key));
-                let total = print(slice::from_ref(&row), 1, 0, None, used, &mut |_| {});
+                let total = row.measure(1) + used;
                 match cursor {
                     Some(_) if total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) > BUDGET => ControlFlow::Break((shown, cursor, used)),
                     _ => {
@@ -86,6 +87,12 @@ impl Row {
         let text = iter::chain(Some(summary.as_str()).filter(|part| !part.is_empty()), call.as_deref()).join(" - ");
         Some(text.lines().join(&format!("\n{indent}  "))).filter(|joined| !joined.is_empty()).map(|joined| format!("{indent}{joined}"))
     }
+
+    fn measure(&self, depth: usize) -> usize {
+        let line = self.line(&"  ".repeat(depth), self.call.as_ref());
+        let child_depth = depth + usize::from(line.is_some());
+        line.as_deref().map_or(0, width) + self.rows.iter().map(|row| row.measure(child_depth)).sum::<usize>()
+    }
 }
 
 #[derive(Debug)]
@@ -102,18 +109,15 @@ impl FromIterator<Row> for Report {
 
 impl IntoCallToolResult for Report {
     fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
-        fn gather_levels(rows: &[Row]) -> BTreeSet<usize> { rows.iter().flat_map(|row| iter::chain(row.cut.and_then(|cut| cut.checked_add(1)), gather_levels(&row.rows))).collect() }
-        let levels = gather_levels(&self.rows);
+        let mut levels = BTreeSet::from([0]);
+        let cells = Cell::layout(&self.rows, 0, &mut levels);
+        let level = levels.iter().copied().find(|&level| Cell::render(&cells, 0, level, None, 0, &mut |_| {}) <= BUDGET);
+        let (level, budget) = level.map_or_else(|| (levels.last().copied().unwrap_or_default(), Some(BUDGET)), |level| (level, None));
         let mut text = String::new();
-        let mut render = |level, budget| {
-            text.clear();
-            print(&self.rows, 0, level, budget, 0, &mut |line| {
-                (!text.is_empty()).then(|| text.push('\n'));
-                text.push_str(line);
-            })
-        };
-        let fits = iter::once(0).chain(levels.iter().copied()).any(|level| render(level, None) <= BUDGET);
-        (!fits).then(|| render(levels.last().copied().unwrap_or_default(), Some(BUDGET)));
+        Cell::render(&cells, 0, level, budget, 0, &mut |line| {
+            (!text.is_empty()).then(|| text.push('\n'));
+            text.push_str(line);
+        });
         text.shrink_to(BUDGET * char::MAX.len_utf8());
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
     }
@@ -123,26 +127,41 @@ impl IntoCallToolResult for Report {
 
 fn width(line: &str) -> usize { line.chars().count() + 1 }
 
-fn print(rows: &[Row], depth: usize, level: usize, budget: Option<usize>, used: usize, emit: &mut impl FnMut(&str)) -> usize {
-    match rows {
-        [] => used,
-        rows => {
-            let indent = "  ".repeat(depth);
-            let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, row)| {
+struct Cell {
+    line: Option<String>,
+    cost: usize,
+    cut: Option<usize>,
+    children: Vec<Self>,
+}
+
+impl Cell {
+    fn layout(rows: &[Row], depth: usize, levels: &mut BTreeSet<usize>) -> Vec<Self> {
+        let indent = LazyCell::new(|| "  ".repeat(depth));
+        rows.iter()
+            .map(|row| {
+                levels.extend(row.cut.and_then(|cut| cut.checked_add(1)));
                 let line = row.line(&indent, row.call.as_ref());
-                let cost = *tally + line.as_deref().map_or(0, width);
-                (at == 0 || budget.is_none_or(|limit| cost <= limit)).then_some(())?;
-                line.as_deref().into_iter().for_each(&mut *emit);
-                *tally = print(&row.rows, depth + usize::from(line.is_some()), level, budget, cost, emit);
-                Some(*tally)
-            });
-            let (count, tally) = shown.enumerate().last().map_or((0, used), |(index, tally)| (index + 1, tally));
-            let hidden = rows.len() - count;
-            tally
-                + (hidden > 0).then(|| format!("{indent}more: {hidden} rows past the answer budget")).map_or(0, |more| {
-                    emit(&more);
-                    width(&more)
-                })
-        }
+                let cost = line.as_deref().map_or(0, width);
+                let children = Self::layout(&row.rows, depth + usize::from(line.is_some()), levels);
+                Self { line, cost, cut: row.cut, children }
+            })
+            .collect()
+    }
+
+    fn render(cells: &[Self], depth: usize, level: usize, budget: Option<usize>, used: usize, emit: &mut impl FnMut(&str)) -> usize {
+        let shown = cells.iter().filter(|cell| cell.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, cell)| {
+            let cost = *tally + cell.cost;
+            (at == 0 || budget.is_none_or(|limit| cost <= limit)).then_some(())?;
+            cell.line.as_deref().into_iter().for_each(&mut *emit);
+            *tally = Self::render(&cell.children, depth + usize::from(cell.line.is_some()), level, budget, cost, emit);
+            Some(*tally)
+        });
+        let (count, tally) = shown.enumerate().last().map_or((0, used), |(index, tally)| (index + 1, tally));
+        let hidden = cells.len() - count;
+        tally
+            + (hidden > 0).then(|| format!("{}more: {hidden} rows past the answer budget", "  ".repeat(depth))).map_or(0, |more| {
+                emit(&more);
+                width(&more)
+            })
     }
 }

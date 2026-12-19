@@ -1,5 +1,7 @@
 use core::num::NonZero;
 use core::{iter, ptr};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -13,7 +15,7 @@ use uom::si::f64::{Angle, Length};
 use url::Url;
 use validated::Validated;
 
-use crate::schemas::{Attribute as _, Target, id, record};
+use crate::schemas::{Attribute as _, Target, decode, id, record};
 use crate::{Composed, IfcError, Model, Path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -119,12 +121,7 @@ pub fn kind(node: &Composed) -> Result<Option<Kind>, IfcError> { Class::read(nod
 pub(crate) fn entity(Class { code, .. }: &Class) -> Option<&str> { code.trim_end_matches(|letter: char| letter.is_ascii_uppercase() || letter == '_').strip_prefix("Ifc") }
 
 pub fn classifications(node: &Composed) -> Result<IndexMap<&str, Class>, NEVec<IfcError>> {
-    node.attributes
-        .keys()
-        .filter_map(|id| id.strip_suffix("::class").map(|namespace| (id, namespace)))
-        .filter_map(|(id, namespace)| record::<Class>(node, id).transpose().map(|class| class.map(|class| (namespace, class))))
-        .collect::<Validated<IndexMap<_, _>, _>>()
-        .ok()
+    node.attributes.iter().filter_map(|(id, value)| id.strip_suffix("::class").map(|namespace| decode(node, id, value).map(|class| (namespace, class)))).collect::<Validated<IndexMap<_, _>, _>>().ok()
 }
 
 pub fn classified<'model>(model: &'model Model, code: &str) -> Result<Vec<&'model Composed>, NEVec<IfcError>> {
@@ -135,19 +132,23 @@ pub fn classified<'model>(model: &'model Model, code: &str) -> Result<Vec<&'mode
 
 pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, NESet<Relation<'model>>>, NEVec<IfcError>> {
     let resolved = |Target { reference }: Target| model.get(&reference).map(|target| &target.path);
-    let bounded = |node: &'model Composed| match SpaceBoundary::read(node) {
+    let bounded = |node: &'model Composed, value| match decode(node, SpaceBoundary::ID, value) {
         Err(error) => Validated::fail(error),
-        Ok(None) => Validated::Good(Vec::new()),
-        Ok(Some(SpaceBoundary { related_element, relating_space })) =>
+        Ok(SpaceBoundary { related_element, relating_space }) =>
             Validated::from(resolved(related_element)).map2(Validated::from(resolved(relating_space)), |element, space| Vec::from([(element, space, Relation::Bounds { boundary: &node.path })])),
     };
-    let linked = |node: &'model Composed, link: Link| {
-        record::<Vec<Target>>(node, link.into()).map_or_else(Validated::fail, |targets| {
-            targets.into_iter().flatten().map(|target| Ok::<_, IfcError>((&node.path, resolved(target)?, Relation::Link(link)))).collect::<Validated<Vec<_>, _>>()
-        })
+    let linked = |node: &'model Composed, link: Link, value| {
+        decode::<Vec<Target>>(node, link.into(), value)
+            .map_or_else(Validated::fail, |targets| targets.into_iter().map(|target| Ok::<_, IfcError>((&node.path, resolved(target)?, Relation::Link(link)))).collect::<Validated<Vec<_>, _>>())
     };
     let classified = model.holding(Class::ID).map(|node| kind(node).map(|spatial| (ptr::from_ref(node), (node, spatial)))).collect::<Validated<IndexMap<_, _>, _>>();
-    let stated = model.nodes().flat_map(|node| iter::once(bounded(node)).chain(Link::VARIANTS.iter().map(move |&link| linked(node, link)))).collect::<Validated<Vec<Vec<_>>, _>>();
+    let stated = model
+        .attributed(iter::once((SpaceBoundary::ID, None)).chain(Link::VARIANTS.iter().map(|&link| (link.into(), Some(link)))))
+        .map(|(node, link, value)| match link {
+            Some(link) => linked(node, link, value),
+            None => bounded(node, value),
+        })
+        .collect::<Validated<Vec<Vec<_>>, _>>();
     classified
         .map2(stated, |classified, stated| {
             let decomposed = classified.values().flat_map(|&(node, parent)| node.children.values().map(move |child| (node, parent, child))).filter_map(|(node, parent, child)| {
@@ -176,10 +177,15 @@ pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, 
             None => Either::Right(iter::once(&port.path)),
         }
     };
-    let oriented = |from: &'model Composed, Target { reference }: Target| -> Result<[Option<(&'model Composed, &'model Composed)>; 2], IfcError> {
+    let mut directions = HashMap::new();
+    let mut direction = |node: &'model Composed| match directions.entry(ptr::from_ref(node)) {
+        Entry::Occupied(held) => Ok(*held.get()),
+        Entry::Vacant(vacant) => FlowDirection::read(node).map(|direction| *vacant.insert(direction)),
+    };
+    let mut oriented = |from: &'model Composed, Target { reference }: Target| -> Result<[Option<(&'model Composed, &'model Composed)>; 2], IfcError> {
         use FlowDirection::{NotDefined, Sink, Source, SourceAndSink};
         let to = model.get(&reference)?;
-        Ok(match (FlowDirection::read(from)?, FlowDirection::read(to)?) {
+        Ok(match (direction(from)?, direction(to)?) {
             (Some(Source), Some(Source | Sink | SourceAndSink | NotDefined) | None) | (Some(Sink | SourceAndSink | NotDefined) | None, Some(Sink)) => [Some((from, to)), None],
             (Some(Sink), Some(Source | SourceAndSink | NotDefined) | None) | (Some(SourceAndSink | NotDefined) | None, Some(Source)) => [Some((to, from)), None],
             (Some(SourceAndSink | NotDefined) | None, Some(SourceAndSink | NotDefined) | None) => [Some((from, to)), Some((to, from))],
@@ -187,12 +193,13 @@ pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, 
     };
     model
         .holding(Link::ConnectsTo.into())
-        .map(|port| {
-            record::<Vec<Target>>(port, Link::ConnectsTo.into())
-                .map_or_else(Validated::fail, |targets| targets.into_iter().flatten().map(|target| oriented(port, target)).collect::<Validated<Vec<_>, _>>())
+        .flat_map(|port| match record::<Vec<Target>>(port, Link::ConnectsTo.into()) {
+            Ok(targets) => Either::Left(targets.into_iter().flatten().map(move |target| (port, target)).map(Ok)),
+            Err(error) => Either::Right(iter::once(Err(error))),
         })
+        .map(|target| target.and_then(|(port, target)| oriented(port, target)))
         .collect::<Validated<Vec<_>, _>>()
-        .map(|ports| ports.into_iter().flatten().flatten().flatten().flat_map(|(from, to)| owners(from).cartesian_product(owners(to))).collect())
+        .map(|ports| ports.into_iter().flatten().flatten().flat_map(|(from, to)| owners(from).cartesian_product(owners(to))).collect())
         .ok()
 }
 
@@ -200,14 +207,13 @@ pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, 
 
 pub fn georeference(node: &Composed) -> Result<IndexMap<NonZero<u32>, Coordinates>, NEVec<IfcError>> {
     node.attributes
-        .keys()
-        .filter_map(|id| id.strip_prefix("epsg").map(|digits| (id, digits)))
-        .map(|(id, digits)| {
+        .iter()
+        .filter_map(|(id, value)| id.strip_prefix("epsg").map(|digits| (id, value, digits)))
+        .map(|(id, value, digits)| {
             Validated::from(digits.parse::<NonZero<u32>>().map_err(|source| IfcError::Epsg { node: node.path.clone(), attribute: id.clone(), source }))
-                .map2(Validated::from(record::<Coordinates>(node, id)), |code, coordinates| coordinates.map(|coordinates| (code, coordinates)))
+                .map2(Validated::from(decode(node, id, value)), |code, coordinates| (code, coordinates))
         })
-        .collect::<Validated<Vec<_>, _>>()
-        .map(|georeferences| georeferences.into_iter().flatten().collect())
+        .collect::<Validated<IndexMap<_, _>, _>>()
         .ok()
 }
 

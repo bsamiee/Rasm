@@ -116,13 +116,13 @@ impl From<DraftingError> for NEVec<DraftingError> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn within<T>(subject: &Subject, result: Result<T, NEVec<DraftingError>>) -> Validated<T, DraftingError> {
-    result.map_or_else(|errors| Validated::Fail(errors.into_nonempty_iter().map(|source| DraftingError::Within { subject: subject.clone(), source: Box::new(source) }).collect()), Validated::Good)
+pub(crate) fn within<T>(subject: &Subject, result: Validated<T, DraftingError>) -> Validated<T, DraftingError> {
+    result.map_err(|errors| errors.into_nonempty_iter().map(|source| DraftingError::Within { subject: subject.clone(), source: Box::new(source) }).collect())
 }
 
 pub(crate) fn indexed<T, C>(results: impl IntoIterator<Item = Result<T, NEVec<DraftingError>>>) -> Result<C, NEVec<DraftingError>>
 where C: FromIterator<T> {
-    results.into_iter().enumerate().map(|(index, result)| within(&Subject::Item(index), result)).collect::<Validated<C, _>>().ok()
+    results.into_iter().enumerate().map(|(index, result)| within(&Subject::Item(index), validated(result))).collect::<Validated<C, _>>().ok()
 }
 
-pub(crate) const fn validated<T>(result: Result<T, NEVec<DraftingError>>) -> Validated<T, DraftingError> { result.map_or_else(Validated::Fail, Validated::Good) }
+pub(crate) fn validated<T>(result: Result<T, NEVec<DraftingError>>) -> Validated<T, DraftingError> { result.map_or_else(Validated::Fail, Validated::Good) }

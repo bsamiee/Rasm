@@ -119,9 +119,9 @@ pub(super) async fn relay(runtime: &mut WebSocketStream<TcpStream>, debugger: &m
                 client.send_all(&mut stream::iter(iter::chain([answer(id)], events.into_iter().map(Message::Text)).map(Ok))).await?;
                 Run::Debugged
             }
-            (Run::Replaced | Run::Debugged, Direction::Debugger, Inspected { id, method: Method::RunIfWaitingForDebugger, .. }) => {
+            (run @ (Run::Replaced | Run::Debugged), Direction::Debugger, Inspected { id, method: Method::RunIfWaitingForDebugger, .. }) => {
                 client.send(answer(id)).await?;
-                Run::Debugged
+                run
             }
             (
                 run @ (Run::Held { .. } | Run::Replaced | Run::Debugged),

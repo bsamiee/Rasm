@@ -1,4 +1,4 @@
-#![feature(array_try_map, cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, float_conversions, integer_casts, mut_restriction)]
+#![feature(cmp_minmax, default_field_values, float_conversions, integer_casts, mut_restriction)]
 
 mod annotations;
 pub mod dimensions;

@@ -14,7 +14,7 @@ use sysexits::ExitCode;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::{self, Instant};
 
-use crate::Failure;
+use crate::errors::Failure;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -80,10 +80,10 @@ async fn request_stream_eof_before_ended_is_not_polled_again() -> Result<(), Fai
 }
 
 #[rstest]
-#[case::single_request_finishes_drain(Some(DRAIN), 0)]
-#[case::second_request_interrupts_drain(None, 1)]
+#[case::single_request_finishes_drain(Some(DRAIN))]
+#[case::second_request_interrupts_drain(None)]
 #[tokio::test(start_paused = true)]
-async fn shutdown_requests_after_ended(#[case] drain_duration: Option<Duration>, #[case] additional_requests: usize) -> Result<(), Failure> {
+async fn shutdown_requests_after_ended(#[case] drain_duration: Option<Duration>) -> Result<(), Failure> {
     let listeners = bind(LOOPBACK, 0).await?;
     let draining = Notify::new();
     let result = serve(
@@ -97,7 +97,7 @@ async fn shutdown_requests_after_ended(#[case] drain_duration: Option<Duration>,
                 None => pending().await,
             }
         },
-        stream::once(draining.notified()).chain(stream::iter(repeat_n((), additional_requests))),
+        stream::once(draining.notified()).chain(stream::iter(repeat_n((), usize::from(drain_duration.is_none())))),
         GRACE,
     )
     .await;

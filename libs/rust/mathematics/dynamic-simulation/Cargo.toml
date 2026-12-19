@@ -38,6 +38,7 @@ diffsol              = { workspace = true, public = true, optional = true }
 diffsol-la           = { workspace = true, public = true, optional = true }
 fmi                  = { workspace = true, public = true, optional = true }
 fmi-schema           = { workspace = true, public = true, optional = true }
+fs-err               = { workspace = true, optional = true }
 petgraph             = { workspace = true, public = true, optional = true }
 rasm-graphs          = { workspace = true, optional = true }
 
@@ -45,7 +46,7 @@ rasm-graphs          = { workspace = true, optional = true }
 
 [features]
 default = ["fmu", "ode"]
-fmu     = ["dep:fmi", "dep:fmi-schema", "dep:enum-map", "dep:petgraph", "dep:rasm-graphs", "dep:validated"]
+fmu     = ["dep:fmi", "dep:fmi-schema", "dep:fs-err", "dep:enum-map", "dep:petgraph", "dep:rasm-graphs", "dep:validated"]
 ode     = ["dep:diffsol", "dep:diffsol-la", "dep:faer", "dep:rayon", "dep:petgraph", "dep:rasm-graphs", "dep:validated"]
 
 # --- [LINTS] ----------------------------------------------------------------------------

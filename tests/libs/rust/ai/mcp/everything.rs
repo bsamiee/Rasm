@@ -1,6 +1,7 @@
 use core::cell::Cell;
 use core::future::{pending, ready};
 use core::num::NonZero;
+use core::panic::Location;
 use core::time::Duration;
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use rasm_mcp::errors::fail;
 use rasm_mcp::routing::resources::ResourceRouter;
 use rasm_mcp::routing::tools::Elicitation;
 use rasm_mcp::routing::{CompletionRouter, Router, Routers, Server, Settings};
-use rasm_mcp::{Hub, McpError, Progress};
+use rasm_mcp::{Hub, Progress};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 #[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
@@ -29,6 +30,8 @@ use tokio::sync::watch;
 use tokio::time;
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::sync::CancellationToken;
+
+use crate::errors::Failure;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -325,7 +328,7 @@ async fn asked(context: RequestContext<RoleServer>, message: &str, schema: Value
     Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
 }
 
-pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), McpError> {
+pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), Failure> {
     let settings = Settings {
         instructions: Some("Everything server for the MCP suites".to_owned()),
         page: const { NonZero::new(50).unwrap() },
@@ -372,5 +375,5 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
         Ok(app)
     })
     .await?;
-    built.into_inner().map(|app| (hub, app)).ok_or(McpError::Stopping)
+    Ok((hub, built.into_inner().ok_or(Location::caller())?))
 }

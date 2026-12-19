@@ -7,21 +7,16 @@ use axum::Router;
 use axum::routing::get;
 use bytes::Bytes;
 use futures::{FutureExt as _, future, stream};
-use http::{StatusCode, Uri, Version};
-use http_body_util::{BodyExt as _, Empty};
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use rasm_mcp::http::{Stage, bind, serve};
+use reqwest::{Client, StatusCode, Version};
 use rstest::rstest;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{self, Instant};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
-use validated::Validated;
 
 use super::{DRAIN, GRACE, LOOPBACK, assert_abandoned};
-use crate::Failure;
+use crate::errors::Failure;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,6 +55,7 @@ impl Gate {
 
     async fn entered(&self, request: Pin<&mut impl Future<Output = Result<(Version, StatusCode, Bytes), Failure>>>) -> Result<(), Failure> {
         let premature = tokio::select! {
+            biased;
             answered = request => Some(answered?),
             () = self.entered.cancelled() => None,
         };
@@ -70,12 +66,18 @@ impl Gate {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn client(version: Version) -> Client<HttpConnector, Empty<Bytes>> { Client::builder(TokioExecutor::new()).http2_only(version == Version::HTTP_2).build_http() }
+fn client(version: Version) -> reqwest::Result<Client> {
+    let builder = Client::builder().no_proxy();
+    match version {
+        Version::HTTP_2 => builder.http2_prior_knowledge(),
+        _ => builder.http1_only(),
+    }
+    .build()
+}
 
-async fn exchange(client: &Client<HttpConnector, Empty<Bytes>>, address: SocketAddr, path: &str) -> Result<(Version, StatusCode, Bytes), Failure> {
-    let uri: Uri = format!("http://{address}{path}").parse()?;
-    let response = client.get(uri).await?;
-    Ok((response.version(), response.status(), response.into_body().collect().await?.to_bytes()))
+async fn exchange(client: &Client, address: SocketAddr, path: &str) -> Result<(Version, StatusCode, Bytes), Failure> {
+    let response = client.get(format!("http://{address}{path}")).send().await?;
+    Ok((response.version(), response.status(), response.bytes().await?))
 }
 
 #[tokio::test]
@@ -83,14 +85,14 @@ async fn every_bound_address_serves_the_router() -> Result<(), Failure> {
     let listeners = bind("localhost".parse()?, 0).await?;
     let addresses = listeners.iter().map(|(address, _)| *address).collect::<Vec<_>>();
     let ended = CancellationToken::new();
-    let client = client(Version::HTTP_11);
+    let client = client(Version::HTTP_11)?;
     let server = serve(listeners, |_| Gate::default().router(), ended.cancelled(), async {}, stream::empty::<()>(), GRACE);
     let exercise = async {
         let _ended = ended.drop_guard_ref();
-        future::join_all(addresses.iter().map(|&address| exchange(&client, address, "/probe"))).await.into_iter().collect::<Validated<Vec<_>, Failure>>().ok().map_err(Failure::from)
+        future::join_all(addresses.into_iter().map(async |address| (address, exchange(&client, address, "/probe").await))).await
     };
     let (outcome, answers) = time::timeout(GRACE, future::join(server, exercise)).await?;
-    assert_eq!(answers?, vec![(Version::HTTP_11, StatusCode::OK, Bytes::from_static(b"still serving")); addresses.len()], "probes of {addresses:?}");
+    assert!(answers.iter().all(|(_, result)| matches!(result, Ok((Version::HTTP_11, StatusCode::OK, body)) if body.as_ref() == b"still serving")), "response from each bound address: {answers:?}");
     Ok(outcome?)
 }
 
@@ -108,7 +110,7 @@ async fn drain_precedes_closing_and_in_flight_request_completes(#[case] version:
     let finished = CancellationToken::new();
     let (requests, receive) = mpsc::unbounded_channel();
     let (send_closing, receive_closing) = oneshot::channel();
-    let client = client(version);
+    let client = client(version)?;
     let server = serve(
         listeners,
         |closing| {
@@ -162,7 +164,7 @@ async fn abandoned_server(#[case] version: Version, #[case] deadline: Option<Dur
     let ended = CancellationToken::new();
     let (requests, receive) = mpsc::unbounded_channel();
     let (send_closing, receive_closing) = oneshot::channel();
-    let client = client(version);
+    let client = client(version)?;
     let server = serve(
         listeners,
         |closing| {

@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use itertools::Itertools as _;
 use proptest::{prop_assert_eq, property_test};
 use rasm_typst::compilation::compile;
-use rasm_typst::export::{File, Raster, bundle, paged, timestamp, write};
+use rasm_typst::export::{Export, File, Raster, bundle, paged, timestamp, write};
 use rasm_typst::{Project, TypstError};
 use rayon::iter::{IndexedParallelIterator, ParallelIterator as _};
 use rstest::rstest;
@@ -120,20 +120,15 @@ fn png_dimensions_density_and_rgba_follow_page_scale(#[case] fit: Option<Axes<No
 }
 
 #[test]
-fn raster_budget_refuses_one_pixel_under_total() -> Result<(), Failure> {
+fn raster_budget_refuses_one_pixel_under_total_and_accepts_exact_total() -> Result<(), Failure> {
     let (project, document) = page_project(&["One", "Two"])?;
-    let raster = Raster { budget: Some(const { NonZero::new(27_647).unwrap() }), ..Raster::default() };
-    assert_matches!(paged(&project, &document, PagedFormat::Png, &BundleOptions::default(), &raster, &IndexMap::new()).ok().err(),
-        Some(errors) if matches!(errors.first(), TypstError::Budget { path, pixels: 27_648, budget } if path.get_without_slash() == "main.typ" && budget.get() == 27_647));
-    Ok(())
-}
-
-#[test]
-fn raster_budget_accepts_exact_total() -> Result<(), Failure> {
-    let (project, document) = page_project(&["One", "Two"])?;
-    let raster = Raster { budget: Some(const { NonZero::new(27_648).unwrap() }), ..Raster::default() };
-    let files = paged(&project, &document, PagedFormat::Png, &BundleOptions::default(), &raster, &IndexMap::new()).ok()?.files.collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(files.iter().map(|file| file.path.get_without_slash()).collect::<Vec<_>>(), ["main.1.png", "main.2.png"]);
+    let options = BundleOptions::default();
+    let prior = IndexMap::new();
+    let export = |budget| paged(&project, &document, PagedFormat::Png, &options, &Raster { budget: Some(budget), ..Raster::default() }, &prior);
+    assert_matches!(export(const { NonZero::new(27_647).unwrap() }).ok().err(), Some(errors)
+        if matches!(errors.first(), TypstError::Budget { path, pixels: 27_648, budget } if path.get_without_slash() == "main.typ" && budget.get() == 27_647));
+    let files = export(const { NonZero::new(27_648).unwrap() }).ok()?.files.collect::<Result<Vec<_>, _>>()?;
+    itertools::assert_equal(files.iter().map(|file| file.path.get_without_slash()), ["main.1.png", "main.2.png"]);
     Ok(())
 }
 
@@ -187,13 +182,13 @@ fn direct_bundle_budget_covers_all_pages_of_public_paged_document() -> Result<()
 fn write_creates_nested_folders_and_retains_other_outputs_on_failure() -> Result<(), Failure> {
     let folder = tempdir()?;
     let dir = Dir::open_ambient_dir(&folder, ambient_authority())?;
-    fs_err::write(folder.path().join("blocked"), "file")?;
+    dir.write("blocked", "file")?;
     let want = [0_u8, 127, 255];
     let good = File { path: VirtualPath::new("nested/output.bin")?, bytes: Bytes::new(want) };
     let bad = File { path: VirtualPath::new("blocked/out.bin")?, bytes: Bytes::new([3_u8]) };
     let result = write(&dir, [Ok(good), Ok(bad)]);
     assert_matches!(result, Validated::Fail(errors) if errors.len().get() == 1 && matches!(errors.first(), TypstError::Write { path, .. } if path.get_without_slash() == "blocked/out.bin"));
-    assert_eq!(fs_err::read(folder.path().join("nested/output.bin"))?, want);
+    assert_eq!(dir.read("nested/output.bin")?, want);
     Ok(())
 }
 
@@ -220,23 +215,32 @@ fn incremental_paged_svg_cache_matches_direct_cold_export_over_page_edits(
     let options = BundleOptions::default();
     let empty = IndexMap::new();
     let raster = Raster::default();
-    let (before, initial) = page_project(&before)?;
-    let first = paged(&before, &initial, PagedFormat::Svg, &options, &raster, &empty).ok().map_err(Failure::from)?;
     let entry = |file: Result<File, TypstError>| file.map(|File { path, bytes }| (path, bytes));
-    let mut store = first.files.map(entry).collect::<Result<HashMap<_, _>, _>>()?;
-    let (after, edited) = page_project(&after)?;
-    let next = paged(&after, &edited, PagedFormat::Svg, &options, &raster, &first.cache).ok().map_err(Failure::from)?;
-    let changed = next.files.map(entry).collect::<Result<Vec<_>, _>>()?;
-    next.removed.into_iter().for_each(|path| {
+    let mut world = project(page_source(&before))?;
+    let (prior, mut store) = {
+        let initial = compile::<PagedDocument>(&world)?.output;
+        let Export { cache, files, .. } = paged(&world, &initial, PagedFormat::Svg, &options, &raster, &empty).ok().map_err(Failure::from)?;
+        (cache, files.map(entry).collect::<Result<HashMap<_, _>, _>>()?)
+    };
+
+    let source = page_source(&after);
+    let main = world.main;
+    world.revise_files(|files| files.overlay.extend([(main, Bytes::from_string(source.clone()))]));
+    let edited = compile::<PagedDocument>(&world)?.output;
+    let Export { files, removed, .. } = paged(&world, &edited, PagedFormat::Svg, &options, &raster, &prior).ok().map_err(Failure::from)?;
+    let changed = files.map(entry).collect::<Result<Vec<_>, _>>()?;
+    removed.into_iter().for_each(|path| {
         store.remove(&path);
     });
     store.extend(changed);
-    let cold = edited
+
+    let cold = compile::<PagedDocument>(&project(source)?)?.output;
+    let rendered = cold
         .pages()
         .iter()
         .enumerate()
         .map(|(index, page)| Ok((VirtualPath::new(format!("main.{}.svg", index + 1))?, Bytes::from_string(typst_svg::svg(page, &options.svg)))))
         .collect::<Result<HashMap<_, _>, Failure>>()?;
-    prop_assert_eq!(store, cold);
+    prop_assert_eq!(store, rendered);
     Ok(())
 }

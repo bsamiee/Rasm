@@ -1,4 +1,4 @@
-#![feature(deref_patterns, mut_restriction, try_blocks_heterogeneous)]
+#![feature(mut_restriction, try_blocks_heterogeneous)]
 
 mod archive;
 mod errors;

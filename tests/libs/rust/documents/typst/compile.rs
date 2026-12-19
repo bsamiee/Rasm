@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rasm_typst::TypstError;
-use rasm_typst::compilation::{compile, query, selector};
+use rasm_typst::compilation::{compile, query, query_iter, selector};
 use rasm_typst::diagnostics::{Diagnostic, Location, locations};
 use rasm_typst::files::{package_closure, template};
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,7 @@ use typst::World as _;
 use typst::diag::{FileError, PackageError, Severity, SourceDiagnostic};
 use typst::foundations::Bytes;
 use typst::syntax::DiagSpan;
-use typst::syntax::package::PackageSpec;
+use typst::syntax::package::{PackageInfo, PackageManifest, PackageSpec, TemplateInfo};
 use typst_layout::PagedDocument;
 
 use crate::errors::Failure;
@@ -47,8 +47,7 @@ fn diagnostic_json_retains_locations_and_detached_hints() -> Result<(), Failure>
     let source = project.source(project.main())?;
     let mut warning = SourceDiagnostic::warning(source.root().span(), "Document warning");
     warning.hint("Revise heading");
-    let messages = [warning, SourceDiagnostic::error(DiagSpan::detached(), "Missing data")];
-    insta::assert_json_snapshot!(locations(&project, &messages), @r###"
+    insta::assert_json_snapshot!(locations(&project, &[warning, SourceDiagnostic::error(DiagSpan::detached(), "Missing data")]), @r###"
     [
       {
         "severity": "warning",
@@ -84,10 +83,10 @@ fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Re
     let initial = BatchInput { title: "alpha".to_owned(), revision: 1 };
     project.set_inputs(&initial)?;
     let sel = selector(&project, "<inputs>")?;
-    let queried_inputs = |document: &PagedDocument| query::<_, BatchInput>(document, &sel).map(|items| items.into_iter().map(|(_, value)| value).collect::<Vec<_>>()).ok();
+    let queried_inputs = |document: &PagedDocument| query_iter::<_, BatchInput>(document, &sel).map(|item| item.map(|(_, value)| value)).collect::<Result<Vec<_>, _>>();
 
     let records = [BatchInput { title: "one".to_owned(), revision: 10 }, BatchInput { title: "two".to_owned(), revision: 20 }];
-    let values = project.compile_records::<PagedDocument, _>(&records).into_iter().map(|result| Ok(queried_inputs(&result?.output)?)).collect::<Result<Vec<_>, Failure>>()?;
+    let values = project.compile_records::<PagedDocument, _>(&records).into_iter().map(|result| queried_inputs(&result?.output)).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(values, records.map(|record| [record]));
     assert_eq!(queried_inputs(&compile::<PagedDocument>(&project)?.output)?, [initial]);
     Ok(())
@@ -108,12 +107,14 @@ fn invalid_input_encoding_is_refused_without_replacing_previous_inputs() -> Resu
 fn imported_local_package_is_reported_in_package_closure() -> Result<(), Failure> {
     let folder = tempdir()?;
     let spec: PackageSpec = "@local/widget:1.2.3".parse()?;
-    let manifest = manifest(&spec);
-    let packages = local_package(folder.path(), &spec, &[("typst.toml", manifest.as_bytes()), ("lib.typ", b"#let answer = 29")])?;
+    let entrypoint = "lib.typ";
+    let manifest = manifest(&spec, entrypoint, None)?;
+    let packages = local_package(folder.path(), &spec, &[("typst.toml", manifest.as_bytes()), (entrypoint, b"#let answer = 29")])?;
     let mut project = project(format!("#import \"{spec}\": answer\n#metadata(answer) <answer>"))?;
-    let files = project.files.loader_mut();
-    files.packages = Some(packages);
-    files.locked = Some(HashSet::from([spec.clone()]));
+    project.revise_files(|files| {
+        files.packages = Some(packages);
+        files.locked = Some(HashSet::from([spec.clone()]));
+    });
     assert_eq!(package_closure(&mut project.files), HashSet::new());
     let compiled = compile::<PagedDocument>(&project)?;
     let queried = query::<PagedDocument, i64>(&compiled.output, &selector(&project, "<answer>")?).ok()?;
@@ -126,12 +127,20 @@ fn imported_local_package_is_reported_in_package_closure() -> Result<(), Failure
 fn template_instantiation_preserves_relative_paths_and_bytes() -> Result<(), Failure> {
     let folder = tempdir()?;
     let spec: PackageSpec = "@local/widget:1.2.3".parse()?;
-    let manifest = format!("{}[template]\npath = \"starter\"\nentrypoint = \"nested/main.typ\"\n", manifest(&spec));
-    let packages =
-        local_package(folder.path(), &spec, &[("typst.toml", manifest.as_bytes()), ("starter/nested/main.typ", b"Main"), ("starter/data.bin", &[1_u8, 12, 255]), ("lib.typ", b"#let outside = true")])?;
+    let entrypoint = "lib.typ";
+    let template_path = "starter";
+    let template_main = "nested/main.typ";
+    let template_data = "data.bin";
+    let manifest = manifest(&spec, entrypoint, Some(TemplateInfo::new(template_path, template_main)))?;
+    let packages = local_package(folder.path(), &spec, &[
+        ("typst.toml", manifest.as_bytes()),
+        (&format!("{template_path}/{template_main}"), b"Main"),
+        (&format!("{template_path}/{template_data}"), &[1_u8, 12, 255]),
+        (entrypoint, b"#let outside = true"),
+    ])?;
     let (files, main) = template(&packages, &spec)?;
-    assert_eq!(main, file_id("nested/main.typ")?);
-    assert_eq!(files, HashMap::from([(file_id("nested/main.typ")?, Bytes::new(b"Main")), (file_id("data.bin")?, Bytes::new([1_u8, 12, 255]))]));
+    assert_eq!(main, file_id(template_main)?);
+    assert_eq!(files, HashMap::from([(main, Bytes::new(b"Main")), (file_id(template_data)?, Bytes::new([1_u8, 12, 255]))]));
     Ok(())
 }
 
@@ -143,4 +152,8 @@ fn template_refuses_unavailable_package_with_spec() -> Result<(), Failure> {
     Ok(())
 }
 
-fn manifest(spec: &PackageSpec) -> String { format!("[package]\nname = \"{}\"\nversion = \"{}\"\nentrypoint = \"lib.typ\"\n", spec.name, spec.version) }
+fn manifest(spec: &PackageSpec, entrypoint: &str, template: Option<TemplateInfo>) -> Result<String, Failure> {
+    let mut manifest = PackageManifest::new(PackageInfo::new(spec.name.clone(), spec.version, entrypoint));
+    manifest.template = template;
+    Ok(toml::to_string(&manifest)?)
+}

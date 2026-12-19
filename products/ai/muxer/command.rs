@@ -43,7 +43,7 @@ const IDLE_CEILING: Duration = Duration::from_hours(2);
 Requests with the same program, arguments, variables and working directory share one server process.\n\
 For servers that load a checkout, send its absolute path in {DIRECTORY} on every request, starting with initialization. Omit it to run in the home folder.\n\
 A server starts on the first request it gets, in the variables a login of the user's account yields under the declared ones.\n\
-The daemon replaces a server once its program resolves to another file and no call is in flight, and exits for the service manager to restart it once its own executable changes.\n\
+After a server update, new calls use its replacement. Accepted calls finish on the old process. When the daemon changes, it exits so the service manager can restart it.\n\
 GET / prints the daemon state as JSON."))]
 pub(crate) struct Cli {
     #[arg(long, value_name = "HOST[:PORT]", default_value_t = Authority::from_static("127.0.0.1"), help = format!("Address the daemon listens on, port {PORT} unless stated"))]
@@ -115,24 +115,19 @@ pub(crate) struct Command {
 
 impl Command {
     pub(crate) fn from_request(request: &Request, home: &Arc<Path>) -> Result<Self, RequestError> {
-        let mut segments = request
-            .uri()
-            .path()
-            .split('/')
-            .filter(|segment| !segment.is_empty())
-            .map(|segment| percent_decode_str(segment).decode_utf8().map(Cow::into_owned).map_err(|source| RequestError::Encoding { source }));
-        let program = segments.next().ok_or(RequestError::Program)??.into();
+        let mut segments = request.uri().path().split('/').filter(|segment| !segment.is_empty()).map(|segment| percent_decode_str(segment).decode_utf8().map_err(RequestError::Encoding));
+        let program = PathBuf::from(segments.next().ok_or(RequestError::Program)??.as_ref());
         let directory = request.headers().get(DIRECTORY).map_or_else(
             || Ok(home.clone()),
             |value| {
-                let text = str::from_utf8(value.as_bytes()).map_err(|source| RequestError::Encoding { source })?;
+                let text = str::from_utf8(value.as_bytes()).map_err(RequestError::Encoding)?;
                 let path = Path::new(text);
                 path.is_absolute().then(|| Arc::from(path)).ok_or_else(|| RequestError::Directory { value: text.to_owned() })
             },
         )?;
         Ok(Self {
             program,
-            arguments: segments.collect::<Result<_, _>>()?,
+            arguments: segments.map(|segment| segment.map(Cow::into_owned)).collect::<Result<_, _>>()?,
             directory,
             home: home.clone(),
             environment: request.uri().query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect()),
@@ -163,19 +158,16 @@ impl Command {
                 }
             })
             .map(|(_, value)| Arc::from(value));
-        match self.locate(search.clone()).await {
-            Ok(binary) => {
-                let mut command = tokio::process::Command::new(&binary.path);
-                command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
-                let spawned = Group::connected(command, BUFFER, GRACE);
-                launch.set(Launch { binary: Some(Arc::new(binary)), pid: spawned.as_ref().ok().and_then(|(child, ..)| child.id()), search });
-                Ok(spawned?)
-            }
-            Err(error) => {
-                launch.set(Launch { binary: None, pid: None, search });
-                Err(error)
-            }
-        }
+        let found = self.locate(search.clone()).await.map(Arc::new);
+        let binary = found.as_ref().ok().cloned();
+        let spawned = found.and_then(|executable| {
+            let mut command = tokio::process::Command::new(&executable.path);
+            command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
+            Group::connected(command, BUFFER, GRACE).map_err(LaunchError::from)
+        });
+        let pid = spawned.as_ref().ok().and_then(|(child, ..)| child.id());
+        launch.set(Launch { binary, pid, search });
+        spawned
     }
 }
 
@@ -186,7 +178,7 @@ pub(crate) enum RequestError {
     #[error("request path names no program")]
     Program,
     #[error("request path or {DIRECTORY} header is not UTF-8")]
-    Encoding { source: Utf8Error },
+    Encoding(#[from] Utf8Error),
     #[error("{DIRECTORY} requires an absolute directory, received {value:?}")]
     Directory { value: String },
 }

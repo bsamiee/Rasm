@@ -22,7 +22,7 @@ pub fn detach() -> io::Result<()> {
 }
 
 pub fn streams() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static)> {
-    fn attached<P, B>(descriptor: impl AsFd, piped: impl FnOnce(OwnedFd) -> io::Result<P>, blocking: B) -> io::Result<Either<UnixStream, Either<P, B>>> {
+    fn attached<P, B>(descriptor: impl AsFd, piped: impl FnOnce(OwnedFd) -> io::Result<P>, blocking: impl FnOnce() -> B) -> io::Result<Either<UnixStream, Either<P, B>>> {
         let descriptor = descriptor.as_fd();
         match FileType::from_raw_mode(fstat(descriptor)?.st_mode) {
             FileType::Socket => {
@@ -31,8 +31,8 @@ pub fn streams() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl As
                 UnixStream::from_std(socket).map(Either::Left)
             }
             FileType::Fifo => piped(descriptor.try_clone_to_owned()?).map(|pipe| Either::Right(Either::Left(pipe))),
-            _ => Ok(Either::Right(Either::Right(blocking))),
+            _ => Ok(Either::Right(Either::Right(blocking()))),
         }
     }
-    Ok((attached(io::stdin(), pipe::Receiver::from_owned_fd, tokio::io::stdin())?, attached(io::stdout(), pipe::Sender::from_owned_fd, tokio::io::stdout())?))
+    Ok((attached(io::stdin(), pipe::Receiver::from_owned_fd, tokio::io::stdin)?, attached(io::stdout(), pipe::Sender::from_owned_fd, tokio::io::stdout)?))
 }

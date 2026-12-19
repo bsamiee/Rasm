@@ -151,6 +151,7 @@ impl Room {
 struct Plant {
     rooms: Arc<[Room]>,
     network: Network,
+    initial: Vec<ThermodynamicTemperature>,
 }
 
 impl Plant {
@@ -167,7 +168,11 @@ impl Plant {
                 })
             }),
         );
-        Self { rooms, network }
+        let initial = iter::once(ambient(0.0))
+            .chain(rooms.iter().flat_map(|room| [room.mean + room.difference, room.mean - room.difference].into_iter().take(room.members())))
+            .map(ThermodynamicTemperature::new::<kelvin>)
+            .collect();
+        Self { rooms, network, initial }
     }
 }
 
@@ -299,24 +304,24 @@ fn sensitized(
     states: usize,
 ) -> (OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint>, Grid, Plant) {
     let plant = Plant::new(Stiffness::Stiff, states);
-    (must(thermal(Cow::Owned(plant.network.clone()), plant.rooms.clone(), sensed())), grid(HOUR, DAY), plant)
+    (must(thermal(Cow::Owned(plant.network.clone()), &plant.initial, plant.rooms.clone(), sensed())), grid(HOUR, DAY), plant)
 }
 
 fn outdoor(time: Time, temperatures: &mut [ThermodynamicTemperature]) { temperatures[0] = ThermodynamicTemperature::new::<kelvin>(ambient(time.get::<second>())); }
 
 fn thermal<'plant, Rooms>(
     network: Cow<'plant, Network>,
+    initial: &[ThermodynamicTemperature],
     rooms: Rooms,
     options: Options,
-) -> Result<OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint>, DynamicsError>
+) -> Result<
+    OdeSolverProblem<impl OdeEquationsImplicitSens<M = FaerSparseMat<f64>, V = FaerVec<f64>, T = f64, C = FaerContext> + OdeEquationsImplicitAdjoint + OdeEquationsAdjoint + use<'plant, Rooms>>,
+    DynamicsError,
+>
 where
     Rooms: AsRef<[Room]> + 'plant,
 {
-    let initial = iter::once(ambient(0.0))
-        .chain(rooms.as_ref().iter().flat_map(|room| [room.mean + room.difference, room.mean - room.difference].into_iter().take(room.members())))
-        .map(ThermodynamicTemperature::new::<kelvin>)
-        .collect::<Vec<_>>();
-    Network::problem(network, Cow::Owned(initial), Time::new::<second>(0.0), outdoor, move |time: Time, heats: &mut [Power]| heated(rooms.as_ref(), time, heats), options)
+    Network::problem(network, Cow::Borrowed(initial), Time::new::<second>(0.0), outdoor, move |time: Time, heats: &mut [Power]| heated(rooms.as_ref(), time, heats), options)
 }
 
 fn differenced<P>((_, grid, plant): &(P, Grid, Plant), derivative: impl Fn(usize) -> Option<f64>) -> Result<u64, Refused> {
@@ -332,8 +337,8 @@ fn differenced<P>((_, grid, plant): &(P, Grid, Plant), derivative: impl Fn(usize
             },
         ))
         .map_err(Refused::joining("perturbed network assembles"))?;
-        let solved =
-            ode::trajectory(&thermal(Cow::Owned(network), plant.rooms.as_ref(), sensed()).or_refuse("perturbed problem builds")?, Method::Bdf, grid).or_refuse("perturbed trajectory solves")?;
+        let solved = ode::trajectory(&thermal(Cow::Owned(network), &plant.initial, plant.rooms.as_ref(), sensed()).or_refuse("perturbed problem builds")?, Method::Bdf, grid)
+            .or_refuse("perturbed trajectory solves")?;
         solved.values.iter().next_back().copied().or_refuse("perturbed trajectory holds its last instant")
     };
     [Parameter::Conductance(EdgeIndex::new(0)), Parameter::Capacity(NodeIndex::new(1))]
@@ -368,7 +373,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     iter::once(ambient(time)).chain(plant.rooms.iter().flat_map(move |room| room.exact(time)))
                 }),
             );
-            let mut annual = must(thermal(Cow::Owned(plant.network), plant.rooms, precise()));
+            let mut annual = must(thermal(Cow::Owned(plant.network), &plant.initial, plant.rooms, precise()));
             annual.ode_options.max_number_timesteps = grid.len().get() * 64;
             (annual, method, grid, expected)
         },
@@ -419,7 +424,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let reference = design
                     .column_iter()
                     .map(|scenario| {
-                        let mut sequential = must(thermal(Cow::Borrowed(&plant.network), plant.rooms.as_ref(), precise()).or_refuse("sequential problem builds"));
+                        let mut sequential = must(thermal(Cow::Borrowed(&plant.network), &plant.initial, plant.rooms.as_ref(), precise()).or_refuse("sequential problem builds"));
                         sequential.eqn.set_params(&FaerVec::from_slice(scenario.as_slice(), *sequential.context()));
                         must(ode::trajectory(&sequential, Method::Bdf, &grid).or_refuse("sequential trajectory solves"))
                     })
@@ -427,7 +432,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 (plant, grid, design, reference)
             },
             |(plant, grid, design, _)| {
-                ode::sweep(|| thermal(Cow::Borrowed(&plant.network), plant.rooms.as_ref(), precise()), |scenario| ode::trajectory(scenario, Method::Bdf, grid), design.as_view())
+                ode::sweep(|| thermal(Cow::Borrowed(&plant.network), &plant.initial, plant.rooms.as_ref(), precise()), |scenario| ode::trajectory(scenario, Method::Bdf, grid), design.as_view())
             },
             |(_, _, _, reference), outputs| {
                 Refused::equal(outputs.len(), reference.len(), "sweep answers every parameter set")?;
@@ -435,7 +440,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     .map(|(output, expected)| {
                         let swept = output.as_ref().or_refuse("swept trajectory solves")?;
                         Refused::unless(swept.values.shape() == expected.values.shape(), "sweep keeps the sequential shape")?;
-                        near_each(swept.values.iter(), expected.values.iter(), 1.0e-9, "sweep matches the sequential trajectory")?;
+                        near_each(swept.values.iter(), expected.values.iter(), |_| 1.0e-9, "sweep matches the sequential trajectory")?;
                         Ok(digest(swept.values.iter().copied().map(f64::to_le_bytes)))
                     })
                     .process_results(|digests| digest(digests.map(u64::to_le_bytes)))
@@ -449,7 +454,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |states| (Plant::new(Stiffness::Stiff, states), Time::new::<second>(12.0 * HOUR)),
         |(plant, time)| plant.network.steady(*time, outdoor, |instant, heats: &mut [Power]| heated(&plant.rooms, instant, heats)),
         |(plant, time), temperatures| {
-            let Plant { rooms, network } = plant;
+            let Plant { rooms, network, .. } = plant;
             let temperatures = temperatures.as_ref().or_refuse("steady state solves")?;
             let mut gains = vec![Power::new::<watt>(0.0); network.graph.node_count()];
             heated(rooms, *time, &mut gains);
@@ -487,8 +492,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         STATES,
         |states| Id::new("rhs", Stiffness::Stiff.into(), Size::new(states.strict_cast::<u64>(), "states")),
         |states| {
-            let Plant { network, rooms } = Plant::new(Stiffness::Stiff, states);
-            let stiff = must(thermal(Cow::Owned(network), rooms.clone(), precise()));
+            let Plant { network, rooms, initial } = Plant::new(Stiffness::Stiff, states);
+            let stiff = must(thermal(Cow::Owned(network), &initial, rooms.clone(), precise()));
             let context = *stiff.context();
             let samples = (0..=168_u32)
                 .map(|hour| {
@@ -510,7 +515,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let (temperature, other) = (state[room.node - 1 + member], state[room.node - 1 + (member + 1) % members]);
                 room.exterior.mul_add(ambient(*time) - temperature, room.interior.mul_add(other - temperature, room.gain + [swing, -swing][member])) / room.capacity
             });
-            near_each(samples.iter().flat_map(|(_, _, rates)| rates.inner().col_as_slice(0)), expected, 1.0e-10, "rates match the node-by-node heat balance")?;
+            near_each(samples.iter().flat_map(|(_, _, rates)| rates.inner().col_as_slice(0)), expected, |_| 1.0e-10, "rates match the node-by-node heat balance")?;
             Ok(digest(samples.iter().flat_map(|(_, _, rates)| rates.inner().col_as_slice(0)).copied().map(f64::to_le_bytes)))
         },
     ))

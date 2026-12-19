@@ -16,8 +16,8 @@ use super::{EncodingError, OutputError};
 enum Segment {
     #[display("{_0}")]
     Name(Cow<'static, str>),
-    #[display("{label}")]
-    Key { kind: mem::Discriminant<Value<'static>>, json: String, label: String },
+    #[display("{}", label.as_deref().unwrap_or(json))]
+    Key { kind: mem::Discriminant<Value<'static>>, json: String, label: Option<Cow<'static, str>> },
     #[display("{_0}")]
     Index(usize),
 }
@@ -30,19 +30,19 @@ impl TryFrom<Value<'static>> for Segment {
             Value::String(name) => Ok(Self::Name(name)),
             key => {
                 let (kind, json, field) = (mem::discriminant(&key), serde_json::to_string(&key)?, rendered(key)?);
-                Ok(Self::Key { kind, label: field.map_or_else(|| json.clone(), |Field { text, .. }| text), json })
+                Ok(Self::Key { kind, label: field.map(|Field { text, .. }| text), json })
             }
         }
     }
 }
 
 pub(super) struct Field {
-    text: String,
+    text: Cow<'static, str>,
     alignment: CellAlignment,
 }
 
 impl From<Field> for Cell {
-    fn from(Field { text, alignment }: Field) -> Self { Self::new_owned(escaped(&text)).set_alignment(alignment) }
+    fn from(Field { text, alignment }: Field) -> Self { Self::new_owned(escaped(text).into_owned()).set_alignment(alignment) }
 }
 
 #[derive(Default)]
@@ -115,21 +115,33 @@ fn rendered(value: Value<'static>) -> Result<Option<Field>, serde_json::Error> {
         Value::Unit | Value::Option(None) | Value::Struct(Struct { data: Data::Unit, .. }) => Ok(None),
         Value::Number(Number::F32(number)) if !number.is_finite() => Ok(None),
         Value::Number(Number::F64(number)) if !number.is_finite() => Ok(None),
-        Value::Number(number) => serde_json::to_string(&number).map(|text| Some(Field { text, alignment: CellAlignment::Right })),
-        Value::Bool(flag) => Ok(textual(flag.to_string())),
-        Value::Char(character) => Ok(textual(String::from(character))),
-        Value::String(value) => Ok(textual(value.into_owned())),
-        Value::Bytes(bytes) => Ok(textual(String::from_utf8_lossy_owned(bytes.into_owned()))),
-        Value::Enum(Enum { variant, data: Data::Unit, .. }) => Ok(textual(variant.into_owned())),
-        compound @ (Value::Seq(_) | Value::Map(_) | Value::Struct(_) | Value::Enum(_) | Value::Tuple(_)) => serde_json::to_string(&compound).map(textual),
+        Value::Number(number) => serde_json::to_string(&number).map(|text| Some(Field { text: Cow::Owned(text), alignment: CellAlignment::Right })),
+        Value::Bool(flag) => Ok(textual(Cow::Borrowed(if flag { "true" } else { "false" }))),
+        Value::Char(character) => Ok(textual(Cow::Owned(String::from(character)))),
+        Value::String(value) => Ok(textual(value)),
+        Value::Bytes(bytes) => Ok(textual(match bytes {
+            Cow::Borrowed(bytes) => String::from_utf8_lossy(bytes),
+            Cow::Owned(bytes) => Cow::Owned(String::from_utf8_lossy_owned(bytes)),
+        })),
+        Value::Enum(Enum { variant, data: Data::Unit, .. }) => Ok(textual(variant)),
+        compound @ (Value::Seq(_) | Value::Map(_) | Value::Struct(_) | Value::Enum(_) | Value::Tuple(_)) => serde_json::to_string(&compound).map(Cow::Owned).map(textual),
     }
 }
 
-pub(super) fn escaped(text: &str) -> String {
-    text.chars()
-        .flat_map(|character| match character {
-            control if control.is_control() && control != '\n' => Either::Left(control.escape_default()),
-            plain => Either::Right(iter::once(plain)),
-        })
-        .collect()
+pub(super) fn escaped(text: Cow<'_, str>) -> Cow<'_, str> {
+    let control = |character: char| character.is_control() && character != '\n';
+    match text.find(control) {
+        Some(start) => {
+            let (prefix, rest) = text.split_at(start);
+            let suffix = rest.chars().flat_map(|character| match character {
+                character if control(character) => Either::Left(character.escape_default()),
+                plain => Either::Right(iter::once(plain)),
+            });
+            let mut escaped = String::with_capacity(text.len());
+            escaped.push_str(prefix);
+            escaped.extend(suffix);
+            Cow::Owned(escaped)
+        }
+        None => text,
+    }
 }

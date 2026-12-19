@@ -10,7 +10,7 @@ use sysexits::ExitCode;
 use tokio::net::{TcpListener, lookup_host};
 use tracing_test::traced_test;
 
-use crate::Failure;
+use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ async fn numeric_authority_binds_the_requested_ip_with_actual_endpoint(#[case] a
 
 #[tokio::test]
 async fn embedded_zero_port_overrides_occupied_default_port() -> Result<(), Failure> {
-    let occupied = TcpListener::bind("127.0.0.1:0").await?;
+    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let fallback = occupied.local_addr()?;
     let bound = bind("127.0.0.1:0".parse()?, fallback.port()).await?;
     assert_ne!(bound.first().0.port(), fallback.port(), "explicit zero selects a free ephemeral port instead of the occupied fallback");
@@ -53,7 +53,7 @@ async fn localhost_binds_every_resolved_address_on_one_port() -> Result<(), Fail
 #[case::embedded(|address: SocketAddr| (address.to_string(), 0))]
 #[tokio::test]
 async fn occupied_port_is_refused_with_address_in_use(#[case] destination: fn(SocketAddr) -> (String, u16)) -> Result<(), Failure> {
-    let occupied = TcpListener::bind("127.0.0.1:0").await?;
+    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = occupied.local_addr()?;
     let (authority, fallback) = destination(address);
     let result = bind(authority.parse()?, fallback).await;

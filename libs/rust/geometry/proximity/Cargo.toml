@@ -27,7 +27,6 @@ thiserror            = { workspace = true }
 validated            = { workspace = true }
 derive-where         = { workspace = true }
 derive_more          = { workspace = true }
-itertools            = { workspace = true }
 typed_floats         = { workspace = true, public = true }
 glamx                = { workspace = true }
 nalgebra             = { workspace = true, public = true }

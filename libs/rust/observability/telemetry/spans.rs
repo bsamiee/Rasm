@@ -1,9 +1,8 @@
 use std::borrow::Cow;
 
 use opentelemetry::metrics::Histogram;
-use opentelemetry::propagation::Extractor;
 use opentelemetry::trace::Status;
-use opentelemetry::{InstrumentationScope, KeyValue, StringValue, global};
+use opentelemetry::{Context, InstrumentationScope, KeyValue, StringValue, global};
 use opentelemetry_semantic_conventions::SCHEMA_URL;
 use opentelemetry_semantic_conventions::attribute::{ERROR_TYPE, RPC_RESPONSE_STATUS_CODE};
 use tokio::time::Instant;
@@ -18,9 +17,8 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn start(span: Span, parent: Option<&impl Extractor>, attributes: impl IntoIterator<Item = KeyValue>) -> Self {
-        parent.into_iter().for_each(|carrier| {
-            let context = global::get_text_map_propagator(|propagator| propagator.extract(carrier));
+    pub fn start(span: Span, parent: Option<Context>, attributes: impl IntoIterator<Item = KeyValue>) -> Self {
+        parent.into_iter().for_each(|context| {
             let (Ok(()) | Err(SetParentError::LayerNotFound | SetParentError::SpanDisabled | SetParentError::AlreadyStarted)) = span.set_parent(context);
         });
         Self { span, started: Instant::now(), attributes: attributes.into_iter().collect() }

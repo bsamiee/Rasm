@@ -1,7 +1,8 @@
+use core::cell::Cell;
 use core::iter;
 use core::num::NonZero;
 
-use kiddo::kd_tree::KdTree;
+use kiddo::kd_tree::{KdTree, QueryScratch};
 use kiddo::leaf_strategies::VecOfArenas;
 use kiddo::{Eytzinger, QueryResultItem, SquaredEuclidean};
 use nalgebra::{Matrix3, Point3, SymmetricEigen, Unit, Vector3};
@@ -25,12 +26,15 @@ pub enum Neighborhood {
 pub struct Cloud {
     #[debug(skip)]
     tree: KdTree<f64, usize, Eytzinger, VecOfArenas<f64, usize, 3, 32>, 3, 32>,
+    #[debug(skip)]
+    points: Box<[Point3<f64>]>,
 }
 
 impl Cloud {
     pub fn new(points: &NESlice<'_, Point3<f64>>) -> Result<Self, ProximityError> {
         bounded(points)?;
-        Ok(Self { tree: KdTree::new_from_source_parallel(points.as_ref(), |point, axis| point[axis], |index, _| index)? })
+        let points = points.as_ref();
+        Ok(Self { tree: KdTree::new_from_source_parallel(points, |point, axis| point[axis], |index, _| index)?, points: points.into() })
     }
 
     #[must_use]
@@ -40,16 +44,16 @@ impl Cloud {
 
     pub fn nearest(&self, queries: &[Point3<f64>]) -> Result<Vec<QueryResultItem<Point3<f64>, usize, f64>>, ProximityError> {
         bounded(queries)?;
-        Ok(queries.par_iter().map(|query| self.nearest_point(query)).collect())
+        Ok(queries.par_iter().map_init(QueryScratch::default, |scratch, query| self.resolve(self.nearest_index(query, scratch))).collect())
     }
 
     pub fn neighbors(&self, queries: &[Point3<f64>], neighborhood: Neighborhood) -> Result<Vec<Vec<QueryResultItem<Point3<f64>, usize, f64>>>, ProximityError> {
         bounded(queries)?;
         Ok(queries
             .par_iter()
-            .map(|query| {
+            .map_init(QueryScratch::default, |scratch, query| {
                 let mut neighbors = Vec::new();
-                self.visit(query, neighborhood, |hit| neighbors.push(resolve(hit)));
+                self.visit(query, neighborhood, scratch, |hit| neighbors.push(self.resolve(hit)));
                 neighbors.sort_unstable_by(|left, right| left.distance.total_cmp(&right.distance).then(left.item.cmp(&right.item)));
                 neighbors
             })
@@ -58,53 +62,63 @@ impl Cloud {
 
     pub fn normals(&self, queries: &[Point3<f64>], neighborhood: Neighborhood, toward: Option<Point3<f64>>) -> Result<Vec<Option<Unit<Vector3<f64>>>>, ProximityError> {
         bounded(iter::chain(queries, &toward))?;
-        Ok(queries.par_iter().map_init(Vec::new, |points, query| self.normal(query, neighborhood, toward, points)).collect())
+        Ok(queries.par_iter().map_init(QueryScratch::default, |scratch, query| self.normal(query, neighborhood, toward, scratch)).collect())
     }
 
-    pub(super) fn closest(&self, query: &Point3<f64>, radius: Option<PositiveFinite>) -> Option<QueryResultItem<Point3<f64>, usize, f64>> {
-        let nearest = self.nearest_point(query);
-        radius.is_none_or(|radius| nearest.distance <= radius.get()).then_some(nearest)
+    pub(super) fn closest(&self, query: &Point3<f64>, radius: Option<PositiveFinite>, scratch: &mut QueryScratch<Eytzinger, f64, 3>) -> Option<QueryResultItem<Point3<f64>, usize, f64>> {
+        let nearest = self.nearest_index(query, scratch);
+        radius.is_none_or(|radius| nearest.distance <= radius.get().powi(2)).then(|| self.resolve(nearest))
     }
 
-    fn nearest_point(&self, query: &Point3<f64>) -> QueryResultItem<Point3<f64>, usize, f64> {
-        resolve(self.tree.query(query.coords.as_ref()).nearest_one::<SquaredEuclidean<f64>>().with_points().execute())
-    }
-
-    fn visit(&self, query: &Point3<f64>, neighborhood: Neighborhood, visit: impl FnMut(QueryResultItem<[f64; 3], usize, f64>)) {
-        let query = self.tree.query(query.coords.as_ref());
-        match neighborhood {
-            Neighborhood::Nearest { max_qty } if max_qty.get() < self.point_count() => query.nearest_n::<SquaredEuclidean<f64>>(max_qty).with_points().unsorted().execute().into_iter().for_each(visit),
-            Neighborhood::NearestWithin { max_qty, radius } if max_qty.get() < self.point_count() =>
-                query.nearest_n::<SquaredEuclidean<f64>>(max_qty).within::<SquaredEuclidean<f64>>(radius.get().powi(2)).with_points().unsorted().execute().into_iter().for_each(visit),
-            Neighborhood::Within { radius } | Neighborhood::NearestWithin { radius, .. } => query.within::<SquaredEuclidean<f64>>(radius.get().powi(2)).with_points().unsorted().visit(visit),
-            Neighborhood::Nearest { .. } => query.within::<SquaredEuclidean<f64>>(f64::INFINITY).with_points().unsorted().visit(visit),
-        }
-    }
-
-    pub(super) fn normal(&self, query: &Point3<f64>, neighborhood: Neighborhood, toward: Option<Point3<f64>>, points: &mut Vec<Point3<f64>>) -> Option<Unit<Vector3<f64>>> {
-        points.clear();
-        self.visit(query, neighborhood, |hit| points.push(Point3::from(hit.point)));
-        let anchor = match points {
-            [anchor, _, _, ..] => Some(*anchor),
-            _ => None,
-        }?;
-        let offsets = points.iter().map(|point| point - anchor);
-        let scale = offsets.clone().map(|offset| offset.amax()).fold(0.0, f64::max);
-        let offsets = (scale > 0.0).then(|| offsets.map(|offset| offset / scale))?;
-        let centroid = offsets.clone().sum::<Vector3<f64>>() / points.len() as f64;
-        let covariance = offsets.map(|offset| offset - centroid).map(|offset| offset * offset.transpose()).sum::<Matrix3<f64>>();
-        let SymmetricEigen { eigenvectors, eigenvalues } = covariance.symmetric_eigen();
+    pub(super) fn normal(&self, query: &Point3<f64>, neighborhood: Neighborhood, toward: Option<Point3<f64>>, scratch: &mut QueryScratch<Eytzinger, f64, 3>) -> Option<Unit<Vector3<f64>>> {
+        let moments = Cell::new(None::<(Point3<f64>, usize, f64, Vector3<f64>, Matrix3<f64>)>);
+        self.visit(query, neighborhood, scratch, |hit| {
+            let point = self.points[hit.item];
+            moments.set(Some(match moments.get() {
+                None => (point, 1_usize, f64::MIN_POSITIVE, Vector3::zeros(), Matrix3::zeros()),
+                Some((anchor, count, scale, mean, scatter)) => {
+                    let offset = point - anchor;
+                    let next_scale = scale.max(offset.amax());
+                    let ratio = scale / next_scale;
+                    let mean = mean * ratio;
+                    let delta = offset / next_scale - mean;
+                    let next_count = count + 1;
+                    let fraction = (next_count as f64).recip();
+                    (anchor, next_count, next_scale, mean + delta * fraction, scatter * ratio.powi(2) + delta * delta.transpose() * (1.0 - fraction))
+                }
+            }));
+        });
+        let (anchor, _, scale, mean, scatter) = moments.into_inner().filter(|&(_, count, ..)| count >= 3)?;
+        let SymmetricEigen { eigenvectors, eigenvalues } = scatter.try_symmetric_eigen(f64::EPSILON, 64)?;
         let mut axes = [0, 1, 2];
         axes.sort_unstable_by(|&left, &right| eigenvalues[left].total_cmp(&eigenvalues[right]));
         let [lowest, middle, highest] = axes;
-        let normal = (eigenvalues[middle] > eigenvalues[highest] * f64::EPSILON * covariance.nrows() as f64).then(|| Unit::new_normalize(eigenvectors.column(lowest).into_owned()))?;
+        let normal = (eigenvalues[middle] > eigenvalues[highest] * f64::EPSILON * scatter.nrows() as f64).then(|| Unit::new_normalize(eigenvectors.column(lowest).into_owned()))?;
         Some(match toward {
-            Some(toward) if (toward - anchor - centroid * scale).dot(&normal) < 0.0 => -normal,
+            Some(toward) if (toward - anchor - mean * scale).dot(&normal) < 0.0 => -normal,
             _ => normal,
         })
     }
-}
 
-fn resolve(QueryResultItem { point, item, distance }: QueryResultItem<[f64; 3], usize, f64>) -> QueryResultItem<Point3<f64>, usize, f64> {
-    QueryResultItem { point: Point3::from(point), item, distance: distance.sqrt() }
+    fn nearest_index(&self, query: &Point3<f64>, scratch: &mut QueryScratch<Eytzinger, f64, 3>) -> QueryResultItem<(), usize, f64> {
+        self.tree.query(query.coords.as_ref()).nearest_one::<SquaredEuclidean<f64>>().with_scratch(scratch).execute()
+    }
+
+    fn visit(&self, query: &Point3<f64>, neighborhood: Neighborhood, scratch: &mut QueryScratch<Eytzinger, f64, 3>, visit: impl FnMut(QueryResultItem<(), usize, f64>)) {
+        let query = self.tree.query(query.coords.as_ref());
+        let (max_qty, radius) = match neighborhood {
+            Neighborhood::Nearest { max_qty } => (Some(max_qty), f64::INFINITY),
+            Neighborhood::Within { radius } => (None, radius.get().powi(2)),
+            Neighborhood::NearestWithin { max_qty, radius } => (Some(max_qty), radius.get().powi(2)),
+        };
+        match max_qty {
+            Some(max_qty) if max_qty.get() < self.point_count() =>
+                query.nearest_n::<SquaredEuclidean<f64>>(max_qty).within::<SquaredEuclidean<f64>>(radius).unsorted().with_scratch(scratch).execute().into_iter().for_each(visit),
+            Some(_) | None => query.within::<SquaredEuclidean<f64>>(radius).unsorted().with_scratch(scratch).visit(visit),
+        }
+    }
+
+    fn resolve(&self, QueryResultItem { item, distance, .. }: QueryResultItem<(), usize, f64>) -> QueryResultItem<Point3<f64>, usize, f64> {
+        QueryResultItem { point: self.points[item], item, distance: distance.sqrt() }
+    }
 }

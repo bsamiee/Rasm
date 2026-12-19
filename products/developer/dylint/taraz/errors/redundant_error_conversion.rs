@@ -14,7 +14,7 @@ use rustc_middle::ty::{self, FieldDef, TypeVisitableExt as _, VariantDef};
 
 use crate::bodies::{constructed, parameter};
 use crate::definitions::{associated_trait, impl_owner};
-use crate::errors::derives;
+use crate::errors::classification::derives;
 use crate::gate::Gate;
 use crate::origins::{derived_impl, expanded_externally};
 use crate::report::{emit, suggest};

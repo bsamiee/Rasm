@@ -11,7 +11,7 @@ use nalgebra::{Point3, Unit, UnitVector3};
 use nonempty_collections::NEVec;
 use rasm_mesh::Source;
 use rasm_proximity::rays::{self, Hit};
-use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+use rayon::iter::{FromParallelIterator, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use smallvec::SmallVec;
 use spade::handles::DirectedEdgeHandle;
 use spade::{CdtEdge, ConstrainedDelaunayTriangulation, HasPosition, HierarchyHintGenerator, Point2, Triangulation as _, mitigate_underflow};
@@ -55,13 +55,18 @@ impl HasPosition for Node {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn visible(
+pub(super) fn visible<T, C>(
     frame: &Frame,
     scene: &Scene,
     lines: &Lines,
     seams: &HashSet<(usize, Source)>,
     tolerance: StrictlyPositiveFinite,
-) -> Result<Vec<(Face, Point3<f64>, Option<u32>)>, NEVec<ViewError>> {
+    emit: impl Fn(Face, Point3<f64>, Option<u32>) -> T + Sync,
+) -> Result<C, NEVec<ViewError>>
+where
+    T: Send,
+    C: FromParallelIterator<T>,
+{
     fn bounding(edge: DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> bool {
         let owner = |side: DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>| side.face().data().map(|Sample { key, .. }| key);
         owner(edge) != owner(edge.rev())
@@ -157,10 +162,10 @@ pub(super) fn visible(
         .into_par_iter()
         .filter_map(|((body, source, facet), ((point, normal), outline))| {
             Region::new(outline, FillRule::NonZero, tolerance)
-                .map(|region| (!region.contours.is_empty()).then_some((Face { body, source, normal, region }, point, facet)))
+                .map(|region| (!region.contours.is_empty()).then(|| emit(Face { body, source, normal, region }, point, facet)))
                 .map_err(|refusal| ViewError::Region { body, source: refusal })
                 .transpose()
         })
-        .collect::<Validated<Vec<_>, _>>()
+        .collect::<Validated<C, _>>()
         .ok()
 }

@@ -4,7 +4,7 @@ use itertools::Itertools as _;
 use uom::si::Dimension;
 use uom::typenum::Integer as _;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 pub enum Causality {
     Parameter,
@@ -69,6 +69,14 @@ impl Kind {
             (Self::Real(_), Self::Integer | Self::Boolean) | (Self::Integer, Self::Real(_) | Self::Boolean) | (Self::Boolean, Self::Real(_) | Self::Integer) => None,
         }
     }
+
+    #[must_use]
+    pub const fn base_conversion(self) -> (f64, f64) {
+        match self {
+            Self::Real(Some(unit)) => (unit.factor, unit.offset),
+            Self::Real(None) | Self::Integer | Self::Boolean => (1.0, 0.0),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,7 +88,7 @@ pub struct Port {
     pub start: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display)]
 #[display("port {reference} of subsystem {subsystem}")]
 pub struct Endpoint {
     pub subsystem: usize,

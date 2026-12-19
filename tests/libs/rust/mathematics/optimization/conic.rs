@@ -1,10 +1,10 @@
 use core::f64::consts::{E, SQRT_2};
 use core::{assert_matches, iter};
 
-use approx::assert_abs_diff_eq;
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use clarabel::algebra::{CscMatrix, MatrixMathMut as _};
 use clarabel::solver::SupportedConeT::{ExponentialConeT, GenPowerConeT, NonnegativeConeT, PSDTriangleConeT, PowerConeT, SecondOrderConeT, ZeroConeT};
-use clarabel::solver::{DefaultSettings, DefaultSolution, SolverStatus, SupportedConeT};
+use clarabel::solver::{DefaultSettings, DefaultSolution, DefaultSolver, IPSolver as _, SolverStatus, SupportedConeT};
 use nalgebra::{Matrix2, Matrix3x2, Vector2, Vector3, vector};
 use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
 use rasm_optimization::conic::{Block, Refusal, Update, solve};
@@ -43,15 +43,17 @@ fn quadratic_program_satisfies_kkt(#[case] stored_quadratic: CscMatrix<f64>) -> 
     let x = Vector2::from_column_slice(&solution.x);
     let slacks = Vector3::from_column_slice(&solution.s);
     let duals = Vector3::from_column_slice(&solution.z);
-    assert_abs_diff_eq!(x.as_slice(), [1.0, 0.0].as_slice(), epsilon = 1.0e-7);
-    assert_abs_diff_eq!((matrix * x + slacks).as_slice(), rhs.as_slice(), epsilon = 1.0e-7);
-    assert_abs_diff_eq!(slacks[0], 0.0, epsilon = 1.0e-7);
-    assert!(slacks.rows(1, 2).iter().all(|&slack| slack >= -1.0e-7), "primal nonnegative cone: {slacks:?}");
-    assert!(duals.rows(1, 2).iter().all(|&dual| dual >= -1.0e-7), "dual nonnegative cone: {duals:?}");
-    assert_abs_diff_eq!((quadratic * x + linear + matrix.transpose() * duals).as_slice(), [0.0, 0.0].as_slice(), epsilon = 1.0e-7);
-    assert_abs_diff_eq!(slacks.dot(&duals), 0.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.obj_val, -4.0, epsilon = 1.0e-7);
-    assert_abs_diff_eq!(solution.obj_val_dual, -4.0, epsilon = 1.0e-7);
+    let feasibility = DefaultSettings::<f64>::default().tol_feas * linear.amax();
+    let gap = DefaultSettings::<f64>::default().tol_gap_rel;
+    assert_abs_diff_eq!(x.as_slice(), [1.0, 0.0].as_slice(), epsilon = feasibility);
+    assert_abs_diff_eq!(slacks.as_slice(), [0.0, 1.0, 0.0].as_slice(), epsilon = feasibility);
+    assert_abs_diff_eq!(duals.as_slice(), [2.0, 0.0, 1.0].as_slice(), epsilon = feasibility);
+    assert_abs_diff_eq!((matrix * x + slacks).as_slice(), rhs.as_slice(), epsilon = feasibility);
+    assert_abs_diff_eq!((quadratic * x + linear + matrix.transpose() * duals).as_slice(), [0.0, 0.0].as_slice(), epsilon = feasibility);
+    assert_abs_diff_eq!(slacks.dot(&duals), 0.0, epsilon = feasibility);
+    assert_relative_eq!(solution.obj_val, x.dot(&(quadratic * x * 0.5 + linear)), max_relative = gap);
+    assert_relative_eq!(solution.obj_val, -4.0, max_relative = gap);
+    assert_relative_eq!(solution.obj_val_dual, solution.obj_val, max_relative = gap);
     Ok(())
 }
 
@@ -61,8 +63,13 @@ fn second_order_cone_projects_onto_sphere() -> Result<(), Failure> {
     let quadratic = CscMatrix::from(&[[2.0, 0.0], [0.0, 2.0]]);
     let point = Vector2::new(3.0, 4.0);
     let solution = solved(Some(&quadratic), (point * -2.0).as_slice(), &[ball])?;
-    assert_abs_diff_eq!(solution.x.as_slice(), point.normalize().as_slice(), epsilon = 1.0e-6);
-    assert_abs_diff_eq!(solution.obj_val, -9.0, epsilon = 1.0e-6);
+    let projected = point.normalize();
+    let multiplier = 2.0 * (point.norm() - 1.0);
+    let tolerance = DefaultSettings::<f64>::default().tol_ktratio;
+    assert_abs_diff_eq!(solution.x.as_slice(), projected.as_slice(), epsilon = tolerance);
+    assert_abs_diff_eq!(solution.s.as_slice(), [1.0, projected.x, projected.y].as_slice(), epsilon = 1.0e-6);
+    assert_abs_diff_eq!(solution.z.as_slice(), [multiplier, -multiplier * projected.x, -multiplier * projected.y].as_slice(), epsilon = tolerance * multiplier);
+    assert_relative_eq!(solution.obj_val, (-2.0_f64).mul_add(point.norm(), 1.0), max_relative = 1.0e-7);
     Ok(())
 }
 
@@ -71,8 +78,14 @@ fn semidefinite_epigraph_finds_largest_eigenvalue() -> Result<(), Failure> {
     let matrix = Matrix2::new(2.0, 1.0, 1.0, 4.0);
     let psd = Block::new(PSDTriangleConeT(2), CscMatrix::from(&[[-1.0], [0.0], [-1.0]]), vec![-matrix[(0, 0)], -SQRT_2 * matrix[(0, 1)], -matrix[(1, 1)]])?;
     let solution = solved(None, &[1.0], &[psd])?;
-    let eigenvalue = matrix.symmetric_eigen().eigenvalues.max();
+    let eigen = matrix.symmetric_eigen();
+    let (axis, eigenvalue) = eigen.eigenvalues.argmax();
+    let direction = eigen.eigenvectors.column(axis);
+    let projector = direction * direction.transpose();
+    let slack = Matrix2::identity() * eigenvalue - matrix;
     assert_abs_diff_eq!(solution.x[0], eigenvalue, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(solution.s.as_slice(), [slack[(0, 0)], SQRT_2 * slack[(0, 1)], slack[(1, 1)]].as_slice(), epsilon = 1.0e-6);
+    assert_abs_diff_eq!(solution.z.as_slice(), [projector[(0, 0)], SQRT_2 * projector[(0, 1)], projector[(1, 1)]].as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(solution.obj_val, eigenvalue, epsilon = 1.0e-6);
     Ok(())
 }
@@ -82,6 +95,12 @@ fn exponential_cone_encodes_logarithm() -> Result<(), Failure> {
     let exponential = Block::new(ExponentialConeT(), CscMatrix::from(&[[-1.0], [0.0], [0.0]]), vec![0.0, 1.0, E])?;
     let solution = solved(None, &[-1.0], &[exponential])?;
     assert_abs_diff_eq!(solution.x[0], 1.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.s.as_slice(), [1.0, 1.0, E].as_slice(), epsilon = 1.0e-7);
+    let dual = Vector3::from_column_slice(&solution.z);
+    let tolerance = DefaultSettings::<f64>::default().tol_feas;
+    assert_abs_diff_eq!(dual.x, -1.0, epsilon = tolerance);
+    assert_abs_diff_eq!(dual.z, -dual.x * (dual.y / dual.x - 1.0).exp(), epsilon = tolerance);
+    assert_abs_diff_eq!(dual.dot(&Vector3::from_column_slice(&solution.s)), 0.0, epsilon = tolerance);
     assert_abs_diff_eq!(solution.obj_val, -1.0, epsilon = 1.0e-7);
     Ok(())
 }
@@ -96,6 +115,8 @@ fn power_cone_maximizes_weighted_geometric_mean() -> Result<(), Failure> {
     assert_abs_diff_eq!(solution.x[0], alpha, epsilon = 1.0e-4);
     assert_abs_diff_eq!(solution.x[1], 1.0 - alpha, epsilon = 1.0e-4);
     assert_abs_diff_eq!(solution.x[2], peak, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.x[0] + solution.x[1], 1.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.obj_val, -peak, epsilon = 1.0e-7);
     Ok(())
 }
 
@@ -110,6 +131,8 @@ fn generalized_power_cone_bounds_vector_norm() -> Result<(), Failure> {
     let (weighted, bounded) = solution.x.split_at(powers.len());
     assert_abs_diff_eq!(weighted, powers.as_slice(), epsilon = 1.0e-4);
     assert_abs_diff_eq!(bounded, (direction.normalize() * peak).as_slice(), epsilon = 1.0e-6);
+    assert_abs_diff_eq!(weighted.iter().sum::<f64>(), 1.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.obj_val, -direction.norm() * peak, epsilon = 1.0e-6);
     Ok(())
 }
 
@@ -119,6 +142,7 @@ fn infeasible_constraints_return_farkas_certificate() -> Result<(), Failure> {
     let outcome = solve(DefaultSettings::default(), |_| false, None, &[0.0], &[constraints], &[])?;
     assert_matches!(outcome.first(), Err(errors) if matches!(errors.first(), OptimizeError::Conic { solution }
         if solution.status == SolverStatus::PrimalInfeasible
+            && solution.obj_val.is_nan() && solution.obj_val_dual.is_nan()
             && solution.z[0] >= 0.0 && solution.z[1] >= 0.0
             && (solution.z[0] - solution.z[1]).abs() <= 1e-7
             && solution.z[1] > 0.0));
@@ -131,6 +155,7 @@ fn unbounded_objective_returns_improving_ray() -> Result<(), Failure> {
     let outcome = solve(DefaultSettings::default(), |_| false, None, &[-1.0], &[constraints], &[])?;
     assert_matches!(outcome.first(), Err(errors) if matches!(errors.first(), OptimizeError::Conic { solution }
         if solution.status == SolverStatus::DualInfeasible
+            && solution.obj_val.is_nan() && solution.obj_val_dual.is_nan()
             && solution.x[0] > 0.0 && solution.s[0] >= 0.0
             && (solution.s[0] - solution.x[0]).abs() <= 1e-7));
     Ok(())
@@ -165,19 +190,21 @@ fn sequential_updates_match_cold_programs() -> Result<(), Failure> {
     let base_blocks = [block(1.0, 3.0)?];
     let updates = [Update { quadratic: Some(replacement.clone()), linear: vec![-6.0], blocks: vec![block(2.0, 2.0)?] }, Update { linear: vec![-2.0], .. }, Update { .. }];
     let warm = solve(DefaultSettings::default(), |_| false, Some(&base), &[-4.0], &base_blocks, &updates)?;
-    let cold = [
-        (&base, [-4.0].as_slice(), base_blocks.as_slice(), 2.0),
-        (&replacement, updates[0].linear.as_slice(), updates[0].blocks.as_slice(), 1.0),
-        (&replacement, updates[1].linear.as_slice(), updates[0].blocks.as_slice(), 0.5),
-        (&replacement, updates[1].linear.as_slice(), updates[0].blocks.as_slice(), 0.5),
-    ];
+    let cold = [(&base, -4.0, 1.0, 3.0, 2.0), (&replacement, -6.0, 2.0, 2.0, 1.0), (&replacement, -2.0, 2.0, 2.0, 0.5), (&replacement, -2.0, 2.0, 2.0, 0.5)];
+    let settings = DefaultSettings { verbose: false, presolve_enable: false, input_sparse_dropzeros: false, chordal_decomposition_enable: false, ..DefaultSettings::default() };
     assert_eq!(warm.len().get(), cold.len());
-    iter::zip(warm, cold).try_for_each(|(outcome, (quadratic, linear, blocks, expected))| {
+    iter::zip(warm, cold).try_for_each(|(outcome, (quadratic, linear, coefficient, upper, expected))| {
         let result = outcome?;
-        let baseline = solved(Some(quadratic), linear, blocks)?;
-        assert_abs_diff_eq!(result.x[0], expected, epsilon = 1.0e-7);
-        assert_abs_diff_eq!(result.x[0], baseline.x[0], epsilon = 1.0e-7);
-        assert_abs_diff_eq!(result.obj_val, baseline.obj_val, epsilon = 1.0e-7);
+        let mut native = DefaultSolver::new(quadratic, &[linear], &CscMatrix::from(&[[coefficient]]), &[upper], &[NonnegativeConeT(1)], settings.clone()).map_err(OptimizeError::from)?;
+        native.solve();
+        let baseline = native.solution;
+        let tolerance = settings.tol_feas * upper;
+        assert_eq!(result.status, baseline.status);
+        assert_abs_diff_eq!(result.x.as_slice(), [expected].as_slice(), epsilon = tolerance);
+        assert_abs_diff_eq!(result.s.as_slice(), baseline.s.as_slice(), epsilon = tolerance);
+        assert_abs_diff_eq!(result.z.as_slice(), baseline.z.as_slice(), epsilon = tolerance);
+        assert_relative_eq!(result.obj_val, baseline.obj_val, max_relative = settings.tol_gap_rel);
+        assert_relative_eq!(result.obj_val_dual, baseline.obj_val_dual, max_relative = settings.tol_gap_rel);
         Ok(())
     })
 }
@@ -191,6 +218,7 @@ fn unbounded_rhs_removes_that_row_without_losing_other_rows() -> Result<(), Fail
     let solution = solution?;
     assert_abs_diff_eq!(solution.x[0], 4.0, epsilon = 1.0e-7);
     assert_abs_diff_eq!(solution.obj_val, -8.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(solution.z.as_slice(), [0.0, 2.0].as_slice(), epsilon = 1.0e-7);
     Ok(())
 }
 

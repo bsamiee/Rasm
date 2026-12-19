@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(default_field_values)]
 
 use indexmap::IndexMap;
 use nonempty_collections::{NEVec, nev};

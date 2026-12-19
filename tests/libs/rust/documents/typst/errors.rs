@@ -21,6 +21,7 @@ pub(super) enum Failure {
     Package(PackageError),
     #[display("invalid package specification: {_0}")]
     PackageSpec(#[error(not(source))] EcoString),
+    Manifest(toml::ser::Error),
     Http(reqwest::Error),
     Pdf(LoadPdfError),
     #[display("expected one exported file, got {_0}")]

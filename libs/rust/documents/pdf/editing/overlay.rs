@@ -1,10 +1,10 @@
-use core::array;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use color::{OpaqueColor, Srgb};
 use enum_map::EnumMap;
 use hayro_syntax::object::dict::keys::{CALGRAY, CALRGB, CMYK, COLORSPACE, CONTENTS, DEVICE_CMYK, DEVICE_GRAY, DEVICE_N, DEVICE_RGB, G, ICC_BASED, N, RESOURCES, RGB, SEPARATION};
+use itertools::Itertools as _;
 use krilla::SerializeSettings;
 use krilla::blend::BlendMode;
 use krilla::configure::{ConfigurationBuilder, PdfVersion};
@@ -12,11 +12,12 @@ use krilla::geom::Size;
 use krilla::page::PageSettings;
 use krilla::pdf::{Pdf, PdfDocument};
 use lopdf::content::{Content, Operation};
-use lopdf::{Dictionary, Object, ObjectId};
+use lopdf::{Dictionary, Object, ObjectId, Stream};
 use nonempty_collections::NEVec;
 use strum::VariantArray as _;
 use validated::Validated;
 
+use crate::objects::{nested, page_content, stream_content};
 use crate::{Document, PdfError, Subject};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,52 +73,8 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
     };
     let sheets =
         pairs.into_iter().map(|(before, after)| sized(earlier, before).map2(sized(later, after), |first, second| [(before, first), (after, second)])).collect::<Validated<Vec<_>, _>>().ok()?;
-    let [before, after] = array::from_fn(|part| try bikeshed Result<PdfDocument, PdfError> {
-        let wanted = sheets.iter().map(|sides| sides[part].0).collect::<BTreeSet<_>>();
-        let mut structure = [earlier, later][part].structure()?;
-        let pages = structure.page_iter().collect::<Vec<_>>();
-        wanted.range(pages.len()..).next().map_or(Ok(()), |&index| Err(PdfError::Page { index, count: pages.len() }))?;
-        let held = wanted
-            .into_iter()
-            .map(|index| pages[index])
-            .map(|sheet| {
-                let (own, inherited) = structure.get_page_resources(sheet)?;
-                inherited.into_iter().rev().map(|id| structure.get_dictionary(id)).chain(own.map(Ok)).collect::<Result<Vec<_>, _>>().map(|resources| (sheet, resources))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let found = super::forms(&structure, held.iter().flat_map(|(_, resources)| resources).copied().map(Ok))?;
-        let painted = held
-            .iter()
-            .map(|(sheet, resources)| {
-                structure
-                    .get_dictionary(*sheet)?
-                    .has(CONTENTS)
-                    .then(|| repainted(colors[part], &structure, Painted::Page(*sheet), resources, structure.get_and_decode_page_content(*sheet)?.operations))
-                    .transpose()
-            })
-            .filter_map(Result::transpose)
-            .chain(found.into_iter().map(|form| {
-                let stream = structure.get_object(form)?.as_stream()?;
-                repainted(
-                    colors[part],
-                    &structure,
-                    Painted::Form(form),
-                    crate::objects::nested(&structure, &stream.dict, &[RESOURCES])?.as_slice(),
-                    Content::decode(&stream.decompressed_content()?)?.operations,
-                )
-            }))
-            .collect::<Result<Vec<_>, _>>()?;
-        painted.into_iter().try_for_each(|(target, content)| match target {
-            Painted::Page(sheet) => structure.change_page_content(sheet, content),
-            Painted::Form(form) => {
-                structure.get_object_mut(form)?.as_stream_mut()?.set_plain_content(content);
-                Ok(())
-            }
-        })?;
-        let source = Pdf::new(crate::document::serialize(structure)?).map_err(|_| hayro_syntax::LoadPdfError::Invalid)?;
-        PdfDocument::new(Arc::new(source))
-    });
-    let [before, after] = Validated::from(before).map_err(Subject::Part(0).located()).map2(Validated::from(after).map_err(Subject::Part(1).located()), |before, after| [before, after]).ok()?;
+    let document = |part: usize, source, color| Validated::from(recolored(source, sheets.iter().map(|sides| sides[part].0).collect(), color)).map_err(Subject::Part(part).located());
+    let [before, after] = document(0, earlier, colors[0]).map2(document(1, later, colors[1]), |before, after| [before, after]).ok()?;
     let version = match earlier.as_ref().version().max(later.as_ref().version()) {
         hayro_syntax::PdfVersion::Pdf20 => PdfVersion::Pdf20,
         _ => PdfVersion::default(),
@@ -136,7 +93,46 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
     Document::new(canvas.finish()?, None)
 }
 
-fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Painted, resources: &[&Dictionary], operations: Vec<Operation>) -> Result<(Painted, Vec<u8>), lopdf::Error> {
+fn recolored(document: &Document, wanted: BTreeSet<usize>, color: OpaqueColor<Srgb>) -> Result<PdfDocument, PdfError> {
+    let mut structure = document.structure()?.clone();
+    let pages = structure.page_iter().collect::<Vec<_>>();
+    let held = wanted
+        .into_iter()
+        .map(|index| {
+            let sheet = *pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })?;
+            let (own, inherited) = structure.get_page_resources(sheet)?;
+            let resources = own.map(Ok).or_else(|| inherited.first().map(|&id| structure.get_dictionary(id))).transpose()?;
+            Ok::<_, PdfError>((sheet, resources))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let found = super::forms(&structure, held.iter().filter_map(|&(_, resources)| resources).map(Ok))?;
+    let painted = held
+        .into_iter()
+        .map(|(sheet, resources)| page_content(&structure, sheet)?.map(|bytes| repainted(color, &structure, Painted::Page(sheet), resources, &bytes)).transpose())
+        .filter_map(Result::transpose)
+        .chain(found.into_iter().map(|form| {
+            let stream = structure.get_object(form)?.as_stream()?;
+            repainted(color, &structure, Painted::Form(form), nested(&structure, &stream.dict, &[RESOURCES])?, &stream_content(stream)?)
+        }))
+        .collect::<Result<Vec<_>, _>>()?;
+    painted.into_iter().try_for_each(|(target, content)| match target {
+        Painted::Page(sheet) => {
+            let mut stream = Stream::new(Dictionary::new(), content);
+            stream.compress()?;
+            let id = structure.try_add_object(stream)?;
+            structure.get_dictionary_mut(sheet)?.set(CONTENTS, id);
+            Ok::<_, lopdf::Error>(())
+        }
+        Painted::Form(form) => {
+            structure.get_object_mut(form)?.as_stream_mut()?.set_plain_content(content);
+            Ok(())
+        }
+    })?;
+    let source = Pdf::new(crate::document::serialize(structure)?).map_err(|_| hayro_syntax::LoadPdfError::Invalid)?;
+    Ok(PdfDocument::new(Arc::new(source)))
+}
+
+fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Painted, resources: Option<&Dictionary>, content: &[u8]) -> Result<(Painted, Vec<u8>), lopdf::Error> {
     const fn family(name: &[u8]) -> Option<Mixing> {
         match name {
             DEVICE_GRAY | DEVICE_RGB | G | RGB | CALGRAY | CALRGB => Some(Mixing::Additive),
@@ -154,9 +150,13 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
             paint.components.map(Object::from).into(),
         )
     };
-    let spaces = itertools::Itertools::flatten_ok(resources.iter().map(|held| crate::objects::nested(structure, held, &[COLORSPACE]).map(|found| found.into_iter().flat_map(Dictionary::iter))))
-        .map(|entry| {
-            let (name, space) = entry?;
+    let spaces = resources
+        .map(|held| nested(structure, held, &[COLORSPACE]))
+        .transpose()?
+        .flatten()
+        .into_iter()
+        .flat_map(Dictionary::iter)
+        .map(|(name, space)| {
             let mixing = match structure.dereference(space)?.1 {
                 Object::Array([Object::Name(named), profile]) if named.as_slice() == ICC_BASED => match structure.dereference(profile)?.1.as_stream()?.dict.get(N)?.as_i64()? {
                     1 | 3 => Some(Mixing::Additive),
@@ -182,7 +182,7 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
             (Some(Mixing::Additive | Mixing::Subtractive) | None, _) => false,
         }
     };
-    let recoded = operations.into_iter().scan(NEVec::new(EnumMap::from_fn(|_| family(DEVICE_GRAY))), |states, operation| {
+    let recode = |states: &mut NEVec<EnumMap<Painting, Option<Mixing>>>, operation: Operation| {
         let held = *states.last();
         let selected = match operation.operator.parse() {
             Ok(Operator::Save) => {
@@ -214,10 +214,12 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
             }
             None => operation,
         })
-    });
+    };
     let leading = match target {
         Painted::Page(_) => Painting::VARIANTS,
         Painted::Form(_) => &[],
     };
-    Content { operations: leading.iter().map(|&painting| painted(painting, color)).chain(recoded).collect::<Vec<_>>() }.encode().map(|content| (target, content))
+    let operations = Content::decode_iter(content)
+        .process_results(|decoded| leading.iter().map(|&painting| painted(painting, color)).chain(decoded.scan(NEVec::new(EnumMap::from_fn(|_| family(DEVICE_GRAY))), recode)).collect::<Vec<_>>())?;
+    Content { operations }.encode().map(|encoded| (target, encoded))
 }

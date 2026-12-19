@@ -91,27 +91,26 @@ pub struct FeatureControl {
     pub datums: Vec<Datum> = Vec::new(),
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, control: &FeatureControl, at: Point) -> Result<Graphics, NEVec<DraftingError>> {
-    let FeatureControl { characteristic, zone, tolerance, modifiers, datums, .. } = control;
-    let cell = |content: String| tables::Cell { content: Content::Label(Label { content: content.into(), .. }), .. };
-    let row = NEVec::from((
-        cell(characteristic.to_string()),
-        iter::once(format!("{zone}{}{}", notation::linear(&style.linear, *tolerance, Sign::Negative), modifiers.iter().format("")))
-            .chain(datums.iter().map(|Datum { letter, modifiers: marks }| format!("{letter}{}", marks.iter().format(""))))
-            .map(cell)
-            .collect::<Vec<_>>(),
-    ));
-    let ruled = |rule: tables::Rule| match rule {
-        tables::Rule::Border | tables::Rule::Columns => Some(style.pen.clone()),
-        tables::Rule::Header | tables::Rule::Rows => None,
-    };
-    tables::draw(typesetter, style, placement, &tables::Table {
-        at,
-        columns: NEVec::from_elem(tables::Column { anchor: Anchor::Middle, vertical: Anchor::Middle, .. }, row.len()),
-        rows: nev![row.into()],
-        rules: EnumMap::from_fn(ruled),
-        ..
-    })
+impl FeatureControl {
+    pub(super) fn draw(&self, typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, at: Point) -> Result<Graphics, NEVec<DraftingError>> {
+        let Self { characteristic, zone, tolerance, modifiers, datums, .. } = self;
+        let cell = |content: String| tables::Cell { content: Content::Label(Label { content: content.into(), .. }), .. };
+        let row = NEVec::from((
+            cell(characteristic.to_string()),
+            iter::once(format!("{zone}{}{}", notation::linear(&style.linear, *tolerance, Sign::Negative), modifiers.iter().format("")))
+                .chain(datums.iter().map(|Datum { letter, modifiers: marks }| format!("{letter}{}", marks.iter().format(""))))
+                .map(cell)
+                .collect::<Vec<_>>(),
+        ));
+        tables::draw(typesetter, style, placement, &tables::Table {
+            at,
+            columns: NEVec::from_elem(tables::Column { anchor: Anchor::Middle, vertical: Anchor::Middle, .. }, row.len()),
+            rows: nev![row.into()],
+            rules: EnumMap::from_fn(|rule| match rule {
+                tables::Rule::Border | tables::Rule::Columns => Some(style.pen.clone()),
+                tables::Rule::Header | tables::Rule::Rows => None,
+            }),
+            ..
+        })
+    }
 }

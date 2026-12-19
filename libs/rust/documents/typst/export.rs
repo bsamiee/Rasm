@@ -1,5 +1,4 @@
 use core::alloc::Layout;
-use core::cell::LazyCell;
 use core::mem;
 use core::num::NonZero;
 use std::io::{self, Write as _};
@@ -9,7 +8,7 @@ use cap_std::fs::Dir;
 use cap_tempfile::TempFile;
 use indexmap::IndexMap;
 use jiff::ZonedDateTime;
-use jiff::tz::TimeZone;
+use jiff::tz::Offset;
 use png::{ColorType, Compression, Encoder, PixelDimensions, SrgbRenderingIntent, Unit};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator as _};
 use typst::foundations::{Bytes, Datetime};
@@ -50,91 +49,69 @@ pub struct Export<I> {
     pub files: I,
 }
 
+enum Rendition<'page> {
+    Pdf,
+    Svg(&'page Page),
+    Png(NonZero<usize>, &'page Page, RenderOptions),
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
-pub fn paged(
-    world: &dyn DiagnosticWorld,
-    document: &PagedDocument,
+pub fn paged<'document>(
+    world: &'document dyn DiagnosticWorld,
+    document: &'document PagedDocument,
     format: PagedFormat,
-    options: &BundleOptions,
+    options: &'document BundleOptions,
     raster: &Raster,
     prior: &IndexMap<VirtualPath, u128>,
-) -> Validated<Export<impl IndexedParallelIterator<Item = Result<File, TypstError>>>, TypstError> {
-    enum Rendition<'page> {
-        Pdf,
-        Svg(&'page Page),
-        Png(NonZero<usize>, &'page Page, RenderOptions),
-    }
+) -> Validated<Export<impl IndexedParallelIterator<Item = Result<File, TypstError>> + use<'document>>, TypstError> {
     let main = world.main().get().vpath();
-    let identity = LazyCell::new(|| match format {
-        PagedFormat::Pdf => hash128(&(document, &options.pdf)),
-        PagedFormat::Svg => hash128(&options.svg),
-        PagedFormat::Png => hash128(&mem::discriminant(&raster.compression)),
-    });
-    let limit = match format {
-        PagedFormat::Pdf => 1,
-        PagedFormat::Svg | PagedFormat::Png => document.pages().len(),
-    };
-    let fit_rendering = |bounds: Size| {
-        let density = options.png.pixel_per_pt.get();
-        let fitted = raster.fit.map_or(density, |fit| {
-            let axes = fit.zip_map(bounds, |pixels, points| f64::from(pixels.get()) / points.to_pt());
-            density.min(axes.x).min(axes.y)
-        });
-        RenderOptions { pixel_per_pt: fitted.into(), ..options.png }
-    };
+    let raster = *raster;
+    let pages = numbered_pages(document).filter(|(number, _)| options.pdf.page_ranges.as_ref().is_none_or(|ranges| ranges.includes_page(*number)));
     let mut cache = IndexMap::new();
     let mut changed = Vec::new();
-    let pixels = document
-        .pages()
-        .iter()
-        .enumerate()
-        .map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page))
-        .filter(|(number, _)| options.pdf.page_ranges.as_ref().is_none_or(|ranges| ranges.includes_page(*number)))
-        .take(limit)
-        .filter_map(|(number, page)| {
-            let (path, hash, rendition, area) = match format {
-                PagedFormat::Pdf => (main.with_extension("pdf"), *identity, Rendition::Pdf, None),
-                PagedFormat::Svg => (main.with_extension(&format!("{number}.svg")), hash128(&(page, *identity)), Rendition::Svg(page), None),
-                PagedFormat::Png => {
+    let mut prepare = |path: VirtualPath, hash, rendition| {
+        changed.extend((prior.get(&path) != Some(&hash)).then(|| (path.clone(), rendition)));
+        cache.insert(path, hash);
+    };
+    let budget = match format {
+        PagedFormat::Pdf => {
+            pages.take(1).for_each(|_| prepare(main.with_extension("pdf"), hash128(&(document, &options.pdf)), Rendition::Pdf));
+            Validated::Good(())
+        }
+        PagedFormat::Svg => {
+            let identity = hash128(&options.svg);
+            pages.for_each(|(number, page)| prepare(main.with_extension(&format!("{number}.svg")), hash128(&(page, identity)), Rendition::Svg(page)));
+            Validated::Good(())
+        }
+        PagedFormat::Png => {
+            let compression = mem::discriminant(&raster.compression);
+            within_budget(
+                main,
+                pages.map(|(number, page)| {
                     let bounds = extent(page, &options.png);
-                    let rendering = fit_rendering(bounds);
+                    let rendering = raster.fit_rendering(bounds, &options.png);
                     let area = pixel_count(main, number, bounds, &rendering);
-                    (main.with_extension(&format!("{number}.png")), hash128(&(page, &rendering, *identity)), Rendition::Png(number, page, rendering), Some(area))
-                }
-            };
-            changed.extend((prior.get(&path) != Some(&hash)).then(|| (path.clone(), rendition)));
-            cache.insert(path, hash);
-            area
-        });
-    let budget = within_budget(main, pixels, raster.budget);
-    let removed = prior.keys().filter(|&path| !cache.contains_key(path)).cloned().collect();
+                    prepare(main.with_extension(&format!("{number}.png")), hash128(&(page, &rendering, compression)), Rendition::Png(number, page, rendering));
+                    area
+                }),
+                raster.budget,
+            )
+        }
+    };
     let files = changed.into_par_iter().map(move |(path, rendition)| {
         let bytes = match rendition {
             Rendition::Pdf => typst_pdf::pdf(document, &options.pdf).map(Bytes::new).map_err(|diagnostics| typst_error(world, &diagnostics)),
             Rendition::Svg(page) => Ok(Bytes::from_string(typst_svg::svg(page, &options.svg))),
-            Rendition::Png(number, page, rendering) => {
-                let pixmap = typst_render::render(page, &rendering);
-                let pixels_per_metre = (rendering.pixel_per_pt.get() * Abs::cm(100.0).to_pt()).round().to_int_saturating::<u32>();
-                let mut data = Vec::new();
-                let mut encoder = Encoder::new(&mut data, pixmap.width(), pixmap.height());
-                encoder.set_color(ColorType::Rgba);
-                encoder.set_source_srgb(SrgbRenderingIntent::RelativeColorimetric);
-                encoder.set_pixel_dims(NonZero::new(pixels_per_metre).map(|density| PixelDimensions { xppu: density.get(), yppu: density.get(), unit: Unit::Meter }));
-                encoder.set_compression(raster.compression);
-                let image = try bikeshed Result<_, png::EncodingError> {
-                    let mut writer = encoder.write_header()?;
-                    writer.write_image_data(&pixmap.take_demultiplied())?;
-                    writer.finish()?;
-                    Bytes::new(data)
-                };
-                image.map_err(|source| TypstError::Encode { path: main.clone(), page: number, source })
-            }
+            Rendition::Png(number, page, rendering) => raster.encode(page, &rendering).map_err(|source| TypstError::Encode { path: main.clone(), page: number, source }),
         }?;
         Ok(File { path, bytes })
     });
-    budget.map(|()| Export { cache, removed, files })
+    budget.map(|()| {
+        let removed = prior.keys().filter(|&path| !cache.contains_key(path)).cloned().collect();
+        Export { cache, removed, files }
+    })
 }
 
 pub fn html(world: &dyn DiagnosticWorld, document: &HtmlDocument, options: &HtmlOptions) -> Result<Bytes, TypstError> {
@@ -150,9 +127,7 @@ pub fn bundle(world: &dyn DiagnosticWorld, bundle: &Bundle, options: &BundleOpti
             BundleFile::Document(BundleDocument::Paged(document, extras)) if extras.format == PagedFormat::Png => Some((path, document)),
             _ => None,
         })
-        .flat_map(|(path, document)| {
-            document.pages().iter().enumerate().map(move |(index, page)| pixel_count(path, NonZero::<usize>::MIN.strict_add(index), extent(page, &options.png), &options.png))
-        });
+        .flat_map(|(path, document)| numbered_pages(document).map(move |(number, page)| pixel_count(path, number, extent(page, &options.png), &options.png)));
     within_budget(world.main().get().vpath(), pixels, budget)
         .ok()
         .map_or_else(Validated::Fail, |()| typst_bundle::export(bundle, options).map_err(|diagnostics| typst_error(world, &diagnostics)).into())
@@ -182,12 +157,42 @@ where I: IntoParallelIterator<Item = Result<File, TypstError>> {
 
 #[must_use]
 pub fn timestamp(now: &ZonedDateTime) -> Option<Timestamp> {
-    let now = now.with_time_zone(TimeZone::UTC);
+    let now = Offset::UTC.to_datetime(now.timestamp());
     Datetime::from_ymd_hms(i32::from(now.year()), now.month().cast_unsigned(), now.day().cast_unsigned(), now.hour().cast_unsigned(), now.minute().cast_unsigned(), now.second().cast_unsigned())
         .map(Timestamp::new_utc)
 }
 
-// --- [RASTER]
+fn numbered_pages(document: &PagedDocument) -> impl Iterator<Item = (NonZero<usize>, &Page)> {
+    document.pages().iter().enumerate().map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page))
+}
+
+// --- [RASTER] --------------------------------------------------------------------------
+
+impl Raster {
+    fn fit_rendering(self, bounds: Size, options: &RenderOptions) -> RenderOptions {
+        let density = options.pixel_per_pt.get();
+        let fitted = self.fit.map_or(density, |fit| {
+            let axes = fit.zip_map(bounds, |pixels, points| f64::from(pixels.get()) / points.to_pt());
+            density.min(axes.x).min(axes.y)
+        });
+        RenderOptions { pixel_per_pt: fitted.into(), ..*options }
+    }
+
+    fn encode(self, page: &Page, options: &RenderOptions) -> Result<Bytes, png::EncodingError> {
+        let pixmap = typst_render::render(page, options);
+        let pixels_per_metre = (options.pixel_per_pt.get() * Abs::cm(100.0).to_pt()).round().to_int_saturating::<u32>();
+        let mut data = Vec::new();
+        let mut encoder = Encoder::new(&mut data, pixmap.width(), pixmap.height());
+        encoder.set_color(ColorType::Rgba);
+        encoder.set_source_srgb(SrgbRenderingIntent::RelativeColorimetric);
+        encoder.set_pixel_dims(NonZero::new(pixels_per_metre).map(|density| PixelDimensions { xppu: density.get(), yppu: density.get(), unit: Unit::Meter }));
+        encoder.set_compression(self.compression);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&pixmap.take_demultiplied())?;
+        writer.finish()?;
+        Ok(Bytes::new(data))
+    }
+}
 
 fn extent(page: &Page, options: &RenderOptions) -> Size {
     match options {

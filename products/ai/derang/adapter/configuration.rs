@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
 use tokio::task;
 
-use super::executable::{RUSTC, rustc_commit, search_image};
+use super::executable::{RUSTC, inspect_images, rustc_commit};
 #[cfg(target_os = "macos")]
 use super::target::AttachTarget;
 use super::target::{Start, Target};
@@ -49,10 +49,10 @@ pub(crate) enum Signing {
 
 pub(crate) const CODE: [&str; 2] = ["com.microsoft.VSCodeInsiders", "com.microsoft.VSCode"];
 
-pub(super) async fn adapter(
+pub(super) async fn adapter<'places>(
     start: &Start<Target>,
     mut environment: Environment,
-    places: &[SourcePath],
+    places: impl IntoIterator<Item = &'places SourcePath>,
     interpreter: Option<&Utf8Path>,
     binary: Option<&Utf8Path>,
     address: Option<SocketAddr>,
@@ -90,7 +90,7 @@ pub(super) async fn adapter(
     let marked = pin!(stream::iter(folders).then(|base| find_ancestor(base, ".git")).try_filter_map(|found| ready(Ok(found)))).try_next().await?;
     let root = marked.unwrap_or_else(|| environment.folder.parent().map_or(&environment.root, |_| &environment.folder).clone());
     let handled = "process handle SIGUSR1 -p true -s false -n false".to_owned();
-    let listed = places.iter().filter_map(|place| match place {
+    let listed = places.into_iter().filter_map(|place| match place {
         SourcePath::File(file) => Some(format!("source list --file {file:?} --count 1")),
         SourcePath::Virtual(_) => None,
     });
@@ -106,7 +106,7 @@ pub(super) async fn adapter(
             (json!({ "preRunCommands": commands, "sourceMap": [[".", root]], "enableAutoVariableSummaries": true }), None)
         }
         Language::Rust => {
-            let commit = OptionFuture::from(binary.map(|binary| search_image(binary, rustc_commit))).await.transpose()?.flatten();
+            let commit = OptionFuture::from(binary.map(|binary| inspect_images(binary, |images| images.find(rustc_commit)))).await.transpose()?.flatten();
             let matches_commit = |text: &str| text.lines().filter_map(|line| line.strip_prefix("commit-hash: ")).any(|version| Some(version) == commit.as_deref());
             let (rustup, rustc) = match &commit {
                 Some(_) => {
@@ -212,6 +212,6 @@ pub(super) async fn adapter(
         (Transport::Process { invocation, server }, report)
     };
     let configuration = merge(base, &[json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
-    let adapter = Adapter { transport, environment, root, release: None };
-    Ok(Prepared { adapter, configuration, notices: iter::chain(missing, python).collect() })
+    let adapter = Adapter { environment, root, release: None };
+    Ok(Prepared { adapter, transport, configuration, notice: missing.or(python) })
 }

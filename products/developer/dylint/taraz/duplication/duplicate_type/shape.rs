@@ -9,7 +9,7 @@ use rustc_middle::ty::{self, AdtKind, GenericArg, GenericArgKind, GenericArgs, T
 use rustc_trait_selection::regions::test_region_obligations;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
-use crate::duplication::normalized;
+use crate::duplication::equivalence::normalized;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

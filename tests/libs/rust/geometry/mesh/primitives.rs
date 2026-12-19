@@ -19,7 +19,7 @@ use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
 use crate::errors::Failure;
-use crate::fixtures::{cuboid, rectangle};
+use crate::fixtures::{cuboid, rectangle, volume};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ fn tapered_extrusion_matches_frustum_volume_formula(#[case] factor: f64) -> Resu
     let taper = Taper::try_new(Scale2::new(factor, factor))?;
     let (side, height) = (2.0, 1.0);
     let solid = Solid::extrude([rectangle([0.0; 2], [side; 2])], height, Extrusion { scale_top: Some(taper), .. }, None)?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), side * side * height * factor.mul_add(factor, 1.0 + factor) / 3.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(volume(&solid), side * side * height * factor.mul_add(factor, 1.0 + factor) / 3.0, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -58,7 +58,7 @@ fn twisted_extrusion_converges_to_cavalieri_volume() -> Result<(), Failure> {
     let centered = rectangle([-1.0, -0.5], [2.0, 1.0]);
     let [err_coarse, err_fine] = [24, 96].try_map(|n_divisions| -> Result<_, Failure> {
         let solid = Solid::extrude([centered], 3.0, Extrusion { n_divisions, twist: Angle::new::<radian>(FRAC_PI_2), .. }, None)?.ok_or(Location::caller())?;
-        Ok((measure(&solid).mass_properties.mass() - 6.0).abs())
+        Ok((volume(&solid) - 6.0).abs())
     })?;
     assert!(err_fine < 0.05 && err_fine < err_coarse / 3.0, "twisted prism converges to Cavalieri volume 6.0: coarse_err={err_coarse} fine_err={err_fine}");
     Ok(())
@@ -114,7 +114,7 @@ fn hull_of_separated_solids_spans_gap() -> Result<(), Failure> {
 fn import_preserves_oriented_tetrahedron() -> Result<(), Failure> {
     let mesh = tetrahedron()?;
     let solid = Solid::new(&mesh, Import { .. }, None, None)?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), 4.0 / 3.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(volume(&solid), 4.0 / 3.0, epsilon = 1.0e-12);
     Ok(())
 }
 
@@ -125,20 +125,22 @@ fn import_refuses_inverted_single_shell_and_repairs_when_nonzero_rule_given() ->
     assert_matches!(Solid::new(&inverted, Import { .. }, None, None), Err(MeshError::Invalid { operation: Operation::Import, defect: Defect::Inverted }));
 
     let repaired = Solid::new(&inverted, Import { repair: Some(WindingRule::Nonzero), .. }, None, None)?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(measure(&repaired).mass_properties.mass(), 4.0 / 3.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(volume(&repaired), 4.0 / 3.0, epsilon = 1.0e-12);
     Ok(())
 }
 
 #[test]
 fn import_refuses_crossing_shells_but_positive_repair_returns_union() -> Result<(), Failure> {
-    let shifted = TETRAHEDRON_VERTICES.map(|vertex| vertex + Vector::splat(0.25));
+    let displacement = 0.25;
+    let shifted = TETRAHEDRON_VERTICES.map(|vertex| vertex + Vector::splat(displacement));
     let offset = TETRAHEDRON_VERTICES.len().strict_cast::<u32>();
     let faces = iter::chain(TETRAHEDRON_FACES, TETRAHEDRON_FACES.map(|face| face.map(|index| index + offset)));
     let crossing = TriMesh::new(iter::chain(TETRAHEDRON_VERTICES, shifted).collect(), faces.collect())?;
     assert_matches!(Solid::new(&crossing, Import { .. }, None, None), Err(MeshError::Invalid { operation: Operation::Import, defect: Defect::SelfIntersecting }));
 
     let repaired = Solid::new(&crossing, Import { repair: Some(WindingRule::Positive), .. }, None, None)?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(measure(&repaired).mass_properties.mass(), (16.0 - 1.25_f64.powi(3)) / 6.0, epsilon = 1.0e-10);
+    let intersection_leg = (-3.0_f64).mul_add(displacement, TETRAHEDRON_VERTICES[1].x);
+    assert_abs_diff_eq!(volume(&repaired), (16.0 - intersection_leg.powi(3)) / 6.0, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -152,8 +154,9 @@ fn import_refuses_explicit_empty_face_ids() -> Result<(), Failure> {
 #[test]
 fn warp_scales_volume_and_refuses_mirror_inversion() -> Result<(), Failure> {
     let unit = cuboid([0.0; 3], [1.0; 3])?;
-    let scaled = unit.warp(|point| Scale3::new(2.0, 3.0, 4.0).transform_point(&point), None)?.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(measure(&scaled).mass_properties.mass(), 24.0, epsilon = 1.0e-10);
+    let scale = Scale3::new(2.0, 3.0, 4.0);
+    let scaled = unit.warp(|point| scale.transform_point(&point), None)?.ok_or(Location::caller())?;
+    assert_abs_diff_eq!(volume(&scaled), scale.vector.product(), epsilon = 1.0e-10);
 
     let inverted = unit.warp(|point| Scale3::new(-1.0, 1.0, 1.0).transform_point(&point), None);
     assert_matches!(inverted, Err(MeshError::Invalid { operation: Operation::Warp, defect: Defect::Inverted }));
@@ -169,7 +172,8 @@ fn export_preserves_face_id_provenance() -> Result<(), Failure> {
     assert_eq!(sources.len(), exported.indices().len());
     let face_key = |triangle: Triangle| {
         let mut points = triangle.vertices().map(|vertex| vertex.to_array().map(f64::to_bits));
-        points.sort_unstable();
+        let start = points.iter().position_min().unwrap_or_default();
+        points.rotate_left(start);
         points
     };
     let actual = iter::zip(exported.triangles().map(face_key), sources.into_iter().map(|source| source.face)).counts();

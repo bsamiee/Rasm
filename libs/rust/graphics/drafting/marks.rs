@@ -1,8 +1,9 @@
 use core::f64::consts::PI;
+use core::range::Range;
 use core::{fmt, iter};
 
 use itertools::{EitherOrBoth, Itertools as _};
-use kurbo::{Affine, Arc, BezPath, Circle, Line, ParamCurve as _, ParamCurveArclen as _, ParamCurveArea as _, PathEl, PathSeg, Point, Rect, Shape as _, Size, Vec2};
+use kurbo::{Affine, Arc, BezPath, Circle, Line, ParamCurve as _, ParamCurveArea as _, PathEl, PathSeg, Point, Rect, Shape as _, Size, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
 use rasm_drawing::strokes::{Linetype, Pen};
@@ -15,7 +16,7 @@ use validated::Validated;
 use crate::errors::{Geometry, indexed, validated};
 use crate::graphics::{directed, filled, joined, located, oriented, stroked, transformed};
 use crate::notation::{self, Sign};
-use crate::paths::{edges, measured, polyline, stations, tangent, units};
+use crate::paths::{MeasuredPath, edges, polyline, tangent, units};
 use crate::terminators::{Head, terminated, tipped};
 use crate::text::{Label, Typesetter, labelled};
 use crate::{DraftingError, Graphics, Style};
@@ -89,30 +90,30 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
     };
     match mark {
         Mark::Cloud { boundary, arc } => {
-            let scalloped = |elements: &[PathEl]| -> Result<Vec<PathEl>, DraftingError> {
-                let ring = kurbo::segments(elements.iter().copied().chain((!matches!(elements.last(), Some(PathEl::ClosePath))).then_some(PathEl::ClosePath)));
-                let measured = measured(ring, accuracy).collect::<Vec<_>>();
-                let perimeter = measured.last().map_or_default(|&(_, _, to)| to);
-                (perimeter > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+            let mut cloud = BezPath::new();
+            let sample = |(segment, parameter): (PathSeg, f64)| segment.eval(parameter);
+            let mut scalloped = |elements: &[PathEl]| -> Result<(), DraftingError> {
+                let ring = kurbo::segments(elements.iter().copied().chain((!matches!(elements.last(), Some(PathEl::ClosePath))).then_some(PathEl::ClosePath))).map(|segment| *placement * segment);
+                let measured = MeasuredPath::new(ring, accuracy);
+                let perimeter = measured.spans().last().map_or_default(|&(_, _, to)| to);
+                (perimeter.is_finite() && perimeter > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
                 let count = (perimeter / arc.get()).round().max(2.0).to_int_saturating::<u32>();
                 let step = perimeter / f64::from(count);
-                let sample = |(segment, parameter): (PathSeg, f64)| segment.eval(parameter);
-                let points = stations(&measured, (0..count).map(|index| f64::from(index) * step), accuracy)
-                    .map(|station| station.map(sample))
-                    .collect::<Option<Vec<_>>>()
-                    .and_then(NEVec::try_from_vec)
-                    .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-                let sweep = PI.copysign(measured.iter().map(|&(segment, ..)| segment.signed_area()).sum());
-                Ok(iter::once(PathEl::MoveTo(*points.first()))
-                    .chain(points.iter().copied().circular_array_windows().flat_map(|[start, end]| {
-                        let middle = start.midpoint(end);
-                        Arc::new(middle, Vec2::splat(start.distance(end) * 0.5), (start - middle).atan2(), sweep, 0.0).append_iter(accuracy)
-                    }))
-                    .chain(iter::once(PathEl::ClosePath))
-                    .collect())
+                let sweep = PI.copysign(measured.spans().iter().map(|&(segment, ..)| segment.signed_area()).sum());
+                let mut points = measured.stations((0..count).map(|index| f64::from(index) * step)).map(|station| station.map(sample).ok_or(DraftingError::Geometry(Geometry::Coincident)));
+                let first = points.next().transpose()?.ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+                cloud.move_to(first);
+                points.chain([Ok(first)]).try_fold(first, |start, point| {
+                    let end = point?;
+                    let middle = start.midpoint(end);
+                    cloud.extend(Arc::new(middle, Vec2::splat(start.distance(end) * 0.5), (start - middle).atan2(), sweep, 0.0).append_iter(accuracy));
+                    Ok::<_, DraftingError>(end)
+                })?;
+                cloud.close_path();
+                Ok(())
             };
-            indexed::<_, Vec<_>>((*placement * &**boundary).subpaths().map(|elements| scalloped(elements).map_err(NEVec::from)))
-                .and_then(|rings| style.stroke(rings.into_iter().flatten().collect::<BezPath>()).map(|stroke| Graphics { elements: vec![stroke], .. }).map_err(NEVec::from))
+            indexed::<_, ()>(boundary.subpaths().map(|elements| scalloped(elements).map_err(NEVec::from)))?;
+            style.stroke(cloud).map(|stroke| Graphics { elements: vec![stroke], .. }).map_err(NEVec::from)
         }
         Mark::Break { line, size, form } => {
             let [start, end] = [line.p0, line.p1].map(|point| *placement * point);
@@ -221,10 +222,11 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
         Mark::Cut { path, pen, end, linetype, labels } => {
             let path = *placement * &**path;
             let reach = end.get();
-            let measured = measured(path.segments(), accuracy).collect::<Vec<_>>();
-            let (&(first, ..), &(last, _, length)) = measured.first().zip(measured.last()).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+            let measured = MeasuredPath::new(path.segments(), accuracy);
+            let spans = measured.spans();
+            let (&(first, ..), &(last, _, length)) = spans.first().zip(spans.last()).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             (length > reach * 2.0).ok_or(DraftingError::Geometry(Geometry::Gap))?;
-            let corners = measured
+            let corners = spans
                 .array_windows()
                 .filter(|&&[(before, ..), (after, ..)]| {
                     before.end() == after.start() && tangent(before, 1.0).zip(tangent(after, 0.0)).is_some_and(|(left, right)| (left - right).length() * reach > accuracy)
@@ -238,13 +240,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
                         next if next <= stop => Ok((start, stop.max(next_stop))),
                         _ => Err(((start, stop), (next, next_stop))),
                     })
-                    .flat_map(|(from, to)| {
-                        measured[measured.partition_point(|&(_, _, stop)| stop <= from)..].iter().take_while(move |&&(_, start, _)| start < to).map(move |&segment| (from, to, segment))
-                    })
-                    .map(|(from, to, (segment, start, stop))| {
-                        let [low, high] = [from, to].map(|at| segment.inv_arclen((at - start).clamp(0.0, stop - start), accuracy));
-                        segment.subsegment(low..high)
-                    }),
+                    .flat_map(|(start, stop)| measured.subsegments(Range { start, end: stop })),
             );
             let (opening, closing) = labels.as_ref().map_or((None, None), |ends| ends.as_ref().left_and_right());
             let opening_dir = tangent(first, 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
@@ -258,28 +254,28 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &Style, placement: Placem
             )
         }
         Mark::Insulation { path, thickness } => {
-            let path = *placement * &**path;
             let half = units(*thickness, style.unit) * placement.determinant().abs().sqrt() * 0.5;
             (half.is_finite() && half >= accuracy).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let measured = measured(path.segments(), accuracy).collect::<Vec<_>>();
-            let length = measured.last().map_or_default(|&(_, _, to)| to);
+            let measured = MeasuredPath::new(path.segments().map(|segment| *placement * segment), accuracy);
+            let length = measured.spans().last().map_or_default(|&(_, _, to)| to);
             let count = (length / half).floor().to_int_saturating::<u32>();
             (count > 0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
             let distances = (0..=count).map(|index| (f64::from(index) * half).min(length));
-            let loops = iter::zip(stations(&measured, distances, accuracy), [-half, half].into_iter().cycle())
-                .map(|(station, crest)| {
-                    let (segment, parameter) = station?;
-                    let along = tangent(segment, parameter)?;
-                    Some((segment.eval(parameter) + along.turn_90() * crest, along))
-                })
-                .collect::<Option<Vec<_>>>()
-                .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+            let mut loops = iter::zip(measured.stations(distances), [-half, half].into_iter().cycle()).map(|(station, crest)| {
+                let (segment, parameter) = station?;
+                let along = tangent(segment, parameter)?;
+                Some((segment.eval(parameter) + along.turn_90() * crest, along))
+            });
+            let mut previous = loops.next().flatten().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             let reach = half * 0.75;
-            let batt = iter::chain(
-                loops.first().map(|&(point, _)| PathEl::MoveTo(point)),
-                loops.array_windows().map(|&[(from, leaving), (to, arriving)]| PathEl::CurveTo(from - leaving * reach, to + arriving * reach, to)),
-            )
-            .collect::<BezPath>();
+            let mut batt = BezPath::new();
+            batt.move_to(previous.0);
+            loops.try_for_each(|station| {
+                let point @ (to, arriving) = station.ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+                let (from, leaving) = core::mem::replace(&mut previous, point);
+                batt.curve_to(from - leaving * reach, to + arriving * reach, to);
+                Ok::<(), DraftingError>(())
+            })?;
             style.stroke(batt).map(|stroke| Graphics { elements: vec![stroke], .. }).map_err(NEVec::from)
         }
     }

@@ -1,8 +1,7 @@
+use core::fmt;
 use core::num::NonZero;
 use core::ops::ControlFlow;
-use core::pin::pin;
 use core::time::Duration;
-use core::{convert, fmt, future};
 use std::io::{self, IsTerminal as _};
 use std::process;
 use std::sync::Arc;
@@ -11,25 +10,23 @@ use std::time::Instant;
 use anstream::{AutoStream, ColorChoice};
 use clap::builder::Styles;
 use clap::{CommandFactory, FromArgMatches};
-use crossterm::event::{Event, EventStream};
+use crossterm::event::Event;
 use futures::future::{Either, select};
-use futures::{StreamExt as _, executor, stream};
-use futures_channel::mpsc::{self, SendError, UnboundedSender};
+use futures::{StreamExt as _, executor};
+use futures_channel::mpsc::{SendError, UnboundedSender};
 use futures_core::Stream;
 use futures_core::stream::{BoxStream, LocalBoxStream};
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use nonempty_collections::NEVec;
 use rasm_telemetry::process::Layer;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use sysexits::ExitCode;
 use tokio::runtime::Builder;
-use tokio::time::{self, MissedTickBehavior};
-use tokio_stream::wrappers::IntervalStream;
+use tokio::task::JoinError;
 use tracing_log::AsLog as _;
-use tui_logger::{TuiTracingSubscriberLayer, TuiWidgetState};
-use validated::Validated;
+use tui_logger::TuiTracingSubscriberLayer;
 
-use self::session::{Held, Session};
+use self::session::Held;
 use crate::command::{self, Failure, Invocation};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -89,6 +86,8 @@ pub enum ScreenError {
     Detached,
     #[error("cannot start an effect, the session has ended")]
     Ended { source: SendError },
+    #[error("screen worker ended")]
+    Worker(#[source] JoinError),
 }
 
 impl From<ScreenError> for ExitCode {
@@ -97,6 +96,7 @@ impl From<ScreenError> for ExitCode {
             ScreenError::Terminal { source, .. } => source.into(),
             ScreenError::Detached => Self::Usage,
             ScreenError::Ended { .. } => Self::Software,
+            ScreenError::Worker(_) => Self::TempFail,
         }
     }
 }
@@ -124,7 +124,6 @@ where
     P: Program,
     S: Stream<Item = Result<P::Item, P::Error>>,
 {
-    const BATCH: usize = 256;
     let held = Arc::new(Held::new(P::HISTORY, P::MODES));
     let subscriber = held.clone();
     let interact = move |invocation: Invocation<A>, mut signals: BoxStream<'static, ()>| {
@@ -135,50 +134,14 @@ where
         let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
         tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
         tui_logger::set_buffer_depth(P::HISTORY.get());
-        let started = match io::stdout().is_terminal().then(|| executor::block_on(select(Box::pin(start(invocation)), signals.next()))) {
-            None => Err(Err(NEVec::new(P::Error::from(ScreenError::Detached)))),
-            Some(Either::Left((started, _))) => started.map_err(Err),
-            Some(Either::Right(_)) => Err(Ok(true)),
-        };
-        let (program, items) = started?;
-        let mut ticks = time::interval(P::REFRESH);
-        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        let (mut screen, entering) = held.open(&filter, level);
-        let outcome = entering.map_err(|source| NEVec::new(P::Error::from(session::failed(Operation::Enter)(source)))).and_then(|terminal| {
-            let (effects, requested) = mpsc::unbounded();
-            let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
-            let mut inputs = pin!(
-                stream::select(
-                    EventStream::new().map(|event| event.map(Input::Event).map_err(Either::Left)),
-                    stream::select(
-                        stream::select(items.map(delivered).chain(stream::once(future::ready(Ok(Input::End)))), requested.flatten_unordered(None).map(delivered)),
-                        IntervalStream::new(ticks).map(|instant| Ok(Input::Tick(instant.into_std()))),
-                    ),
-                )
-                .take_until(signals.next())
-                .ready_chunks(BATCH)
-            );
-            Session {
-                terminal,
-                program,
-                pane: None,
-                level,
-                logs: TuiWidgetState::new().set_default_display_level(level),
-                filter: &filter,
-                styles,
-                effects: Effects(effects),
-                #[cfg(unix)]
-                held: &held,
-                failures: Vec::new(),
-            }
-            .run(inputs.as_mut())?;
-            Ok(inputs.get_ref().is_stopped())
-        });
-        let released = screen.close().map_err(|sources| sources.into_nonempty_iter().map(P::Error::from).collect());
-        Ok::<_, Result<_, NEVec<P::Error>>>(outcome.map_or_else(Validated::Fail, Validated::Good).map2(released.map_or_else(Validated::Fail, Validated::Good), |status, ()| status).ok())
+        match io::stdout().is_terminal().then(|| executor::block_on(select(Box::pin(start(invocation)), signals.next()))) {
+            None => Err(NEVec::new(P::Error::from(ScreenError::Detached))),
+            Some(Either::Right(_)) => Ok(ExitCode::TempFail),
+            Some(Either::Left((started, _))) => started.and_then(|(program, items)| held.interact(program, items, signals, &filter, level, styles)),
+        }
     };
     command::run(telemetry, subscriber, TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation, signals| {
-        crate::worker::blocking(move || interact(invocation, signals)).await.unwrap_or_else(convert::identity).map(|interrupted| if interrupted { ExitCode::TempFail } else { ExitCode::Ok })
+        crate::worker::blocking(move || interact(invocation, signals)).await.map_err(|source| NEVec::new(P::Error::from(ScreenError::Worker(source))))?
     })
 }
 

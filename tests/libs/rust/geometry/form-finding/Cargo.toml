@@ -19,6 +19,7 @@ itertools            = { workspace = true }
 nalgebra             = { workspace = true }
 nlopt                = { workspace = true }
 nonempty-collections = { workspace = true }
+num-dual             = { workspace = true }
 proptest             = { workspace = true }
 rasm-form-finding    = { workspace = true }
 rasm-optimization    = { workspace = true }

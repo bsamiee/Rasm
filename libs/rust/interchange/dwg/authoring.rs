@@ -2,11 +2,9 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use acadrust::entities::{EntityType, Hatch, HatchPattern, HatchPatternLine, HatchPatternType};
-use acadrust::objects::ObjectType;
 use acadrust::tables::{Layer, LayerFlags, LineType, LineTypeElement, TextStyle};
-use acadrust::{CadDocument, Color, DxfError, DxfVersion, Handle, LineWeight, Transparency, Vector2};
+use acadrust::{CadDocument, Color, DxfVersion, Handle, LineWeight, Transparency, Vector2};
 use color::Rgba8;
-use itertools::Itertools as _;
 use kurbo::{Affine, Point, Vec2};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use parlance::{FontFamily, FontFamilyName};
@@ -16,9 +14,7 @@ use rasm_drawing::{Element, Placement, PositiveLength, Visibility, cleanup, page
 use strict_num::NormalizedF64;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::angle::radian;
-use uom::si::f64::Length;
 use uom::si::length::millimeter;
-use uom::si::ratio::ratio;
 use validated::Validated;
 
 use crate::curves::NOISE;
@@ -34,7 +30,8 @@ pub struct Authoring {
 impl Authoring {
     pub fn author_layers(&self, layers: Vec<pages::Layer>, unit: PositiveLength) -> Result<CadDocument, NEVec<CadError>> {
         let mut document = self.document();
-        self.write_layers(&mut document, "Model", layers, unit).map(|_| document)
+        let owner = document.header.model_space_block_handle;
+        self.write_layers(&mut document, (owner, "Model"), layers, unit).map(|_| document)
     }
 
     #[must_use]
@@ -45,20 +42,15 @@ impl Authoring {
         document
     }
 
-    pub(crate) fn write_layers(&self, document: &mut CadDocument, space: &str, layers: Vec<pages::Layer>, unit: PositiveLength) -> Result<Vec<Handle>, NEVec<CadError>> {
-        let frame = Affine::scale((*unit / Length::from(self.unit)).get::<ratio>());
+    pub(crate) fn write_layers(
+        &self,
+        document: &mut CadDocument,
+        (owner, space): (Handle, &str),
+        layers: impl IntoIterator<Item = pages::Layer>,
+        unit: PositiveLength,
+    ) -> Result<Vec<Handle>, NEVec<CadError>> {
+        let frame = Affine::scale(self.unit.coordinates(*unit));
         let space = Arc::<str>::from(space);
-        let drawing = |source| CadError::Drawing { operation: Operation::Layout(space.clone()), source };
-        let owner = match document.objects.get(&document.header.acad_layout_dict_handle) {
-            Some(ObjectType::Dictionary(layouts)) => layouts.get(&space).and_then(|handle| document.objects.get(&handle)),
-            _ => None,
-        }
-        .and_then(|object| match object {
-            ObjectType::Layout(layout) => Some(layout.block_record),
-            _ => None,
-        })
-        .ok_or_else(|| drawing(DxfError::Custom(format!("layout {space} has no block record"))))?;
-        document.reserve_entities(layers.iter().map(|layer| layer.elements.len()).sum());
         layers
             .into_iter()
             .map(|pages::Layer { name, print, view, elements }| -> Result<Handle, NEVec<CadError>> {
@@ -75,18 +67,13 @@ impl Authoring {
                         handle
                     }
                 };
+                document.reserve_entities(elements.len());
                 elements
                     .into_iter()
                     .enumerate()
-                    .map(|(index, element)| -> Result<(), NEVec<CadError>> {
+                    .map(|(index, element)| {
                         let subject = Subject::Element { space: space.clone(), layer: name.clone(), index };
-                        entities(document, element, &name, (frame, unit), self.tolerance, &subject)?
-                            .into_iter()
-                            .try_for_each(|mut entity| {
-                                entity.common_mut().owner_handle = owner;
-                                document.add_entity(entity).map(drop)
-                            })
-                            .map_err(|source| drawing(source).into())
+                        write_element(document, element, (owner, &space, &name), (frame, unit), self.tolerance, &subject)
                     })
                     .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
                     .collect::<Validated<(), _>>()
@@ -100,14 +87,14 @@ impl Authoring {
 }
 
 #[stacksafe::stacksafe]
-fn entities(
+fn write_element(
     document: &mut CadDocument,
     element: Element,
-    layer: &str,
+    (owner, space, layer): (Handle, &Arc<str>, &str),
     (frame, unit): (Affine, PositiveLength),
     tolerance: StrictlyPositiveFinite,
     subject: &Subject,
-) -> Result<Vec<EntityType>, NEVec<CadError>> {
+) -> Result<(), NEVec<CadError>> {
     #[stacksafe::stacksafe]
     fn masked(element: &Element) -> bool {
         match element {
@@ -134,8 +121,9 @@ fn entities(
             .map_or(LineWeight::Default, |(weight, _)| weight)
     };
     let placed = |region: &Region| Placement::try_new(frame).and_then(|placement| region.transform(placement)).map_err(misshapen);
-    let styled = |mut entity: EntityType, (color, transparency): (Color, Transparency), line_weight: LineWeight, linetype: Option<&(String, Handle)>| {
+    let emit = |target: &mut CadDocument, mut entity: EntityType, (color, transparency): (Color, Transparency), line_weight: LineWeight, linetype: Option<&(String, Handle)>| {
         let common = entity.common_mut();
+        common.owner_handle = owner;
         layer.clone_into(&mut common.layer);
         common.color = color;
         common.transparency = transparency;
@@ -144,18 +132,20 @@ fn entities(
             common.linetype.clone_from(name);
             common.linetype_handle = Some(*handle);
         });
-        entity
+        target.add_entity(entity).map(drop).map_err(|source| NEVec::new(CadError::Drawing { operation: Operation::Layout(space.clone()), source }))
     };
-    let hatched =
-        |region: &Region, hatch, colored, weight| placed(region).map(|region| vec![styled(EntityType::Hatch(Box::new(Hatch { paths: curves::loops(&region), ..hatch })), colored, weight, None)]);
-    let mut lettered = |text: &rasm_drawing::text::Text, color: &rasm_drawing::Color, opacity: NormalizedF64| -> Result<Vec<EntityType>, NEVec<CadError>> {
-        let (entity, style) = text::written(text, frame);
+    let hatched = |target, region: &Region, hatch, colored, weight| {
+        let region = placed(region)?;
+        emit(target, EntityType::Hatch(Box::new(Hatch { paths: curves::loops(&region), ..hatch })), colored, weight, None)
+    };
+    let lettered = |target: &mut CadDocument, text: &rasm_drawing::text::Text, color: &rasm_drawing::Color, opacity: NormalizedF64| {
         let colored = dxf_color(color, opacity)?;
-        (!document.text_styles.contains(&style.name)).then(|| {
-            let handle = document.allocate_handle();
-            document.text_styles.add_or_replace(TextStyle { handle, ..style });
+        let (entity, style) = text::written(text, frame);
+        (!target.text_styles.contains(&style.name)).then(|| {
+            let handle = target.allocate_handle();
+            target.text_styles.add_or_replace(TextStyle { handle, ..style });
         });
-        Ok(vec![styled(entity, colored, LineWeight::ByLayer, None)])
+        emit(target, entity, colored, LineWeight::ByLayer, None)
     };
     match element {
         Element::Stroke { path, pen, linetype } => {
@@ -174,8 +164,8 @@ fn entities(
                         || {
                             let handle = document.allocate_handle();
                             let name = format!("LT{handle:X}");
-                            let mut entry = LineType { handle, pattern_length: lengths.clone().map(f64::abs).sum(), ..LineType::new(name.clone()) };
-                            lengths.for_each(|length| entry.add_element(LineTypeElement { length, complex: None }));
+                            let elements = lengths.map(|length| LineTypeElement { length, complex: None }).collect::<Vec<_>>();
+                            let entry = LineType { handle, pattern_length: elements.iter().map(|dash| dash.length.abs()).sum(), elements, ..LineType::new(name.clone()) };
                             document.line_types.add(entry).map_err(|source| CadError::Drawing { operation: Operation::Table(name.clone()), source })?;
                             Ok((name, handle))
                         },
@@ -184,9 +174,11 @@ fn entities(
                 })
                 .transpose()?;
             let weight = weighted(pen.width);
-            Ok(curves::curves(&(frame * path.into_inner())).into_iter().map(|entity| styled(entity, colored, weight, named.as_ref())).collect())
+            let mut path = path.into_inner();
+            path.apply_affine(frame);
+            curves::curves(&path).try_for_each(|entity| emit(document, entity, colored, weight, named.as_ref()))
         }
-        Element::Fill { region, color, opacity } => hatched(&region, Hatch::solid(), dxf_color(&color, opacity)?, LineWeight::ByLayer),
+        Element::Fill { region, color, opacity } => hatched(document, &region, Hatch::solid(), dxf_color(&color, opacity)?, LineWeight::ByLayer),
         Element::Hatch { region, pattern, placement, pen } => {
             let colored = dxf_color(&pen.color, pen.opacity)?;
             let drawing = frame * *placement;
@@ -210,12 +202,13 @@ fn entities(
                 })
                 .collect::<Vec<_>>();
             let hatch = Hatch::with_pattern(HatchPattern { lines, ..HatchPattern::new("USER") });
-            hatched(&region, Hatch { pattern_type: HatchPatternType::UserDefined, ..hatch }, colored, weighted(pen.width))
+            hatched(document, &region, Hatch { pattern_type: HatchPatternType::UserDefined, ..hatch }, colored, weighted(pen.width))
         }
-        Element::Text { text, color, opacity } => lettered(&text, &color, opacity),
+        Element::Text { text, color, opacity } => lettered(document, &text, &color, opacity),
         Element::Glyphs { run, color, opacity } => lettered(
+            document,
             &rasm_drawing::text::Text {
-                content: run.text.clone(),
+                content: run.text,
                 family: FontFamily::Single(FontFamilyName::Named(Cow::Owned(run.family.to_string()))),
                 size: run.size,
                 placement: run.placement,
@@ -230,10 +223,9 @@ fn entities(
         Element::Clip { region, keep, elements } => cleanup::clip(elements, &region, keep, tolerance)
             .map_err(|errors| errors.into_nonempty_iter().map(|source| CadError::Geometry { subject: subject.clone(), source }).collect::<NEVec<_>>())?
             .into_iter()
-            .map(|clipped| entities(document, clipped, layer, (frame, unit), tolerance, subject))
-            .flatten_ok()
+            .map(|clipped| write_element(document, clipped, (owner, space, layer), (frame, unit), tolerance, subject))
             .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
-            .collect::<Validated<Vec<_>, _>>()
+            .collect::<Validated<(), _>>()
             .ok(),
     }
 }

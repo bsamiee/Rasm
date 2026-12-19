@@ -25,7 +25,6 @@ use serde::Serialize;
 use tokio::time::{self, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
-use tracing::Instrument as _;
 
 use crate::command::{Binary, Cli, Command, PORT, RequestError, Timeouts};
 use crate::proxy::{Proxy, Status};
@@ -95,7 +94,11 @@ impl Daemon {
         let proxies = Cache::<Arc<Command>, Arc<Proxy>>::builder().build();
         let pids = {
             let proxies = proxies.clone();
-            move || Vec::from_iter(proxies.iter().filter_map(|(_, proxy)| proxy.pid()).chain([process::id()]))
+            move || {
+                let mut pids = vec![process::id()];
+                proxies.iter().for_each(|(_, proxy)| proxy.pids(&mut pids));
+                pids
+            }
         };
         let daemon = Arc::new(Self {
             bound: listeners.first().0,
@@ -158,24 +161,21 @@ impl Daemon {
 
     async fn forward(State(daemon): State<Arc<Self>>, request: Request) -> Result<Response, RequestError> {
         let command = Arc::new(Command::from_request(&request, &daemon.home)?);
-        let serve = async {
-            let admission = daemon.tasks.token();
-            let created = async {
-                let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
-                let proxy = Proxy::new(command.clone(), daemon.timeouts, daemon.bound, daemon.stopping.child_token()).await;
-                drop(daemon.tasks.spawn(proxy.clone().run().instrument(span)));
-                proxy
-            };
-            let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
-            drop(admission);
-            let proxy = entry.value();
-            let response = proxy.respond(request).await;
-            (entry.is_fresh() && response.status().is_client_error() && proxy.retire_unstarted()).then(|| {
-                let proxies = daemon.proxies.clone();
-                drop(daemon.tasks.spawn(async move { proxies.invalidate(&command).await }));
-            });
-            response
-        };
-        Ok(OptionFuture::from((!daemon.stopping.is_cancelled()).then_some(serve)).await.unwrap_or_else(|| StatusCode::SERVICE_UNAVAILABLE.into_response()))
+        match daemon.tasks.token() {
+            _ if daemon.stopping.is_cancelled() => Ok(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+            admission => {
+                let created = async {
+                    let proxy = Proxy::new(command.clone(), daemon.timeouts, daemon.bound, daemon.stopping.child_token()).await;
+                    drop(daemon.tasks.spawn(proxy.clone().run()));
+                    proxy
+                };
+                let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
+                drop(admission);
+                let proxy = entry.value();
+                let response = proxy.respond(request).await;
+                OptionFuture::from((entry.is_fresh() && response.status().is_client_error() && proxy.retire_unstarted()).then(|| daemon.proxies.invalidate(&command))).await;
+                Ok(response)
+            }
+        }
     }
 }

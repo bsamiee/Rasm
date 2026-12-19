@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
 use color::OpaqueColor;
-use hayro_syntax::object::dict::keys::{ACRO_FORM, USER_UNIT};
+use hayro_syntax::object::dict::keys::ACRO_FORM;
 use kurbo::{Rect, Size};
-use lopdf::{Object, dictionary, text_string};
+use lopdf::Object;
 use pdf_oxide::editor::{EncryptionAlgorithm, EncryptionConfig, FormFieldValue, SaveOptions};
 use pdf_oxide::redaction::RedactionOptions;
 use pdf_oxide::signatures::{
     ByteRangeCalculator, DigestAlgorithm, PadesLevel, PdfSigner, SignOptions, SignerVerify, SigningCredentials, classify_pades_level, enumerate_signatures, verify_signer_detached,
 };
+use pdf_writer::{Finish as _, Name, Pdf, Ref, Str};
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
 use rasm_drawing::pages::Layer;
@@ -36,7 +37,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, filled_layer, raster, raw_pdf, rect_fill, serialize, simple_page, text_widget};
+use crate::fixtures::{base_options, filled_layer, raster, raw_pages, raw_pdf, rect_fill, simple_page, text_widget};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -162,17 +163,21 @@ fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), 
 #[test]
 fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result<(), Failure> {
     let doc = {
-        let layer = filled_layer("L".into(), [(Rect::new(10.0, 10.0, 110.0, 110.0), [0.95; 3])])?;
-        let base = author([simple_page(Size::new(120.0, 120.0), vec![layer])?], base_options()?)?;
-        let mut structure = lopdf::Document::load_mem(base.bytes())?;
-        let page = structure.page_iter().next().ok_or(Location::caller())?;
-        let font = structure.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" })?;
-        let mut form = text_widget(&mut structure, page, "ProjectName", "Before", [10, 10, 100, 30])?;
-        form.set("DA", text_string("/Helv 12 Tf 0 g"));
-        form.set("DR", dictionary! { "Font" => dictionary! { "Helv" => font } });
-        let form = structure.try_add_object(form)?;
-        structure.catalog_mut()?.set(ACRO_FORM, form);
-        serialize(structure)?
+        let mut pdf = Pdf::new();
+        let mut ids = Ref::new(1);
+        let [widget, font] = core::array::from_fn(|_| ids.bump());
+        let (tree, [page]) = raw_pages(&mut pdf, &mut ids, [120.0; 2], [b"0.95 0.95 0.95 rg 10 10 100 100 re f"], |_, page| {
+            page.annotations([widget]);
+        })?;
+        text_widget(&mut pdf, widget, page, "ProjectName", "Before", pdf_writer::Rect::new(10.0, 10.0, 100.0, 30.0));
+        pdf.type1_font(font).base_font(Name(b"Helvetica"));
+        let mut catalog = pdf.catalog(ids.bump());
+        let mut form = catalog.pages(tree).form();
+        form.fields([widget]).default_appearance(Str(b"/Helv 12 Tf 0 g")).pair(Name(b"NeedAppearances"), true);
+        form.default_resources().fonts().pair(Name(b"Helv"), font);
+        form.finish();
+        catalog.finish();
+        Document::new(pdf.finish(), None)?
     };
     let initial = form_fields(&doc)?;
     assert_eq!(initial.len(), 1);
@@ -189,17 +194,17 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
 
     let flattened = fill(&doc, [("ProjectName", FormFieldValue::Text("Locked".to_owned()))], Finish::Flattened)?;
     assert_eq!(form_fields(&flattened)?.len(), 0, "flattened form leaves zero interactive fields");
-    let structure = lopdf::Document::load_mem(flattened.bytes())?;
+    let structure = flattened.structure()?;
     let page = structure.page_iter().next().ok_or(Location::caller())?;
     let page_ops = structure.get_and_decode_page_content(page)?.operations;
-    let resources = structure.get_dictionary(page)?.get_deref(b"Resources", &structure)?.as_dict()?;
-    let forms = resources.get_deref(b"XObject", &structure)?.as_dict()?;
+    let resources = structure.get_dictionary(page)?.get_deref(b"Resources", structure)?.as_dict()?;
+    let forms = resources.get_deref(b"XObject", structure)?.as_dict()?;
     let invoked = page_ops
         .iter()
         .filter(|op| op.operator == "Do")
         .map(|op| {
-            let form = forms.get_deref(op.operands[0].as_name()?, &structure)?.as_stream()?;
-            lopdf::content::Content::decode(&form.decompressed_content()?)
+            let form = forms.get_deref(op.operands[0].as_name()?, structure)?.as_stream()?;
+            lopdf::content::Content::decode(&form.get_plain_content()?)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let appearances = invoked.iter().flat_map(|content| &content.operations).filter(|op| op.operator == "Tj").flat_map(|op| &op.operands).map(Object::as_str).collect::<Result<Vec<_>, _>>()?;
@@ -356,12 +361,13 @@ fn overlay_separates_differences_by_color_and_darkens_matching_geometry() -> Res
 
 #[test]
 fn overlay_respects_user_unit_scaling() -> Result<(), Failure> {
-    let layer = filled_layer("L".into(), [(Rect::new(10.0, 10.0, 50.0, 50.0), [0.0; 3])])?;
-    let base = author([simple_page(Size::new(100.0, 100.0), vec![layer])?], base_options()?)?;
-    let mut structure = lopdf::Document::load_mem(base.bytes())?;
-    let page = structure.page_iter().next().ok_or(Location::caller())?;
-    structure.get_dictionary_mut(page)?.set(USER_UNIT, Object::Real(2.0));
-    let scaled_doc = serialize(structure)?;
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [100.0; 2], [b"0 0 0 rg 10 50 40 40 re f"], |_, page| {
+        page.user_unit(2.0);
+    })?;
+    pdf.catalog(ids.bump()).pages(tree);
+    let scaled_doc = Document::new(pdf.finish(), None)?;
 
     let overlaid = overlay(&scaled_doc, &scaled_doc, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
     let (width, height) = overlaid.page(0)?.render_dimensions();

@@ -25,6 +25,14 @@ use crate::DynamicsError;
 )]
 pub struct Grid(NEVec<Time>);
 
+#[cfg(feature = "ode")]
+impl Grid {
+    pub(crate) fn through(&self, end: Time) -> &[Time] {
+        let instants: &[Time] = self.as_ref();
+        &instants[..instants.partition_point(|&instant| instant <= end)]
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Stop {
     Root { function: usize },

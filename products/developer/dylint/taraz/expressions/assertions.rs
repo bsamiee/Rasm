@@ -14,8 +14,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::{FileName, Symbol};
 
-use crate::macros::{assertions, cargo_test_target};
-use crate::origins::expanded_externally;
+use crate::origins::{assertions, cargo_test_target, expanded_externally};
 use crate::report::emit;
 
 lint!(|tcx, _| Pass {

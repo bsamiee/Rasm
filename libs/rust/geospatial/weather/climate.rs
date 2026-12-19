@@ -5,7 +5,6 @@ use core::ops::Mul;
 use core::range::{Range, RangeInclusive};
 use std::collections::BTreeMap;
 
-use either::Either;
 use itertools::Itertools as _;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, civil};
@@ -26,7 +25,7 @@ use validated::Validated;
 use crate::comfort::quantity;
 use crate::epw::{Day, Kind, Period};
 use crate::errors::refused;
-use crate::series::{length, local, measure, positive, quantile, redated, weighted, zone};
+use crate::series::{WeightedMean, length, local, measure, positive, quantile, redated, weighted, zone};
 use crate::{Hour, HourDefect, Hours, Refusal, WeatherError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -100,41 +99,25 @@ where S: AsRef<Place>
             Statistic::Quantile(tau) => (!(0.0..=1.0).contains(&tau.get::<ratio>())).then_some(Refusal::Quantile(tau)),
             Statistic::Mean | Statistic::Sum => None,
         })?;
-        let percentile = |mut readings: Vec<(f64, f64)>, tau: Ratio| {
-            let step = readings.iter().map(|&(_, weight)| weight).reduce(f64::min)?;
-            readings.sort_unstable_by(|(left, _), (right, _)| left.total_cmp(right));
-            let ranks = readings
-                .into_iter()
-                .scan(0, |count, (value, time)| {
-                    *count = u64::saturating_add(*count, (time / step).round().max(1.0).to_int_saturating::<u64>());
-                    Some((value, *count))
-                })
-                .collect_vec();
-            quantile(ranks.last()?.1, tau.get::<ratio>(), |index| ranks[ranks.partition_point(|&(_, end)| end <= index)].0)
-        };
+        let mut defects = Vec::new();
         let readings = self.records.iter().enumerate().filter_map(|(index, hour)| {
             let group = key(local(self, hour), hour)?;
             let quantity = field(hour)?;
-            Some(match quantity {
-                finite if finite.is_finite() => Validated::Good((group, (finite.value, length(hour.interval).as_secs_f64()))),
-                _ => Validated::fail(Refusal::Hour { index, defect: HourDefect::NonFinite }),
-            })
+            match quantity {
+                finite if finite.is_finite() => Some((group, WeightedMean { value: finite.value, time: length(hour.interval).as_secs_f64() })),
+                _ => {
+                    defects.push(Refusal::Hour { index, defect: HourDefect::NonFinite });
+                    None
+                }
+            }
         });
-        Ok(readings
-            .collect::<Validated<Vec<_>, _>>()
-            .ok()?
-            .into_iter()
-            .into_group_map()
-            .into_iter()
-            .filter_map(|(group, readings)| {
-                let quantity = match statistic {
-                    Statistic::Mean => weighted(readings),
-                    Statistic::Sum => Some(readings.into_iter().map(|(value, _)| value).sum()),
-                    Statistic::Quantile(tau) => percentile(readings, tau),
-                }?;
-                Some((group, measure(quantity)))
-            })
-            .collect())
+        let summaries = match statistic {
+            Statistic::Mean => readings.into_grouping_map().reduce(|mean, _, value| mean.merge(value)).into_iter().map(|(group, mean)| (group, measure(mean.value))).collect(),
+            Statistic::Sum => readings.map(|(group, reading)| (group, reading.value)).into_grouping_map().sum().into_iter().map(|(group, total)| (group, measure(total))).collect(),
+            Statistic::Quantile(tau) => readings.into_group_map().into_iter().filter_map(|(group, readings)| percentile(readings, tau).map(|value| (group, measure(value)))).collect(),
+        };
+        refused(defects)?;
+        Ok(summaries)
     }
 
     pub fn integral<K, D, P>(
@@ -169,28 +152,21 @@ where S: AsRef<Place>
             TemperatureInterval::new::<temperature_interval::kelvin>(difference.max(0.0)) * Time::new::<second>(weight)
         };
         refused((!base.is_finite()).then_some(Refusal::Base(base)))?;
-        Ok(self
-            .daily(key, |day| match method {
-                DegreeDayMethod::MeanTemperature => {
-                    let total = day.iter().map(|&(_, weight)| weight).sum();
-                    weighted(day.iter().copied()).map(|mean| excess(mean, total))
-                }
-                DegreeDayMethod::Integration => Some(day.iter().map(|&(temperature, weight)| excess(temperature, weight)).sum()),
-            })?
-            .into_iter()
-            .into_grouping_map()
-            .sum()
-            .into_iter()
-            .collect())
+        let days = match method {
+            DegreeDayMethod::MeanTemperature =>
+                self.daily(key, |prior, value| prior.map_or(value, |mean: WeightedMean| mean.merge(value)))?.into_iter().map(|(group, reading)| (group, excess(reading.value, reading.time))).collect(),
+            DegreeDayMethod::Integration => self.daily(key, |prior, reading| prior.unwrap_or_default() + excess(reading.value, reading.time))?,
+        };
+        Ok(days.into_iter().into_grouping_map().sum().into_iter().collect())
     }
 
     pub fn running_mean(&self, days: NonZero<usize>, options: RunningMeanOutdoorTemperatureOptions) -> Result<Vec<(civil::Date, ThermodynamicTemperature)>, WeatherError> {
         refused((!(0.0..=1.0).contains(&options.alpha)).then_some(Refusal::Alpha(options.alpha)))?;
         Ok(self
-            .daily(Some, weighted)?
+            .daily(Some, |prior, value| prior.map_or(value, |mean: WeightedMean| mean.merge(value)))?
             .chunk_by(|(earlier, _), (later, _)| earlier.tomorrow().is_ok_and(|next| next == *later))
             .flat_map(|run| {
-                let recent = run.iter().rev().map(|&(_, mean)| Temperature::from_kelvin(mean)).collect_vec();
+                let recent = run.iter().rev().map(|&(_, mean)| Temperature::from_kelvin(mean.value)).collect_vec();
                 run.iter().enumerate().skip(1).map(move |(index, &(date, _))| (date, quantity(running_mean_outdoor_temperature(&recent[run.len() - index..][..days.get().min(index)], options))))
             })
             .collect())
@@ -205,6 +181,18 @@ where S: AsRef<Place>
         fn time_weighted<'hour, I>(hours: I, field: fn(&Hour) -> Option<f64>) -> Option<f64>
         where I: IntoIterator<Item = &'hour Hour> {
             weighted(hours.into_iter().filter_map(|hour| field(hour).map(|value| (value, length(hour.interval).as_secs_f64()))))
+        }
+        fn daily_means<const N: usize>(day: &[&Hour], fields: [fn(&Hour) -> Option<f64>; N]) -> [Option<f64>; N] {
+            day.iter()
+                .fold([None::<WeightedMean>; N], |averages, hour| {
+                    let time = length(hour.interval).as_secs_f64();
+                    core::array::from_fn(|index| match (averages[index], fields[index](hour)) {
+                        (earlier, None) => earlier,
+                        (None, Some(value)) => Some(WeightedMean { value, time }),
+                        (Some(earlier), Some(value)) => Some(earlier.merge(WeightedMean { value, time })),
+                    })
+                })
+                .map(|mean| mean.map(|mean| mean.value))
         }
         fn ranks<T>(dates: &[T], years: &[(i16, Vec<&T>)], field: impl Fn(&T) -> Option<f64>) -> Vec<usize> {
             let all = dates.iter().filter_map(&field).sorted_by(f64::total_cmp).collect_vec();
@@ -233,25 +221,24 @@ where S: AsRef<Place>
             .iter()
             .into_group_map_by(|hour| local(self, hour).date())
             .into_iter()
-            .map(|(date, day)| (date, parameters.map(|field| time_weighted(day.iter().copied(), field)), day))
+            .map(|(date, day)| (date, daily_means(&day, parameters), day))
             .sorted_by_key(|&(date, ..)| date)
             .into_group_map_by(|(date, ..)| date.month());
         let chosen = (1..=12_i8)
             .map(|month| {
                 let dates = calendar.get(&month).ok_or(Refusal::Typical(month))?;
                 let years = dates.iter().into_group_map_by(|(date, ..)| date.year()).into_iter().sorted_by_key(|&(source, _)| source).collect_vec();
-                let ranks = (0..parameters.len()).map(|parameter| ranks(dates, &years, |(_, means, _)| means[parameter])).collect_vec();
+                let rank = core::array::from_fn::<_, 3, _>(|parameter| ranks(dates, &years, |(_, means, _)| means[parameter]));
                 let long_term = time_weighted(dates.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
                 years
                     .into_iter()
                     .enumerate()
                     .map(|(candidate, (source, dated))| {
-                        let total = ranks.iter().map(|ranks| ranks[candidate]).sum::<usize>();
+                        let total = rank.iter().map(|ranks| ranks[candidate]).sum::<usize>();
                         let mean = time_weighted(dated.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
                         (source, total, mean.zip(long_term).map_or(f64::INFINITY, |(own, mean)| (own - mean).abs()), dated)
                     })
-                    .sorted_by_key(|&(_, total, ..)| total)
-                    .take(CANDIDATES)
+                    .k_smallest_by_key(CANDIDATES, |&(source, total, ..)| (total, source))
                     .min_by(|(left_year, left_rank, left, _), (right_year, right_rank, right, _)| left.total_cmp(right).then(left_rank.cmp(right_rank)).then(left_year.cmp(right_year)))
                     .map(|(_, _, _, dated)| dated)
                     .ok_or(Refusal::Typical(month))
@@ -280,21 +267,17 @@ where S: AsRef<Place>
                 let weeks = means
                     .array_windows::<WEEK>()
                     .filter(|week| week.array_windows().all(|&[(earlier, _), (later, _)]| earlier.tomorrow().ok() == Some(later)))
-                    .map(|week @ &[(first, _), .., (last, _)]| (first, last, week.iter().map(|&(_, mean)| mean).mean()))
-                    .collect_vec();
+                    .map(|week @ &[(first, _), .., (last, _)]| (first, last, week.iter().map(|&(_, mean)| mean).mean()));
                 let period = |name: String, kind: Kind, (first, last, _): (civil::Date, civil::Date, f64)| Period {
                     name,
                     kind,
                     days: RangeInclusive { start: Day::Date { month: first.month(), day: first.day() }, last: Day::Date { month: last.month(), day: last.day() } },
                 };
-                let nearest = |target: f64| weeks.iter().copied().min_by(|(_, _, left), (_, _, right)| (left - target).abs().total_cmp(&(right - target).abs()));
+                let nearest = |target: f64| weeks.clone().min_by(|(_, _, left), (_, _, right)| (left - target).abs().total_cmp(&(right - target).abs()));
                 let typical_week = average.and_then(nearest).map(|week| period(format!("{season} - Week Nearest Average Temperature For Period"), Kind::Typical, week));
                 let extreme_week = extreme.and_then(|(bound, sign)| {
                     weeks
-                        .iter()
-                        .map(|&(_, _, mean)| mean)
-                        .max_by(|left, right| (sign * left).total_cmp(&(sign * right)))
-                        .and_then(nearest)
+                        .min_by(|(_, _, left), (_, _, right)| (sign * right).total_cmp(&(sign * left)))
                         .map(|week| period(format!("{season} - Week Nearest {bound} Temperature For Period"), Kind::Extreme, week))
                 });
                 iter::chain(extreme_week, typical_week)
@@ -322,19 +305,24 @@ where S: AsRef<Place>
                 }?;
                 key(local(self, hour), hour).map(|group| (group, (cell, Time::new::<second>(length(hour.interval).as_secs_f64()))))
             })
-            .into_group_map()
+            .into_grouping_map()
+            .fold_with(
+                |_, _| Rose { calm: Time::default(), frequency: Array2::default((count.get(), edges.len())) },
+                |mut rose, _, (cell, time)| {
+                    match cell {
+                        Some(cell) => rose.frequency[cell] += time,
+                        None => rose.calm += time,
+                    }
+                    rose
+                },
+            )
             .into_iter()
-            .map(|(group, cells)| {
-                let (calm, binned): (Vec<_>, Vec<_>) = cells.into_iter().partition_map(|(cell, time)| cell.map_or(Either::Left(time), |cell| Either::Right((cell, time))));
-                let totals = binned.into_iter().into_grouping_map().sum();
-                (group, Rose { calm: calm.into_iter().sum(), frequency: Array2::from_shape_fn((count.get(), edges.len()), |cell| totals.get(&cell).copied().unwrap_or_default()) })
-            })
             .collect())
     }
 
     // --- [READINGS]
 
-    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, reduce: impl Fn(Vec<(f64, f64)>) -> Option<T>) -> Result<Vec<(K, T)>, WeatherError> {
+    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, add: impl Fn(Option<T>, WeightedMean) -> T) -> Result<Vec<(K, T)>, WeatherError> {
         fn parts(zone: &TimeZone, interval: Range<Timestamp>) -> impl Iterator<Item = (civil::Date, f64)> {
             let day = Span::new().days(1);
             let transitions = zone.following(interval.start).map(|change| change.timestamp()).take_while(move |&at| at < interval.end);
@@ -357,17 +345,34 @@ where S: AsRef<Place>
         let mut missing = Vec::new();
         self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).for_each(
             |(date, elapsed, index, temperature)| {
-                let day = days.entry(date).or_insert_with(|| key(date).map(|group| (group, Vec::new())));
+                let day = days.entry(date).or_insert_with(|| key(date).map(|group| (group, None)));
                 day.as_mut().into_iter().for_each(|(_, readings)| match temperature {
-                    Some(temperature) => readings.push((temperature.value, elapsed)),
+                    Some(temperature) => *readings = Some(add(readings.take(), WeightedMean { value: temperature.value, time: elapsed })),
                     None => missing.push(Refusal::Hour { index, defect: HourDefect::Incomplete }),
                 });
             },
         );
         missing.dedup();
         refused(missing)?;
-        Ok(days.into_values().flatten().filter_map(|(group, readings)| reduce(readings).map(|value| (group, value))).collect())
+        Ok(days.into_values().flatten().filter_map(|(group, reading)| reading.map(|value| (group, value))).collect())
     }
+}
+
+fn percentile(readings: Vec<WeightedMean>, tau: Ratio) -> Option<f64> {
+    fn at(readings: &mut [(f64, u64)], rank: u64) -> f64 {
+        let (lower, (pivot, weight), upper) = readings.select_nth_unstable_by(readings.len() / 2, |(left, _), (right, _)| left.total_cmp(right));
+        let below = lower.iter().map(|&(_, lower_weight)| lower_weight).fold(0, u64::saturating_add);
+        match rank.checked_sub(below) {
+            None => at(lower, rank),
+            Some(rank) if rank < *weight => *pivot,
+            Some(rank) => at(upper, rank - *weight),
+        }
+    }
+
+    let step = readings.iter().map(|reading| reading.time).reduce(f64::min)?;
+    let mut weights = readings.into_iter().map(|reading| (reading.value, (reading.time / step).round().max(1.0).to_int_saturating::<u64>())).collect_vec();
+    let count = weights.iter().map(|&(_, weight)| weight).fold(0, u64::saturating_add);
+    quantile(count, tau.get::<ratio>(), |index| at(&mut weights, index))
 }
 
 pub fn wind(speed: Velocity, anemometer: Length, height: Length, profile: Profile) -> Result<Velocity, WeatherError> {

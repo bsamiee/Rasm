@@ -9,6 +9,7 @@ use itertools::Itertools as _;
 use ndarray::{Array, Array1, ArrayRef, Axis, CowArray, Dimension, Ix1, NdProducer, Zip};
 use num_complex::Complex;
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
+use rayon::slice::ParallelSliceMut as _;
 use realfft::{FftError, RealFftPlanner};
 use rustdct::{DctPlanner, TransformType2And3};
 use rustfft::{FftDirection, FftPlanner};
@@ -150,32 +151,33 @@ where
     let (count, shape) = shaped(input.raw_dim(), axis, |_| bins.get())?;
     let mut output = Array::zeros(shape);
     let [sampling, low, high] = [*rate, band.start, band.last].map(|frequency| frequency.get::<hertz>());
-    let cycles = |frequency: f64| frequency.abs().rem_euclid(sampling).copysign(frequency) / sampling;
     let phase = |coefficient: f64, value: f64| {
         let product = coefficient * value;
         TAU * (product.fract() + coefficient.mul_add(value, -product))
     };
-    let evaluate = |lane: &ArrayRef<T, Ix1>, bin| {
-        let shift = -cycles(zoom_frequency(band, bins.get(), bin).get::<hertz>());
-        lane.iter().enumerate().map(|(sample, &value)| value.into() * Complex::cis(phase(shift, sample as f64))).sum()
-    };
+    let evaluate = |lane: &ArrayRef<T, Ix1>, shift| lane.iter().enumerate().map(|(sample, &value)| value.into() * Complex::cis(phase(shift, sample as f64))).sum();
     let extent = low.abs().max(high.abs());
-    let imprecise = (extent - extent.next_down()) / sampling > f64::EPSILON.sqrt();
-    match (count, bins.get()) {
-        (0, _) => {}
-        (1, _) => Zip::from(input.lanes(axis)).and(output.lanes_mut(axis)).par_for_each(|lane, mut out| out.fill(lane[0].into())),
-        (..) if imprecise || bins.get() <= 2 => {
-            Zip::from(input.lanes(axis)).and(output.lanes_mut(axis)).par_for_each(|lane, out| {
-                out.into_iter().enumerate().for_each(|(bin, coefficient)| *coefficient = evaluate(&lane, bin));
+    let span = match high - low {
+        width if width.is_finite() => width / sampling,
+        _ => high / sampling - low / sampling,
+    };
+    let size = count
+        .checked_add(bins.get() - 1)
+        .and_then(usize::checked_next_power_of_two)
+        .filter(|&size| bins.get() > 2 && span.is_finite() && (extent - extent.next_down()) / sampling <= f64::EPSILON.sqrt() && Layout::array::<Complex<f64>>(size).is_ok());
+    let lanes = Zip::from(input.lanes(axis)).and(output.lanes_mut(axis));
+    match (count, size) {
+        _ if input.is_empty() => {}
+        (1, _) => lanes.par_for_each(|lane, mut out| out.fill(lane[0].into())),
+        (_, None) => {
+            let shifts = Vec::from_fn(bins.get(), |bin| -rate.cycles(zoom_frequency(band, bins.get(), bin)));
+            lanes.par_for_each(|lane, out| {
+                out.into_iter().set_from(shifts.iter().map(|&shift| evaluate(&lane, shift)));
             });
         }
-        (_, bins) => {
-            let shift = cycles(low);
-            let size = (count + (bins - 1)).next_power_of_two();
-            let span = match high - low {
-                span if span.is_finite() => span / sampling,
-                _ => high / sampling - low / sampling,
-            };
+        (_, Some(size)) => {
+            let bins = bins.get();
+            let shift = rate.cycles(band.start);
             let sweep = span / (2.0 * (bins - 1) as f64);
             let chirp = |index: usize| Complex::cis(phase(sweep, (index as f64).powi(2)));
             let mut kernel = Vec::from_fn(size, |index| match (index, size - index) {
@@ -183,16 +185,15 @@ where
                 (_, behind) if behind < count => chirp(behind),
                 _ => Complex::ZERO,
             });
-            let entry =
-                iter::once(&kernel[0]).chain(kernel[(size - count + 1)..].iter().rev()).enumerate().map(|(index, value)| value.conj() * Complex::cis(phase(-shift, index as f64))).collect::<Vec<_>>();
+            let entry = Vec::from_fn(count, |index| kernel[(size - index) % size].conj() * Complex::cis(phase(-shift, index as f64)));
             let exit = kernel[..bins].iter().map(Complex::conj).collect::<Vec<_>>();
             let mut planner = FftPlanner::new();
             let [forward, inverse] = [FftDirection::Forward, FftDirection::Inverse].map(|direction| planner.plan_fft(size, direction));
             let scratch_len = forward.get_inplace_scratch_len().max(inverse.get_inplace_scratch_len());
-            forward.process(&mut kernel);
+            forward.process_with_scratch(&mut kernel, &mut vec![Complex::ZERO; scratch_len]);
             let scale = (size as f64).recip();
             kernel.iter_mut().for_each(|weight| *weight *= scale);
-            Zip::from(input.lanes(axis)).and(output.lanes_mut(axis)).into_par_iter().for_each_init(
+            lanes.into_par_iter().for_each_init(
                 || (vec![Complex::ZERO; size], vec![Complex::ZERO; scratch_len]),
                 |(values, scratch), (lane, out)| {
                     values[..count].iter_mut().set_from(iter::zip(lane, &entry).map(|(&sample, &weight)| sample.into() * weight));
@@ -222,20 +223,26 @@ pub fn resample(series: &Series, rate: Rate) -> Result<Series, SpectraError> {
             let forward = planner.plan_fft_forward(len);
             let inverse = planner.plan_fft_inverse(target);
             let mut time = Vec::with_capacity(len.max(target));
-            time.extend(series.samples.iter().copied());
+            let peak = series.samples.peak();
+            let amplitude = match peak {
+                peak if peak > f64::MAX / (2.0 * len as f64) || (peak > 0.0 && peak < f64::MIN_POSITIVE * len as f64) => peak,
+                _ => 1.0,
+            };
+            time.extend(series.samples.iter().map(|sample| sample / amplitude));
             let mut bins = vec![Complex::ZERO; forward.complex_len().max(inverse.complex_len())];
             let mut scratch = vec![Complex::ZERO; forward.get_scratch_len().max(inverse.get_scratch_len())];
             forward.process_with_scratch(&mut time, &mut bins[..forward.complex_len()], &mut scratch)?;
             let bins = &mut bins[..inverse.complex_len()];
             normalize_half(bins, target, (len as f64).recip());
             let shared = target.min(len);
-            shared.is_multiple_of(2).then(|| &mut bins[shared / 2]).into_iter().for_each(|bin| match order {
-                Ordering::Less => *bin *= 2.0,
-                Ordering::Greater => *bin *= 0.5,
-                Ordering::Equal => {}
-            });
+            match (shared % 2, order) {
+                (0, Ordering::Less) => bins[shared / 2] *= 2.0,
+                (0, Ordering::Greater) => bins[shared / 2] *= 0.5,
+                _ => {}
+            }
             time.resize(target, 0.0);
             inverse.process_with_scratch(bins, &mut time, &mut scratch)?;
+            time.iter_mut().for_each(|sample| *sample *= amplitude);
             time.shrink_to_fit();
             Samples::try_new(time.into()).map(|samples| Series { rate: actual_rate, samples })
         }
@@ -287,19 +294,26 @@ fn complex<D>(array: &mut ArrayRef<Complex<f64>, D>, axes: impl IntoIterator<Ite
 where D: Dimension {
     let mut planner = FftPlanner::new();
     let shape = array.raw_dim();
-    let normalize: fn(&mut [Complex<f64>]) = match direction {
-        FftDirection::Forward => |_| (),
-        FftDirection::Inverse => |lane| {
-            let scale = (lane.len() as f64).recip();
-            lane.iter_mut().for_each(|coefficient| *coefficient *= scale);
-        },
+    let empty = array.is_empty();
+    let normalize: fn(&mut [Complex<f64>], f64) = match direction {
+        FftDirection::Forward => |_, _| (),
+        FftDirection::Inverse => |values, scale| values.iter_mut().for_each(|coefficient| *coefficient *= scale),
     };
-    axes.into_iter().map(|axis| (axis, shape[axis.index()])).filter(|&(_, len)| len > 1).for_each(|(axis, len)| {
+    axes.into_iter().map(|axis| (axis, shape[axis.index()])).filter(|&(_, len)| len > 1 && !empty).for_each(|(axis, len)| {
         let plan = planner.plan_fft(len, direction);
-        inplace(array, axis, plan.get_inplace_scratch_len(), |lane, scratch| {
-            normalize(lane);
-            plan.process_with_scratch(lane, scratch);
-        });
+        let scratch_len = plan.get_inplace_scratch_len();
+        let scale = (len as f64).recip();
+        let transform = |values: &mut [Complex<f64>], scratch: &mut [Complex<f64>]| {
+            normalize(values, scale);
+            plan.process_with_scratch(values, scratch);
+        };
+        match (array.stride_of(axis) == 1).then(|| array.as_slice_memory_order_mut()).flatten() {
+            Some(values) => {
+                let batch = (values.len() / len).div_ceil(rayon::current_num_threads()).max(1) * len;
+                values.par_chunks_mut(batch).for_each_init(|| vec![Complex::ZERO; scratch_len], |scratch, batch| transform(batch, scratch));
+            }
+            None => inplace(array, axis, scratch_len, transform),
+        }
     });
 }
 

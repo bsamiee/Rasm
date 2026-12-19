@@ -1,6 +1,6 @@
 use core::{convert, iter};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use color::{AlphaColor, Rgba8, Srgb};
 use data_encoding::{HEXLOWER, HEXUPPER, HEXUPPER_PERMISSIVE};
@@ -17,7 +17,7 @@ use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
 use validated::Validated;
-use xot::{Node, Xot};
+use xot::Node;
 use zip::CompressionMethod;
 
 use crate::markup::REFERENCE;
@@ -181,7 +181,7 @@ impl Codec for Image {
         writer.file(&name, content, Some(held), CompressionMethod::Stored)
     }
 
-    fn present(xot: &Xot, node: Node) -> bool { holds_text(xot, node) }
+    fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { holds_text(reader.xot, node).then(|| Self::read(reader, node)) }
 }
 
 codec! {
@@ -245,7 +245,17 @@ impl Simple for PositiveLength {
 
 impl Simple for AlphaColor<Srgb> {
     fn decode(text: &str) -> Result<Self, BcfError> {
-        let bytes = HEXUPPER_PERMISSIVE.decode(text.as_bytes()).map_err(|source| BcfError::Encoded { alphabet: Alphabet::Hex, text: text.into(), source })?;
+        let encoding = &HEXUPPER_PERMISSIVE;
+        let error = |source| BcfError::Encoded { alphabet: Alphabet::Hex, text: text.into(), source };
+        let length = encoding.decode_len(text.len()).map_err(error)?;
+        let mut channels = [0; 4];
+        let bytes = match channels.get_mut(..length) {
+            Some(output) => {
+                let written = encoding.decode_mut(text.as_bytes(), output).map_err(|partial| error(partial.error))?;
+                Cow::Borrowed(&output[..written])
+            }
+            None => Cow::Owned(encoding.decode(text.as_bytes()).map_err(error)?),
+        };
         match bytes[..] {
             [r, g, b] => Ok(Self::from_rgb8(r, g, b)),
             [alpha, r, g, b] => Ok(Self::from_rgba8(r, g, b, alpha)),
@@ -280,15 +290,13 @@ impl Codec for Camera {
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { placement, projection, aspect_ratio } = self;
-        let camera = writer.append(node, match projection {
-            Projection::Orthogonal(_) => ORTHOGONAL_CAMERA,
-            Projection::Perspective(_) => PERSPECTIVE_CAMERA,
-        })?;
+        let (camera, field, value) = match projection {
+            Projection::Orthogonal(scale) => (ORTHOGONAL_CAMERA, VIEW_TO_WORLD_SCALE, scale.encode()),
+            Projection::Perspective(angle) => (PERSPECTIVE_CAMERA, FIELD_OF_VIEW, angle.encode()),
+        };
+        let camera = writer.append(node, camera)?;
         place(writer, camera, CAMERA, placement)?;
-        match projection {
-            Projection::Orthogonal(scale) => writer.element(camera, &[], VIEW_TO_WORLD_SCALE, scale),
-            Projection::Perspective(angle) => writer.element(camera, &[], FIELD_OF_VIEW, angle),
-        }?;
+        writer.text(camera, field, &value)?;
         writer.element(camera, &[], ASPECT_RATIO, aspect_ratio)
     }
 }
@@ -363,23 +371,36 @@ impl Components {
             iter::chain(identity.copied().map(Either::Left), tool.map(Either::Right))
         }
 
-        fn keyed(listed: &[Component]) -> HashSet<Either<IfcGuid, &Text>> { listed.iter().flat_map(|component| identities(&component.reference)).collect() }
+        #[derive(Default)]
+        struct Style {
+            selected: bool,
+            exception: bool,
+            color: Option<(usize, AlphaColor<Srgb>)>,
+        }
+
         let Self { selection, visibility, coloring } = self;
-        let selected = keyed(selection);
-        let exceptions = visibility.as_ref().map(|stated| (stated, keyed(&stated.exceptions)));
-        let colors = coloring
+        let mut indexed = HashMap::<_, Style>::new();
+        selection.iter().flat_map(|component| identities(&component.reference)).for_each(|identity| indexed.entry(identity).or_default().selected = true);
+        visibility
+            .iter()
+            .flat_map(|visibility| &visibility.exceptions)
+            .flat_map(|component| identities(&component.reference))
+            .for_each(|identity| indexed.entry(identity).or_default().exception = true);
+        coloring
             .iter()
             .enumerate()
-            .rev()
             .flat_map(|(order, colored)| colored.components.iter().flat_map(|component| identities(&component.reference)).map(move |identity| (identity, (order, colored.color))))
-            .collect::<HashMap<_, _>>();
+            .for_each(|(identity, color)| {
+                indexed.entry(identity).or_default().color.get_or_insert(color);
+            });
         move |reference, hint| {
-            let found = || reference.into_iter().flat_map(identities);
-            let matched = |set: &HashSet<_>| found().any(|identity| set.contains(&identity));
-            exceptions
-                .as_ref()
-                .is_none_or(|(stated, listed)| stated.shows(hint) != matched(listed))
-                .then(|| Presentation { selected: matched(&selected), color: found().filter_map(|identity| colors.get(&identity)).min_by_key(|&(order, _)| order).map(|&(_, color)| color) })
+            let matched = reference.into_iter().flat_map(identities).filter_map(|identity| indexed.get(&identity));
+            let Style { selected, exception, color } = matched.fold(Style::default(), |held, found| Style {
+                selected: held.selected || found.selected,
+                exception: held.exception || found.exception,
+                color: iter::chain(held.color, found.color).min_by_key(|(order, _)| *order),
+            });
+            visibility.as_ref().is_none_or(|stated| stated.shows(hint) != exception).then_some(Presentation { selected, color: color.map(|(_, color)| color) })
         }
     }
 }
@@ -387,10 +408,15 @@ impl Components {
 impl Visibility {
     #[must_use]
     pub fn from_components(default: bool, visible: impl IntoIterator<Item = (Component, Option<ViewSetupHint>)>, hidden: impl IntoIterator<Item = (Component, Option<ViewSetupHint>)>) -> Self {
-        let (view_setup_hints, mut exceptions) =
-            if default { (visible.into_iter().filter_map(|(_, hint)| hint).collect(), Vec::new()) } else { (BTreeSet::new(), visible.into_iter().map(|(component, _)| component).collect()) };
+        let (view_setup_hints, mut exceptions): (BTreeSet<_>, Vec<_>) = visible
+            .into_iter()
+            .filter_map(|(component, hint)| match hint {
+                _ if !default => Some(Either::Right(component)),
+                hint => hint.map(Either::Left),
+            })
+            .partition_map(convert::identity);
         let stated = Self { default, view_setup_hints, exceptions: Vec::new() };
-        exceptions.extend(hidden.into_iter().filter(|&(_, hint)| stated.shows(hint)).map(|(component, _)| component));
+        exceptions.extend(hidden.into_iter().filter_map(|(component, hint)| stated.shows(hint).then_some(component)));
         Self { exceptions, ..stated }
     }
 

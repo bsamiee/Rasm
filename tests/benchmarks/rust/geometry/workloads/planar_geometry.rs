@@ -10,7 +10,7 @@ use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_planar_geometry::Region;
 use rasm_planar_geometry::offsets::offset_region;
 use rasm_planar_geometry::paths::{Closure, Polyline, Station, intersections};
-use rasm_planar_geometry::tessellation::{Triangulation, voronoi};
+use rasm_planar_geometry::tessellation::{Triangulation, Voronoi};
 use spade::RefinementParameters;
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
@@ -81,13 +81,6 @@ struct Islands {
     boundary: Region,
     sites: Vec<Point2<f64>>,
     refinement: Option<RefinementParameters<f64>>,
-    grid: u32,
-}
-
-struct Cells {
-    boundary: Region,
-    sites: Vec<Point2<f64>>,
-    area: f64,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -114,8 +107,6 @@ fn comb(teeth: u32, [dx, dy]: [f64; 2]) -> impl Iterator<Item = Point2<f64>> {
     )
     .map(move |[x, y]| Point2::new(x + dx, y + dy))
 }
-
-fn zigzag(index: u32) -> f64 { if index.is_multiple_of(2) { 1.0 } else { -1.0 } }
 
 fn covered(reach: f64) -> bool { ANNULI.iter().any(|&[outer, inner]| (inner..=outer).contains(&reach)) }
 
@@ -198,15 +189,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         iproduct!(Density::VARIANTS, [1_000_u32, 100_000]),
         |(&density, segments)| Id::new("segment-intersections", density.into(), Size::new(u64::from(segments), "segments")),
         |(&density, segments)| {
-            let right: fn(u32) -> f64 = match density {
-                Density::Sparse => |index| 2.5_f64.mul_add((TAU * (f64::from(index) + 0.5) / 64.0).cos(), zigzag(index)),
-                Density::Dense => |index| -zigzag(index),
+            let right: fn(f64, f64) -> f64 = match density {
+                Density::Sparse => |along, left| 2.5_f64.mul_add((TAU * (along + 0.5) / 64.0).cos(), left),
+                Density::Dense => |_, left| -left,
             };
-            let (lefts, rights): (Vec<_>, Vec<_>) = (0..=segments / 2)
-                .map(|index| {
-                    let along = f64::from(index);
-                    ((Point2::new(along, zigzag(index)), 0.0), (Point2::new(along, right(index)), 0.0))
-                })
+            let (lefts, rights): (Vec<_>, Vec<_>) = iter::zip((0..=segments / 2).map(f64::from), [1.0, -1.0].into_iter().cycle())
+                .map(|(along, left)| ((Point2::new(along, left), 0.0), (Point2::new(along, right(along, left)), 0.0)))
                 .unzip();
             let expected = iter::zip(lefts.array_windows::<2>(), rights.array_windows::<2>())
                 .map(|([(left_start, _), (left_end, _)], [(right_start, _), (right_end, _)])| (left_start, left_end, [right_start.y - left_start.y, right_end.y - left_end.y]))
@@ -245,12 +233,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Meshing::NestedHoles => None,
                 Meshing::Refined => Some(RefinementParameters::new().with_max_allowed_area(0.25)),
             };
-            Islands { boundary, sites, refinement, grid }
+            Islands { boundary, sites, refinement }
         },
         |input| Triangulation::new(&input.boundary, &input.sites, TOLERANCE, input.refinement.clone()),
         |input, output| {
             let triangulation = output.as_ref().or_refuse("triangulation refused")?;
-            let (points, triangles, islands) = (&triangulation.vertices, &triangulation.triangles, input.grid.pow(2).strict_cast::<usize>());
+            let (points, triangles, islands) = (&triangulation.vertices, &triangulation.triangles, input.sites.len() / OFFSETS.len());
             let area = triangles
                 .iter()
                 .map(|triangle| {
@@ -265,7 +253,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::near(area, ANNULI.iter().map(|&[outer, inner]| 4.0 * outer.mul_add(outer, -inner * inner)).sum::<f64>() * islands as f64, 1.0e-6, "triangulated area")?;
             let edges = triangles.iter().flat_map(|&[first, second, third]| [[first, second], [second, third], [third, first]]).map(|[from, to]| (from.min(to), from.max(to))).unique().count();
             Refused::equal(points.len().cast_signed() - edges.cast_signed() + triangles.len().cast_signed(), 0, "Euler characteristic of the annuli")?;
-            Refused::equal(triangulation.sites.len(), OFFSETS.len() * islands, "classified sites")?;
+            Refused::equal(triangulation.sites.len(), input.sites.len(), "classified sites")?;
             Refused::unless(
                 iter::zip(&triangulation.sites, &input.sites).zip(OFFSETS.into_iter().cycle()).all(|((actual, target), offset)| match (actual, covered(offset)) {
                     (Some(index), true) => (points[*index] - target).norm() <= 1.0e-9,
@@ -290,18 +278,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |count| {
             let side = f64::from(count).sqrt();
             let mut rng = ChaCha8Rng::seed_from_u64(42);
-            Cells {
-                boundary: must(Region::new([(rectangle(Point2::origin(), Point2::new(side, side)), [rectangle(Point2::from([side / 3.0; 2]), Point2::from([2.0 * side / 3.0; 2]))])], TOLERANCE)),
-                sites: iter::repeat_with(|| Point2::new(rng.random_range(0.0..side), rng.random_range(0.0..side))).take(count.strict_cast::<usize>()).collect(),
-                area: f64::from(count) * 8.0 / 9.0,
-            }
+            let boundary = must(Region::new([(rectangle(Point2::origin(), Point2::new(side, side)), [rectangle(Point2::from([side / 3.0; 2]), Point2::from([2.0 * side / 3.0; 2]))])], TOLERANCE));
+            let sites = iter::repeat_with(|| Point2::new(rng.random_range(0.0..side), rng.random_range(0.0..side))).take(count.strict_cast::<usize>()).collect_vec();
+            (boundary, sites)
         },
-        |input| voronoi(&input.sites, &input.boundary, TOLERANCE),
-        |input, output| {
+        |(boundary, sites)| Voronoi::new(sites).and_then(|voronoi| voronoi.clip(boundary, TOLERANCE)),
+        |(_, sites), output| {
             let found = output.as_ref().or_refuse("voronoi refused")?;
-            Refused::equal(found.len(), input.sites.len(), "one cell per site")?;
-            Refused::near(found.iter().map(Region::area).sum(), input.area, 1.0e-6 * input.area, "cell areas against the clipped region's")?;
-            Ok(digest([found.iter().filter(|cell| !cell.polygons().is_empty()).count().strict_cast::<u64>().to_le_bytes()]))
+            let area = sites.len() as f64 * 8.0 / 9.0;
+            Refused::equal(found.len(), sites.len(), "one cell per site")?;
+            Refused::near(found.iter().map(Region::area).sum(), area, 1.0e-6 * area, "cell areas against the clipped region's")?;
+            Ok(digest([found.iter().filter(|cell| !cell.is_empty()).count().strict_cast::<u64>().to_le_bytes()]))
         },
     ))
 }

@@ -8,6 +8,7 @@ use clap::Parser;
 use clap::builder::Styles;
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 use futures::stream;
+use rasm_bench_terminal::keys::{DIGITS, READY, UNBOUND};
 use rasm_cli::tui::{Action, Binding, Effects, Input, Program, ScreenError};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -16,9 +17,7 @@ use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
 use xxhash_rust::xxh3::Xxh3Default;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REPORT: u16 = u16::MAX;
+const REPORT: u16 = UNBOUND + 1;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -71,15 +70,15 @@ impl Program for Session {
                 self.dispatched.reset();
             }
             Input::Action(action) => self.dispatched.update(&action.to_le_bytes()),
-            Input::Event(Event::Key(key)) if key.is_press() => self.dispatched.update(&(REPORT - 1).to_le_bytes()),
+            Input::Event(Event::Key(key)) if key.is_press() => self.dispatched.update(&UNBOUND.to_le_bytes()),
             Input::Event(_) | Input::Item(()) | Input::Tick(_) | Input::End => {}
         }
         ControlFlow::Continue(())
     }
 
     fn view(&mut self, frame: &mut Frame<'_>, area: Rect, _styles: &Styles) {
-        frame.render_widget(Paragraph::new("keys-ready"), area);
-        self.failure = self.report.take().and_then(|digest| writeln!(io::stderr(), "{digest:016x}").err()).or(self.failure.take());
+        frame.render_widget(Paragraph::new(READY), area);
+        self.failure = self.report.take().and_then(|digest| writeln!(io::stderr(), "{digest:0DIGITS$x}").err()).or(self.failure.take());
     }
 }
 

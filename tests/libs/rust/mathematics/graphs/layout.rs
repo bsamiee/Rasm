@@ -9,7 +9,8 @@ use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn extent(width: f64, height: f64) -> Result<Extent, Failure> { Extent::try_new(Size::new(width, height)).map_err(|_| Failure::Missing(Location::caller())) }
+#[track_caller]
+fn extent(width: f64, height: f64) -> Result<Extent, Failure> { Extent::try_new(Size::new(width, height)).or(Err(Failure::Missing(Location::caller()))) }
 
 fn node(width: f64, height: f64) -> Result<Node, Failure> { Ok(Node { extent: extent(width, height)?, .. }) }
 
@@ -20,7 +21,8 @@ fn graph(count: usize, edges: impl IntoIterator<Item = (usize, usize)>) -> Resul
 #[track_caller]
 fn encloses(outer: Rect, inner: impl IntoIterator<Item = Rect>) {
     const EPSILON: f64 = 1.0e-7;
-    let outside = inner.into_iter().filter(|&inner| !(outer.is_finite() && inner.is_finite() && outer.inflate(EPSILON, EPSILON).contains_rect(inner))).collect::<Vec<_>>();
+    let inflated = outer.inflate(EPSILON, EPSILON);
+    let outside = inner.into_iter().filter(|&inner| !(outer.is_finite() && inner.is_finite() && inflated.contains_rect(inner))).collect::<Vec<_>>();
     assert!(outside.is_empty(), "{outer:?} must enclose {outside:?}");
 }
 

@@ -54,13 +54,12 @@ fn usd_row_vector_transform_mesh_and_curve_are_encoded_in_wire_coordinates() -> 
     let subject = path("Box")?;
     let geometry = node(subject.clone(), [("usd::xformop", json!({ "transform": wire_transform })), ("usd::usdgeom::mesh", wire_mesh.clone()), ("usd::usdgeom::basiscurves", wire_curve)]);
     let model = geometry_model("g", DataType::Blob, DataType::Blob, vec![geometry])?;
-    let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let (mesh, triangles, polyline) = match &insts {
-        deref!(
-            [mesh @ Instance { shape: Shape::Mesh(triangles), .. }, Instance { shape: Shape::Curve(polyline), .. }]
-            | [Instance { shape: Shape::Curve(polyline), .. }, mesh @ Instance { shape: Shape::Mesh(triangles), .. }]
-        ) => Ok((mesh, triangles, polyline)),
-        _ => Err(Location::caller()),
+    let [first, second]: [Instance; 2] = instances(&model, None, TriMeshFlags::empty())?.try_into().map_err(|_| Location::caller())?;
+    let (mesh, triangles, polyline) = match (&first.shape, &second.shape) {
+        (Shape::Mesh(triangles), Shape::Curve(polyline)) => Ok((&first, triangles, polyline)),
+        (Shape::Curve(polyline), Shape::Mesh(triangles)) => Ok((&second, triangles, polyline)),
+        (Shape::Mesh(_), Shape::Mesh(_) | Shape::Points(_)) | (Shape::Curve(_), Shape::Curve(_) | Shape::Points(_)) | (Shape::Points(_), Shape::Mesh(_) | Shape::Curve(_) | Shape::Points(_)) =>
+            Err(Location::caller()),
     }?;
     let moved = mesh.placement.world.transform_point(&Point3::new(2.0, 3.0, 4.0));
     assert_abs_diff_eq!((moved - Point3::new(7.0, 22.0, 34.0)).norm(), 0.0, epsilon = 1.0e-12);

@@ -11,6 +11,8 @@ use rmcp::transport::DynamicTransportError;
 use serde::{Serialize, Serializer};
 use tokio::time;
 
+use crate::command::LaunchError;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize, derive_more::Display, derive_more::Error)]
@@ -25,22 +27,14 @@ pub(super) enum RouteRefusal {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Serialize, thiserror::Error)]
-#[error("{status}{}", fmt::from_fn(|formatter| match stderr {
-    deref!([]) => Ok(()),
-    deref!([line]) => write!(formatter, "\nstderr: {line}"),
-    lines => {
-        formatter.write_str("\nstderr:")?;
-        lines.iter().try_for_each(|line| write!(formatter, "\n  {line}"))
-    }
-}))]
-pub(super) struct Exit {
-    pub(super) status: Box<str>,
-    pub(super) stderr: Vec<Box<str>>,
-}
-
-#[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
 pub(super) enum Cause {
+    #[error("launch failed: {}", Report::new(reason))]
+    Launch {
+        #[serde(serialize_with = "reported")]
+        #[source]
+        reason: LaunchError,
+    },
     #[error("handshake refused: {}", Report::new(reason))]
     Handshake {
         #[serde(serialize_with = "reported")]
@@ -53,18 +47,23 @@ pub(super) enum Cause {
         #[serde(serialize_with = "reported")]
         reason: Arc<DynamicTransportError>,
     },
-    #[error(transparent)]
-    Exited(Exit),
+    #[error("{status}{}", fmt::from_fn(|formatter| match stderr.as_slice() {
+        [] => Ok(()),
+        [line] => write!(formatter, "\nstderr: {line}"),
+        lines => {
+            formatter.write_str("\nstderr:")?;
+            lines.iter().try_for_each(|line| write!(formatter, "\n  {line}"))
+        }
+    }))]
+    Exited { status: String, stderr: Vec<Box<str>> },
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
 pub(super) enum ProxyError<'cause> {
-    #[error("server connection lost")]
-    Lost,
     #[error("{method} unrouted: {reason}")]
     Unrouted { method: String, reason: RouteRefusal },
-    #[error("{outage}: {}", cause.iter().format(", "))]
+    #[error("{outage}{}", fmt::from_fn(|formatter| match cause { [] => Ok(()), _ => write!(formatter, ": {}", cause.iter().format(", ")) }))]
     #[serde(untagged)]
     Unavailable {
         #[serde(rename = "_tag")]
@@ -84,15 +83,15 @@ pub(super) enum Outage {
 impl Remedy for ProxyError<'_> {
     fn next(&self) -> Option<Next> {
         match self {
-            Self::Unavailable { .. } | Self::Lost | Self::Unrouted { reason: RouteRefusal::CallerAmbiguous, .. } => Some(Next::Retry),
-            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } => None,
+            Self::Unavailable { outage: Outage::Down, .. } | Self::Unrouted { reason: RouteRefusal::CallerAmbiguous, .. } => Some(Next::Retry),
+            Self::Unavailable { outage: Outage::Dropped, .. } | Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } => None,
         }
     }
 
     fn code(&self) -> ErrorCode {
         match self {
             Self::Unrouted { .. } => ErrorCode::METHOD_NOT_FOUND,
-            Self::Unavailable { .. } | Self::Lost => ErrorCode::INTERNAL_ERROR,
+            Self::Unavailable { .. } => ErrorCode::INTERNAL_ERROR,
         }
     }
 }

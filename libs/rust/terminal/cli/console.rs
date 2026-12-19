@@ -1,6 +1,8 @@
+use core::mem::DropGuard;
 use core::pin::pin;
 use std::{io, process};
 
+use anstream::AutoStream;
 use clap::{CommandFactory, FromArgMatches};
 use crossterm::terminal;
 use futures::future::{Either, select};
@@ -13,6 +15,7 @@ use rasm_telemetry::process::{Layer, Program};
 use serde::Serialize;
 use sysexits::ExitCode;
 use tokio::runtime::Builder;
+use tokio::task::JoinError;
 use tracing_indicatif::filter::{IndicatifFilter, hide_indicatif_span_fields};
 use tracing_indicatif::{IndicatifLayer, suspend_tracing_indicatif};
 use tracing_subscriber::fmt::format::DefaultFields;
@@ -33,7 +36,10 @@ pub enum EncodingError {
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {
     #[error("cannot write rows")]
-    Write { source: io::Error },
+    Write {
+        #[from]
+        source: io::Error,
+    },
     #[error("cannot encode row {row}")]
     Encode { row: usize, source: EncodingError },
     #[error("cannot write row {row}, column `{name}` is outside the CSV header")]
@@ -42,6 +48,8 @@ pub enum OutputError {
     Pager(#[from] MinusError),
     #[error(transparent)]
     Prompt(#[from] InquireError),
+    #[error("console worker ended")]
+    Worker(#[source] JoinError),
 }
 
 impl From<OutputError> for ExitCode {
@@ -52,7 +60,7 @@ impl From<OutputError> for ExitCode {
             OutputError::Pager(_) => Self::IoErr,
             OutputError::Prompt(InquireError::NotTTY) => Self::NoInput,
             OutputError::Prompt(InquireError::InvalidConfiguration(_)) => Self::Software,
-            OutputError::Prompt(InquireError::OperationCanceled | InquireError::OperationInterrupted) => Self::TempFail,
+            OutputError::Worker(_) | OutputError::Prompt(InquireError::OperationCanceled | InquireError::OperationInterrupted) => Self::TempFail,
         }
     }
 }
@@ -67,7 +75,7 @@ where E: From<OutputError>
 
 pub async fn prompt<T>(ask: impl FnOnce() -> InquireResult<T> + Send + 'static) -> Result<T, OutputError>
 where T: Send + 'static {
-    crate::worker::blocking(move || suspend_tracing_indicatif(ask)).await.map_err(OutputError::Prompt)
+    crate::worker::blocking(move || suspend_tracing_indicatif(ask)).await.map_err(OutputError::Worker)?.map_err(OutputError::Prompt)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -87,12 +95,15 @@ where
         stderr,
         progress.with_filter(IndicatifFilter::new(false)).and_then(layer),
         |Augmented { args, .. }| runtime(args),
-        async move |Invocation { args: Augmented { options, args }, executable, styles, folders, filter, parent, settings, export }, mut signals| {
+        async move |invocation, mut signals| {
+            let Augmented { options, args } = invocation.args;
+            let invocation = Invocation { args, ..invocation };
             crate::worker::blocking(move || {
-                inquire::set_global_render_config(theme::prompts(&styles));
-                let header = *styles.get_header();
+                let _restore_prompts = DropGuard::new(inquire::Text::new("").render_config, inquire::set_global_render_config);
+                inquire::set_global_render_config(theme::prompts(&invocation.styles, AutoStream::choice(&io::stderr())));
+                let header = *invocation.styles.get_header();
                 let initial_raw = terminal::is_raw_mode_enabled().ok();
-                let outcome = match executor::block_on(select(pin!(work(Invocation { args, executable, styles, folders, filter, parent, settings, export })), signals.next())) {
+                let outcome = match executor::block_on(select(pin!(work(invocation)), signals.next())) {
                     Either::Left((Ok(items), next)) => formats::written(options, header, stdout, pin!(items).take_until(next)),
                     Either::Left((Err(failures), _)) => Err(failures),
                     Either::Right(_) => Ok(ExitCode::TempFail),
@@ -102,6 +113,7 @@ where
                 outcome.map_or_else(Validated::Fail, Validated::Good).map2(Validated::from(cooked.map_err(|source| E::from(OutputError::Prompt(InquireError::IO(source))))), |status, ()| status).ok()
             })
             .await
+            .map_err(OutputError::Worker)?
         },
     )
 }

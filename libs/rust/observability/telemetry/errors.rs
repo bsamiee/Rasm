@@ -4,6 +4,8 @@ use nonempty_collections::NEVec;
 use opentelemetry_otlp::ExporterBuildError;
 use opentelemetry_sdk::error::OTelSdkError;
 #[cfg(feature = "process")]
+use tracing::subscriber::SetGlobalDefaultError;
+#[cfg(feature = "process")]
 use tracing_subscriber::{filter::ParseError, reload};
 
 use crate::export::Signal;
@@ -22,13 +24,13 @@ pub enum ObservabilityError {
     Scope { scope: &'static str, source: ParseError },
     #[cfg(feature = "process")]
     #[error(transparent)]
-    Reload(reload::Error),
+    Reload(#[from] reload::Error),
     #[cfg(feature = "process")]
     #[error("cannot install tracing subscriber, one is installed")]
-    Dispatch,
+    Dispatch(#[source] SetGlobalDefaultError),
     #[cfg(feature = "process")]
     #[error("cannot forward log records, a logger is installed")]
-    Forward,
+    Forward(#[source] log::SetLoggerError),
     #[cfg(feature = "process")]
     #[error("log target `file` has no folder, pass a log folder")]
     Folder,
@@ -43,7 +45,7 @@ impl From<ObservabilityError> for sysexits::ExitCode {
             ObservabilityError::Provider { source: OTelSdkError::Timeout(_), .. } => Self::TempFail,
             ObservabilityError::Provider { source: OTelSdkError::InternalFailure(_), .. } => Self::Unavailable,
             #[cfg(feature = "process")]
-            ObservabilityError::Scope { .. } | ObservabilityError::Reload(_) | ObservabilityError::Dispatch | ObservabilityError::Forward => Self::Software,
+            ObservabilityError::Scope { .. } | ObservabilityError::Reload(_) | ObservabilityError::Dispatch(_) | ObservabilityError::Forward(_) => Self::Software,
             #[cfg(feature = "process")]
             ObservabilityError::Folder => Self::Config,
         }

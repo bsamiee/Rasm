@@ -1,7 +1,8 @@
 use core::f64::consts::FRAC_1_SQRT_2;
+use core::iter;
 
 use itertools::Itertools as _;
-use kurbo::{BezPath, Circle, Line, ParamCurve as _, ParamCurveArclen as _, PathSeg, Point, Shape as _, Triangle, Vec2};
+use kurbo::{BezPath, Circle, Line, ParamCurve as _, PathSeg, Point, Shape as _, Triangle, Vec2};
 use linesweeper::FillRule;
 use rasm_drawing::Element;
 use rasm_drawing::strokes::Pen;
@@ -11,7 +12,7 @@ use uom::si::f64::Angle;
 
 use crate::errors::{DraftingError, Geometry};
 use crate::graphics::{filled, oriented, stroked};
-use crate::paths::{measured, polyline};
+use crate::paths::{measured, parameter, polyline};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -80,9 +81,9 @@ pub(crate) fn terminated(terminator: &Terminator, head: Head, tip: Point, toward
 pub(crate) fn tipped(terminator: &Terminator, head: Head, segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPositiveFinite) -> Result<Element, DraftingError> {
     let accuracy = tolerance.get();
     let reach = terminator.size.get().max(accuracy);
-    let mut segments = measured(segments, accuracy).peekable();
-    let &(initial, ..) = segments.peek().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-    let (segment, start, end) = segments.find_or_last(|&(_, _, end)| end >= reach).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-    let base = segment.eval(segment.inv_arclen((reach - start).min(end - start), accuracy));
-    terminated(terminator, head, initial.start(), initial.start() - base, tolerance)
+    let mut segments = measured(segments, accuracy);
+    let first @ (initial, ..) = segments.next().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+    let span @ (segment, ..) = iter::once(first).chain(segments).find_or_last(|&(_, _, end)| end >= reach).unwrap_or(first);
+    let tip = initial.start();
+    terminated(terminator, head, tip, tip - segment.eval(parameter(span, reach, accuracy)), tolerance)
 }

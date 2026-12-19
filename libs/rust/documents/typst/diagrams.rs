@@ -1,5 +1,6 @@
 use core::ops::{ControlFlow, DerefMut};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use itertools::Itertools as _;
 use merman::{RenderError, RenderEvidence, Renderer, SvgOutput, SvgRequest};
@@ -77,27 +78,20 @@ where
         }
     }
     let module = project.main.get().map(|path| path.with_extension("mermaid.typ")).intern();
-    let compile = |world: &mut Project<F>, rows: &BTreeMap<String, &str>| {
-        let table = rows.iter().format_with("", |(text, path), row| row(&format_args!("({}, {}),", text.repr(), path.repr())));
-        let text = format!(
-            "#let diagrams = ({table}).to-dict()\n\
-             #let mermaid(body, ..options) = {{\n  \
-             show raw.where(lang: \"mermaid\"): it => if it.text in diagrams {{ image(diagrams.at(it.text), alt: it.text, ..options) }} else {{ it }}\n  \
-             body\n\
-             }}\n"
-        );
-        world.files.loader_mut().diagrams.insert(module, Bytes::from_string(text));
-        world.files.reset();
-        crate::compilation::compile::<T>(&*world)
-    };
     let mut visited = HashSet::from([module]);
     project.files.loader_mut().diagrams.clear();
-    let mut settled = HashSet::new();
-    let mut rows = BTreeMap::new();
+    let mut diagrams_by_text = BTreeMap::<String, (FileId, OnceLock<Result<(Bytes, RenderEvidence), Arc<RenderError>>>)>::new();
     let mut evidence = Vec::new();
     let mut errors = Vec::new();
     let output = resolve(&mut || {
-        let output = compile(project, &rows);
+        let rows = diagrams_by_text.iter().filter_map(|(text, (id, outcome))| match outcome.get() {
+            Some(Ok(_)) => Some((text.as_str(), id.vpath().get_with_slash())),
+            Some(Err(_)) | None => None,
+        });
+        project.revise_files(|files: &mut Files| {
+            files.diagrams.insert(module, module_source(rows));
+        });
+        let output = crate::compilation::compile::<T>(project);
         let sources = project.files.dependencies().1.filter(|&id| visited.insert(id)).collect::<Vec<_>>();
         let pending = sources
             .into_iter()
@@ -109,23 +103,45 @@ where
                     Vec::new()
                 }
             })
-            .filter(|(id, _)| settled.insert(*id))
+            .unique_by(|(id, _)| *id)
             .collect::<Vec<_>>();
-        let diagrams = &mut project.files.loader_mut().diagrams;
-        let before = diagrams.len();
-        pending.into_par_iter().map(|(id, text)| (id, render(renderer, request, control, &text).map(SvgOutput::into_parts), text)).collect::<Vec<_>>().into_iter().for_each(|(id, outcome, text)| {
-            match outcome {
-                Ok((svg, report)) => {
-                    diagrams.insert(id, Bytes::from_string(svg));
-                    rows.entry(text).or_insert(id.get().vpath().get_with_slash());
-                    evidence.push((id, report));
-                }
-                Err(source) => errors.push(TypstError::Diagram { path: id.vpath().clone(), source: Box::new(source) }),
-            }
+        pending.iter().for_each(|(id, text)| {
+            diagrams_by_text.entry(text.clone()).or_insert_with(|| (*id, OnceLock::new()));
         });
-        (before == diagrams.len()).then_some(output).map_or(ControlFlow::Continue(()), ControlFlow::Break)
+        let before = evidence.len();
+        let diagrams = &mut project.files.loader_mut().diagrams;
+        pending
+            .into_par_iter()
+            .map(|(id, text)| {
+                let (_, outcome) = &diagrams_by_text[&text];
+                (id, outcome.get_or_init(|| render_bytes(renderer, request, control, &text)))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .for_each(|(id, outcome)| match outcome {
+                Ok((svg, report)) => {
+                    diagrams.insert(id, svg.clone());
+                    evidence.push((id, report.clone()));
+                }
+                Err(source) => errors.push(TypstError::Diagram { path: id.vpath().clone(), source: source.clone() }),
+            });
+        match evidence.len().cmp(&before) {
+            core::cmp::Ordering::Greater => ControlFlow::Continue(()),
+            _ => ControlFlow::Break(output),
+        }
     });
     Compilation { output, evidence, errors }
+}
+
+fn module_source<'source>(rows: impl Iterator<Item = (&'source str, &'source str)>) -> Bytes {
+    let table = rows.format_with("", |(text, path), row| row(&format_args!("({}, {}),", text.repr(), path.repr())));
+    Bytes::from_string(format!(
+        "#let diagrams = ({table}).to-dict()\n\
+         #let mermaid(body, ..options) = {{\n  \
+         show raw.where(lang: \"mermaid\"): it => if it.text in diagrams {{ image(diagrams.at(it.text), alt: it.text, ..options) }} else {{ it }}\n  \
+         body\n\
+         }}\n"
+    ))
 }
 
 fn block(source: FileId, text: String) -> (FileId, String) {
@@ -143,4 +159,9 @@ fn present(files: &FileStore<Files>, main: FileId, id: FileId) -> Result<Vec<(Fi
 fn render(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<SvgOutput, RenderError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     renderer.render_svg_with(source, request.clone(), control.child())
+}
+
+fn render_bytes(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<(Bytes, RenderEvidence), Arc<RenderError>> {
+    let (svg, evidence) = render(renderer, request, control, source).map_err(Arc::new)?.into_parts();
+    Ok((Bytes::from_string(svg), evidence))
 }

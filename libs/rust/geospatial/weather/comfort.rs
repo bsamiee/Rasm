@@ -1,7 +1,7 @@
 use core::range::RangeInclusive;
 
 use basin::{BrentRoot, RootError};
-use itertools::Either;
+use either::Either;
 use rasm_site::solar::Sun;
 use solar_positioning::SolarPosition;
 use thermalcomfort::clothing::{CloDynamicAshraeOptions, CloDynamicIsoOptions, clo_dynamic_ashrae, clo_dynamic_iso};
@@ -14,7 +14,7 @@ use thermalcomfort::models::{
     AtOptions, HeatIndexRothfuszOptions, HumidexOptions, PetInputs, PetOptions, SetInputs, SetOptions, WindChillTemperatureOptions, at, heat_index_rothfusz, humidex, pet_steady, set_tmp,
     wind_chill_temperature,
 };
-use thermalcomfort::psychrometrics::{PsyTaRhOptions, PsychrometricValues, p_sat, psy_ta_rh};
+use thermalcomfort::psychrometrics::p_sat;
 use thermalcomfort::{ClothingInsulation, Humidity, MetabolicRate, PmvPpdResult, Speed, Temperature, pmv_ppd_iso, v_relative};
 use uom::ConstZero as _;
 use uom::si::angle::{degree, radian};
@@ -117,23 +117,28 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
     const VAPOUR_HEAT: f64 = 1.86;
     const LATENT_HEAT: f64 = 2501.0;
     const DRY_AIR_MOLAR_MASS: MolarMass = measure(28.965_46e-3);
-    let (tdb, options) = (temperature(dry_bulb), PsyTaRhOptions { p_atm: atmospheric(pressure) });
-    let PsychrometricValues { p_sat: saturation_pressure, p_vap: vapour_pressure, hr, .. } = psy_ta_rh(tdb, humidity(relative_humidity), options);
-    let (air, hr) = (tdb.as_celsius(), hr.as_kilograms_per_kilogram());
-    let inside = air > LOWEST && positive(pressure) && (0.0..=1.0).contains(&relative_humidity.get::<ratio>()) && (0.0..f64::INFINITY).contains(&hr);
+    let tdb = temperature(dry_bulb);
+    let air = tdb.as_celsius();
+    let share = relative_humidity.get::<ratio>();
+    let saturated = |temperature| p_sat(temperature).as_pascals();
+    let humidity_ratio = |vapour: f64| 0.62198 * vapour / (pressure.get::<pascal>() - vapour);
+    let saturation_pressure = saturated(tdb);
+    let vapour = (humidity(relative_humidity).as_percent() / 100.0) * saturation_pressure;
+    let hr = humidity_ratio(vapour);
+    let inside = air > LOWEST && positive(pressure) && (0.0..=1.0).contains(&share) && (0.0..f64::INFINITY).contains(&hr);
     refused((!inside).then_some(Refusal::Psychrometric { dry_bulb, relative_humidity, pressure }))?;
     let balance = |wet_bulb: f64| {
         let (latent, recovered, condensate): (f64, f64, f64) = match wet_bulb {
             0.0.. => (LATENT_HEAT, 2.326, 4.186),
             _ => (2830.0, 0.24, 2.1),
         };
-        let saturated = psy_ta_rh(Temperature::from_celsius(wet_bulb), Humidity::from_ratio(1.0), options).hr.as_kilograms_per_kilogram();
+        let saturated = humidity_ratio(saturated(Temperature::from_celsius(wet_bulb)));
         DRY_AIR_HEAT.mul_add(wet_bulb - air, recovered.mul_add(-wet_bulb, latent) * saturated) / condensate.mul_add(-wet_bulb, VAPOUR_HEAT.mul_add(air, latent)) - hr
     };
-    let dew_point = dew_point(dry_bulb, relative_humidity)?;
-    let vapour_pressure = Pressure::new::<pascal>(vapour_pressure.as_pascals());
+    let dew_point = dew_point_at(air, share * saturation_pressure)?;
+    let vapour_pressure = Pressure::new::<pascal>(vapour);
     Ok(root(balance, dew_point.map_or(LOWEST, |dew| dew.get::<degree_celsius>()), air)?.map(|wet_bulb| Psychrometrics {
-        saturation_pressure: Pressure::new::<pascal>(saturation_pressure.as_pascals()),
+        saturation_pressure: Pressure::new::<pascal>(saturation_pressure),
         vapour_pressure,
         humidity_ratio: Ratio::new::<ratio>(hr),
         wet_bulb: ThermodynamicTemperature::new::<degree_celsius>(wet_bulb),
@@ -150,7 +155,11 @@ pub fn relative_humidity(dry_bulb: ThermodynamicTemperature, dew_point: Thermody
 
 pub fn dew_point(dry_bulb: ThermodynamicTemperature, relative_humidity: Ratio) -> Result<Option<ThermodynamicTemperature>, WeatherError> {
     let vapour = relative_humidity.get::<ratio>() * p_sat(temperature(dry_bulb)).as_pascals();
-    Ok(root(|dew_point| p_sat(Temperature::from_celsius(dew_point)).as_pascals() - vapour, LOWEST, dry_bulb.get::<degree_celsius>())?.map(ThermodynamicTemperature::new::<degree_celsius>))
+    dew_point_at(dry_bulb.get::<degree_celsius>(), vapour)
+}
+
+fn dew_point_at(dry_bulb: f64, vapour: f64) -> Result<Option<ThermodynamicTemperature>, WeatherError> {
+    Ok(root(|dew_point| p_sat(Temperature::from_celsius(dew_point)).as_pascals() - vapour, LOWEST, dry_bulb)?.map(ThermodynamicTemperature::new::<degree_celsius>))
 }
 
 fn root<F>(equation: F, start: f64, last: f64) -> Result<Option<f64>, WeatherError>
@@ -232,7 +241,7 @@ pub fn pmv(conditions: Conditions, met: MetabolicRate, clo: ClothingInsulation, 
 #[must_use]
 pub fn equivalent(conditions: Conditions, index: Index) -> Option<ThermodynamicTemperature> {
     let (tdb, tr, speed, rh) = environment(conditions);
-    let p_atm = |stated: thermalcomfort::Pressure| conditions.pressure.map_or(stated, atmospheric);
+    let p_atm = |stated: thermalcomfort::Pressure| conditions.pressure.map_or(stated, |value| thermalcomfort::Pressure::from_pascals(value.get::<pascal>()));
     let equivalent = match index {
         Index::Set { met, clo, options } => set_tmp(SetInputs { tdb, tr, v: speed, rh, met, clo }, SetOptions { p_atm: p_atm(options.p_atm), ..options }),
         Index::Pet { met, clo, options } => pet_steady(PetInputs { tdb, tr, v: speed, rh, met, clo }, PetOptions { p_atm: p_atm(options.p_atm), ..options }).pet,
@@ -280,5 +289,3 @@ fn temperature(value: ThermodynamicTemperature) -> Temperature { Temperature::fr
 pub(crate) fn quantity(value: Temperature) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<kelvin>(value.as_kelvin()) }
 
 fn humidity(value: Ratio) -> Humidity { Humidity::from_ratio(value.get::<ratio>()) }
-
-fn atmospheric(value: Pressure) -> thermalcomfort::Pressure { thermalcomfort::Pressure::from_pascals(value.get::<pascal>()) }

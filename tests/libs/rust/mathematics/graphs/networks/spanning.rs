@@ -17,7 +17,7 @@ use super::graph;
 
 fn sum(edges: &[(usize, usize, u16)], chosen: usize) -> u32 { edges.iter().enumerate().filter(|&(index, _)| chosen & (1 << index) != 0).map(|(_, &(_, _, weight))| u32::from(weight)).sum() }
 
-fn mask(edges: &BTreeSet<EdgeIndex>) -> usize { edges.iter().map(|edge| 1 << edge.index()).sum() }
+fn mask(edges: BTreeSet<EdgeIndex>) -> usize { edges.into_iter().fold(0, |selected, edge| selected | (1 << edge.index())) }
 
 #[property_test]
 fn minimum_spanning_forest_matches_exhaustive_connected_subsets(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..10)] edges: Vec<(usize, usize, u16)>) {
@@ -26,7 +26,7 @@ fn minimum_spanning_forest_matches_exhaustive_connected_subsets(#[strategy = pro
     let required = u32::try_from(network.node_count() - components)?;
     let eligible = |chosen: usize| chosen.count_ones() == required && connected_components(&EdgeFiltered::from_fn(&network, |edge| chosen & (1 << edge.id().index()) != 0)) == components;
     let optimal = (0..(1 << network.edge_count())).filter(|&chosen| eligible(chosen)).map(|chosen| sum(&edges, chosen)).min().ok_or_else(|| TestCaseError::fail("missing spanning forest"))?;
-    let chosen = mask(&tree(&network, |edge| *edge.weight()));
+    let chosen = mask(tree(&network, |edge| *edge.weight()));
     prop_assert!(eligible(chosen), "forest mask {} does not span all components without cycles", chosen);
     prop_assert_eq!(sum(&edges, chosen), optimal);
 }
@@ -48,7 +48,7 @@ fn steiner_tree_is_connected_and_within_two_of_exhaustive_optimum(
     match (result, optimal) {
         (None, None) => (),
         (Some(returned), Some(optimum)) => {
-            let chosen = mask(&returned);
+            let chosen = mask(returned);
             prop_assert!(connected(chosen), "selected edges {} fail to connect terminals {}", chosen, terminals);
             let weight = sum(&edges, chosen);
             let ceiling = match (terminals.count_ones(), terminals) {
@@ -58,7 +58,7 @@ fn steiner_tree_is_connected_and_within_two_of_exhaustive_optimum(
             };
             prop_assert!((optimum..=ceiling).contains(&weight), "Steiner weight {} outside [{}, {}], exact for two-terminal shortest paths and all-terminal MSTs", weight, optimum, ceiling);
         }
-        (actual, expected) => prop_assert_eq!(actual.map(|returned| sum(&edges, mask(&returned))), expected),
+        (actual, expected) => prop_assert_eq!(actual.map(|returned| sum(&edges, mask(returned))), expected),
     }
 }
 

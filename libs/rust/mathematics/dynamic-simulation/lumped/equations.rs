@@ -1,12 +1,15 @@
 use core::cell::{RefCell, RefMut};
 use core::{iter, mem};
 use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
 
 use diffsol::{
     ConstantOp, ConstantOpSens, ConstantOpSensAdjoint, FaerContext, FaerSparseMat, FaerVec, LinearOp, LinearOpTranspose, Matrix, NonLinearOp, NonLinearOpAdjoint, NonLinearOpJacobian, NonLinearOpSens,
     NonLinearOpSensAdjoint, OdeBuilder, OdeEquations, OdeEquationsRef, OdeSolverProblem, Op, UnitCallable, Vector as _, VectorCommon as _,
 };
-use faer::sparse::{CreationError, Pair, SymbolicSparseColMat};
+use faer::Side;
+use faer::sparse::linalg::solvers::Llt;
+use faer::sparse::{CreationError, Pair, SparseColMatRef, SymbolicSparseColMat};
 use itertools::izip;
 use petgraph::graph::NodeIndex;
 use uom::ConstZero as _;
@@ -26,44 +29,63 @@ struct Sparsity {
     output_adjoint: SymbolicSparseColMat<usize>,
     output_sens: SymbolicSparseColMat<usize>,
     output_sens_adjoint: SymbolicSparseColMat<usize>,
-    rate_sens: SymbolicSparseColMat<usize>,
-    rate_sens_adjoint: SymbolicSparseColMat<usize>,
     initial_sens: SymbolicSparseColMat<usize>,
-    mass: SymbolicSparseColMat<usize>,
 }
 
-struct Stiffness {
-    pattern: SymbolicSparseColMat<usize>,
+#[derive(Debug)]
+pub(super) struct Structure {
+    stiffness: SymbolicSparseColMat<usize>,
     entries: Vec<(usize, usize, f64)>,
-    values: Vec<f64>,
+    sensitivity: [SymbolicSparseColMat<usize>; 2],
+    mass: SymbolicSparseColMat<usize>,
+    steady: OnceLock<Llt<usize, f64>>,
 }
 
-impl Stiffness {
-    fn new(network: &Network) -> Result<Self, CreationError> {
-        let size = network.states.len();
-        let pattern = pattern(size, size, network.stiffness().map(|(row, column, ..)| (row, column)))?;
+impl Structure {
+    pub(super) fn new(network: &Network) -> Result<Self, CreationError> {
+        let states = network.states.len();
+        let parameters = network.graph.edge_count() + network.differential.len();
+        let stiffness = pattern(states, states, network.stiffness().map(|(row, column, ..)| (row, column)))?;
         let entries = network
             .stiffness()
             .map(|(row, column, edge, sign)| {
-                let range = pattern.col_range(column);
-                let slot = range.start + pattern.row_idx()[range].partition_point(|&index| index < row);
+                let range = stiffness.col_range(column);
+                let slot = range.start + stiffness.row_idx()[range].partition_point(|&index| index < row);
                 (slot, edge, sign)
             })
             .collect();
-        let values = vec![0.0; pattern.row_idx().len()];
-        Ok(Self { pattern, entries, values })
+        let responses = || {
+            network
+                .links()
+                .flat_map(|(edge, source, target)| [source, target].into_iter().filter_map(move |node| Some((network.rows[node]?, edge))))
+                .chain(iter::zip(network.differential.iter().copied(), network.graph.edge_count()..))
+        };
+        let sensitivity = [pattern(states, parameters, responses())?, pattern(parameters, states, responses().map(|(row, column)| (column, row)))?];
+        let mass = pattern(states, states, network.differential.iter().map(|&row| (row, row)))?;
+        Ok(Self { stiffness, entries, sensitivity, mass, steady: OnceLock::new() })
     }
 
-    fn update(&mut self, conductances: &[f64]) {
-        self.values.fill(0.0);
-        self.entries.iter().for_each(|&(slot, edge, sign)| self.values[slot] = conductances[edge].mul_add(sign, self.values[slot]));
+    fn coefficients(&self) -> Vec<f64> { vec![0.0; self.stiffness.row_idx().len()] }
+
+    fn update(&self, values: &mut [f64], conductance: impl Fn(usize) -> f64) {
+        values.fill(0.0);
+        self.entries.iter().for_each(|&(slot, edge, sign)| values[slot] = conductance(edge).mul_add(sign, values[slot]));
     }
 
-    fn write(&self, matrix: &mut FaerSparseMat<f64>, scale: impl Fn(usize, usize) -> f64) {
+    pub(super) fn steady(&self, network: &Network, conductance: impl Fn(usize) -> f64) -> Result<&Llt<usize, f64>, DynamicsError> {
+        self.steady.get_or_try_init(|| {
+            floating(network, |node| matches!(node, Node::Boundary))?;
+            let mut values = self.coefficients();
+            self.update(&mut values, conductance);
+            SparseColMatRef::new(self.stiffness.as_ref(), &values).sp_cholesky(Side::Lower).map_err(DynamicsError::from)
+        })
+    }
+
+    fn write(&self, values: &[f64], matrix: &mut FaerSparseMat<f64>, scale: impl Fn(usize, usize) -> f64) {
         matrix.inner_mut().iter_mut().for_each(|batch| {
-            (0..self.pattern.ncols()).for_each(|column| {
-                let slots = self.pattern.col_range(column);
-                izip!(&mut batch.val_mut()[slots.clone()], &self.values[slots.clone()], &self.pattern.row_idx()[slots]).for_each(|(entry, stiffness, &row)| *entry = stiffness * scale(row, column));
+            (0..self.stiffness.ncols()).for_each(|column| {
+                let slots = self.stiffness.col_range(column);
+                izip!(&mut batch.val_mut()[slots.clone()], &values[slots.clone()], &self.stiffness.row_idx()[slots]).for_each(|(entry, stiffness, &row)| *entry = stiffness * scale(row, column));
             });
         });
     }
@@ -79,7 +101,8 @@ pub(super) struct Equations<'network> {
     scales: Vec<f64>,
     scratch: RefCell<Scratch>,
     sparsity: Sparsity,
-    stiffness: Stiffness,
+    structure: Arc<Structure>,
+    stiffness: Vec<f64>,
     context: FaerContext,
 }
 
@@ -155,7 +178,7 @@ impl OdeEquations for Equations<'_> {
     fn set_params(&mut self, p: &Self::V) {
         self.parameters.copy_from_slice(p.inner().col_as_slice(0));
         iter::zip(&self.network.differential, &self.parameters[self.network.graph.edge_count()..]).for_each(|(&row, capacity)| self.scales[row] = capacity.recip());
-        self.stiffness.update(&self.parameters);
+        self.structure.update(&mut self.stiffness, |edge| self.parameters[edge]);
     }
 
     fn get_params(&self, p: &mut Self::V) { p.for_each_batch_host([], |held, [], _| held.copy_from_slice(&self.parameters)); }
@@ -257,9 +280,9 @@ impl NonLinearOpJacobian for Free<'_> {
         });
     }
 
-    fn jacobian_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.stiffness.pattern.clone()) }
+    fn jacobian_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.stiffness.clone()) }
 
-    fn jacobian_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.stiffness.write(y, |row, _| -self.0.scales[row]); }
+    fn jacobian_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.structure.write(&self.0.stiffness, y, |row, _| -self.0.scales[row]); }
 }
 
 impl NonLinearOpSens for Free<'_> {
@@ -277,7 +300,7 @@ impl NonLinearOpSens for Free<'_> {
 
     fn sens_inplace(&self, x: &Self::V, t: Self::T, y: &mut Self::M) { self.write_sensitivity(x, t, y, core::convert::identity); }
 
-    fn sens_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.sparsity.rate_sens.clone()) }
+    fn sens_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.sensitivity[0].clone()) }
 }
 
 impl NonLinearOpAdjoint for Free<'_> {
@@ -289,7 +312,7 @@ impl NonLinearOpAdjoint for Free<'_> {
         });
     }
 
-    fn adjoint_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.stiffness.write(y, |_, column| self.0.scales[column]); }
+    fn adjoint_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.structure.write(&self.0.stiffness, y, |_, column| self.0.scales[column]); }
 
     fn adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { self.jacobian_sparsity() }
 }
@@ -311,7 +334,7 @@ impl NonLinearOpSensAdjoint for Free<'_> {
 
     fn sens_adjoint_inplace(&self, x: &Self::V, t: Self::T, y: &mut Self::M) { self.write_sensitivity(x, t, y, |(row, column, value)| (column, row, -value)); }
 
-    fn sens_adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.sparsity.rate_sens_adjoint.clone()) }
+    fn sens_adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.sensitivity[1].clone()) }
 }
 
 impl ConstantOp for Free<'_> {
@@ -340,7 +363,7 @@ impl LinearOp for Free<'_> {
 
     fn matrix_inplace(&self, _t: Self::T, y: &mut Self::M) { assign(y, self.0.network.masses()); }
 
-    fn sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.sparsity.mass.clone()) }
+    fn sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.mass.clone()) }
 }
 
 impl LinearOpTranspose for Free<'_> {
@@ -370,18 +393,15 @@ pub(super) fn transient<'network>(
     (!state.is_empty()).ok_or(DynamicsError::State { nodes: network.graph.node_count() })?;
     let parameters = network.parameters().map(|(_, value)| value).collect::<Vec<_>>();
     let (scales, scratch) = (vec![1.0; state.len()], Scratch::new(&network, initial.into_owned()));
-    let stiffness = Stiffness::new(&network)?;
+    let structure = network.structure.get_or_try_init(|| Structure::new(&network).map(Arc::new))?.clone();
+    let stiffness = structure.coefficients();
     let (states, outputs, inputs) = (state.len(), sensors.len(), parameters.len());
-    let responses = || network.sensitivity(&scales, &scratch.nets, |_| 0.0).map(|(row, column, _)| (row, column));
     let sparsity = Sparsity {
         output: pattern(outputs, states, network.readings(&sensors))?,
         output_adjoint: pattern(states, outputs, network.readings(&sensors).map(|(sensor, row)| (row, sensor)))?,
         output_sens: pattern(outputs, inputs, [])?,
         output_sens_adjoint: pattern(inputs, outputs, [])?,
-        rate_sens: pattern(states, inputs, responses())?,
-        rate_sens_adjoint: pattern(inputs, states, responses().map(|(row, column)| (column, row)))?,
         initial_sens: pattern(states, inputs, [])?,
-        mass: pattern(states, states, network.masses().map(|(row, column, _)| (row, column)))?,
     };
     let interval = |tolerance: TemperatureInterval| [tolerance.get::<temperature_interval::kelvin>()];
     let builder = atol.map(interval).into_iter().fold(rtol.into_iter().fold(OdeBuilder::<FaerSparseMat<f64>>::new(), OdeBuilder::rtol), OdeBuilder::atol);
@@ -394,7 +414,20 @@ pub(super) fn transient<'network>(
         .t0(start.get::<second>())
         .p(parameters.iter().copied())
         .param_scales(parameters.iter().copied())
-        .build_from_eqn(Equations { network, sensors, temperature, heat, initial: state, parameters, scales, scratch: RefCell::new(scratch), sparsity, stiffness, context: FaerContext::default() })
+        .build_from_eqn(Equations {
+            network,
+            sensors,
+            temperature,
+            heat,
+            initial: state,
+            parameters,
+            scales,
+            scratch: RefCell::new(scratch),
+            sparsity,
+            structure,
+            stiffness,
+            context: FaerContext::default(),
+        })
         .map(|mut problem| {
             problem.atol.for_each_batch_host([], |tolerances, [], _| {
                 problem

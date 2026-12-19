@@ -11,7 +11,7 @@ use rstest::rstest;
 use typed_floats::as_const;
 
 use crate::errors::Failure;
-use crate::{GroundedNet, chain_network, grounded_network, span_network};
+use crate::fixtures::{GroundedNet, chain_network, grounded_network, span_network};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

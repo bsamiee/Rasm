@@ -56,7 +56,7 @@ rasm-pdf                   = { workspace = true }
 rasm-typst                 = { workspace = true }
 rasm-workbooks             = { workspace = true }
 rayon                      = { workspace = true }
-rust_xlsxwriter            = { workspace = true }
+rust_xlsxwriter            = { workspace = true, features = ["jiff"] }
 serde                      = { workspace = true }
 skrifa                     = { workspace = true }
 strum                      = { workspace = true }

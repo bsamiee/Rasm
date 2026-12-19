@@ -4,7 +4,7 @@ use core::num::NonZero;
 use derive_where::derive_where;
 use fidget::render::{CancelToken, ThreadPool};
 use fidget::shape::ShapeVars;
-use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _};
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _};
 use rayon::slice::{ParallelSlice as _, ParallelSliceMut as _};
 
 use crate::ImplicitError;
@@ -22,6 +22,11 @@ pub struct Evaluation<'caller> {
 }
 
 impl Evaluation<'_> {
+    pub(super) fn variables(&self) -> &ShapeVars<f32> {
+        static EMPTY: ShapeVars<f32> = ShapeVars::new();
+        self.vars.unwrap_or(&EMPTY)
+    }
+
     pub(super) fn poll(&self) -> Result<(), ImplicitError> { self.cancel.as_ref().is_none_or(|token| !token.is_cancelled()).ok_or(ImplicitError::Cancelled) }
 
     pub(super) fn batches<P, S, W>(
@@ -38,7 +43,8 @@ impl Evaluation<'_> {
     {
         let size = self.batch.get();
         let span = points.len().div_ceil(self.threads.map_or(1, ThreadPool::thread_count)).next_multiple_of(size);
-        workers.resize_with(workers.len().max(points.len().div_ceil(span)), W::default);
+        let segments = points.len().div_ceil(span);
+        workers.resize_with(workers.len().max(segments), W::default);
         let run = |worker: &mut W, start, segment: &[P], samples: &mut [S]| {
             iter::zip(segment.chunks(size), samples.chunks_mut(size)).enumerate().try_for_each(|(chunk, (coordinates, results))| {
                 self.poll()?;
@@ -48,10 +54,12 @@ impl Evaluation<'_> {
         match self.threads {
             None => run(&mut workers[0], 0, points, output),
             Some(pool) => pool.run(|| {
-                (workers.par_iter_mut(), points.par_chunks(span), output.par_chunks_mut(span))
-                    .into_par_iter()
+                workers[..segments]
+                    .par_iter_mut()
+                    .zip_eq(points.par_chunks(span))
+                    .zip_eq(output.par_chunks_mut(span))
                     .enumerate()
-                    .find_map_first(|(unit, (worker, segment, samples))| run(worker, unit * span, segment, samples).err())
+                    .find_map_first(|(unit, ((worker, segment), samples))| run(worker, unit * span, segment, samples).err())
                     .map_or(Ok(()), Err)
             }),
         }

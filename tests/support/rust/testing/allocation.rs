@@ -4,8 +4,9 @@ use core::panic::AssertUnwindSafe;
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::alloc::System;
+use std::collections::VecDeque;
 
-use spin::mutex::{SpinMutex, SpinMutexGuard};
+use spin::mutex::SpinMutex;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,15 +35,36 @@ struct Snapshot {
     live_bytes: i128,
 }
 
+#[derive(Clone, Copy)]
+enum Event {
+    Allocation { bytes: usize, replaced: Option<usize> },
+    Release(usize),
+}
+
 #[derive(Debug)]
 struct Ledger {
     total: Snapshot,
-    peak: i128,
-    windows: Vec<(usize, i128), System>,
+    windows: VecDeque<(u128, i128), System>,
 }
 
 impl Snapshot {
     const ZERO: Self = Self { alloc_count: 0, alloc_bytes: 0, realloc_count: 0, live_bytes: 0 };
+}
+
+impl Ledger {
+    fn record(&mut self, event: Event) {
+        let Self { total, windows } = self;
+        windows.back_mut().into_iter().for_each(|(_, peak)| match event {
+            Event::Allocation { bytes, replaced } => {
+                total.alloc_count = total.alloc_count.saturating_add(1);
+                total.alloc_bytes = total.alloc_bytes.saturating_add(bytes.strict_cast());
+                total.realloc_count = total.realloc_count.saturating_add(u128::from(replaced.is_some()));
+                total.live_bytes += bytes.strict_cast::<i128>() - replaced.unwrap_or_default().strict_cast::<i128>();
+                *peak = (*peak).max(total.live_bytes);
+            }
+            Event::Release(bytes) => total.live_bytes -= bytes.strict_cast::<i128>(),
+        });
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -58,26 +80,22 @@ pub struct CountingAlloc<A = System> {
 impl<A> CountingAlloc<A> {
     #[must_use]
     pub const fn new(inner: A, reallocation: Reallocation) -> Self {
-        Self { inner, reallocation, active: AtomicBool::new(false), ledger: AssertUnwindSafe(SpinMutex::new(Ledger { total: Snapshot::ZERO, peak: 0, windows: Vec::new_in(System) })) }
+        Self { inner, reallocation, active: AtomicBool::new(false), ledger: AssertUnwindSafe(SpinMutex::new(Ledger { total: Snapshot::ZERO, windows: VecDeque::new_in(System) })) }
     }
 
     #[must_use]
     pub fn measure<T>(&self, operation: impl FnOnce() -> T) -> (T, Tally) {
         let (index, start) = {
-            let Ledger { total, peak, windows } = &mut *self.ledger.lock();
-            let index = match windows.last_mut() {
-                Some((index, previous)) => {
-                    *previous = (*previous).max(*peak);
-                    *index + 1
-                }
+            let Ledger { total, windows } = &mut *self.ledger.lock();
+            let index = match windows.back() {
+                Some((index, _)) => *index + 1,
                 None => {
                     *total = Snapshot::ZERO;
+                    self.active.store(true, Ordering::Release);
                     0
                 }
             };
-            *peak = total.live_bytes;
-            windows.push((index, *peak));
-            _ = (index == 0).then(|| self.active.store(true, Ordering::Release));
+            windows.push_back((index, total.live_bytes));
             (index, *total)
         };
         let window = DropGuard::new(index, |index| {
@@ -94,32 +112,20 @@ impl<A> CountingAlloc<A> {
         })
     }
 
-    fn finish(&self, index: usize) -> (Snapshot, i128) {
-        let Ledger { total, peak, windows } = &mut *self.ledger.lock();
+    fn finish(&self, index: u128) -> (Snapshot, i128) {
+        let Ledger { total, windows } = &mut *self.ledger.lock();
         let position = windows.partition_point(|(key, _)| *key < index);
-        let (earlier, current) = windows.split_at_mut(position);
-        let observed = current.iter().map(|&(_, high)| high).fold(*peak, i128::max);
-        earlier.last_mut().into_iter().for_each(|(_, previous)| *previous = (*previous).max(observed));
-        _ = windows.try_remove(position);
+        let observed = windows.range(position..).map(|&(_, peak)| peak).fold(total.live_bytes, i128::max);
+        _ = windows.remove(position);
+        windows.range_mut(..position).next_back().into_iter().for_each(|(_, previous)| *previous = (*previous).max(observed));
         _ = windows.is_empty().then(|| self.active.store(false, Ordering::Release));
         (*total, observed)
     }
 
-    fn active_ledger(&self) -> Option<SpinMutexGuard<'_, Ledger>> { self.active.load(Ordering::Acquire).then(|| self.ledger.lock()) }
+    fn record(&self, event: Event) { _ = self.active.load(Ordering::Acquire).then(|| self.ledger.lock().record(event)); }
 
-    fn allocated(&self, block: *mut u8, bytes: usize, previous: Option<Layout>) -> *mut u8 {
-        NonNull::new(block).and_then(|_| self.active_ledger()).into_iter().for_each(|mut ledger| {
-            let released = match self.reallocation {
-                Reallocation::InPlace => previous.map_or(0, |layout| layout.size()),
-                Reallocation::Moving => 0,
-            };
-            let Ledger { total, peak, .. } = &mut *ledger;
-            total.alloc_count = total.alloc_count.saturating_add(1);
-            total.alloc_bytes = total.alloc_bytes.saturating_add(bytes.strict_cast());
-            total.realloc_count = total.realloc_count.saturating_add(u128::from(previous.is_some()));
-            total.live_bytes += bytes.strict_cast::<i128>() - released.strict_cast::<i128>();
-            *peak = (*peak).max(total.live_bytes);
-        });
+    fn allocated(&self, block: *mut u8, bytes: usize, replaced: Option<usize>) -> *mut u8 {
+        _ = (!block.is_null()).then(|| self.record(Event::Allocation { bytes, replaced }));
         block
     }
 }
@@ -133,16 +139,16 @@ where A: GlobalAlloc
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 { self.allocated(unsafe { self.inner.alloc_zeroed(layout) }, layout.size(), None) }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        self.active_ledger().into_iter().for_each(|mut ledger| ledger.total.live_bytes -= layout.size().strict_cast::<i128>());
+        self.record(Event::Release(layout.size()));
         unsafe { self.inner.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         match self.reallocation {
-            Reallocation::InPlace => self.allocated(unsafe { self.inner.realloc(ptr, layout, new_size) }, new_size, Some(layout)),
+            Reallocation::InPlace => self.allocated(unsafe { self.inner.realloc(ptr, layout, new_size) }, new_size, Some(layout.size())),
             Reallocation::Moving => {
                 let resized = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
-                let block = self.allocated(unsafe { self.inner.alloc(resized) }, new_size, Some(layout));
+                let block = self.allocated(unsafe { self.inner.alloc(resized) }, new_size, Some(0));
                 NonNull::new(block).into_iter().for_each(|region| unsafe {
                     ptr::copy_nonoverlapping(ptr, region.as_ptr(), layout.size().min(new_size));
                     self.dealloc(ptr, layout);

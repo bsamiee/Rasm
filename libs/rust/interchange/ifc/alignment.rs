@@ -1,3 +1,4 @@
+use core::cell::LazyCell;
 use core::f64::consts::PI;
 use core::num::NonZero;
 
@@ -106,7 +107,9 @@ pub struct Alignment {
     vertical: Option<NEVec<Segment<Profile>>>,
     cant: Option<NEVec<Segment<Superelevation>>>,
     rule: GaussLegendre,
-    evaluation: Evaluation,
+    iterations: NonZero<usize>,
+    gauge: Option<f64>,
+    tolerance: f64,
 }
 
 impl Alignment {
@@ -148,6 +151,7 @@ impl Alignment {
             .map4(records::<VerticalSegment>(&segments), records::<CantSegment>(&segments), stations, |horizontals, verticals, cants, stations| (horizontals, verticals, cants, stations))
             .ok()?;
         let tolerance = evaluation.tolerance.map_or_default(|tolerance| tolerance.into_inner().get::<meter>());
+        let gauge = evaluation.rail_head_distance.map(|distance| distance.into_inner().get::<meter>());
         let (cant, refused_cant): (Vec<_>, Vec<_>) = cants
             .into_iter()
             .map(|(node, CantSegment { start_dist_along, horizontal_length, start_cant_left, start_cant_right, end_cant_left, end_cant_right, geometry_type })| {
@@ -166,7 +170,7 @@ impl Alignment {
                     let entry = start_cant_left - start_cant_right;
                     let change = end_cant_left - end_cant_right - entry;
                     let exit = change.mul_add(reached, entry);
-                    match evaluation.rail_head_distance.map(|distance| distance.into_inner().get::<meter>()) {
+                    match gauge {
                         Some(distance) if entry.abs() > distance => Err(Fault::Cant { cant: entry, distance }),
                         Some(distance) if exit.abs() > distance => Err(Fault::Cant { cant: exit, distance }),
                         Some(_) | None => Ok(Superelevation {
@@ -216,7 +220,7 @@ impl Alignment {
                 )| {
                     let (initial, terminal) = (curvature(start_radius_of_curvature), curvature(end_radius_of_curvature));
                     let tilt = |along: f64| {
-                        let gauge = evaluation.rail_head_distance?.into_inner().get::<meter>();
+                        let gauge = gauge?;
                         let [_, _, cant] = superelevation(cant.as_ref()?, along, tolerance)?;
                         Some((cant / gauge).clamp(-1.0, 1.0).asin())
                     };
@@ -255,7 +259,9 @@ impl Alignment {
                     vertical: ordered(vertical),
                     cant,
                     rule: GaussLegendre::new(evaluation.degree),
-                    evaluation: evaluation.clone(),
+                    iterations: evaluation.iterations,
+                    gauge,
+                    tolerance,
                 },
                 failures,
             )),
@@ -278,11 +284,18 @@ impl Alignment {
     }
 
     #[must_use]
-    pub fn projection(&self, point: Point3<f64>, chord: PositiveLength) -> Option<LinearReference> {
-        let (seed, _) =
-            self.samples(chord).map(|(along, frame)| (along, nalgebra::distance_squared(&Point3::from(frame.translation.vector), &point))).min_by(|(_, left), (_, right)| left.total_cmp(right))?;
+    pub fn projection(&self, point: Point3<f64>, chord: PositiveLength) -> Option<LinearReference> { self.project(point, self.samples(chord)) }
+
+    pub fn projections<I>(&self, chord: PositiveLength, points: I) -> impl Iterator<Item = Option<LinearReference>>
+    where I: IntoIterator<Item = Point3<f64>> {
+        let samples = LazyCell::new(move || self.samples(chord).collect::<Vec<_>>());
+        points.into_iter().map(move |point| self.project(point, samples.iter().copied()))
+    }
+
+    fn project(&self, point: Point3<f64>, samples: impl Iterator<Item = (f64, Point3<f64>)>) -> Option<LinearReference> {
+        let (seed, _) = samples.map(|(along, sample)| (along, nalgebra::distance_squared(&sample, &point))).min_by(|(_, left), (_, right)| left.total_cmp(right))?;
         let span = self.length().get::<meter>();
-        let along = (0..self.evaluation.iterations.get()).try_fold(seed, |along, _| self.frame(along).map(|frame| (along + frame.inverse_transform_point(&point).x).clamp(0.0, span)))?;
+        let along = (0..self.iterations.get()).try_fold(seed, |along, _| self.frame(along).map(|frame| (along + frame.inverse_transform_point(&point).x).clamp(0.0, span)))?;
         let local = self.frame(along)?.inverse_transform_point(&point);
         Some(LinearReference {
             station: self.start + Length::new::<meter>(along),
@@ -295,75 +308,45 @@ impl Alignment {
     #[cfg(feature = "geometry")]
     #[must_use]
     pub fn polyline(&self, chord: PositiveLength) -> Option<Polyline> {
-        let vertices = self.samples(chord).map(|(_, frame)| Vector::from(frame.translation)).collect::<Vec<_>>();
+        let vertices = self.samples(chord).map(|(_, point)| Vector::from_array(point.coords.into())).collect::<Vec<_>>();
         matches!(&vertices, [_, _, ..]).then(|| Polyline::new(vertices, None))
     }
 
-    fn samples(&self, chord: PositiveLength) -> impl Iterator<Item = (f64, Isometry3<f64>)> {
+    fn samples(&self, chord: PositiveLength) -> impl Iterator<Item = (f64, Point3<f64>)> {
         fn ends<T>(layout: &NEVec<Segment<T>>) -> impl Iterator<Item = f64> { layout.iter().flat_map(|segment| [segment.distance, segment.distance + segment.length]) }
-        let (sagitta, span) = (chord.into_inner().get::<meter>(), self.length().get::<meter>());
-        let mut breaks = ends(&self.horizontal).chain(self.vertical.iter().flat_map(ends)).chain(self.cant.iter().flat_map(ends)).filter(|along| (0.0..=span).contains(along)).collect::<Vec<_>>();
+        let span = 0.0..=self.length().get::<meter>();
+        let mut breaks = ends(&self.horizontal).chain(self.vertical.iter().flat_map(ends)).chain(self.cant.iter().flat_map(ends)).filter(|along| span.contains(along)).collect::<Vec<_>>();
         breaks.sort_by(f64::total_cmp);
         breaks.dedup();
-        let last = breaks.last().copied();
-        let bend = |&Segment { length, geometry: Curve { entry, change, lean, plan, .. }, .. }: &Segment<Curve>, run: f64| {
-            let ratio = rate(run, length);
-            match plan {
-                Plan::Spiral(transition) => {
-                    let ([_, shape, _], [_, leaned]) = (progress(transition, ratio), gravity(ratio));
-                    change.mul_add(shape, lean.mul_add(leaned, entry))
-                }
-                Plan::Cubic => change.mul_add(ratio, entry),
-            }
-        };
+        let terminal = breaks.last().copied();
+        let sagitta = chord.into_inner().get::<meter>();
         let interior = breaks.into_iter().array_windows().flat_map(move |[from, to]| {
             let (middle, half) = (from.midpoint(to), (to - from) * 0.5);
-            let plan = at(&self.horizontal, middle, 0.0).map_or_default(|(segment, run)| [run - half, run, run + half].into_iter().map(|along| bend(segment, along).abs()).fold(0.0, f64::max));
+            let plan = at(&self.horizontal, middle, 0.0).map_or_default(|(segment, run)| [run - half, run, run + half].into_iter().map(|along| segment.curvature(along).abs()).fold(0.0, f64::max));
             let profile = self.vertical.as_ref().and_then(|layout| at(layout, middle, 0.0)).map_or_default(|(segment, _)| match segment.geometry {
                 Profile::Arc { curvature, .. } | Profile::Parabola { curvature, .. } => curvature.abs(),
             });
             let steps = ((to - from) / (8.0 * sagitta / plan.hypot(profile)).sqrt()).ceil().max(1.0).to_int_saturating::<usize>();
             (0..steps).map(move |step| (step as f64).mul_add((to - from) / steps as f64, from))
         });
-        interior.chain(last).filter_map(move |along| self.frame(along).map(|frame| (along, frame)))
+        interior.chain(terminal).filter_map(move |along| {
+            let ((curve, run), (height, _), [elevation, _, _]) = self.sections(along)?;
+            let position = curve.position(run, &self.rule);
+            Some((along, Point3::new(position.x, position.y, height + elevation)))
+        })
     }
 
     fn frame(&self, along: f64) -> Option<Isometry3<f64>> {
-        let tolerance = self.evaluation.tolerance.map_or_default(|tolerance| tolerance.into_inner().get::<meter>());
-        let (segment, arc) = at(&self.horizontal, along, tolerance)?;
-        let Segment { length, geometry: Curve { start, direction, entry, change, lean, plan }, .. } = *segment;
-        let heading = |run: f64| {
-            let ratio = rate(run, length);
-            direction
-                + match plan {
-                    Plan::Spiral(transition) => {
-                        let ([swept, _, _], [leaned, _]) = (progress(transition, ratio), gravity(ratio));
-                        entry.mul_add(run, change.mul_add(swept, lean * leaned) * length)
-                    }
-                    Plan::Cubic => ((0.5 * rate(change, length)).mul_add(run, entry) * run).atan(),
-                }
-        };
-        let displacement = match plan {
-            Plan::Spiral(_) if change == 0.0 && lean == 0.0 => {
-                let swept = entry * arc * 0.5;
-                let (sine, cosine) = (direction + swept).sin_cos();
-                Vector2::new(cosine, sine) * (arc * swept.sinc())
-            }
-            Plan::Spiral(_) =>
-                self.rule
-                    .iter()
-                    .map(|&(node, weight)| {
-                        let station = (arc * node).midpoint(arc);
-                        let (sine, cosine) = heading(station).sin_cos();
-                        Vector2::new(cosine, sine) * weight
-                    })
-                    .sum::<Vector2<f64>>()
-                    * (arc * 0.5),
-            Plan::Cubic => Rotation2::new(direction) * Vector2::new(arc, (rate(change, length) / 6.0).mul_add(arc, entry * 0.5) * arc * arc),
-        };
-        let position = start + displacement;
+        let ((curve, run), (height, grade), [elevation, slope, cant]) = self.sections(along)?;
+        let position = curve.position(run, &self.rule);
+        let roll = self.gauge.map_or_default(|distance| (cant / distance).clamp(-1.0, 1.0).asin());
+        Some(Isometry3::from_parts(Translation3::new(position.x, position.y, height + elevation), UnitQuaternion::from_euler_angles(roll, -(grade + slope).atan(), curve.heading(run))))
+    }
+
+    fn sections(&self, along: f64) -> Option<((&Segment<Curve>, f64), (f64, f64), [f64; 3])> {
+        let horizontal = at(&self.horizontal, along, self.tolerance)?;
         let (height, grade) = self.vertical.as_ref().map_or(Some((0.0, 0.0)), |layout| {
-            let (profile, run) = at(layout, along, tolerance)?;
+            let (profile, run) = at(layout, along, self.tolerance)?;
             Some(match profile.geometry {
                 Profile::Arc { height, inclination, curvature } => {
                     let reached = curvature.mul_add(run, inclination.sin()).clamp(-1.0, 1.0).asin();
@@ -372,9 +355,8 @@ impl Alignment {
                 Profile::Parabola { height, gradient, curvature } => ((0.5 * curvature).mul_add(run, gradient).mul_add(run, height), curvature.mul_add(run, gradient)),
             })
         })?;
-        let [elevation, slope, cant] = self.cant.as_ref().map_or(Some([0.0; 3]), |layout| superelevation(layout, along, tolerance))?;
-        let roll = self.evaluation.rail_head_distance.map_or_default(|distance| (cant / distance.into_inner().get::<meter>()).clamp(-1.0, 1.0).asin());
-        Some(Isometry3::from_parts(Translation3::new(position.x, position.y, height + elevation), UnitQuaternion::from_euler_angles(roll, -(grade + slope).atan(), heading(arc))))
+        let cant = self.cant.as_ref().map_or(Some([0.0; 3]), |layout| superelevation(layout, along, self.tolerance))?;
+        Some((horizontal, (height, grade), cant))
     }
 }
 
@@ -393,6 +375,54 @@ struct Curve {
     change: f64,
     lean: f64,
     plan: Plan,
+}
+
+impl Segment<Curve> {
+    fn heading(&self, run: f64) -> f64 {
+        let Curve { direction, entry, change, lean, plan, .. } = self.geometry;
+        direction
+            + match plan {
+                Plan::Spiral(transition) => {
+                    let ratio = rate(run, self.length);
+                    let ([swept, _, _], [leaned, _]) = (progress(transition, ratio), gravity(ratio));
+                    entry.mul_add(run, change.mul_add(swept, lean * leaned) * self.length)
+                }
+                Plan::Cubic => ((0.5 * rate(change, self.length)).mul_add(run, entry) * run).atan(),
+            }
+    }
+
+    fn position(&self, run: f64, rule: &GaussLegendre) -> Point2<f64> {
+        let Curve { start, direction, entry, change, lean, plan } = self.geometry;
+        start
+            + match plan {
+                Plan::Spiral(_) if change == 0.0 && lean == 0.0 => {
+                    let swept = entry * run * 0.5;
+                    let (sine, cosine) = (direction + swept).sin_cos();
+                    Vector2::new(cosine, sine) * (run * swept.sinc())
+                }
+                Plan::Spiral(_) =>
+                    rule.iter()
+                        .map(|&(node, weight)| {
+                            let (sine, cosine) = self.heading((run * node).midpoint(run)).sin_cos();
+                            Vector2::new(cosine, sine) * weight
+                        })
+                        .sum::<Vector2<f64>>()
+                        * (run * 0.5),
+                Plan::Cubic => Rotation2::new(direction) * Vector2::new(run, (rate(change, self.length) / 6.0).mul_add(run, entry * 0.5) * run * run),
+            }
+    }
+
+    fn curvature(&self, run: f64) -> f64 {
+        let Curve { entry, change, lean, plan, .. } = self.geometry;
+        let ratio = rate(run, self.length);
+        match plan {
+            Plan::Spiral(transition) => {
+                let ([_, shape, _], [_, leaned]) = (progress(transition, ratio), gravity(ratio));
+                change.mul_add(shape, lean.mul_add(leaned, entry))
+            }
+            Plan::Cubic => change.mul_add(ratio, entry),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

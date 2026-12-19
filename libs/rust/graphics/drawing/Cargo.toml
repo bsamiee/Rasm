@@ -37,8 +37,7 @@ itertools                  = { workspace = true }
 nutype                     = { workspace = true }
 strict-num                 = { workspace = true, public = true }
 typed_floats               = { workspace = true, public = true }
-geo                        = { workspace = true }
-geo-types                  = { workspace = true }
+i_overlay                  = { workspace = true }
 rstar                      = { workspace = true }
 color                      = { workspace = true, public = true }
 linebender_resource_handle = { workspace = true, public = true }

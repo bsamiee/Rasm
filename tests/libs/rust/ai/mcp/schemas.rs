@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::Failure;
+use crate::errors::Failure;
 use crate::protocol::Client;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -85,22 +85,23 @@ async fn discriminated_union_flattening_and_violations_rank_nearest_and_excluded
 
     let mut act = async |id, arguments| client.asked::<CallToolResult>(id, CallToolRequest::new(CallToolRequestParams::new("act").with_arguments(object(arguments)))).await;
     let valid = act(2, json!({ "mode": "read", "path": "a.txt" })).await?;
-    assert_matches!(valid.content.first().and_then(ContentBlock::as_text), Some(content) if content.text == "read:a.txt", "valid branch call succeeds");
+    assert_ne!(valid.is_error, Some(true), "valid branch call succeeds");
+    assert_matches!(valid.content.as_slice(), [ContentBlock::Text(content)] if content.text == "read:a.txt");
 
     let excluded = act(3, json!({ "mode": "read", "path": "a.txt", "content": "nope" })).await?;
     assert_eq!(excluded.is_error, Some(true), "excluded parameter returns tool error");
-    assert_matches!(excluded.content.first().and_then(ContentBlock::as_text), Some(content) if content.text.contains("taken with other arguments only"));
+    assert_matches!(excluded.content.as_slice(), [ContentBlock::Text(content)] if content.text.contains("taken with other arguments only"));
 
     let typo = act(4, json!({ "mode": "read", "path": "a.txt", "ptha": "extra" })).await?;
     assert_eq!(typo.is_error, Some(true), "unknown parameter returns tool error");
-    assert_matches!(typo.content.first().and_then(ContentBlock::as_text), Some(content) if content.text.contains("not a parameter, nearest") && content.text.contains("path"));
+    assert_matches!(typo.content.as_slice(), [ContentBlock::Text(content)] if content.text.contains("not a parameter, nearest") && content.text.contains("path"));
 
     let wrong_type = act(5, json!({ "mode": "read", "path": 123 })).await?;
     assert_eq!(wrong_type.is_error, Some(true), "type mismatch returns tool error");
 
     let missing_tool = client.answer(6, CallToolRequest::new(CallToolRequestParams::new("ac").with_arguments(JsonObject::new()))).await?;
     assert_matches!(missing_tool, Err(error) if error.data.as_ref().is_some_and(|data| data["_tag"] == "ToolNotFound" && data["nearest"][0] == "act"), "nearest tool name suggested");
-    Ok(())
+    client.close().await
 }
 
 #[tokio::test]

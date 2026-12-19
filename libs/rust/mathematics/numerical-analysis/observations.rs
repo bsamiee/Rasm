@@ -14,6 +14,7 @@ use crate::errors::{AnalysisError, Input, finite, refused_sites};
 pub struct Observations {
     pub mut(self) sites: DMatrix<f64>,
     pub mut(self) values: DMatrix<f64>,
+    pub(crate) mut(self) scales: DVector<f64>,
     pub mut(self) weights: DVector<f64>,
 }
 
@@ -32,14 +33,14 @@ impl Observations {
         .chain(refused_weights(None, weights.iter()))
         .collect::<Validated<(), _>>()
         .ok()
-        .map(|()| Self { sites, values, weights })
+        .map(|()| Self { sites, values, scales: weights.map(f64::sqrt), weights })
     }
 
     pub fn determines(&self, parameters: usize) -> Result<(), AnalysisError> {
         (self.sites.ncols() > parameters).ok_or(AnalysisError::Underdetermined { found: self.sites.ncols(), needed: parameters.saturating_add(1) })
     }
 
-    pub(crate) fn scales(&self) -> DVector<f64> { self.weights.map(f64::sqrt) }
+    pub(crate) fn weighted_targets(&self) -> DMatrix<f64> { DMatrix::from_fn(self.sites.ncols(), self.values.nrows(), |point, response| self.values[(response, point)] * self.scales[point]) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

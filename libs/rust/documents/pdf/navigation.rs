@@ -111,7 +111,7 @@ where
     }
 }
 
-pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) -> Result<(), PdfError> {
+pub(crate) fn write(structure: &mut lopdf::Document, pages: &[ObjectId], navigation: &Navigation) -> Result<(), PdfError> {
     fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64)], parent: ObjectId) -> Result<(i64, [(&'static [u8], Option<Object>); 3]), lopdf::Error> {
         let count = siblings.iter().enumerate().try_fold(0_i64, |count, (index, &(id, descendants))| {
             structure.get_dictionary_mut(id)?.as_hashmap_mut().extend(present([
@@ -125,7 +125,6 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
         Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, ends.map(|_ends| count.into()))]))
     }
     let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
-    let pages = structure.page_iter().collect::<Vec<_>>();
     navigation
         .labels
         .iter()
@@ -147,21 +146,22 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
     let prior = catalog.get(OUTLINES).and_then(Object::as_reference).ok();
     let mut directory = crate::objects::nested(structure, catalog, &[NAMES])?.cloned().unwrap_or_default();
     let held = pages.iter().copied().collect::<BTreeSet<_>>();
-    let opens = |value: &Object| crate::objects::explicit(structure, value).is_ok_and(|target| matches!(target.and_then(|items| items.first()), Some(Object::Reference(page)) if held.contains(page)));
-    let legacy = crate::objects::nested(structure, catalog, &[DESTS])?
-        .into_iter()
-        .flat_map(Dictionary::iter)
-        .filter(|&(_, value)| opens(value))
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect::<Dictionary>();
+    let opened = |(name, value): (Vec<u8>, &Object)| {
+        crate::objects::explicit(structure, value)
+            .map(|target| matches!(target.and_then(|items| items.first()), Some(Object::Reference(page)) if held.contains(page)).then(|| (name, value.clone())))
+            .transpose()
+    };
+    let legacy =
+        crate::objects::nested(structure, catalog, &[DESTS])?.into_iter().flat_map(Dictionary::iter).filter_map(|(name, value)| opened((name.clone(), value))).collect::<Result<Dictionary, _>>()?;
     let named = crate::objects::nested(structure, &directory, &[DESTS])?
         .map(|tree| crate::objects::leaves(structure, tree, NAMES, &|name, value| name.as_str().map(|name| (name.to_vec(), value))))
         .transpose()?;
-    let destinations = iter::chain(
-        labeled.iter().filter_map(|(name, &page)| page.map(|page| (name.clone(), destination(page)))),
-        named.into_iter().flatten().filter(|&(_, value)| opens(value)).map(|(name, value)| (name, value.clone())),
-    )
-    .collect::<BTreeMap<_, _>>();
+    let mut destinations = labeled.iter().filter_map(|(name, &page)| page.map(|page| (name.clone(), destination(page)))).collect::<BTreeMap<_, _>>();
+    named.into_iter().flatten().filter_map(opened).try_for_each(|entry| {
+        let (name, target) = entry?;
+        destinations.insert(name, target);
+        Ok::<_, lopdf::Error>(())
+    })?;
     let target = |item: &OutlineItem, dest: &Destination| match dest {
         Destination::PageIndex(index) => pages.get(*index).map(|&page| destination(page)).ok_or_else(|| PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),
         Destination::Named(name) => match (destinations.contains_key(name.as_bytes()), legacy.has(name.as_bytes()), labeled.contains_key(name.as_bytes())) {

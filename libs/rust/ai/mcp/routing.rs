@@ -1,5 +1,6 @@
 use core::future::ready;
 use core::num::NonZero;
+use core::ops::Bound::{Excluded, Unbounded};
 use core::str::Utf8Error;
 use core::time::Duration;
 use core::{fmt, iter, mem};
@@ -194,13 +195,25 @@ pub struct Routers<A> {
     tracker: TaskTracker,
     always_load: bool,
     #[derive_where(skip(Debug))]
-    tools: Arc<ArcSwapOption<ToolRouter<A>>>,
+    tools: Arc<ArcSwapOption<Catalog<ToolRouter<A>>>>,
     #[derive_where(skip(Debug))]
-    prompts: Arc<ArcSwapOption<PromptRouter<A>>>,
+    prompts: Arc<ArcSwapOption<Catalog<PromptRouter<A>>>>,
     #[derive_where(skip(Debug))]
     resources: Arc<ArcSwapOption<Resources<A>>>,
     #[derive_where(skip(Debug))]
     completions: Arc<ArcSwapOption<CompletionRouter<A>>>,
+}
+
+struct Catalog<R> {
+    names: Arc<[Cow<'static, str>]>,
+    router: R,
+}
+
+impl<R> Catalog<R> {
+    fn after<'catalog>(&'catalog self, cursor: Option<&str>) -> impl Iterator<Item = &'catalog str> + use<'catalog, R> {
+        let offset = cursor.map_or(0, |cursor| self.names.partition_point(|name| name.as_ref() <= cursor));
+        self.names[offset..].iter().map(Cow::as_ref)
+    }
 }
 
 impl<A> Routers<A>
@@ -213,9 +226,10 @@ where A: Server
         });
         router.map = compiled.collect::<Validated<_, _>>().ok().map_err(|errors| RouterError::Declarations { errors })?;
         router.clear_notifier();
-        let listed = router.list_all();
-        let previous = self.tools.swap(Some(Arc::new(router))).as_deref().map_or_default(ToolRouter::list_all);
-        (previous != listed).then(|| self.notify(ToolListChangedNotification::default()));
+        let listed = Arc::new(Catalog { names: router.map.keys().sorted_unstable().cloned().collect(), router });
+        let previous = self.tools.swap(Some(listed.clone()));
+        let previous_tools = previous.iter().flat_map(|previous| previous.after(None).filter_map(|name| previous.router.get(name)));
+        (!previous_tools.eq(listed.after(None).filter_map(|name| listed.router.get(name)))).then(|| self.notify(ToolListChangedNotification::default()));
         Ok(())
     }
 
@@ -224,9 +238,11 @@ where A: Server
     pub fn disable(&self, tool: &str) { self.edit_tools(|router| router.has_route(tool), |router| router.disable_route(tool.to_owned())); }
 
     pub fn prompts(&self, router: PromptRouter<A>) {
-        let listed = router.list_all();
-        let previous = self.prompts.swap(Some(Arc::new(router))).as_deref().map_or_default(PromptRouter::list_all);
-        (previous != listed).then(|| self.notify(PromptListChangedNotification::default()));
+        let listed = Arc::new(Catalog { names: router.map.keys().sorted_unstable().cloned().collect(), router });
+        let previous = self.prompts.swap(Some(listed.clone()));
+        let previous_prompts = previous.iter().flat_map(|previous| previous.after(None).filter_map(|name| previous.router.map.get(name).map(|route| &route.attr)));
+        let listed_prompts = listed.after(None).filter_map(|name| listed.router.map.get(name).map(|route| &route.attr));
+        (!previous_prompts.eq(listed_prompts)).then(|| self.notify(PromptListChangedNotification::default()));
     }
 
     pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), RouterError> {
@@ -240,7 +256,7 @@ where A: Server
         router
             .prompts
             .keys()
-            .map(|prompt| prompts.as_deref().is_some_and(|declared| declared.has_route(prompt)).ok_or_else(|| DeclarationError::Completion { prompt: prompt.clone() }))
+            .map(|prompt| prompts.as_deref().is_some_and(|declared| declared.router.has_route(prompt)).ok_or_else(|| DeclarationError::Completion { prompt: prompt.clone() }))
             .collect::<Validated<(), _>>()
             .ok()
             .map_err(|errors| RouterError::Declarations { errors })?;
@@ -259,14 +275,14 @@ where A: Server
 
     fn edit_tools(&self, changes: impl Fn(&ToolRouter<A>) -> bool, apply: impl Fn(&mut ToolRouter<A>) -> bool) {
         let previous = self.tools.rcu(|current| match current {
-            Some(router) if changes(router) => {
-                let mut updated = router.as_ref().clone();
+            Some(catalog) if changes(&catalog.router) => {
+                let mut updated = catalog.router.clone();
                 apply(&mut updated);
-                Some(Arc::new(updated))
+                Some(Arc::new(Catalog { names: catalog.names.clone(), router: updated }))
             }
             unchanged => unchanged.clone(),
         });
-        previous.as_deref().is_some_and(changes).then(|| self.notify(ToolListChangedNotification::default()));
+        previous.as_deref().is_some_and(|previous| changes(&previous.router)).then(|| self.notify(ToolListChangedNotification::default()));
     }
 }
 
@@ -315,13 +331,11 @@ where A: Server
         Ok(Self { app, info, routers, page, retention, task_after, versions, ttl_ms, cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
     }
 
-    fn paginate<'rows, T>(&self, rows: impl IntoIterator<Item = &'rows T>, cursor: Option<&str>, key: impl Fn(&T) -> &str) -> (Vec<T>, Option<Cursor>)
+    fn paginate<'rows, T>(&self, mut rows: impl Iterator<Item = &'rows T>, key: impl Fn(&T) -> &str) -> (Vec<T>, Option<Cursor>)
     where T: Clone + 'rows {
-        let size = self.page.get();
-        let after = rows.into_iter().filter(|row| cursor.is_none_or(|cursor| key(row) > cursor));
-        let ranked = after.k_smallest_by(size.saturating_add(1), |left, right| key(left).cmp(key(right))).collect_vec();
-        let next_cursor = ranked.get(size).and_then(|_| ranked.get(size - 1)).map(|row| key(row).to_owned());
-        (ranked.into_iter().take(size).cloned().collect(), next_cursor)
+        let page: Vec<_> = rows.by_ref().take(self.page.get()).cloned().collect();
+        let next = rows.next().and(page.last()).map(|last| key(last).to_owned());
+        (page, next)
     }
 }
 
@@ -359,26 +373,28 @@ where A: Server
             .map_err(|message| ErrorData::internal_error(message, None))
     }
 
-    fn get_tool(&self, name: &str) -> Option<Tool> { self.routers.tools.load().as_deref().and_then(|router| router.get(name)).cloned() }
+    fn get_tool(&self, name: &str) -> Option<Tool> { self.routers.tools.load().as_deref().and_then(|tools| tools.router.get(name)).cloned() }
 
     async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> { tools::call(self, request, context).await }
 
     fn list_tools(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send {
+        let cursor = request.and_then(|params| params.cursor);
         let registered = self.routers.tools.load();
-        let listed = registered.iter().flat_map(|router| router.map.keys().filter_map(|name| router.get(name)));
-        let (tools, next_cursor) = self.paginate(listed, request.and_then(|params| params.cursor).as_deref(), |tool| &tool.name);
+        let listed = registered.iter().flat_map(|tools| tools.after(cursor.as_deref()).filter_map(|name| tools.router.get(name)));
+        let (tools, next_cursor) = self.paginate(listed, |tool| &tool.name);
         ready(Ok(ListToolsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListToolsResult::with_all_items(tools) }))
     }
 
     async fn get_prompt(&self, request: GetPromptRequestParams, context: RequestContext<RoleServer>) -> Result<GetPromptResponse, ErrorData> {
         let prompts = self.routers.prompts.load_full().ok_or_else(ErrorData::method_not_found::<GetPromptRequestMethod>)?;
-        prompts.get_prompt(PromptContext::new(&self.app, request.name, request.arguments, context)).await
+        prompts.router.get_prompt(PromptContext::new(&self.app, request.name, request.arguments, context)).await
     }
 
     fn list_prompts(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> impl Future<Output = Result<ListPromptsResult, ErrorData>> + Send {
+        let cursor = request.and_then(|params| params.cursor);
         let registered = self.routers.prompts.load();
-        let listed = registered.iter().flat_map(|router| router.map.values().map(|route| &route.attr));
-        let (prompts, next_cursor) = self.paginate(listed, request.and_then(|params| params.cursor).as_deref(), |prompt| &prompt.name);
+        let listed = registered.iter().flat_map(|prompts| prompts.after(cursor.as_deref()).filter_map(|name| prompts.router.map.get(name).map(|route| &route.attr)));
+        let (prompts, next_cursor) = self.paginate(listed, |prompt| &prompt.name);
         ready(Ok(ListPromptsResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListPromptsResult::with_all_items(prompts) }))
     }
 
@@ -389,22 +405,27 @@ where A: Server
         let listing = registered.iter().flat_map(|resources| &resources.lists).map(|list| list(self.app.clone(), after.clone(), limit));
         let listed = future::join_all(listing).await.into_iter().collect::<Validated<Vec<_>, _>>();
         let listed = listed.ok().map_err(|errors| serde_json::to_value(&errors).map_or_else(fail, |data| ErrorData { data: Some(data), ..errors.first().clone() }))?;
-        let declared = registered.as_deref().into_iter().flat_map(|resources| resources.declared.values().map(|(resource, _)| resource));
-        let rows = declared.chain(listed.iter().flatten()).unique_by(|resource| resource.uri.as_str());
-        let (resources, next_cursor) = self.paginate(rows, after.as_deref(), |resource| &resource.uri);
+        let start = after.as_deref().map_or(Unbounded, Excluded);
+        let declared = registered.as_deref().into_iter().flat_map(|resources| resources.declared.range::<str, _>((start, Unbounded)).map(|(_, (resource, _))| resource));
+        let dynamic = listed.iter().flatten().filter(|resource| after.as_ref().is_none_or(|after| resource.uri > *after)).unique_by(|resource| resource.uri.as_str());
+        let dynamic = dynamic.filter(|resource| registered.as_deref().is_none_or(|resources| !resources.declared.contains_key(&resource.uri)));
+        let ranked = dynamic.k_smallest_by(limit.get(), |left, right| left.uri.cmp(&right.uri));
+        let (resources, next_cursor) = self.paginate(declared.merge_by(ranked, |left, right| left.uri <= right.uri), |resource| &resource.uri);
         Ok(ListResourcesResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListResourcesResult::with_all_items(resources) })
     }
 
     fn list_resource_templates(&self, request: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> impl Future<Output = Result<ListResourceTemplatesResult, ErrorData>> + Send {
+        let cursor = request.and_then(|params| params.cursor);
+        let start = cursor.as_deref().map_or(Unbounded, Excluded);
         let registered = self.routers.resources.load();
-        let templates = registered.as_deref().into_iter().flat_map(|resources| resources.templates.values().map(|(template, _)| template));
-        let (templates, next_cursor) = self.paginate(templates, request.and_then(|params| params.cursor).as_deref(), |template| &template.uri_template);
+        let templates = registered.as_deref().into_iter().flat_map(|resources| resources.templates.range::<str, _>((start, Unbounded)).map(|(_, (template, _))| template));
+        let (templates, next_cursor) = self.paginate(templates, |template| &template.uri_template);
         ready(Ok(ListResourceTemplatesResult { next_cursor, ttl_ms: self.ttl_ms, cache_scope: self.cache_scope, ..ListResourceTemplatesResult::with_all_items(templates) }))
     }
 
     async fn read_resource(&self, request: ReadResourceRequestParams, _: RequestContext<RoleServer>) -> Result<ReadResourceResponse, ErrorData> {
         let resources = self.routers.resources.load_full().ok_or_else(ErrorData::method_not_found::<ReadResourceRequestMethod>)?;
-        let contents = resources.resolve(self.app.clone(), &request.uri, |route| &route.read)?.await?;
+        let contents = resources.resolve(&request.uri, |route, variables| route.read(self.app.clone(), &request.uri, variables))?.await?;
         let cached = self.ttl_ms.into_iter().fold(ReadResourceResult::new(contents), ReadResourceResult::with_ttl_ms);
         Ok(self.cache_scope.into_iter().fold(cached, ReadResourceResult::with_cache_scope).into())
     }
@@ -425,12 +446,12 @@ where A: Server
 {
     fn accepts(&self, uri: &str) -> Result<(), McpError> {
         let resources = self.routers.resources.load();
-        resources.as_ref().ok_or_else(|| McpError::ResourceNotFound { uri: uri.to_owned() })?.resolve(self.app.clone(), uri, |route| &route.accepts)
+        resources.as_ref().ok_or_else(|| McpError::ResourceNotFound { uri: uri.to_owned() })?.resolve(uri, |route, variables| route.accepts(uri, variables))
     }
 
     fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> {
         let resources = self.routers.resources.load_full().ok_or_else(|| McpError::ResourceNotFound { uri: uri.to_owned() })?;
-        let subscribing = resources.resolve(self.app.clone(), uri, |route| &route.subscribe)?;
+        let subscribing = resources.resolve(uri, |route, variables| route.subscribe(self.app.clone(), uri, variables))?;
         let routers = self.routers.clone();
         let uri = uri.to_owned();
         Ok(subscribing.map(move |()| routers.notify_resource_updated(uri.clone())).collect())

@@ -19,7 +19,7 @@ use uom::si::f64::{Angle, Length};
 use uom::si::length::millimeter;
 
 use crate::errors::Failure;
-use crate::{Drafting, fill_region, first_line, glyph_run, glyph_texts, stroke_path};
+use crate::fixture::{Drafting, fill_region, first_line, glyph_run, glyph_texts, stroke_path};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

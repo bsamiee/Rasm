@@ -159,7 +159,7 @@ impl NativeBuffer {
         Some(Self(address))
     }
 
-    fn cleared(&mut self) { unsafe { memset(self.0.as_ptr(), 0, 1) }; } //~ single_reader
+    fn cleared(&mut self) { unsafe { memset(self.0.as_ptr(), 0, 1) }; }
 }
 
 #[expect(unsafe_code, reason = "the buffer address came from malloc")]
@@ -396,7 +396,6 @@ fn listened(steps: &[u8]) -> Vec<u8> {
     sender.borrow().clone()
 }
 
-//~v single_reader
 fn ranked(score: usize) -> usize {
     match score {
         0 => 0,

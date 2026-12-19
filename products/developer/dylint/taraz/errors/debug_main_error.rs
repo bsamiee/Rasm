@@ -5,7 +5,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
 use crate::definitions::path;
-use crate::errors::derives;
+use crate::errors::classification::derives;
 use crate::gate::Gate;
 use crate::report::emit;
 use crate::types::{is_error, result_parts, signature};

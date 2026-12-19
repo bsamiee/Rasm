@@ -1,7 +1,7 @@
 use core::cell::LazyCell;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use hayro_interpret::TransformExt as _;
 use hayro_syntax::object::dict::keys::{ID, STD_CF, USER_UNIT};
@@ -23,11 +23,13 @@ use crate::PdfError;
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, derive_more::Debug)]
-pub struct Document {
-    #[debug(skip)]
-    pdf: Arc<Pdf>,
-    #[debug(skip)]
+pub struct Document(#[debug(skip)] Arc<Source>);
+
+struct Source {
+    pdf: Pdf,
     password: Option<SecretString>,
+    structure: OnceLock<lopdf::Document>,
+    encrypted: OnceLock<bool>,
 }
 
 impl Document {
@@ -36,15 +38,15 @@ impl Document {
             Some(secret) => Pdf::new_with_password(bytes, secret.expose_secret()),
             None => Pdf::new(bytes),
         }
-        .map(|pdf| Self { pdf: Arc::new(pdf), password: password.cloned() })
+        .map(|pdf| Self(Arc::new(Source { pdf, password: password.cloned(), structure: OnceLock::new(), encrypted: OnceLock::new() })))
         .map_err(PdfError::from)
     }
 
     #[must_use]
-    pub fn bytes(&self) -> &[u8] { self.pdf.data().as_ref() }
+    pub fn bytes(&self) -> &[u8] { self.0.pdf.data().as_ref() }
 
     #[must_use]
-    pub fn page_count(&self) -> usize { self.pdf.pages().len() }
+    pub fn page_count(&self) -> usize { self.0.pdf.pages().len() }
 
     pub fn save<R>(&self, options: SaveOptions, generator: &mut R) -> Result<Vec<u8>, PdfError>
     where R: CryptoRng + ?Sized {
@@ -84,16 +86,30 @@ impl Document {
             }
         }
     }
-    pub(crate) fn structure(&self) -> Result<lopdf::Document, PdfError> {
-        lopdf::Document::load_mem_with_options(self.bytes(), LoadOptions { password: self.password.as_ref().map(|secret| secret.expose_secret().to_owned()), ..LoadOptions::default() })
+    pub fn structure(&self) -> Result<&lopdf::Document, PdfError> {
+        self.0
+            .structure
+            .get_or_try_init(|| {
+                lopdf::Document::load_mem_with_options(self.bytes(), LoadOptions { password: self.0.password.as_ref().map(|secret| secret.expose_secret().to_owned()), ..LoadOptions::default() })
+            })
+            .map_err(PdfError::from)
+    }
+
+    pub(crate) fn is_encrypted(&self) -> Result<bool, PdfError> {
+        self.0
+            .encrypted
+            .get_or_try_init(|| {
+                self.0
+                    .structure
+                    .get()
+                    .map_or_else(|| lopdf::Document::load_metadata_mem(self.bytes()).map(|metadata| metadata.encrypted), |structure| Ok(structure.was_encrypted() || structure.is_encrypted()))
+            })
+            .copied()
             .map_err(PdfError::from)
     }
 
     fn plain(&self) -> Result<Cow<'_, [u8]>, PdfError> {
-        match lopdf::Document::load_metadata_mem(self.bytes())? {
-            lopdf::PdfMetadata { encrypted: true, .. } => serialize(self.structure()?).map(Cow::Owned),
-            lopdf::PdfMetadata { encrypted: false, .. } => Ok(Cow::Borrowed(self.bytes())),
-        }
+        self.is_encrypted()?.then(|| serialize(self.structure()?.clone())).transpose().map(|bytes| bytes.map_or_else(|| Cow::Borrowed(self.bytes()), Cow::Owned))
     }
 
     pub(crate) fn engine(&self) -> Result<PdfDocument, PdfError> { PdfDocument::from_bytes(self.plain()?.into_owned()).map_err(PdfError::from) }
@@ -102,31 +118,36 @@ impl Document {
 
     pub(crate) fn from_structure(structure: lopdf::Document) -> Result<Self, PdfError> { Self::new(serialize(structure)?, None) }
 
-    pub(crate) fn revised(&self, prior: lopdf::Document, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
-        let changed = edits.into_iter().filter(|(id, object)| prior.objects.get(id) != Some(object)).collect();
-        let mut update = IncrementalDocument::create_from(self.bytes().to_vec(), prior);
-        update.new_document.objects = changed;
-        let mut bytes = Vec::new();
-        update.save_to(&mut bytes).map_err(lopdf::Error::from)?;
-        Self::new(bytes, self.password.as_ref())
+    pub(crate) fn revised(&self, prior: &lopdf::Document, edits: impl IntoIterator<Item = (ObjectId, Object)>) -> Result<Self, PdfError> {
+        let mut changed = edits.into_iter().filter(|(id, object)| prior.objects.get(id) != Some(object)).peekable();
+        match changed.peek() {
+            None => Ok(self.clone()),
+            Some(_) => {
+                let mut update = IncrementalDocument::create_from(self.bytes().to_vec(), prior.clone());
+                update.new_document.objects = changed.collect();
+                let mut bytes = Vec::with_capacity(self.bytes().len());
+                update.save_to(&mut bytes).map_err(lopdf::Error::from)?;
+                Self::new(bytes, self.0.password.as_ref())
+            }
+        }
     }
 
     pub(crate) fn sealed(&self, bytes: Vec<u8>) -> Result<Self, PdfError> {
-        let source = self.structure()?;
-        match source.encryption_state {
+        let source = self.is_encrypted()?.then(|| self.structure()).transpose()?;
+        match source.and_then(|source| source.encryption_state.as_ref().map(|state| (source, state))) {
             None => Self::new(bytes, None),
-            Some(state) => Self::new(encrypted(&bytes, source.trailer.as_hashmap().get(ID), |_| Ok(state))?, self.password.as_ref()),
+            Some((source, state)) => Self::new(encrypted(&bytes, source.trailer.as_hashmap().get(ID), |_| Ok(state.clone()))?, self.0.password.as_ref()),
         }
     }
 
     pub fn page(&self, index: usize) -> Result<&Page<'_>, PdfError> {
-        let pages = self.pdf.pages();
+        let pages = self.0.pdf.pages();
         pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })
     }
 
     pub(crate) fn embedded(&self) -> Result<(pdf::PdfDocument, usize), PdfError> {
         match self.plain()? {
-            Cow::Borrowed(_) => pdf::Pdf::new(Arc::new(self.pdf.data().clone())),
+            Cow::Borrowed(_) => pdf::Pdf::new(Arc::new(self.0.pdf.data().clone())),
             Cow::Owned(bytes) => pdf::Pdf::new(bytes),
         }
         .map(|source| {
@@ -138,7 +159,7 @@ impl Document {
 }
 
 impl AsRef<Pdf> for Document {
-    fn as_ref(&self) -> &Pdf { &self.pdf }
+    fn as_ref(&self) -> &Pdf { &self.0.pdf }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

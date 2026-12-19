@@ -2,7 +2,7 @@ use core::future::ready;
 use core::pin::pin;
 use core::time::Duration;
 
-use futures::future::Either;
+use futures::future::{self, Either};
 use futures::stream::{self, PollNext};
 use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
@@ -43,42 +43,41 @@ impl Progress {
         });
     }
 
-    pub fn relay<F>(&self, context: &RequestContext<RoleServer>, call: F) -> impl Future<Output = F::Output> + Send
+    pub fn relay<F>(&self, context: &RequestContext<RoleServer>, call: F) -> impl Future<Output = F::Output> + Send + use<F>
     where F: Future<Output: Send> + Send {
         let deliver = |token: ProgressToken, operation: F| {
             let (peer, finished) = (context.peer.clone(), CancellationToken::new());
             let ending = stream::once(finished.clone().cancelled_owned()).map(|()| None);
             let updates = WatchStream::new(self.0.subscribe()).filter_map(ready).map(Some);
-            let notices = stream::select_with_strategy(updates, ending, |(): &mut ()| PollNext::Left).take_while(|latest| ready(latest.is_some())).filter_map(ready);
-            let notifications = async move {
-                let notify = |Update { progress, total, message }| {
-                    let mut notice = ProgressNotificationParam::new(token.clone(), progress);
-                    (notice.total, notice.message) = (total, message);
-                    peer.notify_progress(notice)
-                };
-                notices.map(Ok).try_for_each(notify).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay failed")).await;
-            };
-            let cancelled = context.ct.clone();
-            async move {
-                let mut operation = pin!(operation);
-                let mut sending = pin!(cancelled.run_until_cancelled_owned(notifications));
-                tokio::select! {
-                    biased;
-                    output = &mut operation => {
-                        finished.cancel();
-                        time::timeout(Duration::from_secs(1), sending).await.map_or_else(
-                            |error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay flush expired"),
-                            drop,
-                        );
-                        output
-                    }
-                    _ = &mut sending => operation.await,
-                }
-            }
+            let notices = stream::select_with_strategy(updates, ending, |(): &mut ()| PollNext::Left).scan((), |(): &mut (), latest| ready(latest));
+            let sending = context.ct.clone().run_until_cancelled_owned(async move {
+                notices
+                    .map(Ok)
+                    .try_for_each(|Update { progress, total, message }| {
+                        let mut notice = ProgressNotificationParam::new(token.clone(), progress);
+                        (notice.total, notice.message) = (total, message);
+                        peer.notify_progress(notice)
+                    })
+                    .unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay failed"))
+                    .await;
+            });
+            settle(operation, sending, finished)
         };
         match context.meta.get_progress_token() {
             Some(token) => Either::Right(deliver(token, call)),
             None => Either::Left(call),
         }
+    }
+}
+
+async fn settle<F>(operation: F, sending: impl Future<Output = Option<()>>, finished: CancellationToken) -> F::Output
+where F: Future {
+    match future::select(pin!(operation), pin!(sending)).await {
+        Either::Left((output, flush)) => {
+            finished.cancel();
+            time::timeout(Duration::from_secs(1), flush).await.map_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay flush expired"), drop);
+            output
+        }
+        Either::Right((_, running)) => running.await,
     }
 }

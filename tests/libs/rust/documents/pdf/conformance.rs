@@ -7,16 +7,17 @@ use kurbo::{Rect, Size};
 use lopdf::Object;
 use moxcms::ColorProfile;
 use pdf_oxide::compliance::{ConversionConfig, PdfALevel, PdfUaLevel, PdfXLevel};
+use pdf_writer::{Pdf, Ref};
 use rasm_drawing::pages::Page;
-use rasm_pdf::PdfError;
 use rasm_pdf::authoring::standards::{Press, Standards};
 use rasm_pdf::authoring::{Options, author};
 use rasm_pdf::conformance::{OutputIntent, Standard, Verdict, claims, convert, validate};
+use rasm_pdf::{Document, PdfError};
 use roxmltree::Node;
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, cmyk_intent, filled_layer, has_name, serialize, simple_page};
+use crate::fixtures::{base_options, cmyk_intent, filled_layer, has_name, raw_pages, simple_page};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,12 +30,14 @@ fn drawing() -> Result<Page, Failure> { simple_page(Size::new(120.0, 90.0), vec!
 
 fn metadata(pdf: &lopdf::Document) -> Result<Vec<u8>, Failure> { Ok(pdf.catalog()?.get_deref(b"Metadata", pdf)?.as_stream()?.get_plain_content()?) }
 
-fn document_with_metadata(packet: &[u8]) -> Result<rasm_pdf::Document, Failure> {
-    let plain = author([drawing()?], base_options()?)?;
-    let mut raw = lopdf::Document::load_mem(plain.bytes())?;
-    let id = raw.catalog()?.get(b"Metadata")?.as_reference()?;
-    raw.get_object_mut(id)?.as_stream_mut()?.set_plain_content(packet.to_vec());
-    serialize(raw)
+fn document_with_metadata(packet: &[u8]) -> Result<Document, Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [120.0, 90.0], [b"0.1 0.3 0.6 rg 10 40 50 40 re f"], |_, _| {})?;
+    let metadata = ids.bump();
+    pdf.metadata(metadata, packet);
+    pdf.catalog(ids.bump()).pages(tree).metadata(metadata);
+    Ok(Document::new(pdf.finish(), None)?)
 }
 
 fn property<'tree>(root: Node<'tree, '_>, namespace: &str, name: &str) -> Result<&'tree str, Failure> {
@@ -58,7 +61,7 @@ fn press_refuses_unsupported_pdfx1a() -> Result<(), Failure> {
 fn archival_authoring_declares_pdfa2b_and_validates() -> Result<(), Failure> {
     let options = Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()?.clone() };
     let pdf = author([drawing()?], &options)?;
-    let bytes = metadata(&lopdf::Document::load_mem(pdf.bytes())?)?;
+    let bytes = metadata(pdf.structure()?)?;
     let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     assert_eq!((property(xmp.root(), PDFA, "part")?, property(xmp.root(), PDFA, "conformance")?), ("2", "B"));
     assert_eq!(claims(&pdf)?, vec![Standard::Archival(PdfALevel::A2b)]);
@@ -125,7 +128,7 @@ fn combined_pdfx4_pdfa2b_declares_pdfx_extension_schema_alongside_archival_schem
     const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
     let options = Options { standards: Standards { archival: Some(Archival::A2_B), press: Some(Press::new(PdfXLevel::X4, cmyk_intent()?)?), .. }, ..base_options()?.clone() };
     let combined = author([drawing()?], &options)?;
-    let bytes = metadata(&lopdf::Document::load_mem(combined.bytes())?)?;
+    let bytes = metadata(combined.structure()?)?;
     let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     let root = xmp.root();
     assert_eq!((property(root, PDFA, "part")?, property(root, PDFA, "conformance")?, property(root, PDFX, "GTS_PDFXVersion")?), ("2", "B", "PDF/X-4"));

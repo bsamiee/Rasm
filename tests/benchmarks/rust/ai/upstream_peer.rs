@@ -7,7 +7,7 @@ use clap::Parser;
 use rasm_mcp::routing::{Routers, Server, Settings};
 use rasm_mcp::{Hub, McpError};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::service::ServerInitializeError;
+use rmcp::service::{QuitReason, ServerInitializeError};
 use rmcp::{ServiceExt as _, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -56,8 +56,16 @@ async fn main() -> Result<(), Report<Failure>> {
             Ok(upstream)
         })
         .await?;
-        Box::pin(hub.connection().serve(rmcp::transport::stdio())).await.map_err(Box::new)?.waiting().await?;
-        hub.drain().await
+        let serving = async {
+            let attached = Box::pin(hub.connection().serve(rmcp::transport::stdio())).await.map_err(Box::new)?;
+            match attached.waiting().await? {
+                QuitReason::JoinError(error) => Err(Failure::from(error)),
+                _ => Ok(()),
+            }
+        }
+        .await;
+        hub.drain().await;
+        serving?;
     })
     .map_err(Report::new)
 }

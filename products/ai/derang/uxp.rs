@@ -339,7 +339,7 @@ pub(crate) fn script_host(target: &Utf8Path) -> Entry<'_> {
     script.unwrap_or(Entry::Plugin)
 }
 
-pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, opened: oneshot::Sender<Result<SocketAddr, UxpError>>) {
+pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, quit: CancellationToken, opened: oneshot::Sender<Result<SocketAddr, UxpError>>) {
     let entry = script_host(&target);
     let reload = CancellationToken::new();
     #[cfg(target_os = "macos")]
@@ -379,37 +379,12 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, opened: o
         answered(inspector::start(runtime, &entry)).await?;
         let served = listener.local_addr()?;
         waiting.take().is_some_and(|sender| sender.send(Ok(served)).is_ok()).ok_or(UxpError::Abandoned)?;
-        let mut debugger = tokio::select! {
-            accepted = answered(async { Ok(accept_async(listener.accept().await?.0).await?) }) => accepted,
+        let accepting = async { Ok(accept_async(listener.accept().await?.0).await?) };
+        let accepted = tokio::select! {
+            accepted = quit.run_until_cancelled(answered(accepting)) => accepted.transpose(),
             drained = service.drain() => drained.and(Err(UxpError::Closed)),
         }?;
-        let mut relaying = pin!(inspector::relay(runtime, &mut debugger, &reload, entry == Entry::Plugin));
-        let interrupted = tokio::select! {
-            ended = &mut relaying => Some(ended),
-            drained = reload.run_until_cancelled(service.drain()) => drained,
-        };
-        match interrupted {
-            Some(ended) => ended,
-            None => {
-                let (replacement, ended) = {
-                    let mut reloading = pin!(answered(service.request::<Loaded>("reload", &*session)));
-                    tokio::select! {
-                        result = &mut reloading => (result, None),
-                        ended = &mut relaying => (reloading.await, Some(ended)),
-                    }
-                };
-                let replaced = replacement.map(|replacement| *session = replacement);
-                let ended = ended.transpose()?;
-                replaced?;
-                match ended {
-                    Some(()) => Ok(()),
-                    None => tokio::select! {
-                        disconnected = &mut relaying => disconnected,
-                        closed = service.drain() => closed,
-                    },
-                }
-            }
-        }
+        OptionFuture::from(accepted.map(|client| relay_plugin(service, session, runtime, client, &reload, &quit, entry == Entry::Plugin))).await.unwrap_or(Ok(()))
     }
     .await;
     let disabled = OptionFuture::from(inspector.as_mut().filter(|runtime| !runtime.is_terminated()).map(|runtime| answered(inspector::disable(runtime)))).await;
@@ -431,5 +406,38 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, opened: o
         (Err(error), Some(sender)) => sender.send(Err(error)).err().and_then(Result::err).into_iter().for_each(report),
         (Err(error), None) => report(error),
         (Ok(()), _) => (),
+    }
+}
+
+async fn relay_plugin(
+    service: &mut Service,
+    session: &mut Loaded,
+    runtime: &mut WebSocketStream<TcpStream>,
+    mut debugger: WebSocketStream<TcpStream>,
+    reload: &CancellationToken,
+    quit: &CancellationToken,
+    reloads: bool,
+) -> Result<(), UxpError> {
+    let mut relaying = pin!(quit.run_until_cancelled(inspector::relay(runtime, &mut debugger, reload, reloads)));
+    tokio::select! {
+        ended = &mut relaying => ended.unwrap_or(Ok(())),
+        drained = service.drain() => drained,
+        () = reload.cancelled() => {
+            let (replacement, interruption) = {
+                let mut reloading = pin!(answered(service.request::<Loaded>("reload", &*session)));
+                tokio::select! {
+                    result = &mut reloading => (result, None),
+                    ended = &mut relaying => (reloading.await, Some(ended)),
+                }
+            };
+            *session = replacement?;
+            match interruption {
+                Some(ended) => ended.unwrap_or(Ok(())),
+                None => tokio::select! {
+                    ended = &mut relaying => ended.unwrap_or(Ok(())),
+                    closed = service.drain() => closed,
+                },
+            }
+        }
     }
 }

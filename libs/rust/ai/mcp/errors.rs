@@ -2,6 +2,7 @@ use core::error::Error;
 use core::fmt;
 use std::error::Report;
 
+use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ConstString as _, ContentBlock, ErrorCode, ListResourcesRequestMethod};
 use rmcp::{ErrorData, ServiceError};
@@ -48,7 +49,10 @@ where E: Remedy + Serialize
 {
     fn from(ToolError(error): ToolError<E>) -> Self {
         let failure = Failure { error: &error, next: error.next() };
-        serde_json::to_value(&failure).map_or_else(fail, |data| Self::new(error.code(), failure.to_string(), Some(data)))
+        let data = serde_json::to_value(&failure).inspect_err(|source| {
+            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(source), "could not encode tool error data");
+        });
+        Self::new(error.code(), failure.to_string(), data.ok())
     }
 }
 

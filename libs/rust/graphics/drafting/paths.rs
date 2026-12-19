@@ -1,9 +1,41 @@
 use core::iter;
+use core::range::Range;
 
 use kurbo::{BezPath, ParamCurve as _, ParamCurveArclen as _, ParamCurveDeriv as _, PathEl, PathSeg, Point, Vec2};
 use rasm_drawing::PositiveLength;
 use uom::si::f64::Length;
 use uom::si::ratio::ratio;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+pub(super) struct MeasuredPath {
+    spans: Vec<(PathSeg, f64, f64)>,
+    accuracy: f64,
+}
+
+impl MeasuredPath {
+    pub(super) fn new(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> Self { Self { spans: measured(segments, accuracy).collect(), accuracy } }
+
+    pub(super) fn spans(&self) -> &[(PathSeg, f64, f64)] { &self.spans }
+
+    pub(super) fn stations(&self, distances: impl IntoIterator<Item = f64>) -> impl Iterator<Item = Option<(PathSeg, f64)>> {
+        distances.into_iter().scan(self.spans(), move |remaining, at| {
+            Some(remaining.iter().position(|&(_, _, end)| end >= at).map(|index| {
+                *remaining = &remaining[index..];
+                let span @ (segment, ..) = remaining[0];
+                (segment, parameter(span, at, self.accuracy))
+            }))
+        })
+    }
+
+    pub(super) fn subsegments(&self, Range { start, end }: Range<f64>) -> impl Iterator<Item = PathSeg> {
+        let first = self.spans.partition_point(|&(_, _, to)| to <= start);
+        self.spans[first..]
+            .iter()
+            .take_while(move |&&(_, from, _)| from < end)
+            .map(move |&span @ (segment, ..)| segment.subsegment(parameter(span, start, self.accuracy)..parameter(span, end, self.accuracy)))
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,15 +64,12 @@ pub(crate) fn measured(segments: impl IntoIterator<Item = PathSeg>, accuracy: f6
     })
 }
 
-pub(crate) fn stations<I>(measured: &[(PathSeg, f64, f64)], distances: I, accuracy: f64) -> impl Iterator<Item = Option<(PathSeg, f64)>>
-where I: IntoIterator<Item = f64> {
-    distances.into_iter().scan(measured, move |remaining, at| {
-        Some(remaining.iter().position(|&(_, _, to)| to >= at).map(|index| {
-            *remaining = &remaining[index..];
-            let (segment, from, to) = remaining[0];
-            (segment, segment.inv_arclen((at - from).clamp(0.0, to - from), accuracy))
-        }))
-    })
+pub(super) fn parameter((segment, from, to): (PathSeg, f64, f64), at: f64, accuracy: f64) -> f64 {
+    match at {
+        at if at <= from => 0.0,
+        at if at >= to => 1.0,
+        _ => segment.inv_arclen(at - from, accuracy),
+    }
 }
 
 pub(crate) fn polyline(points: impl IntoIterator<Item = Point>) -> BezPath {

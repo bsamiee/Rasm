@@ -5,7 +5,7 @@ use itertools::Itertools as _;
 use nonempty_collections::nev;
 use petgraph::Direction;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
-use petgraph::visit::{Dfs, Visitable as _, Walker as _};
+use petgraph::visit::{Dfs, EdgeFiltered, EdgeRef as _, IntoNeighbors, IntoNodeIdentifiers, Visitable, Walker as _};
 use proptest::property_test;
 use proptest::test_runner::TestCaseError;
 use rasm_graphs::dependencies::evaluation;
@@ -17,8 +17,9 @@ use crate::{Failure, from_parts};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn reachability(graph: &StableDiGraph<(), ()>) -> BTreeSet<(NodeIndex, NodeIndex)> {
-    graph.node_indices().flat_map(|start| Dfs::from_parts(graph.neighbors(start).collect(), graph.visit_map()).iter(graph).map(move |next| (start, next))).collect()
+fn reachability<G>(graph: G) -> BTreeSet<(NodeIndex, NodeIndex)>
+where G: IntoNodeIdentifiers<NodeId = NodeIndex> + IntoNeighbors + Visitable {
+    graph.node_identifiers().flat_map(|start| Dfs::new(graph, start).iter(graph).filter(move |&next| next != start).map(move |next| (start, next))).collect()
 }
 
 #[rstest]
@@ -60,7 +61,7 @@ fn topological_orders_every_edge_and_breaks_ties_by_key(
     (keys, edge_flags): (Vec<u32>, Vec<bool>),
 ) {
     let arcs = forward_pairs(keys.len()).zip(edge_flags).filter_map(|((source, target), linked)| linked.then_some((source, target, ())));
-    let graph = from_parts(keys.iter().copied(), arcs);
+    let graph = from_parts(keys, arcs);
     let network = evaluation(graph)?;
     [Direction::Outgoing, Direction::Incoming].into_iter().try_for_each(|direction| {
         let ordered = topological(&network, |node| (network[node], node.index()), direction).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
@@ -93,13 +94,13 @@ fn redundant_edges_preserve_reachability_and_reduce_idempotently(
     let graph: StableDiGraph<(), ()> = from_parts(iter::repeat_n((), count), arcs);
     let graph = graph.filter_map_owned(|node, ()| (!drop_flags[node.index()]).then_some(()), |_, ()| Some(()));
     let before = reachability(&graph);
-    let network = evaluation(graph.clone())?;
+    let network = evaluation(graph)?;
     let extra = redundant(&network);
-    let reduced = graph.filter_map(|_, &()| Some(()), |edge, &()| (!extra.contains(&edge)).then_some(()));
+    let reduced = network.into_inner().filter_map_owned(|_, ()| Some(()), |edge, ()| (!extra.contains(&edge)).then_some(()));
     let after = reachability(&reduced);
     proptest::prop_assert_eq!(&after, &before, "removing redundant edges preserves exact transitive reachability");
     reduced.edge_indices().try_for_each(|edge| {
-        let without_edge = reduced.filter_map(|_, &()| Some(()), |other, &()| (other != edge).then_some(()));
+        let without_edge = EdgeFiltered::from_fn(&reduced, |other| other.id() != edge);
         proptest::prop_assert_ne!(&reachability(&without_edge), &before, "retained edge {:?} is necessary", edge);
         Ok(())
     })?;

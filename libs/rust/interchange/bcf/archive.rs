@@ -1,4 +1,4 @@
-use core::cell::RefCell;
+use core::cell::{RefCell, RefMut};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -20,6 +20,7 @@ pub(crate) const CENTRAL_DIRECTORY: &str = "central directory";
 
 pub(crate) struct ArchiveReader<R> {
     zip: RefCell<ZipArchive<R>>,
+    xml: RefCell<Vec<u8>>,
     entries: IndexMap<String, Option<usize>>,
 }
 
@@ -32,8 +33,10 @@ impl<R: Read + Seek> ArchiveReader<R> {
         (0..zip.len())
             .map(|index| {
                 let entry = zip.by_index_data(index).map_err(&error)?;
-                let path = normalized(&entry.name().map_err(&error)?)?;
-                match entries.entry(path.as_str().to_ascii_lowercase()) {
+                let name = entry.name().map_err(&error)?;
+                let mut path = normalized(&unix_spelling(&name)).map_err(|source| BcfError::Path { entry: name.as_ref().into(), source })?.into_string();
+                path.make_ascii_lowercase();
+                match entries.entry(path) {
                     indexmap::map::Entry::Occupied(held) => Err(BcfError::Duplicate { entry: held.key().as_str().into(), collision: Collision::Name }),
                     indexmap::map::Entry::Vacant(held) => {
                         held.insert((!entry.is_dir()).then_some(index));
@@ -43,66 +46,95 @@ impl<R: Read + Seek> ArchiveReader<R> {
             })
             .collect::<Validated<(), _>>()
             .ok()?;
-        Ok(Self { zip: RefCell::new(zip), entries })
+        Ok(Self { zip: RefCell::new(zip), xml: RefCell::default(), entries })
     }
 
-    pub(crate) fn files(&self) -> impl Iterator<Item = &str> { self.entries.iter().filter_map(|(name, index)| index.map(|_| name.as_str())) }
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Utf8UnixPath> { self.entries.iter().filter_map(|(name, index)| index.map(|_| Utf8UnixPath::new(name))) }
+
+    fn read_into(&self, entry: &Utf8UnixPath, content: &mut Vec<u8>) -> Result<(), ZipError> {
+        let spelling = entry.as_str();
+        let name = match spelling.bytes().find(u8::is_ascii_uppercase) {
+            Some(_) => Cow::Owned(spelling.to_ascii_lowercase()),
+            None => Cow::Borrowed(spelling),
+        };
+        let index = self.entries.get(name.as_ref()).copied().flatten().ok_or(ZipError::FileNotFound)?;
+        self.zip.borrow_mut().by_index(index)?.read_to_end(content)?;
+        Ok(())
+    }
 }
 
 pub(crate) trait ReadEntry {
     fn read(&self, entry: &Utf8UnixPath) -> Result<Box<[u8]>, ZipError>;
+    fn xml_bytes(&self, entry: &Utf8UnixPath) -> Result<RefMut<'_, [u8]>, ZipError>;
 }
 
 impl<R: Read + Seek> ReadEntry for ArchiveReader<R> {
     fn read(&self, entry: &Utf8UnixPath) -> Result<Box<[u8]>, ZipError> {
-        let name = entry.as_str();
-        let folded = name.as_bytes().iter().any(u8::is_ascii_uppercase).then(|| name.to_ascii_lowercase());
-        let index = self.entries.get(folded.as_deref().unwrap_or(name)).copied().flatten().ok_or(ZipError::FileNotFound)?;
         let mut content = Vec::new();
-        self.zip.borrow_mut().by_index(index)?.read_to_end(&mut content)?;
+        self.read_into(entry, &mut content)?;
         Ok(content.into_boxed_slice())
+    }
+
+    fn xml_bytes(&self, entry: &Utf8UnixPath) -> Result<RefMut<'_, [u8]>, ZipError> {
+        let mut bytes = self.xml.borrow_mut();
+        bytes.clear();
+        self.read_into(entry, &mut bytes)?;
+        Ok(RefMut::map(bytes, Vec::as_mut_slice))
     }
 }
 
 pub(crate) struct ArchiveWriter<W: Write + Seek> {
     zip: ZipWriter<W>,
+    xml: Vec<u8>,
     written: HashMap<String, Option<Output<Sha256>>>,
 }
 
 impl<W: Write + Seek> ArchiveWriter<W> {
-    pub(crate) fn new(sink: W) -> Self { Self { zip: ZipWriter::new(sink), written: HashMap::new() } }
-
-    pub(crate) fn directory(&mut self, folder: &str) -> Result<(), BcfError> {
-        match self.written.entry(folder.to_ascii_lowercase()) {
-            Entry::Occupied(_) => Err(BcfError::Duplicate { entry: folder.into(), collision: Collision::Name }),
-            Entry::Vacant(vacant) => {
-                self.zip.add_directory(folder, SimpleFileOptions::DEFAULT).map_err(archive_error(folder))?;
-                vacant.insert(None);
-                Ok(())
-            }
-        }
-    }
+    pub(crate) fn new(sink: W) -> Self { Self { zip: ZipWriter::new(sink), xml: Vec::new(), written: HashMap::new() } }
 
     pub(crate) fn finish(self) -> Result<W, BcfError> { self.zip.finish().map_err(archive_error(CENTRAL_DIRECTORY)) }
 }
 
+pub(crate) enum EntryContents<'content> {
+    Directory,
+    Bytes { bytes: &'content [u8], digest: Option<Output<Sha256>>, method: CompressionMethod },
+    Xml(&'content mut dyn FnMut(&mut Vec<u8>) -> Result<(), BcfError>),
+}
+
 pub(crate) trait WriteEntry {
-    fn store(&mut self, path: &Utf8UnixPath, content: &[u8], digest: Option<Output<Sha256>>, method: CompressionMethod) -> Result<(), BcfError>;
+    fn store(&mut self, path: &Utf8UnixPath, contents: EntryContents<'_>) -> Result<(), BcfError>;
 }
 
 impl<W: Write + Seek> WriteEntry for ArchiveWriter<W> {
-    fn store(&mut self, path: &Utf8UnixPath, content: &[u8], digest: Option<Output<Sha256>>, method: CompressionMethod) -> Result<(), BcfError> {
+    fn store(&mut self, path: &Utf8UnixPath, contents: EntryContents<'_>) -> Result<(), BcfError> {
         let entry = path.as_str();
-        let digest = Some(digest.unwrap_or_else(|| Sha256::digest(content)));
-        match self.written.entry(entry.to_ascii_lowercase()) {
-            Entry::Occupied(previous) if previous.get() == &digest => Ok(()),
-            Entry::Occupied(previous) if previous.get().is_none() => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Name }),
-            Entry::Occupied(_) => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Content }),
-            Entry::Vacant(vacant) => {
-                let options = SimpleFileOptions::DEFAULT.compression_method(method).large_file(content.len() as u64 >= ZIP64_BYTES_THR);
-                self.zip.start_file(entry, options).map_err(archive_error(entry))?;
-                self.zip.write_all(content).map_err(|source| archive_error(entry)(source.into()))?;
-                vacant.insert(digest);
+        let file = match contents {
+            EntryContents::Directory => None,
+            EntryContents::Bytes { bytes, digest, method } => Some((bytes, digest, method)),
+            EntryContents::Xml(encode) => {
+                self.xml.clear();
+                encode(&mut self.xml)?;
+                Some((self.xml.as_slice(), None, CompressionMethod::Deflated))
+            }
+        };
+        let error = archive_error(entry);
+        match (self.written.entry(entry.to_ascii_lowercase()), file) {
+            (Entry::Occupied(_), None) => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Name }),
+            (Entry::Occupied(previous), Some((content, digest, _))) => match previous.get() {
+                Some(previous) if *previous == digest.unwrap_or_else(|| Sha256::digest(content)) => Ok(()),
+                Some(_) => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Content }),
+                None => Err(BcfError::Duplicate { entry: entry.into(), collision: Collision::Name }),
+            },
+            (Entry::Vacant(vacant), None) => {
+                self.zip.add_directory(entry, SimpleFileOptions::DEFAULT).map_err(error)?;
+                vacant.insert(None);
+                Ok(())
+            }
+            (Entry::Vacant(vacant), Some((content, digest, method))) => {
+                let options = SimpleFileOptions::DEFAULT.name(entry.as_bytes()).compression_method(method).large_file(content.len() as u64 >= ZIP64_BYTES_THR);
+                self.zip.start_file_with_options(options).map_err(&error)?;
+                self.zip.write_all(content).map_err(|source| error(source.into()))?;
+                vacant.insert(Some(digest.unwrap_or_else(|| Sha256::digest(content))));
                 Ok(())
             }
         }
@@ -110,13 +142,12 @@ impl<W: Write + Seek> WriteEntry for ArchiveWriter<W> {
 }
 
 pub(crate) fn resolve(entry: &Utf8UnixPath, name: &str) -> Result<Utf8UnixPathBuf, BcfError> {
-    let target = normalized(entry.with_file_name(&*unix_spelling(name)).as_str())?;
+    let path = entry.parent().unwrap_or_else(|| Utf8UnixPath::new("")).join(&*unix_spelling(name));
+    let target = normalized(path.as_str()).map_err(|source| BcfError::Path { entry: path.as_str().into(), source })?;
     target.file_name().is_some().then_some(target).ok_or_else(|| BcfError::Path { entry: name.into(), source: CheckedPathError::InvalidFilename })
 }
 
-fn normalized(name: &str) -> Result<Utf8UnixPathBuf, BcfError> {
-    Utf8UnixPath::new("").join_checked(&*unix_spelling(name)).map(|path| path.normalize()).map_err(|source| BcfError::Path { entry: name.into(), source })
-}
+fn normalized(name: &str) -> Result<Utf8UnixPathBuf, CheckedPathError> { Utf8UnixPath::new("").join_checked(name).map(|path| path.normalize()) }
 
 fn unix_spelling(name: &str) -> Cow<'_, str> { name.find('\\').map_or(Cow::Borrowed(name), |_| Cow::Owned(name.replace('\\', "/"))) }
 

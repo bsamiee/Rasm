@@ -20,7 +20,7 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::Angle;
 
 use crate::errors::Failure;
-use crate::fixtures::cuboid;
+use crate::fixtures::{cuboid, volume};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,22 +69,22 @@ fn decompose_preserves_cavities_and_separates_matryoshka_shells() -> Result<(), 
     let hollow = Csg::op(OpType::Subtract, [Csg::leaf(outer), Csg::leaf(cavity)]).evaluate(None, None)?.ok_or(Location::caller())?;
     let hollow_parts = hollow.decompose();
     assert_eq!(hollow_parts.len(), 1, "hollow box stays a single solid");
-    assert_abs_diff_eq!(measure(&hollow_parts[0]).mass_properties.mass(), 216.0 - 64.0, epsilon = 1.0e-8);
+    assert_abs_diff_eq!(volume(&hollow_parts[0]), 216.0 - 64.0, epsilon = 1.0e-8);
 
     let matryoshka = Csg::op(OpType::Add, [Csg::leaf(hollow), Csg::leaf(core)]).evaluate(None, None)?.ok_or(Location::caller())?;
-    let parts = matryoshka.decompose();
-    assert_eq!(parts.len(), 2, "nested solid inside cavity decomposes into two solids");
-    let volumes = parts.iter().map(|part| measure(part).mass_properties.mass()).sorted_unstable_by(f64::total_cmp);
-    assert_abs_diff_eq!(volumes.as_slice(), &[8.0, 152.0][..], epsilon = 1.0e-8);
+    let mut volumes = matryoshka.decompose().iter().map(volume).collect_array::<2>().ok_or(Location::caller())?;
+    volumes.sort_unstable_by(f64::total_cmp);
+    assert_abs_diff_eq!(volumes, [8.0, 152.0], epsilon = 1.0e-8);
     Ok(())
 }
 
 #[test]
 fn division_refinement_splits_every_triangle_into_n_squared_without_changing_volume() -> Result<(), Failure> {
     let cube = cuboid([0.0; 3], [2.0; 3])?;
-    let refined = refine(&cube, Refinement::Divisions(BoundedU16::const_new::<3>(), None), None)?.ok_or(Location::caller())?;
-    assert_eq!(refined.export()?.0.indices().len(), cube.export()?.0.indices().len() * 9);
-    assert_abs_diff_eq!(measure(&refined).mass_properties.mass(), 8.0, epsilon = 1.0e-9);
+    let divisions = BoundedU16::const_new::<3>();
+    let refined = refine(&cube, Refinement::Divisions(divisions, None), None)?.ok_or(Location::caller())?;
+    assert_eq!(refined.triangles().len(), cube.triangles().len() * usize::from(divisions.get()).pow(2));
+    assert_abs_diff_eq!(volume(&refined), 8.0, epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -92,11 +92,10 @@ fn division_refinement_splits_every_triangle_into_n_squared_without_changing_vol
 fn length_refinement_shortens_edges_without_changing_flat_volume() -> Result<(), Failure> {
     let cube = cuboid([0.0; 3], [2.0; 3])?;
     let refined = refine(&cube, Refinement::Length(as_const!(StrictlyPositiveFinite, 0.5), None), None)?.ok_or(Location::caller())?;
-    let (mesh, _) = refined.export()?;
-    assert!(mesh.indices().len() > cube.export()?.0.indices().len(), "must subdivide when the requested length is shorter than original edges");
-    let maximum_edge = mesh.triangles().flat_map(|triangle| triangle.edges_scaled_directions().map(Vector::length_squared)).reduce(f64::max).ok_or(Location::caller())?;
+    assert!(refined.triangles().len() > cube.triangles().len(), "must subdivide when the requested length is shorter than original edges");
+    let maximum_edge = refined.triangles().flat_map(|triangle| triangle.edges_scaled_directions().map(Vector::length_squared)).reduce(f64::max).ok_or(Location::caller())?;
     assert!(maximum_edge < 1.0, "edge length after refinement: {}", maximum_edge.sqrt());
-    assert_abs_diff_eq!(measure(&refined).mass_properties.mass(), 8.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(volume(&refined), 8.0, epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -106,8 +105,9 @@ fn tolerance_refinement_of_smooth_cube_converges_geometrically() -> Result<(), F
     let smoothing = Smoothing { sharp_angle: Angle::HALF_TURN, min_smoothness: NormalizedF64::ONE };
     let [coarse, fine] =
         [0.3, 0.03].try_map(|tolerance| refine(&cube, Refinement::Tolerance(StrictlyPositiveFinite::try_from(tolerance)?, smoothing), None)?.ok_or(Failure::Missing(Location::caller())))?;
-    assert!(fine.export()?.0.indices().len() > coarse.export()?.0.indices().len(), "tighter tolerance must produce more triangles");
-    assert_eq!(measure(&fine).genus, 0);
-    assert!(measure(&fine).mass_properties.mass() > 8.0, "fully smoothed convex cube should bulge beyond its original planes");
+    assert!(fine.triangles().len() > coarse.triangles().len(), "tighter tolerance must produce more triangles");
+    let properties = measure(&fine);
+    assert_eq!(properties.genus, 0);
+    assert!(properties.mass_properties.mass() > 8.0, "fully smoothed convex cube should bulge beyond its original planes");
     Ok(())
 }

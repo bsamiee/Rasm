@@ -3,10 +3,12 @@ use core::num::NonZero;
 use core::range::{Range, RangeInclusive};
 use core::str::FromStr;
 use core::{fmt, iter};
-use std::io;
+use std::collections::HashMap;
+use std::io::{self, Write as _};
 
-use csv::{ReaderBuilder, StringRecord, WriterBuilder};
-use itertools::{Either, Itertools as _};
+use csv::{ByteRecord, ReaderBuilder, StringRecord, WriterBuilder};
+use either::Either;
+use itertools::Itertools as _;
 use jiff::fmt::strtime::{self, BrokenDownTime};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, civil};
@@ -44,7 +46,7 @@ use crate::{Ceiling, Hour, HourDefect, Hours, Malformed, Record, Refusal, Weathe
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, derive_more::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, derive_more::Display)]
 #[display("{}", fmt::from_fn(|formatter| self.serialize(formatter)))]
 pub enum Keyword {
     #[serde(rename = "LOCATION")]
@@ -372,8 +374,22 @@ where C: Column
     fn serialize_as<S>(source: &C::Quantity, serializer: S) -> Result<S::Ok, S::Error>
     where S: Serializer {
         let value = C::value(*source);
-        let exact = (DECIMALS..=f64::DIGITS.strict_cast::<usize>()).map(|places| format!("{value:.places$}")).find(|text| text.parse().is_ok_and(|stated| C::quantity(stated) == *source));
-        serializer.serialize_str(&exact.unwrap_or_else(|| value.to_string()))
+        let digits = f64::DIGITS.strict_cast::<usize>();
+        let mut buffer = [0; f64::MAX_10_EXP.strict_cast::<usize>() + f64::DIGITS.strict_cast::<usize>() + 3];
+        let capacity = buffer.len();
+        let length = (DECIMALS..=digits)
+            .map(|places| {
+                let mut available = &mut buffer[..];
+                write!(available, "{value:.places$}").map_err(S::Error::custom)?;
+                let length = capacity - available.len();
+                let exact = str::from_utf8(&buffer[..length]).map_err(S::Error::custom)?.parse().map_err(S::Error::custom)?;
+                Ok::<_, S::Error>((C::quantity(exact) == *source).then_some(length))
+            })
+            .process_results(|mut lengths| lengths.find_map(core::convert::identity))?;
+        match length {
+            Some(length) => serializer.serialize_str(str::from_utf8(&buffer[..length]).map_err(S::Error::custom)?),
+            None => serializer.collect_str(&value),
+        }
     }
 }
 
@@ -420,35 +436,67 @@ const CEILINGS: [(u32, Option<Ceiling>); 3] = [(99_999, None), (88_888, Some(Cei
 
 pub fn read<R>(reader: R) -> Result<Epw, WeatherError>
 where R: io::Read {
-    fn header<T>(headers: &[(Keyword, StringRecord)], keyword: Keyword, decode: impl FnOnce(&StringRecord) -> Result<T, Malformed>) -> Validated<T, (Record, Malformed)> {
-        let stated = headers.iter().find_map(|(stated, record)| (*stated == keyword).then_some(record));
-        Validated::from(stated.ok_or(Malformed::Absent).and_then(decode).map_err(|malformed| (Record::Header(keyword), malformed)))
+    fn classify(record: &StringRecord, trimmed: &mut StringRecord) -> Either<(Keyword, StringRecord), (Record, Result<Row, csv::Error>)> {
+        let kind = match record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim()))) {
+            Some(Ok(kind)) => Some(kind),
+            None | Some(Err(_)) => None,
+        };
+        let fields = match kind {
+            Some(Keyword::FirstComment | Keyword::SecondComment) => record,
+            _ if record.iter().any(|field| field.trim().len() != field.len()) => {
+                trimmed.clear();
+                trimmed.set_position(record.position().cloned());
+                record.iter().map(str::trim).for_each(|field| trimmed.push_field(field));
+                trimmed
+            }
+            None | Some(Keyword::Location | Keyword::DesignConditions | Keyword::Periods | Keyword::GroundTemperatures | Keyword::Holidays | Keyword::DataPeriods) => record,
+        };
+        match kind {
+            Some(kind) => Either::Left((kind, fields.clone())),
+            None => Either::Right((Record::Row(record.position().map_or_default(csv::Position::line)), fields.deserialize(None))),
+        }
+    }
+
+    fn header<T>(headers: &HashMap<Keyword, StringRecord>, keyword: Keyword, decode: impl FnOnce(&StringRecord) -> Result<T, Malformed>) -> Validated<T, (Record, Malformed)> {
+        Validated::from(headers.get(&keyword).ok_or(Malformed::Absent).and_then(decode).map_err(|malformed| (Record::Header(keyword), malformed)))
     }
 
     fn repeated<T>(record: &StringRecord, preceding: usize) -> Result<impl Iterator<Item = T>, csv::Error>
     where T: DeserializeOwned {
-        record.iter().skip(preceding).collect::<StringRecord>().deserialize::<Vec<Option<T>>>(None).map(|stated| stated.into_iter().flatten())
+        trailing(record, preceding).deserialize::<Vec<Option<T>>>(None).map(|stated| stated.into_iter().flatten())
     }
 
-    let classified = |record: csv::ByteRecord| {
-        let position = record.position().cloned();
-        let line = Record::Row(position.as_ref().map_or_default(csv::Position::line));
-        let mut record = StringRecord::from_byte_record_lossy(record);
-        let keyword = record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim())));
-        record.set_position(position);
-        match keyword {
-            Some(Ok(comment @ (Keyword::FirstComment | Keyword::SecondComment))) => Either::Left((comment, record)),
-            Some(Ok(header @ (Keyword::Location | Keyword::DesignConditions | Keyword::Periods | Keyword::GroundTemperatures | Keyword::Holidays | Keyword::DataPeriods))) => {
-                record.trim();
-                Either::Left((header, record))
-            }
-            None | Some(Err(value::Error { .. })) => {
-                record.trim();
-                Either::Right((line, record.deserialize::<Row>(None)))
+    let mut reader = ReaderBuilder::new().has_headers(false).flexible(true).from_reader(reader);
+    let (mut buffer, mut trimmed) = (None::<ByteRecord>, StringRecord::new());
+    let mut lines = iter::from_fn(move || {
+        let mut bytes = buffer.take().unwrap_or_default();
+        match reader.read_byte_record(&mut bytes) {
+            Ok(false) => None,
+            Err(source) => Some(Err(source)),
+            Ok(true) => {
+                let position = bytes.position().cloned();
+                let mut record = StringRecord::from_byte_record_lossy(bytes);
+                record.set_position(position);
+                let line = classify(&record, &mut trimmed);
+                _ = buffer.insert(record.into_byte_record());
+                Some(Ok(line))
             }
         }
-    };
-    let (headers, rows): (Vec<_>, Vec<_>) = ReaderBuilder::new().has_headers(false).flexible(true).from_reader(reader).byte_records().process_results(|lines| lines.partition_map(classified))?;
+    });
+    let (mut headers, mut leading_rows) = (HashMap::new(), Vec::new());
+    lines
+        .find_map(|line| match line {
+            Err(source) => Some(Err(source)),
+            Ok(Either::Right(row)) => {
+                leading_rows.push(row);
+                None
+            }
+            Ok(Either::Left((kind, header))) => {
+                headers.entry(kind).or_insert(header);
+                [Keyword::Location, Keyword::DataPeriods].iter().all(|required| headers.contains_key(required)).then_some(Ok(()))
+            }
+        })
+        .transpose()?;
     let location = header(&headers, Keyword::Location, |record| {
         let (_, station, position, zone, elevation) = record.deserialize::<(IgnoredAny, Station, Position, f64, Elevation)>(None)?;
         Ok((station, position, Offset::try_from(SignedDuration::try_from_secs_f64(Time::new::<time::hour>(zone).get::<time::second>())?)?, elevation))
@@ -462,7 +510,25 @@ where R: io::Read {
         let span = SignedDuration::from_hours(1) / i32::from(per_hour.get());
         move |row: Row| row.hour(offset, span)
     });
-    let design = header(&headers, Keyword::DesignConditions, |record| Ok(design::decode(&record.iter().skip(1).collect())?));
+    let observation = |(record, row)| {
+        let decoded = match (row, &hour) {
+            (Ok(row), Some(hour)) => hour(row).map(Some),
+            (Ok(_), None) => Ok(None),
+            (Err(source), _) => Err(Malformed::Csv(source)),
+        };
+        decoded.map_err(|malformed| (record, malformed)).transpose()
+    };
+    let decoded = lines.process_results(|lines| {
+        let rows = lines.filter_map(|line| match line {
+            Either::Right(row) => Some(row),
+            Either::Left((kind, header)) => {
+                headers.entry(kind).or_insert(header);
+                None
+            }
+        });
+        iter::chain(leading_rows, rows).filter_map(observation).collect::<Validated<Vec<Hour>, _>>()
+    })?;
+    let design = header(&headers, Keyword::DesignConditions, |record| Ok(design::decode(&trailing(record, 1))?));
     let periods = header(&headers, Keyword::Periods, |record| {
         Ok(repeated::<(String, Kind, Day, Day)>(record, 2)?.map(|(name, kind, start, last)| Period { name, kind, days: RangeInclusive { start, last } }).collect_vec())
     });
@@ -477,10 +543,6 @@ where R: io::Read {
     });
     let comment = |stated| header(&headers, stated, |line| Ok(line.iter().skip(1).join(",")));
     let comments = comment(Keyword::FirstComment).map2(comment(Keyword::SecondComment), |first, second| [first, second]);
-    let decoded = rows
-        .into_iter()
-        .filter_map(|(line, row)| row.map_err(Malformed::Csv).and_then(|row| hour.as_ref().map(|hour| hour(row)).transpose()).map_err(|malformed| (line, malformed)).transpose())
-        .collect::<Validated<Vec<Hour>, _>>();
     let (((station, position, offset, elevation), design, periods, ground), (daylight_saving, holidays), comments, ((_, weekday, stated_year), mut records)) = location
         .map4(design, periods, ground, |location, design, periods, ground| (location, design, periods, ground))
         .map4(calendar, comments, data.map2(decoded, |data, records| (data, records)), |stated, calendar, comments, series| (stated, calendar, comments, series))
@@ -567,4 +629,10 @@ where W: io::Write {
 
 fn named<T>(field: fn(&BrokenDownTime) -> Option<T>, format: &str, term: Term, token: &str) -> Result<T, Malformed> {
     field(&strtime::parse(format, token.get(..3).unwrap_or(token))?).ok_or_else(|| Malformed::Day { text: token.to_owned(), term })
+}
+
+fn trailing(record: &StringRecord, preceding: usize) -> StringRecord {
+    let mut trailing = record.iter().skip(preceding).collect::<StringRecord>();
+    trailing.set_position(record.position().cloned());
+    trailing
 }

@@ -1,6 +1,7 @@
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
+use ndarray::{Array1, ArrayView1, Axis};
 use ndarray_conv::{ConvMode, PaddingMode};
 use proptest::array::uniform;
 use proptest::collection::vec;
@@ -8,40 +9,28 @@ use proptest::property_test;
 use rasm_signal_processing::SpectraError;
 use rasm_signal_processing::convolution::{Boundary, Product, convolve, deconvolve};
 use rstest::rstest;
+use uom::si::f64::{Frequency, Time};
 use uom::si::frequency::hertz;
 use uom::si::time::second;
 
-use crate::{close, series};
+use crate::fixtures::{close, series};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn direct(data: &[f64], kernel: &[f64], product: Product, start: i32, count: usize, stride: usize) -> impl ExactSizeIterator<Item = f64> {
-    let direction = match product {
-        Product::Convolution => -1,
-        Product::Correlation => 1,
-    };
-    (0..count).map(move |output_index| {
-        let index = i64::from(start) + (output_index * stride).strict_cast::<i64>();
-        let positions = (0_i64..).map(|tap| index + direction * tap);
-        iter::zip(kernel, positions).filter_map(|(value, position)| data.get(usize::try_from(position).ok()?).map(|sample| sample * value)).sum()
-    })
-}
-
 #[rstest]
-#[case::full_correlation(ConvMode::Full, Product::Correlation, -2, 7, 1)]
-#[case::same_convolution(ConvMode::Same, Product::Convolution, 1, 5, 1)]
-#[case::same_correlation(ConvMode::Same, Product::Correlation, -1, 5, 1)]
-#[case::valid_convolution(ConvMode::Valid, Product::Convolution, 2, 3, 1)]
-#[case::valid_correlation(ConvMode::Valid, Product::Correlation, 0, 3, 1)]
-#[case::strided_convolution(ConvMode::Explicit { padding: [[2, 1]], strides: [2] }, Product::Convolution, 0, 3, 2)]
-#[case::strided_correlation(ConvMode::Explicit { padding: [[2, 1]], strides: [2] }, Product::Correlation, -2, 3, 2)]
-fn product_matches_direct_discrete_sum(#[case] mode: ConvMode<1>, #[case] product: Product, #[case] start: i32, #[case] count: usize, #[case] stride: usize) -> Result<(), SpectraError> {
-    let data = [1.0, -3.0, 2.0, 5.0, -1.0];
-    let kernel = [-2.0, 0.5, 3.0];
-    let result = convolve(&series(100.0, data)?, &series(100.0, kernel)?, product, Boundary { mode, .. })?;
-    assert_abs_diff_eq!(result.lag.get::<second>(), f64::from(start) / 100.0);
-    assert_abs_diff_eq!(result.series.rate.get::<hertz>(), 100.0 / stride as f64);
-    close(result.series.samples.iter().copied(), direct(&data, &kernel, product, start, count, stride), 1.0e-11);
+#[case::full_correlation(ConvMode::Full, Product::Correlation, -0.02, 100.0, &[3.0, -8.5, 2.5, 22.0, -4.5, -10.5, 2.0])]
+#[case::same_convolution(ConvMode::Same, Product::Convolution, 0.01, 100.0, &[6.5, -2.5, -18.0, 10.5, 14.5])]
+#[case::same_correlation(ConvMode::Same, Product::Correlation, -0.01, 100.0, &[-8.5, 2.5, 22.0, -4.5, -10.5])]
+#[case::valid_convolution(ConvMode::Valid, Product::Convolution, 0.02, 100.0, &[-2.5, -18.0, 10.5])]
+#[case::valid_correlation(ConvMode::Valid, Product::Correlation, 0.0, 100.0, &[2.5, 22.0, -4.5])]
+#[case::strided_convolution(ConvMode::Explicit { padding: [[2, 1]], strides: [2] }, Product::Convolution, 0.0, 50.0, &[-2.0, -2.5, 10.5])]
+#[case::strided_correlation(ConvMode::Explicit { padding: [[2, 1]], strides: [2] }, Product::Correlation, -0.02, 50.0, &[3.0, 2.5, -4.5])]
+fn product_preserves_support_and_sample_spacing(#[case] mode: ConvMode<1>, #[case] product: Product, #[case] lag: f64, #[case] output_rate: f64, #[case] expected: &[f64]) -> Result<(), SpectraError> {
+    let data = series(100.0, [1.0, -3.0, 2.0, 5.0, -1.0])?;
+    let kernel = series(100.0, [-2.0, 0.5, 3.0])?;
+    let result = convolve(&data, &kernel, product, Boundary { mode, .. })?;
+    assert_abs_diff_eq!([result.lag.get::<second>(), result.series.rate.get::<hertz>()], [lag, output_rate]);
+    close(result.series.samples.iter().copied(), expected.iter().copied(), 1.0e-11);
     Ok(())
 }
 
@@ -60,13 +49,16 @@ fn padded_correlation_reads_the_actual_extended_border(#[case] padding: PaddingM
 #[property_test]
 fn full_convolution_is_commutative_and_matches_independent_polynomial_product(#[strategy = uniform(vec(-5.0_f64..5.0, 1..20))] [left, right]: [Vec<f64>; 2]) {
     let [left_series, right_series] = [&left, &right].try_map(|samples| series(20.0, samples.iter().copied()))?;
-    let expected = direct(&left, &right, Product::Convolution, 0, left.len() + right.len() - 1, 1).collect::<Vec<_>>();
-    let actual = convolve(&left_series, &right_series, Product::Convolution, Boundary { .. })?;
-    let reversed = convolve(&right_series, &left_series, Product::Convolution, Boundary { .. })?;
+    let border = iter::repeat_n(0.0, right.len() - 1);
+    let padded = Array1::from_iter(border.clone().chain(left).chain(border));
+    let mut coefficients = ArrayView1::from(right.as_slice());
+    coefficients.invert_axis(Axis(0));
+    let expected = padded.windows(right.len()).into_iter().map(|window| window.dot(&coefficients)).collect::<Vec<_>>();
+    let [actual, reversed] = [(&left_series, &right_series), (&right_series, &left_series)].try_map(|(data, kernel)| convolve(data, kernel, Product::Convolution, Boundary { .. }))?;
     close(actual.series.samples.iter().copied(), expected.iter().copied(), 1.0e-10);
     close(reversed.series.samples.iter().copied(), expected, 1.0e-10);
-    assert_abs_diff_eq!(actual.lag.get::<second>(), 0.0);
-    assert_abs_diff_eq!(actual.series.rate.get::<hertz>(), 20.0);
+    assert_eq!([actual.series.rate, reversed.series.rate], [left_series.rate; 2]);
+    assert_eq!([actual.lag, reversed.lag], [Time::default(); 2]);
 }
 
 #[rstest]
@@ -83,6 +75,7 @@ fn deconvolution_recovers_impulse_response_and_lag(
     let result = deconvolve(&recording, &excitation, regularization)?;
     close(result.series.samples.iter().copied(), expected.iter().copied(), 1.0e-11);
     assert_abs_diff_eq!(result.lag.get::<second>(), lag);
+    assert_eq!(result.series.rate, recording.rate);
     Ok(())
 }
 
@@ -90,9 +83,11 @@ fn deconvolution_recovers_impulse_response_and_lag(
 fn zero_power_excitation_and_unexcited_bins_are_distinguished() -> Result<(), SpectraError> {
     let recording = series(100.0, [1.0, 2.0, 3.0])?;
     assert_matches!(deconvolve(&recording, &series(100.0, [0.0])?, 0.01), Err(SpectraError::Silent));
-    assert_matches!(deconvolve(&recording, &series(100.0, [1.0, -1.0])?, 0.0), Err(SpectraError::Power { frequency }) if frequency.value == 0.0);
-    let regularized = deconvolve(&recording, &series(100.0, [1.0, -1.0])?, 0.1)?;
-    assert_abs_diff_eq!(regularized.series.samples.sum(), 0.0, epsilon = 1.0e-11);
+    let excitation = series(100.0, [1.0, -1.0])?;
+    assert_matches!(deconvolve(&recording, &excitation, 0.0), Err(SpectraError::Power { frequency }) if frequency == Frequency::default());
+    let regularized = deconvolve(&recording, &excitation, 0.1)?;
+    close(regularized.series.samples.iter().copied(), [-5.0 / 22.0, -20.0 / 33.0, -5.0 / 22.0, 35.0 / 33.0], 1.0e-11);
+    assert_abs_diff_eq!(regularized.lag.get::<second>(), -0.01);
     Ok(())
 }
 

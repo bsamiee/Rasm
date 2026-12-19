@@ -1,6 +1,5 @@
 #![feature(default_field_values)]
 
-use core::iter;
 use core::num::NonZero;
 use core::ops::ControlFlow;
 use std::io;
@@ -18,11 +17,6 @@ use ratatui::widgets::Paragraph;
 use tokio::runtime::Builder;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug)]
-enum Item {
-    Marked,
-}
 
 #[derive(Clone, Copy, Debug, derive_more::Display)]
 #[display(rename_all = "kebab-case")]
@@ -52,9 +46,24 @@ struct Fixture {
     history_count: usize,
 }
 
+impl Fixture {
+    fn new(Args { override_bindings, history_count }: Args, filter: Filter) -> Self {
+        let row = |code, modifiers, action| Binding { code, modifiers, action: Action::Program(action) };
+        let mut keys = Vec::from([
+            row(KeyCode::Char('m'), KeyModifiers::NONE, Command::Mark),
+            row(KeyCode::Char('p'), KeyModifiers::NONE, Command::Fail),
+            row(KeyCode::Char('q'), KeyModifiers::NONE, Command::Stop),
+        ]);
+        keys.extend(
+            override_bindings.then_some([row(KeyCode::Char('c'), KeyModifiers::CONTROL, Command::OverrideQuit), row(KeyCode::F(1), KeyModifiers::NONE, Command::OverrideHelp)]).into_iter().flatten(),
+        );
+        Self { filter, keys, marker: "starting", history_count }
+    }
+}
+
 impl Program for Fixture {
     type Action = Command;
-    type Item = Item;
+    type Item = ();
     type Error = ScreenError;
 
     const HISTORY: NonZero<usize> = NonZero::new(256).unwrap();
@@ -69,8 +78,8 @@ impl Program for Fixture {
                 tracing::info!("held-session-record");
                 ControlFlow::Continue("ready")
             }
-            Input::Action(Command::Mark) => effects.spawn(stream::once(async { Ok(Item::Marked) })).map_or_else(|error| ControlFlow::Break(Err(error)), |()| ControlFlow::Continue(self.marker)),
-            Input::Item(Item::Marked) => {
+            Input::Action(Command::Mark) => effects.spawn(stream::once(core::future::ready(Ok(())))).map_or_else(|error| ControlFlow::Break(Err(error)), |()| ControlFlow::Continue(self.marker)),
+            Input::Item(()) => {
                 tracing::debug!("debug-session-record");
                 ControlFlow::Continue("marked")
             }
@@ -104,7 +113,6 @@ fn main() -> ExitCode {
         unix => nix::unistd::setsid().map(|_leader| ()).map_err(io::Error::from),
         _ => io::Result::Ok(()),
     };
-    let row = |code, modifiers, action| Binding { code, modifiers, action: Action::Program(action) };
     detached.map_or_else(
         |source| sysexits::ExitCode::from(source).into(),
         |()| {
@@ -112,20 +120,7 @@ fn main() -> ExitCode {
                 process::Program { scopes: vec![(module_path!(), None)], .. },
                 tracing_subscriber::layer::Identity::new(),
                 |_: &Args| Builder::new_current_thread(),
-                async move |invocation| {
-                    let keys = vec![
-                        row(KeyCode::Char('m'), KeyModifiers::NONE, Command::Mark),
-                        row(KeyCode::Char('p'), KeyModifiers::NONE, Command::Fail),
-                        row(KeyCode::Char('q'), KeyModifiers::NONE, Command::Stop),
-                    ];
-                    let overrides = invocation
-                        .args
-                        .override_bindings
-                        .then_some([row(KeyCode::Char('c'), KeyModifiers::CONTROL, Command::OverrideQuit), row(KeyCode::F(1), KeyModifiers::NONE, Command::OverrideHelp)])
-                        .into_iter()
-                        .flatten();
-                    Ok((Fixture { filter: invocation.filter, keys: iter::chain(keys, overrides).collect(), marker: "starting", history_count: invocation.args.history_count }, stream::empty()))
-                },
+                async |invocation| Ok((Fixture::new(invocation.args, invocation.filter), stream::empty())),
             )
         },
     )

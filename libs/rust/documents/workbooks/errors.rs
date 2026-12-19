@@ -12,8 +12,8 @@ pub enum WorkbooksError {
     Read(#[from] calamine::Error),
     #[error("cannot convert date-time or duration cell at row {}, column {}", cell.0, cell.1)]
     Moment { cell: (u32, u32), source: jiff::Error },
-    #[error("cannot decode record {index}")]
-    Record { index: usize, source: calamine::DeError },
+    #[error("cannot decode record {index} at worksheet row {row}")]
+    Record { index: usize, row: u32, source: serde_path_to_error::Error<calamine::DeError> },
     #[error("cannot write worksheet cell at row {}, column {}", cell.0, cell.1)]
     Write { cell: (u32, u32), source: rust_xlsxwriter::XlsxError },
     #[error("worksheet cell at row {}, column {} exceeds supported coordinates", cell.0, cell.1)]

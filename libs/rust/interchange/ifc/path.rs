@@ -28,10 +28,15 @@ impl Path {
 
     #[must_use]
     pub fn child(&self, name: Name) -> Self { Self(self.0.nonempty_iter().cloned().chain([name]).collect()) }
+
+    #[must_use]
+    pub(crate) fn join(&self, names: impl IntoIterator<Item = impl Borrow<Name>>) -> Self { Self(self.0.nonempty_iter().cloned().chain(names.into_iter().map(|name| name.borrow().clone())).collect()) }
+
+    pub(crate) fn parts(&self) -> &[Name] { self.0.iter().as_slice() }
 }
 
 impl Borrow<[Name]> for Path {
-    fn borrow(&self) -> &[Name] { self.0.iter().as_slice() }
+    fn borrow(&self) -> &[Name] { self.parts() }
 }
 
 impl FromStr for Path {

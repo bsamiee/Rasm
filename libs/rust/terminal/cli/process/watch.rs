@@ -6,6 +6,8 @@ use core::num::NonZero;
 #[cfg(windows)]
 use std::error::Report;
 use std::io;
+#[cfg(unix)]
+use std::os::fd::AsFd as _;
 #[cfg(target_vendor = "apple")]
 use std::os::fd::OwnedFd;
 #[cfg(windows)]
@@ -15,6 +17,8 @@ use std::sync::Arc;
 
 #[cfg(unix)]
 use futures::future::OptionFuture;
+#[cfg(unix)]
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 #[cfg(target_vendor = "apple")]
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 #[cfg(windows)]
@@ -80,17 +84,21 @@ impl Drop for Waiting {
 pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
     cfg_select! {
         windows => {{
-            let opened = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) }.map(|handle| unsafe { OwnedHandle::from_raw_handle(handle.0) });
-            let state = opened.as_ref().ok().map(|process| unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) });
-            match (opened, state) {
-                (Err(error), _) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(()),
-                (Err(error), _) => Err(error.into()),
-                (Ok(_), Some(WAIT_OBJECT_0)) => Ok(()),
-                (Ok(process), Some(WAIT_TIMEOUT)) => {
-                    Waiting::register(process)?.held.1.notified().await;
-                    Ok(())
+            match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
+                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(()),
+                Err(error) => Err(error.into()),
+                Ok(handle) => {
+                    let process = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+                    match unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) } {
+                        WAIT_OBJECT_0 => Ok(()),
+                        WAIT_TIMEOUT => {
+                            let wait = Waiting::register(process)?;
+                            wait.held.1.notified().await;
+                            Ok(())
+                        }
+                        _ => Err(io::Error::last_os_error()),
+                    }
                 }
-                (Ok(_), _) => Err(io::Error::last_os_error()),
             }
         }}
         _ => {{
@@ -117,7 +125,22 @@ pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
                 },
             };
             let registered = watched.map(|watched| unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }).transpose()?;
-            OptionFuture::from(registered.as_ref().map(AsyncFd::readable)).await.transpose().map(drop)
+            OptionFuture::from(registered.as_ref().map(async |ready| {
+                ready
+                    .async_io(Interest::READABLE, |fd| {
+                        let mut state = [PollFd::new(fd.as_fd(), PollFlags::POLLIN)];
+                        poll(&mut state, PollTimeout::ZERO)?;
+                        match state[0].revents() {
+                            Some(events) if events.intersects(PollFlags::POLLIN | PollFlags::POLLHUP) => Ok(()),
+                            Some(events) if !events.is_empty() => Err(io::ErrorKind::InvalidInput.into()),
+                            _ => Err(io::ErrorKind::WouldBlock.into()),
+                        }
+                    })
+                    .await
+            }))
+            .await
+            .transpose()
+            .map(drop)
         }}
     }
 }

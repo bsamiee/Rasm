@@ -2,7 +2,6 @@ use core::fmt;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -47,7 +46,6 @@ pub struct Files {
     pub overlay: HashMap<FileId, Bytes>,
     pub diagrams: HashMap<FileId, Bytes>,
     pub packages: Option<SystemPackages>,
-    pub package_roots: papaya::HashMap<PackageSpec, OnceLock<Root>>,
     pub locked: Option<HashSet<PackageSpec>>,
 }
 
@@ -58,11 +56,7 @@ impl Files {
         match (id.root(), &self.root, &self.packages) {
             (VirtualRoot::Project, Some(root), _) => within(root),
             (VirtualRoot::Project, None, _) => Err(FileError::NotFound(PathBuf::from(id.vpath().get_without_slash()))),
-            (VirtualRoot::Package(spec), _, Some(packages)) if self.locked.as_ref().is_none_or(|locked| locked.contains(spec)) => {
-                let roots = self.package_roots.pin();
-                let root = roots.get(spec).unwrap_or_else(|| roots.get_or_insert_with(spec.clone(), OnceLock::new));
-                within(root.get_or_try_init(|| Root::open(packages.obtain(spec)?))?)
-            }
+            (VirtualRoot::Package(spec), _, Some(packages)) if self.locked.as_ref().is_none_or(|locked| locked.contains(spec)) => within(&Root::open(packages.obtain(spec)?)?),
             (VirtualRoot::Package(spec), ..) => Err(FileError::Package(PackageError::NotFound(spec.clone()))),
         }
     }

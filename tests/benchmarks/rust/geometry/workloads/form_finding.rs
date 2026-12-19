@@ -40,7 +40,6 @@ impl Course {
 const NETS: [[u32; 2]; 2] = [[20, 25], [200, 250]];
 const CABLE: Member = Member { stiffness: 10.0, rest: 0.75, response: Response::Cable };
 const PANEL: u32 = 5;
-const LOAD: Vector3<f64> = Vector3::new(0.0, 0.0, -0.1);
 const SETTLED: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-6);
 const STARTS: [[f64; 2]; 4] = [[1.0, 1.0], [6.0, 1.5], [1.5, 6.0], [7.0, 7.0]];
 
@@ -68,8 +67,6 @@ struct Inverse {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn rim([width, height]: [u32; 2], x: u32, y: u32) -> bool { x == 0 || y == 0 || x == width - 1 || y == height - 1 }
-
 fn courses([width, height]: [u32; 2]) -> impl Iterator<Item = ([usize; 2], Course)> {
     let node = move |x: u32, y: u32| (y * width + x).strict_cast::<usize>();
     iproduct!(0..height, 0..width - 1)
@@ -79,8 +76,21 @@ fn courses([width, height]: [u32; 2]) -> impl Iterator<Item = ([usize; 2], Cours
 
 fn network(nodes: Vec<Node>, edges: Vec<[usize; 2]>) -> Network { must(Network::new(nodes, edges).map_err(Refused::joining("network refused"))) }
 
-fn placed(anchored: bool, position: Point3<f64>, load: Vector3<f64>) -> Node {
-    if anchored { Node::Support(position) } else { Node::Free { position: Point3::new(position.x, position.y, 0.0), load } }
+fn placed([x, y]: [f64; 2], elevation: Option<f64>, load: Vector3<f64>) -> Node {
+    match elevation {
+        Some(z) => Node::Support(Point3::new(x, y, z)),
+        None => Node::Free { position: Point3::new(x, y, 0.0), load },
+    }
+}
+
+fn perimeter_supports([width, height]: [u32; 2], elevation: impl Fn(f64, f64) -> f64) -> Vec<Node> {
+    iproduct!(0..height, 0..width)
+        .map(|(y, x)| {
+            let [across, along] = [x, y].map(f64::from);
+            let rim = x == 0 || y == 0 || x == width - 1 || y == height - 1;
+            placed([across, along], rim.then(|| elevation(across, along)), Vector3::new(0.0, 0.0, -0.1))
+        })
+        .collect()
 }
 
 fn load(node: &Node) -> Option<Vector3<f64>> {
@@ -106,10 +116,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         NETS,
         |[width, height]| Id::new("relaxation", "cable-net", Size::new(u64::from(width) * u64::from(height), "nodes")),
         |net @ [width, height]| {
-            let panel = |coordinate: u32| (f64::from(coordinate), (PI * f64::from(coordinate % PANEL) / f64::from(PANEL)).sin(), coordinate.is_multiple_of(PANEL));
-            let points = iproduct!((0..height - 1).map(panel).chain([(f64::from(height - 1), 0.0, true)]), (0..width - 1).map(panel).chain([(f64::from(width - 1), 0.0, true)]))
-                .map(|((y, along, held), (x, across, fixed))| (Point3::new(x, y, -0.2 * across * along), held || fixed))
-                .collect_vec();
+            let axis = |length: u32| {
+                (0..length - 1).map(|coordinate| (f64::from(coordinate), (PI * f64::from(coordinate % PANEL) / f64::from(PANEL)).sin(), coordinate.is_multiple_of(PANEL))).chain([(
+                    f64::from(length - 1),
+                    0.0,
+                    true,
+                )])
+            };
+            let points = iproduct!(axis(height), axis(width)).map(|((y, along, held), (x, across, fixed))| (Point3::new(x, y, -0.2 * across * along), held || fixed)).collect_vec();
             let edges = courses(net).map(|(edge, _)| edge).collect_vec();
             let loads = nodal_pulls(
                 points.len(),
@@ -120,7 +134,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     (edge, -pull)
                 }),
             );
-            let (nodes, expected) = iter::zip(points, loads).map(|((position, anchored), load)| (placed(anchored, position, load), (position, anchored.then_some(load)))).unzip();
+            let (nodes, expected) =
+                iter::zip(points, loads).map(|((position, anchored), load)| (placed([position.x, position.y], anchored.then_some(position.z), load), (position, anchored.then_some(load)))).unzip();
             Relaxation { members: vec![CABLE; edges.len()], network: network(nodes, edges), expected }
         },
         |input| relaxation::equilibrium(&input.network, &input.members, SETTLED, const { NonZero::new(2_000).unwrap() }),
@@ -155,13 +170,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         NETS,
         |[width, height]| Id::new("force-density", "cable-net", Size::new(u64::from(width) * u64::from(height), "nodes")),
         |net @ [width, height]| {
-            let middle = [f64::from(width - 1) / 2.0, f64::from(height - 1) / 2.0];
-            let nodes = iproduct!(0..height, 0..width)
-                .map(|(y, x)| {
-                    let [across, along] = [f64::from(x), f64::from(y)];
-                    placed(rim(net, x, y), Point3::new(across, along, 0.02 * (across - middle[0]) * (along - middle[1])), LOAD)
-                })
-                .collect();
+            let [across, along] = [width - 1, height - 1].map(|span| f64::from(span) / 2.0);
+            let nodes = perimeter_supports(net, |x, y| 0.02 * (x - across) * (y - along));
             let edges = courses(net).map(|(edge, _)| edge).collect_vec();
             Equilibrium { densities: DVector::from_element(edges.len(), 1.0), network: network(nodes, edges) }
         },
@@ -191,12 +201,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(Case::new(
         [[10_u32, 10], [100, 100]],
         |[width, height]| Id::new("inverse-form", "multistart", Size::new(u64::from(width) * u64::from(height), "nodes")),
-        |net @ [width, height]| {
-            let nodes = iproduct!(0..height, 0..width).map(|(y, x)| placed(rim(net, x, y), Point3::new(f64::from(x), f64::from(y), 0.0), LOAD)).collect_vec();
+        |net| {
             let (edges, groups): (Vec<_>, Vec<_>) = courses(net).unzip();
             let truth = DVector::from_iterator(groups.len(), groups.iter().map(|course| course.density()));
-            let network = network(nodes, edges);
-            let targets = must(densities::equilibrium(&network, truth.as_view()).map_err(Refused::joining("target form refused"))).positions;
+            let network = network(perimeter_supports(net, |_, _| 0.0), edges);
+            let targets = {
+                let mut workspace = must(densities::Workspace::new(&network));
+                must(workspace.positions(truth.as_view()).map_err(Refused::joining("target form refused"))).to_vec()
+            };
             let bounds = must(Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 }));
             Inverse {
                 goals: network
@@ -208,7 +220,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 network,
                 space: nebtm! { Course::Warp => bounds, Course::Weft => bounds },
                 groups,
-                starts: DMatrix::from_fn(Course::VARIANTS.len(), STARTS.len(), |row, column| STARTS[column][row]),
+                starts: DMatrix::from_column_slice(Course::VARIANTS.len(), STARTS.len(), STARTS.as_flattened()),
                 targets,
             }
         },

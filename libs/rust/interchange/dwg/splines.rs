@@ -1,10 +1,11 @@
 use core::{array, iter};
 
+use itertools::Itertools as _;
 use kurbo::{BezPath, Line, ParamCurveNearest as _, PathEl, Point};
 
 use crate::curves::NOISE;
 
-pub(crate) fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64], tolerance: f64) -> Option<BezPath> {
+pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Point, f64)> + Clone), knots: &[f64], tolerance: f64) -> Option<BezPath> {
     fn polynomial<T>(piece: &[T], point: impl Fn(&T) -> Point) -> Option<PathEl> {
         match piece {
             [_, end] => Some(PathEl::LineTo(point(end))),
@@ -49,15 +50,14 @@ pub(crate) fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, k
 
     let count = control.len();
     let width = degree.checked_add(1)?;
-    let rational = weights.is_some_and(|weights| weights.array_windows().any(|[left, right]| left.total_cmp(right).is_ne()));
     let valid = degree > 0
         && count >= width
         && knots.len() == count.checked_add(width)?
-        && weights.is_none_or(|weights| weights.len() == count && weights.iter().all(|&weight| weight.is_finite() && weight > 0.0))
-        && control.iter().all(|vertex| vertex.is_finite())
+        && control.clone().all(|(vertex, weight)| vertex.is_finite() && weight.is_finite() && weight > 0.0)
         && knots.iter().all(|knot| knot.is_finite())
         && knots.is_sorted();
     let domain = knots.get(degree..=count).filter(|_| valid)?;
+    let rational = !control.clone().map(|(_, weight)| weight).all_equal();
     let clamped = |span: &[f64], low, high| matches!(span, [first, .., last] if *first >= low && *last <= high);
     let blended = |first: [f128; 3], second: [f128; 3], [left, at, right]: [f64; 3]| {
         let [left, at, right] = [left, at, right].map(f128::from);
@@ -80,7 +80,8 @@ pub(crate) fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, k
         piece.extend((0..=degree).map(|index| pole(work, local_points, local_knots, bounds, index)));
     };
     let converted = || {
-        let points = iter::zip(control, weights.into_iter().flatten().copied().chain(iter::repeat(1.0)))
+        let points = control
+            .clone()
             .map(|(vertex, weight)| {
                 let weight = f128::from(weight);
                 [f128::from(vertex.x) * weight, f128::from(vertex.y) * weight, weight]
@@ -89,24 +90,26 @@ pub(crate) fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, k
         let mut path = BezPath::with_capacity(domain.len());
         let mut piece = Vec::with_capacity(width);
         let mut work = Vec::with_capacity(width);
-        iter::zip(domain.array_windows(), iter::zip(points.windows(width), knots[1..].windows(2 * degree))).filter(|(span, _)| span[0] < span[1]).try_for_each(
-            |(&[low, high], (local_points, local_knots))| {
-                let poles = match local_knots {
-                    interval if clamped(interval, low, high) => local_points,
-                    interval => {
-                        extract(&mut piece, &mut work, local_points, interval, [low, high]);
-                        piece.as_slice()
-                    }
-                };
-                let start = cartesian(&poles[0]);
-                (!path.current_position().is_some_and(|end| end.distance(start) <= tolerance)).then(|| path.move_to(start));
-                subdivided(&mut path, poles, rational, tolerance)
-            },
-        )?;
+        domain.array_windows().zip(points.windows(width).zip(knots[1..].windows(2 * degree))).filter(|(span, _)| span[0] < span[1]).try_for_each(|(&[low, high], (local_points, local_knots))| {
+            let poles = match local_knots {
+                interval if clamped(interval, low, high) => local_points,
+                interval => {
+                    extract(&mut piece, &mut work, local_points, interval, [low, high]);
+                    piece.as_slice()
+                }
+            };
+            let start = cartesian(&poles[0]);
+            (!path.current_position().is_some_and(|end| end.distance(start) <= tolerance)).then(|| path.move_to(start));
+            subdivided(&mut path, poles, rational, tolerance)
+        })?;
         (!matches!(path.elements(), [] | [PathEl::MoveTo(_)])).then_some(path)
     };
     match *domain {
-        [low, high] if low < high && !rational && clamped(knots, low, high) => polynomial(control, |&point| point).map(|element| [PathEl::MoveTo(control[0]), element].into_iter().collect()),
+        [low, high] if low < high && !rational && width <= 4 && clamped(knots, low, high) => {
+            let mut points = control.clone().map(|(point, _)| point);
+            let controls: [Point; 4] = array::from_fn(|_| points.next().unwrap_or_default());
+            polynomial(&controls[..width], |&point| point).map(|element| [PathEl::MoveTo(controls[0]), element].into_iter().collect())
+        }
         _ => None,
     }
     .or_else(converted)

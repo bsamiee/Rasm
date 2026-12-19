@@ -5,6 +5,7 @@ use std::process::Stdio;
 
 use futures::future::Either;
 use rasm_cli::process::Group;
+use rasm_cli_tests::peer::Mode;
 use rstest::rstest;
 use tempfile::TempDir;
 #[cfg(unix)]
@@ -23,7 +24,7 @@ use crate::errors::Failure;
 #[tokio::test]
 async fn normal_exit_reaps_even_when_the_reader_hangs(#[case] expected: Option<&str>) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let child = Group::spawn(peer(folder.path(), "clean"), GRACE)?;
+    let child = Group::spawn(peer(folder.path(), Mode::Clean)?, GRACE)?;
     let reader = match expected {
         Some(value) => Either::Left(ready(value)),
         None => Either::Right(pending()),
@@ -36,7 +37,7 @@ async fn normal_exit_reaps_even_when_the_reader_hangs(#[case] expected: Option<&
 #[tokio::test]
 async fn a_stop_with_remaining_time_allows_normal_exit() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = peer(folder.path(), "wait-input");
+    let mut command = peer(folder.path(), Mode::WaitInput)?;
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = Group::spawn(command, GRACE)?;
     let _reader = ready_reader(child.stdout().take().ok_or(Location::caller())?).await?;
@@ -57,11 +58,11 @@ async fn a_stop_with_remaining_time_allows_normal_exit() -> Result<(), Failure> 
 
 #[cfg(unix)]
 #[rstest]
-#[case::term_handler("term", Duration::from_secs(2), Some(42), None, "TERM\n")]
-#[case::term_ignoring_child("ignore-term", Duration::from_secs(1), None, Some(nix::libc::SIGKILL), "ignored\n")]
+#[case::term_handler(Mode::Term, Duration::from_secs(2), Some(42), None, "TERM\n")]
+#[case::term_ignoring_child(Mode::IgnoreTerm, Duration::from_secs(1), None, Some(nix::libc::SIGKILL), "ignored\n")]
 #[tokio::test]
 async fn stop_lets_term_handler_finish_or_kills_after_grace(
-    #[case] mode: &str,
+    #[case] mode: Mode,
     #[case] grace: Duration,
     #[case] code: Option<i32>,
     #[case] signal: Option<i32>,
@@ -69,7 +70,7 @@ async fn stop_lets_term_handler_finish_or_kills_after_grace(
 ) -> Result<(), Failure> {
     use std::os::unix::process::ExitStatusExt as _;
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = peer(folder.path(), mode);
+    let mut command = peer(folder.path(), mode)?;
     command.stdout(Stdio::piped());
     let mut child = Group::spawn(command, GRACE)?;
     let mut reader = ready_reader(child.stdout().take().ok_or(Location::caller())?).await?;

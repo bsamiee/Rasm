@@ -185,7 +185,10 @@ fn imperial(formatter: &mut fmt::Formatter<'_>, length: Length, inches: Inches, 
         Some(total) => {
             formatter.write_str(signed(total, sign))?;
             let magnitude = total.abs();
-            let parts = feet.zip(rust_decimal::Decimal::from_f64(Length::new::<foot>(1.0).get::<inch>().round())).map(|(zeros, radix)| (zeros, split(magnitude, radix)));
+            let parts = feet.map(|zeros| {
+                let radix = Length::new::<foot>(1.0).get::<inch>().round().to_int_saturating::<u32>().into();
+                (zeros, split(magnitude, radix))
+            });
             match parts {
                 Some((zeros, (count, _))) if zeros.feet == Visibility::Hidden && count.is_zero() => write!(formatter, "{}\"", shown(magnitude, Visibility::Hidden)),
                 Some((zeros, (count, rest))) if zeros.inches == Visibility::Hidden && rest.is_zero() => write!(formatter, "{count}'"),
@@ -199,20 +202,20 @@ fn imperial(formatter: &mut fmt::Formatter<'_>, length: Length, inches: Inches, 
 #[must_use]
 pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> impl fmt::Display {
     let sexagesimal = move |formatter: &mut fmt::Formatter<'_>, subdivision, digits: Decimal| {
-        let [degrees, minutes, seconds] = [Unit::<Angle>::new::<degree>(), Unit::<Angle>::new::<minute>(), Unit::<Angle>::new::<second>()];
-        let finest = match subdivision {
-            Subdivision::Minute => minutes,
-            Subdivision::Second => seconds,
+        let majors = [Unit::<Angle>::new::<degree>(), Unit::<Angle>::new::<minute>()];
+        let (finest, majors) = match subdivision {
+            Subdivision::Minute => (majors[1], &majors[..1]),
+            Subdivision::Second => (Unit::<Angle>::new::<second>(), &majors[..]),
         };
         let value = (angle / finest.one).get::<ratio>();
-        let radices = [degrees, minutes].try_map(|unit| rust_decimal::Decimal::from_f64((unit.one / finest.one).get::<ratio>().round()).map(|size| (size, unit.symbol)));
-        match rounded(value, digits.increment.into_inner()).zip(radices) {
+        match rounded(value, digits.increment.into_inner()) {
             None => write!(formatter, "{value}"),
-            Some((total, radices)) => {
+            Some(total) => {
                 formatter.write_str(signed(total, sign))?;
-                let remaining = radices.into_iter().take_while(|&(size, _)| size > rust_decimal::Decimal::ONE).try_fold(total.abs(), |held, (size, symbol)| {
-                    let (place, rest) = split(held, size);
-                    write!(formatter, "{place}{symbol}")?;
+                let remaining = majors.iter().try_fold(total.abs(), |held, unit| {
+                    let radix = (unit.one / finest.one).get::<ratio>().round().to_int_saturating::<u32>().into();
+                    let (place, rest) = split(held, radix);
+                    write!(formatter, "{place}{}", unit.symbol)?;
                     Ok::<_, fmt::Error>(rest)
                 })?;
                 write!(formatter, "{}{}", written(&digits, remaining), finest.symbol)
@@ -275,18 +278,22 @@ fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> impl fmt::Di
         Visibility::Visible => magnitude,
         Visibility::Hidden => magnitude.normalize(),
     };
-    let (places, digits) = (shown.scale(), shown.mantissa().unsigned_abs());
-    let divisor = 10_u128.pow(places);
-    let (integer, fraction) = (digits / divisor, digits % divisor);
-    let groups = (!matches!((leading, places, integer), (Visibility::Hidden, 1.., 0))).then(|| grouping.and_then(|_| integer.checked_ilog(1000)).unwrap_or_default());
-    fmt::from_fn(move |formatter| {
-        groups
-            .into_iter()
-            .flat_map(|count| (0..=count).rev().zip(iter::chain([None], iter::repeat(grouping))))
-            .try_for_each(|(power, mark)| match mark {
-                None => write!(formatter, "{}", integer / 1000_u128.pow(power)),
-                Some(mark) => write!(formatter, "{mark}{:03}", integer / 1000_u128.pow(power) % 1000),
-            })
-            .and_then(|()| NonZero::new(places).map_or(Ok(()), |width| write!(formatter, "{separator}{fraction:0width$}", width = width.get().strict_cast::<usize>())))
+    fmt::from_fn(move |formatter| match (leading, separator, grouping) {
+        (Visibility::Visible, Separator::Point, None) => write!(formatter, "{shown}"),
+        (Visibility::Hidden, Separator::Point | Separator::Comma, _) | (Visibility::Visible, Separator::Comma, _) | (Visibility::Visible, Separator::Point, Some(_)) => {
+            let (places, digits) = (shown.scale(), shown.mantissa().unsigned_abs());
+            let divisor = 10_u128.pow(places);
+            let (integer, fraction) = (digits / divisor, digits % divisor);
+            _ = (!matches!((leading, places, integer), (Visibility::Hidden, 1.., 0))).then(|| grouped(formatter, integer, grouping)).transpose()?;
+            NonZero::new(places).map_or(Ok(()), |width| write!(formatter, "{separator}{fraction:0width$}", width = width.get().strict_cast::<usize>()))
+        }
+    })
+}
+
+fn grouped(formatter: &mut fmt::Formatter<'_>, integer: u128, grouping: Option<Grouping>) -> fmt::Result {
+    let groups = grouping.and_then(|_| integer.checked_ilog(1000)).unwrap_or_default();
+    (0..=groups).rev().zip(iter::chain([None], iter::repeat(grouping))).try_for_each(|(power, mark)| match mark {
+        None => write!(formatter, "{}", integer / 1000_u128.pow(power)),
+        Some(mark) => write!(formatter, "{mark}{:03}", integer / 1000_u128.pow(power) % 1000),
     })
 }

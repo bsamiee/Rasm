@@ -21,7 +21,7 @@ use nalgebra::{Affine3, Matrix4, Point2, Point3, Scale2};
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::math::Vector;
 use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
-use parry3d_f64::shape::{TriMesh, TriMeshBuilderError, TriMeshFlags};
+use parry3d_f64::shape::{TriMesh, TriMeshBuilderError, TriMeshFlags, Triangle};
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::ConstZero as _;
@@ -64,15 +64,19 @@ impl Solid {
         let mut buffers = MeshGLP::<f64, u32> {
             num_prop: 3,
             vert_properties: mesh.vertices().iter().flat_map(Vector::to_array).collect(),
-            tri_verts: mesh.indices().as_flattened().to_vec(),
+            tri_verts: mesh.flat_indices().to_vec(),
             face_id: face_id.unwrap_or_default().iter().map(|face| face.get()).collect(),
             tolerance: tolerance.map_or_default(f64::from),
             ..MeshGLP::default()
         };
         buffers.merge();
+        Self::from_mesh_gl(&buffers, repair, token, progress)
+    }
+
+    pub fn from_mesh_gl(buffers: &MeshGLP<f64, u32>, repair: Option<WindingRule>, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
         match repair {
-            None => Self::checked(Operation::Import, Manifold::from_mesh_glp(&buffers), token),
-            Some(rule) => Self::repairing(Operation::Import, Manifold::from_mesh_glp_robust(&buffers), rule, token, progress),
+            None => Self::checked(Operation::Import, Manifold::from_mesh_glp(buffers), token),
+            Some(rule) => Self::repairing(Operation::Import, Manifold::from_mesh_glp_robust(buffers), rule, token, progress),
         }
     }
 
@@ -124,15 +128,27 @@ impl Solid {
     #[must_use]
     pub fn original(&self) -> Option<NonZero<u32>> { original_id(self.0.original_id()) }
 
+    pub fn triangles(&self) -> impl ExactSizeIterator<Item = Triangle> {
+        let surface = self.0.as_impl();
+        surface.halfedge.as_chunks::<3>().0.iter().map(|edges| {
+            let [first, second, third] = edges.map(|edge| coordinates(surface.vert_pos[edge.start_vert.strict_cast::<usize>()]));
+            Triangle::new(first, second, third)
+        })
+    }
+
     pub fn export(&self) -> Result<(TriMesh, Vec<Source>), MeshError> {
-        let buffers = self.0.get_mesh_glp::<f64, u32>(-1);
+        let buffers = self.mesh_gl();
         let sources = iter::zip(0_u32.., buffers.run_index.array_windows::<2>().zip(&buffers.run_original_id))
             .flat_map(|(run, (&[start, end], &original))| iter::repeat_n((NonZero::new(original), run), ((end - start) / 3).strict_cast::<usize>()))
             .zip(&buffers.face_id)
             .map(|((original, run), &face)| Source { original, run, face })
             .collect();
-        trimesh(buffers.vert_properties.into_chunks::<3>().into_iter().map(Vector::from_array).collect(), buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, sources))
+        let vertices = Vec::from_fn(buffers.num_vert(), |vertex| Vector::from_array(buffers.get_vert_pos(vertex)));
+        trimesh(vertices, buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, sources))
     }
+
+    #[must_use]
+    pub fn mesh_gl(&self) -> MeshGLP<f64, u32> { self.0.get_mesh_glp(-1) }
 
     #[must_use]
     pub fn decompose(&self) -> Vec<Self> {
@@ -208,30 +224,28 @@ impl Solid {
 
     fn classify(operation: Operation, manifold: &Manifold, token: Option<&CancelToken>) -> Result<bool, MeshError> {
         let surface = manifold.as_impl();
-        let (nesting, intersections, topology_first) = match operation {
-            Operation::Import | Operation::Warp => (true, true, true),
-            Operation::Minkowski => (false, true, true),
-            Operation::Hull | Operation::Export | Operation::Reduce => (false, false, false),
-            Operation::Extrude | Operation::Revolve | Operation::Transform | Operation::Boolean | Operation::Trim | Operation::Refine | Operation::Simplify => (false, true, false),
-        };
         let negligible = LazyCell::new(|| manifold.volume() <= manifold.get_epsilon() * manifold.surface_area());
         let kernel = |status| Err(MeshError::Kernel { operation, status });
-        let cancelled = || cancel::is_cancelled(token);
-        let defect = || {
-            (intersections && soup::has_self_intersections_with_token(surface, token))
-                .then_some(Defect::SelfIntersecting)
-                .or_else(|| (nesting && !repair::shells_well_nested(&soup::impl_to_tris(surface))).then_some(Defect::Inverted))
-        };
+        let intersections = || soup::has_self_intersections_with_token(surface, token).then_some(Defect::SelfIntersecting);
         match manifold.status() {
-            Error::NoError if cancelled() => kernel(Error::Cancelled),
+            Error::NoError if cancel::is_cancelled(token) => kernel(Error::Cancelled),
             Error::NoError if surface.is_soup => kernel(Error::NotManifold),
             Error::NoError if !surface.is_finite() => kernel(Error::NonFiniteVertex),
-            Error::NoError if manifold.is_empty() || (!topology_first && *negligible) => Ok(false),
-            Error::NoError => match defect() {
-                _ if cancelled() => kernel(Error::Cancelled),
-                Some(defect) => Err(MeshError::Invalid { operation, defect }),
-                None => Ok(!*negligible),
-            },
+            Error::NoError if manifold.is_empty() => Ok(false),
+            Error::NoError => {
+                let defect = match operation {
+                    Operation::Import | Operation::Warp => intersections().or_else(|| (!repair::shells_well_nested(&soup::impl_to_tris(surface))).then_some(Defect::Inverted)),
+                    Operation::Minkowski => intersections(),
+                    Operation::Hull | Operation::Export | Operation::Reduce => None,
+                    _ if *negligible => None,
+                    Operation::Extrude | Operation::Revolve | Operation::Transform | Operation::Boolean | Operation::Trim | Operation::Refine | Operation::Simplify => intersections(),
+                };
+                match defect {
+                    _ if cancel::is_cancelled(token) => kernel(Error::Cancelled),
+                    Some(defect) => Err(MeshError::Invalid { operation, defect }),
+                    None => Ok(!*negligible),
+                }
+            }
             status => kernel(status),
         }
     }

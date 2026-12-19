@@ -13,7 +13,7 @@ use uom::si::f64::{Frequency, Time};
 use uom::si::frequency::hertz;
 use uom::si::time::second;
 
-use crate::{band, close, series};
+use crate::fixtures::{band, close, series};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

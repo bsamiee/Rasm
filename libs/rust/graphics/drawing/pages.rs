@@ -7,6 +7,7 @@ use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as
 use stacksafe::StackSafe;
 use validated::Validated;
 
+use crate::coordinates::Mapping;
 use crate::regions::Region;
 use crate::{Element, LineworkError, Placement, PositiveLength, Side, Visibility};
 
@@ -63,21 +64,27 @@ pub fn affine(viewport: &Viewport) -> Result<Placement, LineworkError> {
 }
 
 pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
-    let model = affine(&viewport)?;
+    let mapping = Mapping::new(affine(&viewport)?);
     let Viewport { boundary, layers, .. } = viewport;
     layers
         .into_iter()
-        .map(|Layer { name, print, view, elements }| match crate::transform(elements, model) {
-            Ok(placed) => Ok(Layer {
-                name,
-                print,
-                view,
-                elements: match boundary.clone() {
-                    Some(region) => vec![Element::Clip { region, keep: Side::Inside, elements: placed.into() }],
-                    None => placed,
-                },
-            }),
-            Err(errors) => Err(LineworkError::Layer { name, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() }),
+        .map(|Layer { name, print, view, elements }| {
+            let placed = match mapping {
+                Some(mapping) => mapping.elements(elements).ok(),
+                None => Ok(elements),
+            };
+            match placed {
+                Ok(placed) => Ok(Layer {
+                    name,
+                    print,
+                    view,
+                    elements: match &boundary {
+                        Some(region) => vec![Element::Clip { region: region.clone(), keep: Side::Inside, elements: placed.into() }],
+                        None => placed,
+                    },
+                }),
+                Err(errors) => Err(LineworkError::Layer { name, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() }),
+            }
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()

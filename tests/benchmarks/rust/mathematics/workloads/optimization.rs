@@ -1,10 +1,10 @@
 use core::iter;
 use core::range::RangeInclusive;
 
-use clarabel::algebra::CscMatrix;
+use clarabel::algebra::{BlockConcatenate as _, CscMatrix, MatrixMathMut as _};
 use clarabel::solver::DefaultSettings;
 use clarabel::solver::SupportedConeT::{NonnegativeConeT, ZeroConeT};
-use good_lp::{Expression, SolutionStatus, highs};
+use good_lp::{Constraint, Expression, SolutionStatus, Variable, highs};
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{DMatrix, DVector, DVectorView};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
@@ -51,19 +51,29 @@ const TOLERANCE: f64 = 1.0e-6;
 
 struct Assignment {
     capacities: DVector<f64>,
-    budgets: DVector<f64>,
+    constraints: Vec<(Vec<(usize, f64)>, f64)>,
     objective: f64,
     coverage: Coverage,
     costs: DMatrix<f64>,
     demands: DMatrix<f64>,
-    weights: DMatrix<f64>,
     optimum: DMatrix<f64>,
 }
 
+impl Assignment {
+    fn coupled_limits(&self, shares: &DMatrix<Variable>) -> Vec<Constraint> {
+        self.constraints
+            .iter()
+            .map(|(terms, budget)| {
+                let mut expression = Expression::with_capacity(terms.len());
+                terms.iter().for_each(|&(column, weight)| expression.add_mul(weight, shares[column]));
+                expression.leq(*budget)
+            })
+            .collect()
+    }
+}
+
 struct Planted {
-    equality: Block,
     objective: f64,
-    linear: Vec<f64>,
     point: DVector<f64>,
     budgets: DVector<f64>,
 }
@@ -101,14 +111,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let shadow = demands[(item, site)].mul_add(0.5, weights.column(site * items + item).sum() * 0.25);
                 5.0 - optimum[(item, site)] - shadow
             });
+            let budgets = &weights * DVectorView::from_slice(optimum.as_slice(), variables);
+            let constraints = iter::zip(weights.row_iter(), budgets.iter()).map(|(row, &budget)| (row.iter().copied().enumerate().filter(|&(_, weight)| weight != 0.0).collect(), budget)).collect();
             Assignment {
                 capacities: DVector::from_fn(SITES, |site, _| demands.column(site).dot(&optimum.column(site))),
-                budgets: &weights * DVector::from_column_slice(optimum.as_slice()),
+                constraints,
                 objective: costs.component_mul(&optimum).sum(),
                 coverage: must(Coverage::try_new(RangeInclusive { start: 1.0, last: 1.0 })),
                 costs,
                 demands,
-                weights,
                 optimum,
             }
         },
@@ -119,15 +130,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 assignment.coverage,
                 Integrality::Continuous,
                 highs,
-                |_, shares| {
-                    let weights = &assignment.weights;
-                    let rows = iproduct!(0..weights.nrows(), 0..weights.ncols())
-                        .filter(|&entry| weights[entry] != 0.0)
-                        .map(|(row, column)| (row, weights[(row, column)] * shares[column]))
-                        .into_grouping_map()
-                        .sum();
-                    (Expression::default(), rows.into_iter().sorted_unstable_by_key(|&(row, _)| row).zip(&assignment.budgets).map(|((_, terms), &budget)| terms.leq(budget)).collect())
-                },
+                |_, shares| (Expression::default(), assignment.coupled_limits(shares)),
                 |model| Ok(model.set_threads(1)),
             )
         },
@@ -145,45 +148,41 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |(&start, variables)| Id::new("qp", start.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
         |(&start, variables)| {
             let panel = variables.min(100);
-            let (rows, entries) = (0..variables).flat_map(|column| (column / panel * panel..=column).map(move |row| (row, f64::from(row == column) + (panel as f64).recip()))).unzip();
-            let starts = (0..=variables).map(|column| {
-                let tail = column % panel;
-                usize::midpoint(column / panel * panel * (panel + 1), tail * (tail + 1))
-            });
+            let (rows, entries) = (0..panel).flat_map(|column| (0..=column).map(move |row| (row, f64::from(row == column) + (panel as f64).recip()))).unzip();
+            let starts = (0..=panel).map(|column| column * (column + 1) / 2).collect();
+            let block = CscMatrix::new(panel, panel, starts, rows, entries);
+            let curvature = must(CscMatrix::blockdiag(&vec![&block; variables / panel]).or_refuse("quadratic panels assemble"));
             let weights = Coupling::Sparse.coefficients(variables);
             let constraints = weights.nrows();
             let coefficients = &weights;
             let equality = CscMatrix::from((0..constraints).map(|row| (0..variables).map(move |column| &coefficients[(row, column)])));
-            let nonnegative =
-                must(Block::new(NonnegativeConeT(variables), CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]), vec![0.0; variables]));
-            let solves = match start {
+            let mut negative_identity = CscMatrix::identity(variables);
+            negative_identity.negate();
+            let nonnegative = must(Block::new(NonnegativeConeT(variables), negative_identity, vec![0.0; variables]));
+            let solves: usize = match start {
                 Start::Cold => 1,
                 Start::Warm => 2,
             };
-            let planted = Vec::from_fn(solves, |solve| {
+            let scenario = |solve| {
                 let shift = solve * 3;
                 let scale = (variables as f64).sqrt().recip();
                 let point = DVector::from_fn(variables, |index, _| scale * (1.0 + ((index + shift) % 8) as f64 / 8.0));
                 let means = point.as_slice().chunks_exact(panel).flat_map(|chunk| iter::repeat_n(chunk.iter().sum::<f64>() / panel as f64, panel));
-                let curvature = DVector::from_iterator(variables, iter::zip(point.iter(), means).map(|(&value, mean)| value + mean));
+                let gradient = DVector::from_iterator(variables, iter::zip(point.iter(), means).map(|(&value, mean)| value + mean));
                 let budgets = &weights * &point;
-                let costs = -&curvature - weights.transpose() * DVector::from_element(constraints, 0.125 * scale);
-                Planted {
-                    equality: must(Block::new(ZeroConeT(constraints), equality.clone(), budgets.as_slice().to_vec())),
-                    objective: 0.5_f64.mul_add(point.dot(&curvature), costs.dot(&point)),
-                    linear: costs.as_slice().to_vec(),
-                    point,
-                    budgets,
-                }
-            });
-            Quadratic {
-                curvature: CscMatrix::new(variables, variables, starts.collect(), rows, entries),
-                linear: planted[0].linear.clone(),
-                blocks: [planted[0].equality.clone(), nonnegative.clone()],
-                updates: planted[1..].iter().map(|update| Update { linear: update.linear.clone(), blocks: vec![update.equality.clone(), nonnegative.clone()], .. }).collect(),
-                weights,
-                planted,
-            }
+                let costs = -&gradient - weights.transpose() * DVector::from_element(constraints, 0.125 * scale);
+                let conditions = must(Block::new(ZeroConeT(constraints), equality.clone(), budgets.as_slice().to_vec()));
+                let objective = 0.5_f64.mul_add(point.dot(&gradient), costs.dot(&point));
+                (costs.as_slice().to_vec(), conditions, Planted { objective, point, budgets })
+            };
+            let (linear, base, expected) = scenario(0);
+            let (updates, shifted): (Vec<_>, Vec<_>) = (1..solves)
+                .map(|solve| {
+                    let (costs, conditions, optimum) = scenario(solve);
+                    (Update { linear: costs, blocks: vec![conditions, nonnegative.clone()], .. }, optimum)
+                })
+                .unzip();
+            Quadratic { curvature, linear, blocks: [base, nonnegative], updates, weights, planted: iter::once(expected).chain(shifted).collect() }
         },
         |problem| solve(DefaultSettings { max_threads: 1, ..DefaultSettings::default() }, |_| false, Some(&problem.curvature), &problem.linear, &problem.blocks, &problem.updates),
         |problem, outcome| {

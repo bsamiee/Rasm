@@ -20,11 +20,17 @@ use rustc_middle::ty::{self, FieldDef, Ty, TyCtxt, TypeckResults, TypingEnv, Var
 use rustc_span::{DesugaringKind, Span};
 
 use crate::definitions::associated_trait;
-use crate::types::signature;
+use crate::types::{is_text, signature};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const NESTING_LIMIT: usize = 3;
+
+pub(crate) enum Nesting {
+    Traversal,
+    Decision,
+    Callback,
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,14 +38,14 @@ pub(crate) fn levels(tcx: TyCtxt<'_>, root: HirId, node: HirId) -> Option<usize>
     let path = iter::once(node).chain(tcx.hir_parent_id_iter(node)).tuple_windows();
     (node == root).then_some(0).or_else(|| {
         path.scan(0, |depth, (child, parent)| {
-            *depth += usize::from(nested(tcx, child, parent));
+            *depth += usize::from(nesting(tcx, child, parent).is_some());
             Some((parent, *depth))
         })
         .find_map(|(parent, depth)| (parent == root).then_some(depth))
     })
 }
 
-pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, Span)> {
+pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, &Expr<'_>)> {
     let body = tcx.hir_maybe_body_owned_by(function)?;
     let HirId { owner, local_id: root } = get_async_fn_body(tcx, body).unwrap_or(body.value).hir_id;
     let nodes = &tcx.hir_owner_nodes(owner).nodes;
@@ -63,33 +69,33 @@ pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, S
             })?;
             let depth = pending.drain(..).rev().fold(depths[node].flatten(), |depth, child| {
                 let parent = nodes[child].parent;
-                let depth = depth.map(|depth| depth + usize::from(nested(tcx, HirId { owner, local_id: child }, HirId { owner, local_id: parent })));
+                let depth = depth.map(|depth| depth + usize::from(nesting(tcx, HirId { owner, local_id: child }, HirId { owner, local_id: parent }).is_some()));
                 depths[child] = Some(depth);
                 depth
             });
-            Some((depth?, expr.span))
+            Some((depth?, expr))
         })
-        .max_by_key(|&(levels, span)| (levels, !span.from_expansion()))
+        .max_by_key(|&(levels, expr)| (levels, !expr.span.from_expansion()))
 }
 
-fn nested(tcx: TyCtxt<'_>, child: HirId, parent: HirId) -> bool {
+pub(crate) fn nesting(tcx: TyCtxt<'_>, child: HirId, parent: HirId) -> Option<Nesting> {
     match tcx.hir_node(parent) {
         Node::Expr(&Expr { kind: ExprKind::If(_, then, _), span, .. }) if span.is_desugaring(DesugaringKind::WhileLoop) =>
-            then.hir_id == child && span.parent_callsite().is_some_and(|written| !written.from_expansion()),
+            (then.hir_id == child && span.parent_callsite().is_some_and(|written| !written.from_expansion())).then_some(Nesting::Traversal),
         Node::Expr(&Expr { kind: ExprKind::If(_, then, otherwise), span, .. }) =>
-            !span.from_expansion() && (then.hir_id == child || matches!(otherwise, Some(branch) if branch.hir_id == child && !matches!(branch.kind, ExprKind::If(..)))),
-        Node::Expr(&Expr { kind: ExprKind::Loop(_, _, LoopSource::While, _), .. }) => false,
-        Node::Expr(&Expr { kind: ExprKind::Loop(_, _, LoopSource::Loop, _), span, .. }) => !span.from_expansion(),
+            (!span.from_expansion() && (then.hir_id == child || matches!(otherwise, Some(branch) if branch.hir_id == child && !matches!(branch.kind, ExprKind::If(..))))).then_some(Nesting::Decision),
+        Node::Expr(&Expr { kind: ExprKind::Loop(_, _, LoopSource::While, _), .. }) => None,
+        Node::Expr(&Expr { kind: ExprKind::Loop(_, _, LoopSource::Loop, _), span, .. }) => (!span.from_expansion()).then_some(Nesting::Traversal),
         Node::Expr(&Expr { kind: ExprKind::Loop(..), span, .. }) =>
-            iter::successors(Some(span), |held| held.desugaring_kind().and(held.parent_callsite())).last().is_some_and(|written| !written.from_expansion()),
+            iter::successors(Some(span), |held| held.desugaring_kind().and(held.parent_callsite())).last().filter(|written| !written.from_expansion()).map(|_| Nesting::Traversal),
         Node::Expr(&Expr { kind: ExprKind::Closure(&Closure { kind, .. }), span, .. }) =>
-            !span.from_expansion() && !matches!(kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Closure | CoroutineSource::Fn))),
-        Node::Arm(&Arm { body, .. }) =>
-            body.hir_id == child
-                && !body.span.from_expansion()
-                && matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::Normal | MatchSource::Postfix), .. })),
-        Node::LetStmt(&LetStmt { els: Some(otherwise), span, .. }) => otherwise.hir_id == child && !span.from_expansion(),
-        _ => false,
+            (!span.from_expansion() && !matches!(kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Closure | CoroutineSource::Fn)))).then_some(Nesting::Callback),
+        Node::Arm(&Arm { body, .. }) => (body.hir_id == child
+            && !body.span.from_expansion()
+            && matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::Normal | MatchSource::Postfix), .. })))
+        .then_some(Nesting::Decision),
+        Node::LetStmt(&LetStmt { els: Some(otherwise), span, .. }) => (otherwise.hir_id == child && !span.from_expansion()).then_some(Nesting::Decision),
+        _ => None,
     }
 }
 
@@ -244,4 +250,23 @@ pub(crate) fn repeatable<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) 
     })
     .is_none()
         && switch_to_eager_eval(cx, value)
+}
+
+pub(crate) fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
+    let typeck = cx.typeck_results();
+    match inner.kind {
+        ExprKind::AddrOf(_, _, operand) => Some(operand),
+        ExprKind::Unary(UnOp::Deref, operand) if is_text(cx, typeck.expr_ty(operand)) => Some(operand),
+        ExprKind::MethodCall(_, receiver, [], _)
+            if is_text(cx, typeck.expr_ty(receiver))
+                && is_text(cx, typeck.expr_ty(inner))
+                && let Some(method) = fn_def_id(cx, inner)
+                && (cx.tcx.is_diagnostic_item(sym::string_as_str, method)
+                    || matches!(associated_trait(cx.tcx, method).opt_diag_name(cx), Some(sym::AsRef | sym::Borrow | sym::Deref | sym::ToOwned | sym::ToString | sym::From | sym::Into))) =>
+            Some(receiver),
+        ExprKind::Call(_, [argument])
+            if is_text(cx, typeck.expr_ty(argument)) && matches!(fn_def_id(cx, inner).and_then(|method| associated_trait(cx.tcx, method)).opt_diag_name(cx), Some(sym::From | sym::Into)) =>
+            Some(argument),
+        _ => None,
+    }
 }

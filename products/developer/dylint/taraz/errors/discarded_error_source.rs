@@ -7,7 +7,7 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 
 use crate::bodies::{constructed, receiver_and_arguments};
 use crate::definitions::impl_owner;
-use crate::errors::{UntypedKind, failing, failure_cause, singular, unread, untyped_kind};
+use crate::errors::classification::{UntypedKind, failing, failure_cause, singular, unread, untyped_kind};
 use crate::origins::expanded_externally;
 use crate::report::emit;
 use crate::types::{is_error, result_parts};

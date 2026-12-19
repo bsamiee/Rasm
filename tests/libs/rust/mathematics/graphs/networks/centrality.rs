@@ -23,9 +23,10 @@ const CONVERGENCE: Convergence = Convergence { max_iter: NonZero::new(1000), tol
 
 #[track_caller]
 fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]) {
-    assert_eq!(actual.keys().copied().collect::<Vec<_>>(), Vec::from_fn(expected.len(), NodeIndex::new));
-    let got = actual.values().flat_map(|got| [got.reach, got.farness, got.gravity, got.betweenness]).collect::<Vec<_>>();
-    assert_abs_diff_eq!(got.as_slice(), expected.as_flattened(), epsilon = 1.0e-12);
+    assert!(actual.keys().copied().eq((0..expected.len()).map(NodeIndex::new)));
+    actual.values().zip(expected).for_each(|(got, expected)| {
+        assert_abs_diff_eq!([got.reach, got.farness, got.gravity, got.betweenness].as_slice(), expected.as_slice(), epsilon = 1.0e-12);
+    });
 }
 
 #[rstest]

@@ -23,7 +23,7 @@ pub enum Value<'cell> {
 
 impl<'cell> Value<'cell> {
     pub fn from_cell(at: (u32, u32), cell: &'cell impl DataType) -> Result<Self, WorkbooksError> {
-        let duration = |text: &str| text.parse::<SignedDuration>().or_else(|_| text.parse::<Span>().and_then(|span| span.to_duration(SpanRelativeTo::days_are_24_hours())));
+        let duration = |text: &str| text.parse::<SignedDuration>().or_else(|_| text.parse::<Span>()?.to_duration(SpanRelativeTo::days_are_24_hours())).map(Self::Duration);
         cell.get_int()
             .map(Self::Integer)
             .or_else(|| cell.get_float().map(Self::Number))
@@ -35,7 +35,7 @@ impl<'cell> Value<'cell> {
                     (Some(serial), ..) if serial.is_duration() => SignedDuration::try_from_secs_f64(serial.as_f64() * DAY.as_secs_f64()).map(Self::Duration),
                     (Some(serial), ..) => serial_date(serial).map(Self::DateTime),
                     (_, Some(text), _) => text.parse::<Timestamp>().map(|instant| TimeZone::UTC.to_datetime(instant)).or_else(|_| text.parse()).map(Self::DateTime),
-                    (_, _, Some(text)) => duration(text).map(Self::Duration),
+                    (_, _, Some(text)) => duration(text),
                     _ => Ok(Self::Empty),
                 },
                 Ok,
@@ -67,18 +67,17 @@ pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> {
     (number.to_int_checked::<i64>() == Some(value)).then_some(number).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number")))
 }
 
-pub(super) fn values<R, C, D>(block: &Range<D>, (row, column): (R, C)) -> impl Iterator<Item = Result<((R, C), Value<'_>), WorkbooksError>>
+pub(super) fn values<C, D>(block: &Range<D>, (row, column): (u32, C)) -> impl Iterator<Item = Result<((u32, C), Value<'_>), WorkbooksError>>
 where
-    R: Into<u64> + TryFrom<u64, Error = TryFromIntError>,
     C: Into<u64> + TryFrom<u64, Error = TryFromIntError>,
     D: CellType + DataType,
 {
-    let (top, left): (u64, u64) = (row.into(), column.into());
+    let (top, left) = (u64::from(row), column.into());
     let (source_row, source_column) = block.start().unwrap_or_default();
     block.used_cells().map(move |(down, across, cell)| -> Result<_, WorkbooksError> {
         let [down, across] = [down, across].map(usize::saturating_cast::<u32>);
         let target = (top + u64::from(down), left + u64::from(across));
-        let placed = R::try_from(target.0).and_then(|placed_row| C::try_from(target.1).map(|placed_column| (placed_row, placed_column)));
+        let placed = u32::try_from(target.0).and_then(|placed_row| C::try_from(target.1).map(|placed_column| (placed_row, placed_column)));
         Ok((placed.map_err(|source| WorkbooksError::Coordinate { cell: target, source })?, Value::from_cell((source_row + down, source_column + across), cell)?))
     })
 }

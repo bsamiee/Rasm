@@ -1,24 +1,32 @@
-use std::env;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{self, Path};
 use std::process::Stdio;
+use std::{env, io};
 
 use tokio::process::Command;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[must_use]
-pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> Command {
+pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> io::Result<Command> {
+    let resolved;
+    let folder = match dir {
+        absolute if absolute.is_absolute() => absolute,
+        relative => {
+            resolved = path::absolute(relative)?;
+            &resolved
+        }
+    };
+    let directories: &[&str] = cfg_select! {
+        windows => &["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"],
+        _ => &[],
+    };
     let mut command = Command::new(program);
-    #[expect(clippy::disallowed_methods, reason = "isolated preserves executable and system library resolution after env_clear")]
     command
         .env_clear()
-        .current_dir(dir)
-        .envs([("HOME", dir), ("TMPDIR", dir)])
+        .current_dir(folder)
+        .envs(core::iter::chain(["HOME", "TMPDIR"], directories.iter().copied()).map(|name| (name, folder)))
         .envs(["PATH", "SystemRoot"].into_iter().filter_map(|name| env::var_os(name).map(|value| (name, value))))
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    command.envs([("USERPROFILE", dir), ("APPDATA", dir), ("LOCALAPPDATA", dir), ("TEMP", dir), ("TMP", dir)]);
-    command
+    Ok(command)
 }

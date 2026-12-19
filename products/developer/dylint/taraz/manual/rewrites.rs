@@ -7,7 +7,6 @@ use clippy_utils::usage::local_used_after_expr;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use clippy_utils::{fn_def_id, sym};
 use rustc_attr_ir::lang_items::LangItem;
-use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId, PatKind};
 use rustc_hir_typeck::expr_use_visitor::{Delegate, ExprUseVisitor, PlaceBase, PlaceWithHirId};
@@ -16,7 +15,7 @@ use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty;
 
 use crate::bodies::receiver_and_arguments;
-use crate::template::{Rewrite, Templates};
+use crate::template::{Rewrite, Templates, compile};
 use crate::types::{collects_vec, signature, uses_global_allocator};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -25,7 +24,7 @@ macro_rules! rewrites {
     (@when) => { None };
     (@when $when:path) => { Some($when) };
     ($($lint:ident: $description:literal { $($message:literal ($($hole:ident $(: $($held:path)|+)?),+) [$($before:expr),+ $(,)?] $(if $when:path)? => $after:expr;)+ })+) => {
-        lint!(|tcx, shared| Pass { templates: Templates = Templates::new(tcx, shared.msrv, REWRITES) }; $($lint: $description),+);
+        lint!(|tcx, shared| Pass { templates: Templates = compile::templates(tcx, shared.msrv, REWRITES) }; $($lint: $description),+);
 
         static REWRITES: &[Rewrite] = &[$($(Rewrite {
             lint: $lint,
@@ -98,7 +97,9 @@ rewrites! {
 
 struct Borrows {
     local: HirId,
-    sites: FxHashSet<HirId>,
+    expected: HirId,
+    found: bool,
+    others: bool,
 }
 
 impl<'tcx> Delegate<'tcx> for Borrows {
@@ -107,7 +108,10 @@ impl<'tcx> Delegate<'tcx> for Borrows {
     fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
 
     fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, _: HirId, _: ty::BorrowKind) {
-        self.sites.extend(matches!(place_with_id.place.base, PlaceBase::Local(local) if local == self.local).then_some(place_with_id.hir_id));
+        if matches!(place_with_id.place.base, PlaceBase::Local(local) if local == self.local) {
+            self.found |= place_with_id.hir_id == self.expected;
+            self.others |= place_with_id.hir_id != self.expected;
+        }
     }
 
     fn mutate(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
@@ -123,17 +127,20 @@ fn last_read<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, holes: &[&'tc
         && typeck.expr_ty(expr).is_lang_item(cx, LangItem::String)
         && let &ty::Adt(vector, arguments) = typeck.expr_ty(bytes).kind()
         && uses_global_allocator(cx, vector, arguments)
-        && let Some(root) = iter::successors(Some(bytes), |place| if let ExprKind::Field(base, _) = place.kind { Some(base) } else { None })
-            .skip(1)
-            .try_fold(bytes, |_, base| (typeck.expr_adjustments(base).is_empty() && typeck.expr_ty(base).ty_adt_def().is_some_and(|owner| owner.destructor(cx.tcx).is_none())).then_some(base))
+        && let Some(root) = iter::successors(Some(bytes), |place| match place.kind {
+            ExprKind::Field(base, _) => Some(base),
+            _ => None,
+        })
+        .skip(1)
+        .try_fold(bytes, |_, base| (typeck.expr_adjustments(base).is_empty() && typeck.expr_ty(base).ty_adt_def().is_some_and(|owner| owner.destructor(cx.tcx).is_none())).then_some(base))
         && let Some(local) = root.res_local_id()
         && let owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id)
         && cx.tcx.hir_enclosing_body_owner(local) == owner
         && !local_used_after_expr(cx, local, expr)
     {
-        let mut borrows = Borrows { local, sites: FxHashSet::default() };
+        let mut borrows = Borrows { local, expected: bytes.hir_id, found: false, others: false };
         ExprUseVisitor::for_clippy(cx, owner, &mut borrows).consume_body(cx.tcx.hir_body_owned_by(owner)).into_ok();
-        borrows.sites.into_iter().eq([bytes.hir_id])
+        borrows.found && !borrows.others
     } else {
         false
     }

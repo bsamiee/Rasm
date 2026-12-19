@@ -22,15 +22,16 @@ use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use reqwest::{Client, redirect};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 use tokio::io::AsyncReadExt as _;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::{task, time};
 use tokio_stream::wrappers::IntervalStream;
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use super::executable::{NODE_START, PYTHON_MAIN, imports_or_exports, search_image};
+use super::executable::{NODE_START, PYTHON_MAIN, find_symbol, inspect_images};
 use super::target::{AttachTarget, Start, Target};
 use super::{Debugpy, Environment, Invocation, Language, Prepared, merge};
 use crate::errors::{DerangError, Fault};
@@ -43,7 +44,6 @@ use crate::uxp;
 pub(crate) enum Liveness {
     Running,
     Stopped,
-    Gone,
 }
 
 #[derive(Debug, derive_more::Display)]
@@ -85,14 +85,14 @@ pub(crate) enum InspectorFailure {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProcessObservation {
-    pid: u32,
+    pub(crate) pid: u32,
     started: u64,
     pub(crate) liveness: Liveness,
 }
 
 #[derive(Debug)]
-pub(super) struct TargetProcess {
-    pid: u32,
+pub(crate) struct TargetProcess {
+    pub(crate) observation: ProcessObservation,
     folder: Option<Utf8PathBuf>,
     pub(super) executable: Option<Utf8PathBuf>,
     arguments: Vec<OsString>,
@@ -119,45 +119,55 @@ enum InspectorTarget {
 }
 
 impl ProcessObservation {
+    fn of(process: &Process) -> Option<Self> {
+        let liveness = match process.status() {
+            ProcessStatus::Stop | ProcessStatus::Tracing | ProcessStatus::Suspended => Some(Liveness::Stopped),
+            ProcessStatus::Zombie | ProcessStatus::Dead => None,
+            ProcessStatus::Run
+            | ProcessStatus::Waking
+            | ProcessStatus::Idle
+            | ProcessStatus::Sleep
+            | ProcessStatus::Wakekill
+            | ProcessStatus::Parked
+            | ProcessStatus::LockBlocked
+            | ProcessStatus::UninterruptibleDiskSleep
+            | ProcessStatus::Unknown(_) => Some(Liveness::Running),
+        };
+        liveness.map(|liveness| Self { pid: process.pid().as_u32(), started: process.start_time(), liveness })
+    }
+
     pub(crate) async fn observe(pid: u32) -> Result<Option<Self>, DerangError> {
         let system = processes(vec![Pid::from_u32(pid)], ProcessRefreshKind::nothing()).await?;
-        Ok(system.process(Pid::from_u32(pid)).and_then(|process| {
-            let liveness = match process.status() {
-                ProcessStatus::Stop | ProcessStatus::Tracing | ProcessStatus::Suspended => Some(Liveness::Stopped),
-                ProcessStatus::Zombie | ProcessStatus::Dead => None,
-                ProcessStatus::Run
-                | ProcessStatus::Waking
-                | ProcessStatus::Idle
-                | ProcessStatus::Sleep
-                | ProcessStatus::Wakekill
-                | ProcessStatus::Parked
-                | ProcessStatus::LockBlocked
-                | ProcessStatus::UninterruptibleDiskSleep
-                | ProcessStatus::Unknown(_) => Some(Liveness::Running),
-            };
-            liveness.map(|liveness| Self { pid, started: process.start_time(), liveness })
-        }))
+        Ok(system.process(Pid::from_u32(pid)).and_then(Self::of))
     }
 
     pub(crate) async fn refresh(self) -> Result<Option<Self>, DerangError> { Ok(Self::observe(self.pid).await?.filter(|current| current.started == self.started)) }
 
+    pub(crate) async fn current(self) -> Result<Self, DerangError> { self.refresh().await?.ok_or_else(|| Fault::Gone { pid: self.pid }.into()) }
+
     #[cfg(unix)]
-    pub(crate) async fn continued(self) -> Result<Result<Option<Self>, DerangError>, DerangError> {
-        kill(unistd::Pid::from_raw(self.pid.cast_signed()), Signal::SIGCONT).map_err(|source| Fault::Signal { signal: Signal::SIGCONT, pid: self.pid, source })?;
-        Ok(self.refresh().await)
+    pub(crate) async fn continued(self) -> Result<Option<Self>, DerangError> {
+        match self.refresh().await? {
+            Some(held) if held.liveness == Liveness::Stopped => {
+                kill(unistd::Pid::from_raw(self.pid.cast_signed()), Signal::SIGCONT).map_err(|source| Fault::Signal { signal: Signal::SIGCONT, pid: self.pid, source })?;
+                self.refresh().await
+            }
+            current => Ok(current),
+        }
     }
 }
 
 impl TargetProcess {
-    pub(super) async fn read(pid: u32) -> Result<Self, DerangError> {
+    pub(crate) async fn read(pid: u32) -> Result<Self, DerangError> {
         let refresh = ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_environ(UpdateKind::Always).with_exe(UpdateKind::Always).with_cmd(UpdateKind::Always);
         let system = processes(vec![Pid::from_u32(pid)], refresh).await?;
-        let process = system.process(Pid::from_u32(pid)).filter(|process| process.status() != ProcessStatus::Dead).ok_or(Fault::Gone { pid })?;
+        let process = system.process(Pid::from_u32(pid)).ok_or(Fault::Gone { pid })?;
+        let observation = ProcessObservation::of(process).ok_or(Fault::Gone { pid })?;
         let variable = |name: &str| process.environ().iter().find_map(|entry| entry.to_str()?.strip_prefix(name)?.strip_prefix('='));
         let disabling = ["DOTNET_EnableDiagnostics", "DOTNET_EnableDiagnostics_Debugger", "COMPlus_EnableDiagnostics", "COMPlus_EnableDiagnostics_Debugger"];
         let owned = |path: Option<&Path>| path.and_then(Utf8Path::from_path).map(Utf8Path::to_owned);
         Ok(Self {
-            pid,
+            observation,
             folder: owned(process.cwd()),
             executable: owned(process.exe()),
             arguments: process.cmd().to_vec(),
@@ -169,10 +179,11 @@ impl TargetProcess {
     }
 
     pub(super) async fn debugger_pipe(&self) -> Result<Option<&Utf8Path>, DerangError> {
+        let pid = self.observation.pid;
         let existing = async {
             match fs_err::tokio::read_dir(&self.temporary).await {
                 Ok(mut entries) => {
-                    let prefix = format!("clr-debug-pipe-{}-", self.pid);
+                    let prefix = format!("clr-debug-pipe-{pid}-");
                     let names = stream::poll_fn(|context| entries.poll_next_entry(context).map(Result::transpose));
                     let matched = names.try_filter(|entry| ready(entry.file_name().as_encoded_bytes().starts_with(prefix.as_bytes()))).try_next().await?;
                     Ok(matched.map(|_| self.temporary.as_path()))
@@ -186,10 +197,11 @@ impl TargetProcess {
 
     async fn debugpy(&self, environment: &Environment, children: bool) -> Result<SocketAddr, DerangError> {
         const INJECTED: Duration = Duration::from_secs(10);
+        let pid = self.observation.pid;
         let inject = async {
-            let refused = |cause| DerangError::from(Fault::Debugpy { pid: self.pid, cause });
+            let refused = |cause| DerangError::from(Fault::Debugpy { pid, cause });
             let python = self.executable.as_deref().ok_or_else(|| refused(DebugpyFailure::Unread))?;
-            search_image(python, |image| imports_or_exports(image, PYTHON_MAIN)).await?.ok_or_else(|| refused(DebugpyFailure::Embedded(python.to_owned())))?;
+            inspect_images(python, |images| images.find(|image| find_symbol(image, &[(PYTHON_MAIN, ())]))).await?.ok_or_else(|| refused(DebugpyFailure::Embedded(python.to_owned())))?;
             let Debugpy { version, site, .. } = environment.debugpy(Some(python)).await?;
             let held = tempfile::Builder::new().prefix("derang-").tempdir_in(&self.temporary)?;
             let folder = Utf8PathBuf::try_from(held.path().to_owned()).map_err(FromPathBufError::into_io_error)?;
@@ -198,7 +210,8 @@ impl TargetProcess {
             let injected = json!({ "site": site, "host": Ipv4Addr::LOCALHOST, "answer": listener.local_addr()?.port(), "folder": folder, "children": children });
             fs_err::tokio::write(&script, format!("{}inject(**json.loads({}))\n", include_str!("../inject.py"), Value::String(injected.to_string()))).await?;
             let executed = "import sys; sys.remote_exec(int(sys.argv[1]), sys.argv[2])";
-            let remote = Invocation::new("sudo", ["-n", python.as_str(), "-c", executed, self.pid.format_into(&mut fmt::NumBuffer::new()), script.as_str()]);
+            self.observation.current().await?;
+            let remote = Invocation::new("sudo", ["-n", python.as_str(), "-c", executed, pid.format_into(&mut fmt::NumBuffer::new()), script.as_str()]);
             let Output { status, stderr, .. } = remote.output(environment).await?;
             status.success().ok_or_else(|| {
                 let arguments = self.arguments.iter().skip(1).cloned().collect();
@@ -211,11 +224,11 @@ impl TargetProcess {
                 stream.read_to_string(&mut text).await.map(|_| text)
             };
             let waited = time::timeout(INJECTED, answered).await;
-            let text = waited.map_err(|time::error::Elapsed { .. }| refused(DebugpyFailure::Blocked { pid: self.pid, executable: python.to_owned(), version, limit: INJECTED }))??;
+            let text = waited.map_err(|time::error::Elapsed { .. }| refused(DebugpyFailure::Blocked { pid, executable: python.to_owned(), version, limit: INJECTED }))??;
             match remote.decode(&folder, &text)? {
                 InjectionAnswer::Listening(host, port) => Ok(SocketAddr::new(host, port)),
                 InjectionAnswer::Listened => self.find_adapter().await?.ok_or_else(|| refused(DebugpyFailure::Unserved)),
-                InjectionAnswer::Refused(refusal) => Err(Fault::Injection { pid: self.pid, refusal }.into()),
+                InjectionAnswer::Refused(refusal) => Err(Fault::Injection { pid, refusal }.into()),
             }
         };
         self.find_adapter().await?.map_or_else(|| inject.left_future(), |address| ready(Ok(address)).right_future()).await
@@ -226,11 +239,11 @@ impl TargetProcess {
         let local = |tcp: &TcpSocketInfo| SocketAddr::new(tcp.local_addr, tcp.local_port);
         let remote = |tcp: &TcpSocketInfo| SocketAddr::new(tcp.remote_addr, tcp.remote_port);
         let established = || held.iter().filter(|(_, tcp)| tcp.state == TcpState::Established);
-        let peers = established().filter(|(pids, tcp)| pids.contains(&self.pid) && tcp.remote_addr.is_loopback()).map(|(_, tcp)| (remote(tcp), local(tcp))).collect::<BTreeSet<_>>();
+        let peers = established().filter(|(pids, tcp)| pids.contains(&self.observation.pid) && tcp.remote_addr.is_loopback()).map(|(_, tcp)| (remote(tcp), local(tcp))).collect::<BTreeSet<_>>();
         let mut adapters =
             established().filter(|(_, tcp)| peers.contains(&(local(tcp), remote(tcp)))).flat_map(|(pids, tcp)| pids.iter().map(|&pid| (Pid::from_u32(pid), local(tcp)))).collect::<BTreeMap<_, _>>();
         let system = processes(adapters.keys().copied().collect(), ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always)).await?;
-        adapters.retain(|&pid, _| matches!(system.process(pid).map(sysinfo::Process::cmd), Some([_, package, flag, ..]) if flag == "--for-server" && Path::new(package).ends_with("debugpy/adapter")));
+        adapters.retain(|&pid, _| matches!(system.process(pid).map(Process::cmd), Some([_, package, flag, ..]) if flag == "--for-server" && Path::new(package).ends_with("debugpy/adapter")));
         Ok(held.iter().filter(|(_, tcp)| tcp.state == TcpState::Listen).find_map(|(pids, tcp)| {
             let listener = local(tcp);
             pids.iter().any(|&pid| adapters.get(&Pid::from_u32(pid)).is_some_and(|&server| server != listener)).then_some(listener)
@@ -247,10 +260,37 @@ impl TargetProcess {
             (tcp.state == TcpState::Listen && address.is_loopback()).then(|| SocketAddr::new(address, tcp.local_port))
         };
         let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets().await?.into_iter().filter_map(|(pids, tcp)| Some((local(tcp)?, pids))).partition_map(|(address, pids)| match &pids {
-            deref!([pid]) if *pid == self.pid => Either::Left(address),
+            deref!([pid]) if *pid == self.observation.pid => Either::Left(address),
             _ => Either::Right(address),
         });
         Ok(&owned - &foreign)
+    }
+
+    async fn inspector(&self, environment: &Environment) -> Result<(SocketAddr, Option<&'static str>), DerangError> {
+        let client = Client::builder().no_proxy().redirect(redirect::Policy::none()).timeout(Duration::from_millis(250)).build().map_err(io::Error::other)?;
+        let existing = self.listeners().await?;
+        match Self::inspection(&client, existing.iter().copied()).await {
+            Some(address) => Ok((address, None)),
+            None => {
+                const OPENED: Duration = Duration::from_secs(5);
+                let pid = self.observation.pid;
+                let refused = |cause| DerangError::from(Fault::Inspector { pid, cause });
+                let disabled = |argument: &OsStr| matches!(argument.to_str(), Some("--disable-sigusr1" | "--disable_sigusr1"));
+                let options = self.node_options.iter().flat_map(|options| options.split_ascii_whitespace()).map(|option| OsStr::new(option.trim_matches('"')));
+                (!self.arguments.iter().map(OsString::as_os_str).chain(options).any(disabled)).ok_or_else(|| refused(InspectorFailure::Disabled))?;
+                let executable = self.executable.as_deref().ok_or_else(|| refused(InspectorFailure::Executable))?;
+                let node = inspect_images(executable, |images| images.find(|image| find_symbol(image, &[(NODE_START, ())]))).await?;
+                node.ok_or_else(|| refused(InspectorFailure::Executable))?;
+                self.observation.current().await?;
+                Invocation::new("node", ["-e", format!("process._debugProcess({pid})").as_str()]).run(environment).await?;
+                let probes = IntervalStream::new(time::interval(Duration::from_millis(100)))
+                    .then(|_| self.listeners())
+                    .and_then(|listeners| Self::inspection(&client, (&listeners - &existing).into_iter()).map(Ok));
+                let opened = time::timeout(OPENED, pin!(probes.try_filter_map(|found| ready(Ok(found)))).try_next()).await;
+                let address = opened.map_err(|_| refused(InspectorFailure::Unanswered { limit: OPENED }))??.ok_or_else(|| refused(InspectorFailure::Unanswered { limit: OPENED }))?;
+                Ok((address, Some("setImmediate(() => process.getBuiltinModule('node:inspector').close())")))
+            }
+        }
     }
 
     async fn inspection(client: &Client, addresses: impl Iterator<Item = SocketAddr>) -> Option<SocketAddr> {
@@ -272,54 +312,44 @@ impl TargetProcess {
 }
 
 impl AttachTarget {
-    pub(crate) async fn prepare(&self, start: &Start<Target>, caller: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker, tools: &uxp::DeveloperTools) -> Result<Prepared, DerangError> {
-        let (folder, binary, process) = match self {
+    pub(crate) async fn prepare(
+        &self,
+        start: &Start<Target>,
+        caller: &Utf8Path,
+        process: Option<&TargetProcess>,
+        tracker: &TaskTracker,
+        spawned: &TaskTracker,
+        tools: &uxp::DeveloperTools,
+        quit: &CancellationToken,
+    ) -> Result<Prepared, DerangError> {
+        let (folder, binary) = match self {
             Self::Pid(pid) => {
-                let process = TargetProcess::read(*pid).await?;
-                (process.folder.clone(), process.executable.clone(), Some(process))
+                let process = process.ok_or(Fault::Gone { pid: *pid })?;
+                (process.folder.clone(), process.executable.as_deref())
             }
-            Self::Wait(program) | Self::Core { program, .. } => (program.parent().map(Utf8Path::to_owned), Some(program.clone()), None),
+            Self::Wait(program) | Self::Core { program, .. } => (program.parent().map(Utf8Path::to_owned), Some(program.as_path())),
             Self::Uxp(built) => {
                 let folder = match uxp::script_host(built) {
                     uxp::Entry::Script { folder, .. } => folder.to_owned(),
                     uxp::Entry::Plugin => built.clone(),
                 };
-                (Some(folder), None, None)
+                (Some(folder), None)
             }
-            Self::Address(_) | Self::Websocket(_) | Self::Specifier(_) => (None, None, None),
+            Self::Address(_) | Self::Websocket(_) | Self::Specifier(_) => (None, None),
         };
         let mut environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
         let (language, native, running) = (start.language, start.language.profile().native, !start.stop_on_entry);
         let inspected = |address: SocketAddr| json!({ "continueOnAttach": running, "address": address.ip(), "port": address.port() });
         let connected = |address: SocketAddr| json!({ "connect": { "host": address.ip(), "port": address.port() }, "pathMappings": [{ "localRoot": "/", "remoteRoot": "/" }] });
-        let (address, release, specific) = match (self, &process) {
+        let (address, release, specific) = match (self, process) {
             (Self::Pid(_), Some(process)) if language == Language::Javascript => {
-                let client = Client::builder().no_proxy().redirect(redirect::Policy::none()).timeout(Duration::from_millis(250)).build().map_err(io::Error::other)?;
-                let existing = process.listeners().await?;
-                let (address, release) = match TargetProcess::inspection(&client, existing.iter().copied()).await {
-                    Some(address) => (address, None),
-                    None => {
-                        const OPENED: Duration = Duration::from_secs(5);
-                        let refused = |cause| DerangError::from(Fault::Inspector { pid: process.pid, cause });
-                        let disabled = |argument: &OsStr| matches!(argument.to_str(), Some("--disable-sigusr1" | "--disable_sigusr1"));
-                        let options = process.node_options.iter().flat_map(|options| options.split_ascii_whitespace()).map(|option| OsStr::new(option.trim_matches('"')));
-                        (!process.arguments.iter().map(OsString::as_os_str).chain(options).any(disabled)).ok_or_else(|| refused(InspectorFailure::Disabled))?;
-                        let executable = process.executable.as_deref().ok_or_else(|| refused(InspectorFailure::Executable))?;
-                        search_image(executable, |image| imports_or_exports(image, NODE_START)).await?.ok_or_else(|| refused(InspectorFailure::Executable))?;
-                        Invocation::new("node", ["-e", format!("process._debugProcess({})", process.pid).as_str()]).run(&environment).await?;
-                        let probes = IntervalStream::new(time::interval(Duration::from_millis(100)))
-                            .then(|_| process.listeners())
-                            .and_then(|listeners| TargetProcess::inspection(&client, (&listeners - &existing).into_iter()).map(Ok));
-                        let opened = time::timeout(OPENED, pin!(probes.try_filter_map(|found| ready(Ok(found)))).try_next()).await.ok().transpose()?.flatten();
-                        (opened.ok_or_else(|| refused(InspectorFailure::Unanswered { limit: OPENED }))?, Some("setImmediate(() => process.getBuiltinModule('node:inspector').close())"))
-                    }
-                };
+                let (address, release) = process.inspector(&environment).await?;
                 Ok((None, release, inspected(address)))
             }
             (Self::Websocket(opened), _) if language == Language::Javascript => Ok((None, None, json!({ "continueOnAttach": running, "websocketAddress": opened }))),
             (Self::Uxp(target), _) if language == Language::Javascript => {
                 let (notify, opened) = oneshot::channel();
-                tracker.spawn(spawned.track_future(uxp::attach(target.clone(), tools.clone(), notify)));
+                tracker.spawn(spawned.track_future(uxp::attach(target.clone(), tools.clone(), quit.clone(), notify)));
                 let served = opened.await.map_err(|oneshot::error::RecvError { .. }| uxp::UxpError::Closed).flatten().map_err(Fault::from)?;
                 Ok((None, None, json!({ "continueOnAttach": running, "websocketAddress": format!("ws://{served}") })))
             }
@@ -344,7 +374,7 @@ impl AttachTarget {
             (unattached @ (Self::Pid(_) | Self::Address(_) | Self::Websocket(_) | Self::Uxp(_) | Self::Specifier(_) | Self::Wait(_) | Self::Core { .. }), _) =>
                 Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
-        let mut prepared = super::configuration::adapter(start, environment, &[], None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
+        let mut prepared = super::configuration::adapter(start, environment, core::iter::empty(), None, binary, address, merge(specific, &[json!({ "request": "attach" })])).await?;
         prepared.adapter.release = release;
         Ok(prepared)
     }

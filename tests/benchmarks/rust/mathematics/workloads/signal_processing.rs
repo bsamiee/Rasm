@@ -23,6 +23,8 @@ use uom::si::frequency::hertz;
 use uom::si::ratio::ratio;
 use uom::si::time::second;
 
+use super::near_each;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -139,7 +141,13 @@ fn fourier(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
     let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
     let phase = |bin: usize, index: usize| TAU * ((bin * index) % length) as f64 / count;
     let input = Array1::from_shape_fn(length, |index| {
-        0.25 + tones.iter().map(|&(bin, cosine, sine)| sine.mul_add(phase(bin, index).sin(), cosine * phase(bin, index).cos())).sum::<f64>()
+        0.25 + tones
+            .iter()
+            .map(|&(bin, cosine, sine)| {
+                let (sin, cos) = phase(bin, index).sin_cos();
+                sine.mul_add(sin, cosine * cos)
+            })
+            .sum::<f64>()
             + impulses.iter().filter_map(|&(at, amplitude)| (at == index).then_some(amplitude)).sum::<f64>()
     });
     let expected = Array1::from_shape_fn(length / 2 + 1, |bin| {
@@ -163,10 +171,6 @@ fn recursed(samples: Vec<f64>, [b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Ve
 }
 
 fn mixture(tones: [(f64, f64); TONES.len()], index: usize) -> f64 { tones.into_iter().map(|(frequency, amplitude)| amplitude * (TAU * frequency * index as f64 / SAMPLE_RATE).sin()).sum() }
-
-fn compared(actual: impl IntoIterator<Item = f64>, expected: impl IntoIterator<Item = f64>, tolerance: f64, fact: &'static str) -> Result<(), Refused> {
-    iter::zip(actual, expected).try_for_each(|(actual, expected)| Refused::near(actual, expected, tolerance * (1.0 + expected.abs()), fact))
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -192,7 +196,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let energy = input.iter().map(|sample| sample * sample).sum::<f64>();
             let spectral = output.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * sides(bin, input.len())).sum::<f64>() / input.len() as f64;
             Refused::near(spectral, energy, 1.0e-10 * energy, "FFT conserves Parseval energy")?;
-            compared(signal(output, Axis(0), input.len(), []).or_refuse("inverse FFT returns the signal")?, input.iter().copied(), 1.0e-9, "inverse FFT returns the signal")?;
+            near_each(signal(output, Axis(0), input.len(), []).or_refuse("inverse FFT returns the signal")?, input, |exact| 1.0e-9 * (1.0 + exact.abs()), "inverse FFT returns the signal")?;
             Ok(digest(output.iter().flat_map(|coefficient| [coefficient.re, coefficient.im]).map(f64::to_le_bytes)))
         },
     )
@@ -205,12 +209,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let (waveform, transform) = fourier(SEGMENT.get());
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
                 let gains = Vec::from_fn(frames, |frame| 4.0_f64.mul_add(f64::from(frame.is_multiple_of(17)), 0.6 + rng.random::<f64>()));
-                let squares = gains.iter().map(|gain| gain.powi(2)).sorted_unstable_by(f64::total_cmp).collect::<Vec<_>>();
-                let order = frames.div_ceil(2);
-                let harmonic = (order..=frames).map(|rank| (rank as f64).recip()).sum::<f64>();
                 let (power, average) = match statistic {
-                    Statistic::Mean => (squares.iter().sum::<f64>() / frames as f64, Average::Mean),
-                    Statistic::Median => (squares[order - 1] / harmonic, Average::Median),
+                    Statistic::Mean => (gains.iter().map(|gain| gain.powi(2)).sum::<f64>() / frames as f64, Average::Mean),
+                    Statistic::Median => {
+                        let order = frames.div_ceil(2);
+                        let harmonic = (order..=frames).map(|rank| (rank as f64).recip()).sum::<f64>();
+                        let mut squares = gains.iter().map(|gain| gain.powi(2)).collect::<Vec<_>>();
+                        let (_, &mut median, _) = squares.select_nth_unstable_by(order - 1, f64::total_cmp);
+                        (median / harmonic, Average::Median)
+                    }
                 };
                 Periodogram {
                     series: series(iproduct!(gains.iter(), waveform.iter()).map(|(&gain, &sample)| gain * sample).collect()),
@@ -224,7 +231,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let width = SAMPLE_RATE / SEGMENT.get() as f64;
                 Refused::unless(matches!(result.scaling, Scaling::Density) && result.frequencies.len() == periodogram.expected.len(), "Welch keeps the density scaling and bin count")?;
                 result.frequencies.iter().enumerate().try_for_each(|(bin, frequency)| Refused::near(frequency.get::<hertz>(), bin as f64 * width, 1.0e-9, "Welch calibrates every bin"))?;
-                compared(result.powers.iter().copied(), periodogram.expected.iter().copied(), 1.0e-8, "Welch matches the calibrated analytic power")?;
+                near_each(&result.powers, &periodogram.expected, |exact| 1.0e-8 * (1.0 + exact.abs()), "Welch matches the calibrated analytic power")?;
                 Ok(digest(result.powers.iter().map(|power| power.to_le_bytes())))
             },
         )
@@ -251,7 +258,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |fixture| fixture.spectrum.banded(&fixture.bands),
         |fixture, powers| {
             Refused::equal(powers.len(), fixture.expected.len(), "band power covers every octave")?;
-            compared(powers.iter().copied(), fixture.expected.iter().copied(), 1.0e-9, "band sums hold the floor and the known tone")?;
+            near_each(powers, &fixture.expected, |exact| 1.0e-9 * (1.0 + exact.abs()), "band sums hold the floor and the known tone")?;
             Ok(digest(powers.iter().map(|power| power.to_le_bytes())))
         },
     ))
@@ -289,10 +296,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let output = output.as_ref().or_refuse("filter runs")?;
             Refused::unless(output.rate == response.series.rate && output.samples.len() == response.expected.len(), "filter keeps the rate and length")?;
             let kept = response.expected.len() - 2 * response.margin;
-            compared(
-                output.samples.iter().copied().skip(response.margin).take(kept),
-                response.expected.iter().copied().skip(response.margin).take(kept),
-                response.tolerance,
+            near_each(
+                output.samples.iter().skip(response.margin).take(kept),
+                response.expected.iter().skip(response.margin).take(kept),
+                |exact| response.tolerance * (1.0 + exact.abs()),
                 "filter matches the direct-form reference",
             )?;
             Ok(digest(output.samples.iter().map(|sample| sample.to_le_bytes())))
@@ -329,7 +336,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                                 recursed(input, [feedforward, 0.0, -feedforward], [2.0 * (squared - 1.0) / normalization, (1.0 - damping + squared) / normalization])
                             });
                         Refused::equal(passed.series.samples.len(), reference.len(), "bank keeps the series length")?;
-                        compared(passed.series.samples.iter().copied(), reference.iter().copied(), 1.0e-9, "bank matches the direct-form band-pass")?;
+                        near_each(passed.series.samples.iter(), &reference, |exact| 1.0e-9 * (1.0 + exact.abs()), "bank matches the direct-form band-pass")?;
                         let energy = reference.iter().map(|sample| sample * sample).sum::<f64>() / SAMPLE_RATE;
                         Refused::near(passed.energy, energy, 1.0e-7 * energy, "band energy integrates its series").map(|()| passed.energy)
                     })

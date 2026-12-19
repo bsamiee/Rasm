@@ -14,7 +14,7 @@ use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::Failure;
+use crate::errors::Failure;
 use crate::protocol::Client;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -69,11 +69,11 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
     let read = |uri: &str| ReadResourceRequest::new(ReadResourceRequestParams::new(uri));
 
     let blob: ReadResourceResult = client.asked(1, read("app://blob")).await?;
-    assert_matches!(blob.contents.first(), Some(ResourceContents::BlobResourceContents { blob, .. }) if blob == "YWJj", "Bytes base64 encoded");
+    assert_matches!(blob.contents.as_slice(), [ResourceContents::BlobResourceContents { blob, .. }] if blob == "YWJj", "Bytes base64 encoded");
 
     let item: ReadResourceResult = client.asked(2, read("app://items/42/file.json?kind=wall&limit=10")).await?;
-    let parsed: Value = match item.contents.first() {
-        Some(ResourceContents::TextResourceContents { text, .. }) => Ok(text),
+    let parsed: Value = match &item.contents {
+        deref!([ResourceContents::TextResourceContents { text, .. }]) => Ok(text),
         _ => Err(Location::caller()),
     }?
     .parse()?;
@@ -83,14 +83,14 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
     assert_matches!(wrong_literal, Err(error) if error.code == ErrorCode::RESOURCE_NOT_FOUND, "mismatched literal query yields ResourceNotFound");
 
     let tail: ReadResourceResult = client.asked(4, read("app://files/a/b/c.txt")).await?;
-    assert_matches!(tail.contents.first(), Some(ResourceContents::TextResourceContents { text, .. }) if text == "a/b/c.txt", "final {{+rest}} matches multi-segment path");
+    assert_matches!(tail.contents.as_slice(), [ResourceContents::TextResourceContents { text, .. }] if text == "a/b/c.txt", "final {{+rest}} matches multi-segment path");
 
     let bad_utf8 = client.answer(5, read("app://files/%FF")).await?;
     assert_matches!(bad_utf8, Err(error) if error.code == ErrorCode::INVALID_PARAMS && error.data.as_ref().is_some_and(|data| data["_tag"] == "Encoding"), "invalid UTF-8");
 
     let bad_type = client.answer(6, read("app://items/not_a_number/file.json?kind=wall")).await?;
     assert_matches!(bad_type, Err(error) if error.code == ErrorCode::INVALID_PARAMS && error.data.as_ref().is_some_and(|data| data["_tag"] == "Variables"), "non-integer id yields Variables");
-    Ok(())
+    client.close().await
 }
 
 #[rstest]

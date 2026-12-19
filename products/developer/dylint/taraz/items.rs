@@ -1,6 +1,2 @@
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-mod imports;
-mod modules;
-
-rules! { Passes; imports, modules }
+pub(super) mod imports;
+pub(super) mod modules;

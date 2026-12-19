@@ -5,7 +5,7 @@ use core::net::{IpAddr, SocketAddr};
 use core::pin::pin;
 use std::borrow::Cow;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::error::Report;
 use std::sync::nonpoison::Mutex;
 use std::sync::{Arc, OnceLock, Weak};
@@ -81,6 +81,43 @@ pub struct Hub<S> {
 struct Subscriptions {
     tracker: TaskTracker,
     resources: BTreeMap<String, Weak<DropGuard>>,
+}
+
+impl Subscriptions {
+    fn retire(subscriptions: &Weak<Mutex<Self>>, uri: String, generation: &Weak<DropGuard>) -> Option<Weak<DropGuard>> {
+        let shared = subscriptions.upgrade()?;
+        match shared.lock().resources.entry(uri) {
+            Entry::Occupied(entry) if Weak::ptr_eq(entry.get(), generation) => Some(entry.remove()),
+            _ => None,
+        }
+    }
+}
+
+enum SubscriptionResources {
+    Fixed(BTreeSet<String>),
+    Legacy(Weak<Mutex<BTreeMap<String, Arc<DropGuard>>>>),
+}
+
+impl SubscriptionResources {
+    fn accepts(&self, filter: &SubscriptionFilter, notification: &ServerNotification) -> bool {
+        match notification {
+            ServerNotification::ResourceUpdatedNotification(updated) => match self {
+                Self::Fixed(uris) => uris.contains(&updated.params.uri),
+                Self::Legacy(held) => held.upgrade().is_some_and(|held| held.lock().contains_key(&updated.params.uri)),
+            },
+            ServerNotification::ToolListChangedNotification(_) => filter.tools_list_changed == Some(true),
+            ServerNotification::PromptListChangedNotification(_) => filter.prompts_list_changed == Some(true),
+            ServerNotification::ResourceListChangedNotification(_) => filter.resources_list_changed == Some(true),
+            _ => false,
+        }
+    }
+
+    fn snapshot(&self) -> Vec<String> {
+        match self {
+            Self::Fixed(uris) => uris.iter().cloned().collect(),
+            Self::Legacy(held) => held.upgrade().map_or_else(Vec::new, |held| held.lock().keys().cloned().collect()),
+        }
+    }
 }
 
 impl<S> Hub<S>
@@ -186,17 +223,9 @@ where S: Publisher
                 let uri = uri.to_owned();
                 let span = tracing::info_span!(parent: None, "subscription", uri);
                 resources.insert(uri.clone(), generation.clone());
-                let retire = move || {
-                    let shared = subscriptions.upgrade()?;
-                    let mut state = shared.lock();
-                    match state.resources.entry(uri) {
-                        Entry::Occupied(entry) if Weak::ptr_eq(entry.get(), &generation) => Some(entry.remove()),
-                        _ => None,
-                    }
-                };
                 let watch = async move {
                     stopping.run_until_cancelled_owned(subscription).await;
-                    drop(retire());
+                    drop(Subscriptions::retire(&subscriptions, uri, &generation));
                 };
                 drop(tracker.spawn(watch.instrument(span)));
                 Ok(lease)
@@ -207,7 +236,7 @@ where S: Publisher
     fn relay<T, F, E>(
         &self,
         filter: SubscriptionFilter,
-        held: Arc<Mutex<BTreeMap<String, Arc<DropGuard>>>>,
+        legacy: Option<Weak<Mutex<BTreeMap<String, Arc<DropGuard>>>>>,
         destination: T,
         send: impl Fn(T, ServerNotification) -> F + Send + 'static,
     ) -> impl Future<Output = ()> + Send + 'static
@@ -216,19 +245,11 @@ where S: Publisher
         F: Future<Output = Result<T, E>> + Send + 'static,
         E: core::error::Error + Send + 'static,
     {
+        let resources = legacy.map_or_else(|| SubscriptionResources::Fixed(filter.resource_subscriptions.iter().flatten().cloned().collect()), SubscriptionResources::Legacy);
         let notifications = BroadcastStream::new(self.notifier.subscribe()).flat_map(move |received| {
             stream::iter(match received {
-                Ok(notification) => {
-                    let subscribed = match &notification {
-                        ServerNotification::ResourceUpdatedNotification(updated) => held.lock().contains_key(&updated.params.uri),
-                        ServerNotification::ToolListChangedNotification(_) => filter.tools_list_changed == Some(true),
-                        ServerNotification::PromptListChangedNotification(_) => filter.prompts_list_changed == Some(true),
-                        ServerNotification::ResourceListChangedNotification(_) => filter.resources_list_changed == Some(true),
-                        _ => false,
-                    };
-                    Either::Left(subscribed.then_some(notification).into_iter())
-                }
-                Err(BroadcastStreamRecvError::Lagged(_)) => Either::Right(resync(&filter, Vec::from_iter(held.lock().keys().cloned()))),
+                Ok(notification) => Either::Left(resources.accepts(&filter, &notification).then_some(notification).into_iter()),
+                Err(BroadcastStreamRecvError::Lagged(_)) => Either::Right(resync(&filter, resources.snapshot())),
             })
         });
         let deliver = async move {
@@ -273,8 +294,7 @@ where S: ServerHandler + Publisher
                 .and_then(|answer| answered(self, answer, &mut measured))
                 .and_then(|meta| meta.get_or_insert_default().insert("io.modelcontextprotocol/serverInfo".to_owned(), json!(ServerHandler::get_info(&self.hub.service).server_info))),
         );
-        measured.finish(result.as_ref().err());
-        result
+        measured.finish(result)
     }
 }
 
@@ -307,7 +327,7 @@ where S: ServerHandler + Publisher
 {
     serve! {
         initialize(request: InitializeRequestParams) -> InitializeResult = InitializeResultMethod::VALUE, answered |connection, result, measured| {
-            connection.session.open(result);
+            connection.session.open(&result.protocol_version);
             measured.version = Some(result.protocol_version.clone());
             None
         };
@@ -401,10 +421,8 @@ where S: ServerHandler + Publisher
 
     async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
         let _admitted = self.hub.subscriptions.with_mut(|subscriptions| (!subscriptions.tracker.is_closed()).then(|| subscriptions.tracker.token())).ok_or(McpError::Stopping)?;
-        let held = Arc::<Mutex<BTreeMap<_, _>>>::default();
-        let notifications = Box::pin(self.hub.relay(context.accepted().clone(), held.clone(), context.sink().clone(), async |sink, notification| sink.send(notification).await.map(|()| sink)));
-        let leases = context.accepted().resource_subscriptions.iter().flatten().map(|uri| self.hub.subscribe(uri).map(|lease| (uri.clone(), lease)));
-        held.set(leases.collect::<Result<_, _>>()?);
+        let notifications = Box::pin(self.hub.relay(context.accepted().clone(), None, context.sink().clone(), async |sink, notification| sink.send(notification).await.map(|()| sink)));
+        let _leases = context.accepted().resource_subscriptions.iter().flatten().map(|uri| self.hub.subscribe(uri)).collect::<Result<Vec<_>, _>>()?;
         context.request_context().ct.run_until_cancelled(notifications).await;
         Ok(())
     }
@@ -412,7 +430,8 @@ where S: ServerHandler + Publisher
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         let relay = |tracker: &TaskTracker| {
             let filter = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build().supported_by(&ServerHandler::get_info(self).capabilities);
-            let notifications = self.hub.relay(filter, self.subscribed.clone(), context.peer.clone(), async |peer, notification| peer.send_notification(notification).await.map(|()| peer));
+            let notifications =
+                self.hub.relay(filter, Some(Arc::downgrade(&self.subscribed)), context.peer.clone(), async |peer, notification| peer.send_notification(notification).await.map(|()| peer));
             AbortOnDropHandle::new(tracker.spawn(notifications))
         };
         self.hub.subscriptions.with_mut(|subscriptions| {

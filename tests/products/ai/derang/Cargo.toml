@@ -35,23 +35,23 @@ bench = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-clap = { workspace = true }
+clap   = { workspace = true }
+either = { workspace = true }
 
 [dev-dependencies]
-backon               = { workspace = true }
-derang               = { workspace = true }
-derive_more          = { workspace = true }
-fs-err               = { workspace = true, features = ["tokio"] }
-futures              = { workspace = true }
-itertools            = { workspace = true }
-nonempty-collections = { workspace = true }
-rasm-testing         = { workspace = true }
-rmcp                 = { workspace = true, features = ["client", "transport-child-process"] }
-rstest               = { workspace = true }
-serde_json           = { workspace = true }
-sysinfo              = { workspace = true }
-tokio                = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "time"] }
-url                  = { workspace = true }
+backon       = { workspace = true }
+derang       = { workspace = true }
+derive_more  = { workspace = true }
+fs-err       = { workspace = true, features = ["tokio"] }
+futures      = { workspace = true }
+itertools    = { workspace = true }
+rasm-testing = { workspace = true }
+rmcp         = { workspace = true, features = ["client", "transport-child-process"] }
+rstest       = { workspace = true }
+serde_json   = { workspace = true }
+sysinfo      = { workspace = true }
+tokio        = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "time"] }
+url          = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

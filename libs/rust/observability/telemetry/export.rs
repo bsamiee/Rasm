@@ -1,7 +1,9 @@
 use core::time::Duration;
 use std::collections::HashSet;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::error::Report;
+use std::sync::mpsc::SendError;
 use std::sync::nonpoison::Mutex;
+use std::sync::oneshot::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Instant;
 
@@ -18,8 +20,8 @@ use opentelemetry_sdk::logs::{LogProcessor, SdkLogRecord, SdkLoggerProvider};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
 use opentelemetry_sdk::resource::{EnvResourceDetector, ResourceBuilder, ResourceDetector as _, TelemetryResourceDetector};
-use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider};
-use opentelemetry_sdk::{Resource, logs, trace};
+use opentelemetry_sdk::trace::{BatchSpanProcessor, Sampler, SdkTracerProvider, SpanProcessor};
+use opentelemetry_sdk::{Resource, logs};
 use opentelemetry_semantic_conventions::SCHEMA_URL;
 use opentelemetry_semantic_conventions::attribute::PROCESS_COMMAND_ARGS;
 use tracing::{Level, Subscriber};
@@ -57,14 +59,14 @@ pub struct Providers {
 impl Providers {
     pub fn new<S, M, L>(resource: &Resource, spans: Option<S>, metrics: Option<M>, records: Option<L>) -> Self
     where
-        S: trace::SpanExporter + 'static,
+        S: SpanProcessor + 'static,
         M: PushMetricExporter,
         L: logs::LogExporter + 'static,
     {
         let (tracer, signals) = (SdkTracerProvider::builder().with_resource(resource.clone()), EnumMap::from_array([spans.is_some(), metrics.is_some(), records.is_some()]));
         Self {
             tracer: match spans {
-                Some(exporter) => tracer.with_batch_exporter(exporter),
+                Some(processor) => tracer.with_span_processor(processor),
                 None => tracer.with_sampler(Sampler::parent_based(Sampler::AlwaysOff)),
             }
             .build(),
@@ -80,7 +82,7 @@ impl Providers {
         }
         built(exported, Signal::Traces, || SpanExporter::builder().build())
             .map3(built(exported, Signal::Metrics, || MetricExporter::builder().build()), built(exported, Signal::Logs, || LogExporter::builder().build()), |spans, metrics, records| {
-                Self::new(resource, spans, metrics, records)
+                Self::new(resource, spans.map(|exporter| BatchSpanProcessor::builder(exporter).build()), metrics, records)
             })
             .ok()
     }
@@ -101,34 +103,34 @@ impl Providers {
 
     #[expect(clippy::disallowed_methods, reason = "Synchronous shutdown uses the real deadline even when the Tokio clock is paused")]
     pub fn shutdown(&self, limit: Duration) -> Result<(), NEVec<ObservabilityError>> {
-        let started = Instant::now();
-        let remaining = move || limit.saturating_sub(started.elapsed());
-        let stop = move |providers: Self, signal| {
-            let timeout = remaining();
-            match signal {
-                Signal::Traces => providers.tracer.shutdown_with_timeout(timeout),
-                Signal::Metrics => providers.meter.as_ref().map_or(Ok(()), |meter| meter.shutdown_with_timeout(timeout)),
-                Signal::Logs => providers.logger.as_ref().map_or(Ok(()), |logger| logger.shutdown_with_timeout(timeout)),
-            }
-        };
-        let start = |signal| {
-            let (providers, (sent, stopped)) = (self.clone(), mpsc::channel());
+        fn start<P>(provider: P, remaining: impl FnOnce() -> Duration + Send + 'static, stop: fn(&P, Duration) -> OTelSdkResult) -> std::io::Result<oneshot::Receiver<OTelSdkResult>>
+        where P: Send + 'static {
+            let (sent, stopped) = oneshot::channel();
             thread::Builder::new()
                 .spawn(move || {
-                    let _completion = sent;
-                    stop(providers, signal)
+                    let outcome = stop(&provider, remaining());
+                    drop(provider);
+                    sent.send(outcome)
+                        .unwrap_or_else(|SendError(result)| result.unwrap_or_else(|source| tracing::debug!(target: SDK, error = %Report::new(&source), "provider shutdown failed after deadline")));
                 })
-                .map(|worker| (worker, stopped))
-        };
+                .map(|_| stopped)
+        }
+        let started = Instant::now();
+        let remaining = move || limit.saturating_sub(started.elapsed());
         self.exported
-            .map(|signal, exported| exported.then(|| start(signal)))
+            .map(|signal, enabled| match signal {
+                Signal::Traces => enabled.then(|| start(self.tracer.clone(), remaining, SdkTracerProvider::shutdown_with_timeout)),
+                Signal::Metrics => self.meter.as_ref().filter(|_| enabled).map(|meter| start(meter.clone(), remaining, SdkMeterProvider::shutdown_with_timeout)),
+                Signal::Logs => self.logger.as_ref().filter(|_| enabled).map(|logger| start(logger.clone(), remaining, SdkLoggerProvider::shutdown_with_timeout)),
+            })
             .into_iter()
             .filter_map(|(signal, spawned)| Some((signal, spawned?)))
             .map(|(signal, spawned)| {
-                let (worker, stopped) = spawned.map_err(|source| ObservabilityError::Thread { signal, source })?;
+                let stopped = spawned.map_err(|source| ObservabilityError::Thread { signal, source })?;
                 match stopped.recv_timeout(remaining()) {
-                    Err(RecvTimeoutError::Timeout) => Err(OTelSdkError::Timeout(limit)),
-                    Ok(()) | Err(RecvTimeoutError::Disconnected) => worker.join().unwrap_or_else(|_| Err(OTelSdkError::InternalFailure(format!("{signal} shutdown thread panicked")))),
+                    Ok(outcome) => outcome,
+                    Err(RecvTimeoutError::Timeout(_)) => Err(OTelSdkError::Timeout(limit)),
+                    Err(RecvTimeoutError::Disconnected) => Err(OTelSdkError::InternalFailure(format!("{signal} shutdown thread panicked"))),
                 }
                 .map_err(|source| ObservabilityError::Provider { signal, source })
             })

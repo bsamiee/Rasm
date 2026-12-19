@@ -1,13 +1,13 @@
 use core::iter;
 use core::marker::PhantomData;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
-use petgraph::visit::{Dfs, NodeIndexable as _, Reversed, VisitMap as _, Visitable};
+use petgraph::visit::{Dfs, NodeFiltered, Reversed};
 
-use super::{DependencyError, acyclic, at, dense, entries, present};
+use super::{DependencyError, acyclic, present};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,47 +29,48 @@ pub struct Ready<'id> {
 #[derive(Debug)]
 pub struct Propagation<'graph, 'id, N, E> {
     graph: &'graph StableDiGraph<N, E>,
-    pending: Vec<Option<(usize, Outcome)>>,
+    pending: BTreeMap<NodeIndex, (usize, Outcome)>,
     dirty: BTreeSet<NodeIndex>,
+    released: Vec<NodeIndex>,
     brand: PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
 impl<'id, N, E> Propagation<'_, 'id, N, E> {
     pub fn finish(&mut self, Ready { node, .. }: Ready<'id>, outcome: Outcome) -> Vec<Ready<'id>> {
-        let released = self.settle(node, outcome).collect();
-        self.advance(released)
+        self.settle(node, outcome);
+        self.advance()
     }
 
-    pub fn outstanding(&self) -> impl Iterator<Item = (NodeIndex, Outcome)> { entries(&self.pending).map(|(node, &(_, received))| (node, received)) }
+    pub fn outstanding(&self) -> impl Iterator<Item = (NodeIndex, Outcome)> { self.pending.iter().map(|(&node, &(_, outcome))| (node, outcome)) }
 
     pub fn dirty(&self) -> impl Iterator<Item = NodeIndex> { self.dirty.iter().copied() }
 
-    fn settle(&mut self, node: NodeIndex, outcome: Outcome) -> impl Iterator<Item = NodeIndex> {
-        let slot = &mut self.pending[node.index()];
-        *slot = slot.filter(|_| outcome == Outcome::Failed).map(|(inputs, _)| (inputs, outcome));
-        let graph = self.graph;
-        graph.neighbors_directed(node, Direction::Outgoing).filter(move |&target| match self.pending.get_mut(target.index()).and_then(Option::as_mut) {
-            Some(pending) => {
-                *pending = (pending.0 - 1, pending.1.max(outcome));
-                pending.0 == 0
+    fn settle(&mut self, node: NodeIndex, outcome: Outcome) {
+        match outcome {
+            Outcome::Failed => self.pending.insert(node, (0, outcome)),
+            Outcome::Changed | Outcome::Unchanged => self.pending.remove(&node),
+        };
+        self.graph.neighbors(node).for_each(|target| match self.pending.get_mut(&target) {
+            Some((inputs, received)) => {
+                *inputs -= 1;
+                *received = (*received).max(outcome);
+                self.released.extend((*inputs == 0).then_some(target));
             }
             None if outcome == Outcome::Changed => {
                 self.dirty.insert(target);
-                false
             }
-            None => false,
-        })
+            None => (),
+        });
     }
 
-    fn advance(&mut self, mut released: Vec<NodeIndex>) -> Vec<Ready<'id>> {
+    fn advance(&mut self) -> Vec<Ready<'id>> {
         iter::from_fn(|| {
-            released.pop().map(|node| match at(&self.pending, node) {
-                Some((_, Outcome::Changed)) => Some(Ready { node, brand: PhantomData }),
-                Some((_, received @ (Outcome::Unchanged | Outcome::Failed))) => {
-                    released.extend(self.settle(node, received));
+            self.released.pop().map(|node| match self.pending[&node].1 {
+                Outcome::Changed => Some(Ready { node, brand: PhantomData }),
+                received @ (Outcome::Unchanged | Outcome::Failed) => {
+                    self.settle(node, received);
                     None
                 }
-                None => None,
             })
         })
         .flatten()
@@ -80,10 +81,19 @@ impl<'id, N, E> Propagation<'_, 'id, N, E> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn reach<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> Result<Acyclic<StableDiGraph<&N, &E>>, DependencyError> {
+    let NodeFiltered(graph, includes) = reachable(evaluation, nodes, direction)?;
+    Ok(acyclic(graph.filter_map(|node, weight| includes(node).then_some(weight), |_, weight| Some(weight))))
+}
+
+pub fn reachable<N, E>(
+    evaluation: &Acyclic<StableDiGraph<N, E>>,
+    nodes: impl IntoIterator<Item = NodeIndex>,
+    direction: Direction,
+) -> Result<NodeFiltered<&StableDiGraph<N, E>, impl Fn(NodeIndex) -> bool + 'static>, DependencyError> {
     let nodes = nodes.into_iter().collect::<Vec<_>>();
     present(evaluation, nodes.iter().copied())?;
     let discovered = walk(evaluation, nodes, direction);
-    Ok(acyclic(evaluation.filter_map(|node, weight| discovered.is_visited(&node).then_some(weight), |_, weight| Some(weight))))
+    Ok(NodeFiltered::from_fn(evaluation.inner(), move |node| discovered.contains(&node)))
 }
 
 pub fn propagate<'graph, N, E, R>(
@@ -96,23 +106,26 @@ pub fn propagate<'graph, N, E, R>(
     present(evaluation, iter::chain(&dirty, requested.into_iter().flatten()).copied())?;
     let downstream = walk(evaluation, dirty.iter().copied(), Direction::Outgoing);
     let upstream = requested.map(|outputs| walk(evaluation, outputs.iter().copied(), Direction::Incoming));
-    let member = |node: NodeIndex| downstream.is_visited(&node) && upstream.as_ref().is_none_or(|upstream| upstream.is_visited(&node));
-    let pending = dense(
-        evaluation.node_bound(),
-        downstream.ones().map(NodeIndex::new).filter(|&node| member(node)).map(|node| {
+    let member = |node: NodeIndex| downstream.contains(&node) && upstream.as_ref().is_none_or(|upstream| upstream.contains(&node));
+    let pending = downstream
+        .iter()
+        .copied()
+        .filter(|&node| member(node))
+        .map(|node| {
             let inputs = evaluation.neighbors_directed(node, Direction::Incoming).filter(|&source| member(source)).count();
-            (node, (inputs, dirty.get(&node).map_or(Outcome::Unchanged, |_| Outcome::Changed)))
-        }),
-    );
-    let released = entries(&pending).filter_map(|(node, &(inputs, _))| (inputs == 0).then_some(node)).collect();
+            let received = dirty.get(&node).map_or(Outcome::Unchanged, |_| Outcome::Changed);
+            (node, (inputs, received))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let released = pending.iter().filter_map(|(&node, &(inputs, _))| (inputs == 0).then_some(node)).collect();
     let deferred = dirty.iter().copied().filter(|&node| !member(node)).collect();
-    let mut propagation = Propagation { graph: evaluation.inner(), pending, dirty: deferred, brand: PhantomData };
-    let ready = propagation.advance(released);
+    let mut propagation = Propagation { graph: evaluation.inner(), pending, dirty: deferred, released, brand: PhantomData };
+    let ready = propagation.advance();
     Ok(run(propagation, ready))
 }
 
-fn walk<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> <StableDiGraph<N, E> as Visitable>::Map {
-    let mut search = Dfs::from_parts(nodes.into_iter().collect(), graph.visit_map());
+fn walk<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>, direction: Direction) -> HashSet<NodeIndex> {
+    let mut search = Dfs::from_parts(nodes.into_iter().collect(), HashSet::new());
     match direction {
         Direction::Outgoing => iter::from_fn(|| search.next(graph)).for_each(drop),
         Direction::Incoming => iter::from_fn(|| search.next(Reversed(graph))).for_each(drop),

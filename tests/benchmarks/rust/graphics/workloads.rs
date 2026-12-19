@@ -44,7 +44,7 @@ fn stroke_paths(elements: &[Element]) -> impl Iterator<Item = &Path> + Clone {
 
 fn grid_origin(index: u32, pitch: f64) -> Point { Point::new(f64::from(index % ROW) * pitch, f64::from(index / ROW) * pitch) }
 
-fn stroke(shape: &impl Shape, pen: Pen) -> Element { Element::Stroke { path: must(Path::try_new(shape.to_path(TOLERANCE.get()))), pen, linetype: None } }
+fn stroke(shape: impl Shape, pen: Pen) -> Element { Element::Stroke { path: must(Path::try_new(shape.into_path(TOLERANCE.get()))), pen, linetype: None } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

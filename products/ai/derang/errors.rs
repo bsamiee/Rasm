@@ -21,7 +21,6 @@ use crate::adapter::attach::{DebugpyFailure, InspectorFailure};
 use crate::adapter::configuration::CODE;
 use crate::adapter::target::Target;
 use crate::adapter::{self, Invocation, Language};
-use crate::dap;
 use crate::session::inspection::{Read, Subject};
 use crate::session::shutdown::{DetachOutcome, Ending};
 use crate::session::stops::{Action, Resume};
@@ -49,6 +48,10 @@ pub(crate) enum DerangError {
     Thread,
     #[error("frame {frame} absent")]
     Frame { frame: usize },
+    #[error("program {program} changed while reading its stop")]
+    StaleStop { program: usize },
+    #[error("ref {reference} is absent from the current stop of program {program}")]
+    Reference { program: usize, reference: u64 },
     #[error("no exception at this stop")]
     Unthrown,
     #[error("adapter connection closed{}", fmt::from_fn(|text| suspension.map_or(Ok(()), |suspension| write!(text, ", program {suspension}"))))]
@@ -95,10 +98,6 @@ pub(crate) enum Fault {
     Refused { command: &'static str, message: Option<String>, detail: Option<String> },
     #[error("answer to {command} undecodable")]
     Answer { command: &'static str, source: serde_path_to_error::Error<serde_json::Error> },
-    #[error("adapter frame header states no {}: {header}", dap::LENGTH)]
-    Frame { header: String },
-    #[error("adapter frame length {length} past offset {start} overflows")]
-    Overflow { start: usize, length: usize },
     #[error("frame source {path} unparsable")]
     Source { path: String, source: url::ParseError },
     #[error(
@@ -166,6 +165,8 @@ impl Remedy for DerangError {
                 DerangError::Handle(_) => Some(lifecycle(Lifecycle::List)),
                 DerangError::Exited { .. } | DerangError::Failed { .. } | DerangError::Detached => session.map(|session| lifecycle(Lifecycle::Restart { session })),
                 DerangError::Thread | DerangError::Frame { .. } | DerangError::Unthrown => read(Subject::Frames { thread: None, start: None, count: None }),
+                DerangError::Reference { program: index, .. } | DerangError::StaleStop { program: index } =>
+                    session.map(|session| Call::new(Derang::read_tool_attr, &Read { session, of: Subject::Frames { thread: None, start: None, count: None }, program: Some(*index) })),
                 DerangError::Died { .. } => read(Subject::Output { since: 0 }),
                 DerangError::Unpaused { .. } => session.map(|session| Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, program, .. })),
                 DerangError::Fault(_) | DerangError::File(_) => None,

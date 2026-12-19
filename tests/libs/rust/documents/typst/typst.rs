@@ -1,4 +1,4 @@
-#![feature(deref_patterns)]
+#![feature(array_try_map, deref_patterns)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

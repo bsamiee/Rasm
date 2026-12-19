@@ -1,14 +1,14 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use arrow::datatypes::{DataType, Field, TimeUnit};
+use arrow::datatypes::{ArrowNativeType as _, DataType, Field, TimeUnit};
 use arrow::error::ArrowError;
 use arrow_schema::extension::{ExtensionType, Uuid};
 use itertools::Itertools as _;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use newtype_uuid::{TypedUuid, TypedUuidKind};
-use serde::{Deserializer, Serializer};
+use serde_core::{Deserializer, Serializer};
 use serde_with::{Bytes, DeserializeAs, SerializeAs};
 use uom::si::{self, Dimension, Quantity, Unit as _};
 use uom::typenum::Integer;
@@ -25,7 +25,7 @@ pub trait Column {
 impl<K> Column for TypedUuid<K>
 where K: TypedUuidKind
 {
-    fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::FixedSizeBinary(16), false).with_extension_type(Uuid) }
+    fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::FixedSizeBinary(i32::usize_as(size_of::<uuid::Bytes>())), false).with_extension_type(Uuid) }
 }
 
 impl Column for Timestamp {
@@ -123,7 +123,10 @@ impl ExtensionType for Units {
     }
 
     fn supports_data_type(&self, data_type: &DataType) -> Result<(), ArrowError> {
-        (*data_type == DataType::Float64).ok_or_else(|| ArrowError::InvalidArgumentError(format!("{} extension type stores {}, found {data_type}", Self::NAME, DataType::Float64)))
+        match data_type {
+            DataType::Float64 => Ok(()),
+            found => Err(ArrowError::InvalidArgumentError(format!("{} extension type stores {}, found {found}", Self::NAME, DataType::Float64))),
+        }
     }
 
     fn try_new(data_type: &DataType, metadata: Self::Metadata) -> Result<Self, ArrowError> {

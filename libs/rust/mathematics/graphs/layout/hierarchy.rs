@@ -10,7 +10,7 @@ use nonempty_collections::NEBTreeSet;
 use petgraph::algo::kosaraju_scc;
 use petgraph::graphmap::DiGraphMap;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableGraph};
-use petgraph::visit::{Dfs, DfsPostOrder, EdgeRef as _, IntoEdgeReferences as _, IntoNodeReferences as _, Reversed, Walker as _};
+use petgraph::visit::{DfsPostOrder, EdgeRef as _, IntoEdgeReferences as _, IntoNodeReferences as _, Reversed, Walker as _};
 use petgraph::{Direction, EdgeType};
 
 use super::{DrawingError, Extent, Node, Refusal};
@@ -18,7 +18,7 @@ use super::{DrawingError, Extent, Node, Refusal};
 // --- [MODELS] --------------------------------------------------------------------------
 
 pub(super) struct Hierarchy {
-    pub(super) titles: BTreeMap<NodeIndex, Extent>,
+    pub(super) titles: IndexMap<NodeIndex, Extent>,
     pub(super) nodes: BTreeMap<NodeIndex, Node>,
     pub(super) parents: DiGraphMap<NodeIndex, ()>,
     subtrees: IndexMap<NodeIndex, RangeInclusive<usize>>,
@@ -69,12 +69,11 @@ impl Hierarchy {
                     let first = parents.neighbors_directed(member, Direction::Incoming).map(|child| *subtrees[&child].start()).min().unwrap_or(last);
                     subtrees.insert(member, first..=last);
                 });
-                let titles = subtrees
+                let titles = nodes
                     .iter()
-                    .filter(|(_, range)| range.start() != range.end())
-                    .filter_map(|(&cluster, _)| {
-                        let extent = nodes.get(&cluster)?.extent;
-                        (extent.into_inner() != Size::ZERO).then_some((cluster, extent))
+                    .filter_map(|(&cluster, &Node { extent, .. })| {
+                        let range = subtrees.get(&cluster)?;
+                        (range.start() != range.end() && extent.into_inner() != Size::ZERO).then_some((cluster, extent))
                     })
                     .collect();
                 let edges = graph.edge_references().map(|reference| (reference.id(), reference.source(), reference.target(), edge(reference.id(), reference.weight()))).collect();
@@ -85,13 +84,16 @@ impl Hierarchy {
 
     pub(super) fn is_cluster(&self, member: NodeIndex) -> bool { self.subtrees.get(&member).is_some_and(|range| range.start() != range.end()) }
 
-    pub(super) fn ancestors(&self, member: NodeIndex) -> impl Iterator<Item = NodeIndex> { iter::successors(self.parents.neighbors(member).next(), |&cluster| self.parents.neighbors(cluster).next()) }
+    pub(super) fn ancestors(&self, member: NodeIndex) -> impl Iterator<Item = NodeIndex> {
+        let parent = |child| self.nodes.get(&child).and_then(|node| node.parent);
+        iter::successors(parent(member), move |&cluster| parent(cluster))
+    }
 
     pub(super) fn aggregate<V>(&self, values: impl IntoIterator<Item = (NodeIndex, V)>, join: impl Fn(&V, V) -> V) -> HashMap<NodeIndex, V>
     where V: Copy {
         let mut values = HashMap::from_iter(values);
         self.subtrees.keys().for_each(|&member| {
-            let inherited = values.get(&member).copied().zip(self.parents.neighbors(member).next());
+            let inherited = values.get(&member).copied().zip(self.nodes[&member].parent);
             inherited.into_iter().for_each(|(value, parent)| {
                 values.entry(parent).and_modify(|total| *total = join(total, value)).or_insert(value);
             });
@@ -136,9 +138,10 @@ impl Hierarchy {
             .unique()
             .filter_map(|cluster| {
                 let outside = graph.neighbors_undirected(cluster).filter(|&neighbor| !self.contains(cluster, neighbor)).collect::<HashSet<_>>();
-                Dfs::new(Reversed(&self.parents), cluster)
-                    .iter(Reversed(&self.parents))
-                    .filter(|&member| !self.is_cluster(member))
+                self.subtrees
+                    .get_range(self.subtrees[&cluster].clone())?
+                    .iter()
+                    .filter_map(|(&node, range)| (range.start() == range.end()).then_some(node))
                     .find_or_last(|&leaf| graph.neighbors_undirected(leaf).all(|neighbor| !outside.contains(&neighbor)))
                     .map(|leaf| (cluster, leaf))
             })

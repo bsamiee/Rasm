@@ -120,22 +120,22 @@ fn near(actual: Point, expected: Point) {
 fn d3_basis_controls_match_uniform_cubic_bspline() -> Result<(), Failure> {
     let points = linear_points()?;
     let basis = looping(Interpolation::Basis)?;
-    let segments = basis.segments().collect::<Vec<_>>();
-    let (first, second) = match points.as_slice() {
-        &[first, second, ..] => Ok((first, second)),
-        _ => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_eq!(segments.len(), points.len() + 1, "D3 basis adds initial and terminal line");
-    near(segments[0].start(), first);
-    near(segments[0].end(), Point::ORIGIN + (first.to_vec2() * 5.0 + second.to_vec2()) / 6.0);
-    iter::zip(&segments[1..segments.len() - 1], points.iter().copied().chain(points.last().copied()).array_windows()).for_each(|(segment, [before, middle, after])| {
-        let cubic = segment.to_cubic();
+    let mut segments = basis.segments();
+    let &[first, second] = points.first_chunk().ok_or(Location::caller())?;
+    let lead = segments.next().ok_or(Location::caller())?;
+    near(lead.start(), first);
+    near(lead.end(), Point::ORIGIN + (first.to_vec2() * 5.0 + second.to_vec2()) / 6.0);
+    let last = *points.last().ok_or(Location::caller())?;
+    points.iter().copied().chain([last]).array_windows().try_for_each(|[before, middle, after]| {
+        let cubic = segments.next().ok_or(Location::caller())?.to_cubic();
         let (before, middle, after) = (before.to_vec2(), middle.to_vec2(), after.to_vec2());
         near(cubic.p1, Point::ORIGIN + (2.0 * before + middle) / 3.0);
         near(cubic.p2, Point::ORIGIN + (before + 2.0 * middle) / 3.0);
         near(cubic.p3, Point::ORIGIN + (before + 4.0 * middle + after) / 6.0);
-    });
-    near(segments.last().ok_or(Location::caller())?.end(), *points.last().ok_or(Location::caller())?);
+        Ok::<_, Failure>(())
+    })?;
+    let [tail] = segments.collect_array().ok_or(Location::caller())?;
+    near(tail.end(), last);
     Ok(())
 }
 
@@ -146,18 +146,14 @@ fn d3_basis_controls_match_uniform_cubic_bspline() -> Result<(), Failure> {
 fn cardinal_matches_catmull_rom_tangent_control_points(#[case] tension: f64) -> Result<(), Failure> {
     let points = linear_points()?;
     let curve = looping(Interpolation::Cardinal(NormalizedF64::new(tension).ok_or(Location::caller())?))?;
-    let tangents = |index: usize| match index {
-        0 => Vec2::ZERO,
-        last if last == points.len() - 1 => Vec2::ZERO,
-        index => (points[index + 1] - points[index - 1]) * ((1.0 - tension) / 6.0),
-    };
+    let tangents = iter::once(Vec2::ZERO).chain(points.array_windows().map(|&[before, _, after]| (after - before) * ((1.0 - tension) / 6.0))).chain([Vec2::ZERO]);
     assert_eq!(curve.segments().count(), points.len() - 1, "one segment for each pair of vertices");
-    curve.segments().enumerate().for_each(|(index, segment)| {
+    itertools::izip!(curve.segments(), points.array_windows(), tangents.array_windows()).for_each(|(segment, &[from, to], [start, finish])| {
         let cubic = segment.to_cubic();
-        near(cubic.p0, points[index]);
-        near(cubic.p1, points[index] + tangents(index));
-        near(cubic.p2, points[index + 1] - tangents(index + 1));
-        near(cubic.p3, points[index + 1]);
+        near(cubic.p0, from);
+        near(cubic.p1, from + start);
+        near(cubic.p2, to - finish);
+        near(cubic.p3, to);
     });
     Ok(())
 }

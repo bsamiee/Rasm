@@ -72,9 +72,9 @@ impl Frame {
         self.inverse.transform_point(&Point3::new(point.x, point.y, -1.0))
     }
 
-    pub(super) fn sight(&self, point: &Point3<f64>) -> (Point3<f64>, Vector3<f64>) {
+    pub(super) fn sight_start(&self, point: &Point3<f64>) -> Point3<f64> {
         let ndc = self.clip.transform_point(point);
-        self.ndc_ray(Point::new(ndc.x, ndc.y))
+        self.inverse.transform_point(&Point3::new(ndc.x, ndc.y, -1.0))
     }
 
     fn ndc_ray(&self, ndc: Point) -> (Point3<f64>, Vector3<f64>) {

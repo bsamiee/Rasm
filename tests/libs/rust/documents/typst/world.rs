@@ -23,7 +23,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::errors::Failure;
-use crate::fixture::{file_id, local_package, tempdir};
+use crate::fixture::{embedded, file_id, local_package, tempdir};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ fn fonts_load_both_faces_in_a_ttc_collection() -> Result<(), Failure> {
 
 #[test]
 fn corrupt_font_buffers_accumulate_indexed_failures() -> Result<(), Failure> {
-    let (font, _) = typst_kit::fonts::embedded().next().ok_or(core::panic::Location::caller())?;
+    let font = embedded().font(0).ok_or(core::panic::Location::caller())?;
     let mixed = [font.data().clone(), Bytes::new(b"not-a-font"), Bytes::new(b"also-bad")];
     assert_matches!(
         fonts::load(mixed),
@@ -52,17 +52,14 @@ fn corrupt_font_buffers_accumulate_indexed_failures() -> Result<(), Failure> {
 fn files_obeys_overlay_diagram_disk_precedence() -> Result<(), Failure> {
     let temp = tempdir()?;
     let folder = temp.path();
-    fs_err::write(folder.join("doc.typ"), "from-disk")?;
-    fs_err::write(folder.join("only_disk.typ"), "disk-only")?;
-    fs_err::write(folder.join("diag.svg"), "disk-diagram")?;
     let dir = Dir::open_ambient_dir(folder, ambient_authority())?;
-    let fs_root = FsRoot::new(folder.to_path_buf());
-    let doc_id = file_id("doc.typ")?;
-    let disk_id = file_id("only_disk.typ")?;
-    let diag_id = file_id("diag.svg")?;
+    let [doc_id, disk_id, diag_id] = [("doc.typ", "from-disk"), ("only_disk.typ", "disk-only"), ("diag.svg", "disk-diagram")].try_map(|(path, contents)| {
+        dir.write(path, contents)?;
+        file_id(path)
+    })?;
 
     let files = Files {
-        root: Some(Root { path: fs_root, directory: dir }),
+        root: Some(Root { path: FsRoot::new(folder.to_path_buf()), directory: dir }),
         overlay: HashMap::from([(doc_id, Bytes::from_string("from-overlay"))]),
         diagrams: HashMap::from([(doc_id, Bytes::from_string("from-diagrams")), (diag_id, Bytes::from_string("<svg/>"))]),
         ..Files::default()

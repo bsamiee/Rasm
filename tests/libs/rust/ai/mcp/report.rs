@@ -5,7 +5,7 @@ use rasm_mcp::report::{Call, Report, Row};
 use rmcp::model::{JsonObject, object};
 use serde_json::json;
 
-use crate::Failure;
+use crate::errors::Failure;
 use crate::protocol::completed_text;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,9 +33,11 @@ fn report_prunes_by_cut_level_and_appends_overflow_notice_past_budget() -> Resul
     assert_equal(pruned.lines().filter(|line| line.starts_with("  mid ")), (0..25).map(|idx| format!("  mid {idx}: kept")));
     assert!(pruned.chars().count() <= 6000, "pruned output fits inside 6000-char budget");
 
-    let uncut = (0..40).map(|idx| Row::new([format_args!("big {idx}")]).value("y".repeat(300)));
+    let multibyte = "λ".repeat(300);
+    let (total, shown) = (40, 19);
+    let uncut = (0..total).map(|idx| Row::new([format_args!("big {idx}")]).value(&multibyte));
     let (_, overflowed) = completed_text(Report::from_iter(uncut))?;
-    let expected = format!("{}\nmore: 21 rows past the answer budget", (0..19).format_with("\n", |idx, line| line(&format_args!("big {idx}: {}", "y".repeat(300)))));
+    let expected = format!("{}\nmore: {} rows past the answer budget", (0..shown).format_with("\n", |idx, line| line(&format_args!("big {idx}: {multibyte}"))), total - shown);
     assert_eq!(overflowed, expected, "hard overflow identifies the actual hidden row count");
     Ok(())
 }
@@ -47,9 +49,10 @@ fn row_page_cuts_off_at_budget_and_handles_empty_input() {
     assert_eq!(empty_kept, None, "empty page keeps no cursor");
     assert_matches!(empty_row.call, Some(Call { name, arguments }) if name == "list" && arguments.is_empty(), "empty page uses None call");
 
-    let entries = (0..50).map(|idx| (idx, Row::new([format_args!("entry {idx}")]).value("z".repeat(300))));
+    let detail = "z".repeat(300);
+    let entries = (0..50).map(|idx| (idx, Row::new([format_args!("entry {idx}")]).value(&detail)));
     let (paged, last) = Row::new(["items"]).page(entries, make_call);
     assert_eq!(last, Some(18), "the 20th row would exceed the budget");
     assert_equal(paged.rows.iter().map(|row| row.head.as_str()), (0..19).map(|idx| format!("entry {idx}")));
-    assert_eq!(paged.call.map(|call| call.arguments), Some(object(json!({"after": 18}))), "page call carries last cursor");
+    assert_eq!(paged.call.map(|call| call.arguments), Some(object(json!({"after": last}))), "page call carries last cursor");
 }

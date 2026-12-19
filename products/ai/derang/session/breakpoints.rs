@@ -1,13 +1,12 @@
-use core::cell::Cell;
 use core::mem::DropGuard;
 use core::ops::Range;
 use core::{fmt, iter};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Report;
 use std::io;
 use std::sync::Arc;
 
-use camino::Utf8Path;
 use dap_types::requests::{self, Request as _};
 use dap_types::{
     BreakpointEvent, BreakpointEventReason, BreakpointReason, DataBreakpoint, DataBreakpointAccessType, DataBreakpointInfoArguments, FunctionBreakpoint, SetBreakpointsArguments,
@@ -163,6 +162,7 @@ pub(crate) struct Registry {
 struct ProgramBindings {
     groups: BTreeMap<Group, Deployment>,
     exceptions: ExceptionBindings,
+    changing: Option<HashMap<u64, Option<Binding>>>,
 }
 
 #[derive(Debug, Default)]
@@ -307,14 +307,7 @@ impl Breakpoint {
 
 impl Registry {
     pub(crate) async fn of(language: Language, specs: Vec<BreakpointSpec>, exceptions: Option<Vec<ExceptionFilter>>) -> Result<Self, DerangError> {
-        let read = stream::iter(specs).then(async |spec| {
-            let checked = match &spec.target {
-                BreakpointTarget::Number { source: BreakpointSource { file, .. }, .. } if Utf8Path::new(file).is_absolute() => Some(fs_err::tokio::metadata(file)),
-                BreakpointTarget::Number { .. } | BreakpointTarget::Statement { .. } | BreakpointTarget::Function { .. } | BreakpointTarget::Data { .. } => None,
-            };
-            OptionFuture::from(checked).await.transpose()?;
-            Definition::of(language, spec).await.map(|definition| Breakpoint { definition: Arc::new(definition), .. })
-        });
+        let read = stream::iter(specs).then(async |spec| Definition::of(language, spec).await.map(|definition| Breakpoint { definition: Arc::new(definition), .. }));
         Ok(Self { requested: read.try_collect().await?, exceptions, .. })
     }
 
@@ -323,7 +316,7 @@ impl Registry {
         Restart { points, exceptions: self.exceptions.clone() }
     }
 
-    pub(super) fn places(&self) -> Vec<SourcePath> { self.requested.iter().filter_map(|held| held.definition.resolution.try_as_source_ref()).map(|at| at.place.as_ref()).unique().cloned().collect() }
+    pub(super) fn places(&self) -> impl Iterator<Item = &SourcePath> { self.requested.iter().filter_map(|held| held.definition.resolution.try_as_source_ref()).map(|at| at.place.as_ref()).unique() }
 
     pub(super) fn admits(&self, debuggee: &Debuggee, index: usize) -> Result<(), DerangError> {
         self.requested.iter().filter(|point| point.definition.owned_by(index)).try_for_each(|point| point.definition.supported(debuggee))?;
@@ -388,7 +381,10 @@ impl Registry {
             }
             None => !named(binding),
         };
-        self.programs.get_mut(&index).into_iter().for_each(|program| program.exceptions.caught.retain(keep));
+        self.programs.get_mut(&index).into_iter().for_each(|program| {
+            program.exceptions.caught.retain(keep);
+            program.changing.iter_mut().for_each(|changes| changes.extend(event.breakpoint.id.map(|id| (id, replacement.clone()))));
+        });
     }
 
     fn bound_by(&self, index: usize) -> impl Iterator<Item = &Breakpoint> {
@@ -407,12 +403,16 @@ impl Registry {
     }
 
     fn plan(&self, index: usize, update: BindingUpdate<'_>) -> impl Iterator<Item = (Group, Vec<Arc<Definition>>)> {
-        let selected = move |group: &Group| match update {
-            BindingUpdate::At(point) => point.group() == *group,
-            BindingUpdate::Reconcile | BindingUpdate::Clear => true,
+        let target = match update {
+            BindingUpdate::At(point) => Some(point.group()),
+            BindingUpdate::Reconcile | BindingUpdate::Clear => None,
         };
-        let desired = self.bound_by(index).filter(|_| !matches!(update, BindingUpdate::Clear)).map(|point| (point.definition.group(), point.definition.clone()));
-        let desired = BTreeMap::from_iter(desired.filter(|(group, _)| selected(group)).into_group_map());
+        let selected = move |group: &Group| target.as_ref().is_none_or(|wanted| group == wanted);
+        let mut desired = BTreeMap::<_, Vec<_>>::new();
+        self.bound_by(index).filter(|_| !matches!(update, BindingUpdate::Clear)).for_each(|point| {
+            let group = point.definition.group();
+            selected(&group).then(|| desired.entry(group).or_default().push(point.definition.clone()));
+        });
         let deployed = self.programs.get(&index).into_iter().flat_map(|program| &program.groups).filter(move |(group, _)| selected(group));
         desired.into_iter().merge_join_by(deployed, |(group, _), (sent, _)| group.cmp(sent)).filter_map(|group| match group {
             EitherOrBoth::Left(request) => Some(request),
@@ -478,6 +478,7 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, ..
     stream::iter(watched)
         .map(Ok)
         .try_for_each(async |(watch, reference, data)| {
+            let reference = selection.container(session, reference)?.reference;
             let resolving = DataBreakpointInfoArguments { variables_reference: Some(reference), name: watch.clone(), frame_id: None, bytes: None, as_address: None, mode: None };
             let info = debuggee.connection.request::<requests::DataBreakpointInfo>(resolving).await?;
             *data = Some((*active, info.data_id.ok_or_else(|| Fault::Unwatchable { watch: watch.clone(), reason: info.description })?));
@@ -486,17 +487,11 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, ..
         .await?;
     let targets = stream::iter(remove).then(|target| Definition::of(session.start.language, BreakpointSpec { target, condition: None, hit: None }));
     let removed = targets.try_collect::<Vec<_>>().await?;
-    let published = Cell::new(Ok(None));
     let replaces = !asked.requested.is_empty() || !removed.is_empty() || asked.exceptions.is_some();
-    replaces.then(|| {
-        session.state.send_if_modified(|held| {
-            let publication = publish(held, session.first_program(), &selection, asked, &removed);
-            let changed = publication.is_ok();
-            published.set(publication.map(Some));
-            changed
-        })
-    });
-    let updates = published.into_inner()?.map(|programs| reconcile_programs(session, *active, programs));
+    let updates = replaces
+        .then(|| session.state.send_modify(|held| publish(held, session.first_program(), &selection, asked, &removed)))
+        .transpose()?
+        .map(|programs| reconcile_programs(session, *active, programs));
     OptionFuture::from(updates).await.transpose()?;
     Ok(session.read(|held| {
         let registry = &held.registry;
@@ -533,11 +528,11 @@ pub(super) async fn apply(session: &Core, index: usize, update: BindingUpdate<'_
             let filters = match update {
                 _ if !declared => None,
                 BindingUpdate::At(_) => None,
-                BindingUpdate::Clear => Some(Vec::new()),
+                BindingUpdate::Clear => Some(Cow::Borrowed(&[][..])),
                 BindingUpdate::Reconcile => Some(exceptions::effective(session, &debuggee, registry.exceptions.as_deref())),
             };
-            let previous = registry.programs.get(&index).and_then(|program| program.exceptions.sent.as_ref());
-            (registry.plan(index, update).collect_vec(), filters.filter(|wanted| Some(wanted) != previous))
+            let previous = registry.programs.get(&index).and_then(|program| program.exceptions.sent.as_deref());
+            (registry.plan(index, update).collect_vec(), filters.filter(|wanted| Some(wanted.as_ref()) != previous).map(Cow::into_owned))
         })
     });
     let sending = async |(groups, exception_update): (Vec<_>, Option<_>)| {
@@ -555,7 +550,18 @@ pub(super) async fn apply(session: &Core, index: usize, update: BindingUpdate<'_
 
 async fn place(session: &Core, index: usize, debuggee: &Debuggee, group: Group, sent: Vec<Arc<Definition>>) -> Result<(), DerangError> {
     session.state.send_modify(|held| {
-        held.registry.programs.entry(index).or_default().groups.entry(group.clone()).or_default().acknowledged = false;
+        let program = held.registry.programs.entry(index).or_default();
+        program.changing = Some(HashMap::new());
+        let deployed = program.groups.entry(group.clone()).or_default();
+        deployed.acknowledged = false;
+        sent.iter().for_each(|point| {
+            (!deployed.points.iter().any(|known| Arc::ptr_eq(known, point))).then(|| deployed.points.push(point.clone()));
+        });
+    });
+    let _pending = DropGuard::new((), |()| {
+        session.state.send_modify(|held| {
+            held.registry.programs.get_mut(&index).into_iter().for_each(|program| program.changing = None);
+        })
     });
     let connection = &debuggee.connection;
     let placed = match &group {
@@ -584,16 +590,23 @@ async fn place(session: &Core, index: usize, debuggee: &Debuggee, group: Group, 
             connection.request::<requests::SetDataBreakpoints>(SetDataBreakpointsArguments { breakpoints: watchpoints.collect::<Result<_, _>>()? }).await?.breakpoints
         }
     };
-    let bindings = iter::zip(&sent, placed).map(|(point, bound)| (Arc::as_ptr(point), Binding::from(bound))).collect::<HashMap<_, _>>();
     session.state.send_modify(|held| {
         let Registry { requested, until, programs, .. } = &mut held.registry;
+        let program = programs.entry(index).or_default();
+        let changes = program.changing.take().unwrap_or_default();
+        let bindings = iter::zip(&sent, placed)
+            .filter_map(|(point, bound)| {
+                let latest = bound.id.and_then(|id| changes.get(&id)).cloned().unwrap_or_else(|| Some(Binding::from(bound)));
+                latest.map(|binding| (Arc::as_ptr(point), binding))
+            })
+            .collect::<HashMap<_, _>>();
         let temporary = until.get_mut(&index).into_iter().flatten().map(|(point, _)| point);
         let points = iter::chain(requested, temporary).filter(|own| own.definition.group() == group && own.definition.owned_by(index));
         points.for_each(|own| match bindings.get(&Arc::as_ptr(&own.definition)) {
             Some(answer) => drop(own.bindings.insert(index, answer.clone())),
             None => drop(own.bindings.remove(&index)),
         });
-        let deployed = &mut programs.entry(index).or_default().groups;
+        let deployed = &mut program.groups;
         match &sent {
             deref!([]) => drop(deployed.remove(&group)),
             _ => drop(deployed.insert(group, Deployment { acknowledged: true, points: sent })),
@@ -606,10 +619,9 @@ pub(super) async fn until(session: &Arc<Core>, index: usize, Location { file, li
     let source = BreakpointSource { file: file.clone(), log: None };
     let target = BreakpointTarget::Number { source, line: *line, column: None };
     let asked = Arc::new(Definition::of(session.start.language, BreakpointSpec { target, condition: None, hit: None }).await?);
-    let armed = Cell::new(asked.clone());
-    session.state.send_modify(|held| armed.set(held.registry.lease(index, asked)));
+    let armed = session.state.send_modify(|held| held.registry.lease(index, asked));
     let owner = session.clone();
-    let guard = DropGuard::new(armed.into_inner(), move |left| {
+    let guard = DropGuard::new(armed, move |left| {
         drop(session.tracker.spawn(async move { forget(&owner, index, &left).await.unwrap_or_else(|error| owner.note(format_args!("run-until breakpoint unremoved: {}", Report::new(error)))) }));
     });
     apply(session, index, BindingUpdate::At(&guard)).await?;

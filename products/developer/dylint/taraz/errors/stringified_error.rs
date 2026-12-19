@@ -11,21 +11,17 @@ use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_data_structures::sso::SsoHashSet;
 use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Arm, Block, Body, Expr, ExprKind, HirId, LetStmt, MatchSource, Node, Pat, PatKind};
-use rustc_hir_typeck::expr_use_visitor::{Delegate, ExprUseVisitor, PlaceBase, PlaceWithHirId};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::hir::nested_filter;
-use rustc_middle::mir::FakeReadCause;
-use rustc_middle::ty::{self, Ty, TyCtxt, TypeVisitableExt as _, UpvarId, UpvarPath};
+use rustc_middle::ty::{self, Ty, TypeVisitableExt as _};
 use rustc_trait_selection::regions::test_region_obligations;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
+use self::uses::Uses;
 use crate::bodies::{constructed, fn_item_value, parameter};
 use crate::definitions::{associated_trait, impl_owner, path, paths};
-use crate::errors::{text_source, untyped_kind};
-use crate::macros::{assertions, cargo_test_target};
-use crate::origins::{expanded_externally, in_test};
+use crate::errors::classification::{text_source, untyped_kind};
+use crate::origins::{assertions, cargo_test_target, expanded_externally, in_test};
 use crate::renderings::Renderings;
 use crate::report::emit;
 use crate::types::{is_error, is_text, pointee, result_parts, signature};
@@ -105,47 +101,6 @@ lint!(|tcx, shared| {
     io_error: Option<DefId> = path(tcx, PathNS::Type, "std::io::Error"),
     uses: FxHashMap<LocalDefId, Uses<'tcx>> = FxHashMap::default(),
 }; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
-
-struct Uses<'tcx> {
-    tcx: TyCtxt<'tcx>,
-    ends: FxHashMap<HirId, usize>,
-    reads: Vec<(HirId, &'tcx Expr<'tcx>)>,
-    mutations: FxHashMap<HirId, Vec<HirId>>,
-    analyzed: FxHashSet<LocalDefId>,
-}
-
-impl<'tcx> Delegate<'tcx> for Uses<'tcx> {
-    fn consume(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, diag_expr_id: HirId, bk: ty::BorrowKind) { _ = matches!(bk, ty::BorrowKind::Mutable).then(|| self.mutate(place_with_id, diag_expr_id)); }
-
-    fn mutate(&mut self, assignee_place: &PlaceWithHirId<'tcx>, diag_expr_id: HirId) {
-        match assignee_place.place.base {
-            PlaceBase::Local(binding) | PlaceBase::Upvar(UpvarId { var_path: UpvarPath { hir_id: binding }, .. }) => Some(binding),
-            PlaceBase::Rvalue | PlaceBase::StaticItem => None,
-        }
-        .into_iter()
-        .for_each(|binding| self.mutations.entry(binding).or_default().push(diag_expr_id));
-    }
-
-    fn bind(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
-
-    fn fake_read(&mut self, _: &PlaceWithHirId<'tcx>, _: FakeReadCause, _: HirId) {}
-}
-
-impl<'tcx> Visitor<'tcx> for Uses<'tcx> {
-    type NestedFilter = nested_filter::OnlyBodies;
-
-    fn maybe_tcx(&mut self) -> Self::MaybeTyCtxt { self.tcx }
-
-    fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
-        self.reads.extend(ex.res_local_id().map(|local| (local, ex)));
-        intravisit::walk_expr(self, ex);
-        self.ends.insert(ex.hir_id, self.reads.len());
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -302,25 +257,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 ControlFlow::Continue(Either::Left(next)) => sink(cx, pass, visited, source, next),
                 ControlFlow::Continue(Either::Right((binding, written))) => {
                     let root = cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(written));
-                    let uses = pass.uses.entry(root).or_insert_with(|| {
-                        let mut uses = Uses { tcx: cx.tcx, ends: FxHashMap::default(), reads: Vec::new(), mutations: FxHashMap::default(), analyzed: FxHashSet::default() };
-                        uses.visit_expr(cx.tcx.hir_body_owned_by(root).value);
-                        uses
-                    });
-                    let owner = cx.tcx.hir_enclosing_body_owner(binding);
-                    uses.analyzed.insert(owner).then_some(owner).into_iter().for_each(|owner| {
-                        ExprUseVisitor::for_clippy(cx, owner, &mut *uses).walk_expr(cx.tcx.hir_body_owned_by(owner).value).into_ok();
-                    });
-                    let repeating = |(scope, node)| matches!(node, Node::Expr(Expr { kind: ExprKind::Loop(..), .. })) && !cx.tcx.hir_parent_id_iter(binding).contains(&scope);
-                    let end = uses.ends[&written];
-                    let stop = match uses.mutations.get(&binding) {
-                        Some(_) if cx.tcx.hir_parent_iter(written).any(repeating) => end,
-                        Some(sites) => sites.iter().map(|mutation| uses.ends[mutation]).filter(|&position| position > end).min().unwrap_or(uses.reads.len()),
-                        None => uses.reads.len(),
-                    };
-                    (end..stop).find_map(|index| {
-                        let (local, read) = pass.uses[&root].reads[index];
-                        (local == binding).then(|| sink(cx, pass, visited, source, (read, rendering))).flatten()
+                    let uses = pass.uses.entry(root).or_insert_with(|| Uses::new(cx.tcx, root));
+                    let mut range = uses.after(cx, binding, written);
+                    range.find_map(|index| {
+                        let read = pass.uses[&root].read(binding, index);
+                        sink(cx, pass, visited, source, (read, rendering))
                     })
                 }
                 ControlFlow::Break(found) => (matches!(rendering, Rendering::Produced(_))
@@ -385,3 +326,5 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
 
     fn check_body_post(&mut self, cx: &LateContext<'tcx>, body: &Body<'tcx>) { self.uses.remove(&cx.tcx.hir_body_owner_def_id(body.id())); }
 }
+
+mod uses;

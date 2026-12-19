@@ -1,7 +1,7 @@
 use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
-use nalgebra::Point2;
+use nalgebra::{Point2, distance};
 use rasm_planar_geometry::paths::{Closure, Polyline};
 use rasm_planar_geometry::tessellation::Triangulation;
 use rasm_planar_geometry::{PlanarError, Region};
@@ -19,13 +19,12 @@ fn triangulation_of_island_in_hole_conserves_area_is_ccw_and_maps_sites() -> Res
     let max_area = 16.0;
     let params = RefinementParameters::new().with_max_allowed_area(max_area);
     let mesh = Triangulation::new(&region, sites, as_const!(StrictlyPositiveFinite, 1.0e-3), Some(params))?;
-    let (vertices, triangles, mapped) = (&mesh.vertices, &mesh.triangles, &mesh.sites);
-
     assert!(mesh.refinement_complete);
-    let area_sum = triangles
+    let area_sum = mesh
+        .triangles
         .iter()
         .map(|triangle| {
-            let [first, second, third] = triangle.map(|index| vertices[index]);
+            let [first, second, third] = triangle.map(|index| mesh.vertices[index]);
             let area = 0.5 * (second - first).perp(&(third - first));
             let centroid = (first.coords + second.coords + third.coords) / 3.0;
             let radius = centroid.amax();
@@ -36,10 +35,9 @@ fn triangulation_of_island_in_hole_conserves_area_is_ccw_and_maps_sites() -> Res
         .sum::<f64>();
     assert_abs_diff_eq!(area_sum, 272.0, epsilon = 1.0e-8);
 
-    assert!(mapped[0].is_some_and(|slot| (vertices[slot] - sites[0]).norm() < 1.0e-9));
-    assert_eq!(mapped[1], None, "site in moat hole is excluded");
-    assert!(mapped[2].is_some_and(|slot| (vertices[slot] - sites[2]).norm() < 1.0e-9));
-    assert_eq!(mapped[3], None, "site outside region is excluded");
+    assert_matches!(mesh.sites.as_ref(), [Some(outer), None, Some(island), None]
+        if distance(&mesh.vertices[*outer], &sites[0]) < 1.0e-9 && distance(&mesh.vertices[*island], &sites[2]) < 1.0e-9,
+        "site mapping retains the exterior and island sites and excludes the moat and outside sites");
     Ok(())
 }
 

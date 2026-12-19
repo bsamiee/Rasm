@@ -11,7 +11,6 @@ use rasm_site::solar::{Refraction, Sun};
 use rasm_site::{Place, SiteError};
 use uom::si::angle::radian;
 use uom::si::f64::{Angle, HeatFluxDensity, Illuminance, Length, Luminance, Pressure, Ratio, ThermodynamicTemperature, Time, Velocity};
-use uom::si::ratio::ratio;
 use uom::si::time::second;
 use uom::si::{self, Quantity, SI};
 
@@ -120,7 +119,7 @@ impl<S: Clone> Hours<S> {
         where
             D: si::Dimension + ?Sized,
         {
-            let mut midpoint = instant(run, |hour| hour.interval.start.as_nanosecond() + hour.interval.end.as_nanosecond(), gap, field);
+            let mut midpoint = instant(run, |hour| hour.interval.start.as_nanosecond() + hour.interval.end.as_nanosecond(), gap, field, blend_quantity);
             let value = move |hour: &Hour| field(hour).map(|quantity| quantity.value);
             move |overlap, interval, resolution| match resolution {
                 Ordering::Less => midpoint(interval.start.as_nanosecond() + interval.end.as_nanosecond()),
@@ -131,15 +130,19 @@ impl<S: Clone> Hours<S> {
         macro_rules! resample {
         ($run:ident, $intervals:expr; $($point:ident),*; $($flux:ident),*) => {{
             let ending = |hour: &Hour| hour.interval.end.as_nanosecond() * 2;
-            $(let mut $point = instant($run, ending, gap, |hour| hour.$point);)*
+            $(let mut $point = instant($run, ending, gap, |hour| hour.$point, blend_quantity);)*
             $(let mut $flux = received($run, gap, |hour| hour.$flux);)*
-            let toward = |component: fn(Vector2<f64>) -> f64| instant($run, ending, gap, move |hour| hour.wind_direction.map(|direction| Ratio::new::<ratio>(component(heading(direction)))));
-            let (mut east, mut north) = (toward(|vector| vector.x), toward(|vector| vector.y));
-            $intervals.map(move |[start, end]| {
-                let interval = Range { start, end };
-                let to = end.as_nanosecond() * 2;
+            let mut direction = instant($run, ending, gap, |hour| hour.wind_direction.map(heading), |first, last, share| first.zip_map(&last, |left, right| blend(left, right, share)));
+            let windows = $intervals.scan([0, 0], move |cursor, [start, end]| {
+                let [first, through] = *cursor;
+                let first = first + $run[first..].iter().take_while(|hour| hour.interval.end <= start).count();
+                let through = through + $run[through..].iter().take_while(|hour| hour.interval.start < end).count();
+                *cursor = [first, through];
+                Some((Range { start, end }, &$run[first..through]))
+            });
+            windows.map(move |(interval, overlap)| {
+                let to = interval.end.as_nanosecond() * 2;
                 let span = Time::new::<second>(length(interval).as_secs_f64());
-                let overlap = &$run[$run.partition_point(|hour| hour.interval.end <= start)..$run.partition_point(|hour| hour.interval.start < end)];
                 let holding = &overlap[overlap.len() - 1];
                 let resolution = length(interval).cmp(&length(overlap[0].interval));
                 let (depth, wet) = overlap.iter().filter_map(|hour| {
@@ -152,7 +155,7 @@ impl<S: Clone> Hours<S> {
                     flags: holding.flags.clone(),
                     $($point: $point(to),)*
                     $($flux: $flux(overlap, interval, resolution),)*
-                    wind_direction: east(to).zip(north(to)).map(|(east, north)| bearing(Vector2::new(east.get::<ratio>(), north.get::<ratio>()))),
+                    wind_direction: direction(to).map(bearing),
                     ceiling: holding.ceiling,
                     present_weather: holding.present_weather,
                     precipitation,
@@ -177,8 +180,8 @@ impl<S: Clone> Hours<S> {
     }
 }
 
-fn instant<D>(run: &[Hour], node: impl Fn(&Hour) -> i128, gap: SignedDuration, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>>) -> impl FnMut(i128) -> Option<Quantity<D, SI<f64>, f64>>
-where D: si::Dimension + ?Sized {
+fn instant<T>(run: &[Hour], node: impl Fn(&Hour) -> i128, gap: SignedDuration, field: impl Fn(&Hour) -> Option<T>, interpolate: impl Fn(T, T, f64) -> T) -> impl FnMut(i128) -> Option<T>
+where T: Copy {
     let samples = run.iter().enumerate().filter_map(move |(index, hour)| field(hour).map(|quantity| (index, node(hour), quantity)));
     let mut brackets = iter::once(None).chain(samples.map(Some)).chain([None]).array_windows().peekable();
     let gap = gap.as_nanos() * 2;
@@ -190,7 +193,7 @@ where D: si::Dimension + ?Sized {
             [_, Some((_, time, later))] if time <= at => Some(later),
             [Some((before, earlier_time, earlier)), Some((after, later_time, later))] => (after == before + 1 || later_time - earlier_time <= gap).then(|| {
                 let share = (at - earlier_time) as f64 / (later_time - earlier_time) as f64;
-                measure(blend(earlier.value, later.value, share))
+                interpolate(earlier, later, share)
             }),
             [Some((index, time, value)), None] => (index + 1 == run.len() || near(time)).then_some(value),
             [None, Some((index, time, value))] => (index == 0 || near(time)).then_some(value),
@@ -209,16 +212,25 @@ fn averaged(items: &[Hour], interval: Range<Timestamp>, gap: SignedDuration, fie
 }
 
 pub(crate) fn weighted(readings: impl IntoIterator<Item = (f64, f64)>) -> Option<f64> {
-    let mut readings = readings.into_iter().filter(|&(_, weight)| weight > 0.0);
-    let first = readings.next()?;
-    Some(
-        readings
-            .fold(first, |(mean, elapsed), (value, weight)| {
-                let total = elapsed + weight;
-                (blend(mean, value, weight / total), total)
-            })
-            .0,
-    )
+    readings.into_iter().filter(|&(_, weight)| weight > 0.0).map(|(value, time)| WeightedMean { value, time }).reduce(WeightedMean::merge).map(|mean| mean.value)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WeightedMean {
+    pub(super) value: f64,
+    pub(super) time: f64,
+}
+
+impl WeightedMean {
+    pub(super) fn merge(self, later: Self) -> Self {
+        let time = self.time + later.time;
+        Self { value: blend(self.value, later.value, later.time / time), time }
+    }
+}
+
+fn blend_quantity<D>(first: Quantity<D, SI<f64>, f64>, last: Quantity<D, SI<f64>, f64>, share: f64) -> Quantity<D, SI<f64>, f64>
+where D: si::Dimension + ?Sized {
+    measure(blend(first.value, last.value, share))
 }
 
 fn blend(first: f64, last: f64, fraction: f64) -> f64 {
@@ -228,7 +240,7 @@ fn blend(first: f64, last: f64, fraction: f64) -> f64 {
     }
 }
 
-pub(crate) fn quantile(count: u64, share: f64, at: impl Fn(u64) -> f64) -> Option<f64> {
+pub(crate) fn quantile(count: u64, share: f64, mut at: impl FnMut(u64) -> f64) -> Option<f64> {
     (count > 0 && (0.0..=1.0).contains(&share)).then(|| {
         let rank = (count as f64 + 1.0 / 3.0).mul_add(share, 1.0 / 3.0).clamp(1.0, count as f64);
         let index = rank.to_int_saturating::<u64>() - 1;

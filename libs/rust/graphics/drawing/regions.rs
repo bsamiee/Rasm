@@ -2,10 +2,12 @@ use core::cmp::Ordering;
 use core::iter;
 use std::sync::Arc;
 
-use geo_types::{Coord, LineString, MultiPolygon, Polygon};
-use itertools::Itertools as _;
-use kurbo::{BezPath, Join, PathEl, PathSeg, Point, Rect, Shape, Stroke, StrokeOpts, flatten, stroke};
-use linesweeper::topology::{BinaryWindingNumber, Contour, ContourIdx, OneOfTwo, Topology};
+use i_overlay::float::clip::FloatClip as _;
+use i_overlay::i_shape::flat::float::FloatFlatContoursBuffer;
+use i_overlay::i_shape::source::float::resource::ShapeResource;
+use i_overlay::string::clip::ClipRule;
+use kurbo::{Join, PathEl, PathSeg, Point, Rect, Shape, Stroke, StrokeOpts, flatten, stroke};
+use linesweeper::topology::{BinaryWindingNumber, Contour, OneOfTwo, Topology};
 use linesweeper::{BinaryOp, Error, FillRule};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
@@ -53,6 +55,16 @@ impl Region {
             .collect::<Result<Arc<[_]>, _>>()
             .map(|contours| Self { contours })
             .map_err(LineworkError::from)
+    }
+
+    pub(crate) fn linearized(&self, tolerance: StrictlyPositiveFinite) -> LinearRegion {
+        let mut rings = FloatFlatContoursBuffer::with_capacity(self.contours.iter().map(|contour| contour.path.elements().len()).sum(), self.contours.len());
+        self.contours.iter().for_each(|contour| {
+            let start = rings.points.len();
+            flatten(&contour.path, tolerance.get(), |element| rings.points.extend(element.end_point().map(|Point { x, y }| [x, y])));
+            rings.ranges.push(start..rings.points.len());
+        });
+        LinearRegion(rings)
     }
 }
 
@@ -131,32 +143,10 @@ pub fn offset(region: &Region, distance: PositiveFinite, side: Side, join: Join,
     )
 }
 
-pub(crate) fn coord(point: Point) -> Coord<f64> { Coord::from(<(f64, f64)>::from(point)) }
+pub(crate) struct LinearRegion(FloatFlatContoursBuffer<[f64; 2]>);
 
-pub(crate) fn flattened(elements: impl IntoIterator<Item = PathEl>, tolerance: StrictlyPositiveFinite) -> LineString<f64> {
-    let mut line = LineString::new(Vec::new());
-    flatten(elements, tolerance.get(), |element| match element {
-        PathEl::MoveTo(point) | PathEl::LineTo(point) | PathEl::QuadTo(_, point) | PathEl::CurveTo(_, _, point) => line.0.push(coord(point)),
-        PathEl::ClosePath => line.close(),
-    });
-    line
-}
-
-pub(crate) fn polygons(region: &Region, tolerance: StrictlyPositiveFinite) -> MultiPolygon<f64> {
-    let ring = |path: &BezPath| flattened(path.iter(), tolerance);
-    let holes = region
-        .contours
-        .iter()
-        .filter_map(|contour| match contour {
-            Contour { path, parent: Some(ContourIdx(parent)), outer: false } => Some((*parent, path)),
-            Contour { .. } => None,
-        })
-        .into_group_map();
-    region
-        .contours
-        .iter()
-        .enumerate()
-        .filter(|(_, contour)| contour.outer)
-        .map(|(index, contour)| Polygon::new(ring(&contour.path), holes.get(&index).into_iter().flatten().map(|path| ring(path)).collect()))
-        .collect()
+impl LinearRegion {
+    pub(crate) fn clip(&self, paths: &impl ShapeResource<[f64; 2]>, keep: Side) -> Vec<Vec<[f64; 2]>> {
+        paths.clip_by(&self.0, i_overlay::core::fill_rule::FillRule::EvenOdd, ClipRule { invert: keep == Side::Outside, boundary_included: true })
+    }
 }

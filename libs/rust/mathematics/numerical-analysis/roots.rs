@@ -93,6 +93,13 @@ where F: Fn(f64) -> Result<f64, AnalysisError> {
 
 pub fn bracketed<F>(function: F, interval: Bounds, steps: NonZero<usize>, tolerance: Option<StrictlyPositiveFinite>, hooks: SearchControl<'_>) -> Result<Vec<f64>, NEVec<AnalysisError>>
 where F: Fn(f64) -> f64 + Sync {
+    fn pole_free<T>(outcome: Result<T, AnalysisError>) -> Result<Option<T>, AnalysisError> {
+        match outcome {
+            Ok(root) => Ok(Some(root)),
+            Err(AnalysisError::Function { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
     let count = steps.get() as f64;
     let nodes = (0..steps.get())
         .into_par_iter()
@@ -101,12 +108,15 @@ where F: Fn(f64) -> f64 + Sync {
         .map(|at| finite(function(at), at).map(|value| (at, value)))
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
-    let pole_free = |outcome: Result<_, AnalysisError>| outcome.map(Some).or_else(|error| matches!(error, AnalysisError::Function { .. }).then_some(None).ok_or(error));
-    let solve = |start: f64, last: f64, bound: f64| {
+    let solve = |(start, low): (f64, f64), (last, high): (f64, f64), bound: f64| {
         let bracket = RangeInclusive { start, last };
         let found = Toms748Root::new(start, last)
             .with_absolute_position_tolerance(tolerance.map_or_else(|| resolution(bracket), f64::from))
-            .solve(|at| finite(function(at), at))
+            .solve(|at| match at {
+                _ if at.to_bits() == start.to_bits() => Ok(low),
+                _ if at.to_bits() == last.to_bits() => Ok(high),
+                at => finite(function(at), at),
+            })
             .map_err(|error| match error {
                 RootError::Evaluation(error) => error,
                 source => AnalysisError::Root { bracket, source: RootSource::Bracket(Box::new(source)) },
@@ -114,23 +124,27 @@ where F: Fn(f64) -> f64 + Sync {
             .and_then(|result| result.converged().then(|| (result.root(), result.value())).ok_or(AnalysisError::NoConvergence));
         pole_free(found).map(|found| found.and_then(|(at, value)| (value.abs() <= bound).then_some(at)))
     };
-    let tangent = |start: f64, middle: f64, last: f64, reach: f64| match pole_free(
-        Bounds::try_new(RangeInclusive { start, last })
-            .map_err(|source| AnalysisError::Root { bracket: RangeInclusive { start, last }, source: RootSource::Bounds(source) })
-            .and_then(|bracket| minimum(|at| Ok(function(at).abs()), bracket, TOLERANCE, hooks)),
-    ) {
-        Ok(Some((at, _))) if function(at).is_sign_negative() != function(middle).is_sign_negative() =>
-            [(start, at), (at, last)].into_iter().filter_map(|(below, above)| solve(below, above, reach).transpose()).collect(),
-        Ok(Some((at, least))) if least <= almost::F64_TOLERANCE * reach => vec![Ok(at)],
-        Ok(Some(_) | None) => Vec::new(),
-        Err(error) => vec![Err(error)],
+    let tangent = |[below, (_, middle), above]: [(f64, f64); 3]| {
+        let bracket = RangeInclusive { start: below.0, last: above.0 };
+        let found = Bounds::try_new(bracket)
+            .map_err(|source| AnalysisError::Root { bracket, source: RootSource::Bounds(source) })
+            .and_then(|bounds| minimum(|at| Ok(function(at).abs()), bounds, TOLERANCE, hooks))
+            .and_then(|(at, least)| finite(function(at), at).map(|value| (at, value, least)));
+        let reach = below.1.abs().max(above.1.abs());
+        match pole_free(found) {
+            Ok(Some((at, value, _))) if value.is_sign_negative() != middle.is_sign_negative() =>
+                [(below, (at, value)), ((at, value), above)].into_iter().filter_map(|(low, high)| solve(low, high, reach).transpose()).collect(),
+            Ok(Some((at, _, least))) if least <= almost::F64_TOLERANCE * reach => vec![Ok(at)],
+            Ok(Some(_) | None) => Vec::new(),
+            Err(error) => vec![Err(error)],
+        }
     };
     nodes
         .par_iter()
         .filter(|&&(_, value)| value == 0.0)
         .map(|&(at, _)| Ok(at))
-        .chain(nodes.par_array_windows().filter_map(|&[(start, below), (last, above)]| {
-            (below != 0.0 && above != 0.0 && below.is_sign_negative() != above.is_sign_negative()).then(|| solve(start, last, below.abs().max(above.abs())).transpose()).flatten()
+        .chain(nodes.par_array_windows().filter_map(|&[below, above]| {
+            (below.1 != 0.0 && above.1 != 0.0 && below.1.is_sign_negative() != above.1.is_sign_negative()).then(|| solve(below, above, below.1.abs().max(above.1.abs())).transpose()).flatten()
         }))
         .chain(
             nodes
@@ -138,7 +152,7 @@ where F: Fn(f64) -> f64 + Sync {
                 .filter(|&&[(_, before), (_, value), (_, after)]| {
                     value != 0.0 && value.is_sign_negative() == before.is_sign_negative() && value.is_sign_negative() == after.is_sign_negative() && value.abs() <= before.abs().min(after.abs())
                 })
-                .flat_map_iter(|&[(start, before), (middle, _), (last, after)]| tangent(start, middle, last, before.abs().max(after.abs()))),
+                .flat_map_iter(|&neighbors| tangent(neighbors)),
         )
         .collect::<Validated<Vec<_>, _>>()
         .ok()
@@ -221,7 +235,7 @@ where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
                 _ if current.is_finite() && slopes.iter().all(|slope| slope.is_finite()) && slopes.lu().solve_mut(&mut direction) => dampings
                     .clone()
                     .map(|damping| &point - &direction * damping)
-                    .filter(|trial| finite(trial).is_ok())
+                    .filter(|trial| trial.iter().copied().all(f64::is_finite))
                     .find_map(|trial| improving(trial, current))
                     .unwrap_or(Err(AnalysisError::System { residual: current, point }))
                     .map_or_else(|error| ControlFlow::Break(Err(error)), ControlFlow::Continue),

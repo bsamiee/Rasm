@@ -3,13 +3,11 @@ use core::panic::Location;
 
 use approx::assert_abs_diff_eq;
 use bounded_integer::BoundedU16;
-use itertools::Itertools as _;
 use meshopt::SimplifyVertex;
 use nalgebra::Point3;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_mesh::Solid;
-use rasm_mesh::measures::measure;
 use rasm_mesh::reduction::{Cloud, Reduced, Reduction, Simplifier, reduce, reduce_points, simplify};
 use rasm_mesh::refinement::{Refinement, refine};
 use rstest::rstest;
@@ -17,20 +15,18 @@ use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::errors::Failure;
-use crate::fixtures::cuboid;
+use crate::fixtures::{cuboid, volume};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[test]
 fn simplify_collapses_subdivided_flat_cube_preserving_exact_volume() -> Result<(), Failure> {
     let dense = subdivided_cube()?;
-    let (dense_mesh, _) = dense.export()?;
-    assert!(dense_mesh.indices().len() > 12, "subdivided cube has more than the minimum 12 triangles");
+    assert!(dense.triangles().len() > 12, "subdivided cube has more than the minimum 12 triangles");
 
     let cleaned = simplify(&dense, Some(as_const!(StrictlyPositiveFinite, 1.0e-4)), None)?.ok_or(Location::caller())?;
-    let (clean_mesh, _) = cleaned.export()?;
-    assert_eq!(clean_mesh.indices().len(), 12, "flat cube simplifies back to 12 triangles");
-    assert_abs_diff_eq!(measure(&cleaned).mass_properties.mass(), 8.0, epsilon = 1.0e-9);
+    assert_eq!(cleaned.triangles().len(), 12, "flat cube simplifies back to 12 triangles");
+    assert_abs_diff_eq!(volume(&cleaned), 8.0, epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -39,8 +35,8 @@ fn simplify_collapses_subdivided_flat_cube_preserving_exact_volume() -> Result<(
 #[case::sloppy(Simplifier::Sloppy, 0.5)]
 fn reduce_respects_locked_vertex_and_error_bound(#[case] simplifier: Simplifier, #[case] limit: f64) -> Result<(), Failure> {
     let (dense_mesh, _) = subdivided_cube()?.export()?;
-    let (locked, &position) = dense_mesh.vertices().iter().enumerate().find(|(_, vertex)| vertex.x > 0.1 && vertex.x < 1.9 && vertex.y > 0.1 && vertex.y < 1.9).ok_or(Location::caller())?;
-    let Reduced { mesh: reduced, error, .. } = reduce(
+    let locked = dense_mesh.vertices().iter().position(|vertex| vertex.x > 0.1 && vertex.x < 1.9 && vertex.y > 0.1 && vertex.y < 1.9).ok_or(Location::caller())?;
+    let Reduced { mesh: reduced, source_vertices, error, .. } = reduce(
         Reduction { target_error: Some(StrictlyPositiveFinite::try_from(limit)?), triangles: 24, simplifier },
         |index| match index {
             vertex if vertex == locked => SimplifyVertex::Lock,
@@ -51,7 +47,11 @@ fn reduce_respects_locked_vertex_and_error_bound(#[case] simplifier: Simplifier,
     .ok_or(Location::caller())?;
     assert!(reduced.indices().len() < dense_mesh.indices().len(), "requested 24 triangles; got {}", reduced.indices().len());
     assert!(error <= limit + 1.0e-5, "error bound {limit} exceeded: {error}");
-    assert!(reduced.vertices().contains(&position), "locked interior point {position} moved or was removed");
+    assert!(source_vertices.contains(&locked.strict_cast::<u32>()), "locked vertex {locked} was removed");
+    assert!(
+        source_vertices.iter().map(|index| dense_mesh.vertices().get(index.strict_cast::<usize>())).eq(reduced.vertices().iter().map(Some)),
+        "compact vertices must match their original positions"
+    );
     Ok(())
 }
 
@@ -69,7 +69,9 @@ fn absent_reduction_error_bound_allows_nonplanar_edge_collapses() -> Result<(), 
 #[case::zero(&[Point3::new(1.0, 2.0, 3.0)], 0, &[])]
 #[case::above_count(&[Point3::new(1.0, 2.0, 3.0), Point3::new(-1.0, 4.0, 9.0)], 100, &[0, 1])]
 fn reduce_points_obeys_target_count_boundaries(#[case] points: &[Point3<f64>], #[case] target: usize, #[case] expected: &[u32]) {
-    assert_eq!(reduce_points(Cloud::Plain(points), target).into_iter().sorted_unstable().as_slice(), expected);
+    let mut indices = reduce_points(Cloud::Plain(points), target);
+    indices.sort_unstable();
+    assert_eq!(indices, expected);
 }
 
 #[test]

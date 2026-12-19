@@ -24,7 +24,7 @@ use rustc_span::{Span, Symbol};
 
 use crate::bodies::{fn_item_value, receiver_and_arguments};
 use crate::definitions::{associated_trait, path, paths};
-use crate::errors::{Cause, body_output, failure_cause, singular, unread, untyped_kind};
+use crate::errors::classification::{Cause, body_output, failure_cause, singular, unread, untyped_kind};
 use crate::origins::expanded_externally;
 use crate::places::pattern_variant;
 use crate::report::emit;
@@ -123,7 +123,7 @@ lint!(|tcx, _| {
 impl Pass {
     fn query_result<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { pointee(cx, error).opt_def_id().is_some_and(|result| self.query_results.contains(&result)) }
 
-    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && crate::errors::failing(cx, error) }
+    fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && crate::errors::classification::failing(cx, error) }
 
     fn settled<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
         let arguments = match expr.kind {

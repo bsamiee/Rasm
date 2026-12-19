@@ -1,5 +1,6 @@
-use kurbo::{BezPath, PathSeg, Vec2};
+use kurbo::{BezPath, PathEl, PathSeg, Point, Vec2, flatten};
 use linesweeper::Error;
+use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::ConstZero as _;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
@@ -39,3 +40,13 @@ pub(crate) fn tangents(segment: &PathSeg) -> Option<(Vec2, Vec2)> {
 }
 
 pub(crate) fn deflection(incoming: Vec2, outgoing: Vec2) -> Angle { Angle::new::<radian>(incoming.cross(outgoing).atan2(incoming.dot(outgoing)).abs()) }
+
+pub(crate) fn polyline(elements: &[PathEl], tolerance: StrictlyPositiveFinite) -> Vec<[f64; 2]> {
+    let origin = elements.first().and_then(PathEl::end_point).map(|Point { x, y }| [x, y]);
+    let mut points = Vec::new();
+    flatten(elements.iter().copied(), tolerance.get(), |element| {
+        let end = element.end_point().map(|Point { x, y }| [x, y]).or_else(|| origin.filter(|first| points.last() != Some(first)));
+        points.extend(end);
+    });
+    points
+}

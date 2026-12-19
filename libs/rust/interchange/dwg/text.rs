@@ -113,13 +113,23 @@ pub(crate) fn lifted(
         let (size, family, weight, style) = typeface(entry, mtext.height)?;
         let MTextDocument { paragraphs } = parse_mtext(&mtext.value, true);
         let properties = || paragraphs.iter().flat_map(|paragraph| &paragraph.spans).map(|span| &span.properties);
+        let family = match (family, properties().map(|span| span.font.as_ref().map(|font| font.name.as_str())).all_equal_value()) {
+            (FontFamily::List(names), Ok(Some(name))) if !name.is_empty() => {
+                let preferred = FontFamilyName::Named(Cow::Owned(name.to_owned()));
+                let mut names = names.into_owned();
+                names.retain(|fallback| fallback != &preferred);
+                names.insert(0, preferred);
+                FontFamily::List(Cow::Owned(names))
+            }
+            (family, _) => family,
+        };
         let widening = entry.map(|found| found.width_factor).filter(|&factor| factor > 0.0).unwrap_or(1.0) * properties().map(|span| span.width_factor.unwrap_or(1.0)).all_equal_value().unwrap_or(1.0);
         let oblique = properties().map(|span| span.oblique_angle.unwrap_or_default()).all_equal_value().unwrap_or_default().to_radians();
         let (_, anchor, vertical) = ATTACHMENTS.into_iter().find(|&(point, ..)| point == mtext.attachment_point).unwrap_or(ATTACHMENTS[0]);
         let (baseline, shift) = align(vertical, size);
         let direction = mtext.dwg_x_direction.unwrap_or_else(|| Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0));
-        let Matrix3 { m: [[x_x, y_x, _], [x_y, y_y, _], [x_z, y_z, _]] } = Matrix3::arbitrary_axis(mtext.normal);
-        let angle = direction.dot(&Vector3::new(y_x, y_y, y_z)).atan2(direction.dot(&Vector3::new(x_x, x_y, x_z)));
+        let direction = Matrix3::arbitrary_axis(mtext.normal).transpose() * direction;
+        let angle = direction.y.atan2(direction.x);
         let plane = plane(frame, mtext.normal, mtext.insertion_point) * Affine::rotate(angle);
         let (mut content, mut spans) = (String::with_capacity(mtext.value.len()), Vec::new());
         paragraphs
@@ -210,33 +220,23 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
         Some(FontFamilyName::Named(face)) => TextStyle { font_file: String::new(), ..TextStyle::with_truetype(face.clone(), face) },
         Some(FontFamilyName::Generic(_)) | None => TextStyle::standard(),
     };
-    let properties = |range: Range<usize>| {
+    let typography = |range: Range<usize>| {
         let covering = || text.spans.iter().rev().filter(move |span| span.range.start <= range.start && range.end <= span.range.end);
-        let bold = parlance::FontWeight::from(covering().find_map(|span| span.weight).unwrap_or(text.weight)) > parlance::FontWeight::MEDIUM;
-        let italic = !matches!(covering().find_map(|span| span.style).unwrap_or(text.style), FontStyle::Normal);
-        SpanProperties {
-            font: (bold || italic).then(|| MTextFont::with_flags(style.true_type_font.clone(), bold, italic)),
-            width_factor: Some(width).filter(|&factor| !almost::equal_with(factor, 1.0, NOISE)),
-            oblique_angle: Some(slant.atan().to_degrees()).filter(|&angle| !almost::zero_with(angle, NOISE)),
-            ..SpanProperties::default()
-        }
+        (
+            parlance::FontWeight::from(covering().find_map(|span| span.weight).unwrap_or(text.weight)) > parlance::FontWeight::MEDIUM,
+            !matches!(covering().find_map(|span| span.style).unwrap_or(text.style), FontStyle::Normal),
+        )
     };
     let content = &*text.content;
     let cuts = text.spans.iter().flat_map(|span| [span.range.start, span.range.end]).filter(|&cut| content.is_char_boundary(cut)).collect::<BTreeSet<_>>();
-    let paragraphs = content
-        .split('\n')
-        .filter_map(|line| content.substr_range(line))
-        .map(|Range { start: begin, end }| MTextParagraph {
-            spans: iter::chain([begin], cuts.range(begin..end).copied().filter(|&cut| cut > begin))
-                .chain([end])
-                .tuple_windows()
-                .filter_map(|(low, high)| content.get(low..high).filter(|piece| !piece.is_empty()).map(|piece| MTextSpan::new(piece, properties(Range { start: low, end: high }))))
-                .collect(),
-            ..MTextParagraph::new()
-        })
-        .collect::<Vec<_>>();
-    let entity = match (paragraphs.as_slice(), text.max_advance) {
-        ([paragraph], None) if paragraph.spans.iter().all(|span| span.properties.font.is_none()) => {
+    let runs = |Range { start: begin, end }| {
+        iter::chain([begin], cuts.range(begin..end).copied().filter(move |&cut| cut > begin))
+            .chain([end])
+            .tuple_windows()
+            .filter_map(move |(low, high)| content.get(low..high).filter(|piece| !piece.is_empty()).map(|piece| (piece, typography(Range { start: low, end: high }))))
+    };
+    let entity = match text.max_advance {
+        None if !content.contains('\n') && runs(Range { start: 0, end: content.len() }).all(|(_, (bold, italic))| !bold && !italic) => {
             let horizontal = match text.anchor {
                 Anchor::Start => TextHorizontalAlignment::Left,
                 Anchor::Middle => TextHorizontalAlignment::Center,
@@ -259,6 +259,14 @@ pub(crate) fn written(text: &rasm_drawing::text::Text, frame: Affine) -> (Entity
             })
         }
         _ => {
+            let width_factor = Some(width).filter(|&factor| !almost::equal_with(factor, 1.0, NOISE));
+            let oblique_angle = Some(slant.atan().to_degrees()).filter(|&angle| !almost::zero_with(angle, NOISE));
+            let formatted = |(piece, (bold, italic))| {
+                let font = (bold || italic).then(|| MTextFont::with_flags(style.true_type_font.clone(), bold, italic));
+                MTextSpan::new(piece, SpanProperties { font, width_factor, oblique_angle, ..SpanProperties::default() })
+            };
+            let paragraphs =
+                content.split('\n').filter_map(|line| content.substr_range(line)).map(|line| MTextParagraph { spans: runs(line).map(formatted).collect(), ..MTextParagraph::new() }).collect();
             let (attachment, insertion) = match vertical {
                 TextVerticalAlignment::Baseline => (TextVerticalAlignment::Top, local * Point::new(0.0, size)),
                 _ => (vertical, origin),

@@ -4,6 +4,7 @@ use core::panic::Location;
 use calamine::{Cell, CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range};
 use jiff::{SignedDuration, civil};
 use proptest::arbitrary::any;
+use proptest::collection::vec;
 use proptest::strategy::Strategy;
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, property_test};
 use rasm_workbooks::cells::Value;
@@ -74,17 +75,11 @@ fn cell_strategy() -> impl Strategy<Value = Data> {
 
 #[property_test]
 fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
-    #[strategy = 1_u32..5] height: u32,
-    #[strategy = 1_u32..5] width: u32,
     #[strategy = 0_u32..8] row_origin: u32,
     #[strategy = 0_u16..8] col_origin: u16,
-    #[strategy = proptest::collection::vec(cell_strategy(), 16)] pool: Vec<Data>,
+    #[strategy = (1_usize..5, 1_usize..5).prop_flat_map(|(height, width)| vec(vec(cell_strategy(), width), height))] rows: Vec<Vec<Data>>,
 ) -> proptest::test_runner::TestCaseResult {
-    let mut block = Range::new((7, 9), (6 + height, 8 + width));
-    let mut values = pool.into_iter();
-    (0..block.height()).for_each(|row| {
-        core::iter::zip(&mut block[row], &mut values).for_each(|(cell, value)| *cell = value);
-    });
+    let block = grid((7, 9), rows)?;
     let mut book = Workbook::new();
     writing::block(book.add_worksheet(), (row_origin, col_origin), &block)?;
     let loaded = xlsx_sheet(book.save_to_buffer()?)?;

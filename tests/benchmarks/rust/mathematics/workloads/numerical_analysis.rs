@@ -75,8 +75,7 @@ struct Probe {
 
 struct Moments {
     domain: NEVec<Domain>,
-    offsets: Vec<f64>,
-    exponents: Vec<f64>,
+    densities: Vec<(f64, f64)>,
     rate: f64,
 }
 
@@ -234,7 +233,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Profile::Smooth => 1.0_f64,
                 Profile::Peaked => 1.0e3,
             };
-            let exponents = Vec::from_fn(integrands, |index| 3.0_f64.mul_add(index as f64 / (integrands - 1) as f64, 1.0));
             Moments {
                 domain: must(
                     NEVec::try_from_vec(
@@ -247,15 +245,19 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     )
                     .or_refuse("quadrature domain holds a part"),
                 ),
-                offsets: exponents.iter().map(|&exponent| (exponent + 1.0).mul_add(rate.ln(), -exponent.ln_gamma().0)).collect(),
-                exponents,
+                densities: Vec::from_fn(integrands, |index| {
+                    let exponent = 3.0_f64.mul_add(index as f64 / (integrands - 1) as f64, 1.0);
+                    (exponent, (exponent + 1.0).mul_add(rate.ln(), -exponent.ln_gamma().0))
+                }),
                 rate,
             }
         },
         |moments| {
-            let density = |((&exponent, &offset), at): ((&f64, &f64), f64)| exponent.mul_add(at.ln(), moments.rate.mul_add(-at, offset)).exp();
             integrate(
-                |site| DVector::from_iterator(moments.exponents.len(), iter::zip(&moments.exponents, &moments.offsets).zip(iter::repeat(site[0])).map(density)),
+                |site| {
+                    let (log, shift) = (site[0].ln(), -site[0]);
+                    DVector::from_iterator(moments.densities.len(), moments.densities.iter().map(|&(exponent, offset)| exponent.mul_add(log, moments.rate.mul_add(shift, offset)).exp()))
+                },
                 moments.domain.clone(),
                 Settings { absolute: Some(as_const!(StrictlyPositiveFinite, 1.0e-9)), limit: const { NonZero::new(400).unwrap() }, .. },
                 |value: &f64| value.abs(),
@@ -263,8 +265,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         },
         |moments, integral| {
             let integral = integral.as_ref().map_err(Refused::joining("quadrature converges"))?;
-            Refused::equal(integral.estimate.len(), moments.exponents.len(), "quadrature answers every integrand")?;
-            iter::zip(integral.estimate.iter(), &moments.exponents).try_for_each(|(&actual, &exponent)| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
+            Refused::equal(integral.estimate.len(), moments.densities.len(), "quadrature answers every integrand")?;
+            iter::zip(integral.estimate.iter(), &moments.densities).try_for_each(|(&actual, &(exponent, _))| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
             Ok(digest(integral.estimate.iter().map(|value| value.to_le_bytes())))
         },
     ))

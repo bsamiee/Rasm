@@ -2,10 +2,10 @@ use core::f64::consts::{LOG2_E, TAU};
 use core::iter;
 use std::sync::LazyLock;
 
-use faer::linalg::cholesky::llt::factor::LltError;
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::cholesky::llt::factor::{LltError, LltRegularization, cholesky_in_place, cholesky_in_place_scratch};
 use faer::linalg::matmul::matmul;
-use faer::linalg::solvers::Llt;
-use faer::{Accum, Mat, MatMut, MatRef, Side, get_global_parallelism};
+use faer::{Accum, Mat, MatMut, MatRef, Spec, get_global_parallelism};
 use itertools::izip;
 use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView, Dyn, MatrixView2xX, Point2, U1};
 use nonempty_collections::NEVec;
@@ -65,7 +65,7 @@ pub struct Kriging {
     orthogonal: Mat<f64>,
     pub mut(self) drift: Polynomial,
     weights: Mat<f64>,
-    factor: Llt<f64>,
+    lower: Mat<f64>,
     upper: Mat<f64>,
     pub mut(self) likelihood: f64,
 }
@@ -230,27 +230,30 @@ impl Kriging {
         noise: Option<StrictlyPositiveFinite>,
         drift: DMatrix<u8>,
     ) -> Result<Self, NEVec<AnalysisError>> {
-        let Observations { sites, values, weights: observation_weights } = observations;
+        let Observations { sites, values, weights: observation_weights, .. } = observations;
         let (dimensions, points) = sites.shape();
         let terms = drift.ncols();
         [Input::Lengths.expects(dimensions, lengths.len()), Input::Exponents.expects(dimensions, drift.nrows()), observations.determines(terms)].into_iter().collect::<Validated<(), _>>().ok()?;
         let lengths = DVector::from_iterator(dimensions, lengths.iter().map(StrictlyPositiveFinite::get));
         let variance = variance.get();
         let nugget = noise.map_or_default(f64::from);
-        let mut covariance = Mat::zeros(points, points);
-        covariance.par_col_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(points)).enumerate().for_each(|(column, mut entries)| {
+        let mut lower = Mat::zeros(points, points);
+        lower.par_col_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(points)).enumerate().for_each(|(column, mut entries)| {
             entries[column] = variance + nugget / observation_weights[column];
             let anchor = sites.column(column);
             entries.iter_mut().enumerate().skip(column + 1).for_each(|(row, entry)| {
                 *entry = variance * correlation(kernel, &lengths, sites.column(row), anchor);
             });
         });
-        let factor = covariance.llt(Side::Lower).map_err(|LltError::NonPositivePivot { index }| AnalysisError::Point { breakdown: Breakdown::Kernel, point: index })?;
+        let parallelism = get_global_parallelism();
+        let mut scratch = MemBuffer::new(cholesky_in_place_scratch::<f64>(points, parallelism, Spec::default()));
+        cholesky_in_place(lower.as_mut(), LltRegularization::default(), parallelism, MemStack::new(&mut scratch), Spec::default())
+            .map_err(|LltError::NonPositivePivot { index }| AnalysisError::Point { breakdown: Breakdown::Kernel, point: index })?;
         let mut whitened = design(&drift, &sites.as_view())?;
-        factor.L().solve_lower_triangular_in_place(MatMut::from_column_major_slice_mut(whitened.as_mut_slice(), points, terms));
+        lower.solve_lower_triangular_in_place(MatMut::from_column_major_slice_mut(whitened.as_mut_slice(), points, terms));
         let basis = MatRef::from_column_major_slice(whitened.as_slice(), points, terms);
         let mut weights = Mat::from_fn(points, values.nrows(), |point, response| values[(response, point)]);
-        factor.L().solve_lower_triangular_in_place(weights.as_mut());
+        lower.solve_lower_triangular_in_place(weights.as_mut());
         let (orthogonal, upper, mut coefficients) = match terms {
             1 => {
                 let length = basis.norm_l2();
@@ -274,43 +277,51 @@ impl Kriging {
             .enumerate()
             .find(|&(_, (&pivot, column))| !pivot.is_finite() || pivot.abs() <= (f64::EPSILON * points as f64) * column.amax())
             .map_or(Ok(()), |(term, _)| Err(AnalysisError::Drift { term }))?;
-        matmul(weights.as_mut(), Accum::Add, orthogonal.as_ref(), coefficients.as_ref(), -1.0, get_global_parallelism());
+        matmul(weights.as_mut(), Accum::Add, orthogonal.as_ref(), coefficients.as_ref(), -1.0, parallelism);
         let log_determinant = |triangular: MatRef<'_, f64>| triangular.diagonal().column_vector().iter().map(|value| 2.0 * value.abs().ln()).sum::<f64>();
-        let determinants = log_determinant(factor.L()) + log_determinant(upper.as_ref());
+        let determinants = log_determinant(lower.as_ref()) + log_determinant(upper.as_ref());
         let likelihood = -0.5 * (values.nrows() as f64).mul_add(((points - terms) as f64).mul_add(TAU.ln(), determinants), weights.norm_l2().powi(2));
         upper.solve_upper_triangular_in_place(coefficients.as_mut());
         let coefficients = DMatrix::from_iterator(terms, values.nrows(), coefficients.col_iter().flat_map(|column| column.iter().copied()));
-        factor.L().transpose().solve_upper_triangular_in_place(weights.as_mut());
-        Ok(Self { sites: sites.clone(), lengths, variance, kernel, nugget, orthogonal, drift: Polynomial { exponents: drift, coefficients }, weights, factor, upper, likelihood })
+        lower.transpose().solve_upper_triangular_in_place(weights.as_mut());
+        Ok(Self { sites: sites.clone(), lengths, variance, kernel, nugget, orthogonal, drift: Polynomial { exponents: drift, coefficients }, weights, lower, upper, likelihood })
     }
 
     pub fn predict(&self, sites: DMatrixView<'_, f64>) -> Result<Vec<Prediction<f64>>, NEVec<AnalysisError>> {
-        let dimensions = self.sites.nrows();
+        let (dimensions, samples) = self.sites.shape();
         iter::once(Input::Sites.expects(dimensions, sites.nrows())).chain(refused_sites(&sites, |coordinate: &f64| coordinate.is_finite())).collect::<Validated<(), _>>().ok()?;
-        let mut cross = Mat::zeros(self.sites.ncols(), sites.ncols());
-        cross.par_col_iter_mut().with_min_len(TASK_EVALUATIONS.div_ceil(self.sites.ncols())).zip(sites.par_column_iter()).for_each(|(entries, query)| {
-            iter::zip(entries.iter_mut(), self.sites.column_iter()).for_each(|(entry, known)| *entry = self.variance * correlation(self.kernel, &self.lengths, known, query));
-        });
-        let basis = design(&self.drift.exponents, &sites)?;
-        let mut gap = MatRef::from_column_major_slice(basis.as_slice(), basis.nrows(), basis.ncols()).transpose().to_owned();
         let coefficients = &self.drift.coefficients;
-        let mut means = MatRef::from_column_major_slice(coefficients.as_slice(), coefficients.nrows(), coefficients.ncols()).transpose() * &gap;
+        let (queries, terms, responses) = (sites.ncols(), coefficients.nrows(), coefficients.ncols());
+        let trend = MatRef::from_column_major_slice(coefficients.as_slice(), terms, responses).transpose();
+        let stride = TASK_EVALUATIONS.div_ceil(samples);
+        let capacity = samples.max(stride);
+        let mut cross = Mat::zeros(samples, queries.min(capacity));
+        let mut means = Mat::zeros(responses, queries);
+        let mut variance = DVector::zeros(queries);
         let parallelism = get_global_parallelism();
-        matmul(means.as_mut(), Accum::Add, self.weights.transpose(), cross.as_ref(), 1.0, parallelism);
-        self.factor.L().solve_lower_triangular_in_place(cross.as_mut());
-        self.upper.transpose().solve_lower_triangular_in_place(gap.as_mut());
-        matmul(gap.as_mut(), Accum::Add, self.orthogonal.transpose(), cross.as_ref(), -1.0, parallelism);
-        let variance = DVector::from_iterator(
-            sites.ncols(),
-            iter::zip(cross.col_iter(), gap.col_iter()).map(|(cross, gap)| {
-                let (known, drift) = (cross.norm_l2(), gap.norm_l2());
-                drift.mul_add(drift, known.mul_add(-known, self.variance)).max(0.0)
-            }),
-        );
-        let noise = DVector::repeat(sites.ncols(), self.nugget);
-        Ok(means
-            .row_iter()
-            .map(|mean| Prediction { mean: DVector::from_iterator(sites.ncols(), mean.iter().copied()), variance: variance.clone(), noise: noise.clone(), freedom: f64::INFINITY })
-            .collect())
+        (0..queries).step_by(capacity).try_for_each(|start| {
+            let width = capacity.min(queries - start);
+            let sites = sites.columns(start, width);
+            let mut cross = cross.subcols_mut(0, width);
+            cross.as_mut().par_col_iter_mut().with_min_len(stride).zip(sites.par_column_iter()).for_each(|(entries, query)| {
+                iter::zip(entries.iter_mut(), self.sites.column_iter()).for_each(|(entry, known)| *entry = self.variance * correlation(self.kernel, &self.lengths, known, query));
+            });
+            let mut basis = design(&self.drift.exponents, &sites)?;
+            let mut gap = MatMut::from_column_major_slice_mut(basis.as_mut_slice(), width, terms).transpose_mut();
+            let mut means = means.subcols_mut(start, width);
+            matmul(means.as_mut(), Accum::Replace, trend, gap.as_ref(), 1.0, parallelism);
+            matmul(means.as_mut(), Accum::Add, self.weights.transpose(), cross.as_ref(), 1.0, parallelism);
+            self.lower.solve_lower_triangular_in_place(cross.as_mut());
+            self.upper.transpose().solve_lower_triangular_in_place(gap.as_mut());
+            matmul(gap.as_mut(), Accum::Add, self.orthogonal.transpose(), cross.as_ref(), -1.0, parallelism);
+            izip!(&mut variance.as_mut_slice()[start..start + width], cross.col_iter(), gap.col_iter()).for_each(|(variance, cross, gap)| {
+                let known = cross.norm_l2();
+                let drift = gap.norm_l2();
+                *variance = drift.mul_add(drift, known.mul_add(-known, self.variance)).max(0.0);
+            });
+            Ok::<_, AnalysisError>(())
+        })?;
+        let noise = DVector::repeat(queries, self.nugget);
+        Ok(means.row_iter().map(|mean| Prediction { mean: DVector::from_iterator(queries, mean.iter().copied()), variance: variance.clone(), noise: noise.clone(), freedom: f64::INFINITY }).collect())
     }
 }

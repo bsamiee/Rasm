@@ -54,81 +54,108 @@ pub struct Filtered {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn filter<I>(series: &Series, stages: I, direction: Direction) -> Result<Series, SpectraError>
-where I: IntoIterator<Item: Borrow<Stage>> {
-    fn run<'sample>(chain: &mut [DirectForm2Transposed<f64>], samples: impl Iterator<Item = &'sample mut f64>) {
-        samples.for_each(|sample| *sample = chain.iter_mut().fold(*sample, |signal, section| section.run(signal)));
-    }
-    let sections = cascade(series.rate, stages)?;
-    let mut chain = sections.iter().copied().map(DirectForm2Transposed::<f64>::new).collect::<Vec<_>>();
-    let signal = &*series.samples;
-    let length = signal.len();
-    let mut one_way = |stride| {
-        let mut output = signal.to_owned();
-        run(&mut chain, output.slice_axis_mut(Axis(0), Slice::new(0, None, stride)).iter_mut());
-        output
-    };
-    let filtered = match direction {
-        Direction::Forward => one_way(1),
-        Direction::Reverse => one_way(-1),
-        Direction::ZeroPhase => {
-            let radius = |&Coefficients { a1, a2, .. }: &Coefficients<f64>| match a1.mul_add(a1, -4.0 * a2) {
-                discriminant if discriminant < 0.0 => a2.sqrt(),
-                discriminant => a1.abs().midpoint(discriminant.sqrt()),
-            };
-            let decay = match sections.iter().map(radius).max_by(f64::total_cmp) {
-                Some(radius) if radius < 1.0 => f64::EPSILON.log(radius).ceil(),
-                Some(_) => f64::INFINITY,
-                None => 0.0,
-            };
-            let pad = (decay + (sections.len() * 2) as f64).to_int_saturating::<usize>().min(length - 1);
-            let reflect = |edge: f64, &sample: &f64| 2.0_f64.mul_add(edge, -sample);
-            let extended = signal
-                .iter()
-                .skip(1)
-                .take(pad)
-                .rev()
-                .map(|sample| reflect(signal[0], sample))
-                .chain(signal.iter().copied())
-                .chain(signal.iter().rev().skip(1).take(pad).map(|sample| reflect(signal[length - 1], sample)));
-            let mut output = Array1::from_iter(extended);
-            let steady = |states: &mut [DirectForm2Transposed<f64>], edge| {
-                _ = iter::zip(&sections, states).fold(edge, |input, (&Coefficients { a1, a2, b0, b1, b2 }, section)| {
-                    let level = input * (b0 + b1 + b2) / (1.0 + a1 + a2);
-                    (section.s1, section.s2) = (b0.mul_add(-input, level), b2.mul_add(input, -a2 * level));
-                    level
-                });
-            };
-            steady(&mut chain, output[0]);
-            run(&mut chain, output.iter_mut());
-            steady(&mut chain, output[length + 2 * pad - 1]);
-            run(&mut chain, output.iter_mut().rev());
-            output.slice_axis_move(Axis(0), Slice::from(pad..pad + length))
-        }
-    };
-    Samples::try_new(filtered).map(|samples| Series { rate: series.rate, samples })
+#[derive(Debug)]
+pub struct Cascade {
+    rate: Rate,
+    sections: Vec<Coefficients<f64>>,
 }
 
-pub fn response<F, I>(rate: Rate, frequencies: F, stages: I, direction: Direction) -> Result<Array1<Complex<f64>>, SpectraError>
-where
-    F: IntoIterator<Item: Borrow<Frequency>>,
-    I: IntoIterator<Item: Borrow<Stage>>,
-{
-    let sections = cascade(rate, stages)?;
-    Ok(frequencies
-        .into_iter()
-        .map(|frequency| {
-            let frequency = frequency.borrow().get::<hertz>();
-            let sampling = rate.get::<hertz>();
-            let gain = gain(&sections, frequency.abs().rem_euclid(sampling).copysign(frequency) / sampling);
-            match direction {
-                Direction::Forward => gain,
-                Direction::Reverse => gain.conj(),
-                Direction::ZeroPhase => Complex::from(gain.norm_sqr()),
-            }
-        })
-        .collect())
+impl Cascade {
+    pub fn new(rate: Rate, stages: impl IntoIterator<Item: Borrow<Stage>>) -> Result<Self, SpectraError> { Ok(Self { rate, sections: cascade(rate, stages)? }) }
+
+    pub fn stream(&self) -> impl FnMut(f64) -> f64 + use<> {
+        let mut states = self.sections.iter().copied().map(DirectForm2Transposed::<f64>::new).collect::<Vec<_>>();
+        move |input| run(&mut states, input)
+    }
+
+    pub fn apply(&self, signal: &Samples, direction: Direction) -> Result<Series, SpectraError> {
+        let one_way = |stride| {
+            let mut output = signal.clone().into_inner();
+            let mut step = self.stream();
+            output.slice_axis_mut(Axis(0), Slice::new(0, None, stride)).iter_mut().for_each(|sample| *sample = step(*sample));
+            output
+        };
+        let output = match direction {
+            Direction::Forward => one_way(1),
+            Direction::Reverse => one_way(-1),
+            Direction::ZeroPhase => self.zero_phase(signal),
+        };
+        Samples::try_new(output).map(|samples| Series { rate: self.rate, samples })
+    }
+
+    pub fn response(&self, frequencies: impl IntoIterator<Item: Borrow<Frequency>>, direction: Direction) -> Array1<Complex<f64>> {
+        frequencies
+            .into_iter()
+            .map(|frequency| {
+                let gain = gain(&self.sections, self.rate.cycles(*frequency.borrow()));
+                match direction {
+                    Direction::Forward => gain,
+                    Direction::Reverse => gain.conj(),
+                    Direction::ZeroPhase => Complex::from(gain.norm_sqr()),
+                }
+            })
+            .collect()
+    }
+
+    fn zero_phase(&self, signal: &Samples) -> Array1<f64> {
+        let radius = self
+            .sections
+            .iter()
+            .map(|&Coefficients { a1, a2, .. }| match a1.mul_add(a1, -4.0 * a2) {
+                discriminant if discriminant < 0.0 => a2.sqrt(),
+                discriminant => a1.abs().midpoint(discriminant.sqrt()),
+            })
+            .max_by(f64::total_cmp);
+        let decay = match radius {
+            Some(radius) if radius < 1.0 => f64::EPSILON.log(radius).ceil(),
+            Some(_) => f64::INFINITY,
+            None => 0.0,
+        };
+        let length = signal.len();
+        let pad = (decay + (self.sections.len() * 2) as f64).to_int_saturating::<usize>().min(length - 1);
+        let reflect = |edge, sample| 2.0_f64.mul_add(edge, -sample);
+        let mut output = signal
+            .iter()
+            .skip(1)
+            .take(pad)
+            .rev()
+            .map(|&sample| reflect(signal[0], sample))
+            .chain(signal.iter().copied())
+            .chain(signal.iter().rev().skip(1).take(pad).map(|&sample| reflect(signal[length - 1], sample)))
+            .collect::<Vec<_>>();
+        let mut states = self.sections.iter().copied().map(DirectForm2Transposed::<f64>::new).collect::<Vec<_>>();
+        let steady = |chain: &mut [DirectForm2Transposed<f64>], edge| {
+            _ = iter::zip(&self.sections, chain).fold(edge, |input, (&Coefficients { a1, a2, b0, b1, b2 }, section)| {
+                let level = input * (b0 + b1 + b2) / (1.0 + a1 + a2);
+                (section.s1, section.s2) = (b0.mul_add(-input, level), b2.mul_add(input, -a2 * level));
+                level
+            });
+        };
+        steady(&mut states, output[0]);
+        output.iter_mut().for_each(|sample| *sample = run(&mut states, *sample));
+        steady(&mut states, output[length + 2 * pad - 1]);
+        output.iter_mut().rev().for_each(|sample| *sample = run(&mut states, *sample));
+        output.copy_within(pad..pad + length, 0);
+        output.truncate(length);
+        output.shrink_to_fit();
+        output.into()
+    }
 }
+
+pub fn filter(series: &Series, stages: impl IntoIterator<Item: Borrow<Stage>>, direction: Direction) -> Result<Series, SpectraError> {
+    Cascade::new(series.rate, stages)?.apply(&series.samples, direction)
+}
+
+pub fn response(
+    rate: Rate,
+    frequencies: impl IntoIterator<Item: Borrow<Frequency>>,
+    stages: impl IntoIterator<Item: Borrow<Stage>>,
+    direction: Direction,
+) -> Result<Array1<Complex<f64>>, SpectraError> {
+    Ok(Cascade::new(rate, stages)?.response(frequencies, direction))
+}
+
+fn run(states: &mut [DirectForm2Transposed<f64>], input: f64) -> f64 { states.iter_mut().fold(input, |sample, section| section.run(sample)) }
 
 pub fn bands(fraction: NonZero<u8>, span: Band) -> Result<Vec<Band>, SpectraError> {
     let (reference, octave) = (3.0, 0.3);
@@ -144,15 +171,15 @@ pub fn bands(fraction: NonZero<u8>, span: Band) -> Result<Vec<Band>, SpectraErro
 }
 
 pub fn bank(series: &Series, fraction: NonZero<u8>, span: Band, order: NonZero<u8>, direction: Direction) -> Result<Vec<Filtered>, SpectraError> {
-    bands(fraction, span)?
+    let cascades = bands(fraction, span)?
+        .into_iter()
+        .map(|band| Cascade::new(series.rate, [Stage::Butterworth { pass: Pass::Band(band), order }]).map(|cascade| (band, cascade)))
+        .collect::<Result<Vec<_>, _>>()?;
+    cascades
         .into_par_iter()
-        .map(|band| {
-            filter(series, [Stage::Butterworth { pass: Pass::Band(band), order }], direction).map(|series| Filtered {
-                band,
-                energy: series.samples.dot(&*series.samples) / series.rate.get::<hertz>(),
-                series,
-            })
-        })
+        .map(|(band, cascade)| cascade.apply(&series.samples, direction).map(|series| Filtered { band, energy: series.samples.dot(&*series.samples) / series.rate.get::<hertz>(), series }))
+        .collect::<Vec<_>>()
+        .into_iter()
         .collect()
 }
 

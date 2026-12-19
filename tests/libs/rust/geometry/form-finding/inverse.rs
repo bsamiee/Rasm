@@ -1,11 +1,12 @@
-use core::iter;
 use core::range::RangeInclusive;
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use bounded_integer::BoundedU32;
-use nalgebra::{Isometry3, Point3, UnitQuaternion, Vector2, Vector3, matrix};
+use nalgebra::{Isometry3, Point3, RealField, UnitQuaternion, Vector2, Vector3, matrix};
 use nlopt::Algorithm;
 use nonempty_collections::{NEBTreeMap, nebtm};
+use num_dual::{DualNum, hessian, second_derivative};
 use rasm_form_finding::inverse::{Goal, Measure, optima};
 use rasm_form_finding::{Network, Node};
 use rasm_optimization::nonlinear::{Optimizer, Settings};
@@ -14,7 +15,7 @@ use rstest::rstest;
 use typed_floats::as_const;
 
 use crate::errors::Failure;
-use crate::star_network;
+use crate::fixtures::{nodal_residuals, star_network};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,37 +34,43 @@ const TENT_SUPPORTS: [Point3<f64>; 4] = [Point3::new(-1.0, -1.0, 0.0), Point3::n
 const TENT_LOAD: Vector3<f64> = Vector3::new(0.4, -0.2, -3.0);
 const UNIFORM_TENT_CENTER: Point3<f64> = Point3::new(0.05, -0.025, -0.375);
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Left,
+    Right,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn reference_geometry(densities: Vector2<f64>) -> (Point3<f64>, [f64; 4], [f64; 4]) {
+fn reference_geometry<T>(densities: Vector2<T>) -> (Point3<T>, [T; 4], [T; 4])
+where T: DualNum<Primitive = f64> + RealField + Copy {
     let weights = [densities.x, densities.y, densities.y, densities.x];
-    let weighted_supports = iter::zip(TENT_SUPPORTS, weights).map(|(support, weight)| support.coords * weight).sum::<Vector3<f64>>();
-    let center = Point3::from((weighted_supports + TENT_LOAD) / weights.into_iter().sum::<f64>());
-    let lengths = TENT_SUPPORTS.map(|support| (center - support).norm());
-    let forces = core::array::from_fn(|index| weights[index] * lengths[index]);
+    let supports = TENT_SUPPORTS.map(|support| support.map(T::from));
+    let weighted_supports = iter::zip(supports, weights).map(|(support, weight)| support.coords * weight).sum::<Vector3<T>>();
+    let center = Point3::from((weighted_supports + TENT_LOAD.map(T::from)) / weights.into_iter().sum::<T>());
+    let lengths = supports.map(|support| (center - support).norm());
+    let forces = core::array::from_fn(|edge| weights[edge] * lengths[edge]);
     (center, lengths, forces)
 }
 
-fn reference_cost(densities: Vector2<f64>, goals: &[Goal]) -> f64 {
+fn reference_cost<T>(densities: Vector2<T>, goals: &[Goal]) -> T
+where T: DualNum<Primitive = f64> + RealField + Copy {
     let (center, lengths, forces) = reference_geometry(densities);
     goals
         .iter()
-        .map(|goal| {
-            let squared = match goal.measure {
-                Measure::Position { target, .. } => (center - target).norm_squared(),
-                Measure::Plane { plane, .. } => (center.coords - plane.translation.vector).dot(&(plane.rotation * Vector3::z())).powi(2),
+        .map(|&Goal { weight, measure }| {
+            let squared = match measure {
+                Measure::Position { target, .. } => (center - target.map(T::from)).norm_squared(),
+                Measure::Plane { plane, .. } => {
+                    let normal = (plane.rotation * Vector3::z()).map(T::from);
+                    (center.coords - plane.translation.vector.map(T::from)).dot(&normal).powi(2)
+                }
                 Measure::Length { edge, target } => (lengths[edge] - target).powi(2),
                 Measure::Force { edge, target } => (forces[edge] - target).powi(2),
             };
-            goal.weight * squared
+            squared * weight
         })
         .sum()
-}
-
-fn directional_derivative(densities: Vector2<f64>, direction: Vector2<f64>, goals: &[Goal]) -> f64 {
-    let step = 1.0e-6;
-    let delta = direction * step;
-    (reference_cost(densities + delta, goals) - reference_cost(densities - delta, goals)) / (2.0 * step)
 }
 
 fn inclined_plane(center: Point3<f64>, offset: f64) -> Isometry3<f64> {
@@ -81,16 +88,17 @@ fn every_measure_recovers_known_density_and_is_stationary_at_nonzero_residual(#[
     let goals = [(2.0, -0.1), (1.0, 0.2)].map(|(weight, offset)| Goal { weight, measure: measure(offset) });
     let network = star_network(TENT_SUPPORTS, TENT_LOAD)?;
     let bounds = Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?;
-    let space = NEBTreeMap::new("all", bounds);
-    let outcomes = Failure::start_outcomes::<_, 2>(optima(&network, &goals, &space, &["all"; TENT_SUPPORTS.len()], matrix![1.0, 4.5].as_view(), &LBFGS)?)?;
+    let space = NEBTreeMap::new((), bounds);
+    let outcomes = Failure::start_outcomes::<_, 2>(optima(&network, &goals, &space, &[(); TENT_SUPPORTS.len()], matrix![1.0, 4.5].as_view(), &LBFGS)?)?;
     outcomes.into_iter().try_for_each(|outcome| -> Result<(), Failure> {
         let optimum = outcome?;
         let density = optimum.solution.point[0];
         assert_abs_diff_eq!(density, 2.0, epsilon = 1.0e-6);
         assert_abs_diff_eq!(optimum.solution.objective, expected_cost, epsilon = 1.0e-12);
-        let densities = Vector2::repeat(density);
-        assert_abs_diff_eq!(reference_cost(densities, &goals), optimum.solution.objective, epsilon = 1.0e-12);
-        assert_abs_diff_eq!(directional_derivative(densities, Vector2::repeat(1.0), &goals), 0.0, epsilon = 1.0e-7);
+        let (cost, slope, curvature) = second_derivative(|at| reference_cost(Vector2::repeat(at), &goals), density);
+        assert_abs_diff_eq!(cost, optimum.solution.objective, epsilon = 1.0e-12);
+        assert_abs_diff_eq!(slope, 0.0, epsilon = 1.0e-7);
+        assert!(curvature > 0.0);
         assert_abs_diff_eq!(optimum.form.positions[TENT_SUPPORTS.len()].coords.as_slice(), UNIFORM_TENT_CENTER.coords.as_slice(), epsilon = 1.0e-6);
         Ok(())
     })
@@ -108,8 +116,9 @@ fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> R
         Goal { weight: 0.5, measure: Measure::Force { edge: 1, target: forces[1] } },
     ];
     let bounds = Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?;
-    let space = nebtm! {"left" => bounds, "right" => bounds};
-    let [optimum] = Failure::start_outcomes(optima(&network, &goals, &space, &["left", "right", "right", "left"], matrix![1.5; 4.5].as_view(), &LBFGS)?)?;
+    let space = nebtm! {Group::Left => bounds, Group::Right => bounds};
+    let groups = [Group::Left, Group::Right, Group::Right, Group::Left];
+    let [optimum] = Failure::start_outcomes(optima(&network, &goals, &space, &groups, matrix![1.5; 4.5].as_view(), &LBFGS)?)?;
     let optimum = optimum?;
     let densities = Vector2::new(optimum.solution.point[0], optimum.solution.point[1]);
     assert_abs_diff_eq!(densities.as_slice(), expected_densities.as_slice(), epsilon = 1.0e-6);
@@ -117,8 +126,15 @@ fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> R
     assert_abs_diff_eq!(optimum.form.positions[TENT_SUPPORTS.len()].coords.as_slice(), center.coords.as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.form.lengths.as_slice(), lengths.as_slice(), epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.form.forces.as_slice(), forces.as_slice(), epsilon = 1.0e-6);
-    let slopes = [Vector2::x(), Vector2::y()].map(|direction| directional_derivative(densities, direction, &goals));
+    let (cost, slopes, curvature) = hessian(|at| reference_cost(at, &goals), &densities);
+    assert_abs_diff_eq!(cost, optimum.solution.objective, epsilon = 1.0e-12);
     assert_abs_diff_eq!(slopes.as_slice(), [0.0; 2].as_slice(), epsilon = 1.0e-7);
+    assert_matches!(curvature.cholesky(), Some(_));
+    let residuals = nodal_residuals(&network, &optimum.form);
+    assert_abs_diff_eq!(residuals.column(TENT_SUPPORTS.len()).norm(), 0.0, epsilon = 1.0e-10);
+    residuals.column_iter().zip(&optimum.form.reactions).for_each(|(expected, actual)| {
+        assert_abs_diff_eq!((expected - actual).norm(), 0.0, epsilon = 1.0e-10);
+    });
     Ok(())
 }
 
@@ -130,12 +146,16 @@ fn collapsed_edge_goals_have_zero_directional_derivative() -> Result<(), Failure
         weight: 1.0,
         measure: Measure::Force { edge: 0, target: 2.0 },
     }];
-    let space = NEBTreeMap::new("all", Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?);
-    let [optimum] = Failure::start_outcomes(optima(&network, &goals, &space, &["all"; 2], matrix![1.0].as_view(), &LBFGS)?)?;
+    let space = NEBTreeMap::new((), Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?);
+    let [optimum] = Failure::start_outcomes(optima(&network, &goals, &space, &[(); 2], matrix![1.0].as_view(), &LBFGS)?)?;
     let optimum = optimum?;
     assert_abs_diff_eq!(optimum.solution.point[0], 2.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.solution.objective, 5.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(optimum.form.lengths[0], 0.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(optimum.form.forces[0], 0.0, epsilon = 1.0e-12);
+    let (cost, slope, curvature) = second_derivative(|density| (density.recip() - 0.5).powi(2) + 5.0, optimum.solution.point[0]);
+    assert_abs_diff_eq!(cost, optimum.solution.objective, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(slope, 0.0, epsilon = 1.0e-7);
+    assert!(curvature > 0.0);
     Ok(())
 }

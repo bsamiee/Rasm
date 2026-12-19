@@ -64,7 +64,6 @@ console  = [
 ]
 process  = [
     "dep:bstr",
-    "dep:derive_more",
     "dep:futures",
     "dep:nix",
     "dep:opentelemetry-semantic-conventions",
@@ -75,8 +74,8 @@ process  = [
     "dep:tokio",
     "dep:tracing",
     "dep:windows",
-    "derive_more/deref_mut",
     "nix/event",
+    "nix/poll",
     "nix/signal",
     "tokio/io-util",
     "tokio/macros",
@@ -86,7 +85,21 @@ process  = [
     "tokio/sync",
     "tokio/time",
 ]
-settings = ["command", "dep:annotate-snippets", "dep:serde_core", "dep:serde_path_to_error", "dep:toml", "dep:validated", "dep:yoke"]
+settings = [
+    "dep:annotate-snippets",
+    "dep:camino",
+    "dep:clap",
+    "dep:fs-err",
+    "dep:futures",
+    "dep:nonempty-collections",
+    "dep:serde_core",
+    "dep:serde_path_to_error",
+    "dep:sysexits",
+    "dep:thiserror",
+    "dep:toml",
+    "dep:validated",
+    "dep:yoke",
+]
 stdio    = ["dep:nix", "dep:rustix", "dep:tokio", "dep:tokio-util", "nix/fs", "nix/ioctl", "tokio/io-std", "tokio/net"]
 tui      = [
     "command",

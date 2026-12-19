@@ -29,8 +29,7 @@ enum Placement {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LATITUDE: f64 = 40.0;
-const LONGITUDE: f64 = 3.0;
+const ORIGIN: [f64; 2] = [3.0, 40.0];
 const SEMI_AXES: [f64; 2] = [0.5, 0.4];
 const MERIDIAN_EASTING: f64 = 500_000.0;
 const MERIDIAN_SCALE: f64 = 0.9996;
@@ -51,10 +50,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         [10_000, 1_000_000],
         |points| Id::new("scale-factors", "utm", Size::new(points, "points")),
         |points| {
-            let position = must(Position::try_new(Angle::new::<degree>(LATITUDE), Angle::new::<degree>(LONGITUDE)));
-            let projection = must(Crs::universal(position).projection(Context::default()));
+            let projection = must(Crs::universal(position()).projection(Context::default()));
             let mut rng = ChaCha8Rng::seed_from_u64(points);
-            let grid = (0..points)
+            let grid = (0..must(usize::try_from(points)))
                 .map(|index| {
                     let easting = match index % 100 {
                         0 => MERIDIAN_EASTING,
@@ -65,7 +63,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .collect_vec();
             (projection, grid)
         },
-        |(projection, grid)| grid.iter().map(|&point| projection.factors(point)).collect::<Result<Vec<_>, _>>(),
+        |(projection, grid)| {
+            let mut factors = Vec::with_capacity(grid.len());
+            grid.iter().try_for_each(|&point| projection.factors(point).map(|factor| factors.push(factor))).map(|()| factors)
+        },
         |(projection, grid), found| {
             let found = found.as_ref().or_refuse("scale factors")?;
             Refused::equal(found.len(), grid.len(), "one factor set per grid point")?;
@@ -99,15 +100,19 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         iproduct!(Placement::VARIANTS, [100_u32, 10_000]),
         |(&placement, vertices)| Id::new("survey", placement.into(), Size::new(u64::from(vertices), "vertices")),
         |(&placement, vertices)| {
-            let (meridian, ranges) = match placement {
-                Placement::Plain => (LONGITUDE, vec![(0..=vertices - 1, 0.0)]),
-                Placement::Antimeridian => (180.0, vec![(vertices / 4..=3 * vertices / 4, 0.0), (3 * vertices / 4..=vertices + vertices / 4, -360.0)]),
+            let [center_longitude, center_latitude] = ORIGIN;
+            let (meridian, first, wrapped) = match placement {
+                Placement::Plain => (center_longitude, 0..=vertices - 1, None),
+                Placement::Antimeridian => (180.0, vertices / 4..=3 * vertices / 4, Some(3 * vertices / 4..=vertices + vertices / 4)),
             };
             let vertex = |index, shift| {
                 let (sin, cos) = (TAU * f64::from(index) / f64::from(vertices)).sin_cos();
-                (SEMI_AXES[0].mul_add(cos, meridian + shift), SEMI_AXES[1].mul_add(sin, LATITUDE))
+                (SEMI_AXES[0].mul_add(cos, meridian + shift), SEMI_AXES[1].mul_add(sin, center_latitude))
             };
-            let rings = ranges.into_iter().map(|(indices, shift)| Polygon::new(indices.map(|index| vertex(index, shift)).collect::<LineString<_>>(), Vec::new())).collect();
+            let rings = iter::once((first, 0.0))
+                .chain(wrapped.map(|range| (range, -360.0)))
+                .map(|(indices, shift)| Polygon::new(indices.map(|index| vertex(index, shift)).collect::<LineString<_>>(), Vec::new()))
+                .collect();
             let geodesic = Geodesic::wgs84();
             let mut polygon = PolygonArea::new(&geodesic, Winding::CounterClockwise);
             (0..vertices).map(|index| vertex(index, 0.0)).for_each(|(longitude, latitude)| polygon.add_point(latitude, longitude));
@@ -130,4 +135,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|courses| digest(courses.flatten().map(f64::to_le_bytes)))
         },
     ))
+}
+
+pub(super) fn position() -> Position {
+    let [longitude, latitude] = ORIGIN.map(Angle::new::<degree>);
+    must(Position::try_new(latitude, longitude))
 }

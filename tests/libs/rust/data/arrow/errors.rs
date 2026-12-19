@@ -6,9 +6,8 @@ use rasm_arrow::RecordError;
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
-    Tables(RecordError),
+    Record(RecordError),
     Arrow(ArrowError),
     Parquet(ParquetError),
     Jiff(jiff::Error),
-    SerdeArrow(serde_arrow::Error),
 }

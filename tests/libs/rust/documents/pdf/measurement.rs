@@ -6,7 +6,7 @@ use approx::assert_relative_eq;
 use hayro_syntax::object::dict::keys;
 use kurbo::{Affine, Point, Rect, Size};
 use linesweeper::FillRule;
-use lopdf::{Dictionary, Object, dictionary, text_string};
+use pdf_writer::{Array, Dict, Name, Pdf, Ref, TextStr};
 use rasm_drawing::Placement;
 use rasm_drawing::pages::{Page, Scale, Viewport};
 use rasm_drawing::regions::Region;
@@ -19,23 +19,30 @@ use uom::si::length::{Units, foot, meter, point_computer};
 use uom::si::ratio::ratio;
 
 use crate::errors::Failure;
-use crate::fixtures::{TOLERANCE, base_options, filled_layer, point_unit, raw_pages, serialize};
+use crate::fixtures::{RAW_SIZE, TOLERANCE, base_options, filled_layer, point_unit, raw_pages};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn with_viewports<const N: usize>(viewports: [Dictionary; N]) -> Result<Document, Failure> {
-    let (mut structure, [page]) = raw_pages([b""])?;
-    structure.get_dictionary_mut(page)?.set(keys::VP, viewports.map(Object::Dictionary).to_vec());
-    serialize(structure)
+fn with_viewports(write: impl Fn(&mut Array<'_>)) -> Result<Document, Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| write(&mut page.insert(Name(keys::VP)).array()))?;
+    pdf.catalog(ids.bump()).pages(tree);
+    Ok(Document::new(pdf.finish(), None)?)
 }
 
-fn format_entry(unit: &str, factor: f64) -> Vec<Object> { vec![dictionary! { keys::U => text_string(unit), keys::C => factor }.into()] }
-
-fn rectilinear(bounds: [impl Into<Object>; 4], mut measure: Dictionary) -> Dictionary {
-    measure.set(keys::SUBTYPE, "RL");
-    dictionary! { keys::BBOX => bounds.map(Into::<Object>::into).to_vec(), keys::MEASURE => measure }
+fn rectilinear(viewports: &mut Array<'_>, bounds: [f32; 4], name: Option<&str>, write: impl FnOnce(&mut Dict<'_>)) {
+    let mut viewport = viewports.push().dict();
+    viewport.insert(Name(keys::BBOX)).array().items(bounds);
+    name.iter().for_each(|name| {
+        viewport.pair(Name(keys::NAME), TextStr(name));
+    });
+    let mut measure = viewport.insert(Name(keys::MEASURE)).dict();
+    measure.pair(Name(keys::SUBTYPE), Name(b"RL"));
+    write(&mut measure);
 }
 
+fn number_format(measure: &mut Dict<'_>, axis: &[u8], unit: &str, factor: f32) { measure.insert(Name(axis)).array().push().dict().pair(Name(keys::U), TextStr(unit)).pair(Name(keys::C), factor); }
 #[rstest]
 #[case::metric(None, Length::new::<meter>(1.0))]
 #[case::feet(Some(Units::foot), Length::new::<foot>(1.0))]
@@ -70,16 +77,17 @@ fn measures_round_trips_authored_viewport_scale_and_model_transform(#[case] sele
 
 #[test]
 fn measures_handles_anisotropic_y_scale_axis_flip_and_locate_topmost_overlap() -> Result<(), Failure> {
-    let mut back_vp = rectilinear([0.0, 0.0, 200.0, 100.0], dictionary! {
-        keys::R => text_string("1:1"),
-        keys::X => format_entry("m", 0.5),
-        keys::Y => format_entry("mm", 2000.0),
-        keys::CYX => Object::from(0.001),
-    });
-    let mut front_flipped_vp = rectilinear([100.0, 100.0, 20.0, 20.0], dictionary! { keys::X => format_entry("m", 1.0), keys::O => [100.0, 100.0].map(Object::from).to_vec() });
-    back_vp.set(keys::NAME, text_string("Back"));
-    front_flipped_vp.set(keys::NAME, text_string("Front"));
-    let doc = with_viewports([back_vp, front_flipped_vp])?;
+    let doc = with_viewports(|viewports| {
+        rectilinear(viewports, [0.0, 0.0, 200.0, 100.0], Some("Back"), |measure| {
+            measure.pair(Name(keys::R), TextStr("1:1")).pair(Name(keys::CYX), 0.001_f32);
+            number_format(measure, keys::X, "m", 0.5);
+            number_format(measure, keys::Y, "mm", 2000.0);
+        });
+        rectilinear(viewports, [100.0, 100.0, 20.0, 20.0], Some("Front"), |measure| {
+            measure.insert(Name(keys::O)).array().items([100.0_f32; 2]);
+            number_format(measure, keys::X, "m", 1.0);
+        });
+    })?;
 
     let found = measures(&doc, 0)?;
     assert_eq!(found.len(), 2);
@@ -106,8 +114,7 @@ fn measures_handles_anisotropic_y_scale_axis_flip_and_locate_topmost_overlap() -
 
 #[test]
 fn measures_refuses_unknown_unit_string() -> Result<(), Failure> {
-    let bad_vp = rectilinear([0.0, 0.0, 100.0, 100.0], dictionary! { keys::X => format_entry("furlongs", 1.0) });
-    let doc = with_viewports([bad_vp])?;
+    let doc = with_viewports(|viewports| rectilinear(viewports, [0.0, 0.0, 100.0, 100.0], None, |measure| number_format(measure, keys::X, "furlongs", 1.0)))?;
     assert_matches!(
         measures(&doc, 0),
         Err(PdfError::Refused(errors)) if matches!(
@@ -120,8 +127,13 @@ fn measures_refuses_unknown_unit_string() -> Result<(), Failure> {
 
 #[test]
 fn measures_honors_explicit_cyx_conversion_between_axis_units() -> Result<(), Failure> {
-    let measured = rectilinear([0, 0, 200, 100], dictionary! { keys::X => format_entry("m", 0.5), keys::Y => format_entry("ft", 10.0), keys::CYX => 0.305 });
-    let document = with_viewports([measured])?;
+    let document = with_viewports(|viewports| {
+        rectilinear(viewports, [0.0, 0.0, 200.0, 100.0], None, |measure| {
+            measure.pair(Name(keys::CYX), 0.305_f32);
+            number_format(measure, keys::X, "m", 0.5);
+            number_format(measure, keys::Y, "ft", 10.0);
+        });
+    })?;
     let found = measures(&document, 0)?;
     let [measure] = found.as_array::<1>().ok_or(Location::caller())?;
     assert_relative_eq!(measure.unit.get::<meter>(), 1.0, epsilon = 1.0e-9);

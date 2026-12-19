@@ -25,7 +25,7 @@ use uom::si::f64::LinearNumberDensity;
 use uom::si::linear_number_density::per_millimeter;
 
 use crate::errors::Failure;
-use crate::{Drafting, default_style, fill_region, glyph_texts, stroke_path};
+use crate::fixture::{Drafting, default_style, fill_region, glyph_texts, stroke_path};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

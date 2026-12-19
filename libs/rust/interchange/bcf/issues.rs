@@ -1,21 +1,21 @@
-use core::cell::RefCell;
 use core::iter;
 use std::io::{Read, Seek, Write};
 
 use enum_map::EnumMap;
 use indexmap::{IndexMap, IndexSet};
+use itertools::Itertools as _;
 use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
 use nonempty_collections::NEVec;
 use strum::VariantArray as _;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixComponent, Utf8UnixPath};
 use url::Url;
 use validated::Validated;
 use xot::Node;
 use zip::CompressionMethod;
 
-use crate::archive::{ArchiveReader, ArchiveWriter, CENTRAL_DIRECTORY, resolve};
+use crate::archive::{ArchiveReader, ArchiveWriter, CENTRAL_DIRECTORY, EntryContents, WriteEntry as _, resolve};
 use crate::markup::{TOPIC, Topic};
-use crate::xml::{AndThen as _, Codec, GUID, Keyed, Reader, Writer, XmlFile, codec, named, unique};
+use crate::xml::{AndThen as _, Codec, GUID, Keyed, Keys, Reader, Upgrade, Writer, XmlFile, codec, named, unique};
 use crate::{BcfError, Text};
 
 const VERSION: XmlFile<'static> = XmlFile::new("bcf.version", "Version");
@@ -24,12 +24,19 @@ const PROJECT_INFO: XmlFile<'static> = XmlFile::new("project.bcfp", "ProjectInfo
 const DOCUMENT_INFO: XmlFile<'static> = XmlFile::new("documents.xml", "DocumentInfo");
 const MARKUP: XmlFile<'static> = XmlFile::new("markup.bcf", "Markup");
 const VERSION_ID: &str = "VersionId";
-const RELEASE: &str = "3.0";
 const PROJECT: &str = "Project";
 const DOCUMENTS: &str = "Documents";
 const DOCUMENT: &str = "Document";
 const FILENAME: &str = "Filename";
 const DESCRIPTION: &str = "Description";
+
+#[derive(Clone, Copy, strum::EnumString, strum::IntoStaticStr)]
+enum Release {
+    #[strum(serialize = "2.1")]
+    V2_1,
+    #[strum(serialize = "3.0")]
+    V3_0,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum, strum::EnumString, strum::IntoStaticStr, strum::VariantArray)]
 pub enum Extension {
@@ -87,7 +94,7 @@ impl Issues {
                     .chain(topic.comments.values().flat_map(|comment| iter::once(&comment.author).chain(&comment.modified_author)));
                 unique
                     .into_iter()
-                    .filter_map(|(kind, value)| Some(kind).zip(value))
+                    .filter_map(|(kind, value)| value.map(|value| (kind, value)))
                     .chain(topic.labels.iter().map(|label| (Extension::TopicLabel, label)))
                     .chain(users.map(|user| (Extension::User, user)))
             })
@@ -101,13 +108,13 @@ impl Issues {
     pub fn read<R>(stream: R) -> Result<Self, NEVec<BcfError>>
     where R: Read + Seek {
         let archive = ArchiveReader::new(stream)?;
-        let release = VERSION.required(&archive, None, |reader, root| reader.attribute::<Text>(root, &[], VERSION_ID)).ok()?;
-        let upgraded = RefCell::<IndexMap<TypedUuid<Document>, Document>>::default();
-        let upgrade = match release.as_str() {
-            RELEASE => Ok(None),
-            "2.1" => Ok(Some(&upgraded)),
-            _ => Err(BcfError::Version { found: release.into_inner().into_boxed_str() }),
-        }?;
+        let version = VERSION.required(&archive, None, |reader, root| reader.attribute::<Text>(root, &[], VERSION_ID)).ok()?;
+        let release = version.parse::<Release>().map_err(|_| BcfError::Version { found: version.into_inner().into_boxed_str() })?;
+        let upgraded = match release {
+            Release::V2_1 => Some(Upgrade::default()),
+            Release::V3_0 => None,
+        };
+        let upgrade = upgraded.as_ref();
         let topic = |entry: &str, folder: &str| {
             let expected = folder.parse::<TypedUuid<Topic>>().ok();
             MARKUP.at(entry).required(&archive, upgrade, |reader, root| {
@@ -116,8 +123,8 @@ impl Issues {
         };
         let topics = unique(
             CENTRAL_DIRECTORY,
-            archive.files().filter_map(|entry| match entry.split_once('/') {
-                Some((folder, file)) if file == MARKUP.path => Some(topic(entry, folder)),
+            archive.files().filter_map(|entry| match entry.components().collect_tuple() {
+                Some((Utf8UnixComponent::Normal(folder), Utf8UnixComponent::Normal(file))) if file == MARKUP.path => Some(topic(entry.as_str(), folder)),
                 _ => None,
             }),
         );
@@ -137,13 +144,16 @@ impl Issues {
         let ((project, mut extensions), explicit, documents, topics) = project
             .map4(
                 EXTENSIONS.read(&archive, None, EnumMap::read),
-                DOCUMENT_INFO.read(&archive, None, |reader, root| reader.keyed(root, &[DOCUMENTS], DOCUMENT, None)),
+                DOCUMENT_INFO.read(&archive, None, |reader, root| reader.keyed(root, &[DOCUMENTS], DOCUMENT, Keys::Guid)),
                 topics,
                 |project, extensions, documents, topics| (project, extensions, documents, topics),
             )
             .ok()?;
         explicit.into_iter().flatten().for_each(|(kind, values)| extensions[kind].extend(values));
-        let documents = unique(DOCUMENT_INFO.path, documents.unwrap_or_default().into_iter().chain(upgraded.into_inner()).map(Validated::Good)).ok()?;
+        let documents = match upgraded {
+            Some(upgraded) => unique(DOCUMENT_INFO.path, documents.into_iter().flatten().chain(upgraded.into_documents()).map(Validated::Good)).ok()?,
+            None => documents.unwrap_or_default(),
+        };
         Self::new(project, extensions, documents, topics)
     }
 
@@ -153,20 +163,20 @@ impl Issues {
         let mut archive = ArchiveWriter::new(sink);
         VERSION.write(&mut archive, |writer, root| {
             let name = writer.xot.add_name(VERSION_ID);
-            writer.xot.set_attribute(root, name, RELEASE);
+            writer.xot.set_attribute(root, name, <&str>::from(Release::V3_0));
             Ok(())
         })?;
         extensions.values().any(|values| !values.is_empty()).then(|| EXTENSIONS.write(&mut archive, |writer, root| extensions.write(writer, root))).transpose()?;
         project.iter().try_for_each(|info| PROJECT_INFO.write(&mut archive, |writer, root| writer.element(root, &[], PROJECT, info)))?;
         (!documents.is_empty())
             .then(|| {
-                archive.directory(DOCUMENTS)?;
-                DOCUMENT_INFO.write(&mut archive, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, None, documents))
+                archive.store(Utf8UnixPath::new(DOCUMENTS), EntryContents::Directory)?;
+                DOCUMENT_INFO.write(&mut archive, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, Keys::Guid, documents))
             })
             .transpose()?;
         topics.iter().try_for_each(|(guid, topic)| {
             let folder = guid.to_string();
-            archive.directory(&folder)?;
+            archive.store(Utf8UnixPath::new(&folder), EntryContents::Directory)?;
             MARKUP.at(&format!("{folder}/{}", MARKUP.path)).write(&mut archive, |writer, root| {
                 topic.write(writer, root)?;
                 writer.attribute(root, &[TOPIC], GUID, guid)
@@ -246,11 +256,12 @@ fn document_entry(guid: TypedUuid<Document>) -> String { format!("{DOCUMENTS}/{g
 fn schema_extensions(reader: &Reader<'_>, root: Node) -> Validated<EnumMap<Extension, IndexSet<Text>>, BcfError> {
     let xot = reader.xot;
     let attributes = xot.name("name").zip(xot.name("value"));
+    let types = || named(xot, root, "redefine").chain(iter::once(root)).flat_map(|scope| named(xot, scope, "simpleType"));
     let mut declared = EnumMap::<Extension, IndexSet<Text>>::default();
     attributes
         .into_iter()
         .flat_map(|(name, value)| {
-            named(xot, root, "simpleType").filter_map(move |node| Some((node, xot.get_attribute(node, name)?.parse::<Extension>().ok()?))).flat_map(move |(node, kind)| {
+            types().filter_map(move |node| Some((node, xot.get_attribute(node, name)?.parse::<Extension>().ok()?))).flat_map(move |(node, kind)| {
                 named(xot, node, "restriction").flat_map(move |child| named(xot, child, "enumeration")).filter_map(move |item| Some((kind, xot.get_attribute(item, value)?)))
             })
         })

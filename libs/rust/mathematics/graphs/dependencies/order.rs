@@ -1,16 +1,16 @@
-use core::cell::Cell;
 use core::cmp::Reverse;
-use std::collections::VecDeque;
+use core::iter;
+use std::collections::HashSet;
 
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
-use petgraph::visit::{Bfs, EdgeRef as _, NodeFiltered, VisitMap as _, Visitable as _, Walker as _};
+use petgraph::visit::{Dfs, EdgeRef as _, NodeFiltered};
 use rustworkx_core::dag_algo::{TopologicalSortError, lexicographical_topological_sort};
 
-use super::{at, entries, pass};
+use super::Order;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,41 +21,48 @@ where K: Ord {
 
 #[must_use]
 pub fn layers<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direction) -> Vec<NEVec<NodeIndex>> {
-    let levels = pass(evaluation, direction, |node, levels| {
-        evaluation.neighbors_directed(node, direction.opposite()).filter_map(|neighbor| at(levels, neighbor)).max().map_or_default(|level: usize| level + 1)
-    });
-    entries(&levels).map(|(node, &level)| (level, node)).into_group_map().into_iter().sorted_unstable_by_key(|&(level, _)| level).filter_map(|(_, nodes)| NEVec::try_from_vec(nodes)).collect()
+    let order = Order::new(evaluation);
+    let levels = order
+        .pass(direction, |node, levels| evaluation.neighbors_directed(node, direction.opposite()).filter_map(|neighbor| levels[order.ranks[&neighbor]]).max().map_or_default(|level: usize| level + 1));
+    evaluation
+        .node_indices()
+        .filter_map(|node| levels[order.ranks[&node]].map(|level| (level, node)))
+        .into_group_map()
+        .into_iter()
+        .sorted_unstable_by_key(|&(level, _)| level)
+        .filter_map(|(_, nodes)| NEVec::try_from_vec(nodes))
+        .collect()
 }
 
 #[must_use]
 pub fn redundant<N, E>(evaluation: &Acyclic<StableDiGraph<N, E>>) -> Vec<EdgeIndex> {
-    let position = |node: NodeIndex| evaluation.get_position(node);
+    let order = Order::new(evaluation);
+    let position = |node: NodeIndex| order.ranks[&node];
     let graph = evaluation.inner();
-    let mut walk = Bfs { stack: VecDeque::new(), discovered: graph.visit_map() };
-    let (mut successors, mut reached, mut redundant) = (Vec::new(), Vec::new(), Vec::new());
-    evaluation.nodes_iter().for_each(|source| {
+    let mut walk = Dfs::from_parts(Vec::new(), HashSet::<NodeIndex>::new());
+    let explore = |search: &mut Dfs<_, _>, target, limit| {
+        let bounded = NodeFiltered::from_fn(graph, |node| position(node) <= limit);
+        search.move_to(target);
+        iter::from_fn(|| search.next(&bounded)).for_each(drop);
+    };
+    let (mut successors, mut redundant) = (Vec::new(), Vec::new());
+    order.nodes.iter().copied().for_each(|source| {
         successors.extend(graph.edges(source).map(|edge| (position(edge.target()), Reverse(edge.id()), edge.target())));
         successors.sort_unstable();
         let limit = successors.last().map_or_default(|&(rank, ..)| rank);
-        let (earlier, farthest) = successors.split_at(successors.partition_point(|&(rank, ..)| rank < limit));
-        let reached_limit = Cell::new(false);
-        let bounded = NodeFiltered::from_fn(graph, |node| {
-            let rank = position(node);
-            (rank == limit).then(|| reached_limit.set(true));
-            rank < limit
-        });
-        redundant.extend(earlier.iter().filter_map(|&(_, Reverse(edge), target)| {
-            let fresh = walk.discovered.visit(target);
-            walk.stack.extend(fresh.then_some(target));
-            reached.extend((&mut walk).iter(&bounded));
-            (!fresh).then_some(edge)
+        redundant.extend(successors.iter().copied().filter_map(|(rank, Reverse(edge), target)| match rank {
+            _ if walk.discovered.contains(&target) => Some(edge),
+            last if last == limit => {
+                walk.discovered.insert(target);
+                None
+            }
+            _ => {
+                explore(&mut walk, target, limit);
+                None
+            }
         }));
-        redundant.extend(farthest.iter().skip(usize::from(!reached_limit.get())).map(|&(_, Reverse(edge), _)| edge));
-        reached.iter().for_each(|&node| {
-            walk.discovered.unvisit(node);
-        });
         successors.clear();
-        reached.clear();
+        walk.discovered.clear();
     });
     redundant.sort_unstable();
     redundant

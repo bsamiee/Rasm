@@ -17,7 +17,7 @@ use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::errors::Failure;
-use crate::{chain_network, span_network};
+use crate::fixtures::{chain_network, span_network};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

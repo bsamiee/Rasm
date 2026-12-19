@@ -1,12 +1,13 @@
+use core::iter;
+use core::sync::atomic::AtomicU64;
 use core::time::Duration;
-use core::{iter, mem};
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
 use jiff::SignedDuration;
 use rasm_mcp::Progress;
 use rasm_mcp::errors::ToolError;
-use rasm_mcp::handles::{Handle as _, Handles};
+use rasm_mcp::handles::Handles;
 use rasm_mcp::report::{Report, Row};
 use rasm_mcp::routing::{RouterError, Routers, Server};
 use rmcp::handler::server::common::Extension;
@@ -16,11 +17,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+use uuid::Uuid;
 
 use crate::adapter::Language;
 use crate::adapter::target::{AttachTarget, Launch, Start, Target};
 use crate::errors::{DerangError, Fault};
-use crate::session::breakpoints::{self, BreakpointTarget, Edit, Registry, Restart};
+use crate::session::breakpoints::{self, BreakpointTarget, Edit, Restart};
 use crate::session::inspection::{self, Evaluate, Read, Subject};
 use crate::session::shutdown::Ending;
 use crate::session::stops::{self, Resume};
@@ -54,6 +56,7 @@ pub(crate) enum Lifecycle {
 pub(crate) struct Derang {
     folder: Utf8PathBuf,
     sessions: Arc<Handles<SessionId, Session>>,
+    reference_ids: Arc<AtomicU64>,
     tracker: TaskTracker,
     tools: DeveloperTools,
 }
@@ -68,7 +71,13 @@ impl Server for Derang {
 impl Derang {
     pub(crate) fn build(routers: &Routers<Self>, folder: Utf8PathBuf) -> Result<Self, RouterError> {
         routers.tools(Self::tool_router())?;
-        Ok(Self { folder, sessions: Handles::new(RETENTION, routers.tracker()), tracker: routers.tracker(), tools: DeveloperTools::new(dirs::config_dir()) })
+        Ok(Self {
+            folder,
+            sessions: Handles::new(RETENTION, routers.tracker()),
+            reference_ids: Arc::new(AtomicU64::new(1)),
+            tracker: routers.tracker(),
+            tools: DeveloperTools::new(dirs::config_dir()),
+        })
     }
 
     #[tool(
@@ -87,19 +96,17 @@ impl Derang {
                     .map(|(id, session)| Row::new([format_args!("session {id}")]).value(session.start.language).facts([&session.start.target]).facts([session.read(|held| held.phase.to_string())]));
                 Ok(rows.chain(listed.is_empty().then(|| Row::new(["sessions"]).value("none"))).collect())
             }
-            Lifecycle::Launch(asked) => self.start(SessionId::mint(), asked, None, &progress, &cancelled).await,
-            Lifecycle::Attach(asked) => self.start(SessionId::mint(), asked, None, &progress, &cancelled).await,
+            Lifecycle::Launch(asked) => self.start(Uuid::new_v4().into(), asked, None, &progress, &cancelled).await,
+            Lifecycle::Attach(asked) => self.start(Uuid::new_v4().into(), asked, None, &progress, &cancelled).await,
             Lifecycle::Restart { session: id } => {
-                let session = self.sessions.get(id).map_err(DerangError::from)?;
+                let session = self.sessions.take(id).map_err(DerangError::from)?;
                 let kept = session.read(|held| held.registry.restart());
                 session.release(Ending::Detach).await;
-                let started = session.start.clone();
-                let asked = Start { language: Some(started.language), ..started };
+                let asked = Start { language: Some(session.start.language), ..session.start.clone() };
                 self.start(id, asked, Some(kept), &progress, &cancelled).await
             }
             Lifecycle::Detach { session: id, ending } => {
-                let session = self.sessions.get(id).map_err(DerangError::from)?;
-                drop(self.sessions.close(id));
+                let session = self.sessions.take(id).map_err(DerangError::from)?;
                 let outcome = session.release(ending).await;
                 let rows = [Row::new([format_args!("session {id}")]).value("detached"), Row::new(["program"]).value(outcome)];
                 Ok(rows.into_iter().chain(session.listener()).collect())
@@ -146,28 +153,17 @@ impl Derang {
             BreakpointTarget::Number { .. } | BreakpointTarget::Statement { .. } | BreakpointTarget::Function { .. } => None,
         });
         unwatched.map_or(Ok(()), |watch| Err(DerangError::from(Fault::Unwatched { watch: watch.clone() })))?;
-        let target = Target::from(asked.target);
-        let derived = match asked.language {
-            Some(language) => Some(language),
-            None => target.language().await?,
-        };
-        let (language, target) = match derived {
-            Some(language) => Ok((language, target)),
-            None => Err(DerangError::from(Fault::Language { target: Box::new(target) })),
-        }?;
-        let mut start = Start { language, target, ..asked };
+        let start = Start { target: Target::from(asked.target), ..asked };
         let default = match start.target {
             Target::Launch(_) => 10,
             Target::Attach(_) => 0,
         };
         let waited = Duration::from_secs(start.wait_seconds.unwrap_or(default));
-        let holder = self.sessions.list().into_iter().find_map(|(other, session)| (other != id && matches!(start.target, Target::Attach(_)) && session.start.target == start.target).then_some(other));
+        let holder = matches!(start.target, Target::Attach(_))
+            .then(|| self.sessions.list().into_iter().find_map(|(other, session)| (other != id && session.start.target == start.target).then_some(other)))
+            .flatten();
         let opening = async {
-            let registry = match &kept {
-                Some(before) => before.renew(start.language).await?,
-                None => Registry::of(start.language, mem::take(&mut start.breakpoints), start.exceptions.take()).await?,
-            };
-            Session::open(id, start, &self.folder, registry, &self.tracker, &self.tools).await.map_err(|source| match holder {
+            Session::open(id, start, &self.folder, kept.as_ref(), self.reference_ids.clone(), &self.tracker, &self.tools).await.map_err(|source| match holder {
                 Some(holder) => DerangError::Held { holder, source: Box::new(source) },
                 None => source,
             })
@@ -176,7 +172,7 @@ impl Derang {
         let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, program: None, source: Box::new(source) })?;
         let settled = cancelled
             .run_until_cancelled(async {
-                stops::settle(&session, None, waited, progress).await;
+                stops::settle(&session, None, None, waited, progress).await;
                 stops::snapshot(&session).await
             })
             .await;

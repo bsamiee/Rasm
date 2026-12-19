@@ -70,7 +70,7 @@ impl Crs {
         Self(Cow::Owned(format!("EPSG:{code}")))
     }
 
-    pub fn projection(&self, context: Context<'_>) -> Result<Projection, SiteError> { Projection::new(self.clone(), context) }
+    pub fn projection(&self, context: Context<'_>) -> Result<Projection, SiteError> { Projection::new(self, context) }
 
     pub fn area_of_use(&self) -> Result<Extent, SiteError> {
         match self.proj()?.area_of_use() {
@@ -111,21 +111,24 @@ impl TryFrom<Cow<'static, str>> for Crs {
         let proj = crs.proj()?;
         proj.create_crs_to_crs_from_pj(&proj, None, None).map_err(crs.refused())?;
         let stated = crs.as_ref().split_once(':');
-        let exact = |identifier: &Identifier| -> Result<bool, SiteError> {
-            let contains = |(candidate, confidence): &(Proj, i32)| Ok::<_, SiteError>(*confidence == 100 && candidate.identifiers().map_err(crs.failed())?.contains(identifier));
-            let identified = || match proj.identify(Some(&identifier.auth_name)) {
-                Err(ProjError::Identify) => Ok::<_, SiteError>(false),
-                candidates => Ok(candidates.map_err(crs.failed())?.into_iter().try_find(contains)?.is_some()),
-            };
-            Ok(stated == Some((identifier.auth_name.as_str(), identifier.code.as_str())) || identified()?)
+        let exact = |identifier: &Identifier| match stated {
+            Some((authority, code)) if authority == identifier.auth_name && code == identifier.code => Ok(true),
+            _ => identified(&proj, identifier).map_err(crs.failed()),
         };
         let canonical = proj.identifiers().map_err(crs.failed())?.into_iter().try_find(exact)?;
         Ok(canonical.map_or(crs, |identifier| Self(Cow::Owned(identifier.to_string()))))
     }
 }
 
+fn identified(proj: &Proj, identifier: &Identifier) -> Result<bool, ProjError> {
+    let candidates = match proj.identify(Some(&identifier.auth_name)) {
+        Err(ProjError::Identify) => Ok(Vec::new()),
+        result => result,
+    }?;
+    candidates.into_iter().filter(|(_, confidence)| *confidence == 100).try_find(|(candidate, _)| Ok(candidate.identifiers()?.contains(identifier))).map(|matched| matched.is_some())
+}
+
 fn rects([west, south, east, north]: [f64; 4]) -> impl Iterator<Item = Rect<f64>> {
-    let span = |left: f64, right: f64| Rect::new(coord! { x: left, y: south }, coord! { x: right, y: north });
-    let antimeridian = (west > east).then(half_turn);
-    iter::once(span(west, antimeridian.unwrap_or(east))).chain(antimeridian.map(|edge| span(-edge, east)))
+    let edge = (west > east).then(half_turn);
+    iter::once([west, edge.unwrap_or(east)]).chain(edge.map(|edge| [-edge, east])).map(move |[left, right]| Rect::new(coord! { x: left, y: south }, coord! { x: right, y: north }))
 }

@@ -90,48 +90,40 @@ static ISHIGAMI_SPACE: LazyLock<NEBTreeMap<&'static str, Bounds>> = LazyLock::ne
     let bounds = must(Bounds::try_new(RangeInclusive { start: -PI, last: PI }));
     nebtm!["x1" => bounds, "x2" => bounds, "x3" => bounds]
 });
-static UNIT_SPACE: LazyLock<NEBTreeMap<usize, Bounds>> = LazyLock::new(|| {
-    let bounds = must(Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 }));
-    must(NEBTreeMap::try_from_map((0..EFFECTS.len()).map(|dimension| (dimension, bounds)).collect()).or_refuse("screening space holds a dimension"))
-});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Stream {
     values: Vec<f64>,
+    samples: usize,
     variance: f64,
-    ordered: Vec<f64>,
     mean: f64,
 }
 
 impl Stream {
     fn new(samples: usize) -> Self {
         let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-        let ordered = iter::repeat_with(|| (10.0 * rng.random::<f64>()).exp()).take(samples).collect::<Vec<_>>();
-        let mean = ordered.iter().sum::<f64>() / samples as f64;
-        Self {
-            values: ordered.iter().copied().chain(NON_FINITE.into_iter().cycle().take(NON_FINITE.len() * 8)).collect(),
-            variance: ordered.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / (samples - 1) as f64,
-            ordered: ordered.into_iter().sorted_unstable_by(f64::total_cmp).collect(),
-            mean,
-        }
+        let values = iter::chain(iter::repeat_with(|| (10.0 * rng.random::<f64>()).exp()).take(samples), NON_FINITE.into_iter().cycle().take(NON_FINITE.len() * 8)).collect::<Vec<_>>();
+        let series = &values[..samples];
+        let mean = series.iter().sum::<f64>() / samples as f64;
+        let variance = series.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / (samples - 1) as f64;
+        Self { values, samples, variance, mean }
     }
 
     fn sketched(&self, summary: &Summary) -> Result<u64, Refused> {
         let moments: &Variance = summary.as_ref();
-        let count = self.ordered.len();
+        let count = self.samples;
+        let series = &self.values[..count];
         Refused::equal(moments.len(), count.strict_cast::<u64>(), "sketch counts every finite sample")?;
         Refused::equal(summary.non_finite(), (self.values.len() - count).strict_cast::<u64>(), "sketch skips every non-finite sample")?;
         Refused::near(moments.mean(), self.mean, 1.0e-10 * self.mean, "sketch holds the exact mean")?;
         Refused::near(moments.sample_variance(), self.variance, 1.0e-9 * self.variance, "sketch holds the exact variance")?;
         let sketch = TDigest::from(summary.clone());
-        Refused::unless(
-            sketch.min_value().map(f64::to_bits) == self.ordered.first().map(|value| value.to_bits()) && sketch.max_value().map(f64::to_bits) == self.ordered.last().map(|value| value.to_bits()),
-            "sketch keeps the extrema",
-        )?;
+        let extrema = series.iter().copied().minmax_by(f64::total_cmp).into_option().map(|(low, high)| (low.to_bits(), high.to_bits()));
+        Refused::unless(sketch.min_value().zip(sketch.max_value()).map(|(low, high)| (low.to_bits(), high.to_bits())) == extrema, "sketch keeps the extrema")?;
         let estimates = sketch.quantiles(&RANKS).or_refuse("sketch answers quantiles")?.or_refuse("sketch holds samples")?;
         iter::zip(&estimates, RANKS).try_for_each(|(estimate, rank)| {
-            Refused::near(self.ordered.partition_point(|value| value <= estimate) as f64 / count as f64, rank, 0.01, "sketch quantiles stay within the rank error bound")
+            Refused::near(series.iter().filter(|&value| value <= estimate).count() as f64 / count as f64, rank, 0.01, "sketch quantiles stay within the rank error bound")
         })?;
         Ok(digest(iter::chain(estimates, [moments.mean(), moments.sample_variance()]).map(f64::to_le_bytes)))
     }
@@ -144,6 +136,10 @@ fn hadamard(row: usize, column: usize) -> f64 { f64::from((row & column).count_o
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    static MORRIS_SPACE: LazyLock<NEBTreeMap<usize, Bounds>> = LazyLock::new(|| {
+        let bounds = must(Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 }));
+        must(NEBTreeMap::try_from_map((0..EFFECTS.len()).map(|dimension| (dimension, bounds)).collect()).or_refuse("screening space holds a dimension"))
+    });
     Case::new(
         SAMPLES,
         |samples| Id::new("sketch", Collection::Sequential.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
@@ -190,7 +186,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     (Association::Independent, false) => 0.0,
                     (Association::Coupled, false) => COUPLING * COUPLING / COUPLING.mul_add(COUPLING, 1.0),
                 });
-                near_each(matrix.iter(), expected, 1.0e-12, "dependence recovers the planted correlation")?;
+                near_each(matrix.iter(), expected, |_| 1.0e-12, "dependence recovers the planted correlation")?;
                 Ok(digest(matrix.iter().map(|value| value.to_le_bytes())))
             },
         )
@@ -245,7 +241,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             [10_u16, 1000],
             |trajectories| Id::new("morris", "linear", Size::new(u64::from(trajectories), "trajectories")),
             |trajectories| {
-                let design = Morris::new(&UNIT_SPACE, must(NonZero::new(trajectories).or_refuse("screening takes a trajectory")), None, must(Levels::try_new(4)), &mut ChaCha8Rng::seed_from_u64(SEED));
+                let design =
+                    Morris::new(&MORRIS_SPACE, must(NonZero::new(trajectories).or_refuse("screening takes a trajectory")), None, must(Levels::try_new(4)), &mut ChaCha8Rng::seed_from_u64(SEED));
                 let outputs = DMatrix::from_iterator(1, design.points.ncols(), design.points.column_iter().map(|point| iter::zip(point.iter(), EFFECTS).map(|(&at, effect)| at * effect).sum::<f64>()));
                 (design, outputs)
             },

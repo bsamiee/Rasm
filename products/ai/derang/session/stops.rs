@@ -1,14 +1,16 @@
+use core::future::ready;
 use core::iter;
 use core::mem::DropGuard;
 use core::num::NonZero;
 use core::ops::Not;
 use core::time::Duration;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Report;
 use std::io;
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use dap_types::{
     ContinueArguments, ExceptionInfoArguments, GotoArguments, GotoTargetsArguments, Module, NextArguments, PauseArguments, RestartFrameArguments, ScopesArguments, SourceArguments,
     SourcePresentationHint, StackFrame, StackFramePresentationHint, StepInArguments, StepOutArguments, StoppedEventReason, requests,
@@ -21,8 +23,9 @@ use rasm_mcp::report::{Call, Row};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
+use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::time;
-use tokio_stream::wrappers::IntervalStream;
+use tokio_stream::wrappers::{IntervalStream, LinesStream};
 use url::{ParseError, Url};
 
 use super::breakpoints::{self, Location};
@@ -81,10 +84,10 @@ enum FrameClass {
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(super) struct ResolvedFrame {
-    frame: StackFrame,
+pub(super) struct ResolvedFrame<'frame> {
+    frame: &'frame StackFrame,
     class: FrameClass,
-    source: Option<Either<Utf8PathBuf, u64>>,
+    source: Option<Either<Cow<'frame, Utf8Path>, u64>>,
 }
 
 #[derive(Debug)]
@@ -92,6 +95,7 @@ pub(super) struct PreviousStop {
     program: usize,
     pub(super) thread: Option<i64>,
     pub(super) sequence: u64,
+    pub(super) revision: u64,
     pub(super) stack: Vec<FrameIdentity>,
     values: BTreeMap<String, String>,
 }
@@ -109,17 +113,15 @@ pub(super) struct FrameIdentity {
 
 fn unread(subject: &str, error: &DerangError) -> Row { Row::new([subject]).value("unread").facts([Report::new(error)]) }
 
-pub(crate) async fn settle(session: &Core, after: Option<(u64, usize)>, limit: Duration, progress: &Progress) {
-    let ready = |held: &State| match (held.phase.try_as_stopped_ref(), after) {
-        _ if held.phase.ended() => true,
-        (stops, None) => stops.is_some(),
-        (stops, Some((after, program))) =>
-            held.debuggees.get(program).is_none_or(|debuggee| debuggee.ended || debuggee.connection.is_closed())
-                || stops.into_iter().flat_map(|stops| stops.iter()).any(|stop| stop.program == program && stop.sequence > after),
+pub(crate) async fn settle(session: &Core, program: Option<usize>, after: Option<u64>, limit: Duration, progress: &Progress) {
+    let ready = |held: &State| {
+        held.phase.ended()
+            || program.is_some_and(|index| held.debuggees.get(index).is_none_or(|debuggee| debuggee.ended || debuggee.connection.is_closed()))
+            || held.phase.stops().any(|stop| program.is_none_or(|index| stop.program == index) && after.is_none_or(|sequence| stop.sequence > sequence))
     };
     let (began, total) = (time::Instant::now(), Some(limit.as_secs_f64()));
     let waiting = IntervalStream::new(time::interval(Duration::from_secs(1))).take_until(session.until(limit, ready).map(drop));
-    waiting.for_each(async |_| progress.report(began.elapsed().as_secs_f64(), total, session.read(|held| held.progress.clone()))).await;
+    waiting.for_each(async |_| progress.report(began.elapsed().as_secs_f64(), total, session.read(|held| held.progress_message(program)))).await;
 }
 
 pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
@@ -152,6 +154,24 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
     iter::once(phase).chain(told).chain(exception).chain(frames.into_iter().flatten()).chain(take_output(session, "output")).collect()
 }
 
+async fn frame_excerpt(debuggee: &Debuggee, frame: &StackFrame, source: &Either<Cow<'_, Utf8Path>, u64>) -> Result<Vec<Row>, DerangError> {
+    let at = frame.line;
+    let first = at.saturating_sub(2).max(1);
+    let row = |number, text: &str| Row::new(iter::chain((number == at).then_some(Either::Left(">")), [Either::Right(number)])).value(text);
+    match source {
+        Either::Left(file) => {
+            let opened = fs_err::tokio::File::open(file.as_ref()).await?;
+            let lines = LinesStream::new(BufReader::new(opened).lines()).zip(stream::iter(1_u64..));
+            let nearby = lines.map(|(line, number)| line.map(|line| (number, line))).try_filter(|&(number, _)| ready(number >= first));
+            nearby.take(5).map_ok(|(number, line)| row(number, &line)).try_collect().await.map_err(DerangError::from)
+        }
+        Either::Right(reference) => {
+            let answer = debuggee.connection.request::<requests::Source>(SourceArguments { source: frame.source.clone(), source_reference: *reference }).await?;
+            Ok(iter::zip(1_u64.., answer.content.lines()).skip((first - 1).saturating_cast()).take(5).map(|(number, line)| row(number, line)).collect())
+        }
+    }
+}
+
 async fn framed(session: &Core, stop: &Stop, debuggee: &Debuggee, thread: Option<i64>, previous: Option<Arc<PreviousStop>>) -> Result<Vec<Row>, DerangError> {
     const SHOWN_FRAMES: usize = 5;
     const SHOWN_LOCALS: usize = 60;
@@ -159,20 +179,13 @@ async fn framed(session: &Core, stop: &Stop, debuggee: &Debuggee, thread: Option
     let program = stop.program;
     let (trace, total) = debuggee.frames(thread, 0, None).await?;
     let known = total.unwrap_or_else(|| trace.len().saturating_cast());
-    let frames = resolve_frames(session, trace).await?;
+    let frames = resolve_frames(session, &trace).await?;
     let stepped = stop.originating_thread_stopped() && (stop.cause.is_some() || matches!(stop.event.reason, StoppedEventReason::Step | StoppedEventReason::Goto | StoppedEventReason::Entry));
     let focus = frames.iter().position(|located| located.class == FrameClass::Program).filter(|_| !stepped).unwrap_or_default();
-    let before = previous.filter(|earlier| {
-        (earlier.program, earlier.thread) == (program, thread) && earlier.stack.iter().eq_by(&frames, |was, located| was.name == located.frame.name && was.path.as_deref() == placed(&located.frame))
-    });
-    let excerpt = async {
-        match frames.get(focus) {
-            Some(ResolvedFrame { frame: StackFrame { line: 1.., .. }, source: Some(Either::Left(file)), .. }) => fs_err::tokio::read_to_string(file).await.map_err(DerangError::from),
-            Some(ResolvedFrame { frame: frame @ StackFrame { line: 1.., .. }, source: Some(Either::Right(reference)), .. }) =>
-                debuggee.connection.request::<requests::Source>(SourceArguments { source: frame.source.clone(), source_reference: *reference }).await.map(|answer| answer.content),
-            Some(_) | None => Ok(String::new()),
-        }
-    };
+    let before = previous
+        .filter(|earlier| (earlier.program, earlier.thread) == (program, thread) && earlier.stack.iter().eq_by(&trace, |was, frame| was.name == frame.name && was.path.as_deref() == placed(frame)));
+    let at_source = frames.get(focus).filter(|located| located.frame.line > 0);
+    let excerpt = OptionFuture::from(at_source.and_then(|located| located.source.as_ref().map(|source| frame_excerpt(debuggee, located.frame, source))));
     let clipboard = (debuggee.capabilities.supports_clipboard_context == Some(true)).then(|| Evaluate {
         session: session.id,
         expression: String::new(),
@@ -188,10 +201,7 @@ async fn framed(session: &Core, stop: &Stop, debuggee: &Debuggee, thread: Option
         let selected = inspection::locals(&scopes);
         let chosen = scopes.into_iter().enumerate().filter_map(|(index, scope)| selected(index, &scope).then_some(scope));
         let read = stream::iter(chosen).then(async |scope| inspection::variables(debuggee, Container::from(&scope), 0, None).await.map(|(listed, ..)| (scope, listed)));
-        let listed = read.try_collect::<Vec<_>>().await?;
-        let containers = listed.iter().flat_map(|(scope, values)| iter::chain([Container::from(scope)], values.iter().map(Container::from)));
-        inspection::keep_containers(session, program, debuggee.revision, containers);
-        Ok::<_, DerangError>(listed)
+        read.try_collect::<Vec<_>>().await
     };
     let (snippet, locals) = tokio::join!(excerpt, gathered);
     let expansions = if session.start.language.profile().native { 0 } else { SHOWN_LOCALS };
@@ -222,17 +232,14 @@ async fn framed(session: &Core, stop: &Stop, debuggee: &Debuggee, thread: Option
             let more = NonZero::new(length.saturating_sub(SHOWN_LOCALS)).map(|more| Row::new(["locals"]).value(format_args!("{more} more")).call(Call::new(Derang::read_tool_attr, &scopes)));
             let several = kept.len() > 1;
             let visible = kept.iter().flat_map(|(scope, values)| values.iter().enumerate().map(move |(position, value)| (scope, position, value))).take(SHOWN_LOCALS);
-            visible.map(|(scope, position, value)| variable("local", position, value, whole).facts(several.then_some(format_args!("scope {}", scope.name))).cut(2)).chain(more).collect()
+            let handles = inspection::keep_containers(session, program, debuggee.revision, visible.clone().map(|(_, _, value)| Container::from(value)))?;
+            iter::zip(visible, handles)
+                .map(|((scope, position, value), handle)| variable("local", position, value, handle, whole).facts(several.then_some(format_args!("scope {}", scope.name))).cut(2))
+                .chain(more)
+                .collect()
         }
     };
-    let nested = |index: usize, line: u64| match &snippet {
-        _ if index != focus => Vec::new(),
-        Err(error) => vec![unread("source", error)],
-        Ok(text) => {
-            let near = iter::zip(1_u64.., text.lines()).skip(line.saturating_sub(3).saturating_cast()).take(5);
-            near.map(|(number, code)| Row::new(iter::chain((number == line).then_some(Either::Left(">")), [Either::Right(number)])).value(code)).collect()
-        }
-    };
+    let mut snippet = Some(snippet.transpose().map_or_else(|error| vec![unread("source", &error)], Option::unwrap_or_default));
     let (start, end) = match &before {
         Some(_) => (focus, focus + 1),
         None => (0, SHOWN_FRAMES.max(focus + 1).min(frames.len())),
@@ -241,17 +248,24 @@ async fn framed(session: &Core, stop: &Stop, debuggee: &Debuggee, thread: Option
         let runs = frames.iter().enumerate().take(end).skip(start).chunk_by(|&(index, located)| index != focus && (index >= SHOWN_FRAMES || located.class == FrameClass::Collapsed));
         let window = runs.into_iter().flat_map(|(collapsed, run)| match (collapsed, run.collect_vec().as_slice()) {
             (true, [(first, earliest), .., (last, latest)]) => vec![Row::new([format_args!("frames {first}-{last}")]).value(format_args!("{} to {}", earliest.frame.name, latest.frame.name))],
-            (_, apart) => apart.iter().map(|&(index, located)| frame_row(index.saturating_cast(), located, &debuggee.modules).rows(nested(index, located.frame.line))).collect(),
+            (_, apart) => apart
+                .iter()
+                .map(|&(index, located)| {
+                    let source_rows = (index == focus).then_some(&mut snippet).and_then(Option::take).unwrap_or_default();
+                    frame_row(index.saturating_cast(), located, &debuggee.modules).rows(source_rows)
+                })
+                .collect(),
         });
         let more = more_frames(session, end.saturating_cast(), known, thread, Some(program)).filter(|_| before.is_none());
         window.pad_using(1, |_| Row::new(["frames"]).value("none")).chain(more).chain(shown).chain(failed).collect()
     };
+    drop(frames);
     let visited = variables.map(|values| {
-        let stack = frames.into_iter().map(|ResolvedFrame { frame: StackFrame { id, name, source, .. }, .. }| FrameIdentity { id, name, path: source.and_then(|source| source.path) }).collect();
-        PreviousStop { program, thread, sequence: stop.sequence, stack, values }
+        let stack = trace.into_iter().map(|StackFrame { id, name, source, .. }| FrameIdentity { id, name, path: source.and_then(|source| source.path) }).collect();
+        PreviousStop { program, thread, sequence: stop.sequence, revision: debuggee.revision, stack, values }
     });
     session.state.send_if_modified(|held| {
-        let newer = visited.filter(|recorded| held.seen.previous.as_ref().is_none_or(|latest| latest.sequence <= recorded.sequence));
+        let newer = visited.filter(|recorded| held.matches_revision(program, recorded.revision) && held.seen.previous.as_ref().is_none_or(|latest| latest.sequence <= recorded.sequence));
         newer.map(|recorded| held.seen.previous = Some(Arc::new(recorded))).is_some()
     });
     Ok(rows)
@@ -273,11 +287,12 @@ pub(crate) fn notices(session: &Core) -> impl Iterator<Item = Row> + use<> {
     iter::chain(phase, take_output(session, &head))
 }
 
-pub(super) async fn resolve_frames(session: &Core, frames: Vec<StackFrame>) -> Result<Vec<ResolvedFrame>, DerangError> {
-    fn file(path: &str, reference: Option<u64>) -> Result<Option<Utf8PathBuf>, Fault> {
+pub(super) async fn resolve_frames<'frame>(session: &Core, frames: &'frame [StackFrame]) -> Result<Vec<ResolvedFrame<'frame>>, DerangError> {
+    fn file(path: &str, reference: Option<u64>) -> Result<Option<Cow<'_, Utf8Path>>, Fault> {
+        let original = || Cow::Borrowed(Utf8Path::new(path));
         match Url::parse(path) {
-            Ok(url) => Ok(Some(url.to_file_path().ok().and_then(|local| Utf8PathBuf::from_path_buf(local).ok()).unwrap_or_else(|| path.into()))),
-            Err(ParseError::RelativeUrlWithoutBase) => Ok(Some(path.into())),
+            Ok(url) => Ok(Some(url.to_file_path().ok().and_then(|local| Utf8PathBuf::from_path_buf(local).ok()).map_or_else(original, Cow::Owned))),
+            Err(ParseError::RelativeUrlWithoutBase) => Ok(Some(original())),
             Err(_) if reference.is_some() => Ok(None),
             Err(source) => Err(Fault::Source { path: path.to_owned(), source }),
         }
@@ -290,7 +305,7 @@ pub(super) async fn resolve_frames(session: &Core, frames: Vec<StackFrame>) -> R
             let inside = path.as_ref().is_some_and(|path| roots.iter().any(|root| path.starts_with(root)));
             let source = match (reference, path) {
                 (Some(reference), _) => Some(Either::Right(reference)),
-                (None, Some(path)) => match fs_err::tokio::metadata(&path).await {
+                (None, Some(path)) => match fs_err::tokio::metadata(path.as_ref()).await {
                     Ok(metadata) => Ok(metadata.is_file().then_some(Either::Left(path))),
                     Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
                     Err(error) => Err(error),
@@ -310,7 +325,7 @@ pub(super) async fn resolve_frames(session: &Core, frames: Vec<StackFrame>) -> R
         .await
 }
 
-pub(super) fn frame_row(index: u64, ResolvedFrame { frame, class, source }: &ResolvedFrame, modules: &[Module]) -> Row {
+pub(super) fn frame_row(index: u64, ResolvedFrame { frame, class, source }: &ResolvedFrame<'_>, modules: &[Module]) -> Row {
     let at = match (source, frame.source.as_ref().and_then(|held| held.path.as_ref())) {
         (Some(Either::Left(file)), _) => Some(format!("{file}:{}", frame.line)),
         (Some(Either::Right(reference)), Some(path)) => Some(format!("{path}:{} (ref {reference})", frame.line)),
@@ -364,14 +379,14 @@ pub(super) fn phase_row(session: &Core, held: &State) -> Row {
 // --- [EXECUTION]
 
 pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program, alone, wait_seconds, .. }: Resume, progress: &Progress) -> Result<Vec<Row>, DerangError> {
-    let after = session.read(|held| held.stops);
     let demand = match action {
         Action::Wait => Demand::Recorded,
         Action::Continue | Action::Next | Action::StepIn { .. } | Action::StepOut | Action::Pause | Action::Until(_) | Action::Goto(_) | Action::RestartFrame { .. } => Demand::Live,
     };
     let selection = inspection::current(session, program, demand)?;
     let halted = thread.map_or(selection.thread, |asked| selection.holds(asked).then_some(asked));
-    let Selection { debuggee, index, .. } = selection;
+    let Selection { debuggee, index, observed: after, .. } = &selection;
+    let (index, after) = (*index, *after);
     let single_thread = alone.then_some(true);
     require!(debuggee, supports_single_thread_execution_requests, alone)?;
     let limit = Duration::from_secs(wait_seconds.unwrap_or(30));
@@ -383,13 +398,13 @@ pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program
     let resumed = match (&action, halted) {
         (Action::Continue | Action::Next | Action::StepIn { .. } | Action::StepOut | Action::Goto(_) | Action::RestartFrame { .. }, None) | (Action::Pause, Some(_)) => None,
         (Action::Wait, _) => {
-            settle(session, None, limit, progress).await;
+            settle(session, program, None, limit, progress).await;
             None
         }
         (Action::Pause, None) => {
             let thread_id = debuggee.thread(thread)?;
             debuggee.connection.request::<requests::Pause>(PauseArguments { thread_id }).await?;
-            settle(session, Some((after, index)), GRACE, progress).await;
+            settle(session, Some(index), Some(after), GRACE, progress).await;
             let paused = |held: &State| held.phase.ended() || held.phase.stops().any(|stop| stop.program == index && stop.sequence > after);
             session.read(paused).ok_or(DerangError::Unpaused { waited: GRACE })?;
             None
@@ -414,7 +429,7 @@ pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program
         }
         (Action::RestartFrame { frame }, Some(thread_id)) => {
             require!(debuggee, supports_restart_frame)?;
-            let frame_id = debuggee.frame(Some(thread_id), *frame).await?.id;
+            let frame_id = selection.frame_id(session, Some(thread_id), *frame).await?;
             debuggee.connection.request::<requests::RestartFrame>(RestartFrameArguments { frame_id }).await.map(|()| Some(halted))?
         }
     };
@@ -427,7 +442,7 @@ pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program
         }
         (Some(_) | None, ..) => false,
     });
-    OptionFuture::from(resumed.map(|_| settle(session, Some((after, index)), limit, progress))).await;
+    OptionFuture::from(resumed.map(|_| settle(session, Some(index), Some(after), limit, progress))).await;
     OptionFuture::from(resumed.and(until).map(async |armed| breakpoints::forget(session, index, &DropGuard::dismiss(armed)).await)).await.transpose()?;
     Ok(snapshot(session).await)
 }

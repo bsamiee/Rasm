@@ -7,7 +7,8 @@ use std::io;
 use axum::body::{Body, HttpBody as _};
 use axum::response::Response;
 use axum::{Router, middleware};
-use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _, future, stream};
+use futures::future::Either;
+use futures::{FutureExt as _, StreamExt as _, TryFutureExt as _, TryStreamExt as _, future, stream};
 use futures_core::Stream;
 use http::uri::Authority;
 use http_body_util::{BodyStream, StreamBody};
@@ -92,7 +93,7 @@ pub async fn serve(
     let accepting = CancellationToken::new();
     let _accepting_guard = accepting.drop_guard_ref();
     let closing = CancellationToken::new();
-    let _closing_guard = closing.drop_guard_ref();
+    let mut close = Some(closing.drop_guard_ref());
     let ending = closing.clone();
     let router = router(closing.clone()).layer(middleware::map_response(move |response: Response| {
         ready(response.map(|body| match body.size_hint().exact() {
@@ -100,7 +101,7 @@ pub async fn serve(
             None => Body::new(StreamBody::new(BodyStream::new(body).take_until(ending.clone().cancelled_owned()))),
         }))
     }));
-    let mut servers = pin!(
+    let servers = pin!(
         listeners
             .into_iter()
             .map(|(address, listener)| {
@@ -114,33 +115,31 @@ pub async fn serve(
             .try_collect::<()>()
     );
     let mut requests = pin!(requests.fuse());
-    let trigger = async {
-        tokio::select! {
-            Some(_) = requests.next() => true,
-            () = ended => false,
+    let (requested, finishing) = {
+        let trigger = pin!(async {
+            tokio::select! {
+                Some(_) = requests.next() => true,
+                () = ended => false,
+            }
+        });
+        match future::select(servers, trigger).await {
+            Either::Left((result, _)) => (false, Either::Left(ready(result))),
+            Either::Right((requested, running)) => (requested, Either::Right(running)),
         }
-    };
-    let (requested, completed) = tokio::select! {
-        result = &mut servers => (false, Some(result)),
-        requested = trigger => (requested, None),
     };
     accepting.cancel();
     tracing::info!(requested, "shutting down");
-    let close = async {
-        drain.await;
-        closing.cancel();
-    };
-    let served = async {
-        match completed {
-            Some(result) => result,
-            None => servers.await,
+    let outcome = {
+        let drained = drain.inspect(|()| drop(close.take()));
+        tokio::select! {
+            biased;
+            ((), result) = future::join(drained, finishing) => Ok(result),
+            (Some(_), _) = requests.skip(usize::from(!requested)).into_future() => Err(None),
+            () = time::sleep(grace) => Err(Some(grace)),
         }
     };
-    let stage = || if closing.is_cancelled() { Stage::Server } else { Stage::Drain };
-    tokio::select! {
-        biased;
-        ((), result) = future::join(close, served) => result,
-        (Some(_), _) = requests.skip(usize::from(!requested)).into_future() => Err(ServeError::Interrupted { stage: stage() }),
-        () = time::sleep(grace) => Err(ServeError::Expired { stage: stage(), grace }),
-    }
+    outcome.unwrap_or_else(|deadline| {
+        let stage = close.map_or(Stage::Server, |_| Stage::Drain);
+        Err(deadline.map_or(ServeError::Interrupted { stage }, |elapsed| ServeError::Expired { stage, grace: elapsed }))
+    })
 }

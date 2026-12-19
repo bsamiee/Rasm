@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns)]
+#![feature(array_try_map, default_field_values, deref_patterns, iter_next_chunk)]
 
 use core::iter;
 

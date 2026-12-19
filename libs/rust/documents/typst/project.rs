@@ -1,4 +1,4 @@
-use core::ops::Deref;
+use core::ops::{Deref, DerefMut};
 use std::error::Report;
 use std::sync::Arc;
 
@@ -6,7 +6,7 @@ use jiff::tz::Offset;
 use jiff::{SignedDuration, ZonedDateTime};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rayon::iter::{IntoParallelIterator, ParallelIterator as _};
-use serde::Serialize;
+use serde_core::Serialize;
 use typst::foundations::{Binding, Bytes, Datetime, Dict, Duration, Output, sys};
 use typst::text::{Font, FontBook};
 use typst::{Features, Library, LibraryExt as _, World};
@@ -39,9 +39,13 @@ where L: FileLoader
 {
     pub fn new<I>(inputs: &I, features: Features, fonts: Arc<FontStore>, files: L, main: VirtualPath, now: ZonedDateTime) -> Result<Self, TypstError>
     where I: Serialize + ?Sized {
-        let inputs = transfer(inputs, &mut Vec::new(), None)?;
-        let library = LazyHash::new(Library::builder().with_inputs(inputs).with_features(features).build());
-        Ok(Self { library, fonts, files: Box::new(FileStore::new(files)), main: RootedPath::new(VirtualRoot::Project, main).intern(), now })
+        let library = Library::builder().with_inputs(transfer(inputs, &mut Vec::new(), None)?).with_features(features).build();
+        Ok(Self::from_library(library, fonts, files, RootedPath::new(VirtualRoot::Project, main).intern(), now))
+    }
+
+    #[must_use]
+    pub fn from_library(library: Library, fonts: Arc<FontStore>, files: L, main: FileId, now: ZonedDateTime) -> Self {
+        Self { library: LazyHash::new(library), fonts, files: Box::new(FileStore::new(files)), main, now }
     }
 }
 
@@ -49,6 +53,15 @@ impl<F> Project<F> {
     pub fn set_inputs<I>(&mut self, inputs: &I) -> Result<(), TypstError>
     where I: Serialize + ?Sized {
         transfer(inputs, &mut Vec::new(), None).map(|inputs| set_inputs(&mut self.library, inputs))
+    }
+
+    pub fn revise_files<L>(&mut self, edit: impl FnOnce(&mut L))
+    where
+        F: DerefMut<Target = FileStore<L>>,
+        L: FileLoader,
+    {
+        edit(self.files.loader_mut());
+        self.files.reset();
     }
 }
 
@@ -65,7 +78,7 @@ where
         records
             .into_par_iter()
             .map_init(
-                || (Vec::new(), Project { library: self.library.clone(), fonts: self.fonts.clone(), files: &*self.files, main: self.main, now: self.now.clone() }),
+                || (Vec::new(), self.borrowed()),
                 |(encoded, world), record| {
                     set_inputs(&mut world.library, transfer(&record, encoded, None)?);
                     compile(world)
@@ -73,6 +86,15 @@ where
             )
             .collect()
     }
+
+    #[must_use]
+    pub fn with_inputs(&self, inputs: Dict) -> Project<&FileStore<L>> {
+        let mut project = self.borrowed();
+        set_inputs(&mut project.library, inputs);
+        project
+    }
+
+    fn borrowed(&self) -> Project<&FileStore<L>> { Project { library: self.library.clone(), fonts: self.fonts.clone(), files: &self.files, main: self.main, now: self.now.clone() } }
 }
 
 impl<F, L> World for Project<F>

@@ -2,15 +2,16 @@ use std::sync::{Arc, LazyLock};
 
 use color::OpaqueColor;
 use fontdb::{Database, Source};
-use hayro_syntax::object::dict::keys::ANNOTS;
 use krilla::metadata::Metadata;
 use kurbo::{Rect, Size};
 use linesweeper::FillRule;
-use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary, text_string};
+use lopdf::{Dictionary, Object};
 use moxcms::{ColorProfile, DataColorSpace, LutDataType, LutStore, LutType, LutWarehouse, Matrix3d, ProfileClass, ProfileText, RenderingIntent, Xyzd};
+use pdf_writer::types::FieldType;
+use pdf_writer::{Name, Pdf, Ref, TextStr};
 use rasm_drawing::pages::{Layer, Page};
 use rasm_drawing::regions::Region;
-use rasm_drawing::{Color, Element, PositiveLength, Resolution};
+use rasm_drawing::{Color, Element, PositiveLength, Resolution, Visibility};
 use rasm_pdf::Document;
 use rasm_pdf::authoring::Options;
 use rasm_pdf::conformance::OutputIntent;
@@ -26,6 +27,7 @@ use crate::errors::Failure;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
+pub(crate) const RAW_SIZE: [f32; 2] = [200.0, 100.0];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -105,47 +107,57 @@ pub(crate) fn cmyk_intent() -> Result<OutputIntent, Failure> {
 
 pub(crate) fn raster(dpi: f64) -> Result<Raster, Failure> { Ok(Raster { resolution: Resolution::try_new(LinearNumberDensity::new::<per_inch>(dpi))?, .. }) }
 
-pub(crate) fn raw_pages<const N: usize>(streams: [&[u8]; N]) -> Result<(lopdf::Document, [ObjectId; N]), Failure> {
-    let mut pdf = lopdf::Document::with_version("1.7");
-    let pages = pdf.try_new_object_id()?;
-    let font = pdf.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" })?;
-    let children = streams.try_map(|stream| {
-        let content = pdf.try_add_object(Stream::new(Dictionary::new(), stream.to_vec()))?;
-        pdf.try_add_object(dictionary! {
-            "Type" => "Page", "Parent" => pages,
-            "MediaBox" => [0, 0, 200, 100].map(Object::from).to_vec(),
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
-            "Contents" => content,
-        })
-    })?;
-    pdf.set_object(pages, dictionary! { "Type" => "Pages", "Count" => i64::try_from(N)?, "Kids" => children.map(Object::from).to_vec() });
-    let root = pdf.try_add_object(dictionary! { "Type" => "Catalog", "Pages" => pages })?;
-    pdf.trailer.set("Root", root);
-    Ok((pdf, children))
+pub(crate) fn raw_pages<const N: usize>(
+    pdf: &mut Pdf,
+    ids: &mut Ref,
+    [width, height]: [f32; 2],
+    streams: [&[u8]; N],
+    mut configure: impl FnMut(usize, &mut pdf_writer::writers::Page<'_>),
+) -> Result<(Ref, [Ref; N]), Failure> {
+    let tree = ids.bump();
+    let font = ids.bump();
+    pdf.type1_font(font).base_font(Name(b"Helvetica"));
+    let bounds = pdf_writer::Rect::new(0.0, 0.0, width, height);
+    let pages = core::array::from_fn(|index| {
+        let id = ids.bump();
+        let content = ids.bump();
+        pdf.stream(content, streams[index]);
+        let mut page = pdf.page(id);
+        page.parent(tree).media_box(bounds).contents(content);
+        configure(index, &mut page);
+        id
+    });
+    pdf.pages(tree).kids(pages).count(i32::try_from(N)?).resources().fonts().pair(Name(b"F1"), font);
+    Ok((tree, pages))
 }
 
-pub(crate) fn raw_pdf<const N: usize>(streams: [&[u8]; N]) -> Result<Document, Failure> { serialize(raw_pages(streams)?.0) }
-
-pub(crate) fn serialize(mut pdf: lopdf::Document) -> Result<Document, Failure> {
-    let mut bytes = Vec::new();
-    pdf.save_to(&mut bytes)?;
-    Ok(Document::new(bytes, None)?)
+pub(crate) fn raw_pdf<const N: usize>(streams: [&[u8]; N]) -> Result<Document, Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, streams, |_, _| {})?;
+    pdf.catalog(ids.bump()).pages(tree);
+    Ok(Document::new(pdf.finish(), None)?)
 }
 
-pub(crate) fn text_widget(pdf: &mut lopdf::Document, page: ObjectId, name: &str, value: &str, bounds: [i32; 4]) -> Result<Dictionary, Failure> {
-    let widget = pdf.try_add_object(dictionary! {
-        "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
-        "T" => text_string(name), "V" => text_string(value), "P" => page,
-        "Rect" => bounds.map(Object::from).to_vec(),
-    })?;
-    let page = pdf.get_dictionary_mut(page)?;
-    match page.get_mut(ANNOTS) {
-        Ok(annots) => annots.as_array_mut().map(|entries| entries.push(widget.into())),
-        Err(lopdf::Error::DictKey(_)) => {
-            page.set(ANNOTS, vec![Object::Reference(widget)]);
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }?;
-    Ok(dictionary! { "Fields" => vec![Object::Reference(widget)], "NeedAppearances" => true })
+pub(crate) fn optional_content<const N: usize>(pdf: &mut Pdf, ids: &mut Ref, groups: [(&str, Visibility); N]) -> (Ref, [Ref; N]) {
+    let entries = groups.map(|(label, visibility)| {
+        let id = ids.bump();
+        pdf.indirect(id).dict().pair(Name(b"Type"), Name(b"OCG")).pair(Name(b"Name"), TextStr(label));
+        (id, visibility)
+    });
+    let properties = ids.bump();
+    let mut properties_dict = pdf.indirect(properties).dict();
+    properties_dict.insert(Name(b"OCGs")).array().items(entries.map(|(id, _)| id));
+    let mut config = properties_dict.insert(Name(b"D")).dict();
+    config.pair(Name(b"BaseState"), Name(b"ON"));
+    [(Visibility::Visible, Name(b"ON")), (Visibility::Hidden, Name(b"OFF"))].into_iter().for_each(|(state, key)| {
+        config.insert(key).array().items(entries.into_iter().filter_map(|(id, visibility)| (state == visibility).then_some(id)));
+    });
+    (properties, entries.map(|(id, _)| id))
+}
+
+pub(crate) fn text_widget(pdf: &mut Pdf, widget: Ref, page: Ref, name: &str, value: &str, bounds: pdf_writer::Rect) {
+    let mut field = pdf.form_field(widget);
+    field.field_type(FieldType::Text).partial_name(TextStr(name)).text_value(TextStr(value));
+    field.into_annotation().page(page).rect(bounds);
 }

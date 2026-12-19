@@ -3,7 +3,8 @@ use core::iter;
 use core::num::NonZero;
 
 use faer::linalg::evd::EvdError;
-use faer::{MatRef, Side};
+use faer::linalg::matmul::matmul;
+use faer::{Accum, Mat, MatMut, MatRef, Side, get_global_parallelism};
 use itertools::{Itertools as _, izip};
 use nalgebra::{ComplexField, DMatrix, DMatrixView, DVector};
 use nonempty_collections::NEVec;
@@ -74,21 +75,32 @@ where
         })))
         .collect::<Validated<(), _>>()
         .ok()?;
-    let fixed_parameters = site_covariance.map(|_| uncertainty.parameters.map(DualDVec64::from_re));
     let (mean, variance): (Vec<_>, Vec<_>) = sites
         .par_column_iter()
         .enumerate()
         .map(|(point, site)| {
-            let fixed_site = site.map(DualDVec64::from_re);
-            let (value, slope) = gradient(|parameters: DVector<DualDVec64>| model.evaluate(fixed_site.as_view(), parameters.as_view()), &uncertainty.parameters);
-            let propagated = site_covariance.zip(fixed_parameters.as_ref()).map_or_default(|(covariance, parameters)| {
-                let (_, tilt) = gradient(|coordinates: DVector<DualDVec64>| model.evaluate(coordinates.as_view(), parameters.as_view()), &site.into_owned());
-                tilt.dot(&(covariance * &tilt))
-            });
+            let count = uncertainty.parameters.len();
+            let (value, slope) = match site_covariance {
+                Some(_) => {
+                    let joint = DVector::from_iterator(count + dimensions, iter::chain(uncertainty.parameters.iter(), site.iter()).copied());
+                    gradient(|variables: DVector<DualDVec64>| model.evaluate(variables.rows(count, dimensions).as_view(), variables.rows(0, count).as_view()), &joint)
+                }
+                None => {
+                    let fixed = site.map(DualDVec64::from_re);
+                    gradient(|parameters: DVector<DualDVec64>| model.evaluate(fixed.as_view(), parameters.as_view()), &uncertainty.parameters)
+                }
+            };
+            let parameters = slope.rows(0, count);
             iter::once(value.is_finite().ok_or(EstimationError::Model { point }))
-                .chain(slope.iter().positions(|slope| !slope.is_finite()).map(|parameter| Err(EstimationError::Design { point, parameter })))
+                .chain(parameters.iter().positions(|derivative| !derivative.is_finite()).map(|parameter| Err(EstimationError::Design { point, parameter })))
                 .collect::<Validated<(), _>>()
-                .map(|()| (value, slope.dot(&(&uncertainty.covariance * &slope)) + propagated))
+                .map(|()| {
+                    let propagated = site_covariance.map_or(0.0, |covariance| {
+                        let coordinates = slope.rows(count, dimensions);
+                        coordinates.dot(&(covariance * coordinates))
+                    });
+                    (value, parameters.dot(&(&uncertainty.covariance * parameters)) + propagated)
+                })
         })
         .collect::<Validated<(Vec<_>, Vec<_>), _>>()
         .ok()?;
@@ -99,11 +111,10 @@ pub fn observed_information<M>(model: &M, observations: &Observations, loss: Los
 where M: Model {
     Input::Responses.expects(1, observations.values.nrows()).map_err(EstimationError::from)?;
     let parameters = estimate.parameters.column(0).into_owned();
-    let weights = observations.scales();
     let freedom = estimate.freedom();
     let (function, scale) = loss.function();
     let count = parameters.len();
-    let (value, curvature) = izip!(observations.sites.column_iter(), observations.values.column_iter(), weights.iter()).fold(
+    let (value, curvature) = izip!(observations.sites.column_iter(), observations.values.column_iter(), observations.scales.iter()).fold(
         (0.0, DMatrix::<f64>::zeros(count, count)),
         |(value, mut curvature), (site, observed, &weight)| {
             let site = site.map(Dual2DVec64::from_re);
@@ -118,15 +129,20 @@ where M: Model {
     let spectrum = MatRef::from_column_major_slice(curvature.as_slice(), count, count)
         .self_adjoint_eigen(Side::Lower)
         .map_err(|EvdError::NoConvergence| EstimationError::Analysis(AnalysisError::NoConvergence))?;
-    let eigenvalues = DVector::from_iterator(count, spectrum.S().column_vector().iter().copied());
-    let threshold = f64::EPSILON * count as f64 * eigenvalues.amax();
-    let minimum = eigenvalues.min();
+    let eigenvalues = spectrum.S().column_vector();
+    let threshold = f64::EPSILON * count as f64 * eigenvalues.norm_max();
+    let minimum = eigenvalues.iter().next().copied().unwrap_or(f64::INFINITY);
     (minimum >= -threshold).ok_or(EstimationError::Information { curvature: minimum })?;
+    let gains = eigenvalues
+        .iter()
+        .map(|&eigenvalue| match eigenvalue.total_cmp(&threshold) {
+            Ordering::Greater => 2.0 * noise / eigenvalue,
+            Ordering::Less | Ordering::Equal => 0.0,
+        })
+        .collect::<Vec<_>>();
     let vectors = spectrum.U();
-    let eigenvectors = DMatrix::from_fn(count, count, |row, column| vectors[(row, column)]);
-    let gains = eigenvalues.map(|eigenvalue| match eigenvalue.total_cmp(&threshold) {
-        Ordering::Greater => 2.0 * noise / eigenvalue,
-        Ordering::Less | Ordering::Equal => 0.0,
-    });
-    Ok(Uncertainty { parameters, covariance: eigenvectors.map_with_location(|_, column, entry| entry * gains[column]) * eigenvectors.transpose(), noise, freedom })
+    let scaled = Mat::from_fn(count, count, |row, column| vectors[(row, column)] * gains[column]);
+    let mut covariance = DMatrix::zeros(count, count);
+    matmul(MatMut::from_column_major_slice_mut(covariance.as_mut_slice(), count, count), Accum::Replace, scaled.as_ref(), vectors.transpose(), 1.0, get_global_parallelism());
+    Ok(Uncertainty { parameters, covariance, noise, freedom })
 }

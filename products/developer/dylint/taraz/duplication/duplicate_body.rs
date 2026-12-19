@@ -24,7 +24,7 @@ use rustc_type_ir::Upcast as _;
 
 use crate::bodies::{constructed, literal_or_const, parameter};
 use crate::definitions::{impl_owner, item_path};
-use crate::duplication::{Bodies, ordered_groups, owner, substitute_types};
+use crate::duplication::equivalence::{Bodies, ordered_groups, owner, substitute_types};
 use crate::origins::{derived_impl, expanded_externally};
 use crate::report::emit;
 use crate::types::is_error;
@@ -288,10 +288,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         .collect::<Vec<_>>();
         groups.iter().filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first)))).for_each(|(group, _)| _ = duplicated(cx, group));
         let distinct = groups.iter().filter_map(|(group, _)| group.first()).collect::<FxHashSet<_>>();
-        let shaped = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|(function, contract)| {
+        let shaped = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|&(function, contract)| {
             let mut hasher = SpanlessHash::new(cx);
-            hasher.hash_body(tcx.hir_body_owned_by(*function).id());
-            ((hasher.finish(), contract.attributes), *function)
+            hasher.hash_body(tcx.hir_body_owned_by(function).id());
+            ((hasher.finish(), contract.attributes), function)
         });
         let names = |listed: &[LocalDefId]| listify(listed, |&function| format!("`{}`", item_path(cx, function.to_def_id())));
         let representatives = groups.iter().filter_map(|(group, _)| group.first()).filter_map(|&root| Some((bodies.callable(tcx, root)?, root)));

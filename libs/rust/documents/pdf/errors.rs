@@ -57,6 +57,17 @@ impl Subject {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
+#[derive(Debug, thiserror::Error)]
+#[error("could not extract page {index}")]
+pub struct PageError {
+    pub index: usize,
+    pub source: PdfError,
+}
+
+impl From<PageError> for (Subject, PdfError) {
+    fn from(value: PageError) -> Self { (Subject::Page(value.index), value.source) }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
 pub enum Refusal {
     #[display("raster fails to decode")]
@@ -102,7 +113,7 @@ pub enum PdfError {
     #[error(transparent)]
     Linework(#[from] LineworkError),
     #[error(transparent)]
-    Width(InvalidNumber),
+    Width(#[from] InvalidNumber),
     #[error(transparent)]
     Svg(#[from] usvg::Error),
     #[error(transparent)]

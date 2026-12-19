@@ -1,13 +1,15 @@
 #![feature(default_field_values)]
 
+use core::future::pending;
 use core::iter;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Parser, ValueEnum};
-use futures::{StreamExt as _, stream};
+use futures::{Stream, StreamExt as _, stream};
 use rasm_cli::console::OutputError;
+use rasm_cli_tests::record::Labeled;
 use rasm_telemetry::process::Program;
 use serde::ser::{Error as _, SerializeMap as _};
 use serde::{Serialize, Serializer};
@@ -74,7 +76,7 @@ impl Serialize for Partial {
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Row {
-    Named { id: usize, label: Arc<str> },
+    Named(Labeled<Arc<str>>),
     Nested(Nested),
     Tuple((u32, &'static str)),
     Float { nan: f64, positive: f64, negative: f64 },
@@ -101,48 +103,42 @@ impl From<Failure> for sysexits::ExitCode {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn records(Arguments { scenario, count, text }: Arguments) -> impl Stream<Item = Result<Row, Failure>> {
+    let named = |id, label: &str| Row::Named(Labeled { id, label: label.into() });
+    let fixed = |rows| stream::iter(rows).right_stream();
+    let rows = match scenario {
+        Scenario::Rows | Scenario::Held => stream::iter(iter::repeat_n(Arc::<str>::from(text), count).enumerate().map(|(id, label)| Ok(Row::Named(Labeled { id, label })))).left_stream(),
+        Scenario::Nested =>
+            fixed(vec![Ok(Row::Nested(Nested {
+                title: "梁", dimension: Detail { height: 42, units: "mm" }, absent: None, state: State::Ready { code: 7 }, labels: BTreeMap::from([("zone", "🟢")])
+            }))]),
+        Scenario::Tuple => fixed(vec![Ok(Row::Tuple((2, "beam"))), Ok(Row::Tuple((19, "post")))]),
+        Scenario::Nonfinite => fixed(vec![Ok(Row::Float { nan: f64::NAN, positive: f64::INFINITY, negative: f64::NEG_INFINITY })]),
+        Scenario::Columns => fixed(
+            [
+                BTreeMap::from([("id", Some("first"))]),
+                BTreeMap::from([("id", Some("second")), ("extra", None)]),
+                BTreeMap::from([("id", Some("rejected")), ("extra", Some("present"))]),
+                BTreeMap::from([("id", Some("last"))]),
+            ]
+            .map(|fields| Ok(Row::Map(fields)))
+            .into(),
+        ),
+        Scenario::Partial => fixed(vec![Ok(named(1, "before")), Ok(Row::Partial(Partial)), Ok(named(3, "after"))]),
+        Scenario::ItemFailure => fixed(vec![Ok(named(1, "before")), Err(Failure::Item), Ok(named(3, "after"))]),
+    };
+    rows.chain(stream::once(pending()).take(usize::from(matches!(scenario, Scenario::Held))))
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() -> ExitCode {
-    let named = |id, label: &str| Row::Named { id, label: label.into() };
-    let fixed = |rows| stream::iter(rows).right_stream();
     rasm_cli::console::run(
         Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async move |invocation| {
-            let Arguments { scenario, count, text } = invocation.args;
-            let rows = match scenario {
-                Scenario::Rows | Scenario::Held => stream::iter(iter::repeat_n(Arc::<str>::from(text), count).enumerate().map(|(id, label)| Ok(Row::Named { id, label }))).left_stream(),
-                Scenario::Nested => fixed(vec![Ok(Row::Nested(Nested {
-                    title: "梁",
-                    dimension: Detail { height: 42, units: "mm" },
-                    absent: None,
-                    state: State::Ready { code: 7 },
-                    labels: BTreeMap::from([("zone", "🟢")]),
-                }))]),
-                Scenario::Tuple => fixed(vec![Ok(Row::Tuple((2, "beam"))), Ok(Row::Tuple((19, "post")))]),
-                Scenario::Nonfinite => fixed(vec![Ok(Row::Float { nan: f64::NAN, positive: f64::INFINITY, negative: f64::NEG_INFINITY })]),
-                Scenario::Columns => fixed(
-                    [
-                        BTreeMap::from([("id", Some("first"))]),
-                        BTreeMap::from([("id", Some("second")), ("extra", None)]),
-                        BTreeMap::from([("id", Some("rejected")), ("extra", Some("present"))]),
-                        BTreeMap::from([("id", Some("last"))]),
-                    ]
-                    .into_iter()
-                    .map(Row::Map)
-                    .map(Ok)
-                    .collect(),
-                ),
-                Scenario::Partial => fixed(vec![Ok(named(1, "before")), Ok(Row::Partial(Partial)), Ok(named(3, "after"))]),
-                Scenario::ItemFailure => fixed(vec![Ok(named(1, "before")), Err(Failure::Item), Ok(named(3, "after"))]),
-            };
-            let tail = match scenario {
-                Scenario::Held => stream::pending().left_stream(),
-                Scenario::Rows | Scenario::Nested | Scenario::Tuple | Scenario::Nonfinite | Scenario::Columns | Scenario::Partial | Scenario::ItemFailure => stream::empty().right_stream(),
-            };
-            Ok(rows.chain(tail))
-        },
+        async |invocation| Ok(records(invocation.args)),
     )
 }

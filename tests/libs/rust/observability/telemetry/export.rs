@@ -12,7 +12,7 @@ use opentelemetry_sdk::logs::{InMemoryLogExporter, LogProcessor, SdkLogRecord, S
 use opentelemetry_sdk::metrics::data::ResourceMetrics;
 use opentelemetry_sdk::metrics::reader::MetricReader;
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, InstrumentKind, Pipeline, SdkMeterProvider, Temporality};
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, Span, SpanData, SpanProcessor};
+use opentelemetry_sdk::trace::{BatchSpanProcessor, InMemorySpanExporter, SdkTracerProvider, Span, SpanData, SpanProcessor};
 use rasm_telemetry::ObservabilityError;
 use rasm_telemetry::events::PANIC;
 use rasm_telemetry::export::{self, Providers, Signal};
@@ -76,7 +76,8 @@ fn exporters_suppress_sdk_and_transport_noise_but_preserve_http_tracing_and_fata
     let spans = InMemorySpanExporter::default();
     let logs = InMemoryLogExporter::default();
     let resource = Resource::builder_empty().with_attribute(KeyValue::new("service.name", "fixture")).build();
-    let providers = Providers::new(&resource, Some(spans.clone()), None::<InMemoryMetricExporter>, Some(logs.clone()));
+    let processor = BatchSpanProcessor::builder(spans.clone()).build();
+    let providers = Providers::new(&resource, Some(processor), None::<InMemoryMetricExporter>, Some(logs.clone()));
     subscriber::with_default(tracing_subscriber::registry().with(providers.layer()), || {
         let span = tracing::info_span!(target: "fixture", "received");
         let _guard = span.enter();

@@ -1,4 +1,4 @@
-#![feature(array_try_map, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, error_reporter, float_conversions, integer_casts, mut_restriction, try_blocks_heterogeneous)]
+#![feature(array_try_map, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, error_reporter, float_conversions, integer_casts, mut_restriction, once_cell_try)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -18,4 +18,4 @@ pub mod proofs;
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use document::Document;
-pub use errors::{PdfError, Refusal, Subject};
+pub use errors::{PageError, PdfError, Refusal, Subject};

@@ -1,6 +1,4 @@
-use std::io;
-
-use anstream::{AutoStream, ColorChoice};
+use anstream::ColorChoice;
 use anstyle::{Ansi256Color, Color, Effects, Style};
 use clap::builder::Styles;
 use comfy_table::{Attribute, Cell};
@@ -16,19 +14,24 @@ fn painted<C>(color: Color, indexed: impl FnOnce(u8) -> C, rgb: impl FnOnce(u8, 
     }
 }
 
-pub(super) fn prompts(styles: &Styles) -> RenderConfig<'static> {
+pub(super) fn prompts(styles: &Styles, choice: ColorChoice) -> RenderConfig<'static> {
     let sheet = |style: &Style| {
         let colored = |color| painted(color, ui::Color::AnsiValue, ui::Color::rgb);
         StyleSheet {
             fg: style.get_fg_color().map(colored),
             bg: style.get_bg_color().map(colored),
-            att: [(Effects::BOLD, Attributes::BOLD), (Effects::ITALIC, Attributes::ITALIC)]
-                .into_iter()
-                .filter_map(|(effect, attribute)| style.get_effects().contains(effect).then_some(attribute))
+            att: style
+                .get_effects()
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effects::BOLD => Some(Attributes::BOLD),
+                    Effects::ITALIC => Some(Attributes::ITALIC),
+                    _ => None,
+                })
                 .collect(),
         }
     };
-    match AutoStream::choice(&io::stderr()) {
+    match choice {
         ColorChoice::Never => RenderConfig::empty(),
         ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => {
             let base = RenderConfig::default_colored();

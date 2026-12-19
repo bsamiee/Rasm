@@ -23,7 +23,7 @@ use crate::roots::{SearchControl, minimum};
 pub(super) struct Solution {
     pub(super) parameters: DMatrix<f64>,
     pub(super) lambda: f64,
-    residuals: DMatrix<f64>,
+    pub(super) residuals: DMatrix<f64>,
     svd: Svd<f64>,
     inverse: Mat<f64>,
     factors: Vec<f64>,
@@ -150,18 +150,26 @@ pub(super) fn robust(design: &DMatrix<f64>, target: &DMatrix<f64>, options: Opti
     let first = solve(design, target, options.regularization, None, hooks)?;
     match options.loss {
         Loss::Squared => Ok(first),
-        Loss::Huber(_) | Loss::SoftL1(_) | Loss::Cauchy(_) | Loss::Arctan(_) => (1..options.iterations.get())
-            .try_fold(first, |current, _| {
-                let lack = target - design * &current.parameters;
-                let reweights = DVector::from_iterator(lack.nrows(), lack.row_iter().map(|row| options.loss.reweight(row.norm())));
-                match solve(&scaled(design, &reweights), &scaled(target, &reweights), options.regularization, None, hooks) {
-                    Err(error) => ControlFlow::Break(Err(error)),
-                    Ok(next) if (&next.parameters - &current.parameters).norm() <= options.tolerance.get() * next.parameters.norm() => ControlFlow::Break(Ok(next)),
-                    Ok(next) => ControlFlow::Continue(next),
-                }
-            })
-            .map_continue(Ok)
-            .into_value(),
+        Loss::Huber(_) | Loss::SoftL1(_) | Loss::Cauchy(_) | Loss::Arctan(_) => {
+            let mut lack = target.clone();
+            let mut weighted_design = design.clone();
+            let mut weighted_target = target.clone();
+            (1..options.iterations.get())
+                .try_fold(first, |current, _| {
+                    lack.copy_from(target);
+                    lack.gemm(-1.0, design, &current.parameters, 1.0);
+                    let weights = DVector::from_iterator(lack.nrows(), lack.row_iter().map(|row| options.loss.reweight(row.norm())));
+                    iter::zip(weighted_design.iter_mut().chain(weighted_target.iter_mut()), design.iter().chain(target.iter()).zip(weights.iter().cycle()))
+                        .for_each(|(entry, (input, weight))| *entry = input * weight);
+                    match solve(&weighted_design, &weighted_target, options.regularization, None, hooks) {
+                        Err(error) => ControlFlow::Break(Err(error)),
+                        Ok(next) if (&next.parameters - &current.parameters).norm() <= options.tolerance.get() * next.parameters.norm() => ControlFlow::Break(Ok(next)),
+                        Ok(next) => ControlFlow::Continue(next),
+                    }
+                })
+                .map_continue(Ok)
+                .into_value()
+        }
     }
 }
 

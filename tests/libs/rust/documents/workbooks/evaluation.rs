@@ -52,7 +52,7 @@ fn recalculate_reports_non_classic_circular_errors_as_uncached() -> Result<(), F
 
     let mut uncached = recalculate(&mut book, "en", "UTC")?;
     uncached.sort_by_key(|error| (error.sheet, error.cell));
-    assert_eq!(uncached, [(1, 1), (1, 2)].map(|cell| Uncached { sheet: 0, cell, kind: Error::CIRC }));
+    assert_matches!(uncached.as_slice(), [Uncached { sheet: 0, cell: (1, 1), kind: Error::CIRC, .. }, Uncached { sheet: 0, cell: (1, 2), kind: Error::CIRC, .. }]);
     Ok(())
 }
 
@@ -67,7 +67,7 @@ fn recalculate_reports_exact_uncached_error_and_keeps_formula(#[case] formula: &
     sheet.write_dynamic_formula(0, 0, formula)?;
     sheet.write_column(1, 0, obstruction)?;
     let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
-    assert_eq!(recalculate(&mut book, "en", "UTC")?, [Uncached { sheet: 0, cell: (1, 1), kind }]);
+    assert_matches!(recalculate(&mut book, "en", "UTC")?.as_slice(), [Uncached { sheet: 0, cell: (1, 1), kind: observed, .. }] if *observed == kind);
     let cell = book.sheet(0)?.cell((1, 1)).ok_or(Location::caller())?;
     assert_matches!(cell.raw_value(), CellRawValue::Empty);
     assert!(cell.is_formula(), "uncached result must leave the formula available");

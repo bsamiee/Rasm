@@ -14,7 +14,7 @@ use rustc_lint::LateContext;
 use rustc_middle::ty::{self, AssocKind, Clause, EarlyBinder, Ty, TypeckResults, TypingEnv};
 use rustc_span::Symbol;
 
-use crate::duplication::{Bodies, canonical, declaration, owner, substitute_types};
+use crate::duplication::equivalence::{Bodies, canonical, declaration, owner, substitute_types};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

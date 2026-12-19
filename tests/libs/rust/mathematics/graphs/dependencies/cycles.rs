@@ -1,4 +1,3 @@
-use core::cmp::Ordering;
 use core::panic::Location;
 use core::{assert_matches, iter};
 use std::collections::BTreeSet;
@@ -19,18 +18,18 @@ use crate::{Failure, from_parts};
 fn canonical_cycle(cycle: &[NodeIndex]) -> Vec<usize> { cycle.iter().position_min().map_or_else(Vec::new, |start| iter::chain(&cycle[start..], &cycle[..start]).map(|node| node.index()).collect()) }
 
 fn brute_force_simple_cycles(graph: &StableDiGraph<(), ()>) -> BTreeSet<Vec<usize>> {
-    fn closed(graph: &StableDiGraph<(), ()>, path: &[usize], current: usize) -> Vec<Vec<usize>> {
-        graph
-            .neighbors(NodeIndex::new(current))
-            .map(NodeIndex::index)
-            .flat_map(|next| match next.cmp(&path[0]) {
-                Ordering::Equal => vec![path.to_vec()],
-                Ordering::Greater if !path.contains(&next) => closed(graph, &[path, &[next]].concat(), next),
-                Ordering::Greater | Ordering::Less => Vec::new(),
-            })
-            .collect()
-    }
-    graph.node_indices().map(NodeIndex::index).flat_map(|start| closed(graph, &[start], start)).collect()
+    graph
+        .node_indices()
+        .flat_map(|start| {
+            let later = graph.node_indices().filter(move |&node| node > start);
+            (0..graph.node_count()).flat_map(move |length| later.clone().permutations(length).map(move |path| (start, path)))
+        })
+        .filter_map(|(start, path)| {
+            let cycle = iter::once(start).chain(path.iter().copied());
+            let closed = cycle.clone().zip(cycle.clone().skip(1).chain([start])).all(|(source, target)| graph.contains_edge(source, target));
+            closed.then(|| cycle.map(NodeIndex::index).collect())
+        })
+        .collect()
 }
 
 #[rstest]
@@ -39,13 +38,13 @@ fn brute_force_simple_cycles(graph: &StableDiGraph<(), ()>) -> BTreeSet<Vec<usiz
 #[case::two_disjoint_cyclic_sccs(5, &[(0, 1), (1, 0), (2, 3), (3, 4), (4, 2)], vec![vec![0, 1], vec![2, 3, 4]])]
 fn evaluation_refuses_every_cyclic_component_with_closed_paths(#[case] count: usize, #[case] edges: &[(usize, usize)], #[case] expected: Vec<Vec<usize>>) -> Result<(), Failure> {
     let graph: StableDiGraph<(), ()> = from_parts(iter::repeat_n((), count), edges.iter().map(|&(source, target)| (source, target, ())));
-    let paths = match evaluation(graph.clone()) {
+    let paths = match evaluation(graph) {
         Err(DependencyError::Cycle { paths }) => Ok(paths),
         Ok(_) | Err(DependencyError::Refused { .. }) => Err(Failure::Missing(Location::caller())),
     }?;
     assert_eq!(paths.len().get(), expected.len(), "one reported cycle per cyclic SCC");
     let closed = paths.into_iter().map(|cycle| cycle.left().ok_or(Failure::Missing(Location::caller()))).collect::<Result<Vec<_>, _>>()?;
-    let absent = closed.iter().flat_map(|cycle| cycle.iter().circular_array_windows()).filter(|&[&source, &target]| !graph.contains_edge(source, target)).collect::<Vec<_>>();
+    let absent = closed.iter().flat_map(|cycle| cycle.iter().circular_array_windows()).filter(|&[&source, &target]| !edges.contains(&(source.index(), target.index()))).collect::<Vec<_>>();
     assert_matches!(absent.as_slice(), [], "every reported cycle closes along graph edges");
     let reported = closed.iter().map(|cycle| cycle.iter().map(|node| node.index()).collect::<BTreeSet<_>>()).collect::<BTreeSet<_>>();
     let expected = expected.into_iter().map(BTreeSet::from_iter).collect::<BTreeSet<_>>();

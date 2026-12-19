@@ -1,3 +1,4 @@
+use core::cell::LazyCell;
 use core::iter;
 
 use clippy_utils::res::MaybeDef as _;
@@ -21,11 +22,14 @@ lint!(|_, _| Pass {
 
 impl Pass {
     fn disqualify(&mut self, held: Ty<'_>, generated: impl FnOnce() -> bool) {
-        if let Some(structure) = held.peel_refs().ty_adt_def().filter(|adt| adt.is_struct() && !adt.has_ctor() && adt.non_enum_variant().fields.len() == 1).and_then(|adt| adt.did().as_local())
-            && !generated()
-        {
-            self.structs.insert(structure, false);
-        }
+        held.peel_refs()
+            .ty_adt_def()
+            .filter(|adt| adt.is_struct() && !adt.has_ctor() && adt.non_enum_variant().fields.len() == 1)
+            .and_then(|adt| adt.did().as_local())
+            .filter(|structure| self.structs.get(structure) != Some(&false))
+            .filter(|_| !generated())
+            .into_iter()
+            .for_each(|structure| _ = self.structs.insert(structure, false));
     }
 }
 
@@ -60,10 +64,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (Some(expr), &[][..]),
             _ => (None, &[][..]),
         };
-        iter::chain(receiver, arguments).for_each(|used| {
-            self.disqualify(typeck.expr_ty(used), || generated(cx, expr.hir_id));
-            self.disqualify(typeck.expr_ty_adjusted(used), || generated(cx, expr.hir_id));
-        });
+        let generated = LazyCell::new(|| generated(cx, expr.hir_id));
+        iter::chain(receiver, arguments).flat_map(|used| [typeck.expr_ty(used), typeck.expr_ty_adjusted(used)]).for_each(|held| self.disqualify(held, || *generated));
     }
 
     fn check_ty(&mut self, cx: &LateContext<'tcx>, declared: &'tcx rustc_hir::Ty<'tcx, AmbigArg>) {

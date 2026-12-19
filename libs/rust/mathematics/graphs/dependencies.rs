@@ -1,5 +1,5 @@
 use core::{fmt, iter};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use either::Either;
 use itertools::Itertools as _;
@@ -7,7 +7,7 @@ use nonempty_collections::{NEBTreeSet, NEVec};
 use petgraph::Direction;
 use petgraph::acyclic::{Acyclic, AcyclicEdgeError};
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
-use petgraph::visit::{EdgeRef as _, NodeIndexable as _};
+use petgraph::visit::EdgeRef as _;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ pub enum DependencyError {
 
 pub fn evaluation<N, E>(graph: StableDiGraph<N, E>) -> Result<Acyclic<StableDiGraph<N, E>>, DependencyError> { cycles::cycle(&graph).map_or_else(|| Ok(acyclic(graph)), Err) }
 
-pub fn connect<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>, inputs: Inputs) -> Result<Connected<E>, DependencyError>
+pub fn connect<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>, mode: Inputs) -> Result<Connected<E>, DependencyError>
 where E: 'static {
     fn insert<N, E>(evaluation: &mut Acyclic<StableDiGraph<N, E>>, edges: impl IntoIterator<Item = (NodeIndex, NodeIndex, E)>) -> Result<Vec<EdgeIndex>, DependencyError>
     where E: 'static {
@@ -72,14 +72,15 @@ where E: 'static {
     let edges = edges.into_iter().collect::<Vec<_>>();
     present(evaluation, edges.iter().flat_map(|&(source, target, _)| [source, target]))?;
     let graph = evaluation.inner();
-    let incoming = match inputs {
+    let incoming = match mode {
         Inputs::Extend => BTreeSet::new(),
         Inputs::Replace =>
             edges.iter().map(|&(_, target, _)| target).collect::<BTreeSet<_>>().into_iter().flat_map(|target| graph.edges_directed(target, Direction::Incoming).map(|edge| edge.id())).collect(),
     };
     let replaced = match &edges {
         [_, _, ..] => {
-            insert(&mut acyclic(unweighted(graph, |edge| !incoming.contains(&edge))), edges.iter().map(|&(source, target, _)| (source, target, ())))?;
+            let remaining = graph.filter_map(|_, _| Some(()), |edge, _| (!incoming.contains(&edge)).then_some(()));
+            insert(&mut acyclic(remaining), edges.iter().map(|&(source, target, _)| (source, target, ())))?;
             Some(disconnect(evaluation, incoming.iter().copied()))
         }
         [] | [_] => None,
@@ -113,30 +114,29 @@ fn present<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = No
     NEBTreeSet::try_from_set(nodes.into_iter().filter(|&node| !graph.contains_node(node)).collect()).map_or(Ok(()), |nodes| Err(DependencyError::Refused { reason: Refusal::Missing, nodes }))
 }
 
-fn pass<N, E, V>(evaluation: &Acyclic<StableDiGraph<N, E>>, direction: Direction, mut step: impl FnMut(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
-    let ordered = match direction {
-        Direction::Outgoing => Either::Left(evaluation.nodes_iter()),
-        Direction::Incoming => Either::Right(evaluation.nodes_iter().collect::<Vec<_>>().into_iter().rev()),
-    };
-    let mut values = dense(evaluation.node_bound(), []);
-    ordered.for_each(|node| values[node.index()] = Some(step(node, &values)));
-    values
+struct Order {
+    nodes: Vec<NodeIndex>,
+    ranks: HashMap<NodeIndex, usize>,
 }
 
-fn dense<T>(bound: usize, pairs: impl IntoIterator<Item = (NodeIndex, T)>) -> Vec<Option<T>> {
-    let mut slots = iter::repeat_with(|| None).take(bound).collect::<Vec<_>>();
-    pairs.into_iter().for_each(|(node, value)| slots[node.index()] = Some(value));
-    slots
+impl Order {
+    fn new<N, E>(graph: &Acyclic<StableDiGraph<N, E>>) -> Self {
+        let nodes: Vec<_> = graph.nodes_iter().collect();
+        let ranks = nodes.iter().copied().zip(0..).collect();
+        Self { nodes, ranks }
+    }
+
+    fn pass<V>(&self, direction: Direction, mut step: impl FnMut(NodeIndex, &[Option<V>]) -> V) -> Vec<Option<V>> {
+        let slots = self.nodes.iter().copied().enumerate();
+        let ordered = match direction {
+            Direction::Outgoing => Either::Left(slots),
+            Direction::Incoming => Either::Right(slots.rev()),
+        };
+        let mut values = iter::repeat_with(|| None).take(self.nodes.len()).collect::<Vec<_>>();
+        ordered.for_each(|(index, node)| values[index] = Some(step(node, &values)));
+        values
+    }
 }
-
-fn at<T>(slots: &[Option<T>], node: NodeIndex) -> Option<T>
-where T: Copy {
-    slots.get(node.index()).copied().flatten()
-}
-
-fn entries<T>(slots: &[Option<T>]) -> impl Iterator<Item = (NodeIndex, &T)> { slots.iter().enumerate().filter_map(|(index, value)| value.as_ref().map(|value| (NodeIndex::new(index), value))) }
-
-fn unweighted<N, E>(graph: &StableDiGraph<N, E>, kept: impl Fn(EdgeIndex) -> bool) -> StableDiGraph<(), ()> { graph.filter_map(|_, _| Some(()), |edge, _| kept(edge).then_some(())) }
 
 fn indices<'nodes>(nodes: impl IntoIterator<Item = &'nodes NodeIndex>, separator: &'static str) -> impl fmt::Display { nodes.into_iter().map(|node| node.index()).format(separator) }
 

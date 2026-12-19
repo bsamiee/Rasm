@@ -21,11 +21,11 @@ use crate::fixtures::{TOLERANCE, base_options, filled_layer, simple_page};
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
-#[case::shown(Visibility::Visible, Visibility::Visible, false)]
-#[case::screen_only(Visibility::Hidden, Visibility::Visible, true)]
-#[case::print_only(Visibility::Visible, Visibility::Hidden, true)]
-#[case::hidden(Visibility::Hidden, Visibility::Hidden, false)]
-fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibility, #[case] view: Visibility, #[case] distinct: bool) -> Result<(), Failure> {
+#[case::shown(Visibility::Visible, Visibility::Visible)]
+#[case::screen_only(Visibility::Hidden, Visibility::Visible)]
+#[case::print_only(Visibility::Visible, Visibility::Hidden)]
+#[case::hidden(Visibility::Hidden, Visibility::Hidden)]
+fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibility, #[case] view: Visibility) -> Result<(), Failure> {
     let walls = Layer { print, view, ..filled_layer("Walls".into(), [(Rect::new(5.0, 5.0, 40.0, 40.0), [0.1; 3])])? };
     let page = simple_page(Size::new(100.0, 100.0), vec![walls])?;
     let pdf = author(nev![page], base_options()?)?;
@@ -41,7 +41,7 @@ fn layer_visibility_writes_default_configuration_and_usage(#[case] print: Visibi
     };
     assert_eq!(config.get_deref(b"ON", &parsed)?.as_array()?.as_slice(), on);
     assert_eq!(config.get_deref(b"OFF", &parsed)?.as_array()?.as_slice(), off);
-    assert_eq!(config.has(b"AS"), distinct);
+    assert_eq!(config.has(b"AS"), print != view);
     let usage = parsed.get_dictionary(id)?.get_deref(b"Usage", &parsed)?.as_dict()?;
     let expected = |visibility| match visibility {
         Visibility::Visible => b"ON".as_slice(),

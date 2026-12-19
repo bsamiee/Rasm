@@ -15,7 +15,7 @@ use uom::si::f64::{Angle, Length};
 use uom::si::{self, Quantity, SI};
 
 use crate::errors::{Geometry, indexed};
-use crate::graphics::{directed, joined, oriented, readable, transformed};
+use crate::graphics::{directed, joined, readable, transformed};
 use crate::notation::{self, Sign};
 use crate::paths::polyline;
 use crate::terminators::{Head, Terminator, terminated};
@@ -201,7 +201,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         let arrow_count = endpoints.into_iter().flatten().map(|()| 1.0).sum::<f64>();
         let along = curve.direction(0.5);
         let strip = row(typesetter, style, labels)?;
-        let width = strip.bounds(Affine::rotate(reading(settings.orientation, along).atan2() - along.atan2())).width();
+        let (width, place) = text_basis(&strip, settings.orientation, along);
         let text_inside = width <= length;
         let tail = (size + overshoot) / length;
         let overrun = settings.overrun.map_or_default(|overrun| overrun.get() / length);
@@ -212,16 +212,18 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         };
         let [before, after] = endpoints.map(|arrow| arrow.map_or_default(|()| extent));
         let end = 1.0 + after;
-        let [middle, outer] = [0.5, end].map(|at| curve.eval(at));
-        let closing = curve.direction(end);
-        let (origin, direction, anchor) = match position {
-            Some(at) => (at, along, Anchor::Middle),
-            None if text_inside => (middle, along, Anchor::Middle),
-            None => (outer, closing, Anchor::Start),
+        let middle = curve.eval(0.5);
+        let (basis, underline) = match position {
+            Some(at) => (place(at, Anchor::Middle), None),
+            None if text_inside => (place(middle, Anchor::Middle), None),
+            None => {
+                let outer = curve.eval(end);
+                let closing = curve.direction(end);
+                let (outside_width, place_outside) = text_basis(&strip, settings.orientation, closing);
+                (place_outside(outer, Anchor::Start), (settings.orientation == Orientation::Aligned).then_some(PathEl::LineTo(outer + closing * outside_width)))
+            }
         };
-        let text = placed(style, strip, origin, direction, anchor)?;
-        let underline =
-            (position.is_none() && !text_inside && settings.orientation == Orientation::Aligned).then(|| PathEl::LineTo(outer + closing * text.bounds(oriented(outer, closing).inverse()).x1));
+        let text = transformed(strip, basis)?;
         let crossing = position.is_none() && text_inside && settings.orientation == Orientation::Unidirectional;
         let leader = position.map(|at| Line::new(middle, at));
         let region = (crossing || leader.is_some()).then(|| Region::union(&text.masks, style.tolerance)).transpose().map_err(DraftingError::from)?;
@@ -260,7 +262,12 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         }?;
         Some(style.stroke(Line::new(feature, foot).subsegment(start..overshoot / reach + 1.0)))
     };
-    let beside = |shaper: &mut Typesetter, labels: &[Option<Label>], at: Point, direction: Vec2| row(shaper, style, labels).and_then(|strip| placed(style, strip, at, direction, Anchor::Start));
+    let beside = |shaper: &mut Typesetter, labels: &[Option<Label>], at: Point, direction: Vec2| {
+        row(shaper, style, labels).and_then(|strip| {
+            let (_, place) = text_basis(&strip, style.dimension.orientation, direction);
+            transformed(strip, place(at, Anchor::Start))
+        })
+    };
     match &dimension.measure {
         Measure::Linear { origin, ends, direction, oblique, offset, arrangement, tolerancing } => {
             let measuring = direction.map_or_else(|| (*ends.last() - *origin).normalize(), |angle| Vec2::from_angle(angle.get::<radian>()));
@@ -448,13 +455,6 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     }
 }
 
-fn reading(orientation: Orientation, line: Vec2) -> Vec2 {
-    match orientation {
-        Orientation::Aligned => readable(line),
-        Orientation::Unidirectional => Vec2::new(1.0, 0.0),
-    }
-}
-
 fn row(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label>]) -> Result<Graphics, NEVec<DraftingError>> {
     labels
         .iter()
@@ -470,16 +470,23 @@ fn row(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label
         .collect()
 }
 
-fn placed(style: &crate::Style, graphics: Graphics, at: Point, line: Vec2, anchor: Anchor) -> Result<Graphics, NEVec<DraftingError>> {
-    let reading = reading(style.dimension.orientation, line);
-    let rotation = Affine::rotate(reading.atan2());
-    let spanning = graphics.bounds(Affine::rotate(-line.atan2()) * rotation);
-    let along = -(spanning.width().mul_add(fraction(anchor), spanning.x0));
-    let (across, rise) = match style.dimension.orientation {
-        Orientation::Aligned => (reading.turn_90(), -graphics.bounds(Affine::IDENTITY).y1),
-        Orientation::Unidirectional => (line.turn_90(), -spanning.center().y),
+fn text_basis(graphics: &Graphics, orientation: Orientation, line: Vec2) -> (f64, impl Fn(Point, Anchor) -> Affine + use<>) {
+    let (rotation, start, width, rise) = match orientation {
+        Orientation::Aligned => {
+            let reading = readable(line);
+            let extent = graphics.bounds(Affine::IDENTITY);
+            let start = match reading.dot(line) {
+                along if along < 0.0 => -extent.x1,
+                _ => extent.x0,
+            };
+            (Affine::rotate(reading.atan2()), start, extent.width(), reading.turn_90() * -extent.y1)
+        }
+        Orientation::Unidirectional => {
+            let extent = graphics.bounds(Affine::rotate(-line.atan2()));
+            (Affine::IDENTITY, extent.x0, extent.width(), line.turn_90() * -extent.center().y)
+        }
     };
-    transformed(graphics, rotation.then_translate((at + line * along + across * rise).to_vec2()))
+    (width, move |at, anchor| rotation.then_translate((at - line * width.mul_add(fraction(anchor), start) + rise).to_vec2()))
 }
 
 trait Span: ParamCurve + Shape {

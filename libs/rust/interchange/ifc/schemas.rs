@@ -3,6 +3,7 @@ use core::cmp::Ordering;
 use core::marker::PhantomData;
 use core::ops::RangeInclusive;
 use core::{fmt, iter};
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use indexmap::IndexMap;
@@ -238,24 +239,47 @@ impl<'schema> Descriptions<'schema> {
             DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob => None,
         };
         self.structure.get_or_init(|| {
-            let types = self.described.iter().map(restrictions);
-            match self.described.first().map(|description| &description.data_type) {
+            let types = || self.described.iter().map(restrictions);
+            match self.described.first().map(restrictions) {
                 None => Structure::Untyped,
-                Some(DataType::Array { .. }) => types.map(|kind| kind.and_then(Either::left)).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, array),
-                Some(DataType::Object { .. }) => types.map(|kind| kind.and_then(Either::right)).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, object),
-                Some(DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob) =>
-                    Structure::Scalar,
+                Some(Some(Either::Left(_))) => types().map(|kind| kind.and_then(Either::left)).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, array),
+                Some(Some(Either::Right(_))) => types().map(|kind| kind.and_then(Either::right)).collect::<Option<Vec<_>>>().map_or(Structure::Scalar, object),
+                Some(None) => Structure::Scalar,
             }
         })
     }
 
-    fn decode(&self, node: &Path, id: &str, json: &serde_json::Value) -> Result<Value, IfcError> {
+    fn decode<'de>(&self, node: &Path, id: &str, json: impl Deserializer<'de, Error = serde_json::Error>) -> Result<Value, IfcError> {
         let mut track = serde_path_to_error::Track::new();
         self.deserialize(serde_path_to_error::Deserializer::new(json, &mut track)).map_err(|source| IfcError::Invalid {
             node: node.clone(),
             attribute: id.into(),
             source: serde_path_to_error::Error::new(track.path(), source),
         })
+    }
+
+    fn text<E>(&self, text: Cow<'_, str>) -> Result<Value, E>
+    where E: de::Error {
+        let visited = Unexpected::Str(&text);
+        let parsed = self.described.iter().try_fold(None, |kept, description| {
+            let next = match &description.data_type {
+                DataType::String => Ok(None),
+                DataType::Enum { restrictions } => restrictions.options.iter().any(|option| **option == *text).then_some(None).ok_or_else(|| E::invalid_value(visited, &self)),
+                DataType::DateTime if matches!(kept, Some(Value::DateTime(_))) => Ok(None),
+                DataType::DateTime => Pieces::parse(&*text).map(|pieces| Some(Value::DateTime(Box::new(pieces.into_owned())))).map_err(E::custom),
+                DataType::Reference if matches!(kept, Some(Value::Reference(_))) => Ok(None),
+                DataType::Reference => text.parse().map(|path| Some(Value::Reference(path))).map_err(E::custom),
+                DataType::Blob if matches!(kept, Some(Value::Blob(_))) => Ok(None),
+                DataType::Blob => <Base64 as DeserializeAs<'_, Box<[u8]>>>::deserialize_as(text.as_ref().into_deserializer()).map(|bytes| Some(Value::Blob(bytes))),
+                DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::Array { .. } | DataType::Object { .. } => Err(E::invalid_type(visited, &self)),
+            }?;
+            match (kept, next) {
+                (kept, None) => Ok(kept),
+                (None, next) => Ok(next),
+                _ => Err(E::invalid_value(visited, &self)),
+            }
+        })?;
+        Ok(parsed.unwrap_or_else(|| Value::String(text.into_owned().into_boxed_str())))
     }
 
     fn scalar<E>(&self, visited: Unexpected<'_>) -> Result<Value, E>
@@ -272,45 +296,40 @@ impl<'schema> Descriptions<'schema> {
             (Some(DataType::Integer), Unexpected::Unsigned(_), _) => Err(E::invalid_value(visited, &self)),
             (None, _, Some(value)) => Ok(Value::Real(value)),
             (Some(DataType::Real { quantity_kind }), _, Some(value)) => Ok(quantity_kind.map_or(Value::Real(value), |kind| Value::Quantity(stored(kind, value)))),
-            (None | Some(DataType::String), Unexpected::Str(text), _) => Ok(Value::String(text.into())),
-            (Some(DataType::DateTime), Unexpected::Str(text), _) => Pieces::parse(text).map(|pieces| Value::DateTime(Box::new(pieces.into_owned()))).map_err(E::custom),
-            (Some(DataType::Enum { restrictions }), Unexpected::Str(text), _) =>
-                restrictions.options.iter().any(|option| **option == *text).then(|| Value::String(text.into())).ok_or_else(|| E::invalid_value(visited, &self)),
-            (Some(DataType::Reference), Unexpected::Str(text), _) => text.parse().map(Value::Reference).map_err(E::custom),
-            (Some(DataType::Blob), Unexpected::Str(text), _) => <Base64 as DeserializeAs<'_, Box<[u8]>>>::deserialize_as(text.into_deserializer()).map(Value::Blob),
             (
                 None
                 | Some(
-                    DataType::Boolean
+                    DataType::Real { .. }
+                    | DataType::Boolean
                     | DataType::Integer
-                    | DataType::Real { .. }
                     | DataType::String
                     | DataType::DateTime
                     | DataType::Enum { .. }
-                    | DataType::Reference
-                    | DataType::Blob
                     | DataType::Array { .. }
-                    | DataType::Object { .. },
+                    | DataType::Object { .. }
+                    | DataType::Reference
+                    | DataType::Blob,
                 ),
                 ..,
             ) => Err(E::invalid_type(visited, &self)),
         };
         let specificity = |value: &Value| match value {
-            Value::Real(_) | Value::String(_) => 0_u8,
+            Value::Real(_) => 0,
             Value::Integer(_) => 1,
-            Value::Boolean(_) | Value::Quantity(_) | Value::DateTime(_) | Value::Array(_) | Value::Object(_) | Value::Reference(_) | Value::Blob(_) => 2,
+            Value::Boolean(_) | Value::Quantity(_) | Value::String(_) | Value::DateTime(_) | Value::Array(_) | Value::Object(_) | Value::Reference(_) | Value::Blob(_) => 2,
         };
-        self.described
-            .iter()
-            .try_fold(None, |kept: Option<Value>, description| {
+        match self.described.split_first() {
+            None => decoded(None),
+            Some((first, rest)) => rest.iter().try_fold(decoded(Some(&first.data_type))?, |kept, description| {
                 let next = decoded(Some(&description.data_type))?;
-                match kept.map(|kept| (specificity(&kept).cmp(&specificity(&next)), kept)) {
-                    None | Some((Ordering::Less, _)) => Ok(Some(next)),
-                    Some((Ordering::Greater, kept)) => Ok(Some(kept)),
-                    Some((Ordering::Equal, kept)) => (kept == next).then_some(Some(kept)).ok_or_else(|| E::invalid_value(visited, &self)),
+                match specificity(&kept).cmp(&specificity(&next)) {
+                    Ordering::Less => Ok(next),
+                    Ordering::Greater => Ok(kept),
+                    Ordering::Equal if kept == next => Ok(kept),
+                    Ordering::Equal => Err(E::invalid_value(visited, &self)),
                 }
-            })?
-            .map_or_else(|| decoded(None), Ok)
+            }),
+        }
     }
 }
 
@@ -345,7 +364,17 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
         }
     }
 
-    scalar!(visit_bool(bool) => Bool, visit_i64(i64) => Signed, visit_f64(f64) => Float, visit_str(&str) => Str);
+    scalar!(visit_bool(bool) => Bool, visit_i64(i64) => Signed, visit_f64(f64) => Float);
+
+    fn visit_str<E>(self, v: &str) -> Result<Value, E>
+    where E: de::Error {
+        self.text(Cow::Borrowed(v))
+    }
+
+    fn visit_string<E>(self, v: String) -> Result<Value, E>
+    where E: de::Error {
+        self.text(Cow::Owned(v))
+    }
 
     fn visit_u64<E>(self, v: u64) -> Result<Value, E>
     where E: de::Error {
@@ -391,7 +420,7 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
 fn encoded_value<T>(node: &Path, id: &str, value: &T) -> Result<(Box<str>, Option<Value>), IfcError>
 where T: Serialize {
     let json = serde_path_to_error::serialize(value, Serializer).map_err(|source| IfcError::Invalid { node: node.clone(), attribute: id.into(), source })?;
-    Descriptions::new(Vec::new(), &Rc::new(IndexMap::new())).decode(node, id, &json).map(|decoded| (id.into(), Some(decoded)))
+    Descriptions::new(Vec::new(), &Rc::new(IndexMap::new())).decode(node, id, json).map(|decoded| (id.into(), Some(decoded)))
 }
 
 pub(crate) fn record<'node, T>(node: &'node Composed, id: &str) -> Result<Option<T>, IfcError>
@@ -406,12 +435,21 @@ where T: Deserialize<'value> {
 
 // --- [DECODING]
 
-pub(crate) fn decoder<'schema>(described: impl IntoIterator<Item = (&'schema str, &'schema Schema)>) -> impl Fn(&Path, &str, &serde_json::Value) -> Result<Value, IfcError> {
-    let scope = Rc::new(described.into_iter().collect::<IndexMap<_, _>>());
-    let seeds = Vec::from_fn(scope.len(), |_| OnceCell::new());
-    move |node: &Path, id: &str, value: &serde_json::Value| {
-        let (index, _, schema) = scope.get_full(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
-        let seed = seeds[index].get_or_init(|| Descriptions::new(vec![&schema.value], &scope));
+pub(crate) struct Decoder<'schema> {
+    scope: Rc<IndexMap<&'schema str, &'schema Schema>>,
+    seeds: Box<[OnceCell<Descriptions<'schema>>]>,
+}
+
+impl<'schema> Decoder<'schema> {
+    pub(crate) fn new(described: impl IntoIterator<Item = (&'schema str, &'schema Schema)>) -> Self {
+        let scope = Rc::new(described.into_iter().collect::<IndexMap<_, _>>());
+        let seeds = iter::repeat_with(OnceCell::new).take(scope.len()).collect();
+        Self { scope, seeds }
+    }
+
+    pub(crate) fn decode<'de>(&self, node: &Path, id: &str, value: impl Deserializer<'de, Error = serde_json::Error>) -> Result<Value, IfcError> {
+        let (index, _, schema) = self.scope.get_full(id).ok_or_else(|| IfcError::Attribute { node: node.clone(), attribute: id.into(), reason: Fault::Undeclared })?;
+        let seed = self.seeds[index].get_or_init(|| Descriptions::new(vec![&schema.value], &self.scope));
         seed.decode(node, id, value)
     }
 }

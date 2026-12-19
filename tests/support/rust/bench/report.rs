@@ -10,13 +10,7 @@ use serde::Serialize;
 use validated::Validated;
 
 use crate::errors::Fault;
-#[cfg(target_os = "linux")]
-use crate::perf::Counters;
-#[cfg(target_os = "macos")]
-use crate::rusage::Counters;
-use crate::{BenchError, Case, Held, Id, Threads, qos};
-
-// --- [MODELS] --------------------------------------------------------------------------
+use crate::{BenchError, Case, Held, Id, Threads};
 
 #[derive(Debug, Parser)]
 struct Options {
@@ -37,35 +31,38 @@ struct Row {
 }
 
 impl Row {
-    fn sampled<const N: usize>(name: String, case: Case, samples: usize, mut measure: impl FnMut(Id, &mut Held) -> Result<[(&'static str, u64); N], BenchError>) -> Result<Self, BenchError> {
+    fn sampled<const N: usize>(
+        name: String,
+        case: Case,
+        metrics: [&'static str; N],
+        samples: usize,
+        measure: &mut impl FnMut(Id, &mut Held) -> Result<[u64; N], BenchError>,
+    ) -> Result<Self, BenchError> {
         let threads = case.threads;
         let mut held = case.prepared()?;
-        let series = iter::repeat_with(|| held.sample(&mut measure)).take(samples).process_results(|records| {
-            let mut series = BTreeMap::<_, Vec<_>>::new();
-            records.flatten().for_each(|(metric, value)| series.entry(metric).or_insert_with(|| Vec::with_capacity(samples)).push(value));
-            series
+        let mut columns = metrics.map(|metric| (metric, Vec::with_capacity(samples)));
+        iter::repeat_with(|| held.sample(&mut *measure)).take(samples).process_results(|records| {
+            records.for_each(|record| iter::zip(&mut columns, record).for_each(|((_, column), value)| column.push(value)));
         })?;
         held.recheck()?;
-        Ok(Self { name, digest: format!("{:016x}", held.digest), threads, series })
+        Ok(Self { name, digest: format!("{:016x}", held.digest), threads, series: columns.into_iter().collect() })
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 pub fn smoke(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
-    sampled(cases, 1, |_, held| {
+    sampled(cases, ["wall_ns"], 1, |_, held| {
         let started = WallTime.start();
         held.call();
-        Ok([("wall_ns", WallTime.end(started).as_nanos().strict_cast::<u64>())])
+        Ok([WallTime.end(started).as_nanos().strict_cast::<u64>()])
     })
 }
 
 pub fn counters(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
-    qos::raise()?;
     cfg_select! {
-        any(target_os = "macos", target_os = "linux") => {
-            let counters = &mut Counters::open()?;
-            sampled(cases, 10, |id, held| counters.measure(id, || held.call()))
+        target_os = "macos" => crate::qos::raised(|| sampled(cases, crate::rusage::METRICS, 10, |id, held| crate::rusage::measure(id, || held.call()))),
+        target_os = "linux" => {
+            let mut counters = crate::perf::Counters::open()?;
+            sampled(cases, crate::perf::METRICS, 10, |id, held| counters.measure(id, || held.call()))
         }
         _ => {
             drop(cases);
@@ -74,13 +71,20 @@ pub fn counters(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError>
     }
 }
 
-fn sampled<const N: usize>(cases: impl IntoIterator<Item = Case>, samples: usize, mut measure: impl FnMut(Id, &mut Held) -> Result<[(&'static str, u64); N], BenchError>) -> Result<(), BenchError> {
-    let options = Options::parse();
-    let mut selected = Case::distinct(cases)?.into_iter().filter(|(name, _)| options.filter.as_deref().is_none_or(|filter| name.contains(filter))).peekable();
-    match (selected.peek(), &options.filter) {
+fn sampled<const N: usize>(
+    cases: impl IntoIterator<Item = Case>,
+    metrics: [&'static str; N],
+    samples: usize,
+    mut measure: impl FnMut(Id, &mut Held) -> Result<[u64; N], BenchError>,
+) -> Result<(), BenchError> {
+    let Options { output, filter, .. } = Options::parse();
+    let mut selected = Case::catalog(cases)?.into_iter().filter(|(name, _)| filter.as_deref().is_none_or(|filter| name.contains(filter))).peekable();
+    match (selected.peek(), &filter) {
         (None, Some(filter)) => Err(BenchError::from(Fault::Unmatched { filter: filter.clone() })),
         _ => Ok(()),
     }?;
-    let rows = selected.map(|(name, case)| Row::sampled(name, case, samples, &mut measure)).collect::<Validated<Vec<_>, _>>().ok()?;
-    fs_err::write(&options.output, serde_json::to_vec(&rows).map_err(io::Error::from)?).map_err(BenchError::from)
+    let rows = selected.map(|(name, case)| Row::sampled(name, case, metrics, samples, &mut measure)).collect::<Validated<Vec<_>, _>>().ok()?;
+    let mut file = io::BufWriter::new(fs_err::File::create(output)?);
+    serde_json::to_writer(&mut file, &rows).map_err(io::Error::from)?;
+    io::Write::flush(&mut file).map_err(BenchError::from)
 }

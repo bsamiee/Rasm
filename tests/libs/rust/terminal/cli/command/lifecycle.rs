@@ -1,13 +1,15 @@
 use core::panic::Location;
 use core::time::Duration;
 use std::collections::BTreeSet;
+use std::io;
 use std::process::Output;
 #[cfg(unix)]
 use std::process::Stdio;
 
+use camino::Utf8PathBuf;
+use rasm_cli_tests::invocation::Report;
 use rasm_testing::process::isolated;
 use rstest::rstest;
-use serde_json::{Value, json};
 use tempfile::TempDir;
 #[cfg(unix)]
 use tokio::io::{AsyncBufReadExt as _, BufReader};
@@ -15,6 +17,9 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::errors::Failure;
+use crate::json;
+#[cfg(unix)]
+use crate::process::signal;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,15 +27,15 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn command(folder: &TempDir) -> Command {
-    let mut command = isolated(env!("CARGO_BIN_EXE_cli-fixture"), folder.path());
+fn command(folder: &TempDir) -> io::Result<Command> {
+    let mut command = isolated(env!("CARGO_BIN_EXE_cli-fixture"), folder.path())?;
     command.env("CLI_FIXTURE_LOG_TARGET", "stderr");
-    command
+    Ok(command)
 }
 
-async fn invoked(command: &mut Command) -> Result<Value, Failure> {
+async fn invoked(command: &mut Command) -> Result<Report, Failure> {
     match timeout(PATIENCE, command.output()).await?? {
-        Output { status, stdout, .. } if status.success() => Ok(serde_json::from_slice(&stdout)?),
+        Output { status, stdout, .. } if status.success() => json::read(&stdout),
         refused => Err(Failure::Exited(refused)),
     }
 }
@@ -38,7 +43,7 @@ async fn invoked(command: &mut Command) -> Result<Value, Failure> {
 #[tokio::test]
 async fn missing_required_argument_is_usage_error() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let output = timeout(PATIENCE, command(&folder).output()).await??;
+    let output = timeout(PATIENCE, command(&folder)?.output()).await??;
     assert_eq!(output.status.code(), Some(64));
     let diagnostic = core::str::from_utf8(&output.stderr)?;
     assert!(diagnostic.contains("--required <REQUIRED>"), "{diagnostic}");
@@ -49,14 +54,14 @@ async fn missing_required_argument_is_usage_error() -> Result<(), Failure> {
 #[tokio::test]
 async fn help_and_manual_work_without_required_arguments() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let output = timeout(PATIENCE, command(&folder).arg("--help").output()).await??;
+    let output = timeout(PATIENCE, command(&folder)?.arg("--help").output()).await??;
     assert_eq!(output.status.code(), Some(0));
     let help = core::str::from_utf8(&output.stdout)?;
     assert!(help.contains("Report effective CLI invocation and observe shutdown signals."), "{help}");
     assert!(help.contains("--required <REQUIRED>"), "{help}");
     assert!(help.contains("--manual <DIRECTORY>"), "{help}");
     let manual = folder.path().join("man");
-    let generated = timeout(PATIENCE, command(&folder).arg("--manual").arg(&manual).output()).await??;
+    let generated = timeout(PATIENCE, command(&folder)?.arg("--manual").arg(&manual).output()).await??;
     assert_eq!(generated.status.code(), Some(0), "{generated:?}");
     let printed = fs_err::tokio::read_to_string(manual.join("cli-fixture.1")).await?;
     assert!(printed.lines().any(|line| line.starts_with(".TH ") && (line.contains("cli-fixture") || line.contains("cli\\-fixture"))), "{printed}");
@@ -67,7 +72,7 @@ async fn help_and_manual_work_without_required_arguments() -> Result<(), Failure
 #[tokio::test]
 async fn completion_registers_the_program_without_invoking_work() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let output = timeout(PATIENCE, command(&folder).env("COMPLETE", "bash").output()).await??;
+    let output = timeout(PATIENCE, command(&folder)?.env("COMPLETE", "bash").output()).await??;
     assert_eq!(output.status.code(), Some(0));
     let script = core::str::from_utf8(&output.stdout)?;
     assert!(script.contains("complete ") && script.contains("cli-fixture"), "{script}");
@@ -78,19 +83,18 @@ async fn completion_registers_the_program_without_invoking_work() -> Result<(), 
 #[tokio::test]
 async fn prefixed_settings_override_unqualified_environment() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let actual = invoked(command(&folder).args(["--required", "go"]).env("SETTINGS", "wrong.toml").env("CLI_FIXTURE_SETTINGS", "right.toml").env("CLI_FIXTURE_TAG", "from-env")).await?;
-    assert_eq!(actual["layers"], json!(["right.toml"]));
-    assert_eq!(actual["tags"], json!(["from-env"]));
+    let actual = invoked(command(&folder)?.args(["--required", "go"]).env("SETTINGS", "wrong.toml").env("CLI_FIXTURE_SETTINGS", "right.toml").env("CLI_FIXTURE_TAG", "from-env")).await?;
+    assert_eq!((actual.layers, actual.tags), (vec![Utf8PathBuf::from("right.toml")], vec!["from-env".to_owned()]));
     Ok(())
 }
 
 #[tokio::test]
 async fn settings_keep_every_explicit_value() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let actual = invoked(command(&folder).args(["--required", "go", "--tag", "first", "--tag", "second"])).await?;
-    assert_eq!(actual["tags"], json!(["first", "second"]));
-    let rows = actual["settings"].as_array().ok_or(Location::caller())?;
-    assert_eq!(rows.iter().filter(|row| row[0] == "CLI_FIXTURE_TAG").collect::<Vec<_>>(), [&json!(["CLI_FIXTURE_TAG", "first"]), &json!(["CLI_FIXTURE_TAG", "second"])]);
+    let actual = invoked(command(&folder)?.args(["--required", "go", "--tag", "first", "--tag", "second"])).await?;
+    assert_eq!(actual.tags, ["first", "second"]);
+    let values = actual.settings.iter().filter(|(name, _)| name.as_deref() == Some("CLI_FIXTURE_TAG")).map(|(_, value)| value.as_deref()).collect::<Vec<_>>();
+    assert_eq!(values, [Some("first"), Some("second")]);
     Ok(())
 }
 
@@ -102,7 +106,7 @@ async fn settings_keep_every_explicit_value() -> Result<(), Failure> {
 async fn propagation_headers_are_never_exported_to_child_environment(#[case] propagators: &str) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let actual = invoked(
-        command(&folder)
+        command(&folder)?
             .args(["--required", "go"])
             .env("OTEL_PROPAGATORS", propagators)
             .env("OTEL_SERVICE_NAME", "external")
@@ -111,24 +115,17 @@ async fn propagation_headers_are_never_exported_to_child_environment(#[case] pro
             .env("BAGGAGE", "shop=book"),
     )
     .await?;
-    let pairs: BTreeSet<(&str, &str)> = serde_path_to_error::deserialize(&actual["export"])?;
-    assert_eq!(pairs, BTreeSet::from([("OTEL_SERVICE_NAME", "external"), ("OTEL_PROPAGATORS", propagators)]));
-    assert_eq!(actual["settings"], json!([["CLI_FIXTURE_LOG_TARGET", "stderr"]]));
+    let pairs = actual.export.iter().map(|(name, value)| (name.as_deref(), value.as_deref())).collect::<BTreeSet<_>>();
+    assert_eq!(pairs, BTreeSet::from([(Some("OTEL_SERVICE_NAME"), Some("external")), (Some("OTEL_PROPAGATORS"), Some(propagators))]));
+    assert_eq!(actual.settings, [(Some("CLI_FIXTURE_LOG_TARGET".to_owned()), Some("stderr".to_owned()))]);
     Ok(())
 }
 
 #[tokio::test]
 async fn explicit_folder_roots_are_resolved_by_artifact_kind() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let actual = invoked(command(&folder).args(["--required", "go", "--output-dir", "out", "--cache-dir", "cache", "--state-dir", "state", "--runtime-dir", "run"])).await?;
-    let output = camino::Utf8Path::new("out");
-    assert_eq!([&actual["log"], &actual["image"], &actual["cache"], &actual["state"], &actual["runtime"]], [
-        &json!(output.join("log")),
-        &json!(output.join("image")),
-        &json!("cache"),
-        &json!("state"),
-        &json!("run")
-    ]);
+    let actual = invoked(command(&folder)?.args(["--required", "go", "--output-dir", "out", "--cache-dir", "cache", "--state-dir", "state", "--runtime-dir", "run"])).await?;
+    assert_eq!([actual.log, actual.image, actual.cache, actual.state, actual.runtime], ["out/log", "out/image", "cache", "state", "run"].map(|path| Some(Utf8PathBuf::from(path))));
     Ok(())
 }
 
@@ -138,15 +135,14 @@ async fn explicit_folder_roots_are_resolved_by_artifact_kind() -> Result<(), Fai
 #[case::interrupt(nix::sys::signal::Signal::SIGINT)]
 #[case::hangup(nix::sys::signal::Signal::SIGHUP)]
 #[tokio::test]
-async fn registered_signals_reach_work(#[case] signal: nix::sys::signal::Signal) -> Result<(), Failure> {
+async fn registered_signals_reach_work(#[case] kind: nix::sys::signal::Signal) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut child = command(&folder).args(["--required", "go", "--wait"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut child = command(&folder)?.args(["--required", "go", "--wait"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Location::caller())?).lines();
     let ready = timeout(PATIENCE, lines.next_line()).await??.ok_or(Location::caller())?;
-    let actual = serde_json::from_str::<Value>(&ready)?;
-    assert_eq!(actual["required"], "go");
-    let pid = child.id().and_then(|id| i32::try_from(id).ok()).ok_or(Location::caller())?;
-    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal)?;
+    let actual: Report = json::read(ready.as_bytes())?;
+    assert_eq!(actual.required, "go");
+    signal(&child, kind)?;
     assert_eq!(timeout(PATIENCE, lines.next_line()).await??.as_deref(), Some("shutdown"));
     assert_eq!(timeout(PATIENCE, child.wait()).await??.code(), Some(0));
     Ok(())

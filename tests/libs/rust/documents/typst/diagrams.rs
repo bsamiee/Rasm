@@ -19,11 +19,9 @@ use crate::fixture::{file_id, project};
 #[rstest]
 #[case::non_mermaid("```rust\nfn ignored() {}\n```", &[])]
 #[case::multiple("```mermaid\ngraph LR\nA --> B\n```\n\n```mermaid\ngraph TD\nC --> D\n```", &["graph LR\nA --> B", "graph TD\nC --> D"])]
-fn blocks_extracts_dedented_mermaid_in_source_order(#[case] text: &str, #[case] expected: &[&str]) -> Result<(), Failure> {
-    let source = Source::new(file_id("main.typ")?, text.to_owned());
-    let extracted = diagrams::blocks(&source);
-    assert_eq!(extracted.into_iter().map(|(_, block)| block).collect::<Vec<_>>(), expected);
-    Ok(())
+fn blocks_extracts_dedented_mermaid_in_source_order(#[case] text: &str, #[case] expected: &[&str]) {
+    let extracted = diagrams::blocks(&Source::detached(text));
+    itertools::assert_equal(extracted.iter().map(|(_, block)| block.as_str()), expected.iter().copied());
 }
 
 #[test]
@@ -58,7 +56,8 @@ totally_invalid_mermaid_keyword ???
 ";
     let chart = "sequenceDiagram\nMmdOne->>MmdTwo: Read";
     let mut project = project(main_src)?;
-    project.files.loader_mut().overlay.extend([(file_id("child.typ")?, Bytes::from_string(child_src)), (file_id("chart.mmd")?, Bytes::from_string(chart))]);
+    let dependencies = [(file_id("child.typ")?, Bytes::from_string(child_src)), (file_id("chart.mmd")?, Bytes::from_string(chart))];
+    project.revise_files(|files| files.overlay.extend(dependencies));
     let renderer = Renderer::new();
     let control = OperationControl::new();
     let request = diagrams::svg_request(&project.fonts, ["DejaVu Sans Mono", "Libertinus Serif"], SvgRequest::default(), NativeFontLimits::default(), &control)?;

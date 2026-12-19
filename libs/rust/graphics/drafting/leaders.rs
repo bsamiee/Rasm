@@ -1,6 +1,6 @@
 use core::iter;
 
-use kurbo::{Affine, BezPath, Line, PathSeg, Point, QuadSpline, Shape as _};
+use kurbo::{Affine, BezPath, Line, PathSeg, Point, QuadSpline, Shape as _, Vec2};
 use nonempty_collections::NEVec;
 use rasm_drawing::Placement;
 use rasm_drawing::text::{Anchor, Baseline};
@@ -11,7 +11,7 @@ use crate::errors::indexed;
 use crate::graphics::{joined, transformed};
 use crate::paths::polyline;
 use crate::terminators::{Head, Terminator, tipped};
-use crate::text::{Frame, Label, Typesetter};
+use crate::text::{Frame, Typesetter};
 use crate::{Content, DraftingError, Graphics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,12 +56,11 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     };
     let along = |distance: f64| Point::new(side.mul_add(distance, elbow.x), elbow.y);
     let end = along(style.leader.landing.get());
-    let underline = match content {
-        Content::Label(label) if label.frame == Some(Frame::Underline) => Some(Content::Label(Label { frame: None, ..label.clone() })),
-        Content::Label(_) | Content::Symbol(_) | Content::Control(_) => None,
+    let (drawn, underline) = match content {
+        Content::Label(label) if label.frame == Some(Frame::Underline) =>
+            (label.draw(typesetter, style, Point::new(end.x, end.y - style.gap.get()), Vec2::new(1.0, 0.0), anchor, Baseline::Bottom, label.max_advance, None)?, Some(Frame::Underline)),
+        Content::Label(_) | Content::Symbol(_) | Content::Control(_) => (drawn(typesetter, style, placement, content, end, anchor, Baseline::Middle)?, None),
     };
-    let (at, baseline) = underline.as_ref().map_or((end, Baseline::Middle), |_| (Point::new(end.x, end.y - style.gap.get()), Baseline::Bottom));
-    let drawn = drawn(typesetter, style, placement, underline.as_ref().unwrap_or(content), at, anchor, baseline)?;
     let [near, far] = match (drawn.extent(Affine::IDENTITY), anchor) {
         (None, _) => [end.x; 2],
         (Some(extent), Anchor::End) => [extent.x1, extent.x0],

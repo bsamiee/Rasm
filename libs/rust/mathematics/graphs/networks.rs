@@ -5,8 +5,6 @@ use indexmap::IndexSet;
 use itertools::Itertools as _;
 use leiden_rs::LeidenError;
 use nonempty_collections::NEVec;
-use petgraph::data::{Element, FromElements as _};
-use petgraph::graph::Graph;
 use petgraph::visit::{EdgeRef as _, GraphBase, GraphProp, IntoEdgeReferences, IntoNodeIdentifiers};
 use typed_floats::InvalidNumber;
 use validated::Validated;
@@ -60,24 +58,20 @@ where G: Network {
     graph.node_identifiers().contains(&node).ok_or_else(|| NetworkError::Refused(NEVec::new(Refusal::Missing(node))))
 }
 
-fn compact<G, W>(graph: G, nodes: &IndexSet<G::NodeId>, weight: impl Fn(G::EdgeRef) -> W) -> Graph<G::NodeId, W, G::EdgeType>
-where G: Network {
-    Graph::from_elements(nodes.iter().map(|&node| Element::Node { weight: node }).chain(arcs(graph, nodes).map(|(source, target, edge)| Element::Edge { source, target, weight: weight(edge) })))
+#[derive(Debug)]
+struct Topology<G: Network> {
+    graph: G,
+    nodes: IndexSet<G::NodeId>,
 }
 
-fn indexed<G>(graph: G) -> IndexSet<G::NodeId>
-where G: Network {
-    graph.node_identifiers().sorted_unstable().collect()
-}
+impl<G: Network> Topology<G> {
+    fn new(graph: G) -> Self { Self { graph, nodes: graph.node_identifiers().sorted_unstable().collect() } }
 
-fn arcs<G>(graph: G, nodes: &IndexSet<G::NodeId>) -> impl Iterator<Item = (usize, usize, G::EdgeRef)>
-where G: Network {
-    graph.edge_references().filter_map(|edge| Some((nodes.get_index_of(&edge.source())?, nodes.get_index_of(&edge.target())?, edge)))
-}
+    fn arcs(&self) -> impl Iterator<Item = (usize, usize, G::EdgeRef)> {
+        self.graph.edge_references().filter_map(|edge| Some((self.nodes.get_index_of(&edge.source())?, self.nodes.get_index_of(&edge.target())?, edge)))
+    }
 
-fn locate<N>(nodes: &IndexSet<N>, node: N) -> Validated<usize, Refusal<N>>
-where N: Hash + Eq + Copy {
-    nodes.get_index_of(&node).ok_or(Refusal::Missing(node)).into()
+    fn locate(&self, node: G::NodeId) -> Validated<usize, Refusal<G::NodeId>> { self.nodes.get_index_of(&node).ok_or(Refusal::Missing(node)).into() }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

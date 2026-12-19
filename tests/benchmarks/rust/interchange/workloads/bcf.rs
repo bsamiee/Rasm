@@ -25,14 +25,13 @@ enum View {
 }
 
 impl View {
-    fn viewpoint_file(self, index: u32, shot: u32) -> (String, String) {
-        let id = viewpoint_id(index, shot);
+    fn visualization(self, id: TypedUuid<Viewpoint>, index: u32, shot: u32) -> impl fmt::Display {
         let component = IfcGuid::from(component_id(index, shot));
         let (camera, projection, direction) = match shot {
             0 => ("PerspectiveCamera", "<FieldOfView>60</FieldOfView>", "<X>0</X><Y>0</Y><Z>1</Z>"),
             _ => ("OrthogonalCamera", "<ViewToWorldScale>10</ViewToWorldScale>", "<X>2</X><Y>0</Y><Z>0</Z>"),
         };
-        let clipping = fmt::from_fn(|output| match self {
+        let clipping = fmt::from_fn(move |output| match self {
             Self::Camera => Ok(()),
             Self::Clipping => write!(
                 output,
@@ -40,14 +39,14 @@ impl View {
                  <ClippingPlane><Location><X>{index}</X><Y>10</Y><Z>20</Z></Location><Direction><X>0</X><Y>-3</Y><Z>0</Z></Direction></ClippingPlane></ClippingPlanes>"
             ),
         });
-        (
-            format!("{}/{id}.bcfv", topic_id(index)),
-            format!(
+        fmt::from_fn(move |output| {
+            write!(
+                output,
                 "<VisualizationInfo Guid=\"{id}\"><Components><Selection><Component IfcGuid=\"{component}\"/></Selection></Components><{camera}>\
                  <CameraViewPoint><X>{index}</X><Y>{shot}</Y><Z>30</Z></CameraViewPoint><CameraDirection>{direction}</CameraDirection>\
                  <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>{projection}<AspectRatio>1.5</AspectRatio></{camera}>{clipping}</VisualizationInfo>"
-            ),
-        )
+            )
+        })
     }
 }
 
@@ -92,11 +91,11 @@ impl Side {
 
     fn description(self, index: u32) -> String { format!("Floor {index} as {} states it", <&str>::from(self)) }
 
-    fn stated(self, first: u32, issues: &Issues) -> Issues {
+    fn stated(self, first: u32, issues: Issues) -> Issues {
         let [earlier, later] = ["2026-02-01T00:00:00Z", "2026-03-01T00:00:00Z"].map(|date| Either::Left(must(date.parse())));
-        let topics = iter::zip(first.., issues.topics.values())
+        let Issues { project, extensions, documents, topics } = issues;
+        let topics = iter::zip(first.., topics.into_values())
             .map(|(index, topic)| {
-                let topic = topic.clone();
                 let modified_date = match self {
                     side if Self::newer(index) == side => later,
                     Self::Held | Self::Incoming => earlier,
@@ -105,7 +104,7 @@ impl Side {
                 (topic_id(index), Topic { description: Some(must(self.description(index).parse())), modified_date: Some(modified_date), viewpoints, ..topic })
             })
             .collect();
-        must(Issues::new(issues.project.clone(), issues.extensions.clone(), issues.documents.clone(), topics).map_err(Refused::joining("restated issues")))
+        must(Issues::new(project, extensions, documents, topics).map_err(Refused::joining("restated issues")))
     }
 }
 
@@ -126,23 +125,34 @@ struct Review<T> {
 
 impl Review<Vec<u8>> {
     fn archive(view: View, topics: u32) -> Self {
-        let entries = (0..topics).flat_map(|index| {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut name = String::new();
+        let options = SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated);
+        let mut write = |path: fmt::Arguments<'_>, xml: fmt::Arguments<'_>| {
+            name.clear();
+            must(fmt::write(&mut name, path));
+            must(writer.start_file_with_options(options.name(name.as_bytes())));
+            must(writer.write_fmt(xml));
+        };
+        write(format_args!("bcf.version"), format_args!(r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#));
+        (0..topics).for_each(|index| {
             let topic = topic_id(index);
             let references = (0..VIEWPOINTS).format_with("", |shot, line| {
                 let id = viewpoint_id(index, shot);
                 line(&format_args!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#))
             });
-            let markup = format!(
-                "<Markup><Topic Guid=\"{topic}\" TopicType=\"Clash\" TopicStatus=\"Open\"><Title>Façade &amp; structure 東京</Title>\
-                 <CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor>\
-                 <Description>{DESCRIPTION}{index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"
+            write(
+                format_args!("{topic}/markup.bcf"),
+                format_args!(
+                    "<Markup><Topic Guid=\"{topic}\" TopicType=\"Clash\" TopicStatus=\"Open\"><Title>Façade &amp; structure 東京</Title>\
+                     <CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor>\
+                     <Description>{DESCRIPTION}{index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"
+                ),
             );
-            iter::once((format!("{topic}/markup.bcf"), markup)).chain((0..VIEWPOINTS).map(move |shot| view.viewpoint_file(index, shot)))
-        });
-        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-        iter::once(("bcf.version".to_owned(), r#"<?xml version="1.0" encoding="UTF-8"?><Version VersionId="3.0"/>"#.to_owned())).chain(entries).for_each(|(name, xml)| {
-            must(writer.start_file(name, SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Deflated)));
-            must(writer.write_all(xml.as_bytes()));
+            (0..VIEWPOINTS).for_each(|shot| {
+                let id = viewpoint_id(index, shot);
+                write(format_args!("{topic}/{id}.bcfv"), format_args!("{}", view.visualization(id, index, shot)));
+            });
         });
         Self { source: must(writer.finish()).into_inner(), topics, view }
     }
@@ -191,7 +201,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         |(&overlap, topics)| Id::new("bcf-merge", overlap.into(), Size::new(u64::from(topics), "topics")),
         |(&overlap, topics)| {
             let issues = Review::archive(View::Camera, topics).read().source;
-            Exchange { held: Side::Held.stated(0, &issues), incoming: Side::Incoming.stated(overlap.offset(topics), &issues), overlap, topics }
+            Exchange { held: Side::Held.stated(0, issues.clone()), incoming: Side::Incoming.stated(overlap.offset(topics), issues), overlap, topics }
         },
         |exchange| (exchange.held.clone(), exchange.incoming.clone()),
         |_, (held, incoming)| held.merge(incoming, Topic::merge_latest),

@@ -1,18 +1,19 @@
 use core::cell::LazyCell;
-use core::convert;
 use core::error::Error;
 use core::str::FromStr as _;
+use core::{convert, iter};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::{ExitCode, Termination};
+use std::sync::{Arc, OnceLock};
 use std::{env, io};
 
 use camino::Utf8PathBuf;
 use clap::builder::{Resettable, Styles};
 use clap::error::ErrorKind;
 use clap::parser::ValueSource;
-use clap::{ArgMatches, Args, Command, CommandFactory, FromArgMatches, Parser, ValueHint};
+use clap::{Arg, ArgMatches, Args, Command, CommandFactory, FromArgMatches, Parser, ValueHint, value_parser};
 use clap_complete::CompleteEnv;
 use enum_map::EnumMap;
 use futures::stream::{self, StreamExt};
@@ -102,12 +103,20 @@ pub enum Operation {
     Manual(Utf8PathBuf),
 }
 
-#[derive(Args)]
-#[group(skip)]
-struct Manual {
-    #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, help = "Write man pages into DIRECTORY and exit")]
-    manual: Option<Utf8PathBuf>,
+#[derive(Clone)]
+struct Manual(Arc<OnceLock<Utf8PathBuf>>);
+
+impl clap::builder::TypedValueParser for Manual {
+    type Value = Utf8PathBuf;
+
+    fn parse_ref(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<Self::Value, clap::Error> {
+        let path = Utf8PathBuf::from_str.parse_ref(cmd, arg, value)?;
+        _ = self.0.get_or_init(|| path);
+        Err(clap::Error::new(ErrorKind::DisplayHelp).with_cmd(cmd))
+    }
 }
+
+const MANUAL: &str = "manual";
 
 #[derive(Args)]
 #[group(skip)]
@@ -132,8 +141,6 @@ struct Named {
 #[derive(Args)]
 #[group(skip)]
 struct Options {
-    #[command(flatten)]
-    manual: Manual,
     #[command(flatten)]
     color: colorchoice_clap::Color,
     #[command(flatten)]
@@ -224,6 +231,35 @@ fn augmented(program: Command, augment: impl FnOnce(Command) -> Command) -> Comm
     augment(program).about(Resettable::from(about)).long_about(Resettable::from(long_about))
 }
 
+fn environment(command: &Command, matches: &ArgMatches) -> (Vec<(OsString, OsString)>, Vec<(OsString, OsString)>) {
+    let mut globals = std::collections::HashSet::new();
+    iter::successors(Some((command, matches)), |(command, values)| {
+        let (name, values) = values.subcommand()?;
+        command.find_subcommand(name).map(|command| (command, values))
+    })
+    .flat_map(|(command, values)| command.get_arguments().map(move |arg| (arg, values)))
+    .filter_map(|(argument, matches)| {
+        let (id, variable) = (argument.get_id(), argument.get_env()?);
+        matches!(matches.value_source(id.as_str()), Some(ValueSource::CommandLine | ValueSource::EnvVariable)).then_some(())?;
+        (!argument.is_global_set() || globals.insert(id)).then_some(())?;
+        let route: fn(_) -> Either<_, _> = match argument.get::<Variable>() {
+            Some(Variable::Standard) => {
+                variable.to_str().is_some_and(process::Options::exported).then_some(())?;
+                Either::Left
+            }
+            Some(Variable::Prefixed) | None => Either::Right,
+        };
+        let values = matches.get_raw(id.as_str())?;
+        let values = match argument.get_value_delimiter() {
+            Some(delimiter) => Either::Left(iter::once(Vec::from_iter(values).join(OsStr::new(delimiter.encode_utf8(&mut [0; char::MAX_LEN_UTF8]))))),
+            None => Either::Right(values.map(OsStr::to_owned)),
+        };
+        Some(values.map(move |value| route((variable.to_owned(), value))))
+    })
+    .flatten()
+    .partition_map(convert::identity)
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub fn run<A, W, L, T, E>(program: Program, stderr: W, layer: L, runtime: impl FnOnce(&A) -> Builder, work: impl AsyncFnOnce(Invocation<A>, BoxStream<'static, ()>) -> Result<T, NEVec<E>>) -> ExitCode
@@ -257,44 +293,31 @@ where
         sysexits::ExitCode::report(failures.into_nonempty_iter().next().0.into())
     }
     let factory = || {
-        let command = Augmented::<Options, A>::command();
+        fn prefixed(command: Command, prefix: &str) -> Command {
+            command
+                .mut_args(|argument| match argument.get::<Variable>() {
+                    Some(Variable::Prefixed) => {
+                        let key = argument.get_id().as_str().to_shouty_snake_case();
+                        argument.env(format!("{prefix}_{key}"))
+                    }
+                    Some(Variable::Standard) | None => argument,
+                })
+                .mut_subcommands(|command| prefixed(command, prefix))
+        }
+        let command = Augmented::<Options, A>::command()
+            .arg(Arg::new(MANUAL).long(MANUAL).value_name("DIRECTORY").value_hint(ValueHint::DirPath).help("Write man pages into DIRECTORY and exit").value_parser(value_parser!(Utf8PathBuf)));
         let prefix = command.get_name().to_shouty_snake_case();
-        command.mut_args(|argument| match argument.get::<Variable>() {
-            Some(Variable::Prefixed) => {
-                let key = argument.get_id().as_str().to_shouty_snake_case();
-                argument.env(format!("{prefix}_{key}"))
-            }
-            Some(Variable::Standard) | None => argument,
-        })
+        prefixed(command, &prefix)
     };
     CompleteEnv::with_factory(factory).complete();
-    let mut command = factory();
-    let parsed = command.try_get_matches_from_mut(env::args_os()).and_then(|mut matches| {
-        let (export, settings) = command
-            .get_arguments()
-            .filter_map(|argument| {
-                let (id, variable) = (argument.get_id().as_str(), argument.get_env()?);
-                matches!(matches.value_source(id), Some(ValueSource::CommandLine | ValueSource::EnvVariable)).then_some(())?;
-                let route: fn(_) -> Either<_, _> = match argument.get::<Variable>() {
-                    Some(Variable::Standard) => {
-                        variable.to_str().is_some_and(process::Options::exported).then_some(())?;
-                        Either::Left
-                    }
-                    Some(Variable::Prefixed) | None => Either::Right,
-                };
-                let values = matches.get_raw(id)?;
-                let values = match argument.get_value_delimiter() {
-                    Some(delimiter) => Either::Left(core::iter::once(Vec::from_iter(values).join(OsStr::new(delimiter.encode_utf8(&mut [0; char::MAX_LEN_UTF8]))))),
-                    None => Either::Right(values.map(OsStr::to_owned)),
-                };
-                Some(values.map(move |value| route((variable.to_owned(), value))))
-            })
-            .flatten()
-            .partition_map(convert::identity);
-        Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map(|parsed| (parsed, export, settings))
-    });
+    let manual = Arc::new(OnceLock::new());
+    let mut command = factory().mut_arg(MANUAL, |arg| arg.value_parser(Manual(manual.clone())));
     let printed = |error: &clap::Error, status: sysexits::ExitCode| error.print().map_or_else(|source| sysexits::ExitCode::from(source).into(), |()| status.into());
     let exited = |error: &clap::Error| printed(error, if error.use_stderr() { sysexits::ExitCode::Usage } else { sysexits::ExitCode::Ok });
+    let started = command.try_get_matches_from_mut(env::args_os()).map_err(|error| match manual.get() {
+        Some(directory) => Either::Left(directory.clone()),
+        None => Either::Right(exited(&error)),
+    });
     let reported = |error: InvocationError| printed(&clap::Error::raw(ErrorKind::Io, format_args!("{}\n", Report::new(&error))).with_cmd(&command), error.into());
     let written = |directory: Utf8PathBuf| {
         try bikeshed Result<(), InvocationError> {
@@ -303,17 +326,11 @@ where
         }
         .map_or_else(reported, |()| ExitCode::SUCCESS)
     };
-    let started = match parsed {
-        Ok((Augmented { options: Options { manual: Manual { manual: Some(directory) }, .. }, .. }, ..)) => Err(written(directory)),
-        Ok(parsed) => Ok(parsed),
-        Err(error) => Err(match factory().ignore_errors(true).try_get_matches().and_then(|mut matches| Manual::from_arg_matches_mut(&mut matches)) {
-            Ok(Manual { manual: Some(directory) }) => written(directory),
-            Ok(Manual { manual: None }) => exited(&error),
-            Err(displayed) => exited(&displayed),
-        }),
-    };
     let finished = try bikeshed Result<ExitCode, ExitCode> {
-        let (Augmented { options: Options { color, named: Named { output_dir, cache_dir, state_dir, runtime_dir, telemetry }, .. }, args }, export, settings) = started?;
+        let mut matches = started.map_err(|action| action.either(written, convert::identity))?;
+        let (export, settings) = environment(&command, &matches);
+        let Augmented { options: Options { color, named: Named { output_dir, cache_dir, state_dir, runtime_dir, telemetry } }, args } =
+            Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map_err(|error| exited(&error.format(&mut command.clone())))?;
         color.write_global();
         let executable = env::current_exe().map_err(|source| reported(InvocationError::Io { operation: Operation::Executable, source }))?;
         let runtime = runtime(&args).enable_all().build().map_err(|source| reported(InvocationError::Io { operation: Operation::Runtime, source }))?;

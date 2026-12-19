@@ -4,8 +4,9 @@ use core::num::NonZero;
 use approx::assert_abs_diff_eq;
 use color::{AlphaColor, Srgb};
 use image_compare::Algorithm;
+use kurbo::{Point, Rect};
 use moxcms::{ColorProfile, Layout, RenderingIntent, TransformOptions};
-use rasm_pdf::proofs::{Appearance, Raster, compare, render};
+use rasm_pdf::proofs::{Appearance, Raster, compare, render, render_window};
 use rasm_pdf::{PdfError, Subject};
 use rstest::rstest;
 
@@ -36,7 +37,8 @@ fn render_tiles_match_whole_page_including_boundary_pixels(#[case] tile: u16) ->
 fn render_screen_background_and_resolution_are_physical() -> Result<(), Failure> {
     let doc = raw_pdf([b"0 1 0 rg 20 20 160 60 re f"])?;
     let bg = AlphaColor::<Srgb>::new([0.0, 0.0, 1.0, 1.0]);
-    let screen = render(&doc, 0, &Raster { appearance: Some(Appearance::Screen { background: bg }), ..raster(144.0)? })?;
+    let (screen, origin) = render_window(&doc, 0, &Raster { appearance: Some(Appearance::Screen { background: bg }), ..raster(144.0)? }, Some(Rect::new(0.0, 0.0, 200.0, 100.0)))?;
+    assert_eq!(origin, Point::ORIGIN);
     assert_eq!(screen.dimensions(), (400, 200));
     assert_eq!(screen.get_pixel(2, 2).0, [0, 0, 255, 255]);
     assert_eq!(screen.get_pixel(80, 60).0, [0, 255, 0, 255]);

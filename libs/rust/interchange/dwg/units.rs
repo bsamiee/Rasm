@@ -2,6 +2,9 @@ use uom::si::f64::Length;
 use uom::si::length::{
     angstrom, astronomical_unit, centimeter, decameter, decimeter, foot, gigameter, hectometer, inch, kilometer, light_year, meter, microinch, micron, mil, mile, millimeter, nanometer, parsec, yard,
 };
+use uom::si::ratio::ratio;
+
+use crate::CadError;
 
 macro_rules! unit {
     (@scale) => { 1.0 };
@@ -20,6 +23,15 @@ macro_rules! unit {
                     $(Self::$variant => Measurement::$system),+
                 }
             }
+
+            #[must_use]
+            pub fn coordinates(self, length: Length) -> f64 { (length / Length::from(self)).get::<ratio>() }
+        }
+
+        impl TryFrom<i16> for Unit {
+            type Error = CadError;
+
+            fn try_from(value: i16) -> Result<Self, Self::Error> { Self::from_repr(value).ok_or(CadError::Unit { code: value }) }
         }
 
         impl From<Unit> for Length {

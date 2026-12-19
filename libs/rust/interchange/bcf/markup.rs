@@ -10,7 +10,7 @@ use xot::Node;
 
 use crate::issues::Document;
 use crate::visualization::{Image, Visualization};
-use crate::xml::{AndThen as _, Codec, GUID, Keyed, Reader, Writer, codec, holds_text, sides};
+use crate::xml::{AndThen as _, Codec, GUID, Keyed, Keys, Reader, Writer, codec, holds_text, sides};
 use crate::{BcfError, IfcGuid, Text};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -94,7 +94,7 @@ impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
         content.iter().try_for_each(|content| writer.file(reference, content, None, zip::CompressionMethod::Deflated))
     }
 
-    fn present(xot: &xot::Xot, node: Node) -> bool { holds_text(xot, node) }
+    fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { holds_text(reader.xot, node).then(|| Self::read(reader, node)) }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,10 +154,10 @@ codec! {
         element stage(&[TOPIC], "Stage"),
         element description(&[TOPIC], "Description"),
         element bim_snippet(&[TOPIC], "BimSnippet"),
-        keyed document_references(&[TOPIC, DOCUMENT_REFERENCES], DOCUMENT_REFERENCE, None),
+        keyed document_references(&[TOPIC, DOCUMENT_REFERENCES], DOCUMENT_REFERENCE, Keys::LegacyGuid),
         set related_topics(&[TOPIC, "RelatedTopics"], "RelatedTopic"),
-        keyed comments(&[TOPIC, "Comments"], COMMENT, None),
-        keyed viewpoints(&[TOPIC, "Viewpoints"], "ViewPoint", Some("Index")),
+        keyed comments(&[TOPIC, "Comments"], COMMENT, Keys::Guid),
+        keyed viewpoints(&[TOPIC, "Viewpoints"], "ViewPoint", Keys::Indexed("Index")),
     }
     File {
         attribute ifc_project(&[], "IfcProject"),
@@ -200,7 +200,7 @@ impl Codec for Either<TypedUuid<Document>, Text> {
                     (Some(guid), None, None, _) => Ok(Self::Left(guid)),
                     (None, Some(link), None, _) | (None, None, Some(link), Some(true)) => Ok(Self::Right(link)),
                     (Some(_), Some(link), None, _) => Err(reader.refused(URL, Some(&link))),
-                    (None, None, Some(name), _) => reader.upgrade.ok_or_else(|| reader.refused(REFERENCED, None)).and_then(|held| reader.attachment(held, &name)).map(Self::Left),
+                    (None, None, Some(name), _) => reader.upgrade.ok_or_else(|| reader.refused(REFERENCED, None)).and_then(|upgrade| upgrade.attachment(reader, &name)).map(Self::Left),
                     (_, _, Some(name), _) => Err(reader.refused(REFERENCED, Some(&name))),
                     (None, None, None, _) => Err(reader.refused(DOCUMENT_GUID, None)),
                 })
@@ -223,20 +223,6 @@ impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
         text.into_iter().try_for_each(|text| writer.element(node, &[], COMMENT, text))?;
         viewpoint.into_iter().try_for_each(|viewpoint| writer.attribute(node, &[VIEWPOINT], GUID, viewpoint))
     }
-}
-
-impl Keyed for Comment {
-    fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> { Self::read(reader, node) }
-
-    fn write_keyed(&self, _: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.write(writer, node) }
-}
-
-impl Keyed for DocumentReference {
-    fn key(reader: &Reader<'_>, node: Node, position: usize) -> Validated<TypedUuid<Self>, BcfError> { reader.legacy_key(node, position) }
-
-    fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> { Self::read(reader, node) }
-
-    fn write_keyed(&self, _: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.write(writer, node) }
 }
 
 impl Keyed for Viewpoint {

@@ -23,8 +23,8 @@ use rustc_span::Symbol;
 use crate::bodies::receiver_and_arguments;
 use crate::definitions::path;
 use crate::gate::Gate;
-use crate::macros::has_temporary_drop;
 use crate::origins::{expanded_externally, in_test};
+use crate::places::has_temporary_drop;
 use crate::report::{emit, suggest};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

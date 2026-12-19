@@ -1,5 +1,4 @@
 use core::ops::{Bound, ControlFlow, RangeBounds};
-use std::sync::nonpoison::Mutex;
 
 use nalgebra::{Isometry3, Point3, Unit, Vector3};
 use nonempty_collections::NEVec;
@@ -11,7 +10,7 @@ use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterato
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use crate::errors::representable;
+use crate::errors::{collect_finite, representable};
 use crate::{Assembly, ProximityError};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -36,57 +35,85 @@ pub struct Obstruction {
     pub time_of_impact: f64,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct RayQuery<'scene> {
+    assembly: &'scene Assembly,
+    interval: Option<(Ray, f64, f64)>,
+}
+
+impl RayQuery<'_> {
+    #[must_use]
+    pub fn first(&self) -> Option<Hit> {
+        let (ray, start, reach) = self.interval.as_ref()?;
+        self.assembly
+            .nearest(
+                *reach,
+                |node, best| node.cast_ray(ray, best),
+                |leaf, best| {
+                    let (element, pose, shape) = self.assembly.element(leaf)?;
+                    shape.cast_ray_and_get_normal(pose, ray, best, false).map(|intersection| (intersection.time_of_impact, (element, intersection)))
+                },
+            )
+            .map(|(_, (element, intersection))| hit(ray, *start, element, intersection))
+    }
+
+    #[must_use]
+    pub fn occluded(&self) -> bool {
+        self.interval.is_some_and(|(ray, _, reach)| {
+            self.assembly
+                .as_ref()
+                .leaves(|node| node.aabb().intersects_local_ray(&ray, reach))
+                .filter_map(|leaf| self.assembly.element(leaf))
+                .any(|(_, pose, shape)| shape.cast_ray(pose, &ray, reach, true).is_some_and(|time_of_impact| time_of_impact < reach))
+        })
+    }
+
+    pub fn crossings(&self) -> impl Iterator<Item = Hit> {
+        self.interval.iter().flat_map(move |(ray, start, reach)| {
+            self.assembly.as_ref().leaves(move |node| node.aabb().intersects_local_ray(ray, *reach)).filter_map(move |leaf| {
+                let (element, pose, shape) = self.assembly.element(leaf)?;
+                shape.cast_ray_and_get_normal(pose, ray, *reach, false).filter(|intersection| intersection.time_of_impact < *reach).map(|intersection| hit(ray, *start, element, intersection))
+            })
+        })
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn map_batch<R, P, T>(
+    assembly: &Assembly,
+    rays: impl IntoParallelIterator<Item = (P, (Point3<f64>, Unit<Vector3<f64>>, R)), Iter: IndexedParallelIterator>,
+    project: impl Fn(P, RayQuery<'_>) -> T + Sync,
+) -> Result<Vec<T>, ProximityError>
+where
+    R: RangeBounds<PositiveFinite> + Send,
+    P: Send,
+    T: Send,
+{
+    cast(
+        rays.into_par_iter().map(|(payload, (origin, direction, interval))| ((payload, origin), direction, interval)),
+        |&(_, origin)| Some(origin),
+        |interval, (payload, _)| project(payload, RayQuery { assembly, interval }),
+    )
+}
 
 pub fn hits<R>(assembly: &Assembly, rays: impl IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>) -> Result<Vec<Option<Hit>>, ProximityError>
 where R: RangeBounds<PositiveFinite> + Send {
-    cast(
-        rays.into_par_iter(),
-        |&origin| Some(origin),
-        || None,
-        |ray, start, reach, _| {
-            assembly
-                .nearest(
-                    reach,
-                    |node, best| node.cast_ray(ray, best),
-                    |leaf, best| {
-                        let (element, pose, shape) = assembly.element(leaf)?;
-                        shape.cast_ray_and_get_normal(pose, ray, best, false).map(|intersection| (intersection.time_of_impact, (element, intersection)))
-                    },
-                )
-                .map(|(_, (element, intersection))| hit(ray, start, element, intersection))
-        },
-    )
+    map_batch(assembly, rays.into_par_iter().map(|ray| ((), ray)), |(), ray| ray.first())
 }
 
 pub fn occluded<R>(assembly: &Assembly, rays: impl IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>) -> Result<Vec<bool>, ProximityError>
 where R: RangeBounds<PositiveFinite> + Send {
-    cast(
-        rays.into_par_iter(),
-        |&origin| Some(origin),
-        || false,
-        |ray, _, reach, _| {
-            assembly
-                .as_ref()
-                .leaves(|node| node.aabb().intersects_local_ray(ray, reach))
-                .filter_map(|leaf| assembly.element(leaf))
-                .any(|(_, pose, shape)| shape.cast_ray(pose, ray, reach, true).is_some_and(|time_of_impact| time_of_impact < reach))
-        },
-    )
+    map_batch(assembly, rays.into_par_iter().map(|ray| ((), ray)), |(), ray| ray.occluded())
 }
 
 pub fn crossings<R>(assembly: &Assembly, rays: impl IntoParallelIterator<Item = (Point3<f64>, Unit<Vector3<f64>>, R), Iter: IndexedParallelIterator>) -> Result<Vec<Vec<Hit>>, ProximityError>
 where R: RangeBounds<PositiveFinite> + Send {
-    cast(
-        rays.into_par_iter(),
-        |&origin| Some(origin),
-        Vec::new,
-        |ray, start, reach, _| {
-            let mut hits = intersections(assembly, ray, start, reach).collect::<Vec<_>>();
-            hits.sort_unstable_by(|left, right| left.time_of_impact.total_cmp(&right.time_of_impact).then(left.element.cmp(&right.element)));
-            hits
-        },
-    )
+    map_batch(assembly, rays.into_par_iter().map(|ray| ((), ray)), |(), ray| {
+        let mut hits = ray.crossings().collect::<Vec<_>>();
+        hits.sort_unstable_by(|left, right| left.time_of_impact.total_cmp(&right.time_of_impact).then(left.element.cmp(&right.element)));
+        hits
+    })
 }
 
 pub fn reduce_crossings<R, T>(
@@ -99,7 +126,7 @@ where
     R: RangeBounds<PositiveFinite> + Send,
     T: Send,
 {
-    cast(rays.into_par_iter(), |&origin| Some(origin), &identity, |ray, start, reach, _| intersections(assembly, ray, start, reach).try_fold(identity(), &reduce).into_value())
+    map_batch(assembly, rays.into_par_iter().map(|ray| ((), ray)), |(), ray| ray.crossings().try_fold(identity(), &reduce).into_value())
 }
 
 pub fn sweeps<R, B>(assembly: &Assembly, clearance: PositiveFinite, bodies: B) -> Result<Vec<Option<Obstruction>>, NEVec<ProximityError>>
@@ -111,8 +138,8 @@ where
     cast(
         bodies.into_par_iter().enumerate().map(|(body, (pose, shape, direction, interval))| ((body, pose, shape), direction, interval)),
         |(_, pose, _)| pose.rotation.coords.iter().all(|coordinate| coordinate.is_finite()).then(|| Point3::from(pose.translation.vector)),
-        || None,
-        |ray, start, reach, (body, pose, shape)| {
+        |interval, (body, pose, shape)| {
+            let (ray, start, reach) = interval?;
             let pose = Pose { translation: ray.origin, ..Pose::from(pose) };
             let bounds = shape.compute_aabb(&pose);
             let path = Ray::new(bounds.center(), ray.dir);
@@ -155,49 +182,43 @@ where
 fn cast<X, R, T>(
     rays: impl IndexedParallelIterator<Item = (X, Unit<Vector3<f64>>, R)>,
     origin: impl Fn(&X) -> Option<Point3<f64>> + Sync,
-    empty: impl Fn() -> T + Sync,
-    answer: impl Fn(&Ray, f64, f64, X) -> T + Sync,
+    answer: impl Fn(Option<(Ray, f64, f64)>, X) -> T + Sync,
 ) -> Result<Vec<T>, ProximityError>
 where
     X: Send,
     R: RangeBounds<PositiveFinite> + Send,
     T: Send,
 {
-    let invalid = Mutex::new(Vec::new());
-    let answers = rays
-        .enumerate()
-        .map(|(index, (input, direction, interval))| {
-            let direction = direction.into_inner();
-            let start = match interval.start_bound().map(PositiveFinite::get) {
-                Bound::Included(start) => start,
-                Bound::Excluded(start) => start.next_up(),
-                Bound::Unbounded => 0.0,
-            };
-            let end = match interval.end_bound().map(PositiveFinite::get) {
-                Bound::Included(end) => end.next_up(),
-                Bound::Excluded(end) => end,
-                Bound::Unbounded => f64::INFINITY,
-            };
-            match origin(&input).map(|origin| origin + direction * start).filter(|origin| representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite())) {
-                Some(origin) if start < end => answer(&Ray::new(Vector::from(origin), Vector::from(direction)), start, end - start, input),
-                Some(_) => empty(),
-                None => {
-                    invalid.lock().push(index);
-                    empty()
-                }
-            }
-        })
-        .collect();
-    let mut invalid = invalid.into_inner();
-    invalid.sort_unstable();
-    NEVec::try_from_vec(invalid).map_or(Ok(answers), |indices| Err(ProximityError::NonFinite { indices }))
+    collect_finite(|invalid| {
+        rays.enumerate()
+            .map(|(index, (input, direction, interval))| {
+                let prepared = match prepare(origin(&input), direction.into_inner(), interval) {
+                    Some(interval @ (_, _, reach)) => (reach > 0.0).then_some(interval),
+                    None => {
+                        invalid.lock().push(index);
+                        None
+                    }
+                };
+                answer(prepared, input)
+            })
+            .collect()
+    })
 }
 
-fn intersections<'ray>(assembly: &'ray Assembly, ray: &'ray Ray, start: f64, reach: f64) -> impl Iterator<Item = Hit> + 'ray {
-    assembly.as_ref().leaves(move |node| node.aabb().intersects_local_ray(ray, reach)).filter_map(move |leaf| {
-        let (element, pose, shape) = assembly.element(leaf)?;
-        shape.cast_ray_and_get_normal(pose, ray, reach, false).filter(|intersection| intersection.time_of_impact < reach).map(|intersection| hit(ray, start, element, intersection))
-    })
+fn prepare(origin: Option<Point3<f64>>, direction: Vector3<f64>, interval: impl RangeBounds<PositiveFinite>) -> Option<(Ray, f64, f64)> {
+    let start = match interval.start_bound().map(PositiveFinite::get) {
+        Bound::Included(start) => start,
+        Bound::Excluded(start) => start.next_up(),
+        Bound::Unbounded => 0.0,
+    };
+    let reach = match interval.end_bound().map(PositiveFinite::get) {
+        Bound::Included(end) if start <= end => (end - start).next_up(),
+        Bound::Excluded(end) if start < end => end - start,
+        Bound::Unbounded => f64::INFINITY,
+        Bound::Included(_) | Bound::Excluded(_) => 0.0,
+    };
+    let origin = origin.map(|origin| origin + direction * start).filter(|origin| representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite()))?;
+    Some((Ray::new(Vector::from(origin), Vector::from(direction)), start, reach))
 }
 
 fn hit(ray: &Ray, start: f64, element: usize, RayIntersection { time_of_impact, normal, feature, subshape }: RayIntersection) -> Hit {

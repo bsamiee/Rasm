@@ -3,17 +3,17 @@ use core::iter;
 use core::num::NonZero;
 use std::sync::OnceLock;
 
-use itertools::Either;
-use kiddo::QueryResultItem;
-use nalgebra::{Isometry3, Matrix3, Matrix6, Point3, Rotation3, SVD, Translation3, Unit, UnitQuaternion, Vector3, Vector6};
+use kiddo::kd_tree::QueryScratch;
+use kiddo::{Eytzinger, QueryResultItem};
+use nalgebra::{Isometry3, Matrix3, Matrix6, Point3, Rotation3, SVD, SymmetricEigen, Translation3, Unit, UnitQuaternion, Vector3, Vector6, stack};
 use nonempty_collections::{NESlice, NEVec};
 use rasm_stats::OpenUnitInterval;
-use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use validated::Validated;
 
 use crate::cloud::{Cloud, Neighborhood};
-use crate::errors::bounded;
+use crate::errors::{collect_finite, representable};
 use crate::projections::{Projection, nearest_surface};
 use crate::{Assembly, ProximityError};
 
@@ -51,7 +51,7 @@ pub struct Icp {
 pub enum Shortfall {
     #[display("no correspondence inside the bound")]
     Unmatched,
-    #[display("no rigid fit from collinear or coincident correspondences")]
+    #[display("correspondences do not constrain a rigid update")]
     Degenerate,
 }
 
@@ -65,13 +65,13 @@ pub struct Registration {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Correspondence<'point> {
+struct Correspondence {
     index: usize,
-    point: &'point Point3<f64>,
-    moved: &'point Point3<f64>,
+    moved: Point3<f64>,
     corresponding: Point3<f64>,
     normal: Option<Unit<Vector3<f64>>>,
     residual: f64,
+    weight: f64,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,14 +86,24 @@ where I: IntoIterator<Item: Borrow<(Point3<f64>, Point3<f64>, StrictlyPositiveFi
 }
 
 fn fit_weighted(pairs: impl Iterator<Item = (Point3<f64>, Point3<f64>, f64)> + Clone) -> Option<Isometry3<f64>> {
-    let [source_scale, target_scale, weight_scale] =
-        <[f64; 3]>::from(pairs.clone().fold(Vector3::zeros(), |scales, (point, corresponding, weight)| scales.sup(&Vector3::new(point.coords.amax(), corresponding.coords.amax(), weight))))
-            .map(|scale| scale.max(f64::MIN_POSITIVE));
-    let normalized = pairs.map(|(point, corresponding, weight)| (point.coords / source_scale, corresponding.coords / target_scale, weight / weight_scale));
+    let (first_source, first_target, _) = pairs.clone().next()?;
+    let (source_min, source_max, target_min, target_max, weight_scale) = pairs.clone().try_fold(
+        (first_source.coords, first_source.coords, first_target.coords, first_target.coords, 0.0_f64),
+        |(source_min, source_max, target_min, target_max, weight_scale), (point, corresponding, weight)| {
+            iter::chain(point.coords.iter(), corresponding.coords.iter())
+                .all(|coordinate| coordinate.is_finite())
+                .then(|| (source_min.inf(&point.coords), source_max.sup(&point.coords), target_min.inf(&corresponding.coords), target_max.sup(&corresponding.coords), weight_scale.max(weight)))
+        },
+    )?;
+    let source_center = source_min.zip_map(&source_max, f64::midpoint);
+    let target_center = target_min.zip_map(&target_max, f64::midpoint);
+    let source_scale = (source_max - source_center).amax().max((source_min - source_center).amax()).max(f64::MIN_POSITIVE);
+    let target_scale = (target_max - target_center).amax().max((target_min - target_center).amax()).max(f64::MIN_POSITIVE);
+    let normalized = pairs.map(|(point, corresponding, weight)| ((point.coords - source_center) / source_scale, (corresponding.coords - target_center) / target_scale, weight / weight_scale));
     let (total, source, target) = normalized
         .clone()
         .fold((0.0, Vector3::zeros(), Vector3::zeros()), |(total, source, target), (point, corresponding, weight)| (total + weight, source + point * weight, target + corresponding * weight));
-    let (source, target) = (total > 0.0).then(|| (source / total, target / total))?;
+    let (source, target) = (source / total, target / total);
     let covariance = normalized.map(|(point, corresponding, weight)| (point - source) * (corresponding - target).transpose() * weight).sum::<Matrix3<f64>>();
     let SVD { u: left, v_t: right, singular_values } = covariance.iter().all(|entry| entry.is_finite()).then(|| covariance.try_svd(true, true, f64::EPSILON, 64)).flatten()?;
     let (left, right) = left.zip(right.map(|transposed| transposed.transpose()))?;
@@ -102,7 +112,8 @@ fn fit_weighted(pairs: impl Iterator<Item = (Point3<f64>, Point3<f64>, f64)> + C
             let rotation = UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(
                 right * Matrix3::from_diagonal(&Vector3::new(1.0_f64, 1.0_f64, (right * left.transpose()).determinant().signum())) * left.transpose(),
             ));
-            Isometry3::from_parts(Translation3::from(target * target_scale - rotation * (source * source_scale)), rotation)
+            let translation = target_center - rotation * source_center + (target * target_scale - rotation * (source * source_scale));
+            Isometry3::from_parts(Translation3::from(translation), rotation)
         })
         .filter(|pose| pose.translation.vector.iter().all(|coordinate| coordinate.is_finite()))
 }
@@ -118,14 +129,6 @@ pub fn register(
         (Target::Cloud(cloud), Metric::Plane(neighborhood)) => Some((neighborhood, iter::repeat_n(OnceLock::new(), cloud.point_count()).collect::<Box<[_]>>())),
         (Target::Cloud(_), Metric::Point) | (Target::Assembly(_), Metric::Point | Metric::Plane(_)) => None,
     };
-    let estimate = move |item: usize, moved: &Point3<f64>, corresponding: Point3<f64>, distance: f64, scratch: &mut Vec<Point3<f64>>| match (target, metric, &normals) {
-        (Target::Cloud(cloud), Metric::Plane(_), Some((neighborhood, normals))) => {
-            let normal = *normals[item].get_or_init(|| cloud.normal(&corresponding, *neighborhood, None, scratch));
-            (normal, normal.map_or(distance, |normal| (moved - corresponding).dot(&normal).abs()))
-        }
-        (Target::Assembly(_), Metric::Plane(_), _) => (Unit::try_new(moved - corresponding, 0.0), distance.abs()),
-        (Target::Cloud(_), Metric::Plane(_), None) | (Target::Cloud(_) | Target::Assembly(_), Metric::Point, _) => (None, distance.abs()),
-    };
     let robust = move |residual: f64| match kernel {
         None => 1.0,
         Some(Kernel::Huber(scale)) => scale.get() / residual.max(scale.get()),
@@ -134,53 +137,49 @@ pub fn register(
             ratio.mul_add(-ratio, 1.0).powi(2)
         }
     };
-    let projected = |surface: Option<Projection>| surface.map(|Projection { point, element, distance, .. }| (point, element, distance));
-    let nearest = move |index, moved: &Point3<f64>| match target {
-        Target::Cloud(cloud) => Ok(cloud.closest(moved, max_correspondence_distance).map(|QueryResultItem { point, item, distance }| (point, item, distance))),
-        Target::Assembly(assembly) => nearest_surface(assembly, index, *moved, max_correspondence_distance).map(projected),
-    };
-    let squared_residual = |normal: Option<Unit<Vector3<f64>>>, offset: Vector3<f64>| match normal {
-        Some(normal) => offset.dot(&normal).powi(2),
-        None => offset.norm_squared(),
-    };
-    let mut transformed = Vec::new();
-    let mut step = move |pose: Isometry3<f64>, iteration: NonZero<usize>| -> Result<Registration, NEVec<ProximityError>> {
-        source.as_ref().par_iter().map(|point| pose.transform_point(point)).collect_into_vec(&mut transformed);
-        bounded(&transformed)?;
-        let mut candidates = (source.as_ref(), transformed.as_slice())
-            .into_par_iter()
-            .enumerate()
-            .map_init(Vec::new, |scratch, (index, (point, moved))| {
-                nearest(index, moved).transpose().map(|outcome| {
-                    let (corresponding, item, distance) = outcome?;
-                    let (normal, residual) = estimate(item, moved, corresponding, distance, scratch);
-                    Ok(Correspondence { index, point, moved, corresponding, normal, residual })
-                })
-            })
-            .flatten()
-            .collect::<Validated<Vec<_>, _>>()
-            .ok()?;
-        let shortfall = |shortfall| ProximityError::Unfitted { iteration, shortfall };
-        let rank = |left: &Correspondence<'_>, right: &Correspondence<'_>| left.residual.total_cmp(&right.residual).then_with(|| left.index.cmp(&right.index));
-        let retained = match kept {
-            Some(count) if count < candidates.len() => candidates.select_nth_unstable_by(count, rank).0,
-            Some(_) | None => candidates.as_slice(),
+    let estimate_normal = matches!(metric, Metric::Plane(_));
+    let find = move |index, moved: Point3<f64>, scratch: &mut QueryScratch<Eytzinger, f64, 3>| {
+        let cloud_normal = |cloud: &Cloud, item: usize, point: &Point3<f64>, workspace: &mut QueryScratch<Eytzinger, f64, 3>| {
+            let (neighborhood, normals) = normals.as_ref()?;
+            *normals[item].get_or_init(|| cloud.normal(point, *neighborhood, None, workspace))
         };
-        let pairs = retained.iter().map(|pair| (pair, robust(pair.residual))).filter(|&(_, weight)| weight > 0.0);
-        let matched = NonZero::new(pairs.clone().count()).ok_or_else(|| shortfall(Shortfall::Unmatched))?;
+        let nearest = match target {
+            Target::Cloud(cloud) =>
+                cloud.closest(&moved, max_correspondence_distance, scratch).map(|QueryResultItem { point, item, distance }| (point, cloud_normal(cloud, item, &point, scratch), distance)),
+            Target::Assembly(assembly) =>
+                nearest_surface(assembly, index, moved, max_correspondence_distance, estimate_normal)?.map(|(Projection { point, distance, .. }, normal)| (point, normal, distance.abs())),
+        };
+        Ok(nearest.map(|(corresponding, normal, distance)| {
+            let residual = normal.map_or(distance, |normal| (moved - corresponding).dot(&normal).abs());
+            Correspondence { index, moved, corresponding, normal, residual, weight: robust(residual) }
+        }))
+    };
+    let step = move |pose: Isometry3<f64>, iteration: NonZero<usize>| -> Result<Registration, NEVec<ProximityError>> {
+        let mut candidates = correspondences(source.as_ref(), &pose, &find)?;
+        let shortfall = |shortfall| ProximityError::Unfitted { iteration, shortfall };
+        kept.filter(|&count| count < candidates.len()).into_iter().for_each(|count| {
+            candidates.select_nth_unstable_by(count, |left, right| left.residual.total_cmp(&right.residual).then(left.index.cmp(&right.index)));
+            candidates.truncate(count);
+        });
+        candidates.retain(|pair| pair.weight > 0.0);
+        let matched = NonZero::new(candidates.len()).ok_or_else(|| shortfall(Shortfall::Unmatched))?;
+        let anchor = candidates[0].moved;
+        let (span, residual_scale, max_weight) =
+            candidates.iter().fold((0.0_f64, 0.0_f64, 0.0_f64), |(span, residual, weight), pair| (span.max((pair.moved - anchor).amax()), residual.max(pair.residual), weight.max(pair.weight)));
+        let scale = span.max(residual_scale).max(f64::MIN_POSITIVE);
         let fitted = match metric {
-            Metric::Point => fit_weighted(pairs.clone().map(|(&Correspondence { point: &point, corresponding, .. }, weight)| (point, corresponding, weight))),
-            Metric::Plane(_) => planar(&pose, pairs.clone()),
+            Metric::Plane(_) if candidates.iter().any(|pair| pair.normal.is_some()) => planar(&pose, &candidates, anchor, scale, max_weight),
+            Metric::Point | Metric::Plane(_) => fit_weighted(candidates.iter().map(|&Correspondence { index, corresponding, weight, .. }| (source.as_ref()[index], corresponding, weight))),
         }
         .ok_or_else(|| shortfall(Shortfall::Degenerate))?;
-        let scale = pairs.clone().map(|(pair, _)| pair.corresponding.coords.amax().max(pair.moved.coords.amax())).fold(f64::MIN_POSITIVE, f64::max);
-        let [before_sq, squared, total] = pairs.fold([0.0; 3], |[before_sq, squared, total], (Correspondence { point, moved, corresponding, normal, .. }, weight)| {
-            let before_err = squared_residual(*normal, (*moved - corresponding) / scale);
-            let after_err = squared_residual(*normal, (fitted.transform_point(point) - corresponding) / scale);
-            [before_err.mul_add(weight, before_sq), after_err.mul_add(weight, squared), total + weight]
+        let [before_sq, squared, total] = candidates.iter().fold([0.0; 3], |[before_sq, squared, total], &Correspondence { index, corresponding, normal, residual, weight, .. }| {
+            let weight = weight / max_weight;
+            let offset = fitted.transform_point(&source.as_ref()[index]) - corresponding;
+            let squared_error = normal.map_or_else(|| (offset / scale).norm_squared(), |normal| (offset.dot(&normal) / scale).powi(2));
+            [(residual / scale).powi(2).mul_add(weight, before_sq), squared_error.mul_add(weight, squared), total + weight]
         });
         let (before_rms, rms) = ((before_sq / total).sqrt(), (squared / total).sqrt());
-        let exact = rms <= 64.0 * f64::EPSILON;
+        let exact = rms <= (span / scale) * (64.0 * f64::EPSILON);
         let stationary = before_rms > 0.0 && (before_rms - rms).abs() <= tolerance.into_inner() * before_rms;
         let rms = rms * scale;
         rms.is_finite().ok_or_else(|| shortfall(Shortfall::Degenerate))?;
@@ -198,23 +197,58 @@ pub fn register(
     })
 }
 
-fn planar<'pair, 'point>(pose: &Isometry3<f64>, pairs: impl Iterator<Item = (&'pair Correspondence<'point>, f64)> + Clone) -> Option<Isometry3<f64>>
-where 'point: 'pair {
-    let anchor = pairs.clone().next()?.0.moved;
-    let scale = pairs.clone().map(|(pair, _)| (pair.moved - anchor).amax()).fold(f64::MIN_POSITIVE, f64::max);
-    let (hessian, gradient) = pairs
-        .flat_map(|(Correspondence { moved, corresponding, normal, .. }, weight)| {
-            let directions = normal.map_or_else(|| Either::Right([Vector3::x_axis(), Vector3::y_axis(), Vector3::z_axis()].into_iter()), |normal| Either::Left(iter::once(normal)));
-            directions.map(move |direction| {
-                let arm = ((*moved - anchor) / scale).cross(&direction);
-                (Vector6::from_iterator(iter::chain(arm.iter(), direction.iter()).copied()), ((*moved - corresponding) / scale).dot(&direction), weight)
+fn correspondences(
+    source: &[Point3<f64>],
+    pose: &Isometry3<f64>,
+    find: impl Fn(usize, Point3<f64>, &mut QueryScratch<Eytzinger, f64, 3>) -> Result<Option<Correspondence>, ProximityError> + Sync,
+) -> Result<Vec<Correspondence>, NEVec<ProximityError>> {
+    collect_finite(|invalid| {
+        source
+            .par_iter()
+            .enumerate()
+            .map_init(QueryScratch::default, |scratch, (index, point)| {
+                let moved = pose.transform_point(point);
+                match moved {
+                    moved if representable(&moved) => find(index, moved, scratch).transpose(),
+                    _ => {
+                        invalid.lock().push(index);
+                        None
+                    }
+                }
             })
-        })
-        .fold((Matrix6::zeros(), Vector6::zeros()), |(hessian, gradient), (row, residual, weight)| (hessian + row * row.transpose() * weight, gradient - row * (residual * weight)));
-    let factor = hessian.cholesky()?;
-    let pivots = factor.l().diagonal();
-    (pivots.min() > pivots.max() * f64::EPSILON.sqrt()).then_some(())?;
-    let increment = factor.solve(&gradient);
+            .flatten()
+            .collect::<Validated<Vec<_>, _>>()
+    })?
+    .ok()
+}
+
+fn planar(pose: &Isometry3<f64>, pairs: &[Correspondence], anchor: Point3<f64>, scale: f64, max_weight: f64) -> Option<Isometry3<f64>> {
+    let (hessian, gradient) = pairs.iter().fold((Matrix6::zeros(), Vector6::zeros()), |(hessian, gradient), &Correspondence { moved, corresponding, normal, weight, .. }| {
+        let weight = weight / max_weight;
+        let arm = (moved - anchor) / scale;
+        let offset = moved - corresponding;
+        match normal {
+            Some(normal) => {
+                let angular = arm.cross(&normal);
+                let row = Vector6::new(angular.x, angular.y, angular.z, normal.x, normal.y, normal.z);
+                (hessian + row * row.transpose() * weight, gradient - row * (offset.dot(&normal) / scale * weight))
+            }
+            None => {
+                let jacobian = stack![-arm.cross_matrix(), Matrix3::identity()];
+                let transpose = jacobian.transpose() * weight;
+                (hessian + transpose * jacobian, gradient - transpose * (offset / scale))
+            }
+        }
+    });
+    let SymmetricEigen { eigenvalues, eigenvectors } = hessian.try_symmetric_eigen(f64::EPSILON, 64)?;
+    let cutoff = eigenvalues.max() * f64::EPSILON * hessian.nrows() as f64;
+    (eigenvalues.iter().filter(|&&value| value > cutoff).count() >= 3).then_some(())?;
+    let components = eigenvectors.transpose() * gradient;
+    let increment = eigenvectors
+        * components.zip_map(&eigenvalues, |component, value| match value {
+            value if value > cutoff => component / value,
+            _ => 0.0,
+        });
     increment.iter().all(|entry| entry.is_finite()).then(|| {
         let rotation = UnitQuaternion::from_scaled_axis(increment.fixed_rows::<3>(0).into_owned());
         let translation = rotation * (pose.translation.vector - anchor.coords) + anchor.coords + increment.fixed_rows::<3>(3) * scale;

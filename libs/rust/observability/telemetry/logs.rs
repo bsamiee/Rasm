@@ -5,7 +5,7 @@ use std::backtrace::Backtrace;
 use std::error::Report;
 use std::io::{self, Write as _};
 use std::process;
-use std::sync::nonpoison::Mutex;
+use std::sync::nonpoison::{Mutex, WouldBlock};
 use std::sync::{Arc, OnceLock};
 
 use indexmap::IndexMap;
@@ -131,16 +131,16 @@ impl Json {
     pub(super) fn writing<S, W>(&self, write: W) -> impl Layer<S> + Send + Sync + 'static + use<S, W>
     where
         S: Subscriber + for<'span> LookupSpan<'span>,
-        W: Fn(&Metadata<'_>, &[u8]) -> io::Result<()> + Send + Sync + 'static,
+        W: Fn(&Metadata<'_>, &mut Vec<u8>) -> io::Result<()> + Send + Sync + 'static,
     {
-        Located { resource: self.resource.clone(), dispatch: OnceLock::new(), line: Mutex::new(None), stderr: AtomicBool::new(true), write }
+        Located { resource: self.resource.clone(), dispatch: OnceLock::new(), line: Mutex::new(Vec::new()), stderr: AtomicBool::new(true), write }
     }
 }
 
 struct Located<W> {
     resource: Arc<Value>,
     dispatch: OnceLock<WeakDispatch>,
-    line: Mutex<Option<Vec<u8>>>,
+    line: Mutex<Vec<u8>>,
     stderr: AtomicBool,
     write: W,
 }
@@ -148,7 +148,7 @@ struct Located<W> {
 impl<S, W> Layer<S> for Located<W>
 where
     S: Subscriber + for<'span> LookupSpan<'span>,
-    W: Fn(&Metadata<'_>, &[u8]) -> io::Result<()> + 'static,
+    W: Fn(&Metadata<'_>, &mut Vec<u8>) -> io::Result<()> + 'static,
 {
     fn on_register_dispatch(&self, subscriber: &Dispatch) { drop(self.dispatch.set(subscriber.downgrade())); }
 
@@ -188,14 +188,17 @@ where
             attributes: fields.attributes,
             resource: &self.resource,
         };
-        let mut line = self.line.lock().take().unwrap_or_default();
-        let emitted = serde_json::to_writer(&mut line, &record).map_err(io::Error::from).and_then(|()| {
+        let write = |line: &mut Vec<u8>| {
+            line.clear();
+            serde_json::to_writer(&mut *line, &record)?;
             line.push(b'\n');
-            (self.write)(metadata, &line)
-        });
-        line.clear();
-        drop(self.line.lock().replace(line));
-        emitted.unwrap_or_else(|source| {
+            (self.write)(metadata, line)
+        };
+        match self.line.try_lock() {
+            Ok(mut line) => write(&mut line),
+            Err(WouldBlock) => write(&mut Vec::new()),
+        }
+        .unwrap_or_else(|source| {
             (source.kind() != io::ErrorKind::BrokenPipe && self.stderr.load(Ordering::Relaxed)).then(|| {
                 writeln!(io::stderr().lock(), "cannot write log record: {}", Report::new(&source)).unwrap_or_else(|failure| {
                     self.stderr.fetch_and(failure.kind() != io::ErrorKind::BrokenPipe, Ordering::Relaxed);

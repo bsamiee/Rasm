@@ -44,7 +44,8 @@ pub fn interval(moments: &Variance, confidence: OpenUnitInterval) -> Result<Rang
         }
         _ => -distribution.inverse_cdf(tails(confidence)[0]),
     };
-    let [start, last] = [-critical, critical].map(|quantile| quantile.mul_add(moments.error(), moments.mean()));
+    let (error, mean) = (moments.error(), moments.mean());
+    let [start, last] = [-critical, critical].map(|quantile| quantile.mul_add(error, mean));
     Ok(RangeInclusive { start, last })
 }
 
@@ -142,18 +143,37 @@ where
             [start?, last?]
         }
     };
-    let [start, last] = levels.map(|level| {
-        type8(resamples.get().strict_cast::<u128>(), level, |lower, upper| {
-            let (_, selected, rest) = estimates.select_nth_unstable_by(lower.strict_cast::<usize>(), f64::total_cmp);
-            let next = match upper.cmp(&lower) {
-                Ordering::Greater => rest.iter().copied().min_by(f64::total_cmp)?,
-                _ => *selected,
+    Ok(empirical_interval(&mut estimates, levels))
+}
+
+fn empirical_interval(estimates: &mut [f64], levels: [f64; 2]) -> RangeInclusive<f64> {
+    let count = estimates.len().strict_cast::<u128>();
+    let mut select = |previous: &mut Option<(usize, f64)>, level| {
+        type8(count, level, |lower, upper| {
+            let lower_index = lower.strict_cast::<usize>();
+            let offset = match *previous {
+                Some((index, _)) if index < lower_index => index + 1,
+                _ => 0,
             };
-            Some((*selected, next))
+            let value = match *previous {
+                Some((index, value)) if index == lower_index => value,
+                _ => {
+                    let (_, value, _) = estimates[offset..].select_nth_unstable_by(lower_index - offset, f64::total_cmp);
+                    *previous = Some((lower_index, *value));
+                    *value
+                }
+            };
+            let next = match upper.cmp(&lower) {
+                Ordering::Greater => estimates[lower_index + 1..].iter().copied().min_by(f64::total_cmp)?,
+                _ => value,
+            };
+            Some((value, next))
         })
         .unwrap_or(f64::NAN)
-    });
-    Ok(RangeInclusive { start, last })
+    };
+    let mut previous = None;
+    let [start, last] = levels.map(|level| select(&mut previous, level));
+    RangeInclusive { start, last }
 }
 
 fn copy_sample<'sample, T>(buffer: &mut Vec<T>, mut selected: impl Iterator<Item = &'sample T>)

@@ -34,7 +34,7 @@ fn parallel_arcs_share_a_block_without_being_bridges() {
 
 #[property_test]
 fn articulation_and_bridge_sets_match_connectivity_after_deletion(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, Just(1_u16)), 0..12)] edges: Vec<(usize, usize, u16)>) {
-    let network = graph::<_, Undirected>(5, edges.iter().copied());
+    let network = graph::<_, Undirected>(5, edges);
     let original = connected_components(&network);
     let separates = |node| connected_components(&EdgeFiltered::from_fn(&network, |edge| edge.source() != node && edge.target() != node)) > original + 1;
     let disconnects = |id| connected_components(&EdgeFiltered::from_fn(&network, |edge| edge.id() != id)) > original;
@@ -53,8 +53,8 @@ fn global_cut_of_fewer_than_two_nodes_is_absent(#[case] count: usize) {
 
 #[property_test]
 fn global_cut_matches_exhaustive_bipartitions(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..12)] edges: Vec<(usize, usize, u16)>) {
-    let network = graph::<_, Undirected>(5, edges.iter().copied());
-    let crossing = |side| network.edge_references().filter(move |edge| (side & (1 << edge.source().index()) != 0) != (side & (1 << edge.target().index()) != 0));
+    let network = graph::<_, Undirected>(5, edges);
+    let crossing = |side| network.edge_references().filter(move |edge| ((side >> edge.source().index()) ^ (side >> edge.target().index())) & 1 != 0);
     let capacity = |side| crossing(side).map(|edge| u32::from(*edge.weight())).sum::<u32>();
     let bipartitions = 1..(1 << network.node_count()) - 1;
     let expected = bipartitions.clone().map(capacity).min().ok_or_else(|| TestCaseError::fail("missing bipartition"))?;

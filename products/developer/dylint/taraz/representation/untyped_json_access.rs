@@ -13,12 +13,10 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::Ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use crate::bodies::fn_item_value;
+use crate::bodies::{fn_item_value, text_view};
 use crate::definitions::{impl_owner, item_path, path, paths, resolve};
-use crate::macros::cargo_test_target;
-use crate::origins::expanded_externally;
+use crate::origins::{cargo_test_target, expanded_externally};
 use crate::report::emit;
-use crate::representation::text_view;
 use crate::types::signature;
 
 // --- [TYPES] ---------------------------------------------------------------------------

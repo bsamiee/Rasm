@@ -1,6 +1,6 @@
 use core::iter;
 
-use itertools::{Itertools as _, iproduct, izip};
+use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DMatrixView, DVector};
 use nonempty_collections::NEVec;
 use num_dual::DualNum;
@@ -29,11 +29,15 @@ pub struct Polynomial {
 pub fn design<T>(exponents: &DMatrix<u8>, sites: &DMatrixView<'_, T>) -> Result<DMatrix<T>, AnalysisError>
 where T: DualNum<Primitive = f64> {
     Input::Sites.expects(exponents.nrows(), sites.nrows())?;
-    Ok(DMatrix::from_iterator(
-        sites.ncols(),
-        exponents.ncols(),
-        iproduct!(exponents.column_iter(), sites.column_iter()).map(|(term, site)| iter::zip(site.iter(), term.iter()).map(|(value, &exponent)| value.powi(i32::from(exponent))).product::<T>()),
-    ))
+    let powers = iter::zip(exponents.row_iter(), sites.row_iter())
+        .map(|(row, coordinates)| {
+            let degrees = row.iter().copied().sorted_unstable().dedup().collect_vec();
+            let indices = row.iter().map(|power| degrees.partition_point(|held| held < power)).collect_vec();
+            let table = DMatrix::from_fn(sites.ncols(), degrees.len(), |point, power| coordinates[point].powi(i32::from(degrees[power])));
+            (indices, table)
+        })
+        .collect_vec();
+    Ok(DMatrix::from_fn(sites.ncols(), exponents.ncols(), |point, term| powers.iter().map(|(indices, powers)| powers[(point, indices[term])].clone()).product::<T>()))
 }
 
 #[must_use]
@@ -48,7 +52,7 @@ pub fn total_degree(dimensions: usize, degree: u8) -> DMatrix<u8> {
 }
 
 pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options, hooks: SearchControl<'_>) -> Result<(Polynomial, Estimate), NEVec<EstimationError>> {
-    let Observations { sites, values, .. } = observations;
+    let sites = &observations.sites;
     let dimensions = sites.nrows();
     let terms = exponents.ncols();
     [Input::Exponents.expects(dimensions, exponents.nrows()), observations.determines(terms)].into_iter().map(|check| check.map_err(EstimationError::from)).collect::<Validated<(), _>>().ok()?;
@@ -73,10 +77,8 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
             (offset, Some(span).filter(|&value| value > 0.0).unwrap_or(1.0))
         })
         .unzip();
-    let weights = observations.scales();
     let conditioned = design(&exponents, &sites.map_with_location(|axis, _, value| (value - offsets[axis]) / spans[axis]).as_view()).map_err(EstimationError::from)?;
-    let target = DMatrix::from_fn(sites.ncols(), values.nrows(), |point, response| values[(response, point)] * weights[point]);
-    let solved = robust(&scaled(&conditioned, &weights), &target, options, hooks)?.estimate();
+    let solved = robust(&scaled(&conditioned, &observations.scales), &observations.weighted_targets(), options, hooks)?.estimate();
     let multiplicities = powers.iter().map(|term| indexed.partition_point(|other| other <= term) - indexed.partition_point(|other| other < term)).collect_vec();
     let raw = DMatrix::from_fn(terms, terms, |lower, upper| {
         let share = match (powers[lower], powers[upper]) {

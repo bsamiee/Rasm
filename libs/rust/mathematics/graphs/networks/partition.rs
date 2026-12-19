@@ -5,7 +5,7 @@ use leiden_rs::{GraphDataBuilder, HierarchicalOutput, Leiden, LeidenConfig, Leid
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
 
-use super::{Network, NetworkError, arcs, indexed, locate};
+use super::{Network, NetworkError, Topology};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,11 +34,12 @@ pub fn communities<G>(
 where
     G: Network,
 {
-    let nodes = indexed(graph);
-    initial.keys().map(|&node| locate(&nodes, node).map(drop)).collect::<Validated<(), _>>().ok().map_err(NetworkError::Refused)?;
+    let topology = Topology::new(graph);
+    let nodes = &topology.nodes;
+    initial.keys().map(|&node| topology.locate(node).map(drop)).collect::<Validated<(), _>>().ok().map_err(NetworkError::Refused)?;
     let builder = GraphDataBuilder::new(nodes.len());
     let mut builder = if graph.is_directed() { builder.directed() } else { builder };
-    arcs(graph, &nodes).try_for_each(|(source, target, edge)| builder.add_edge(source, target, weight(edge).get()).map(drop))?;
+    topology.arcs().try_for_each(|(source, target, edge)| builder.add_edge(source, target, weight(edge).get()).map(drop))?;
     nodes.iter().enumerate().try_for_each(|(position, &node)| builder.set_node_weight(position, mass(node).get()).map(drop))?;
     let data = builder.build()?;
     let leiden = Leiden::new(config);
@@ -46,7 +47,7 @@ where
     Ok(match initial.first_key_value() {
         None => {
             let HierarchicalOutput { levels, partition, quality, .. } = leiden.run_hierarchical(&data)?;
-            Communities { membership: membership(partition.as_slice()), quality, trace: Trace::Levels(levels.iter().map(|level| (membership(&level.membership), level.quality)).collect()) }
+            Communities { membership: membership(partition.as_slice()), quality, trace: Trace::Levels(levels.into_iter().map(|level| (membership(&level.membership), level.quality)).collect()) }
         }
         Some(_) => {
             let mut labels = IndexSet::new();

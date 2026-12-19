@@ -4,9 +4,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use approx::assert_abs_diff_eq;
+use itertools::Itertools as _;
 use kurbo::{BezPath, PathEl, Point, Rect};
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
-use rasm_graphs::layout::export::{Format, write};
+use rasm_graphs::layout::export::{Attributes, Format, write};
 use rasm_graphs::layout::{Drawing, DrawingError, Placed, Routed, Shape};
 use roxmltree::{Document, Node};
 use rstest::rstest;
@@ -17,25 +18,38 @@ use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn placed(weight: &'static str, frame: Rect, parent: Option<NodeIndex>, label: Option<Rect>) -> Placed<&'static str> { Placed { weight, frame, shape: Shape::Rectangle, parent, label } }
+struct Properties<'property, const N: usize>([(&'static str, &'property str); N]);
 
-fn routed(weight: &'static str, first: (f64, f64), legs: impl IntoIterator<Item = (f64, f64)>, label: Option<Rect>) -> Routed<&'static str> {
-    let path = iter::once(PathEl::MoveTo(first.into())).chain(legs.into_iter().map(|point| PathEl::LineTo(point.into()))).collect();
-    Routed { weight, path, label }
+impl<const N: usize> Attributes<String> for Properties<'_, N> {
+    type Values<'value>
+        = [(Cow<'static, str>, Cow<'value, str>); N]
+    where Self: 'value;
+
+    fn values<'value>(&'value self, _: &'value String) -> Self::Values<'value> { self.0.map(|(name, value)| (Cow::Borrowed(name), Cow::Borrowed(value))) }
 }
 
-fn drawing() -> Drawing<&'static str, &'static str> {
+struct Label;
+
+impl Attributes<String> for Label {
+    type Values<'value> = [(Cow<'static, str>, Cow<'value, str>); 1];
+
+    fn values<'value>(&'value self, value: &'value String) -> Self::Values<'value> { [(Cow::Borrowed("label"), Cow::Borrowed(value))] }
+}
+
+fn placed(weight: &str, frame: Rect, parent: Option<NodeIndex>, label: Option<Rect>) -> Placed<String> { Placed { weight: weight.to_owned(), frame, shape: Shape::Rectangle, parent, label } }
+
+fn routed(weight: &str, first: (f64, f64), legs: impl IntoIterator<Item = (f64, f64)>, label: Option<Rect>) -> Routed<String> {
+    let path = iter::once(PathEl::MoveTo(first.into())).chain(legs.into_iter().map(|point| PathEl::LineTo(point.into()))).collect();
+    Routed { weight: weight.to_owned(), path, label }
+}
+
+fn drawing() -> Drawing<String, String> {
     let nodes = [placed("first", Rect::new(0.0, 10.0, 20.0, 30.0), None, None), placed("second", Rect::new(120.0, 10.0, 140.0, 30.0), None, None)];
     let graph = crate::from_parts(nodes, [(0, 1, routed("edge", (20.0, 20.0), [(120.0, 20.0)], None))]);
     Drawing { graph, canvas: Rect::new(0.0, 0.0, 140.0, 40.0) }
 }
 
-fn document(
-    format: Format,
-    node: impl for<'weight> Fn(&'weight &'static str) -> Vec<(Cow<'static, str>, Cow<'weight, str>)>,
-    edge: impl for<'weight> Fn(&'weight &'static str) -> Vec<(Cow<'static, str>, Cow<'weight, str>)>,
-    drawing: &Drawing<&'static str, &'static str>,
-) -> Result<String, Failure> {
+fn document(format: Format, node: &impl Attributes<String>, edge: &impl Attributes<String>, drawing: &Drawing<String, String>) -> Result<String, Failure> {
     let mut bytes = Vec::new();
     write(format, node, edge, drawing, &mut bytes)?;
     Ok(String::from_utf8(bytes)?)
@@ -43,8 +57,8 @@ fn document(
 
 fn dot_unit() -> Format { Format::Dot(Length::new::<point_computer>(1.0)) }
 
-fn spline(text: &str) -> Result<Vec<&str>, Failure> {
-    Ok(text.split_once(" -> ").and_then(|(_, rest)| rest.split_once("\"pos\"=\"")).and_then(|(_, rest)| rest.split_once('"')).ok_or(Location::caller())?.0.split_whitespace().collect())
+fn spline(text: &str) -> Result<impl Iterator<Item = &str>, Failure> {
+    Ok(text.split_once(" -> ").and_then(|(_, rest)| rest.split_once("\"pos\"=\"")).and_then(|(_, rest)| rest.split_once('"')).ok_or(Location::caller())?.0.split_whitespace())
 }
 
 fn coordinate(text: &str) -> Result<Point, Failure> {
@@ -59,7 +73,7 @@ fn coordinate(text: &str) -> Result<Point, Failure> {
 #[case::negative("-1", false)]
 #[case::unrepresentable("1e308", false)]
 fn invalid_arrow_size_reports_edge_and_value(#[case] value: &'static str, #[case] parse_failure: bool) {
-    let result = document(dot_unit(), |_| vec![], |_| vec![("arrowsize".into(), value.into())], &drawing());
+    let result = document(dot_unit(), &Properties([]), &Properties([("arrowsize", value)]), &drawing());
     assert_matches!(result, Err(Failure::Layout(DrawingError::Arrowsize { edge, value: rejected, source })) if rejected == value && edge == EdgeIndex::new(0) && source.is_some() == parse_failure);
 }
 
@@ -70,7 +84,7 @@ fn invalid_arrow_size_reports_edge_and_value(#[case] value: &'static str, #[case
 #[case::infinite(f64::INFINITY)]
 fn invalid_dot_unit_is_an_input_error_before_bytes_are_written(#[case] unit: f64) {
     let mut bytes = Vec::new();
-    let result = write(Format::Dot(Length::new::<point_computer>(unit)), |_| vec![], |_| vec![], &drawing(), &mut bytes);
+    let result = write(Format::Dot(Length::new::<point_computer>(unit)), &Properties([]), &Properties([]), &drawing(), &mut bytes);
     assert_matches!(result, Err(DrawingError::Unit { .. }));
     assert_eq!(bytes, Vec::<u8>::new(), "invalid scale emits no document");
 }
@@ -88,12 +102,10 @@ fn invalid_dot_unit_is_an_input_error_before_bytes_are_written(#[case] unit: f64
 #[case::internal_none("normalnonedot", 23.0)]
 #[case::fourth_none("normalnormalnormalnone", 30.0)]
 fn graphviz_arrow_shape_length_sets_cubic_end(#[case] shape: &'static str, #[case] trim: f64) -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![], |_| vec![("arrowhead".into(), shape.into())], &drawing())?;
-    let tokens = spline(&rendered)?;
-    let (tip, controls) = tokens.split_first().ok_or(Location::caller())?;
-    assert_eq!(*tip, "e,120,20", "{shape} retains untrimmed head tip");
-    assert_eq!(controls.len(), 4, "{shape} cubic has start and three controls");
-    let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
+    let rendered = document(dot_unit(), &Properties([]), &Properties([("arrowhead", shape)]), &drawing())?;
+    let mut tokens = spline(&rendered)?;
+    assert_eq!(tokens.next(), Some("e,120,20"), "{shape} retains untrimmed head tip");
+    let points = tokens.collect_array::<4>().ok_or(Location::caller())?.try_map(coordinate)?;
     let end = 120.0 - trim;
     assert_abs_diff_eq!(points[0].x, 20.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(points[3].x, end, epsilon = 1.0e-8);
@@ -103,32 +115,21 @@ fn graphviz_arrow_shape_length_sets_cubic_end(#[case] shape: &'static str, #[cas
 }
 
 #[rstest]
-#[case::none_shape(vec![("arrowhead".into(), "none".into())])]
-#[case::zero_size(vec![("arrowsize".into(), "0".into())])]
-#[case::none_direction(vec![("dir".into(), "none".into())])]
-fn unadorned_spline_omits_tip_and_preserves_both_ends(#[case] attributes: Vec<(Cow<'static, str>, Cow<'static, str>)>) -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![], |_| attributes.clone(), &drawing())?;
-    let tokens = spline(&rendered)?;
-    let points = tokens.into_iter().map(coordinate).collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(points.len(), 4, "unadorned path remains a single cubic");
-    assert_abs_diff_eq!(points[0].x, 20.0, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(points[3].x, 120.0, epsilon = 1.0e-9);
+#[case::none_shape("arrowhead", "none")]
+#[case::zero_size("arrowsize", "0")]
+#[case::none_direction("dir", "none")]
+fn unadorned_spline_omits_tip_and_preserves_both_ends(#[case] name: &'static str, #[case] value: &str) -> Result<(), Failure> {
+    let rendered = document(dot_unit(), &Properties([]), &Properties([(name, value)]), &drawing())?;
+    let [start, _, _, end] = spline(&rendered)?.collect_array().ok_or(Location::caller())?.try_map(coordinate)?;
+    assert_abs_diff_eq!(start.x, 20.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(end.x, 120.0, epsilon = 1.0e-9);
     Ok(())
 }
 
 #[test]
 fn both_arrows_scale_and_trim_opposite_ends() -> Result<(), Failure> {
-    let rendered = document(
-        dot_unit(),
-        |_| vec![],
-        |_| vec![("dir".into(), "both".into()), ("arrowtail".into(), "dot".into()), ("arrowhead".into(), "diamond".into()), ("arrowsize".into(), "2".into())],
-        &drawing(),
-    )?;
-    let tokens = spline(&rendered)?;
-    let (tail, head, start, end) = match tokens.as_slice() {
-        &[tail, head, start, _, _, end] => Ok((tail, head, start, end)),
-        _ => Err(Failure::Missing(Location::caller())),
-    }?;
+    let rendered = document(dot_unit(), &Properties([]), &Properties([("dir", "both"), ("arrowtail", "dot"), ("arrowhead", "diamond"), ("arrowsize", "2")]), &drawing())?;
+    let [tail, head, start, _, _, end] = spline(&rendered)?.collect_array().ok_or(Location::caller())?;
     assert_eq!((tail, head), ("s,20,20", "e,120,20"), "tail and head retain their actual tips");
     assert_abs_diff_eq!(coordinate(start)?.x, 36.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(coordinate(end)?.x, 96.0, epsilon = 1.0e-8);
@@ -137,15 +138,12 @@ fn both_arrows_scale_and_trim_opposite_ends() -> Result<(), Failure> {
 
 #[test]
 fn oversized_arrows_meet_inside_short_spline() -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![], |_| vec![("dir".into(), "both".into()), ("arrowsize".into(), "100".into())], &drawing())?;
-    let tokens = spline(&rendered)?;
-    let (tail, head, controls) = match &tokens {
-        [tail, head, controls @ ..] => Ok((*tail, *head, controls)),
-        _ => Err(Failure::Missing(Location::caller())),
-    }?;
-    assert_eq!((tail, head), ("s,20,20", "e,120,20"), "tips remain on boundary");
-    let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(points, vec![Point::new(70.0, 20.0); 4], "overlapping symmetric arrows collapse body at midpoint");
+    let rendered = document(dot_unit(), &Properties([]), &Properties([("dir", "both"), ("arrowsize", "100")]), &drawing())?;
+    let mut controls = spline(&rendered)?;
+    let tips = controls.next_chunk().ok().ok_or(Location::caller())?;
+    assert_eq!(tips, ["s,20,20", "e,120,20"], "tips remain on boundary");
+    let points = controls.collect_array().ok_or(Location::caller())?.try_map(coordinate)?;
+    assert_eq!(points, [Point::new(70.0, 20.0); 4], "overlapping symmetric arrows collapse body at midpoint");
     Ok(())
 }
 
@@ -157,13 +155,13 @@ fn oversized_arrows_meet_inside_short_spline() -> Result<(), Failure> {
 #[case::escaped_newline("line\\\nend", "line\\\\\nend")]
 #[case::graphviz_escape("a\\Nb", "a\\Nb")]
 fn dot_quotes_preserve_lexical_boundaries(#[case] text: &'static str, #[case] escaped: &'static str) -> Result<(), Failure> {
-    let rendered = document(dot_unit(), |_| vec![("label".into(), text.into())], |_| vec![], &drawing())?;
+    let rendered = document(dot_unit(), &Properties([("label", text)]), &Properties([]), &drawing())?;
     let expected = format!("\"label\"=\"{escaped}\"]\n");
     assert_eq!(rendered.matches(&expected).count(), 2, "both node records end in this complete quoted value: {rendered}");
     Ok(())
 }
 
-fn compound() -> Drawing<&'static str, &'static str> {
+fn compound() -> Drawing<String, String> {
     let mut graph = StableDiGraph::new();
     let removed = graph.add_node(placed("removed", Rect::ZERO, None, None));
     let cluster = graph.add_node(placed("group & <name>", Rect::new(0.0, 0.0, 120.0, 90.0), None, Some(Rect::new(10.0, 5.0, 90.0, 15.0))));
@@ -175,8 +173,6 @@ fn compound() -> Drawing<&'static str, &'static str> {
     graph.add_edge(child, child, routed("loop", (20.0, 35.0), [(10.0, 30.0), (10.0, 55.0), (20.0, 45.0)], Some(Rect::new(0.0, 50.0, 9.0, 60.0))));
     Drawing { graph, canvas: Rect::new(0.0, 0.0, 180.0, 90.0) }
 }
-
-fn label<'weight>(weight: &'weight &'static str) -> Vec<(Cow<'static, str>, Cow<'weight, str>)> { vec![("label".into(), (*weight).into())] }
 
 #[test]
 fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failure> {
@@ -191,7 +187,7 @@ fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failu
             })
             .collect()
     }
-    let xml = document(Format::GraphMl, label, label, &compound())?;
+    let xml = document(Format::GraphMl, &Label, &Label, &compound())?;
     let parsed = Document::parse(&xml)?;
     let keys = parsed
         .descendants()
@@ -273,7 +269,7 @@ fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failu
 
 #[test]
 fn compound_dot_preserves_multisegment_splines_and_flips_coordinates() -> Result<(), Failure> {
-    let rendered = document(dot_unit(), label, label, &compound())?;
+    let rendered = document(dot_unit(), &Label, &Label, &compound())?;
     assert_eq!(rendered.lines().next(), Some("digraph {"));
     assert_eq!(rendered.lines().nth(1).map(str::trim), Some("graph [bb=\"0,0,180,90\"]"));
     let edges = rendered.lines().map(str::trim).filter(|line| line.contains(" -> ")).collect::<Vec<_>>();
@@ -286,10 +282,9 @@ fn compound_dot_preserves_multisegment_splines_and_flips_coordinates() -> Result
     expected.into_iter().try_for_each(|(prefix, name, tip, joints, end, label_position)| {
         let line = edges.iter().find(|line| line.ends_with(&format!("\"label\"=\"{name}\"]"))).ok_or(Location::caller())?;
         assert!(line.starts_with(prefix), "edge {name} retains its source and target");
-        let tokens = spline(line)?;
-        let (arrow, controls) = tokens.split_first().ok_or(Location::caller())?;
-        assert_eq!(*arrow, tip, "untrimmed tip in flipped coordinates");
-        let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
+        let mut controls = spline(line)?;
+        assert_eq!(controls.next(), Some(tip), "untrimmed tip in flipped coordinates");
+        let points = controls.map(coordinate).collect::<Result<Vec<_>, _>>()?;
         assert_eq!(points.len(), 3 * joints.len() + 1, "{name}: one cubic per line segment");
         joints.iter().enumerate().for_each(|(index, &(x, y))| assert_eq!(points[3 * index], Point::new(x, y), "{name}: joint {index}"));
         let last_joint = Point::from(*joints.last().ok_or(Location::caller())?);

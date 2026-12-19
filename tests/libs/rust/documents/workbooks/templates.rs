@@ -5,6 +5,7 @@ use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range};
 use proptest::{prop_assert_eq, property_test};
 use rasm_workbooks::WorkbooksError;
 use rasm_workbooks::evaluation::recalculate;
+use rasm_workbooks::reading::{Headers, records};
 use rasm_workbooks::templates::{Refusal, fill};
 use rstest::rstest;
 use umya_spreadsheet::helper::address::join_address;
@@ -46,7 +47,8 @@ fn fill_grows_template_shifts_below_rows_clones_style_and_updates_sum_formula() 
     template.cell_mut((2, 3)).set_formula("SUM(Items)");
     add_named(&mut book, "Items", ["$A$2:$B$2"], None)?;
 
-    let block = grid((0, 0), [["Alpha".into(), Data::Float(10.0)], ["Beta".into(), Data::Float(25.5)], ["Gamma".into(), Data::Float(4.5)]])?;
+    let rows = [("Alpha", 10.0), ("Beta", 25.5), ("Gamma", 4.5)];
+    let block = grid((0, 0), rows.map(|(name, cost)| [name.into(), Data::Float(cost)]))?;
     fill(&mut book, "items", &block)?;
 
     let grown = book.defined_names().iter().find(|defined| defined.name() == "Items").ok_or(Location::caller())?;
@@ -59,6 +61,10 @@ fn fill_grows_template_shifts_below_rows_clones_style_and_updates_sum_formula() 
     assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
     let range = serialized_sheet(&book)?;
     assert_eq!(range.get_value((4, 1)), Some(&Data::Float(40.0)), "SUM(Items) evaluates over grown named range");
+    let items = range.range((1, 0), (3, 1));
+    let items = records::<(String, f64), &str>(items, Headers::None)?.collect::<Result<Vec<_>, _>>()?;
+    let expected = core::iter::zip(1.., rows).map(|(row, (name, cost))| (row, (name.to_owned(), cost))).collect::<Vec<_>>();
+    assert_eq!(items, expected);
     Ok(())
 }
 
@@ -113,15 +119,15 @@ fn fill_refuses_missing_non_area_too_wide_and_past_excel_max_row() -> Result<(),
 
 #[test]
 fn fill_adjusts_datetime_serial_under_date1904_system() -> Result<(), Failure> {
-    let mut wb_1904 = umya_spreadsheet::new_file();
-    wb_1904.set_date1904(true);
     let block = grid((0, 0), [[Data::DateTime(ExcelDateTime::new(45_678.0, ExcelDateTimeType::DateTime, false))]])?;
-    let serial = |mut book: Workbook| -> Result<_, Failure> {
+    let serial = |date1904| -> Result<_, Failure> {
+        let mut book = umya_spreadsheet::new_file();
+        book.set_date1904(date1904);
         add_named(&mut book, "Dates", ["$A$1:$A$1"], None)?;
         fill(&mut book, "Dates", &block)?;
         Ok(book.sheet(0)?.value_number((1, 1)))
     };
-    assert_eq!((serial(umya_spreadsheet::new_file())?, serial(wb_1904)?), (Some(45_678.0), Some(44_216.0)));
+    assert_eq!((serial(false)?, serial(true)?), (Some(45_678.0), Some(44_216.0)));
     Ok(())
 }
 

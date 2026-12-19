@@ -6,13 +6,12 @@ use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
 use parry3d_f64::bounding_volume::Aabb;
 use parry3d_f64::math::Vector;
 use proptest::{prop_assert, property_test};
-use rasm_mesh::Solid;
 use rasm_mesh::csg::{Csg, Minkowski, minkowski};
 use rasm_mesh::measures::measure;
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::cuboid;
+use crate::fixtures::{cuboid, volume};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,8 +21,7 @@ use crate::fixtures::cuboid;
 #[case::diff_vanishes_at_equal(2.0, 2.0, Minkowski::Difference)]
 #[case::diff_vanishes_when_larger(1.0, 2.0, Minkowski::Difference)]
 fn minkowski_box_sum_and_difference_match_closed_form(#[case] outer: f64, #[case] tool: f64, #[case] kind: Minkowski) -> Result<(), Failure> {
-    let first = cuboid([0.0; 3], [outer; 3])?;
-    let second = cuboid([0.0; 3], [tool; 3])?;
+    let [first, second] = [outer, tool].try_map(|side| cuboid([0.0; 3], [side; 3]))?;
     let side = match kind {
         Minkowski::Sum => outer + tool,
         Minkowski::Difference => outer - tool,
@@ -59,13 +57,12 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
     #[strategy = proptest::array::uniform2(-2.0_f64..2.0)] rotation: [f64; 2],
 ) -> Result<(), TestCaseError> {
     let side = 2.0_f64;
-    let [first, second] = [[0.0; 3], shift].try_map(|origin| cuboid(origin, [side; 3]).map(Csg::leaf))?;
-    let operands = [first.clone(), second.clone()];
+    let operands = [[0.0; 3], shift].try_map(|origin| cuboid(origin, [side; 3]).map(Csg::leaf))?;
     let csg_union = Csg::op(OpType::Add, operands.clone());
     let union_ab = csg_union.evaluate(None, None)?.ok_or(Failure::Missing(Location::caller()))?;
     let vol_u = volume(&union_ab);
-    let [vol_u_rev, vol_i, vol_d] = [Csg::op(OpType::Add, [second, first]), Csg::op(OpType::Intersect, operands.clone()), Csg::op(OpType::Subtract, operands)]
-        .try_map(|operation| operation.evaluate(None, None).map(|solid| solid.as_ref().map_or_default(volume)))?;
+    let [vol_i, vol_d, vol_u_rev] = [Csg::op(OpType::Intersect, operands.clone()), Csg::op(OpType::Subtract, operands.clone()), Csg::op(OpType::Add, operands.into_iter().rev())]
+        .try_map(|operation| Ok::<_, Failure>(volume(&operation.evaluate(None, None)?.ok_or(Location::caller())?)))?;
 
     let overlap = shift.into_iter().map(|offset| side - offset).product::<f64>();
     let box_volume = side.powi(3);
@@ -85,10 +82,8 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
     let m_post = measure(&post_moved);
     let center = pose.transform_point(&Point3::from(Vector3::from(shift).add_scalar(side) / 2.0));
     prop_assert!((m_tree.mass_properties.mass() - (sum_boxes - overlap)).abs() < 1.0e-8, "rigid union volume");
-    prop_assert!((m_tree.mass_properties.local_com - Vector::from(center.coords)).length() < 1.0e-8, "rigid union centroid");
+    prop_assert!(m_tree.mass_properties.local_com.distance(Vector::from(center.coords)) < 1.0e-8, "rigid union centroid");
     prop_assert!((m_tree.mass_properties.mass() - m_post.mass_properties.mass()).abs() < 1.0e-8, "rigid equivariance volume");
-    prop_assert!((m_tree.mass_properties.local_com - m_post.mass_properties.local_com).length() < 1.0e-8, "rigid equivariance com");
+    prop_assert!(m_tree.mass_properties.local_com.distance(m_post.mass_properties.local_com) < 1.0e-8, "rigid equivariance centroid");
     Ok(())
 }
-
-fn volume(solid: &Solid) -> f64 { measure(solid).mass_properties.mass() }

@@ -79,9 +79,11 @@ impl Sun {
 
     pub fn position(&self, at: Timestamp) -> Result<(PreparedPositions, SolarPosition), SiteError> { self.prepared(at, self.delta_t(at)?).map_err(positioning(Operation::Position(at))) }
 
+    pub fn observe(&self, prepared: &PreparedPositions) -> Result<SolarPosition, solar_positioning::Error> { prepared.at(self.location(), self.place.elevation.get::<meter>(), self.refraction) }
+
     fn prepared(&self, at: Timestamp, delta_t: f64) -> Result<(PreparedPositions, SolarPosition), solar_positioning::Error> {
         let prepared = SolarPositions::new().for_time(at, delta_t)?;
-        Ok((prepared, prepared.at(self.location(), self.place.elevation.get::<meter>(), self.refraction)?))
+        self.observe(&prepared).map(|position| (prepared, position))
     }
 
     fn target(&self, angle: Angle) -> ElevationTarget { ElevationTarget { angle: angle.get::<degree>(), height: self.place.elevation.get::<meter>(), refraction: self.refraction } }
@@ -120,10 +122,15 @@ pub fn lapsed(temperature: ThermodynamicTemperature, rise: Length) -> (Thermodyn
 }
 
 pub fn at(interval: Range<Timestamp>, share: f64) -> Result<Timestamp, SiteError> {
+    let elapsed = || interval.end.duration_since(interval.start);
     match share {
         0.0 => Ok(interval.start),
+        0.5 => {
+            let nanos = elapsed().as_nanos();
+            Ok(interval.start.checked_add(SignedDuration::from_nanos_i128(nanos.midpoint(nanos.signum())))?)
+        }
         1.0 => Ok(interval.end),
-        _ => SignedDuration::try_from_secs_f64(interval.end.duration_since(interval.start).as_secs_f64() * share).and_then(|offset| interval.start.checked_add(offset)).map_err(SiteError::Time),
+        _ => SignedDuration::try_from_secs_f64(elapsed().as_secs_f64() * share).and_then(|offset| interval.start.checked_add(offset)).map_err(SiteError::Time),
     }
 }
 

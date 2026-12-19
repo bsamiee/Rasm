@@ -63,18 +63,31 @@ where I: IntoIterator<Item: Borrow<Redaction>> {
 
 pub fn fill<K>(document: &Document, values: impl IntoIterator<Item = (K, FormFieldValue)>, finish: Finish) -> Result<Document, PdfError>
 where K: AsRef<str> {
-    NonZero::new(count_signatures(&mut document.engine()?)?).map_or(Ok(()), |count| Err(PdfError::Signed(count)))?;
-    let held = values.into_iter().collect::<Vec<_>>();
-    let set = |editor: &mut DocumentEditor| held.iter().try_for_each(|(name, value)| editor.set_form_field_value(name.as_ref(), value.clone()));
-    let (filled, ()) = edited(document, set)?;
-    match finish {
-        Finish::Interactive => Ok(filled),
-        Finish::Flattened => edited(&filled, |editor| {
-            set(editor)?;
-            editor.flatten_forms()
-        })
-        .map(|(flattened, ())| flattened),
-    }
+    let mut source = document.engine()?;
+    NonZero::new(count_signatures(&mut source)?).map_or(Ok(()), |count| Err(PdfError::Signed(count)))?;
+    let mut editor = DocumentEditor::from_document(source)?;
+    let bytes = match finish {
+        Finish::Interactive => {
+            values.into_iter().try_for_each(|(name, value)| editor.set_form_field_value(name.as_ref(), value))?;
+            editor.save_to_bytes()?
+        }
+        Finish::Flattened => {
+            let values = values.into_iter().collect::<Vec<_>>();
+            let set = |revision: &mut DocumentEditor| values.iter().try_for_each(|(name, value)| revision.set_form_field_value(name.as_ref(), value.clone()));
+            set(&mut editor)?;
+            let mut editor = match values.iter().find(|(_, value)| !matches!(value, FormFieldValue::Text(_))) {
+                Some(_) => {
+                    let mut revision = DocumentEditor::from_bytes(editor.save_to_bytes()?)?;
+                    set(&mut revision)?;
+                    revision
+                }
+                None => editor,
+            };
+            editor.flatten_forms()?;
+            editor.save_to_bytes()?
+        }
+    };
+    document.sealed(bytes)
 }
 
 pub fn form_fields(document: &Document) -> Result<Vec<FormFieldWrapper>, PdfError> { document.editor().and_then(|mut editor| editor.get_form_fields().map_err(PdfError::from)) }

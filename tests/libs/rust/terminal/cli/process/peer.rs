@@ -1,34 +1,12 @@
+use core::num::NonZero;
 use core::time::Duration;
 use std::process::{ExitCode, Stdio};
 use std::{env, io};
 
-use clap::{Parser, ValueEnum};
+use clap::Parser;
+use rasm_cli_tests::peer::Mode;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum Mode {
-    Echo,
-    #[cfg(unix)]
-    Standard,
-    #[cfg(unix)]
-    Term,
-    #[cfg(unix)]
-    IgnoreTerm,
-    #[cfg(unix)]
-    Detach,
-    #[cfg(unix)]
-    DetachTty,
-    #[cfg(unix)]
-    DetachInherited,
-    Leaf,
-    Tree,
-    Owner,
-    Clean,
-    WaitInput,
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,15 +16,16 @@ const BOUND: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Parser)]
 struct Arguments {
+    #[arg(value_enum)]
     mode: Mode,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn echo(mut read: impl tokio::io::AsyncRead + Unpin, mut write: impl tokio::io::AsyncWrite + Unpin) -> io::Result<()> {
+async fn echo(mut read: impl tokio::io::AsyncRead + Unpin, mut write: impl tokio::io::AsyncWrite + Unpin) -> io::Result<ExitCode> {
     tokio::io::copy(&mut read, &mut write).await?;
-    write.flush().await?;
-    write.shutdown().await
+    write.shutdown().await?;
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn report(text: &str) -> io::Result<()> {
@@ -82,17 +61,19 @@ async fn leaf() -> io::Result<ExitCode> {
 }
 
 async fn tree() -> io::Result<ExitCode> {
-    let mut child = Command::new(env::current_exe()?).arg("leaf").stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true).spawn()?;
-    let mut ready = String::new();
-    BufReader::new(child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?).read_line(&mut ready).await?;
-    report(&format!("{} {}\n", std::process::id(), ready.trim())).await?;
+    let mut child = Mode::Leaf.command(Command::new(env::current_exe()?))?.stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true).spawn()?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?).lines();
+    let ready = lines.next_line().await?.ok_or(io::ErrorKind::UnexpectedEof)?;
+    let leaf = ready.parse::<NonZero<u32>>().map_err(io::Error::other)?;
+    let pids = serde_json::to_string(&[std::process::id(), leaf.get()]).map_err(io::Error::other)?;
+    report(&format!("{pids}\n")).await?;
     child.wait().await?;
     Ok(ExitCode::from(93))
 }
 
 async fn owner() -> io::Result<ExitCode> {
-    let mut command = Command::new(env::current_exe()?);
-    command.arg("tree").stdin(Stdio::null()).stdout(Stdio::inherit());
+    let mut command = Mode::Tree.command(Command::new(env::current_exe()?))?;
+    command.stdin(Stdio::null()).stdout(Stdio::inherit());
     let mut child = rasm_cli::process::Group::spawn(command, Duration::from_millis(100))?;
     child.wait().await?;
     Ok(ExitCode::from(94))
@@ -108,7 +89,7 @@ async fn detach_tty() -> io::Result<ExitCode> {
     let _hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let pty = nix::pty::openpty(None, None)?;
     unsafe { attach(pty.slave.as_raw_fd(), 0)? };
-    let status = Command::new(env::current_exe()?).arg("detach-inherited").stdin(Stdio::null()).kill_on_drop(true).status().await?;
+    let status = Mode::DetachInherited.command(Command::new(env::current_exe()?))?.stdin(Stdio::null()).kill_on_drop(true).status().await?;
     let code = status.code().ok_or(io::ErrorKind::Interrupted)?;
     Ok(ExitCode::from(u8::try_from(code).map_err(io::Error::other)?))
 }
@@ -134,11 +115,11 @@ fn detach_inherited() -> io::Result<ExitCode> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<ExitCode> {
     match Arguments::parse().mode {
-        Mode::Echo => echo(tokio::io::stdin(), tokio::io::stdout()).await.map(|()| ExitCode::SUCCESS),
+        Mode::Echo => echo(tokio::io::stdin(), tokio::io::stdout()).await,
         #[cfg(unix)]
         Mode::Standard => {
             let (read, write) = rasm_cli::stdio::streams()?;
-            echo(read, write).await.map(|()| ExitCode::SUCCESS)
+            echo(read, write).await
         }
         #[cfg(unix)]
         Mode::Term => term(Some(42)).await,

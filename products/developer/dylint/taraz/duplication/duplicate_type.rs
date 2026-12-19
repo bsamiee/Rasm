@@ -2,6 +2,7 @@ use core::cell::LazyCell;
 use core::cmp::Ordering;
 use core::iter;
 use std::collections::VecDeque;
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
@@ -9,6 +10,7 @@ use clippy_utils::{fn_def_id, is_lint_allowed, peel_blocks, peel_hir_expr_while,
 use itertools::Itertools as _;
 use rustc_ast::tokenstream::TokenTree;
 use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxHashSet, FxIndexMap, FxIndexSet};
+use rustc_data_structures::smallvec::SmallVec;
 use rustc_errors::{MultiSpan, listify};
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
@@ -21,7 +23,7 @@ use self::behavior::Behaviors;
 use self::shape::{Case, Comparison, Shape, fields, nameable_visibility};
 use crate::bodies::constructed;
 use crate::definitions::{associated_trait, helper_arguments};
-use crate::duplication::Bodies;
+use crate::duplication::equivalence::Bodies;
 use crate::origins::expanded_externally;
 use crate::places::{accessed_field, pattern_fields};
 use crate::report::emit;
@@ -74,25 +76,39 @@ fn current(tcx: TyCtxt<'_>, item: DefId) -> bool {
 
 fn path(tcx: TyCtxt<'_>, item: DefId) -> Option<String> {
     let mut walked = FxHashSet::default();
-    if item.is_local() {
-        Some(tcx.item_name(item).to_string())
-    } else if iter::successors(tcx.visible_parent_map(()).get(&item), |module| tcx.visible_parent_map(()).get(module)).take_while(|&&module| walked.insert(module)).all(|&module| current(tcx, module))
-    {
-        Some(tcx.def_path_str(item))
-    } else {
-        let mut pending = VecDeque::from([(item.krate.as_def_id(), Rc::<str>::from(tcx.crate_name(item.krate).as_str()))]);
-        let mut seen = FxHashSet::default();
-        iter::from_fn(|| {
-            let (module, prefix) = pending.pop_front()?;
-            let children = tcx.module_children(module).iter().filter(|child| child.vis.is_public()).filter_map(|child| Some((child.res.opt_def_id()?, child.ident))).collect::<Vec<_>>();
-            pending.extend(
-                children.iter().filter(|&&(def, _)| tcx.def_kind(def) == DefKind::Mod && current(tcx, def) && seen.insert(def)).map(|&(def, ident)| (def, Rc::from(format!("{prefix}::{ident}")))),
-            );
-            Some(iter::repeat(prefix).zip(children))
-        })
-        .flatten()
-        .find_map(|(prefix, (def, ident))| (def == item).then(|| format!("{prefix}::{ident}")))
+    let parents = tcx.visible_parent_map(());
+    match item {
+        local if local.is_local() => Some(tcx.item_name(local).to_string()),
+        _ if iter::successors(parents.get(&item), |module| parents.get(module)).take_while(|&&module| walked.insert(module)).all(|&module| current(tcx, module)) => Some(tcx.def_path_str(item)),
+        _ => external_path(tcx, item),
     }
+}
+
+fn external_path(tcx: TyCtxt<'_>, item: DefId) -> Option<String> {
+    let root = item.krate.as_def_id();
+    let mut pending = VecDeque::from([root]);
+    let mut route = FxHashMap::default();
+    let (module, item_name) = iter::from_fn(|| {
+        let module = pending.pop_front()?;
+        let mut children = tcx.module_children(module).iter().filter(|child| child.vis.is_public()).filter_map(|child| Some((child.res.opt_def_id()?, child.ident.name)));
+        Some(children.find_map(|(def, name)| match tcx.def_kind(def) {
+            _ if def == item => Some((module, name)),
+            DefKind::Mod
+                if def != root
+                    && current(tcx, def)
+                    && let Entry::Vacant(link) = route.entry(def) =>
+            {
+                link.insert((module, name));
+                pending.push_back(def);
+                None
+            }
+            _ => None,
+        }))
+    })
+    .find_map(core::convert::identity)?;
+    let mut names = iter::successors(route.get(&module), |(parent, _)| route.get(parent)).map(|&(_, name)| name).collect::<SmallVec<[Symbol; 8]>>();
+    names.reverse();
+    Some(iter::once(tcx.crate_name(root.krate)).chain(names).chain([item_name]).format("::").to_string())
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

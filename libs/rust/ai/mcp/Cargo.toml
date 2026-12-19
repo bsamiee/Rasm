@@ -20,7 +20,7 @@ bench   = false
 [features]
 http    = ["dep:axum", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
 stdio   = ["dep:rasm-cli", "dep:sysexits", "rmcp/transport-io"]
-routing = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:iri-string", "dep:matchit", "dep:percent-encoding", "dep:strsim", "rmcp/elicitation"]
+routing = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:iri-string", "dep:matchit", "dep:percent-encoding", "dep:strsim", "dep:uuid", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ serde_json                         = { workspace = true, public = true }
 serde_path_to_error                = { workspace = true, optional = true, public = true }
 serde_urlencoded                   = { workspace = true, optional = true }
 jsonschema                         = { workspace = true, optional = true, public = true }
-uuid                               = { workspace = true, public = true }
+uuid                               = { workspace = true, optional = true }
 jiff                               = { workspace = true, public = true }
 sysexits                           = { workspace = true, optional = true, public = true }
 form_urlencoded                    = { workspace = true, optional = true }

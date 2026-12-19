@@ -11,13 +11,11 @@ use std::{io, panic};
 
 use backon::{BlockingRetryable as _, ConstantBuilder};
 use futures::FutureExt as _;
-use futures::future::OptionFuture;
 use itertools::Itertools as _;
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_testing::process::isolated;
 use rasm_testing::scope::{Scope, scoped};
 use rmcp::model::{CallToolRequestParams, ContentBlock, JsonObject};
-use rmcp::service::{ClientInitializeError, QuitReason, RunningService, ServiceError};
+use rmcp::service::{ClientInitializeError, QuitReason, ServiceError};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{Peer, RoleClient, ServiceExt as _, object};
 use rstest::rstest;
@@ -41,6 +39,26 @@ enum Language {
     Swift,
 }
 
+impl Language {
+    async fn program(self, source: PathBuf, folder: &Path) -> Result<PathBuf, TestError> {
+        let compile = async |compiler: &str, flags: &[&str]| {
+            let program = folder.join("program");
+            ran(Command::new(compiler).args(flags).arg(&source).arg("-o").arg(&program)).await?;
+            Ok(program)
+        };
+        match self {
+            Self::Javascript | Self::Python => Ok(source),
+            Self::Dotnet => {
+                let target = ran(Command::new("dotnet").arg("msbuild").arg(source.with_file_name("Derang.Fixture.csproj")).arg("-getProperty:TargetPath")).await?;
+                Ok(PathBuf::from(str::from_utf8(&target)?.trim()))
+            }
+            Self::Rust => Ok(PathBuf::from(env!("CARGO_BIN_EXE_derang-fixture"))),
+            Self::Cpp => compile("clang++", &["-std=c++2c", "-g", "-O0"]).await,
+            Self::Swift => compile("xcrun", &["swiftc", "-g", "-Onone"]).await,
+        }
+    }
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WAIT: Duration = Duration::from_mins(1);
@@ -54,9 +72,9 @@ struct Answer(Vec<ContentBlock>);
 impl Answer {
     fn text(&self) -> impl Iterator<Item = &str> { self.0.iter().filter_map(ContentBlock::as_text).map(|block| block.text.as_str()) }
 
-    fn rows(&self, label: &str) -> impl Iterator<Item = &str> { self.text().flat_map(str::lines).filter_map(move |line| line.strip_prefix(label)?.strip_prefix(": ")) }
+    fn rows(&self, label: &'static str) -> impl Iterator<Item = &str> { self.text().flat_map(str::lines).filter_map(move |line| line.strip_prefix(label)?.strip_prefix(": ")) }
 
-    fn values(&self, label: &str) -> impl Iterator<Item = &str> { self.rows(label).map(|row| row.split_once(", ").map_or(row, |(value, _)| value)) }
+    fn values(&self, label: &'static str) -> impl Iterator<Item = &str> { self.rows(label).map(|row| row.split_once(", ").map_or(row, |(value, _)| value)) }
 
     #[track_caller]
     fn session(&self) -> Result<&str, TestError> { self.values("session").next().ok_or(TestError::Missing(Location::caller())) }
@@ -86,9 +104,13 @@ enum TestError {
     #[display("{language}: closed server left processes: {left:?}")]
     Leftover {
         language: Language,
-        left: NEVec<(Pid, Option<PathBuf>)>,
+        left: Vec<(Pid, Option<PathBuf>)>,
     },
 }
+
+#[derive(Debug, derive_more::Display, derive_more::Error)]
+#[display("fixture process {_0} is still running")]
+struct ActiveProcess(#[error(not(source))] Pid);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -111,8 +133,12 @@ impl Fixture<'_> {
 
     #[track_caller]
     async fn assert_stop(&self, session: &str, stop: &Answer, expected: &str) -> Result<(), TestError> {
-        let location = format!(", {}", self.location);
-        let frame = stop.rows("frame 0").any(|row| row.split(location.as_str()).skip(1).any(|rest| rest.is_empty() || rest.starts_with(", ")));
+        let frame = stop.rows("frame 0").any(|row| {
+            iter::successors(Some(row), |&tail| tail.split_once(", ").map(|(_, next)| next))
+                .skip(1)
+                .filter_map(|tail| tail.strip_prefix(&self.location))
+                .any(|rest| rest.is_empty() || rest.starts_with(", "))
+        });
         assert!(frame, "{}:\n{stop}", self.location);
         let expression = match self.language {
             Language::Rust => "step_index * 10",
@@ -146,23 +172,20 @@ async fn launched_program_stops_at_its_statement_continues_and_restarts(fixture:
 }
 
 async fn attached_program_under_its_own_tmpdir_stops_and_runs_on_once_detached(fixture: &Fixture<'_>, mut start: JsonObject) -> Result<(), TestError> {
-    let script = |runtime: &str, flags: &[&str]| {
-        let mut command = isolated(runtime, fixture.folder);
+    let script = |runtime: &str, flags: &[&str]| -> io::Result<_> {
+        let mut command = isolated(runtime, fixture.folder)?;
         command.args(flags).arg(fixture.program);
-        command
+        Ok(command)
     };
     let mut command = match fixture.language {
         Language::Javascript => script("node", &[]),
         Language::Python => script(str::from_utf8(&ran(Command::new("uv").args(["python", "find"])).await?)?.trim(), &["-X", "frozen_modules=off"]),
         Language::Dotnet => script("dotnet", &[]),
         Language::Cpp | Language::Rust | Language::Swift => isolated(fixture.program, fixture.folder),
-    };
+    }?;
     let mut child = command.arg("--paced").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let input = child.stdin.as_mut().ok_or(Location::caller())?;
-    let mut step = async || {
-        input.write_u8(b'\n').await?;
-        input.flush().await
-    };
+    let mut step = async || input.write_all(b"\n").await;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Location::caller())?).lines();
     let mut written = async || time::timeout(WAIT, lines.next_line()).await??.ok_or(TestError::Missing(Location::caller()));
     let first = written().await?;
@@ -188,6 +211,45 @@ async fn attached_program_under_its_own_tmpdir_stops_and_runs_on_once_detached(f
     Ok(())
 }
 
+fn drained(folder: &Path, language: Language) -> Result<(), TestError> {
+    const RETRIES: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
+    let mut system = System::new()?;
+    let from_fixture = |process: &&Process| process.cwd().is_some_and(|cwd| cwd.starts_with(folder));
+    let ended = || {
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always));
+        system.processes().values().find(from_fixture).map_or(Ok(()), |process| Err(ActiveProcess(process.pid())))
+    };
+    ended.retry(RETRIES).call().map_err(|ActiveProcess(first)| {
+        let others = system.processes().values().filter(from_fixture).map(Process::pid).filter(|&pid| pid != first);
+        let pids = iter::once(first).chain(others).collect_vec();
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing().with_exe(UpdateKind::Always));
+        let left = pids.into_iter().map(|pid| (pid, system.process(pid).and_then(Process::exe).map(Path::to_owned))).collect();
+        TestError::Leftover { language, left }
+    })
+}
+
+async fn with_server(folder: PathBuf, language: Language, exercise: impl AsyncFnOnce(&Peer<RoleClient>, &Path) -> Result<(), TestError>) -> Result<(), TestError> {
+    let connected = async {
+        let transport = TokioChildProcess::new(isolated(env!("CARGO_BIN_FILE_DERANG"), &folder)?)?;
+        ().serve(transport).await.map_err(|error| TestError::Initialize(Box::new(error)))
+    };
+    let finished = match AssertUnwindSafe(connected).catch_unwind().await {
+        Ok(Ok(client)) => {
+            let tested = AssertUnwindSafe(async { exercise(client.peer(), &folder).await }).catch_unwind().await;
+            let shutdown = client.cancel().await.and_then(|reason| match reason {
+                QuitReason::JoinError(error) => Err(error),
+                _ => Ok(()),
+            });
+            tested.map(|outcome| outcome.and(shutdown.map_err(TestError::from)))
+        }
+        Ok(Err(error)) => Ok(Err(error)),
+        Err(panicked) => Err(panicked),
+    };
+    let remaining = task::spawn_blocking(move || drained(&folder, language)).await;
+    finished.unwrap_or_else(|panicked| panic::resume_unwind(panicked))?;
+    remaining?
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[rstest]
@@ -208,59 +270,17 @@ async fn statement_breakpoint(
     )
         -> Result<(), TestError>,
 ) -> Result<(), Scope> {
-    const ENDING: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
-    let drained = move |folder: PathBuf| {
-        let mut system = System::new()?;
-        let ended = || {
-            system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always));
-            let inside = system.processes().iter().filter_map(|(&pid, process)| process.cwd().filter(|cwd| cwd.starts_with(&folder)).map(|_| pid));
-            NEVec::try_from_vec(inside.collect()).map_or(Ok(()), Err)
-        };
-        ended.retry(ENDING).call().map_err(|pids| {
-            system.refresh_processes_specifics(ProcessesToUpdate::Some(pids.as_ref()), true, ProcessRefreshKind::nothing().with_exe(UpdateKind::Always));
-            let left = pids.into_nonempty_iter().map(|pid| (pid, system.process(pid).and_then(Process::exe).map(Path::to_owned))).collect();
-            TestError::Leftover { language, left }
-        })
-    };
     scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |held: &Path| -> Result<(), TestError> {
         let folder = fs_err::tokio::canonicalize(held).await?;
         let name = language.to_string();
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(&name).join(filename);
         let source = fs_err::tokio::read_to_string(&file).await?;
-        let locations = iter::zip(1_usize.., source.lines().map(str::trim)).filter(|(_, line)| line.ends_with(marker));
-        let (line, statement) = locations.exactly_one().map_err(|matches| TestError::Statement { file: file.clone(), marker, matches: matches.count() })?;
-        let location = format!("{}:{line}", file.display());
+        let locations = source.lines().map(str::trim).enumerate().filter(|(_, line)| line.ends_with(marker));
+        let (index, statement) = locations.exactly_one().map_err(|matches| TestError::Statement { file: file.clone(), marker, matches: matches.count() })?;
+        let location = format!("{}:{}", file.display(), index + 1);
         let start = object!({ "language": name, "breakpoints": [{ "file": file, "statement": statement }] });
-        let compile = async |compiler: &str, flags: &[&str]| {
-            let program = folder.join("program");
-            ran(Command::new(compiler).args(flags).arg(&file).arg("-o").arg(&program)).await?;
-            Ok::<_, TestError>(program)
-        };
-        let program = match language {
-            Language::Javascript | Language::Python => file,
-            Language::Dotnet => {
-                let path = ran(Command::new("dotnet").arg("msbuild").arg(file.with_file_name("Derang.Fixture.csproj")).arg("-getProperty:TargetPath")).await?;
-                PathBuf::from(str::from_utf8(&path)?.trim())
-            }
-            Language::Cpp => compile("clang++", &["-std=c++2c", "-g", "-O0"]).await?,
-            Language::Rust => PathBuf::from(env!("CARGO_BIN_EXE_derang-fixture")),
-            Language::Swift => compile("xcrun", &["swiftc", "-g", "-Onone"]).await?,
-        };
-        let mut client = None;
-        let outcome = AssertUnwindSafe(async {
-            let transport = TokioChildProcess::new(isolated(env!("CARGO_BIN_FILE_DERANG"), &folder))?;
-            let peer = client.insert(().serve(transport).await.map_err(Box::new)?).peer();
-            run(&Fixture { peer, language, folder: &folder, program: &program, location }, start).await
-        })
-        .catch_unwind()
-        .await;
-        let shutdown = OptionFuture::from(client.map(RunningService::cancel)).await.transpose();
-        let remaining = task::spawn_blocking(move || drained(folder)).await;
-        outcome.unwrap_or_else(|panicked| panic::resume_unwind(panicked))?;
-        match shutdown? {
-            Some(QuitReason::JoinError(error)) => Err(error.into()),
-            _ => remaining?,
-        }
+        let program = language.program(file, &folder).await?;
+        with_server(folder, language, async move |peer, workdir| run(&Fixture { peer, language, folder: workdir, program: &program, location }, start).await).await
     })
     .await
 }

@@ -2,11 +2,12 @@ use core::iter;
 use core::range::RangeInclusive;
 
 use good_lp::solvers::MipGapError;
-use good_lp::{Constraint, DualValues as _, Expression, ProblemVariables, ResolutionError, Solution as _, SolutionStatus, SolutionWithDual, Solver, SolverModel, Variable, variable};
+use good_lp::{
+    Constraint, DualValues as _, Expression, IntoAffineExpression, ProblemVariables, ResolutionError, Solution as _, SolutionStatus, SolutionWithDual, Solver, SolverModel, Variable, variable,
+};
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView};
 use nonempty_collections::NEVec;
-use ordered_float::OrderedFloat;
 use validated::Validated;
 
 use crate::{Input, OptimizeError};
@@ -49,25 +50,30 @@ pub struct Allocation {
     pub variables: Vec<f64>,
 }
 
+struct Coefficients<I>(I);
+
+impl<I: Iterator<Item = (Variable, f64)>> IntoAffineExpression for Coefficients<I> {
+    type Iter = I;
+
+    fn linear_coefficients(self) -> I { self.0 }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn allocation<S, M, C>(
+pub fn allocation<S>(
     costs: DMatrixView<'_, f64>,
     resources: &[Resource<'_>],
     coverage: Coverage,
     integrality: Integrality,
     solver: S,
-    model: M,
-    configure: C,
+    model: impl FnOnce(&mut ProblemVariables, &DMatrix<Variable>) -> (Expression, Vec<Constraint>),
+    configure: impl FnOnce(S::Model) -> Result<S::Model, MipGapError>,
 ) -> Result<Allocation, NEVec<OptimizeError>>
 where
     S: Solver<Model: SolverModel<Error = ResolutionError, Solution: for<'solution> SolutionWithDual<'solution>>>,
-    M: FnOnce(&mut ProblemVariables, &DMatrix<Variable>) -> (Expression, Vec<Constraint>),
-    C: FnOnce(S::Model) -> Result<S::Model, MipGapError>,
 {
-    fn weight<'term>(mut expression: Expression, terms: impl Iterator<Item = (&'term f64, &'term bool, &'term Variable)>) -> Expression {
-        terms.filter(|&(&weight, &permitted, _)| permitted && weight != 0.0).for_each(|(&weight, _, &share)| expression.add_mul(weight, share));
-        expression
+    fn weighted<'term>(terms: impl Iterator<Item = (&'term f64, &'term bool, &'term Variable)>) -> impl IntoAffineExpression {
+        Coefficients(terms.filter(|&(&weight, &permitted, _)| permitted && weight != 0.0).map(|(&weight, _, &share)| (share, weight)))
     }
     let (items, sites) = costs.shape();
     resources
@@ -100,16 +106,16 @@ where
         };
         DMatrix::from_vec(items, sites, variables.add_all(permitted.iter().map(|&permitted| definition.clone().max(u8::from(permitted)))))
     };
-    let (terms, constraints) = model(&mut variables, &shares);
+    let (mut objective, constraints) = model(&mut variables, &shares);
     let integer = variables.iter_variables_with_def().any(|(_, definition)| definition.is_integer());
     let added = variables.iter_variables_with_def().skip(shares.len()).map(|(added, _)| added).collect::<Box<[_]>>();
-    let objective = weight(terms, izip!(costs, &permitted, &shares));
+    objective.add_mul(1.0, weighted(izip!(costs, &permitted, &shares)));
     let mut problem = configure(variables.minimise(&objective).using(solver)).map_err(OptimizeError::from)?;
     let bounds = iter::zip(shares.row_iter(), permitted.row_iter())
         .map(|(row, permitted)| {
             let total = iter::zip(&row, &permitted).filter_map(|(&share, &permitted)| permitted.then_some(share)).sum::<Expression>();
             match coverage.last {
-                last if OrderedFloat(coverage.start) == OrderedFloat(last) => [Some(problem.add_constraint(total.eq(last))), None],
+                last if last <= coverage.start => [Some(problem.add_constraint(total.eq(last))), None],
                 f64::INFINITY => [Some(problem.add_constraint(total.geq(coverage.start))), None],
                 last => [Some(problem.add_constraint(total.clone().geq(coverage.start))), Some(problem.add_constraint(total.leq(last)))],
             }
@@ -118,7 +124,7 @@ where
     let limits = resources
         .iter()
         .flat_map(|resource| izip!(resource.demands.column_iter(), permitted.column_iter(), shares.column_iter(), &resource.capacities))
-        .map(|(demands, permitted, shares, &capacity)| capacity.is_finite().then(|| problem.add_constraint(weight(Expression::default(), izip!(demands, permitted, shares)).leq(capacity))))
+        .map(|(demands, permitted, shares, &capacity)| capacity.is_finite().then(|| problem.add_constraint(weighted(izip!(demands, permitted, shares)).into_expression().leq(capacity))))
         .collect::<Vec<_>>();
     let rows = constraints.into_iter().map(|constraint| problem.add_constraint(constraint)).collect::<Vec<_>>();
     let mut solution = problem.solve().map_err(OptimizeError::from)?;

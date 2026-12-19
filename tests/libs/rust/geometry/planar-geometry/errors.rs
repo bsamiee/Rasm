@@ -6,7 +6,7 @@ use typed_floats::InvalidNumber;
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
-pub(crate) enum Failure {
+pub(super) enum Failure {
     Planar(PlanarError),
     Float(InvalidNumber),
     #[display("missing expected value at {_0}")]

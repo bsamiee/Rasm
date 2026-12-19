@@ -1,8 +1,8 @@
+use core::fmt;
 use core::str::FromStr;
-use core::{array, fmt};
 use std::borrow::Cow;
 
-use data_encoding::Encoding;
+use data_encoding::{DecodeError, Encoding};
 use newtype_uuid::TypedUuid;
 use uuid::Uuid;
 
@@ -34,6 +34,7 @@ pub struct IfcGuid(Uuid);
 
 impl IfcGuid {
     pub const LENGTH: usize = 22;
+    const PREFIX: usize = 2;
 }
 
 impl FromStr for IfcGuid {
@@ -43,11 +44,13 @@ impl FromStr for IfcGuid {
         match s.as_bytes().as_array::<{ Self::LENGTH }>() {
             None => s.parse().map(Self).map_err(|source| BcfError::Uuid { text: s.into(), source }),
             Some(text) => {
+                let mut encoded = [b'0'; Self::LENGTH + Self::PREFIX];
+                encoded[Self::PREFIX..].copy_from_slice(text);
                 let mut bytes = [0; 18];
-                IFC_GUID.decode_mut(&array::from_fn::<u8, 24, _>(|index| index.checked_sub(2).map_or(b'0', |at| text[at])), &mut bytes).map_err(|source| BcfError::Encoded {
+                IFC_GUID.decode_mut(&encoded, &mut bytes).map_err(|source| BcfError::Encoded {
                     alphabet: Alphabet::IfcGuid,
                     text: s.into(),
-                    source: source.error,
+                    source: DecodeError { position: source.error.position - Self::PREFIX, ..source.error },
                 })?;
                 match bytes {
                     [0, 0, uuid @ ..] => Ok(Self(Uuid::from_bytes(uuid))),
@@ -60,7 +63,10 @@ impl FromStr for IfcGuid {
 
 impl fmt::Display for IfcGuid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(IFC_GUID.encode_mut_str(&array::from_fn::<u8, 18, _>(|index| index.checked_sub(2).map_or(0, |at| self.0.as_bytes()[at])), &mut [0; 24]).split_at(2).1)
+        let mut bytes = [0; 18];
+        bytes[Self::PREFIX..].copy_from_slice(self.0.as_bytes());
+        let mut encoded = [0; Self::LENGTH + Self::PREFIX];
+        f.write_str(IFC_GUID.encode_mut_str(&bytes, &mut encoded).split_at(Self::PREFIX).1)
     }
 }
 

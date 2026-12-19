@@ -1,7 +1,7 @@
 use core::f64::consts::TAU;
-use core::iter;
 use core::num::NonZero;
 use core::range::Range;
+use core::{array, iter};
 use std::collections::HashMap;
 
 use criterion::Throughput;
@@ -21,15 +21,16 @@ use rasm_site::solar::envelope::{Envelope, envelope};
 use rasm_site::solar::events::{sampled, windows};
 use rasm_site::solar::exposure::{Occlusion, Sensor, SkyMeasure};
 use rasm_site::solar::{Refraction, Sun};
-use rasm_site::{Elevation, Place, Position};
+use rasm_site::{Elevation, Place};
 use strict_num::NormalizedF64;
 use strum::VariantArray as _;
 use typed_floats::tf64::PositiveFinite;
-use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 use uom::si::time::second;
+
+use super::site::position;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,7 +44,7 @@ pub(super) enum Exposure {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SENSORS: [u32; 2] = [100, 10_000];
-const DIRECTIONS: u64 = 64;
+const DIRECTIONS: usize = 64;
 const SPACING: f64 = 0.5;
 const SLAB: f64 = 2.0;
 const SITE: f64 = 64.0;
@@ -93,8 +94,8 @@ impl Block {
 
 struct Lot {
     cells: Array2<Point3<f64>>,
-    edges: Vec<[Point3<f64>; 2]>,
-    suns: Vec<UnitVector3<f64>>,
+    edges: [[Point3<f64>; 2]; 4],
+    suns: [UnitVector3<f64>; 16],
 }
 
 struct Annual {
@@ -109,11 +110,11 @@ struct Annual {
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Exposure::VARIANTS, SENSORS),
-        |(&exposure, sensors)| (Id::new("incidence", exposure.into(), Size::new(u64::from(sensors), "sensors")), Throughput::Elements(u64::from(sensors) * DIRECTIONS)),
+        |(&exposure, sensors)| (Id::new("incidence", exposure.into(), Size::new(u64::from(sensors), "sensors")), Throughput::Elements(u64::from(sensors) * must(u64::try_from(DIRECTIONS)))),
         |(&exposure, sensors)| {
             let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
             let block = Block::new(exposure, sensors, lowest_slope());
-            let directions = iter::repeat_with(|| toward(&mut rng, [10.0, 85.0])).take(must(usize::try_from(DIRECTIONS))).collect_vec();
+            let directions: [_; DIRECTIONS] = array::from_fn(|_| toward(&mut rng, [10.0, 85.0]));
             (block, directions)
         },
         |(block, directions)| block.occlusion().incidence(&block.sensors, directions),
@@ -151,15 +152,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let corners = [[-SETBACK, -SETBACK], [SITE + SETBACK, -SETBACK], [SITE + SETBACK, SITE + SETBACK], [-SETBACK, SITE + SETBACK]].map(|[x, y]| Point3::new(x, y, 0.0));
             Lot {
                 cells: Array2::from_shape_fn((centers.len(), centers.len()), |(row, column)| Point3::new(centers[column], centers[row], 0.0)),
-                edges: corners.iter().circular_tuple_windows().map(|(&start, &end)| [start, end]).collect(),
-                suns: iter::repeat_with(|| toward(&mut rng, [15.0, 60.0])).take(16).collect(),
+                edges: array::from_fn(|index| [corners[index], corners[(index + 1) % corners.len()]]),
+                suns: array::from_fn(|_| toward(&mut rng, [15.0, 60.0])),
             }
         },
         |lot| envelope(Envelope::Rights { cap: None }, &*lot.cells, &lot.edges, &lot.suns),
         |lot, found| {
             let found = found.as_ref().or_refuse("solar envelope")?;
             Refused::unless(found.dim() == lot.cells.dim(), "one limit per cell")?;
-            let faces = lot.suns.iter().map(|sun| [-sun.x, -sun.y].map(|step| (SITE / 2.0 + (SITE / 2.0 + SETBACK).copysign(step), sun.z / step))).collect_vec();
+            let faces = lot.suns.each_ref().map(|sun| [-sun.x, -sun.y].map(|step| (SITE / 2.0 + (SITE / 2.0 + SETBACK).copysign(step), sun.z / step)));
             iter::zip(found, &lot.cells)
                 .map(|(&limit, cell)| {
                     let expected = faces.iter().flat_map(|&[(x, x_slope), (y, y_slope)]| [(x - cell.x) * x_slope, (y - cell.y) * y_slope]).fold(f64::INFINITY, f64::min);
@@ -201,27 +202,27 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .flat_map(|(index, cell, windows)| {
                     windows.iter().take_while(|window| window.start < cell.end).map(move |window| (index, window.end.min(cell.end).duration_since(window.start.max(cell.start)).as_secs_f64()))
                 });
-            found.chunks(pairs.len()).zip_longest(parts).try_for_each(|part| {
-                let (samples, (index, span)) = part.both().filter(|(samples, _)| samples.len() == pairs.len()).or_refuse("one sample per Gauss node of every lit part")?;
-                let (shares, cubics) = iter::zip(samples, pairs).try_fold((0.0, 0.0), |(shares, cubics), ((cell, _, position, duration), &(node, _))| {
-                    Refused::equal(*cell, index, "sample of its own cell")?;
-                    Refused::unless(position.elevation_angle() > 0.0, "sample with the sun above the horizon")?;
-                    let share = duration.get::<second>() / span;
-                    Ok::<_, Refused>((shares + share, share.mul_add(node.midpoint(1.0).powi(3), cubics)))
-                })?;
-                Refused::near(shares, 1.0, 1.0e-12, "weights sum to the lit length")?;
-                Refused::near(cubics, 0.25, 1.0e-12, "Gauss-Legendre exact on cubics")
-            })?;
-            Ok(digest(
-                found.iter().flat_map(|(_, _, position, duration)| [position.azimuth(), position.elevation_angle(), duration.get::<second>()]).map(|value| (value * 1.0e9).round().to_le_bytes()),
-            ))
+            found
+                .chunks(pairs.len())
+                .zip_longest(parts)
+                .map(|part| {
+                    let (samples, (index, span)) = part.both().filter(|(samples, _)| samples.len() == pairs.len()).or_refuse("one sample per Gauss node of every lit part")?;
+                    let (shares, cubics) = iter::zip(samples, pairs).try_fold((0.0, 0.0), |(shares, cubics), ((cell, _, position, duration), &(node, _))| {
+                        Refused::equal(*cell, index, "sample of its own cell")?;
+                        Refused::unless(position.elevation_angle() > 0.0, "sample with the sun above the horizon")?;
+                        let share = duration.get::<second>() / span;
+                        Ok::<_, Refused>((shares + share, share.mul_add(node.midpoint(1.0).powi(3), cubics)))
+                    })?;
+                    Refused::near(shares, 1.0, 1.0e-12, "weights sum to the lit length")?;
+                    Refused::near(cubics, 0.25, 1.0e-12, "Gauss-Legendre exact on cubics")?;
+                    Ok(samples.iter().flat_map(|(_, _, position, duration)| [position.azimuth(), position.elevation_angle(), duration.get::<second>()]))
+                })
+                .process_results(|parts| digest(parts.flatten().map(|value| (value * 1.0e9).round().to_le_bytes())))
         },
     ))
 }
 
-pub(super) fn place() -> Place {
-    Place { position: must(Position::try_new(Angle::new::<degree>(40.0), Angle::new::<degree>(3.0))), elevation: must(Elevation::try_new(Length::new::<meter>(100.0))), zone: TimeZone::UTC }
-}
+pub(super) fn place() -> Place { Place { position: position(), elevation: must(Elevation::try_new(Length::new::<meter>(100.0))), zone: TimeZone::UTC } }
 
 fn lowest_slope() -> f64 { 5.0_f64.to_radians().tan().recip() }
 

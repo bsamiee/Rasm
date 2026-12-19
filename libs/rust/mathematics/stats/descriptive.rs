@@ -37,8 +37,13 @@ pub fn quantile(frequencies: impl IntoIterator<Item = (f64, usize)>, probability
     }
 
     (0.0..=1.0).contains(&probability).then_some(())?;
-    let mut rows = frequencies.into_iter().filter(|&(_, count)| count != 0).map(|row| (!row.0.is_nan()).then_some(row)).collect::<Option<Vec<_>>>()?;
-    let count = rows.iter().map(|&(_, count)| count.strict_cast::<u128>()).sum::<u128>();
+    let mut rows = Vec::new();
+    let count = frequencies.into_iter().filter(|&(_, weight)| weight != 0).try_fold(0_u128, |count, row| {
+        (!row.0.is_nan()).then(|| {
+            rows.push(row);
+            count + row.1.strict_cast::<u128>()
+        })
+    })?;
     type8(count, probability, |lower, upper| match (lower, upper) {
         (0, 0) => rows.iter().map(|&(value, _)| value).min_by(f64::total_cmp).map(|value| (value, value)),
         (lower, _) if lower + 1 == count => rows.iter().map(|&(value, _)| value).max_by(f64::total_cmp).map(|value| (value, value)),
@@ -46,7 +51,7 @@ pub fn quantile(frequencies: impl IntoIterator<Item = (f64, usize)>, probability
     })
 }
 
-pub(crate) fn type8(count: u128, probability: f64, locate: impl FnOnce(u128, u128) -> Option<(f64, f64)>) -> Option<f64> {
+pub(super) fn type8(count: u128, probability: f64, locate: impl FnOnce(u128, u128) -> Option<(f64, f64)>) -> Option<f64> {
     let last = count.checked_sub(1)?;
     let position = (Relaxed::from(3 * count + 1) * Relaxed::from_f64(probability)? + Relaxed::ONE) / Relaxed::from(3);
     let (whole, fraction) = position.split_at_point();
@@ -81,9 +86,9 @@ pub fn dependence(points: DMatrixView<'_, f64>, measure: Dependence) -> DMatrix<
         0.0 => 1.0,
         positive => positive,
     };
-    let covariance = Covariance::sample_covariance;
-    let correlation = |moments: &Covariance| covariance(moments) / moments.sample_variance_x().sqrt() / moments.sample_variance_y().sqrt();
-    symmetric(&variables, None, |(left, left_ranks), (right, right_ranks)| {
+    let entries = |moments: &Covariance| [moments.sample_covariance(), moments.sample_variance_x(), moments.sample_variance_y()];
+    let correlation = |[covariance, x, y]: [f64; 3]| (covariance / x.sqrt() / y.sqrt()).clamp(-1.0, 1.0);
+    symmetric(&variables, |(left, left_ranks), (right, right_ranks)| {
         let complete = || iter::zip(left.iter().copied(), right.iter().copied()).filter(|(x, y)| x.is_finite() && y.is_finite());
         let rescaled = || {
             let scales = complete().fold([0.0_f64; 2], |[x_scale, y_scale], (x, y)| [x_scale.max(x.abs()), y_scale.max(y.abs())]);
@@ -98,31 +103,30 @@ pub fn dependence(points: DMatrixView<'_, f64>, measure: Dependence) -> DMatrix<
                 iter::zip(ranked(x), ranked(y)).collect()
             }
         };
-        let extreme = moments.len() >= 2 && (!covariance(&moments).is_finite() || !moments.sample_variance_x().is_normal() || !moments.sample_variance_y().is_normal());
+        let [covariance, x, y] = entries(&moments);
+        let extreme = moments.len() >= 2 && (!covariance.is_finite() || !x.is_normal() || !y.is_normal());
         match measure {
             Dependence::Covariance if extreme => {
                 let (scaled, [x_scale, y_scale]) = rescaled();
-                (covariance(&scaled).cast::<f128>() * x_scale.cast::<f128>() * y_scale.cast::<f128>()).cast()
+                (scaled.sample_covariance().cast::<f128>() * x_scale.cast::<f128>() * y_scale.cast::<f128>()).cast()
             }
-            Dependence::Pearson if extreme => correlation(&rescaled().0).clamp(-1.0, 1.0),
-            Dependence::Covariance => covariance(&moments),
-            Dependence::Pearson | Dependence::Spearman => correlation(&moments).clamp(-1.0, 1.0),
+            Dependence::Pearson if extreme => correlation(entries(&rescaled().0)),
+            Dependence::Covariance => covariance,
+            Dependence::Pearson | Dependence::Spearman => correlation([covariance, x, y]),
         }
     })
 }
 
 // --- [MATRICES]
 
-#[must_use]
-pub(crate) fn symmetric<T, F>(items: &[T], constant_diagonal: Option<f64>, entry: F) -> DMatrix<f64>
+fn symmetric<T, F>(items: &[T], entry: F) -> DMatrix<f64>
 where
     T: Sync,
     F: Fn(&T, &T) -> f64 + Sync,
 {
     let mut matrix = DMatrix::<f64>::zeros(items.len(), items.len());
     matrix.par_column_iter_mut().zip(items).enumerate().for_each(|(column, (mut entries, right))| {
-        iter::zip(entries.iter_mut(), &items[..column]).for_each(|(slot, left)| *slot = entry(left, right));
-        entries[column] = constant_diagonal.unwrap_or_else(|| entry(right, right));
+        iter::zip(entries.iter_mut(), &items[..=column]).for_each(|(slot, left)| *slot = entry(left, right));
     });
     matrix.fill_lower_triangle_with_upper_triangle();
     matrix

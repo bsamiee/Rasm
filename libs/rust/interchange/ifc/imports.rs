@@ -1,5 +1,5 @@
+use core::future;
 use core::num::NonZero;
-use core::{convert, iter};
 #[cfg(feature = "fetch")]
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use data_encoding::{BASE64, BASE64_NOPAD, BASE64URL_NOPAD};
 use futures::StreamExt as _;
 use futures::stream::{self, FuturesUnordered};
 use indexmap::IndexSet;
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use petgraph::algo::kosaraju_scc;
 use petgraph::graphmap::DiGraphMap;
@@ -127,33 +127,34 @@ impl Fetch {
         };
         let mut declared = IndexSet::from([main.clone()]);
         let (head_targets, head_refused) = imported(&mut declared, &main, &head.imports);
-        let (loaded, failures): (Vec<_>, Vec<_>) = stream::unfold((&mut declared, FuturesUnordered::new(), 1), async |(register, mut loading, launched)| {
+        let mut nodes = HashMap::new();
+        let mut imports = vec![(0, head_targets)];
+        let mut failures = head_refused;
+        stream::unfold((&mut declared, FuturesUnordered::new(), 1), async |(register, mut loading, launched)| {
             let opened = launched + (register.len() - launched).min(self.limit.get() - loading.len());
             loading.extend(register[launched..opened].iter().cloned().zip(launched..).map(|(url, index)| retrieved(index, url)));
-            let settled = match loading.next().await? {
-                Ok((position, url, layer, bytes)) => {
-                    let (targets, refused) = imported(register, &url, &layer.imports);
-                    Either::Left(iter::once(Either::Left((position, url, layer, bytes, targets))).chain(refused.into_iter().map(Either::Right)))
-                }
-                Err(failure) => Either::Right(iter::once(Either::Right(failure))),
-            };
-            Some((stream::iter(settled), (register, loading, opened)))
+            let settled = loading.next().await?.map(|(position, url, layer, bytes)| (position, imported(register, &url, &layer.imports), layer, bytes));
+            Some((settled, (register, loading, opened)))
         })
-        .flatten()
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .partition_map(convert::identity);
+        .for_each(|settled| {
+            match settled {
+                Ok((position, (targets, refused), layer, bytes)) => {
+                    drop(nodes.insert(position, (layer, bytes)));
+                    imports.push((position, targets));
+                    failures.extend(refused);
+                }
+                Err(failure) => failures.push(failure),
+            }
+            future::ready(())
+        })
+        .await;
         let lock = self.lock;
         blocking::unblock(move || {
-            let (mut nodes, imports): (HashMap<_, _>, Vec<_>) = loaded.into_iter().map(|(position, url, layer, bytes, targets)| ((position, (url, layer, bytes)), (position, targets))).unzip();
-            let imports = iter::once((0, head_targets)).chain(imports).collect::<Vec<_>>();
             let graph = imports.iter().flat_map(|(importer, targets)| targets.iter().rev().map(move |&(target, _)| (*importer, target))).collect::<DiGraphMap<usize, ()>>();
             let declarations = imports.into_iter().flat_map(|(_, targets)| targets).filter_map(|(target, integrity)| integrity.map(|integrity| (target, integrity))).into_group_map();
             let cycles = kosaraju_scc(&graph).into_iter().filter(|members| !matches!(members, [only] if !graph.contains_edge(*only, *only))).flatten();
-            let refusals = head_refused
+            let refusals = failures
                 .into_iter()
-                .chain(failures)
                 .chain(cycles.filter_map(|index| declared.get_index(index)).map(|url| IfcError::Refused { url: url.clone(), reason: Refusal::Cycle }))
                 .map(Err)
                 .collect::<Validated<(), _>>();
@@ -172,7 +173,7 @@ impl Fetch {
                 .collect::<Vec<_>>()
                 .into_iter()
                 .rev()
-                .filter_map(|position| nodes.remove(&position).map(|(url, layer, bytes)| resolved(position, &url, layer, Some(bytes))))
+                .filter_map(|position| nodes.remove(&position).map(|(layer, bytes)| resolved(position, &declared[position], layer, Some(bytes))))
                 .collect();
             Validated::from(resolved(0, &main, head, head_bytes)).map3(refusals, dependencies, |first, (), rest: Vec<_>| NEVec::from((first, rest))).ok()
         })

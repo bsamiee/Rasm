@@ -106,24 +106,40 @@ impl Chart {
         })
     }
 
-    fn point(&self, nodes: &[(f64, (f64, isize))]) -> Option<(DVector<f64>, (f64, isize))> {
+    fn dimension(&self, coordinates: usize) -> usize {
+        match self {
+            Self::Cartesian => coordinates,
+            Self::Triangle { affine: Either::Left(affine), .. } => affine.nrows(),
+            Self::Triangle { affine: Either::Right(affine), .. } => affine.nrows(),
+            Self::Spherical(_) => 3,
+        }
+    }
+
+    fn locate(&self, nodes: &[(f64, (f64, isize))], point: &mut DVector<f64>) -> Option<(f64, isize)> {
         Some(match self {
-            Self::Cartesian => (DVector::from_iterator(nodes.len(), nodes.iter().map(|&(node, _)| node)), (1.0, 0)),
+            Self::Cartesian => {
+                iter::zip(point.iter_mut(), nodes).for_each(|(coordinate, &(node, _))| *coordinate = node);
+                (1.0, 0)
+            }
             Self::Triangle { affine, area } => {
                 let (along, across) = (nodes[0].0, nodes[1].0);
-                let coordinates = match affine {
-                    Either::Left(affine) => DVector::from_fn(affine.nrows(), |row, _| affine[(row, 2)].mul_add((1.0 - along) * across, affine[(row, 1)].mul_add(along, affine[(row, 0)]))),
+                match affine {
+                    Either::Left(affine) => point.iter_mut().enumerate().for_each(|(row, coordinate)| {
+                        *coordinate = affine[(row, 2)].mul_add((1.0 - along) * across, affine[(row, 1)].mul_add(along, affine[(row, 0)]));
+                    }),
                     Either::Right(affine) => {
                         let (along, across) = (exact(along)?, exact(across)?);
-                        (affine * Vector3::new(FBig::ONE, along.clone(), (FBig::ONE - along) * across)).map(|value| value.to_f64().value())
+                        let precise = affine * Vector3::new(FBig::ONE, along.clone(), (FBig::ONE - along) * across);
+                        iter::zip(point.iter_mut(), precise.iter()).for_each(|(coordinate, value)| *coordinate = value.to_f64().value());
                     }
-                };
-                (coordinates, mass([*area, (1.0 - along, 0)]))
+                }
+                mass([*area, (1.0 - along, 0)])
             }
             Self::Spherical(rotation) => {
                 let ((radius, height), (sideways, forward)) = (nodes[0].0.sin_cos(), nodes[1].0.sin_cos());
                 let direction = Vector3::new(radius * forward, radius * sideways, height);
-                (DVector::from_column_slice(rotation.as_ref().map_or(direction, |rotation| rotation.transform_vector(&direction)).as_slice()), (radius, 0))
+                point.copy_from(&rotation.as_ref().map_or(direction, |rotation| rotation.transform_vector(&direction)));
+                (radius, 0)
             }
         })
     }
@@ -140,6 +156,7 @@ impl Chart {
         T: DualNum<Primitive = f64>,
     {
         let interval = || bounds.iter().copied().collect();
+        let mut point = DVector::zeros(self.dimension(bounds.len().get()));
         bounds
             .iter()
             .map(|&RangeInclusive { start, last }| {
@@ -148,7 +165,7 @@ impl Chart {
             })
             .multi_cartesian_product()
             .map(|nodes| {
-                let (point, jacobian) = self.point(&nodes).ok_or_else(|| AnalysisError::Function { interval: interval() })?;
+                let jacobian = self.locate(&nodes, &mut point).ok_or_else(|| AnalysisError::Function { interval: interval() })?;
                 Ok::<_, AnalysisError>((integrand(point.column(0)), mass(nodes.iter().map(|&(_, weight)| weight).chain(iter::once(jacobian)))))
             })
             .process_results(|nodes| summed(Some(outputs), nodes, interval, norm))?
@@ -304,7 +321,8 @@ where
     let (first, span) = &charts[0];
     let nodes = span.iter().map(|range| (f64::midpoint(range.start, range.last), (1.0, 0))).collect::<Vec<_>>();
     let refused = || AnalysisError::Function { interval: span.iter().copied().collect() };
-    let (origin, _) = first.point(&nodes).ok_or_else(refused)?;
+    let mut origin = DVector::zeros(first.dimension(nodes.len()));
+    first.locate(&nodes, &mut origin).ok_or_else(refused)?;
     let probe = integrand(origin.column(0));
     magnitude(&probe, &norm).is_finite().ok_or_else(refused)?;
     let outputs = probe.len();
@@ -350,7 +368,7 @@ where
     let measured = |degree: NonZero<usize>, width: Option<usize>| -> Result<(DVector<T>, usize), AnalysisError> {
         let summed_over = |QuadratureRule { nodes, weights }: &QuadratureRule<f64>| {
             let evaluated = iter::zip(nodes, weights).map(|(&node, &weight)| (integrand(node.mul_add(half, middle)), mass([(weight, 0), extent])));
-            summed(width, evaluated, || vec![span], &norm).map(|sum| (sum, degree.get()))
+            summed(width, evaluated, || vec![span], &norm).map(|sum| (sum, nodes.len()))
         };
         match weighting {
             Weight::Jacobi { alpha, beta, .. } => summed_over(GaussJacobi::new(degree.get(), alpha.into_inner(), beta.into_inner())?.rule()),

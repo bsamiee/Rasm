@@ -16,12 +16,11 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, AdtDef, Ty};
 use rustc_span::{Span, Spanned, Symbol};
 
-use crate::bodies::{constructed, fn_item_value, literal_or_const};
+use crate::bodies::{constructed, fn_item_value, literal_or_const, text_view};
 use crate::definitions::{associated_trait, impl_owner, paths, resolve};
 use crate::origins::{expanded_externally, exported, in_test};
 use crate::places::{Access, Place, access, place};
 use crate::report::emit;
-use crate::representation::text_view;
 use crate::types::is_text;
 
 // --- [SERVICES] ------------------------------------------------------------------------

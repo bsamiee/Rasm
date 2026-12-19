@@ -29,6 +29,8 @@ impl<T> Refuse<T> for Option<T> {
 pub enum Refused {
     #[error("check ran with no output of a call")]
     Uncalled,
+    #[error("{fact} at {path}")]
+    Output { fact: &'static str, path: serde_path_to_error::Path, source: serde_json::Error },
     #[error("{fact}")]
     Predicate { fact: Cow<'static, str> },
     #[error("{fact}: {actual} is not within {tolerance} of {expected}")]

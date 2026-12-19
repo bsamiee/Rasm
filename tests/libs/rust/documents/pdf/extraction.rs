@@ -3,14 +3,14 @@ use core::panic::Location;
 
 use approx::assert_abs_diff_eq;
 use kurbo::{Cap, Join, Point, Rect, Shape as _, Size};
-use lopdf::{Object, dictionary};
+use pdf_writer::{Name, Pdf, Ref};
 use rasm_drawing::{Color, Element};
-use rasm_pdf::extraction::{extract, paths};
-use rasm_pdf::{PdfError, Subject};
+use rasm_pdf::extraction::{extract, page_results, paths};
+use rasm_pdf::{Document, PdfError, Subject};
 use rstest::rstest;
 
 use crate::errors::Failure;
-use crate::fixtures::{TOLERANCE, raw_pages, raw_pdf, serialize};
+use crate::fixtures::{RAW_SIZE, TOLERANCE, optional_content, raw_pages, raw_pdf};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -90,15 +90,15 @@ fn paths_filters_by_area_in_display_coordinates(#[case] area: Rect, #[case] expe
 fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Result<(), Failure> {
     use rasm_drawing::Visibility;
 
-    let (mut structure, [page_id]) = raw_pages([b"/OC /A BDC 1 0 0 rg 10 60 30 30 re f EMC /OC /B BDC 0 0 1 rg 120 20 60 60 re f EMC"])?;
-    let red = structure.try_add_object(dictionary! { "Type" => "OCG", "Name" => lopdf::text_string("Red Geometry") })?;
-    let blue = structure.try_add_object(dictionary! { "Type" => "OCG", "Name" => lopdf::text_string("Blue Geometry") })?;
-    structure.get_dictionary_mut(page_id)?.get_mut(b"Resources")?.as_dict_mut()?.set("Properties", dictionary! { "A" => red, "B" => blue });
-    structure.catalog_mut()?.set("OCProperties", dictionary! {
-        "OCGs" => vec![Object::Reference(red), Object::Reference(blue)],
-        "D" => dictionary! { "BaseState" => "ON", "ON" => vec![Object::Reference(red)], "OFF" => vec![Object::Reference(blue)] }
-    });
-    let document = serialize(structure)?;
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let (properties, [red, blue]) = optional_content(&mut pdf, &mut ids, [("Red Geometry", Visibility::Visible), ("Blue Geometry", Visibility::Hidden)]);
+    let paint = b"/OC /A BDC 1 0 0 rg 10 60 30 30 re f EMC /OC /B BDC 0 0 1 rg 120 20 60 60 re f EMC";
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [paint], |_, page| {
+        page.resources().insert(Name(b"Properties")).dict().pair(Name(b"A"), red).pair(Name(b"B"), blue);
+    })?;
+    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"OCProperties"), properties);
+    let document = Document::new(pdf.finish(), None)?;
     let extracted = paths(&document, [0], None, TOLERANCE)?;
     let [page] = extracted.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!(page.elements, []);
@@ -123,7 +123,8 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
 #[test]
 fn extract_attributes_reader_errors_to_original_page_indices() -> Result<(), Failure> {
     let doc = raw_pdf([b"", b""])?;
-    let refused = extract(&doc, [1, 0, 1], |_, index| Err::<(), _>(PdfError::Numbering(index)));
+    let requested = [1, 0, 1];
+    let refused = extract(&doc, requested, |_, index| Err::<(), _>(PdfError::Numbering(index)));
     assert_matches!(
         refused,
         Err(PdfError::Refused(errors)) if matches!(errors.as_ref(), [
@@ -132,5 +133,7 @@ fn extract_attributes_reader_errors_to_original_page_indices() -> Result<(), Fai
             (Subject::Page(1), PdfError::Numbering(1))
         ])
     );
+    let individual = page_results(&doc, requested, |_, index, _| Err::<(), _>(PdfError::Numbering(index)))?.map(|result| result.map_err(|error| (error.index, error.source))).collect::<Vec<_>>();
+    assert_matches!(individual.as_slice(), [Err((1, PdfError::Numbering(1))), Err((0, PdfError::Numbering(0))), Err((1, PdfError::Numbering(1)))]);
     Ok(())
 }

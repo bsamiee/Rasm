@@ -5,7 +5,7 @@ use bounded_integer::BoundedU16;
 use itertools::{Itertools as _, iproduct};
 use manifold_rust::types::{Error, OpType};
 use meshopt::SimplifyVertex;
-use nalgebra::{Affine3, Isometry3, Point2, Translation3, Vector3};
+use nalgebra::{Isometry3, Point2, Translation3, Vector3};
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
@@ -112,8 +112,8 @@ fn faces([rings, longitude]: [u32; 2]) -> u64 { 2 * u64::from(rings) * u64::from
 
 fn sphere([rings, longitude]: [u32; 2], seam: Option<f64>) -> TriMesh {
     let columns = longitude + u32::from(seam.is_some());
-    let azimuths = (0..columns).map(|column| seam.filter(|_| column == longitude).map_or_else(|| TAU * f64::from(column) / f64::from(longitude), |gap| TAU - gap).sin_cos()).collect_vec();
-    let next = |column: u32| (column + 1) % columns;
+    let azimuths = (0..longitude).map(|column| TAU * f64::from(column) / f64::from(longitude)).chain(seam.map(|gap| TAU - gap)).map(f64::sin_cos).collect_vec();
+    let neighbors = (0..columns).circular_array_windows().take(longitude.strict_cast::<usize>());
     let index = |ring: u32, column: u32| 1 + ring * columns + column;
     let pole = |height| Vector::new(0.0, 0.0, height);
     let vertices = iter::once(pole(1.0))
@@ -123,12 +123,12 @@ fn sphere([rings, longitude]: [u32; 2], seam: Option<f64>) -> TriMesh {
         }))
         .chain(iter::once(pole(-1.0)))
         .collect();
-    let top = (0..longitude).map(|column| [0, index(0, column), index(0, next(column))]);
-    let sides = iproduct!(0..rings - 1, 0..longitude).flat_map(|(ring, column)| {
-        let [upper, next_upper, lower, next_lower] = [index(ring, column), index(ring, next(column)), index(ring + 1, column), index(ring + 1, next(column))];
+    let top = neighbors.clone().map(|[first, second]| [0, index(0, first), index(0, second)]);
+    let sides = iproduct!(0..rings - 1, neighbors.clone()).flat_map(|(ring, [first, second])| {
+        let [upper, next_upper, lower, next_lower] = [index(ring, first), index(ring, second), index(ring + 1, first), index(ring + 1, second)];
         [[upper, lower, next_upper], [next_upper, lower, next_lower]]
     });
-    let bottom = (0..longitude).map(|column| [1 + rings * columns, index(rings - 1, next(column)), index(rings - 1, column)]);
+    let bottom = neighbors.map(|[first, second]| [1 + rings * columns, index(rings - 1, second), index(rings - 1, first)]);
     must(TriMesh::new(vertices, top.chain(sides).chain(bottom).collect()))
 }
 
@@ -140,9 +140,7 @@ fn prism(profile: &[[f64; 2]], height: f64) -> Solid {
 
 fn cuboid([width, depth, height]: [f64; 3]) -> Solid { prism(&[[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]], height) }
 
-fn placed(solid: &Solid, [x, y, z]: [f64; 3]) -> Solid {
-    must(must(solid.transform(&Affine3::from_matrix_unchecked(Translation3::new(x, y, z).to_homogeneous()), None)).ok_or("placed solid collapsed"))
-}
+fn placed(solid: &Solid, [x, y, z]: [f64; 3]) -> Solid { must(must(solid.transform(&nalgebra::convert(Translation3::new(x, y, z)), None)).ok_or("placed solid collapsed")) }
 
 fn divided(solid: &Solid, divisions: u16) -> Solid {
     let count = must(BoundedU16::new(divisions).ok_or("refinement below two divisions"));
@@ -231,7 +229,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |tessellated| Decimation { mesh: sphere(tessellated, None), triangles: (faces(tessellated) / 10).strict_cast::<usize>() },
         |input| reduce(Reduction { triangles: input.triangles, .. }, |_| SimplifyVertex::None, &input.mesh),
         |input, output| {
-            let Reduced { mesh, error, pinched } = output.as_ref().or_refuse("reduction refused")?.as_ref().or_refuse("reduction collapsed")?;
+            let Reduced { mesh, error, pinched, .. } = output.as_ref().or_refuse("reduction refused")?.as_ref().or_refuse("reduction collapsed")?;
             let reduced = mesh.indices().len();
             Refused::unless((input.triangles - input.triangles / 500..=input.triangles).contains(&reduced), "reduced triangle count misses its target")?;
             Refused::unless((0.0..0.02).contains(error), "reduction error exceeds the sphere's chord deviation")?;
@@ -265,7 +263,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         [10_u32, 1_000],
         |count| Id::new("mesh-section", "sphere", Size::new(u64::from(count), "planes")),
         |count| Sections { solid: imported(&sphere([125, 200], None)), heights: (0..count).map(|index| (f64::from(index) + 0.387).mul_add(1.6 / f64::from(count), -0.8)).collect() },
-        |input| contours(&input.solid, &Isometry3::identity(), input.heights.iter().map(|&height| Contour::Section { height })),
+        |input| contours(&input.solid, &Isometry3::identity(), input.heights.iter().map(|&height| Contour::Section { height })).collect_vec(),
         |input, output| {
             Refused::equal(output.len(), input.heights.len(), "one section per plane")?;
             iter::zip(&input.heights, output)

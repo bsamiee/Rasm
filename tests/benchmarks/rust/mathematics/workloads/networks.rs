@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use criterion::Throughput;
+use indexmap::IndexMap;
 use itertools::{Either, Itertools as _, iproduct};
 use petgraph::algo::dijkstra;
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph, StableUnGraph};
@@ -13,7 +14,7 @@ use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_graphs::networks::NetworkError;
 use rasm_graphs::networks::centrality::{Centrality, geodesic};
 use rasm_graphs::networks::flows::{Flow, maximum};
-use rasm_graphs::networks::paths::{Catchment, Route, catchment, route};
+use rasm_graphs::networks::paths::{Catchment, Paths, Route, route};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
@@ -159,7 +160,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         },
     )
     .map(Case::pooled)
-    .chain(Case::new(
+    .chain(Case::stateful(
         GRIDS.into_iter().enumerate(),
         |(_, (rows, columns))| Id::new("catchment", "grid", Size::new((rows * columns).strict_cast::<u64>(), "nodes")),
         |(index, (rows, columns))| {
@@ -172,12 +173,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     Some(north[column])
                 })
                 .collect::<Vec<_>>();
-            (&GRAPH_GRIDS[index], columns, paths)
+            (Paths::new(&GRAPH_GRIDS[index]), columns, paths)
         },
-        |&(graph, ..)| catchment(graph, NodeIndex::new(0), |_| UNIT, |_, cost| cost, Catchment { .. }),
-        |(graph, columns, paths), reached| {
+        |(search, ..)| Ok::<_, NetworkError<NodeIndex, EdgeIndex>>(search.catchment(NodeIndex::new(0), |_| UNIT, |_, cost| cost, Catchment { .. })?.into_iter().collect::<IndexMap<_, _>>()),
+        |(_, columns, paths), reached| {
             let reached = reached.as_ref().or_refuse("catchment refused the origin")?;
-            Refused::equal(reached.len(), graph.node_count(), "every grid node is reached")?;
+            Refused::equal(reached.len(), paths.len(), "every grid node is reached")?;
             reached.iter().try_for_each(|(node, reach)| {
                 let (row, column) = (node.index() / columns, node.index() % columns);
                 let paths = paths[node.index()];

@@ -10,6 +10,7 @@ use krilla::error::KrillaError;
 use kurbo::{Affine, Line, Rect, Shape as _, Size, Vec2};
 use linebender_resource_handle::{Blob, FontData};
 use linesweeper::FillRule;
+use lopdf::content::Content;
 use lopdf::{Object, decode_text_string};
 use nonempty_collections::nev;
 use rasm_drawing::pages::{Destination, Layer, Link, Page};
@@ -110,16 +111,20 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
     let page = simple_page(Size::new(200.0, 150.0), vec![Layer { name: Arc::from("Art"), elements: vec![cmyk_fill, dashed_stroke], .. }])?;
     let document = author([page], base_options()?)?;
     let pdf = lopdf::Document::load_mem(document.bytes())?;
-    let forms = pdf
+    let names = ["k", "d", "SCN"];
+    let operators = pdf
         .objects
         .values()
         .filter_map(|object| match object {
             Object::Stream(stream) if has_name(&stream.dict, b"Subtype", b"Form") => Some(stream),
             _ => None,
         })
-        .map(|form| lopdf::content::Content::decode(&form.get_plain_content()?))
+        .map(|form| {
+            let bytes = form.get_plain_content()?;
+            Content::decode_iter(&bytes).filter(|operation| operation.as_ref().map_or(true, |operation| names.contains(&operation.operator.as_str()))).collect::<Result<Vec<_>, _>>()
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    let [cmyk_operator, dash, tint] = ["k", "d", "SCN"].try_map(|name| forms.iter().flat_map(|form| &form.operations).find(|op| op.operator == name).ok_or(Location::caller()))?;
+    let [cmyk_operator, dash, tint] = names.try_map(|name| operators.iter().flatten().find(|op| op.operator == name).ok_or(Location::caller()))?;
     let channels = cmyk_operator.operands.iter().map(Object::as_float_f64).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(channels.len(), 4);
     approx::assert_abs_diff_eq!(channels.as_slice(), &[0.2, 0.4, 0.6, 0.8][..], epsilon = 1.0e-5);
@@ -173,7 +178,7 @@ fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failu
     let page_two = simple_page(Size::new(90.0, 130.0), vec![filled_layer("Second".into(), [(Rect::new(20.0, 20.0, 60.0, 60.0), [0.2, 0.7, 0.3])])?])?;
     let options = Options { attachments: vec![attachment("spec.txt", b"attachment-body")], ..base_options()?.clone() };
     let document = author([page_one, page_two], &options)?;
-    let pdf = lopdf::Document::load_mem(document.bytes())?;
+    let pdf = document.structure()?;
     let pages = pdf.page_iter().collect::<Vec<_>>();
     assert_eq!(pages.len(), 2);
     assert_eq!(document.as_ref().pages().iter().map(hayro_syntax::page::Page::render_dimensions).collect::<Vec<_>>(), vec![(200.0, 150.0), (90.0, 130.0)]);
@@ -182,13 +187,13 @@ fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failu
     let action = annotations
         .iter()
         .filter(|annotation| annotation.has(b"A"))
-        .map(|annotation| annotation.get_deref(b"A", &pdf)?.as_dict())
+        .map(|annotation| annotation.get_deref(b"A", pdf)?.as_dict())
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .find(|action| has_name(action, b"S", b"URI"))
         .ok_or(Location::caller())?;
     assert_eq!(decode_text_string(action.get(b"URI")?)?, "https://example.invalid");
-    let destination = annotations.iter().find(|annotation| annotation.has(b"Dest")).ok_or(Location::caller())?.get_deref(b"Dest", &pdf)?.as_array()?;
+    let destination = annotations.iter().find(|annotation| annotation.has(b"Dest")).ok_or(Location::caller())?.get_deref(b"Dest", pdf)?.as_array()?;
     assert_eq!(destination[0].as_reference()?, pages[1]);
     let file = pdf
         .objects
@@ -199,7 +204,7 @@ fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failu
         })
         .ok_or(Location::caller())?;
     assert_eq!(decode_text_string(file.get(b"UF").or_else(|_| file.get(b"F"))?)?, "spec.txt");
-    let stream = file.get_deref(b"EF", &pdf)?.as_dict()?.get_deref(b"F", &pdf)?.as_stream()?;
+    let stream = file.get_deref(b"EF", pdf)?.as_dict()?.get_deref(b"F", pdf)?.as_stream()?;
     assert_eq!(stream.get_plain_content()?, b"attachment-body");
     assert_eq!(stream.dict.get(b"Subtype")?.as_name()?, b"text/plain");
     Ok(())

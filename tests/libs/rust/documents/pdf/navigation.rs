@@ -1,4 +1,5 @@
 use core::assert_matches;
+use core::panic::Location;
 
 use kurbo::{Rect, Size};
 use pdf_oxide::extractors::{PageLabelRange, PageLabelStyle};
@@ -30,11 +31,8 @@ fn label_formats_iso_styles_and_repeated_letter_tables(#[case] style: PageLabelS
 #[test]
 fn label_returns_none_for_empty_ranges_and_falls_back_before_first_range() {
     assert_eq!(label(&[], 0), None);
-    let ranges = vec![PageLabelRange::new(2).with_style(PageLabelStyle::AlphaUpper).with_start_value(1)];
-    assert_eq!(label(&ranges, 0).as_deref(), Some("1"));
-    assert_eq!(label(&ranges, 1).as_deref(), Some("2"));
-    assert_eq!(label(&ranges, 2).as_deref(), Some("A"));
-    assert_eq!(label(&ranges, 3).as_deref(), Some("B"));
+    let ranges = [PageLabelRange::new(2).with_style(PageLabelStyle::AlphaUpper).with_start_value(1)];
+    assert_eq!([0, 1, 2, 3].map(|page| label(&ranges, page)).each_ref().map(Option::as_deref), [Some("1"), Some("2"), Some("A"), Some("B")]);
 }
 
 #[test]
@@ -55,31 +53,26 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
 
     let read_back = read(&doc)?;
     assert_eq!(read_back.labels.len(), 2);
-    assert_eq!(label(&read_back.labels, 0).as_deref(), Some("i"));
-    assert_eq!(label(&read_back.labels, 1).as_deref(), Some("S-1"));
-    assert_eq!(label(&read_back.labels, 2).as_deref(), Some("S-2"));
-    assert_eq!(read_back.outline.len(), 1);
-    assert_eq!(read_back.outline[0].title, "Cover");
-    assert_eq!(read_back.outline[0].children.len(), 2);
-    assert_eq!(read_back.outline[0].children[0].title, "Sheet One");
-    assert_eq!(read_back.outline[0].children[1].title, "Sheet Two");
-    assert_matches!(read_back.outline[0].dest.as_ref(), Some(Destination::PageIndex(0)));
-    match read_back.outline[0].children[0].dest.as_ref().ok_or(core::panic::Location::caller())? {
-        Destination::Named(name) => assert_eq!(name, "S-1"),
-        Destination::PageIndex(index) => assert_eq!(*index, 1),
-    }
-    assert_matches!(read_back.outline[0].children[1].dest.as_ref(), Some(Destination::PageIndex(2)));
+    assert_eq!([0, 1, 2].map(|page| label(&read_back.labels, page)).each_ref().map(Option::as_deref), [Some("i"), Some("S-1"), Some("S-2")]);
+    let [cover] = read_back.outline.as_array::<1>().ok_or(Location::caller())?;
+    let [sheet_one, sheet_two] = cover.children.as_array::<2>().ok_or(Location::caller())?;
+    assert_eq!([cover, sheet_one, sheet_two].map(|item| item.title.as_str()), ["Cover", "Sheet One", "Sheet Two"]);
+    assert_matches!(
+        [cover, sheet_one, sheet_two].map(|item| item.dest.as_ref()),
+        [Some(Destination::PageIndex(0)), middle, Some(Destination::PageIndex(2))]
+            if matches!(middle, Some(Destination::PageIndex(1))) || matches!(middle, Some(Destination::Named(name)) if name == "S-1")
+    );
 
     let structure = lopdf::Document::load_mem(doc.bytes())?;
     let page_ids = structure.page_iter().collect::<Vec<_>>();
     let catalog = structure.catalog()?;
     let outlines = catalog.get_deref(b"Outlines", &structure)?.as_dict()?;
-    let cover = outlines.get_deref(b"First", &structure)?.as_dict()?;
-    let sheet_one = cover.get_deref(b"First", &structure)?.as_dict()?;
-    let sheet_two = sheet_one.get_deref(b"Next", &structure)?.as_dict()?;
-    assert_eq!(cover.get(b"Dest")?.as_array()?[0].as_reference()?, page_ids[0]);
-    assert_eq!(sheet_one.get(b"Dest")?.as_str()?, b"S-1");
-    assert_eq!(sheet_two.get(b"Dest")?.as_array()?[0].as_reference()?, page_ids[2]);
+    let root_entry = outlines.get_deref(b"First", &structure)?.as_dict()?;
+    let first_entry = root_entry.get_deref(b"First", &structure)?.as_dict()?;
+    let second_entry = first_entry.get_deref(b"Next", &structure)?.as_dict()?;
+    assert_eq!(root_entry.get(b"Dest")?.as_array()?[0].as_reference()?, page_ids[0]);
+    assert_eq!(first_entry.get(b"Dest")?.as_str()?, b"S-1");
+    assert_eq!(second_entry.get(b"Dest")?.as_array()?[0].as_reference()?, page_ids[2]);
     let tree = catalog.get_deref(b"Names", &structure)?.as_dict()?;
     let destinations = tree.get_deref(b"Dests", &structure)?.as_dict()?.get(b"Names")?.as_array()?;
     let (pairs, remainder) = destinations.as_chunks::<2>();

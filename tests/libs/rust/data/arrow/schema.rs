@@ -1,5 +1,4 @@
 use core::assert_matches;
-use std::sync::Arc;
 
 use arrow::datatypes::{DataType, Field, TimeUnit};
 use arrow::error::ArrowError;
@@ -39,7 +38,7 @@ fn quantity_column_field_encodes_si_dimensions_as_units_extension(#[case] field:
 
 #[rstest]
 #[case::uuid(ItemUuid::field("id"), Field::new("id", DataType::FixedSizeBinary(16), false).with_extension_type(Uuid))]
-#[case::timestamp(Timestamp::field("at"), Field::new("at", DataType::Timestamp(TimeUnit::Nanosecond, Some(Arc::from("UTC"))), false))]
+#[case::timestamp(Timestamp::field("at"), Field::new("at", DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())), false))]
 #[case::optional_uuid(<Option<ItemUuid>>::field("opt_id"), Field::new("opt_id", DataType::FixedSizeBinary(16), true).with_extension_type(Uuid))]
 #[case::optional_list(<Option<Vec<Option<ItemUuid>>>>::field("ids"), Field::new_list("ids", Field::new("item", DataType::FixedSizeBinary(16), true).with_extension_type(Uuid), true))]
 fn columns_preserve_name_storage_type_extension_and_nullability(#[case] found: Field, #[case] want: Field) {
@@ -48,7 +47,7 @@ fn columns_preserve_name_storage_type_extension_and_nullability(#[case] found: F
 
 #[test]
 fn nested_required_lists_keep_both_levels_non_nullable() {
-    let inner = Field::new("item", DataType::Timestamp(TimeUnit::Nanosecond, Some(Arc::from("UTC"))), false);
+    let inner = Field::new("item", DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into())), false);
     assert_eq!(<Vec<Vec<Timestamp>>>::field("times"), Field::new_list("times", Field::new_list("item", inner, false), false));
 }
 
@@ -68,10 +67,12 @@ fn units_extension_requires_metadata() {
 #[case::unix_epoch(0, 0)]
 #[case::submillisecond(999_999, 0)]
 #[case::millisecond(1_000_000, 1)]
-fn version_7_key_encodes_whole_milliseconds(#[case] nanos: i128, #[case] millis: u8) -> Result<(), Failure> {
+fn version_7_key_encodes_whole_milliseconds(#[case] nanos: i128, #[case] millis: u32) -> Result<(), Failure> {
     let uuid = Key::at::<ItemKind, _>(&ContextV7::new(), Timestamp::from_nanosecond(nanos)?)?.into_untyped_uuid();
-    assert_eq!(&uuid.as_bytes()[..6], &[0, 0, 0, 0, 0, millis]);
-    assert_eq!((uuid.get_version(), uuid.get_variant()), (Some(uuid::Version::SortRand), uuid::Variant::RFC4122));
+    assert_eq!(
+        (uuid.get_timestamp().map(|timestamp| timestamp.to_unix()), uuid.get_version(), uuid.get_variant()),
+        (Some((0, millis * 1_000_000)), Some(uuid::Version::SortRand), uuid::Variant::RFC4122),
+    );
     Ok(())
 }
 
@@ -87,13 +88,12 @@ fn version_7_keys_order_strictly_with_increasing_timestamps(
     #[strategy = 0_i64..2_000_000_000_000_i64] start: i64,
     #[strategy = 1_i64..100_000_000_i64] offset: i64,
 ) -> proptest::test_runner::TestCaseResult {
-    let first = Timestamp::from_millisecond(start)?;
-    let second = Timestamp::from_millisecond(start + offset)?;
+    let millis = [start, start + offset];
     let context = ContextV7::new();
-    let earlier = Key::at::<ItemKind, _>(&context, first)?;
-    let later = Key::at::<ItemKind, _>(&context, second)?;
-    prop_assert_eq!(&earlier.as_bytes()[..6], &start.to_be_bytes()[2..], "timestamp: {}", start);
-    prop_assert_eq!(&later.as_bytes()[..6], &(start + offset).to_be_bytes()[2..], "timestamp: {}", start + offset);
+    let keys = millis.try_map(Timestamp::from_millisecond)?.try_map(|at| Key::at::<ItemKind, _>(&context, at))?;
+    let encoded = millis.map(i64::to_be_bytes);
+    prop_assert_eq!(keys.each_ref().map(|key| &key.as_bytes()[..6]), encoded.each_ref().map(|bytes| &bytes[2..]), "timestamps: {:?}", millis);
+    let [earlier, later] = keys;
     prop_assert!(earlier.as_bytes() < later.as_bytes(), "{earlier} < {later}");
     Ok(())
 }

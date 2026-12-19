@@ -13,7 +13,7 @@ use proptest::prop_oneof;
 use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state_machine};
 use rasm_graphs::dependencies::{DependencyError, Inputs, Refusal, connect, disconnect, evaluation, remove};
 
-use crate::Failure;
+use crate::{Failure, from_parts};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -73,61 +73,56 @@ impl ReferenceStateMachine for ModelRef {
     }
 }
 
-struct LiveGraph {
-    eval: Acyclic<StableDiGraph<usize, usize>>,
-    handles: Vec<NodeIndex>,
-    edge_ids: BTreeMap<usize, EdgeIndex>,
-}
-
-impl LiveGraph {
-    fn snapshot_edges(&self) -> BTreeSet<(usize, usize, usize)> { self.eval.edge_references().map(|edge| (edge.source().index(), edge.target().index(), *edge.weight())).collect() }
-}
-
 struct GraphHarness;
 
 impl StateMachineTest for GraphHarness {
-    type SystemUnderTest = LiveGraph;
+    type SystemUnderTest = Acyclic<StableDiGraph<usize, usize>>;
     type Reference = ModelRef;
 
     #[expect(clippy::expect_used, reason = "StateMachineTest::init_test is infallible and constructs an edgeless acyclic graph")]
-    fn init_test(_: &GraphModel) -> Self::SystemUnderTest {
-        let mut graph = StableDiGraph::new();
-        let handles = Vec::from_fn(6, |node| graph.add_node(node));
-        let eval = evaluation(graph).expect("edgeless graph is acyclic");
-        LiveGraph { eval, handles, edge_ids: BTreeMap::new() }
-    }
+    fn init_test(ref_state: &GraphModel) -> Self::SystemUnderTest { evaluation(from_parts(ref_state.nodes.iter().copied(), [])).expect("edgeless graph is acyclic") }
 
     fn apply(mut state: Self::SystemUnderTest, _: &GraphModel, transition: Step) -> Self::SystemUnderTest {
+        let absent = |graph: &Self::SystemUnderTest, weight| graph.edge_weights().all(|&live| live != weight);
         match transition {
             Step::Connect { edges, inputs } => {
-                let before_edges = state.snapshot_edges();
-                let batch = edges.iter().map(|&(source, target, id)| (state.handles[source], state.handles[target], id));
-                match connect(&mut state.eval, batch, inputs) {
+                let snapshot =
+                    |graph: &Self::SystemUnderTest| graph.edge_references().map(|edge| (edge.id(), (edge.source().index(), edge.target().index(), *edge.weight()))).collect::<BTreeMap<_, _>>();
+                let before_edges = snapshot(&state);
+                let batch = edges.iter().map(|&(source, target, id)| (NodeIndex::new(source), NodeIndex::new(target), id));
+                match connect(&mut state, batch, inputs) {
                     Ok(connected) => {
-                        connected.replaced.into_iter().for_each(|(_, _, id)| _ = state.edge_ids.remove(&id));
-                        state.edge_ids.extend(iter::zip(edges, connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
+                        assert!(
+                            iter::zip(&edges, &connected.added).all(|(&(source, target, weight), &id)| {
+                                state.edge_weight(id) == Some(&weight) && state.edge_endpoints(id) == Some((NodeIndex::new(source), NodeIndex::new(target)))
+                            })
+                        );
+                        assert_eq!(connected.added.len(), edges.len());
+                        assert!(connected.replaced.into_iter().all(|(_, _, removed)| absent(&state, removed)));
                     }
-                    Err(DependencyError::Cycle { .. } | DependencyError::Refused { .. }) => assert_eq!(state.snapshot_edges(), before_edges, "failed connect rolls back completely"),
+                    Err(DependencyError::Cycle { .. } | DependencyError::Refused { .. }) => assert_eq!(snapshot(&state), before_edges, "failed connect rolls back completely"),
                 }
             }
-            Step::Disconnect(index) =>
-                if let Some((&id, &edge_index)) = state.edge_ids.iter().nth(index) {
-                    let removed = disconnect(&mut state.eval, [edge_index]);
+            Step::Disconnect(index) => {
+                let edge = state.edge_references().sorted_unstable_by_key(|edge| *edge.weight()).nth(index).map(|edge| edge.id());
+                if let Some(edge) = edge {
+                    let removed = disconnect(&mut state, [edge]);
                     assert_eq!(removed.len(), 1, "existing edge disconnects once");
-                    state.edge_ids.remove(&id);
-                },
+                }
+            }
             Step::Remove(node) =>
-                if let Some((_, incident)) = remove(&mut state.eval, state.handles[node]) {
-                    incident.into_iter().for_each(|(_, _, id)| _ = state.edge_ids.remove(&id));
+                if let Some((weight, incident)) = remove(&mut state, NodeIndex::new(node)) {
+                    assert_eq!(weight, node);
+                    assert!(incident.into_iter().all(|(_, _, removed)| absent(&state, removed)));
                 },
         }
         state
     }
 
     fn check_invariants(state: &Self::SystemUnderTest, ref_state: &GraphModel) {
-        let live_nodes: BTreeSet<usize> = state.eval.node_indices().map(NodeIndex::index).collect();
+        let live_nodes: BTreeSet<usize> = state.node_indices().map(NodeIndex::index).collect();
         assert_eq!(live_nodes, ref_state.nodes, "node set matches reference model");
-        let live_edges: BTreeMap<usize, (usize, usize)> = state.eval.edge_references().map(|edge| (*edge.weight(), (edge.source().index(), edge.target().index()))).collect();
+        let live_edges: BTreeMap<usize, (usize, usize)> = state.edge_references().map(|edge| (*edge.weight(), (edge.source().index(), edge.target().index()))).collect();
         assert_eq!(live_edges, ref_state.edges, "edge set matches reference model");
     }
 }
