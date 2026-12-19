@@ -13,7 +13,7 @@
         "artifactsPath": { "type": "string", "minLength": 1, "description": "Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or the workspace artifacts directory" },
         "gpuBackend": { "type": "string", "enum": ["auto", "metal", "vulkan", "opengl"], "description": "Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)" },
         "timeout": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Session timeout in seconds passed to the script of the support package" },
-        "debugCycles": { "type": "boolean", "description": "Pass --debug-cycles to Blender for Cycles timing and memory metrics" },
+        "debugCycles": { "type": "boolean", "description": "Capture Blender Cycles timing and render progress logs" },
         "smoke": { "type": "boolean", "description": "Runs every benchmark of the workspace once and reports it with no comparison" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a benchmark comparison measures as its base, defaulting to the nx.json base" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment" },

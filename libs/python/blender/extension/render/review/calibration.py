@@ -1,4 +1,4 @@
-"""Chart calibration: a scene's pairing of a sampled source chart with reference values or a second image's chart, its fit, and the fit written as a shader matrix node or as forward and inverse LUT and transform files, beside the actions a consumer adds."""
+"""Chart calibration: scene pairing of a sampled source chart with reference values or a second image's chart, shader matrix splice, and LUT/transform exports."""
 
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -15,7 +15,7 @@ import PyOpenColorIO
 
 from rasm.imaging.color.calibration import Calibration, Colors
 from rasm.imaging.color.luts import LutOutput
-from rasm.records import Fault, joined, Outcome
+from rasm.records import Fault, joined, label, Outcome
 
 from ...commands.invocations import Save
 from ...commands.operators import Answer, Call, Done, Empty, Operator, ReportEntry
@@ -26,17 +26,17 @@ from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import rooted
 from ...data.rna.properties import Callbacks, choices, enum_choices
 from ...data.rna.snapshots import Snapshot
-from ...scene._materials import color_matrix
+from ...scene.materials import color_matrix
 from ...settings.attachments import Attachment
-from ...ui._layout.members import Member
-from ...ui._layout.rows import grouped, Layout, OperatorButton, Property, RowContent
-from ...ui._layout.sections import Section
-from ...ui._layout.values import Store
-from ...ui._screens.areas import NodeEditing
-from .._color.luts import Baking, extension, FORMATS, output, Writing
-from .._compositor.editing import inserted
-from .charts import Need, PlacedChart
-from .editing import ChartEditing
+from ...ui.layout.members import Member
+from ...ui.layout.rows import grouped, Layout, OperatorButton, Property, RowContent
+from ...ui.layout.sections import Section
+from ...ui.layout.values import Store
+from ...ui.screens.areas import NodeEditing
+from ..color.luts import Baking, extension, FORMATS, output, Writing
+from ..compositor.workspace import inserted
+from .scopes import Need, PlacedChart
+from .viewer import ChartEditing
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -50,8 +50,8 @@ class Aim(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_KEY: Final = "chart_calibration"
-_DIRECTIONS: Final = (PyOpenColorIO.TRANSFORM_DIR_FORWARD, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
+KEY: Final = "chart_calibration"
+DIRECTIONS: Final = (PyOpenColorIO.TRANSFORM_DIR_FORWARD, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ class Calibrating(bpy.types.PropertyGroup):
         bpy.props.EnumProperty(
             name="Direction",
             description="Source to target or back",
-            items=choices((PyOpenColorIO.TransformDirectionToString(direction), bpy.path.display_name(PyOpenColorIO.TransformDirectionToString(direction)), "") for direction in _DIRECTIONS),
+            items=choices((PyOpenColorIO.TransformDirectionToString(direction), label(PyOpenColorIO.TransformDirectionToString(direction)), "") for direction in DIRECTIONS),
         ),
     ]
     gain: Annotated[bool, bpy.props.BoolProperty(name="Keep Gain", description="Fold exposure gain into transform")]
@@ -194,8 +194,8 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             clamp = (PyOpenColorIO.RangeTransform(minInValue=0.0, maxInValue=1.0, minOutValue=0.0, maxOutValue=1.0),) if chosen.clamped else ()
             wanted = PyOpenColorIO.TransformDirectionFromString(chosen.direction)
             return written.written({
-                destination: PyOpenColorIO.GroupTransform(transforms=[PyOpenColorIO.GroupTransform([calibration.transform], direction=_DIRECTIONS[0] if each == wanted else _DIRECTIONS[1]), *clamp])
-                for each, destination in zip(_DIRECTIONS, call.paths, strict=True)
+                destination: PyOpenColorIO.GroupTransform(transforms=[PyOpenColorIO.GroupTransform([calibration.transform], direction=DIRECTIONS[0] if each == wanted else DIRECTIONS[1]), *clamp])
+                for each, destination in zip(DIRECTIONS, call.paths, strict=True)
             })
 
         return self.fitting(call).bind(
@@ -213,7 +213,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @staticmethod
     def sided(path: Path, _properties: Baking | Writing) -> tuple[Path, ...]:
         """Returns the forward and inverse destinations beside a chosen path."""
-        return tuple(path.with_stem(f"{path.stem}_{PyOpenColorIO.TransformDirectionToString(direction)}") for direction in _DIRECTIONS)
+        return tuple(path.with_stem(f"{path.stem}_{PyOpenColorIO.TransformDirectionToString(direction)}") for direction in DIRECTIONS)
 
     @cached_property
     def inserting(self) -> Operator[Empty]:
@@ -235,7 +235,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def section(self) -> Section[Calibrating]:
         """Image editor calibration section: the shown image's chart, the consumer's actions and the file commands, then the scene's calibration fields."""
         return Section(
-            key=_KEY,
+            key=KEY,
             rows=(*self.charts.rows, Layout(rows=(*self.actions, OperatorButton(target=self.baking), OperatorButton(target=self.writing)), container=Some(grouped))),
             store=Some(Store(attachment=self.calibrations)),
         )
@@ -243,8 +243,8 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def node_section(self) -> Section:
         """Node editor matrix splice section, inactive outside an editable shader tree."""
         return Section(
-            key=f"{_KEY}_node",
-            title=Some(bpy.path.display_name(_KEY)),
+            key=f"{KEY}_node",
+            title=Some(label(KEY)),
             rows=(*(Property(target=Member(root=self.calibrations, path=(name,))) for name in ("source", "direction")), OperatorButton(target=self.inserting)),
             condition=Some(self.shader),
         )

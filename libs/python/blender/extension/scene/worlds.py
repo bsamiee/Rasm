@@ -238,9 +238,9 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
             .or_else_with(lambda: row.found(identity, of=predecessor) if row.single else NOTHING)
             .map(lambda world: displayed(attached, world))
             .default_with(
-                lambda: kept_block(
-                    catch(bpy.data.worlds.new, exception=RuntimeError)(f"{scene.name} {label(row.key)}").map_error(partial(Fault.of, HostReason.REFUSED, row.key)), emptied
-                ).bind(lambda world: row.owned(identity, world, of=predecessor, filled=lambda world: displayed(attached, world), scope=scope))
+                lambda: kept_block(catch(bpy.data.worlds.new, exception=RuntimeError)(f"{scene.name} {label(row.key)}").map_error(partial(Fault.of, HostReason.REFUSED, row.key)), emptied).bind(
+                    lambda world: row.owned(identity, world, of=predecessor, filled=lambda world: displayed(attached, world), scope=scope)
+                )
             )
         )
     )

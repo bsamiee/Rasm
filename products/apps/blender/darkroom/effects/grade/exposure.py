@@ -9,30 +9,18 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.data import Animation, id_path, Identity, Keys, sampled
-from rasm.blender.nodes import Expr, Interface, InterfacePanel, math, mixed, Noise, rgba, Socket, Term, where, xyz
-from rasm.blender.render import (
-    bilateral,
-    BLEND,
-    CLOCK,
-    Clock,
-    clocked,
-    CompositorEffect,
-    CompositorRecord,
-    Enabled,
-    entered,
-    entry_input,
-    EXPOSURE,
-    GraphInputs,
-    luminance,
-    Mix,
-    OPACITY,
-    origin,
-    precise,
-    READ,
-    SEED,
-    timing,
-)
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.animation import Animation, Keys, sampled
+from rasm.blender.data.rna.paths import id_path
+from rasm.blender.nodes.graph import Expr, math, mixed, rgba, Term, where, xyz
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.textures import Noise
+from rasm.blender.render.color.spaces import EXPOSURE
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Enabled, entered, entry_input, GraphInputs, Mix, path_key, precise
+from rasm.blender.render.compositor.filters import bilateral
+from rasm.blender.render.compositor.geometry import BLEND, luminance, OPACITY
+from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.workspace import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.images import ImageFile
@@ -43,16 +31,16 @@ from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 LATER: Final = Socket(key="later_gain", kind=bpy.types.NodeSocketFloat, description="Product of later render-enabled exposure gains mixed by opacity", hide_in_modifier=True, default_value=1.0)
 STOPS: Final = Socket(key="stops", kind=bpy.types.NodeSocketFloat, description="Gain in stops, each stop doubling light", min_value=EXPOSURE.hard_min, max_value=EXPOSURE.hard_max)
-_AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Largest signed variation in stops", min_value=-32.0, max_value=32.0, default_value=0.05)
-_RATE: Final = Socket(key="rate", kind=bpy.types.NodeSocketFloat, description="Lamp evolution in noise cells per clock unit", min_value=0.0, default_value=2.5)
-_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=24.0))
-_BLACK: Final = Socket(key="black", kind=bpy.types.NodeSocketFloat, description="Scene-linear value mapping to 0")
-_WHITE: Final = Socket(key="white", kind=bpy.types.NodeSocketFloat, description="Stops from black point to the value mapping to 1", min_value=EXPOSURE.hard_min, max_value=EXPOSURE.hard_max)
-_HIGHLIGHTS: Final = Socket(key="highlights", kind=bpy.types.NodeSocketFloatFactor, description="Base contrast above middle gray, 0 flat", default_value=1.0)
-_SHADOWS: Final = Socket(key="shadows", kind=bpy.types.NodeSocketFloatFactor, description="Base contrast below middle gray, 0 flat", default_value=1.0)
-_CLARITY: Final = Socket(key="clarity", kind=bpy.types.NodeSocketFloat, description="Detail scale about base", min_value=1.0, max_value=2.2, default_value=1.0)
-_SMOOTHING: Final = Socket(key="smoothing", kind=bpy.types.NodeSocketFloatFactor, description="Share of the wide blur in the base", default_value=0.6)
-_REACH: Final = Socket(key="reach", kind=bpy.types.NodeSocketFloatFactor, description="Wide blur radius over greater frame side", default_value=0.25)
+AMPLITUDE: Final = Socket(key="amplitude", kind=bpy.types.NodeSocketFloat, description="Largest signed variation in stops", min_value=-32.0, max_value=32.0, default_value=0.05)
+LAMP_RATE: Final = Socket(key="rate", kind=bpy.types.NodeSocketFloat, description="Lamp evolution in noise cells per clock unit", min_value=0.0, default_value=2.5)
+LAMP_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=24.0))
+BLACK: Final = Socket(key="black", kind=bpy.types.NodeSocketFloat, description="Scene-linear value mapping to 0")
+WHITE: Final = Socket(key="white", kind=bpy.types.NodeSocketFloat, description="Stops from black point to the value mapping to 1", min_value=EXPOSURE.hard_min, max_value=EXPOSURE.hard_max)
+HIGHLIGHTS: Final = Socket(key="highlights", kind=bpy.types.NodeSocketFloatFactor, description="Base contrast above middle gray, 0 flat", default_value=1.0)
+SHADOWS: Final = Socket(key="shadows", kind=bpy.types.NodeSocketFloatFactor, description="Base contrast below middle gray, 0 flat", default_value=1.0)
+CLARITY: Final = Socket(key="clarity", kind=bpy.types.NodeSocketFloat, description="Detail scale about base", min_value=1.0, max_value=2.2, default_value=1.0)
+SMOOTHING: Final = Socket(key="smoothing", kind=bpy.types.NodeSocketFloatFactor, description="Share of the wide blur in the base", default_value=0.6)
+REACH: Final = Socket(key="reach", kind=bpy.types.NodeSocketFloatFactor, description="Wide blur radius over greater frame side", default_value=0.25)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -72,9 +60,9 @@ class Flicker(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Exposes the entry color by the signed noise wave scaled to the amplitude in stops."""
-        phase = clocked(shell.input, _CLOCK) * shell.input(_RATE) + origin(shell.input(SEED), float(stream(Flicker)))["X"]
+        phase = clocked(shell.input, LAMP_CLOCK) * shell.input(LAMP_RATE) + origin(shell.input(SEED), float(stream(Flicker)))["X"]
         wave = Noise(noise_dimensions="1D", scale=1.0).node((0.0, 0.0, 0.0), phase)
-        return Ok(exposed(shell.color, math("MULTIPLY_ADD", wave, 2.0, -1.0) * shell.input(_AMPLITUDE)))
+        return Ok(exposed(shell.color, math("MULTIPLY_ADD", wave, 2.0, -1.0) * shell.input(AMPLITUDE)))
 
     requested = staticmethod(precise)
 
@@ -86,7 +74,7 @@ class Levels(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Subtracts the coverage-weighted black point and lowers by the white span in stops."""
         color = shell.color
-        return Ok(exposed(color - shell.input(_BLACK) * color["Alpha"], -shell.input(_WHITE)))
+        return Ok(exposed(color - shell.input(BLACK) * color["Alpha"], -shell.input(WHITE)))
 
 
 class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
@@ -95,7 +83,7 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Scales the straight stage input by its local gain about the base, detail scaled by clarity, alpha unchanged."""
-        highlights, shadows, clarity, smoothing, reach = map(shell.input, (_HIGHLIGHTS, _SHADOWS, _CLARITY, _SMOOTHING, _REACH))
+        highlights, shadows, clarity, smoothing, reach = map(shell.input, (HIGHLIGHTS, SHADOWS, CLARITY, SMOOTHING, REACH))
         source, frame, gray = shell.color, shell.space, float(numpy.log2(GRAY))
         alpha = source["Alpha"]
 
@@ -119,7 +107,7 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
 # --- [GAIN]
 
 
-def _products(identity: Identity, held: Iterable[bpy.types.SceneCompositorEffect], frames: tuple[float, ...], *, enabled: Enabled = Enabled.RENDER) -> Outcome[NDArray[numpy.float64]]:
+def products(identity: Identity, held: Iterable[bpy.types.SceneCompositorEffect], frames: tuple[float, ...], *, enabled: Enabled = Enabled.RENDER) -> Outcome[NDArray[numpy.float64]]:
     """Products over frames of the held Exposure entries' gains, each mixed by its opacity and enable flag."""
 
     def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[float, ...], ...]]:
@@ -143,13 +131,13 @@ def later(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneComp
     return combined(
         lambda path, source: (Animation(path=(*path, "value"), source=Keys(points=tuple(zip(frames, map(float, source))))),),
         entry_input(identity, entry, LATER).bind(lambda held: id_path(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
-        _products(identity, (held for held in exposure.entries(identity, scene) if held in following), frames),
+        products(identity, (held for held in exposure.entries(identity, scene) if held in following), frames),
     )
 
 
 def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:
     """Returns the stops of the Exposure entries' opacity-weighted gains under an enable flag at the current frame, zero without an entry."""
-    return _products(identity, exposure.entries(identity, scene), (scene.frame_current_final,), enabled=enabled).map(lambda product: float(numpy.log2(product[0])))
+    return products(identity, exposure.entries(identity, scene), (scene.frame_current_final,), enabled=enabled).map(lambda product: float(numpy.log2(product[0])))
 
 
 # --- [LEVELS]
@@ -162,7 +150,7 @@ def auto_levels(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.Sc
             samples
             .extent()
             .filter(lambda extent: extent.white > extent.low)
-            .map(lambda extent: entered(identity, entry, {_BLACK.key: extent.low, _WHITE.key: float(numpy.log2(extent.white - extent.low))}))
+            .map(lambda extent: entered(identity, entry, {BLACK.key: extent.low, WHITE.key: float(numpy.log2(extent.white - extent.low))}))
             .default_value(Ok(False))
         )
     )
@@ -178,10 +166,44 @@ def exposed(color: Term, stops: Term) -> Expr:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-exposure: Final = CompositorEffect(record=Exposure, interface=Interface(inputs=(STOPS,)), pointwise=True)
-flicker: Final = CompositorEffect(record=Flicker, interface=Interface(inputs=(SEED, _AMPLITUDE, _RATE), panels=(_CLOCK,)), pointwise=True, derives=(timing,))
-levels: Final = CompositorEffect(record=Levels, interface=Interface(inputs=(_BLACK, _WHITE)), pointwise=True, registers=(READ.measuring(auto_levels, icon=Some("SEQ_HISTOGRAM")),))
-local_exposure: Final = CompositorEffect(record=LocalExposure, mix=Mix.STRAIGHT, interface=Interface(inputs=(_HIGHLIGHTS, _SHADOWS, _CLARITY, _SMOOTHING, _REACH)))
+exposure: Final = CompositorEffect(
+    record=Exposure,
+    interface=Interface(inputs=(STOPS,)),
+    pointwise=True,
+    scale=EffectScale.BROAD,
+    synonyms=("exposure", "stops", "ev", "brightness", "brighten", "darken", "gain", "exposure compensation"),
+    main=path_key(STOPS),
+    usual=(-2.0, 2.0),
+)
+flicker: Final = CompositorEffect(
+    record=Flicker,
+    interface=Interface(inputs=(SEED, AMPLITUDE, LAMP_RATE), panels=(LAMP_CLOCK,)),
+    pointwise=True,
+    derives=(timing,),
+    scale=EffectScale.BROAD,
+    synonyms=("flicker", "lamp flicker", "strobe", "pulse", "unstable light", "light variation", "candle"),
+    main=path_key(AMPLITUDE),
+    usual=(0.02, 0.3),
+)
+levels: Final = CompositorEffect(
+    record=Levels,
+    interface=Interface(inputs=(BLACK, WHITE)),
+    pointwise=True,
+    registers=(READ.measuring(auto_levels, icon=Some("SEQ_HISTOGRAM")),),
+    scale=EffectScale.BROAD,
+    synonyms=("levels", "auto levels", "black point", "white point", "input levels", "stretch", "range"),
+    main=path_key(WHITE),
+    usual=(-1.0, 3.0),
+)
+local_exposure: Final = CompositorEffect(
+    record=LocalExposure,
+    mix=Mix.STRAIGHT,
+    interface=Interface(inputs=(HIGHLIGHTS, SHADOWS, CLARITY, SMOOTHING, REACH)),
+    scale=EffectScale.BROAD,
+    synonyms=("local exposure", "tone mapping", "local contrast", "shadows highlights", "dynamic range", "hdr", "clarity", "compress highlights"),
+    main=path_key(HIGHLIGHTS),
+    usual=(0.4, 1.0),
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

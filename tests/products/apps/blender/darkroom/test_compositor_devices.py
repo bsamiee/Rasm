@@ -18,7 +18,7 @@ from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_STACKS = (
+STACKS = (
     pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: 0.75}), (catalog.primary, None), (catalog.white_balance, None), (catalog.curves, None)), id="stack=pointwise-grade"),
     pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: -0.5}), (catalog.neutral, None), (catalog.formation, None)), id="stack=tone-formation"),
 )
@@ -105,7 +105,7 @@ def test_metalrt_selects_compatible_devices_and_restores_settings(scene: bpy.typ
     assert scene.render.threads == 3
 
 
-@pytest.mark.parametrize("stack", _STACKS)
+@pytest.mark.parametrize("stack", STACKS)
 def test_gpu_compositor_matches_cpu_compositor(
     darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stack: Callable[[SimpleNamespace, str], tuple[tuple[object, Mapping[object, object] | None], ...]]
 ) -> None:

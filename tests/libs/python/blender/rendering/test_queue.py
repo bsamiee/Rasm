@@ -22,6 +22,7 @@ from rasm.records import Outcome, Reason, RecordFile
 from rasm.rendering.batch import supervision
 from rasm.rendering.batch.queue import Ending, Frames, FrameTime, Job, Liveness, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
 from rasm.rendering.batch.supervision import cleared, HostCommands, LocalMachine, Run, RunFile
+from rasm.rendering.errors import RenderReason
 from rasm.testing import refused, settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -133,9 +134,9 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(loca
         assert ready.wait(10), host.folder
         active = settled(records.read())
         assert host.active(queue.stem)
-        assert len(refused(supervision.supervise(run, queue, host, interval), Reason.UNMET)) == 1
-        assert len(refused(run.started(queue, host), Reason.UNMET)) == 1
-        assert len(refused(supervision.shutdown_cancelled(active), Reason.ABSENT)) == 1
+        assert len(refused(supervision.supervise(run, queue, host, interval), RenderReason.LOCKED)) == 1
+        assert len(refused(run.started(queue, host), RenderReason.LOCKED)) == 1
+        assert len(refused(supervision.shutdown_cancelled(active), RenderReason.UNREACHABLE)) == 1
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
         assert _exchange(port, msgspec.json.encode((uuid4(), "stop")) + b"\n") == b"0"
@@ -147,7 +148,7 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(loca
 
     assert cancelled.ending is Ending.CANCELLED
     assert tuple(mark.frame for mark in cancelled.marks) == (7,)
-    refused(supervision.stop(active), Reason.ABSENT)
+    refused(supervision.stop(active), RenderReason.UNREACHABLE)
     assert receipt.read_bytes() == b"private receipt"
     hold.unlink()
     resumed = settled(supervision.supervise(run, queue, host, interval))
@@ -381,7 +382,7 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(local_qu
         assert active.ending is Ending.SUCCEEDED
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
-        refused(supervision.stop(active), Reason.ABSENT)
+        refused(supervision.stop(active), RenderReason.UNREACHABLE)
         assert _exchange(port, msgspec.json.encode((attempt, "probe")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((attempt, "stop")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((uuid4(), "cancel_shutdown")) + b"\n") == b"0"
@@ -389,7 +390,7 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(local_qu
         progress = settled(outcomes.get(timeout=5))
 
     assert progress.ending is Ending.SUCCEEDED
-    refused(supervision.shutdown_cancelled(progress), Reason.ABSENT)
+    refused(supervision.shutdown_cancelled(progress), RenderReason.UNREACHABLE)
     assert not calls
 
 

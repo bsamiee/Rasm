@@ -24,6 +24,7 @@ from rasm.rendering.batch.queue import Job
 from ...data.lifecycle.identity import Identity
 from ...scene.cameras import render_views
 from ..layers.passes import used
+from ..outputs.formats import OutputFormat
 from ..outputs.framing import Framing
 from .execution import Engine, Tile
 from .planning import neighbors, Temporal, TemporalPlane
@@ -160,12 +161,8 @@ def raw_flags(scene: bpy.types.Scene, *, vectors: bool, depth: bool = False) -> 
     """Enables 32-bit raw passes (combined, vector, optional depth) and non-interleaved multi-part EXR while preserving delivery settings."""
     with ExitStack() as scope:
         flags = ("use_pass_combined", *(("use_pass_vector",) if vectors else ()), *(("use_pass_z",) if depth else ()))
-        settings = scene.render.image_settings
-        scope.callback(setattr, settings, "use_exr_interleave", settings.use_exr_interleave)
-        scope.callback(setattr, settings, "color_depth", settings.color_depth)
-        settings.use_exr_interleave = False
-        if vectors or depth:
-            settings.color_depth = "32"
+        exr_format = OutputFormat(media_type="MULTI_LAYER_IMAGE", file_format="OPEN_EXR_MULTILAYER", color_depth="32", use_exr_interleave=False)
+        _ = scope.enter_context(exr_format.held(scene.render.image_settings))
 
         def enabled(pair: tuple[bpy.types.ViewLayer, str], /) -> None:
             layer, flag = pair

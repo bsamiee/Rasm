@@ -1,10 +1,10 @@
-"""Darkroom color tools (`looks`, `luts`, `response`) and review tools (`calibration`, `metering`, `results`)."""
+"""Darkroom color tools (`stock`, `looks`, lifted `luts` and `ToneResponse`), interface readouts, and review tools (`proof`, `calibration`, `metering`, `results`)."""
 
 from pathlib import Path
 from types import SimpleNamespace
 
 import bpy
-from expression import NOTHING, Ok, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -19,14 +19,14 @@ from rasm.testing.arrays import uniform_rgba
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [LOOKS]
+# --- [LOOKS_AND_STOCK]
 
 
 def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_character(
     darkroom: SimpleNamespace, call_op: CallOp, ocio_config: PyOpenColorIO.Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Installed film views preserve the gray ramp and each stock's color character after OCIO reload."""
-    install = darkroom.render.ConfigInstall()
+    """Installed film views and runtime `apply_film_stock` preserve the gray ramp and each stock's color character."""
+    install = darkroom.looks.film_install
     monkeypatch.setenv("BLENDER_USER_DATAFILES", str(tmp_path))
     folder = install.folder.resolve()
     assert folder.parent == tmp_path.resolve(), folder
@@ -61,6 +61,38 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
     assert float(mid_silver.mean()) < float(mid_default.mean())
 
 
+def test_stock_curated_looks_proof_stepping_and_runtime_film_stock(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, call_op: CallOp) -> None:
+    """Curated 12-look catalog omits Rhino Filmic, authors distinct Cyanotype/Newsprint/Dusk/Film 500T recipes, `apply_film_stock` works without restart, and `Stepped` enforces domain bounds."""
+    expected = ("Daylight", "Overcast", "Dusk", "Night", "Film 500T", "Monochrome", "Cyanotype", "Newsprint", "High Key", "Archival Print", "Warm Plaster", "Cool Steel")
+    assert tuple(darkroom.stock.looks) == expected
+    assert all("Rhino Filmic" not in name for name in darkroom.stock.looks)
+
+    edges_cls = darkroom.module("effects.finish.edges").Edges
+    pattern_cls = darkroom.module("effects.finish.patterns").Pattern
+    vignette_cls = darkroom.module("effects.optics.lens").Vignette
+    film_cls = darkroom.module("effects.formation.tone").FilmTone
+    halation_cls = darkroom.module("effects.optics.glare").Halation
+
+    def record_types(look_name: str) -> tuple[type, ...]:
+        return tuple(type(entry.record) for layer in darkroom.stock.looks[look_name].structure.layers for entry in layer.effects)
+
+    assert edges_cls in record_types("Cyanotype")
+    assert pattern_cls in record_types("Newsprint")
+    assert vignette_cls in record_types("Dusk")
+    assert {film_cls, halation_cls} <= set(record_types("Film 500T"))
+
+    assert settled(call_op(darkroom.identity, darkroom.looks.apply_film_stock.key, {"stock": "Film Silver"})) == {"FINISHED"}
+    film_entries = tuple(darkroom.catalog.film.entries(darkroom.identity, camera_scene))
+    assert len(film_entries) == 1
+    values = darkroom.effects.valued(settled(darkroom.effects.captured(darkroom.identity, film_entries[0])))
+    assert values["stock"] == "Film Silver"
+
+    stepped = darkroom.proof.Stepped(entry=film_entries[0], effect=darkroom.catalog.exposure, key="stops", current=0.0, spread=1.0, domain=(-8.0, 8.0))
+    assert len(settled(stepped.candidates(5))) == 5
+    wide = msgspec.structs.replace(stepped, spread=20.0)
+    refused(wide.candidates(5), darkroom.records.Reason.OUTSIDE)
+
+
 # --- [LUTS]
 
 
@@ -69,58 +101,61 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
     exposure_mod = darkroom.module("effects.grade.exposure")
     display_mod = darkroom.module("effects.formation.display")
     tone_mod = darkroom.module("effects.formation.tone")
+    geometry_mod = darkroom.module("rasm.blender.render.compositor.geometry")
 
     exp_entry = darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
     disabled_exp = darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0})
     disabled_exp.enable_for_render = False
 
-    mixed_exp = darkroom.place(camera_scene, exposure_mod.exposure, values={darkroom.render.path_key(darkroom.render.BLEND, darkroom.render.OPACITY): 0.5})
+    mixed_exp = darkroom.place(camera_scene, exposure_mod.exposure, values={darkroom.effects.path_key(geometry_mod.BLEND, geometry_mod.OPACITY): 0.5})
     spatial_entry = darkroom.place(camera_scene, exposure_mod.local_exposure)
     neutral_entry = darkroom.place(camera_scene, tone_mod.neutral)
 
-    kept, faults = darkroom.luts.selected(darkroom.identity, camera_scene, NOTHING)
+    kept, faults = darkroom.luts.selected(darkroom.catalog.chain, darkroom.identity, camera_scene, NOTHING)
     assert kept == (exp_entry, neutral_entry)
     assert all(fault.reason is darkroom.records.Reason.OUTSIDE for fault in faults)
     assert {fault.subject for fault in faults} == {mixed_exp.name, spatial_entry.name}
 
-    tone_only, tone_faults = darkroom.luts.selected(darkroom.identity, camera_scene, Some(frozenset({tone_mod.neutral.kind})))
+    tone_only, tone_faults = darkroom.luts.selected(darkroom.catalog.chain, darkroom.identity, camera_scene, Some(frozenset({tone_mod.neutral.kind})))
     assert tone_only == (neutral_entry,)
     assert tone_faults == ()
 
-    without_formation = darkroom.luts.closing(darkroom.identity, camera_scene, (exp_entry, neutral_entry))
-    assert without_formation == Some(darkroom.render.viewed(camera_scene))
+    without_formation = darkroom.luts.closing(darkroom.catalog.chain, darkroom.identity, camera_scene, (exp_entry, neutral_entry), formation_kind=display_mod.formation.kind)
+    assert without_formation == Some(darkroom.spaces.viewed(camera_scene))
 
     formation_entry = darkroom.place(camera_scene, display_mod.formation)
-    with_formation = darkroom.luts.closing(darkroom.identity, camera_scene, (exp_entry, formation_entry))
+    with_formation = darkroom.luts.closing(darkroom.catalog.chain, darkroom.identity, camera_scene, (exp_entry, formation_entry), formation_kind=display_mod.formation.kind)
     assert with_formation == NOTHING
 
     lattice = darkroom.color_luts.Lattice(size=5)
     samples = settled(lattice.samples())
     baked = sampler((exp_entry,), samples)
     assert_pixels_close(baked, samples * 2.0, rtol=1e-4, atol=1e-5, label="lut-sample-exposure")
-    refused(darkroom.luts.chain.offering("nonexistent_effect"), darkroom.records.Reason.ABSENT)
+    refused(darkroom.catalog.chain.offering("nonexistent_effect"), darkroom.records.Reason.ABSENT)
 
 
 # --- [RESPONSE]
 
 
 @pytest.mark.usefixtures("sampler")
-def test_tone_response_derives_log_window_renders_curve_and_refuses_missing_compositing_log(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`ToneResponse` charts placed tone entries through its public `chart`/`fed`/`Job` flow across the compositing log window and refuses configs lacking `ROLE_COMPOSITING_LOG` with `ABSENT`."""
+def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ToneResponse` charts placed tone entries through its public `chart`/`fed`/`Job` flow across the compositing log window and falls back to `DEFAULT_TONE_WINDOW` on raw configs."""
     tone_mod = darkroom.module("effects.formation.tone")
-    ui_mod = darkroom.module("rasm.blender.ui")
+    handlers_mod = darkroom.module("rasm.blender.ui.drawing.handlers")
+    theme_mod = darkroom.module("rasm.blender.ui.resources.theme")
+    areas_mod = darkroom.module("rasm.blender.ui.screens.areas")
     neutral_entry = darkroom.place(camera_scene, tone_mod.neutral)
 
-    signal = ui_mod.Signal()
-    metrics = ui_mod.Metrics.read()
-    response_row = next(row for row in darkroom.response.rows if isinstance(row, darkroom.response.ToneResponse))
-    charted = darkroom.response.rows[1].rows[0].rows[0].target.root
+    signal = handlers_mod.Signal()
+    metrics = theme_mod.Metrics.read()
+    response_row = darkroom.looks.tone_response
+    charted = darkroom.scopes.CHARTED
 
     manager = bpy.context.window_manager
     assert manager is not None
     assert manager.windows
     window = manager.windows[0]
-    editors = ui_mod.AreaQuery(space=type(window.screen.areas[0].spaces[0]))
+    editors = areas_mod.AreaQuery(space=type(window.screen.areas[0].spaces[0]))
     settled(charted.read(darkroom.identity, window.screen)).shown = True
 
     assert settled(response_row.chart(darkroom.identity, metrics)) == NOTHING
@@ -137,8 +172,9 @@ def test_tone_response_derives_log_window_renders_curve_and_refuses_missing_comp
     assert numpy.all(numpy.diff(label_ys) > 0.0)
     assert settled(response_row.fed(signal, editors, darkroom.identity, bpy.context)) == ()
 
+    assert darkroom.scopes.compositing_log_window(PyOpenColorIO.Config.CreateRaw()) == darkroom.scopes.DEFAULT_TONE_WINDOW
     monkeypatch.setattr(PyOpenColorIO, "GetCurrentConfig", PyOpenColorIO.Config.CreateRaw)
-    refused(response_row.fed(signal, editors, darkroom.identity, bpy.context), darkroom.records.Reason.ABSENT, subject=PyOpenColorIO.ROLE_COMPOSITING_LOG)
+    refused(response_row.fed(signal, editors, darkroom.identity, bpy.context), darkroom.records.Reason.ABSENT)
 
     monkeypatch.undo()
     settled(darkroom.catalog.chain.removed(darkroom.identity, camera_scene, neutral_entry.name))
@@ -167,8 +203,8 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
         camera_scene,
         colorimetry_mod.primaries,
         values={
-            darkroom.render.path_key(colorimetry_mod.REMAP): colorimetry_mod.MIXER.item.name,
-            **{darkroom.render.path_key(socket): tuple(map(float, row)) for socket, row in zip(colorimetry_mod.MIXER.inputs, fit.color_matrix)},
+            darkroom.effects.path_key(colorimetry_mod.REMAP): colorimetry_mod.MIXER.item.name,
+            **{darkroom.effects.path_key(socket): tuple(map(float, row)) for socket, row in zip(colorimetry_mod.MIXER.inputs, fit.color_matrix)},
         },
     )
     patch_plane = numpy.concatenate((measured.reshape(4, 6, 3), numpy.ones((4, 6, 1))), axis=-1).astype(numpy.float32)
@@ -211,17 +247,17 @@ def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing
     settings.follow.band = 0.2
     settings.follow.speed = 0.5
     handle = darkroom.data.Handle.of(camera_scene)
-    readings = auto_exposure.prerequisites[1][darkroom.identity]
+    readings = darkroom.metering.READINGS[darkroom.identity]
 
     inside_token = object()
     readings[handle] = (inside_token, 2.35)
     settled(auto_exposure.stepped(darkroom.identity, handle, inside_token))
-    assert settled(exposure_mod.gain(darkroom.identity, camera_scene, enabled=darkroom.render.Enabled.PREVIEW)) == pytest.approx(2.25, abs=1e-4)
+    assert settled(exposure_mod.gain(darkroom.identity, camera_scene, enabled=darkroom.effects.Enabled.PREVIEW)) == pytest.approx(2.25, abs=1e-4)
 
     outside_token = object()
     readings[handle] = (outside_token, 3.25)
     settled(auto_exposure.stepped(darkroom.identity, handle, outside_token))
-    assert settled(exposure_mod.gain(darkroom.identity, camera_scene, enabled=darkroom.render.Enabled.PREVIEW)) == pytest.approx(2.75, abs=1e-4)
+    assert settled(exposure_mod.gain(darkroom.identity, camera_scene, enabled=darkroom.effects.Enabled.PREVIEW)) == pytest.approx(2.75, abs=1e-4)
 
     readings.clear()
 
@@ -230,7 +266,7 @@ def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing
 
 
 def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
-    """`FrameCharts.read` is `NOTHING` before capture and reads the captured frame afterward; `history.view` adds scene `gain` to `current_view.exposure`."""
+    """`FrameCharts.read` is `NOTHING` before capture and reads the captured frame afterward via `(image.name_full, render_slot)`; `clipped_summary` reports cached badge; `history.view` adds scene `gain`."""
     exposure_mod = darkroom.module("effects.grade.exposure")
     charts = next(row for row in darkroom.results.rows if isinstance(row, darkroom.results.FrameCharts))
     manager = bpy.context.window_manager
@@ -244,10 +280,10 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
         assert bpy.ops.render.render() == {"FINISHED"}
     editor.image = camera_scene.render_image
-    slot = darkroom.results.shown_slot(camera_scene, editor.image)
+    slot = darkroom.results.shown_slot(camera_scene, editor)
     assert slot is not None
 
-    def framed() -> object:
+    def framed() -> Option[NDArray[numpy.float32]]:
         with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
             return settled(charts.read(darkroom.identity, lambda _: True, lambda _switches, frame: Ok(Some(frame.source.pixels))))
 
@@ -258,8 +294,8 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     exr_path = tmp_path / "captured.exr"
     settled(darkroom.images.ImageFile(pixels=plane, colorspace=linear).written(exr_path, darkroom.images.Storage(), {}, ocio_config))
     multilayer = settled(darkroom.module("rasm.imaging.files.multilayer").Multilayer.read(exr_path))
-    stored = darkroom.render.CompletedRender.stored(multilayer, ocio_config, space=Some(linear), raw=Some(darkroom.render.RenderSource(space=linear)))
-    completed = msgspec.structs.replace(stored, slot=slot)
+    stored = darkroom.outputs.CompletedRender.stored(multilayer, ocio_config, space=Some(linear), raw=Some(darkroom.outputs.RenderSource(space=linear)))
+    completed = msgspec.structs.replace(stored, slot_name=slot[1])
     consumer = settled(charts.captured(darkroom.identity, camera_scene, ocio_config))
     settled(consumer(completed))
 
@@ -267,6 +303,8 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     assert isinstance(capture, Some)
     assert isinstance(capture.value, numpy.ndarray)
     assert_pixels_close(capture.value, plane, rtol=0.0, atol=0.0, label="captured-frame")
+    with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
+        assert darkroom.results.clipped_summary(darkroom.identity, bpy.context).endswith("clipped")
 
     base_view = settled(darkroom.results.history.view(darkroom.identity, camera_scene))
     darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.5})

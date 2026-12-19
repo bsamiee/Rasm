@@ -197,6 +197,21 @@ def test_a_gated_stalled_server_produces_a_read_timeout_fault() -> None:
             assert accepted.is_set()
 
 
+def test_a_notice_publishes_via_injected_mock_transport_without_sockets() -> None:
+    """Passing an injected `httpx2.MockTransport` delivers notices with zero network sockets."""
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"id": "mock1", "event": "message"})
+
+    transport = httpx2.MockTransport(handler)
+    assert published(Listener(server=Endpoint(url="https://ntfy.example"), topic="studio"), Test(), transport=transport) == Ok(None)
+    (request,) = seen
+    assert (request.method, request.url.path) == ("POST", "/")
+    assert msgspec.json.decode(request.content, type=_Publish) == _Publish(topic="studio", title="Render Test", message="Render queue notifications configured", tags=())
+
+
 @pytest.mark.enable_socket
 def test_a_notice_to_a_closed_port_is_a_connect_fault() -> None:
     """A closed port produces a ConnectError fault."""

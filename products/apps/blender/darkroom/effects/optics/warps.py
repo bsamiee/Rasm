@@ -11,47 +11,17 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.blender.data import Identity, Key, Value
-from rasm.blender.nodes import composed, Expr, EXPRESSIONS, Interface, InterfacePanel, inverted, item_key, math, MenuItem, Socket, switched, Term, textures, transformed, vector, xyz
-from rasm.blender.render import (
-    AFFINE,
-    Border,
-    BORDERS,
-    camera_info,
-    captured,
-    CLOCK,
-    Clock,
-    CompositorEffect,
-    CompositorRecord,
-    DerivedInputs,
-    dimensions,
-    extended,
-    FRAME_SCALE,
-    GraphInputs,
-    LENGTH,
-    Mix,
-    motion,
-    OPENING,
-    origin,
-    path_key,
-    PIN_ROWS,
-    pin_rows,
-    pinned,
-    precise,
-    reaimed,
-    SEED,
-    seen,
-    shorter,
-    shutter,
-    ShutterPoses,
-    Step,
-    timing,
-    to_camera_space,
-    trailed,
-    value,
-    valued,
-)
-from rasm.blender.scene import camera_type
+from rasm.blender.data.lifecycle.identity import Identity, Key
+from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.nodes.expressions import euler_to_rotation, EXPRESSIONS, rotate_vector
+from rasm.blender.nodes.graph import composed, Expr, inverted, math, switched, Term, transformed, vector, xyz
+from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, MenuItem, Socket
+from rasm.blender.nodes.textures import evolving, Noise
+from rasm.blender.render.compositor.effects import captured, CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, FRAME_SCALE, GraphInputs, Mix, path_key, precise, Step, value, valued
+from rasm.blender.render.compositor.geometry import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
+from rasm.blender.render.compositor.optics import camera_info, CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, reaimed, SEED, seen, shutter, ShutterPoses, timing, to_camera_space, trailed
+from rasm.blender.render.compositor.stacks import AFFINE
+from rasm.blender.scene.cameras import camera_type
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.imaging.sampling.tiles import stream
@@ -61,54 +31,51 @@ from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
 
 # --- [TRANSFORMS]
 
-_TRAVEL: Final = Socket(key="travel", kind=bpy.types.NodeSocketVector2D, description="Translation across exposure", default_value=(0.0, 0.0))
-_TURN: Final = Socket(key="turn", kind=bpy.types.NodeSocketFloatAngle, description="Turn across exposure")
-_ZOOM: Final = Socket(key="zoom", kind=bpy.types.NodeSocketFloat, description="Zoom in stops across exposure")
-_EXTENSION: Final = Socket(key="extension", kind=bpy.types.NodeSocketMenu, description="Source sampling past frame edges", default_value=MenuItem.of(Border.BLACK).name, items=BORDERS.items)
-_MOTION_BLUR: Final = Socket(key="motion_blur", kind=bpy.types.NodeSocketBool, description="Integrate travel and timed shake across exposure")
-_CORNERS: Final = tuple(
+TRAVEL: Final = Socket(key="travel", kind=bpy.types.NodeSocketVector2D, description="Translation across exposure", default_value=(0.0, 0.0))
+TURN: Final = Socket(key="turn", kind=bpy.types.NodeSocketFloatAngle, description="Turn across exposure")
+ZOOM: Final = Socket(key="zoom", kind=bpy.types.NodeSocketFloat, description="Zoom in stops across exposure")
+EXTENSION: Final = Socket(key="extension", kind=bpy.types.NodeSocketMenu, description="Source sampling past frame edges", default_value=MenuItem.of(Border.BLACK).name, items=BORDERS.items)
+MOTION_BLUR: Final = Socket(key="motion_blur", kind=bpy.types.NodeSocketBool, description="Integrate travel and timed shake across exposure")
+CORNERS: Final = tuple(
     Socket(key=corner, kind=bpy.types.NodeSocketVector2D, description="Image quad corner", default_value=point)
     for corner, point in zip(("top_left", "top_right", "bottom_right", "bottom_left"), Quad().corners)
 )
-_CORNER_PIN: Final = InterfacePanel.of("corner_pin", Interface(inputs=_CORNERS), description="Frame corners placed before tilt and placement", toggle=Some(False))
-_HEADING: Final = Socket(key="heading", kind=bpy.types.NodeSocketFloatAngle, description="Rightward turn of view", min_value=-pi, max_value=pi)
-_ELEVATION: Final = Socket(key="elevation", kind=bpy.types.NodeSocketFloatAngle, description="Upward tilt of view", min_value=-pi / 2.0, max_value=pi / 2.0)
-_PERSPECTIVE: Final = InterfacePanel.of("perspective", Interface(inputs=(_HEADING, _ELEVATION)), description="Turn of scene camera viewing frame")
-_PLACEMENT: Final = InterfacePanel.of("placement", AFFINE, description="Frame scale, shear, rotation, position, and pivot")
-_SHAKE_POSITION: Final = Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Peak offset per frame axis", min_value=0.0, default_value=(0.01, 0.01))
-_SHAKE_ROTATION: Final = Socket(key="rotation", kind=bpy.types.NodeSocketFloatAngle, description="Peak turn about frame center", min_value=0.0, default_value=radians(5.0))
-_SHAKE_SCALE: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat, description="Peak zoom in stops", min_value=0.0, default_value=log2(1.1))
-_SHAKE_NOISE: Final = textures.Noise(noise_dimensions="1D", scale=1.0, detail=4.0)
-_NOISE: Final = InterfacePanel.of(
+CORNER_PIN: Final = InterfacePanel.of("corner_pin", Interface(inputs=CORNERS), description="Frame corners placed before tilt and placement", toggle=Some(False))
+HEADING: Final = Socket(key="heading", kind=bpy.types.NodeSocketFloatAngle, description="Rightward turn of view", min_value=-pi, max_value=pi)
+ELEVATION: Final = Socket(key="elevation", kind=bpy.types.NodeSocketFloatAngle, description="Upward tilt of view", min_value=-pi / 2.0, max_value=pi / 2.0)
+PERSPECTIVE: Final = InterfacePanel.of("perspective", Interface(inputs=(HEADING, ELEVATION)), description="Turn of scene camera viewing frame")
+PLACEMENT: Final = InterfacePanel.of("placement", AFFINE, description="Frame scale, shear, rotation, position, and pivot")
+SHAKE_POSITION: Final = Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Peak offset per frame axis", min_value=0.0, default_value=(0.01, 0.01))
+SHAKE_ROTATION: Final = Socket(key="rotation", kind=bpy.types.NodeSocketFloatAngle, description="Peak turn about frame center", min_value=0.0, default_value=radians(5.0))
+SHAKE_SCALE: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat, description="Peak zoom in stops", min_value=0.0, default_value=log2(1.1))
+SHAKE_NOISE: Final = Noise(noise_dimensions="1D", scale=1.0, detail=4.0)
+NOISE: Final = InterfacePanel.of(
     "noise",
-    Interface(inputs=tuple(socket for socket in _SHAKE_NOISE.sockets if socket.key not in {item_key(textures.Noise.offset), item_key(textures.Noise.gain)})),
+    Interface(inputs=tuple(socket for socket in SHAKE_NOISE.sockets if socket.key not in {item_key(Noise.offset), item_key(Noise.gain)})),
     description="Fractal noise each shake axis reads over the clock",
 )
-_SHAKE: Final = InterfacePanel.of(
-    "shake",
-    Interface(inputs=(_SHAKE_POSITION, _SHAKE_ROTATION, _SHAKE_SCALE, SEED), panels=(_NOISE, CLOCK)),
-    description="Seeded camera motion over time, continuous within exposure",
-    toggle=Some(False),
+SHAKE: Final = InterfacePanel.of(
+    "shake", Interface(inputs=(SHAKE_POSITION, SHAKE_ROTATION, SHAKE_SCALE, SEED), panels=(NOISE, CLOCK)), description="Seeded camera motion over time, continuous within exposure", toggle=Some(False)
 )
-_POSES: Final = ShutterPoses(sockets=(_TRAVEL, _TURN, _ZOOM, *(item[0] for panel in (_PERSPECTIVE, _PLACEMENT, _SHAKE) for _, item, _, _ in panel.walked() if not isinstance(item, InterfacePanel))))
+POSES: Final = ShutterPoses(sockets=(TRAVEL, TURN, ZOOM, *(item[0] for panel in (PERSPECTIVE, PLACEMENT, SHAKE) for _, item, _, _ in panel.walked() if not isinstance(item, InterfacePanel))))
 
 # --- [PROJECTION]
 
-_MIRRORED: Final = msgspec.structs.replace(_EXTENSION, default_value=MenuItem.of(Border.MIRROR).name)
-_CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point mirror lines pass through", default_value=(0.5, 0.5))
-_ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="First mirror line turn from horizontal", min_value=-pi, max_value=pi, default_value=pi / 2.0)
-_MAGNIFICATION: Final = Socket(key="zoom", kind=bpy.types.NodeSocketFloat, description="Magnification about fold center", min_value=2.0**-15, max_value=2.0**15, default_value=1.0)
-_TILE_CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point copies scale about", default_value=(0.5, 0.5))
-_COUNT: Final = Socket(key="count", kind=bpy.types.NodeSocketFloat, description="Frame copies across each side", min_value=1.0, default_value=3.0)
-_TO_POLAR: Final = MenuItem(name="Rectangular to Polar")
-_TO_RECTANGULAR: Final = MenuItem(name="Polar to Rectangular")
-_CONVERSION: Final = Socket(key="conversion", kind=bpy.types.NodeSocketMenu, description="Conversion direction", default_value=_TO_POLAR.name, items=(_TO_POLAR, _TO_RECTANGULAR))
-_KALEIDOSCOPE: Final = InterfacePanel.of("kaleidoscope", Interface(inputs=(_MIRRORED, _CENTER, _ANGLE, _MAGNIFICATION)), description="Mirror lines and zoom about one center")
-_TILING: Final = InterfacePanel.of("tiling", Interface(inputs=(_MIRRORED, _TILE_CENTER, _COUNT)), description="Frame copies scaled about a center")
-_POLAR: Final = InterfacePanel.of("polar", Interface(inputs=(_EXTENSION, _CONVERSION)), description="Full rectangular turn wrapped into the frame's inscribed disc or unwrapped from it")
-_PANORAMIC: Final = InterfacePanel.of("panoramic", Interface(inputs=(_MIRRORED,)), description="Perspective frame sampled into a panorama projection")
-_MODES: Final = Interface(panels=(_KALEIDOSCOPE, _TILING, _POLAR, _PANORAMIC))
-_MODE: Final = Socket(key="mode", kind=bpy.types.NodeSocketMenu, description="Frame mapping", default_value=_KALEIDOSCOPE.title, items=_MODES.menu.items)
+MIRRORED: Final = msgspec.structs.replace(EXTENSION, default_value=MenuItem.of(Border.MIRROR).name)
+CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point mirror lines pass through", default_value=(0.5, 0.5))
+ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="First mirror line turn from horizontal", min_value=-pi, max_value=pi, default_value=pi / 2.0)
+MAGNIFICATION: Final = Socket(key="zoom", kind=bpy.types.NodeSocketFloat, description="Magnification about fold center", min_value=2.0**-15, max_value=2.0**15, default_value=1.0)
+TILE_CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point copies scale about", default_value=(0.5, 0.5))
+COUNT: Final = Socket(key="count", kind=bpy.types.NodeSocketFloat, description="Frame copies across each side", min_value=1.0, default_value=3.0)
+TO_POLAR: Final = MenuItem(name="Rectangular to Polar")
+TO_RECTANGULAR: Final = MenuItem(name="Polar to Rectangular")
+CONVERSION: Final = Socket(key="conversion", kind=bpy.types.NodeSocketMenu, description="Conversion direction", default_value=TO_POLAR.name, items=(TO_POLAR, TO_RECTANGULAR))
+KALEIDOSCOPE: Final = InterfacePanel.of("kaleidoscope", Interface(inputs=(MIRRORED, CENTER, ANGLE, MAGNIFICATION)), description="Mirror lines and zoom about one center")
+TILING: Final = InterfacePanel.of("tiling", Interface(inputs=(MIRRORED, TILE_CENTER, COUNT)), description="Frame copies scaled about a center")
+POLAR: Final = InterfacePanel.of("polar", Interface(inputs=(EXTENSION, CONVERSION)), description="Full rectangular turn wrapped into the frame's inscribed disc or unwrapped from it")
+PANORAMIC: Final = InterfacePanel.of("panoramic", Interface(inputs=(MIRRORED,)), description="Perspective frame sampled into a panorama projection")
+MODES: Final = Interface(panels=(KALEIDOSCOPE, TILING, POLAR, PANORAMIC))
+MODE: Final = Socket(key="mode", kind=bpy.types.NodeSocketMenu, description="Frame mapping", default_value=KALEIDOSCOPE.title, items=MODES.menu.items)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -127,46 +94,45 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         """
         frame, lens, share = shell.space, camera_info("Projection Matrix"), shell.input(FRAME_SCALE)
         first, second, third = (shell.input(socket) for socket in PIN_ROWS)
-        length, opening, rate = shell.input(LENGTH), shell.input(OPENING), shell.input(motion.RATE)
+        length, opening, rate = shell.input(LENGTH), shell.input(OPENING), shell.input(RATE)
         position, rotation, scale, skew, pivot = AFFINE.inputs
-        noises = {socket.key: socket for socket in _NOISE.inputs}
-        gate = shell.input(_SHAKE)
+        noises = {socket.key: socket for socket in NOISE.inputs}
+        gate = shell.input(SHAKE)
 
-        def value(side: int | None, *path: Step) -> Expr:
+        def sided(side: int | None, *path: Step) -> Expr:
             return shell.input(*path) if side is None else shell.input(ShutterPoses.key(side, path_key(*path)))
 
         def pose(side: int | None) -> Expr:
             offset: Expr | float = 0.0 if side is None else opening + float(side)
-            shaken = functools.partial(value, side, _SHAKE)
+            shaken = functools.partial(sided, side, SHAKE)
             speed, hold = (shaken(CLOCK.socket(field)) for field in (Clock.speed, Clock.hold))
-            time = math("MULTIPLY_ADD", offset * length / rate, speed, motion.clock(speed, hold, rate))
+            time = math("MULTIPLY_ADD", offset * length / rate, speed, clock(speed, hold, rate))
 
             def linked(member: MemberDescriptorType, default: Value) -> Term:
-                return option.of_optional(noises.get(item_key(_NOISE.key, member))).map(shaken).default_value(default)
+                return option.of_optional(noises.get(item_key(NOISE.key, member))).map(shaken).default_value(default)
 
             x, y, angle, stops = (
-                math("MULTIPLY_ADD", textures.evolving(_SHAKE_NOISE, xyz(time + origin(shaken(SEED), float(stream(Transform, _SHAKE.key, axis)))["X"]), 0.0, linked=linked), 2.0, -1.0)
-                for axis in range(4)
+                math("MULTIPLY_ADD", evolving(SHAKE_NOISE, xyz(time + origin(shaken(SEED), float(stream(Transform, SHAKE.key, axis)))["X"]), 0.0, linked=linked), 2.0, -1.0) for axis in range(4)
             )
             jitter = frame.placement(
-                switched(gate, (0.0, 0.0, 0.0), vector("DIVIDE", vector("MULTIPLY", xyz(x, y), shaken(_SHAKE_POSITION)), frame.extent)),
-                switched(gate, 0.0, angle * shaken(_SHAKE_ROTATION)),
-                switched(gate, 1.0, 2.0 ** (stops * shaken(_SHAKE_SCALE))),
+                switched(gate, (0.0, 0.0, 0.0), vector("DIVIDE", vector("MULTIPLY", xyz(x, y), shaken(SHAKE_POSITION)), frame.extent)),
+                switched(gate, 0.0, angle * shaken(SHAKE_ROTATION)),
+                switched(gate, 1.0, 2.0 ** (stops * shaken(SHAKE_SCALE))),
                 (0.0, 0.0, 0.0),
                 (0.5, 0.5, 0.0),
             )
-            placed = functools.partial(value, side, _PLACEMENT)
-            drift = frame.placement(vector("SCALE", value(side, _TRAVEL), offset), value(side, _TURN) * offset, 2.0 ** (value(side, _ZOOM) * offset), (0.0, 0.0, 0.0), placed(pivot))
+            placed = functools.partial(sided, side, PLACEMENT)
+            drift = frame.placement(vector("SCALE", sided(side, TRAVEL), offset), sided(side, TURN) * offset, 2.0 ** (sided(side, ZOOM) * offset), (0.0, 0.0, 0.0), placed(pivot))
             return composed(drift, composed(jitter, frame.placement(placed(position), placed(rotation), placed(scale), placed(skew), placed(pivot))))
 
         def mapped(side: int | None, fraction: Expr, *, forward: bool = False) -> Expr:
             matrix = pose(side)
 
             def pinning(held: Expr, *, ahead: bool) -> Expr:
-                return switched(shell.input(_CORNER_PIN), held, pinned(held, (first, second, third), forward=ahead))
+                return switched(shell.input(CORNER_PIN), held, pinned(held, (first, second, third), forward=ahead))
 
             def tilting(held: Expr, *, ahead: bool) -> Expr:
-                return reaimed(held, lens, value(side, _PERSPECTIVE, _HEADING), value(side, _PERSPECTIVE, _ELEVATION), share, forward=ahead)
+                return reaimed(held, lens, sided(side, PERSPECTIVE, HEADING), sided(side, PERSPECTIVE, ELEVATION), share, forward=ahead)
 
             source = tilting(pinning(fraction, ahead=True), ahead=True) if forward else fraction
             moved = transformed(vector("MULTIPLY", source, frame.extent), matrix if forward else inverted(matrix))
@@ -175,19 +141,19 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             return vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), projected["Z"] * inverted(matrix).at("Invertible"), vector("MULTIPLY", projected, (1.0, 1.0, 0.0)))
 
         start = vector("ADD", frame.fraction, (0.0, 0.0, 1.0))
-        blurred = shell.input(_MOTION_BLUR)
+        blurred = shell.input(MOTION_BLUR)
         uv = frame.covered(switched(blurred, mapped(None, start), mapped(0, start))).keyed("uv")
-        image = extended(shell.color, uv, shell.input(_EXTENSION), clipped=True)
+        image = extended(shell.color, uv, shell.input(EXTENSION), clipped=True)
         center = (0.5, 0.5, 1.0)
         opened, stepped = (frame.sampled(mapped(1, mapped(0, frame.from_uv(at)), forward=True)) for at in (center, vector("ADD", center, vector("DIVIDE", (1.0, 0.0, 0.0), dimensions(shell.color)))))
         still = functools.reduce(
             mul,
             (
-                switched(shell.input(_CORNER_PIN), 1.0, 0.0),
-                math("COMPARE", abs(value(None, _PERSPECTIVE, _HEADING)) + abs(value(None, _PERSPECTIVE, _ELEVATION)), 0.0, 0.0),
+                switched(shell.input(CORNER_PIN), 1.0, 0.0),
+                math("COMPARE", abs(sided(None, PERSPECTIVE, HEADING)) + abs(sided(None, PERSPECTIVE, ELEVATION)), 0.0, 0.0),
                 switched(gate, 1.0, 0.0),
-                *(math("COMPARE", abs(value(None, member)), 0.0, 0.0) for member in (_TURN, _ZOOM)),
-                math("COMPARE", vector("LENGTH", value(None, _TRAVEL)), 0.0, 0.0),
+                *(math("COMPARE", abs(sided(None, member)), 0.0, 0.0) for member in (TURN, ZOOM)),
+                math("COMPARE", vector("LENGTH", sided(None, TRAVEL)), 0.0, 0.0),
             ),
         )
         return Ok(switched(blurred, image, switched(still, trailed(image, shell.color, opened, stepped), image)))
@@ -208,30 +174,26 @@ class Projection(CompositorRecord, frozen=True, kw_only=True):
         offset = vector("MULTIPLY_ADD", frame.extent, (-0.5, -0.5, 0.0), frame.point)
         short = shorter(frame.extent)
         unit = vector("ADD", frame.fraction, (0.0, 0.0, 1.0))["Z"]
-        center = vector("MULTIPLY", read(_KALEIDOSCOPE, _CENTER), frame.extent)
+        center = vector("MULTIPLY", read(KALEIDOSCOPE, CENTER), frame.extent)
         local = frame.point - center
-        x, y = folded(local["X"], local["Y"], mirrors=self.mirrors, angle=read(_KALEIDOSCOPE, _ANGLE), zoom=read(_KALEIDOSCOPE, _MAGNIFICATION), ns=EXPRESSIONS)
+        x, y = folded(local["X"], local["Y"], mirrors=self.mirrors, angle=read(KALEIDOSCOPE, ANGLE), zoom=read(KALEIDOSCOPE, MAGNIFICATION), ns=EXPRESSIONS)
         s, t, _ = to_polar((offset["X"] / short + 0.5, offset["Y"] / short + 0.5, unit), EXPRESSIONS)
         u, v, _ = from_polar((frame.fraction["X"], frame.fraction["Y"], unit), EXPRESSIONS)
         unwrapped = vector("MULTIPLY_ADD", vector("DIVIDE", xyz(u - 0.5, v - 0.5), frame.extent), xyz(short, short, 0.0), (0.5, 0.5, 0.0))
         across, along = (offset["X"], offset["Y"]) if self.panorama.centered else (frame.fraction["X"], frame.fraction["Y"])
         rx, ry, rz, coverage = self.panorama.to_ray((across, along, unit), EXPRESSIONS)
         up = to_camera_space((0.0, 0.0, 1.0))
-        level = Expr(
-            kind=bpy.types.FunctionNodeEulerToRotation,
-            inputs=(("Euler", xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"]))),),
-            socket="Rotation",
-        )
+        level = euler_to_rotation(xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"])))
         ray = xyz(rx, ry, rz)
-        turned = Expr(kind=bpy.types.FunctionNodeRotateVector, inputs=(("Vector", ray), ("Rotation", level)), socket="Vector", socket_type=bpy.types.NodeSocketVector) if self.panorama.upright else ray
-        tiling, tiled = read(_TILING, _TILE_CENTER), read(_TILING, _COUNT)
+        turned = rotate_vector(ray, level) if self.panorama.upright else ray
+        tiling, tiled = read(TILING, TILE_CENTER), read(TILING, COUNT)
         sampled = {
-            _KALEIDOSCOPE: frame.sampled(vector("DIVIDE", xyz(x, y) + center, frame.extent)),
-            _TILING: frame.sampled(vector("SCALE", frame.fraction - tiling, tiled) + tiling),
-            _POLAR: shell.menu(_POLAR, _CONVERSION, cases={_TO_POLAR: frame.sampled(xyz(s, t)), _TO_RECTANGULAR: frame.sampled(unwrapped)}),
-            _PANORAMIC: seen(turned, camera_info("Projection Matrix"), coverage),
+            KALEIDOSCOPE: frame.sampled(vector("DIVIDE", xyz(x, y) + center, frame.extent)),
+            TILING: frame.sampled(vector("SCALE", frame.fraction - tiling, tiled) + tiling),
+            POLAR: shell.menu(POLAR, CONVERSION, cases={TO_POLAR: frame.sampled(xyz(s, t)), TO_RECTANGULAR: frame.sampled(unwrapped)}),
+            PANORAMIC: seen(turned, camera_info("Projection Matrix"), coverage),
         }
-        return Ok(shell.menu(_MODE, cases={panel.item: extended(shell.color, uv, read(panel, _EXTENSION), clipped=True) for panel, uv in sampled.items()}))
+        return Ok(shell.menu(MODE, cases={panel.item: extended(shell.color, uv, read(panel, EXTENSION), clipped=True) for panel, uv in sampled.items()}))
 
     requested = staticmethod(precise)
 
@@ -239,31 +201,31 @@ class Projection(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _pin_quad(values: Mapping[Key, Value]) -> Outcome[Option[Quad]]:
+def pin_quad(values: Mapping[Key, Value]) -> Outcome[Option[Quad]]:
     """Corner pin quad of entry input values while the pin is on."""
-    top_left, top_right, bottom_right, bottom_left = (value(values, tuple[float, float], _CORNER_PIN, corner) for corner in _CORNERS)
+    top_left, top_right, bottom_right, bottom_left = (value(values, tuple[float, float], CORNER_PIN, corner) for corner in CORNERS)
     corners = paired(top_left, top_right, bottom_right, bottom_left)
-    return combined(lambda corner_pin, corners: Some(Quad(corners=corners)) if corner_pin else NOTHING, value(values, bool, _CORNER_PIN), corners)
+    return combined(lambda corner_pin, corners: Some(Quad(corners=corners)) if corner_pin else NOTHING, value(values, bool, CORNER_PIN), corners)
 
 
-def _pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
+def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
     """Derives the corner pin homography rows, the identity while the pin is off or its corners form no strictly convex map."""
-    return captured(identity, entry).map(valued).bind(_pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
+    return captured(identity, entry).map(valued).bind(pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
 
-def _checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+def checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
     """Refuses enabled corner pins whose corners turn both ways, and a tilted view through a camera other than perspective."""
 
     def refused(values: Mapping[Key, Value]) -> Outcome[None]:
-        concave = _pin_quad(values).bind(
+        concave = pin_quad(values).bind(
             lambda quad: (
                 quad
                 .filter(lambda held: not held.convex)
-                .map(lambda held: Error(Fault.of(Reason.OUTSIDE, _CORNER_PIN.key, held.corners, member="corners of a strictly convex quad")))
+                .map(lambda held: Error(Fault.of(Reason.OUTSIDE, CORNER_PIN.key, held.corners, member="corners of a strictly convex quad")))
                 .default_value(Ok(None))
             )
         )
-        turned = paired(value(values, float, _PERSPECTIVE, _HEADING), value(values, float, _PERSPECTIVE, _ELEVATION)).bind(
+        turned = paired(value(values, float, PERSPECTIVE, HEADING), value(values, float, PERSPECTIVE, ELEVATION)).bind(
             lambda turn: camera_type("PERSP").check(bpy.context, Some(scene)) if turn != (0.0, 0.0) else Ok(None)
         )
         return accumulated((concave, turned)).map(lambda _: None)
@@ -275,13 +237,25 @@ def _checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types
 
 transform: Final = CompositorEffect(
     record=Transform,
-    interface=Interface(inputs=(_TRAVEL, _TURN, _ZOOM, _EXTENSION, _MOTION_BLUR), panels=(_CORNER_PIN, _PERSPECTIVE, _PLACEMENT, _SHAKE)),
+    interface=Interface(inputs=(TRAVEL, TURN, ZOOM, EXTENSION, MOTION_BLUR), panels=(CORNER_PIN, PERSPECTIVE, PLACEMENT, SHAKE)),
     mix=Mix.RESULT,
-    check=Some(_checked),
-    derives=(timing, DerivedInputs(of=_pinned_rows, sockets=PIN_ROWS), DerivedInputs(of=_POSES.posed, sockets=_POSES.poses, reads=shutter.reads)),
-    animates=Some(_POSES.keyed),
+    scale=EffectScale.BROAD,
+    synonyms=("transform", "move", "rotate", "scale", "zoom", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),
+    main=path_key(PLACEMENT, AFFINE.inputs[1]),
+    usual=(-radians(10.0), radians(10.0)),
+    check=Some(checked),
+    derives=(timing, DerivedInputs(of=pinned_rows, sockets=PIN_ROWS), DerivedInputs(of=POSES.posed, sockets=POSES.poses, reads=shutter.reads)),
+    animates=Some(POSES.keyed),
 )
-projection: Final = CompositorEffect(record=Projection, interface=Interface(inputs=(_MODE,), panels=_MODES.panels), mix=Mix.RESULT)
+projection: Final = CompositorEffect(
+    record=Projection,
+    interface=Interface(inputs=(MODE,), panels=MODES.panels),
+    mix=Mix.RESULT,
+    scale=EffectScale.BROAD,
+    synonyms=("kaleidoscope", "mirror", "symmetry", "tile", "tiling", "repeat", "polar", "polar coordinates", "little planet", "panorama", "equirectangular", "fisheye", "projection"),
+    main=path_key(KALEIDOSCOPE, MAGNIFICATION),
+    usual=(0.5, 4.0),
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

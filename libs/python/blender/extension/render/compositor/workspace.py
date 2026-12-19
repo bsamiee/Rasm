@@ -48,9 +48,9 @@ from ...ui.layout.members import Member
 from ...ui.layout.rows import even, FUNCTIONS, gridded, Keywords, Label, Layout, Opens, operator_button, Property, realized, RowContent, RowDraw
 from ...ui.layout.sections import field_rows, Section
 from ...ui.screens.areas import AreaQuery, areas, EditorState, Located, render_viewer, render_viewer_image, RenderViewerState
-from .._outputs.results import INTERMEDIATES
-from .._sessions.staging import captured_input
 from ..color.spaces import entering_space
+from ..outputs.results import INTERMEDIATES
+from ..sessions.staging import captured_input
 from .catalog import Choice, OfferedEffects
 from .color_ops import COLOR_INPUT, COLOR_RESULT
 from .effects import composites, CompositorEffect, CompositorRecord, Entry, entry_input, EXECUTING, grouped, Named, VIEWER
@@ -678,8 +678,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns the field commands and the panel beside the stock effect list."""
-        # Wave 2 ui.elements.panels.PanelType declares ClassVar[str] for bl_region_type while bpy-stubs Panel uses instance attr
-        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section, at=Beside(SCENE_PT_compositor_effects))  # ty: ignore[invalid-argument-type]
+        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section, at=Beside(SCENE_PT_compositor_effects))
 
 
 class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):

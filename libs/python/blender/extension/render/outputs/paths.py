@@ -366,12 +366,7 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
         NATIVE[TextKey.SCENE]: sanitize_filename(scene.name),
         **dict(option.of_optional(scene.camera).map(lambda camera: (NATIVE[TextKey.CAMERA], sanitize_filename(camera.name))).to_list()),
         NATIVE[TextKey.FILE]: path_bytes(ntpath.splitext(ntpath.basename(bpy.data.filepath))[0] if bpy.data.filepath else bpy.app.translations.pgettext_data("Unsaved")),
-        **{
-            variable.name: resolved_value
-            for current in project.to_list()
-            for variable in current.variables
-            for resolved_value in project_variable_value(variable).to_list()
-        },
+        **{variable.name: resolved_value for current in project.to_list() for variable in current.variables for resolved_value in project_variable_value(variable).to_list()},
         **project.map(lambda current: {PROJECT_ROOT: path_bytes(current.root_path), "project_name": sanitize_filename(current.name)}).default_value({}),
     }
 

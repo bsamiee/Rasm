@@ -17,19 +17,19 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_TILES = (pytest.param(4, id="tiles=4"), pytest.param(16, id="tiles=16"))
+TILES = (pytest.param(4, id="tiles=4"), pytest.param(16, id="tiles=16"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
 @pytest.mark.usefixtures("sampler")
-@pytest.mark.parametrize("tiles", _TILES)
+@pytest.mark.parametrize("tiles", TILES)
 def test_preview_tiles(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, tiles: int) -> None:
     """Measures one batch of single-effect tiles through the catalog's tile renderer, each tile matching its untimed first render."""
-    render, catalog = darkroom.render, darkroom.catalog
+    catalog = darkroom.catalog
     effects = tuple(rank[0] for row in zip_longest(*(phase.ranked for phase in catalog.chain.phases)) for rank in row if rank)[:tiles]
     assert len(effects) == tiles
-    records = tuple(render.Valued(structure=render.Entry(record=settled(effect.seeded(camera_scene)))) for effect in effects)
+    records = tuple(darkroom.recipes.Valued(structure=darkroom.effects.Entry(record=settled(effect.seeded(camera_scene)))) for effect in effects)
     side = bpy.app.render_preview_size
 
     def batch() -> tuple[NDArray[numpy.float32], ...]:

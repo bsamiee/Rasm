@@ -9,10 +9,16 @@ from expression import Ok, Option, Some
 import OpenImageIO
 import pytest
 
-from rasm.blender import render
 from rasm.blender.commands.operators import Call, Done, Empty
-from rasm.blender.data import written
-from rasm.blender.settings import Attachment
+from rasm.blender.data.rna.descriptors import written
+from rasm.blender.render.compositor.catalog import OfferedEffects
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry, Phase, Prepared, Stage
+from rasm.blender.render.outputs.paths import ScenePaths
+from rasm.blender.render.sessions.execution import RenderCall
+from rasm.blender.render.sessions.planning import FollowUp, FollowUpSettings, JobScope, Plan, Preflight, preflight_ocio
+from rasm.blender.render.sessions.sets import Category, EffectSetups, render_set_add, render_set_convert, render_set_lock, render_set_restore, render_set_unsync, RenderSet
+from rasm.blender.render.sessions.staging import StagedRender
+from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
 from rasm.imaging.files.buffers import pixels
 from rasm.records import Outcome, Reason
@@ -22,7 +28,7 @@ from rasm.testing import refused, settled
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _CpuBoostRecord(render.CompositorRecord, frozen=True, kw_only=True):
+class _CpuBoostRecord(CompositorRecord, frozen=True, kw_only=True):
     """Test effect with a CPU `prepared` stage scaling captured pixels by `factor` and recording each invocation."""
 
     runs: ClassVar[list[tuple[tuple[int, ...], float]]] = []
@@ -30,10 +36,10 @@ class _CpuBoostRecord(render.CompositorRecord, frozen=True, kw_only=True):
 
     @property
     @override
-    def prepared(self) -> Callable[[render.Stage], Outcome[Option[render.Prepared]]] | None:
+    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]] | None:
         factor = self.factor
 
-        def _stage(stage: render.Stage) -> Outcome[Option[render.Prepared]]:
+        def _stage(stage: Stage) -> Outcome[Option[Prepared]]:
             arr = settled(pixels(stage.image)).copy()
             arr[..., :3] *= factor
             _CpuBoostRecord.runs.append((arr.shape, factor))
@@ -44,7 +50,7 @@ class _CpuBoostRecord(render.CompositorRecord, frozen=True, kw_only=True):
         return _stage
 
 
-class _TemporalSettings(render.FollowUpSettings):
+class _TemporalSettings(FollowUpSettings):
     """Minimal follow-up settings group for temporal planning tests."""
 
 
@@ -59,29 +65,33 @@ def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered:
     cam.location = (0.0, -4.0, 0.0)
     settled(written(scene.render, ("engine",), "BLENDER_WORKBENCH"))
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 8, 8, 100
-    boost = render.CompositorEffect(record=_CpuBoostRecord)
-    offered = render.OfferedEffects(phases=(render.Phase(key="cpu", members=(boost,)),))
-    staged = render.StagedRender(rows=offered)
+    boost = CompositorEffect(record=_CpuBoostRecord)
+    offered = OfferedEffects(phases=(Phase(key="cpu", members=(boost,)),))
+    staged = StagedRender(rows=offered)
     active = registered((offered, staged))
 
-    entry = settled(offered.placed(active, scene, boost, render.Entry(record=_CpuBoostRecord(factor=2.5))))
+    entry = settled(offered.placed(active, scene, boost, Entry(record=_CpuBoostRecord(factor=2.5))))
     original_group = entry.node_group
+    prior_lock = scene.render.use_lock_interface
+    scene.render.use_lock_interface = False
     scene.frame_set(3)
 
     _CpuBoostRecord.runs.clear()
-    result = settled(staged.rendered(active, scene, render.RenderCall(review=False)))
+    result = settled(staged.rendered(active, scene, RenderCall(review=False)))
     assert "FINISHED" in result
     assert _CpuBoostRecord.runs == [((8, 8, 4), 2.5)]
     assert entry.node_group == original_group
     assert scene.frame_current == 3
     assert scene.camera == cam
+    assert scene.render.use_lock_interface is False
+    scene.render.use_lock_interface = prior_lock
 
 
 @pytest.mark.usefixtures("render_output_dir")
 def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states(registered: Registered, scene: bpy.types.Scene) -> None:
     """`FollowUp.planned` computes neighbor frames respecting `MarkedCamera` cuts and refuses motion blur, active VSE strips, panoramic cameras, and unversioned templates."""
-    followup = render.FollowUp(key="temporal_probe", form=_TemporalSettings, blended=lambda _s, center, _prev, _nxt: center[0])
-    paths_ext = render.ScenePaths()
+    followup = FollowUp(key="temporal_probe", form=_TemporalSettings, blended=lambda _s, center, _prev, _nxt: center[0])
+    paths_ext = ScenePaths()
     active = registered((paths_ext, followup))
 
     settings = settled(followup.settings.read(active, scene))
@@ -98,7 +108,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     pathed = settled(paths_ext.bound(active))
     pathed.attached.struct(scene).template = "{layer}/v{version:3}/{frame:4}"
     cut_cam = MarkedCamera(camera="CamA", markers=(Marker(frame=1, camera="CamA"), Marker(frame=3, camera="CamB")))
-    base_plan = render.Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=(render.JobScope(scene=scene.name, camera=cut_cam),))
+    base_plan = Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=(JobScope(scene=scene.name, camera=cut_cam),))
     planned = settled(followup.planned(active, base_plan))
     raw, followup_scope = planned.scopes
     assert raw.raw_frames == (1, 2, 3, 4)
@@ -124,14 +134,14 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     scene.render.use_sequencer = False
 
     pathed.attached.struct(scene).template = "{layer}/{frame:4}"
-    refused(followup.planned(active, render.Plan(moment=base_plan.moment, scopes=(render.JobScope(scene=scene.name, camera=FixedCamera(camera="CamA")),))), Reason.ABSENT)
+    refused(followup.planned(active, Plan(moment=base_plan.moment, scopes=(JobScope(scene=scene.name, camera=FixedCamera(camera="CamA")),))), Reason.ABSENT)
 
 
 def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`RenderSet` copies member scenes, respects sync locks, syncs and unsyncs categories cleanly, and converts `COPIES <-> LAYERS`."""
-    offered = render.OfferedEffects(phases=(render.Phase(key="cpu", members=(render.CompositorEffect(record=_CpuBoostRecord),)),))
-    cat = render.Category(key="frame_cat", settings=(("render", "resolution_x"), ("render", "resolution_y")), root=bpy.types.Scene)
-    render_set = render.RenderSet(capture=render.EffectSetups(effects=offered), categories=(cat,))
+    offered = OfferedEffects(phases=(Phase(key="cpu", members=(CompositorEffect(record=_CpuBoostRecord),)),))
+    cat = Category(key="frame_cat", settings=(("render", "resolution_x"), ("render", "resolution_y")), root=bpy.types.Scene)
+    render_set = RenderSet(capture=EffectSetups(effects=offered), categories=(cat,))
     active = registered((offered, render_set))
     members = settled(render_set.bound(active))
 
@@ -139,7 +149,7 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     members.sets.struct(bpy.context.window_manager).form = "COPIES"
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 
-    settled(call_op(active, render_set.commands[render.render_set_add].key, {}))
+    settled(call_op(active, render_set.commands[render_set_add].key, {}))
     copies = settled(members.copies(bpy.context))
     assert len(copies) == 2
     member_scene = copies[1]
@@ -149,29 +159,30 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     settled(call_op(active, sync_key, {}))
     assert member_scene.render.resolution_x == 1920
 
-    settled(call_op(active, render_set.commands[render.render_set_unsync].key, {}))
+    settled(call_op(active, render_set.commands[render_set_unsync].key, {}))
     assert member_scene.render.resolution_x == 1280
 
     with bpy.context.temp_override(scene=member_scene):
-        settled(call_op(active, render_set.commands[render.render_set_lock].key, {}))
+        settled(call_op(active, render_set.commands[render_set_lock].key, {}))
     assert members.membership(member_scene).locked
     scene.render.resolution_x = 2560
     refused(call_op(active, sync_key, {}), Reason.FAILED)
     assert member_scene.render.resolution_x == 1280
 
-    convert_key = render_set.commands[render.render_set_convert].key
+    convert_key = render_set.commands[render_set_convert].key
     settled(call_op(active, convert_key, {"form": "LAYERS"}))
     assert len(scene.view_layers) == 2
     settled(call_op(active, convert_key, {"form": "COPIES"}))
     assert len(settled(members.copies(bpy.context))) == 3
 
-    settled(call_op(active, render_set.commands[render.render_set_restore].key, {}))
+    settled(call_op(active, render_set.commands[render_set_restore].key, {}))
     assert len(settled(members.copies(bpy.context))) == 1
 
 
 def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(registered: Registered, scene: bpy.types.Scene) -> None:
     """`Preflight.audit_file` detects empty material slots, unlinked image/group nodes, and missing external files, while `measure_view_layer` reports exact vertex/face counts."""
-    preflight = render.Preflight()
+    preflight = Preflight()
+    settled(preflight_ocio())
     empty_att = Attachment(key="preflight_empty", form=Empty, owner=bpy.types.Scene)
     active = registered((preflight, empty_att))
     empty_props = settled(empty_att.read(active, scene))

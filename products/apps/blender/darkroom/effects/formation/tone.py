@@ -1,78 +1,55 @@
-"""Tone maps from scene-linear to display-linear: per-channel curves and Hable's response with a scene white read from the frame, and the fixed Khronos PBR Neutral, Photoreceptor, and Tony McMapface maps."""
+"""Tone maps from scene-linear to display-linear: per-channel curves and Hable's response with a scene white read from the frame, Blender 5.4 bundled Khronos PBR Neutral, Photoreceptor, offline Tony McMapface, and runtime-baked Film stocks."""
 
 from collections.abc import Callable, Mapping
-from functools import partial
-import hashlib
+from functools import cache, partial
+from importlib import resources
 import inspect
+from itertools import starmap
 from math import log2
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Final, override
+from typing import Annotated, Final, Literal, override
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.extra.result import catch
-import httpx2
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands import Answer, Call, Done, Empty, Operator
-from rasm.blender.data import Identity, Key, Value
-from rasm.blender.nodes import composed, Expr, functions, grouped, Interface, InterfacePanel, inverted, item_key, math, matrix, mixed, RESULT, Socket, StockInput, transformed, vector, where, xyz
-from rasm.blender.render import (
-    AXES,
-    captured,
-    ColorSpace,
-    CompositorEffect,
-    CompositorRecord,
-    entered,
-    EXPOSURE,
-    extreme,
-    GraphInputs,
-    latticed,
-    Mix,
-    nonnegative,
-    path_key,
-    Prepared,
-    preserved,
-    READ,
-    spanned,
-    Stage,
-    TILES,
-    value,
-    valued,
-)
+from rasm.blender.data.lifecycle.identity import Identity, Key
+from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.nodes.expressions import grouped, placed
+from rasm.blender.nodes.graph import composed, Expr, inverted, math, matrix, mixed, RESULT, transformed, vector, where, xyz
+from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, MenuItem, Socket, StockInput
+from rasm.blender.render.color.spaces import ColorSpace, EXPOSURE
+from rasm.blender.render.compositor.color_ops import AXES, latticed, nonnegative, preserved, spanned, tabled, TILES
+from rasm.blender.render.compositor.effects import captured, CompositorEffect, CompositorRecord, EffectScale, entered, GraphInputs, Mix, path_key, Prepared, Stage, value, valued
+from rasm.blender.render.compositor.workspace import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.authoring import ConfigBuild
-from rasm.imaging.color.luts import Lattice, Logarithmic
-from rasm.imaging.color.processors import GRAY, processor, REC709_SCENE, rendering_basis, staged
+from rasm.imaging.color.film import Film
+from rasm.imaging.color.luts import cube_split, Lattice, Logarithmic
+from rasm.imaging.color.processors import called, color_space, GRAY, processor, REC709_SCENE, rendering_basis, staged
 from rasm.imaging.files.buffers import pixels
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, committed, Fault, joined, Outcome, Reason
+from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_SCENE_WHITE: Final[InterfacePanel] = InterfacePanel.of(
+SCENE_WHITE: Final[InterfacePanel] = InterfacePanel.of(
     "scene_white",
     Interface(inputs=(Socket(key="stops", kind=bpy.types.NodeSocketFloat, min_value=EXPOSURE.hard_min, max_value=EXPOSURE.hard_max),)),
     description="Manual white in stops from 1.0, read from frame when off",
 )
-_WHITE_STOPS: Final = _SCENE_WHITE.inputs[0]
-_DRAGO_WHITE: Final = float(numpy.log2(100.0))
-_TONY: Final = "TonyMcMapface Base"
-_TONY_FOLDER: Final = Path("tony-mc-mapface")
-_TONY_CONFIG: Final = Path("OCIO/config.ocio")
-_TONY_FILES: Final = MappingProxyType({
-    _TONY_CONFIG: "78e80ab792fefbfcb312973ff7991fff0d1a793f4fef6474b6087c252bc1b0c7",
-    Path("OCIO/LUTs/tony_log_to_rational.spi1d"): "4d92af631fd1815891f66addcbcb5a461b9091880a57eae680ba5a892d860914",
-    Path("OCIO/LUTs/sRGB_OETF.spi1d"): "3ea89cbb69cd8933a007073ac9c9fd60dd2546d768987ab5a8fefb623d8625a0",
-    Path("OCIO/LUTs/tony_mc_mapface.spi3d"): "6c80e03844ec1d569995c140efbead5a0287c441f6dcb579c0edfa264797bc65",
-    Path("LICENSE-MIT"): "b00743beb398b2dac3fbc451e780b9f4cb0e9bdc04a27ff448e919b3bf1dc32a",
-    Path("LICENSE-APACHE"): "e7edb2188aa1d7e1690a35d726f673fbc6555b2d1c26635adcdffd750a2c9e9d",
-})
-_APPLICATION: Final = InterfacePanel.of(
+WHITE_STOPS: Final = SCENE_WHITE.inputs[0]
+DRAGO_WHITE: Final = float(numpy.log2(100.0))
+TONY: Final = "TonyMcMapface Base"
+TONY_FOLDER: Final = "tony"
+TONY_CONFIG: Final = "config.ocio"
+NEUTRAL_VIEW: Final = "Khronos PBR Neutral sRGB"
+RESOURCE_KINDS: Final[tuple[Literal["LOCAL", "SYSTEM"], ...]] = ("LOCAL", "SYSTEM")
+APPLICATION: Final = InterfacePanel.of(
     "application",
     Interface(
         inputs=(
@@ -95,8 +72,8 @@ _APPLICATION: Final = InterfacePanel.of(
     ),
     description="Rendering primaries and hue handling around curve",
 )
-_PRESERVE_HUE, _RECOVER_PURITY = _APPLICATION.inputs
-_A, _B, _C, _D, _E, _F = (
+PRESERVE_HUE, RECOVER_PURITY = APPLICATION.inputs
+A, B, C, D, E, F = (
     Socket(key=key, kind=bpy.types.NodeSocketFloat, description=description, min_value=low, max_value=high, default_value=default)
     for key, description, low, high, default in (
         ("a", "Shoulder strength", 0.001, 0.5, 0.15),
@@ -107,9 +84,45 @@ _A, _B, _C, _D, _E, _F = (
         ("f", "Toe denominator", 0.2, 0.6, 0.3),
     )
 )
-_ADAPTATION: Final = tuple(
+ADAPTATION: Final = tuple(
     Socket(key=item_key(*name.lower().split()), kind=StockInput(node=bpy.types.CompositorNodeTonemap, input=name)) for name in ("Intensity", "Contrast", "Light Adaptation", "Chromatic Adaptation")
 )
+BASE_FILM: Final = Film()
+FILM_STOCKS: Final[tuple[tuple[Key, MenuItem, Film], ...]] = (
+    ("film", MenuItem(name="Film", description="Negative and print film at flim's default stocks"), BASE_FILM),
+    (
+        "nostalgia",
+        MenuItem(name="Film Nostalgia", description="Warm faded film at flim's nostalgia stocks"),
+        msgspec.structs.replace(
+            BASE_FILM,
+            pre_exposure=5.563035,
+            gains=(1.1, BASE_FILM.gains[1], 1.2),
+            span=23.0 - BASE_FILM.low,
+            negative=msgspec.structs.replace(BASE_FILM.negative, exposure=5.8),
+            backlight=(0.99, 1.1, 1.035989),
+            positive=msgspec.structs.replace(BASE_FILM.positive, density=40.0),
+            black_point=-0.005,
+            saturation=1.1,
+        ),
+    ),
+    (
+        "silver",
+        MenuItem(name="Film Silver", description="Cool dense film at flim's silver stocks"),
+        msgspec.structs.replace(
+            BASE_FILM,
+            pre_exposure=3.9,
+            pre_filter=(0.95, 0.975, 1.0),
+            gains=(BASE_FILM.gains[0], BASE_FILM.gains[1], 1.06),
+            negative=msgspec.structs.replace(BASE_FILM.negative, exposure=4.7, density=7.0),
+            backlight=(0.9992, 0.99, 1.0),
+            positive=msgspec.structs.replace(BASE_FILM.positive, exposure=4.7, density=30.0),
+            black_point=0.0005,
+            post_filter=(1.0, 1.0, 0.96),
+            saturation=1.0,
+        ),
+    ),
+)
+STOCK: Final = Socket(key="stock", kind=bpy.types.NodeSocketMenu, description="Negative and print film stock", default_value=FILM_STOCKS[0][1].name, items=tuple(item for _, item, _ in FILM_STOCKS))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -146,27 +159,27 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
                 first, second, third = (vector("DOT_PRODUCT", turned, (*map(float, normal), 0.0)) / float(span) for normal, span in zip(normals, spans))
                 edge = vector("MULTIPLY_ADD", turned, 1.0 / math("MAXIMUM", math("MAXIMUM", first, second), third), planar)
                 share = shell.input(inset)
-                return mixed(1.0 - share, planar, edge), mixed(1.0 - shell.input(_RECOVER_PURITY) * share, planar, edge)
+                return mixed(1.0 - share, planar, edge), mixed(1.0 - shell.input(RECOVER_PURITY) * share, planar, edge)
 
-            insets, outsets = zip(*map(primary, offsets, _APPLICATION.panels))
+            insets, outsets = zip(*map(primary, offsets, APPLICATION.panels))
             triple = tuple(map(float, white_xyz))
             to_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(normalized)})
             from_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(numpy.linalg.inv(normalized))})
             rendering = transformed(nonnegative(shell.color), composed(from_xyz, spanned(insets, triple)), kind=bpy.types.FunctionNodeTransformDirection)
             shaped = shell.menu(
-                _CURVE,
+                CURVE,
                 cases={
                     panel.item: xyz(
                         *(
-                            functions.placed(group.group, {level.key: rendering[axis]} | {socket.key: shell.input(panel, socket) for socket in parameters}, RESULT)
+                            placed(group.group, {level.key: rendering[axis]} | {socket.key: shell.input(panel, socket) for socket in parameters}, RESULT)
                             for axis in AXES
                             for level, *parameters in (group.group.interface.inputs,)
                         )
                     )
-                    for group, panel in _CASES
+                    for group, panel in CASES
                 },
             )
-            return Ok(transformed(preserved(rendering, shaped, shell.input(_PRESERVE_HUE)), composed(inverted(spanned(outsets, triple)), to_xyz), kind=bpy.types.FunctionNodeTransformDirection))
+            return Ok(transformed(preserved(rendering, shaped, shell.input(PRESERVE_HUE)), composed(inverted(spanned(outsets, triple)), to_xyz), kind=bpy.types.FunctionNodeTransformDirection))
 
         return rendering_basis(shell.config, self.space).bind(body)
 
@@ -175,7 +188,7 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
     def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
         def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
             """Reads the selected curve's scene white from the entering image while its manual white is off."""
-            return _white_panel(stage.values).bind(lambda found: found.map(lambda panel: _read(stage, (panel,), Ok)).default_value(Ok(NOTHING)))
+            return white_panel(stage.values).bind(lambda found: found.map(lambda panel: read_white(stage, (panel,), Ok)).default_value(Ok(NOTHING)))
 
         return prepared
 
@@ -186,8 +199,8 @@ class Hable(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Applies independent Hable coefficients normalized at the live white, the response held in log magnitude and sign past middle tones."""
-        a, b, c, d, e, f = map(shell.input, (_A, _B, _C, _D, _E, _F))
-        stops = shell.input(_WHITE_STOPS)
+        a, b, c, d, e, f = map(shell.input, (A, B, C, D, E, F))
+        stops = shell.input(WHITE_STOPS)
         white = 2.0**stops
         slope_raw, intercept_raw = a * (f - e), b * (c * f - e)
         normalizer = math("MULTIPLY_ADD", white, slope_raw, intercept_raw)
@@ -228,25 +241,23 @@ class Hable(CompositorRecord, frozen=True, kw_only=True):
     def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
         def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
             """Reads the Hable scene white from the entering image while its manual white is off, refusing a white holding no contrast."""
-            return _read(stage, (), partial(_contrasted, stage.values))
+            return read_white(stage, (), partial(contrasted, stage.values))
 
         return prepared
 
 
 class Neutral(CompositorRecord, frozen=True, kw_only=True):
-    """Khronos PBR Neutral preserving base colors and compressing highlights toward white."""
+    """Blender 5.4 bundled Khronos PBR Neutral LUT applied in Linear Rec.709 before converting back for any display gamut."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Builds Khronos PBR Neutral over straight linear Rec.709 at its published F90 reflectance, 0.8 compression start, and 0.15 desaturation."""
-        reflectance, compression, desaturation = 0.04, 0.8 - 0.04, 0.15
-        positive = nonnegative(shell.color)
-        lowest = extreme("MINIMUM", positive)
-        shifted = positive - where(lowest < 2.0 * reflectance, lowest * math("MULTIPLY_ADD", lowest, -1.0 / (4.0 * reflectance), 1.0), reflectance)
-        peak = extreme("MAXIMUM", shifted)
-        compressed = 1.0 - (1.0 - compression) ** 2 / (peak + (1.0 - 2.0 * compression))
-        fade = 1.0 - 1.0 / math("MULTIPLY_ADD", peak - compressed, desaturation, 1.0)
-        return Ok(where(peak < compression, shifted, mixed(fade, vector("SCALE", shifted, compressed / peak), compressed)))
+        """Applies Blender 5.4's bundled `luts/pbrNeutral.cube` over its OCIO allocation in Linear Rec.709."""
+
+        def applied(held: tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]) -> Outcome[Expr]:
+            allocation, lattice, plane = held
+            return tabled(item_key(Neutral), "Khronos PBR Neutral", lattice, plane, allocated(shell.color, allocation), shell.config)
+
+        return bundled_colormanagement().bind(neutral_lut).bind(applied)
 
     @property
     @override
@@ -263,7 +274,7 @@ class Photoreceptor(CompositorRecord, frozen=True, kw_only=True):
         return Ok(
             Expr(
                 kind=bpy.types.CompositorNodeTonemap,
-                inputs=(("Image", shell.color), ("Type", "R/D Photoreceptor"), *((stock.input, shell.input(socket)) for socket in _ADAPTATION for stock in socket.stock.to_list())),
+                inputs=(("Image", shell.color), ("Type", "R/D Photoreceptor"), *((stock.input, shell.input(socket)) for socket in ADAPTATION for stock in socket.stock.to_list())),
                 socket="Image",
                 socket_type=bpy.types.NodeSocketColor,
             )
@@ -271,35 +282,60 @@ class Photoreceptor(CompositorRecord, frozen=True, kw_only=True):
 
 
 class Tony(CompositorRecord, frozen=True, kw_only=True):
-    """Tony McMapface's upstream colorspace in linear Rec.709."""
+    """Tony McMapface's bundled offline OCIO colorspace in linear Rec.709."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Samples the upstream colorspace, merged into the scene config and decoded to display-linear, at a table of its grid size over its logarithmic allocation, absent fault before `download_tony_tables` fetched it."""
-        folder = shell.identity.folder / _TONY_FOLDER
+        """Samples the bundled Tony McMapface OCIO colorspace merged into the scene config and decoded to display-linear."""
 
         def stage[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform) -> Outcome[T]:
-            return staged(kind, transform).to_result_with(partial(Fault.of, Reason.ABSENT, _TONY, member=kind))
+            return staged(kind, transform).to_result_with(partial(Fault.of, Reason.ABSENT, TONY, member=kind))
 
-        def tabled(config: PyOpenColorIO.Config, allocation: PyOpenColorIO.AllocationTransform, conversion: PyOpenColorIO.ColorSpaceTransform) -> Outcome[Expr]:
+        def tabled_tony(config: PyOpenColorIO.Config, rec709: str, allocation: PyOpenColorIO.AllocationTransform, conversion: PyOpenColorIO.ColorSpaceTransform) -> Outcome[Expr]:
             low, high = allocation.getVars()
-            transform = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=REC709_SCENE, dst=_TONY), PyOpenColorIO.ColorSpaceTransform(src=conversion.getDst(), dst=REC709_SCENE)])
+            transform = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=TONY), PyOpenColorIO.ColorSpaceTransform(src=conversion.getDst(), dst=rec709)])
             return (
                 processor(config, transform)
                 .bind(lambda built: stage(PyOpenColorIO.Lut3DTransform, built.createGroupTransform()))
                 .bind(lambda table: latticed(item_key(Tony), "Tony McMapface", config, transform, Lattice(size=table.getGridSize(), shaper=Logarithmic(low=low, span=high - low)), shell.color))
             )
 
-        def sampled(config: PyOpenColorIO.Config) -> Outcome[Expr]:
-            stated = config.getColorSpace(_TONY).getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)
-            return joined(partial(tabled, config), stage(PyOpenColorIO.AllocationTransform, stated), stage(PyOpenColorIO.ColorSpaceTransform, stated))
+        def sampled(folder: Path, config: PyOpenColorIO.Config) -> Outcome[Expr]:
+            config.addSearchPath(str(folder))
+            stated = config.getColorSpace(TONY).getTransform(PyOpenColorIO.COLORSPACE_DIR_FROM_REFERENCE)
+            return joined(
+                partial(tabled_tony, config),
+                color_space(config, REC709_SCENE).map(PyOpenColorIO.ColorSpace.getName),
+                stage(PyOpenColorIO.AllocationTransform, stated),
+                stage(PyOpenColorIO.ColorSpaceTransform, stated),
+            )
 
-        return (
-            Ok(folder / _TONY_CONFIG)
-            .filter_with(Path.is_file, lambda _: Fault.of(Reason.ABSENT, folder, member="Tony McMapface tables"))
-            .bind(lambda path: ConfigBuild(sources=(path,)).absorbed(shell.config))
-            .bind(sampled)
-        )
+        with resources.as_file(resources.files(__package__ or "darkroom.effects.formation").joinpath(TONY_FOLDER)) as located:
+            folder = located.resolve()
+            return (
+                Ok(folder / TONY_CONFIG)
+                .filter_with(Path.is_file, lambda _: Fault.of(Reason.ABSENT, folder, member="Tony McMapface config"))
+                .bind(lambda path: ConfigBuild(sources=(path,)).absorbed(shell.config))
+                .bind(partial(sampled, folder))
+            )
+
+    @property
+    @override
+    def operation_space(self) -> str:
+        return REC709_SCENE
+
+
+class FilmTone(CompositorRecord, frozen=True, kw_only=True):
+    """Negative and print film formation baked at runtime into tetrahedral compositor LUTs over Film, Film Nostalgia, and Film Silver stocks."""
+
+    @override
+    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
+        """Switches across the cached runtime-baked film stock LUTs in Linear Rec.709 without an OCIO config install."""
+
+        def stock_case(stock_key: Key, item: MenuItem, stock: Film) -> Outcome[tuple[MenuItem, Expr]]:
+            return baked_film(stock).bind(lambda plane: tabled(item_key("film", stock_key), item.name, stock.lattice, plane, shell.color, shell.config)).map(lambda expr: (item, expr))
+
+        return accumulated(starmap(stock_case, FILM_STOCKS)).map(lambda pairs: shell.menu(STOCK, cases=dict(pairs)))
 
     @property
     @override
@@ -325,13 +361,13 @@ def sigmoid(
     inverse = 1.0 / skewed
     gray = math("POWER", GRAY / display_white, inverse)
     relation = (1.0 - gray) / gray
-    film = contrast * (1.0 - GRAY) / (skewed * (1.0 - gray))
+    slope = contrast * (1.0 - GRAY) / (skewed * (1.0 - gray))
     floor = math("POWER", display_black / display_white, inverse)
-    root = (relation * floor / (1.0 - floor)) ** (1.0 / film)
+    root = (relation * floor / (1.0 - floor)) ** (1.0 / slope)
     fog = root * GRAY / (1.0 - root)
     relative = (fog + math("MAXIMUM", level, 0.0)) / (fog + GRAY)
-    rising = relative**film
-    ratio = where(relative > 1.0, 1.0 / math("MULTIPLY_ADD", relation, relative ** (film * -1.0), 1.0), rising / (relation + rising))
+    rising = relative**slope
+    ratio = where(relative > 1.0, 1.0 / math("MULTIPLY_ADD", relation, relative ** (slope * -1.0), 1.0), rising / (relation + rising))
     return ratio**skewed * display_white
 
 
@@ -373,7 +409,7 @@ def logarithmic(
     level: Expr,
     bias: Annotated[Expr | float, msgspec.Meta(ge=0.5, le=1.0, description="Logarithm base shape between 2 at black and 10 at scene white")] = 0.85,
     display_white: Annotated[Expr | float, msgspec.Meta(ge=0.2, le=16.0, description="Display value at scene white, 1 at reference white")] = 1.0,
-    scene_white_stops: Expr | float = _DRAGO_WHITE,
+    scene_white_stops: Expr | float = DRAGO_WHITE,
 ) -> Expr:
     """Drago's adaptive logarithm mapping scene white to display white."""
     white, clipped = math("POWER", 2.0, scene_white_stops), math("MAXIMUM", level, 0.0)
@@ -393,53 +429,81 @@ def reinhard_extended(level: Expr, scene_white_stops: Expr | float = 0.0) -> Exp
     return level / (level + 1.0) * (level / math("POWER", 2.0, scene_white_stops * 2.0) + 1.0)
 
 
-# --- [TONY]
+# --- [LUTS]
 
 
-@Operator.of(Empty, options=frozenset())
-def download_tony_tables(call: Call[Empty]) -> Outcome[Answer]:
-    """Download Tony McMapface's OCIO tables and licenses at their pinned commit into the extension's user folder."""
-    folder = call.identity.folder / _TONY_FOLDER
-
-    def downloaded(stage: Path, name: Path, digest: str) -> Outcome[Path]:
-        url = f"https://raw.githubusercontent.com/h3r2tic/tony-mc-mapface/0f249d366c9e960aa9828818786a6d5900fd85d9/{name.as_posix()}"
-        return (
-            catch(httpx2.get, exception=httpx2.HTTPError)(url, timeout=60.0)
-            .bind(lambda response: catch(response.raise_for_status, exception=httpx2.HTTPError)())
-            .map_error(partial(Fault.of, Reason.UNREADABLE, url))
-            .map(lambda response: response.content)
-            .filter_with(
-                lambda content: hashlib.sha256(content).hexdigest() == digest,
-                lambda content: Fault.of(Reason.INVALID, url, f"Its SHA-256 {hashlib.sha256(content).hexdigest()} differs from the pinned {digest}"),
-            )
-            .bind(partial(committed, stage / name))
-        )
-
-    return (
-        Ok(bpy.app.online_access)
-        .filter_with(
-            bool,
-            lambda _: Fault.of(
-                Reason.UNMET, "Tony McMapface download", "Blender runs with --offline-mode" if bpy.app.online_access_override else "Allow Online Access in System preferences", member="online access"
+def bundled_colormanagement() -> Outcome[Path]:
+    """Locates Blender's bundled `datafiles/colormanagement` directory holding `config.ocio` and `luts/pbrNeutral.cube`."""
+    return option.of_optional(
+        next(
+            (
+                candidate
+                for kind in RESOURCE_KINDS
+                if (candidate := Path(bpy.utils.resource_path(kind)) / "datafiles" / "colormanagement").is_dir()
+                and (candidate / "config.ocio").is_file()
+                and (candidate / "luts" / "pbrNeutral.cube").is_file()
             ),
+            None,
         )
-        .bind(lambda _: committed(folder, lambda stage: accumulated(downloaded(stage, name, digest) for name, digest in _TONY_FILES.items())))
-        .map(lambda path: Done(notes=(("INFO", f"Downloaded Tony McMapface into {path}"),)))
-    )
+    ).to_result_with(partial(Fault.of, Reason.ABSENT, "Blender colormanagement", member="luts/pbrNeutral.cube"))
+
+
+@cache
+def neutral_lut(folder: Path) -> Outcome[tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]]:
+    """Reads Blender's bundled `Khronos PBR Neutral sRGB` allocation and `luts/pbrNeutral.cube` table."""
+
+    def extracted(config: PyOpenColorIO.Config) -> Outcome[tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]]:
+        def stage[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.Transform) -> Outcome[T]:
+            return staged(kind, transform).to_result_with(partial(Fault.of, Reason.ABSENT, NEUTRAL_VIEW, member=kind))
+
+        def split_lut(allocation: PyOpenColorIO.AllocationTransform, file_tx: PyOpenColorIO.FileTransform) -> Outcome[tuple[tuple[float, ...], Lattice, NDArray[numpy.float32]]]:
+            return (
+                cube_split(config, file_tx)
+                .bind(lambda parts: parts[1].to_result_with(partial(Fault.of, Reason.ABSENT, file_tx.getSrc(), member="3D LUT")))
+                .map(lambda held: (tuple(map(float, allocation.getVars())), held[0], held[1]))
+            )
+
+        return (
+            option
+            .of_optional(config.getViewTransform(NEUTRAL_VIEW))
+            .to_result_with(partial(Fault.of, Reason.ABSENT, folder / "config.ocio", member=NEUTRAL_VIEW))
+            .map(lambda view: view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE))
+            .bind(lambda stated: joined(split_lut, stage(PyOpenColorIO.AllocationTransform, stated), stage(PyOpenColorIO.FileTransform, stated)))
+        )
+
+    return called(PyOpenColorIO.Config.CreateFromFile, folder / "config.ocio", str(folder / "config.ocio")).bind(extracted)
+
+
+def allocated(color: Expr, variables: tuple[float, ...]) -> Expr:
+    """Encodes straight RGB through an OCIO base-2 logarithmic allocation transform."""
+    match variables:
+        case (low, high):
+            return xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", color[axis], 2.0**low), 2.0), 1.0 / (high - low), -low / (high - low)) for axis in AXES))
+        case (low, high, offset):
+            tiny = float(numpy.finfo(numpy.float32).tiny)
+            return xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", color[axis] + offset, tiny), 2.0), 1.0 / (high - low), -low / (high - low)) for axis in AXES))
+        case _:
+            return color
+
+
+@cache
+def baked_film(stock: Film) -> Outcome[NDArray[numpy.float32]]:
+    """Bakes one `Film` stock over its logarithmic lattice into a packed float32 compositor LUT plane."""
+    return stock.lattice.samples().bind(stock.developed)
 
 
 # --- [PANELS]
 
 
-def _white(stops: Value, /, *, toggle: bool) -> InterfacePanel:
+def white_panel_default(stops: Value, /, *, toggle: bool) -> InterfacePanel:
     """Scene white panel at a default white in stops, its toggle starting on or off."""
-    return msgspec.structs.replace(_SCENE_WHITE, toggle=Some(toggle)).defaulted({_WHITE_STOPS.key: stops})
+    return msgspec.structs.replace(SCENE_WHITE, toggle=Some(toggle)).defaulted({WHITE_STOPS.key: stops})
 
 
 # --- [WHITE]
 
 
-def _measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Outcome[float]:
+def measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Outcome[float]:
     """Returns the scene white in stops from 1.0 read from covered scene-linear pixels, refusing a frame with no finite white."""
     refused = partial(Fault.of, Reason.OUTSIDE, "White metering", member="covered pixels holding finite luminance")
     return (
@@ -451,29 +515,29 @@ def _measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Ou
     )
 
 
-def _contrast(white: float, a: float, b: float, c: float, e: float, f: float, /) -> float:
+def contrast_normalization(white: float, a: float, b: float, c: float, e: float, f: float, /) -> float:
     """Hable normalization at a linear white under shoulder strength `a`, linear strength `b`, linear angle `c`, toe numerator `e`, and toe denominator `f`."""
     return white * a * (f - e) + b * (c * f - e)
 
 
-def _contrasted(values: Mapping[Key, Value], stops: float) -> Outcome[float]:
+def contrasted(values: Mapping[Key, Value], stops: float) -> Outcome[float]:
     """Keeps a Hable white in stops whose normalization holds nonzero contrast under the coefficients the values hold."""
     return (
-        accumulated(value(values, float, socket) for socket in (_A, _B, _C, _E, _F))
-        .filter_with(lambda held: _contrast(2.0**stops, *held) != 0.0, lambda _: Fault.of(Reason.OUTSIDE, path_key(_SCENE_WHITE), stops, member="scene white holding nonzero contrast"))
+        accumulated(value(values, float, socket) for socket in (A, B, C, E, F))
+        .filter_with(lambda held: contrast_normalization(2.0**stops, *held) != 0.0, lambda _: Fault.of(Reason.OUTSIDE, path_key(SCENE_WHITE), stops, member="scene white holding nonzero contrast"))
         .map(lambda _: stops)
     )
 
 
-def _white_panel(values: Mapping[Key, Value]) -> Outcome[Option[InterfacePanel]]:
+def white_panel(values: Mapping[Key, Value]) -> Outcome[Option[InterfacePanel]]:
     """Case panel of the selected curve when it reads a scene white."""
-    return value(values, str, _CURVE).map(lambda name: option.of_optional(_WHITENED.get(name)))
+    return value(values, str, CURVE).map(lambda name: option.of_optional(WHITENED.get(name)))
 
 
-def _read(stage: Stage, prefix: tuple[InterfacePanel, ...], kept: Callable[[float], Outcome[float]]) -> Outcome[Option[Prepared]]:
+def read_white(stage: Stage, prefix: tuple[InterfacePanel, ...], kept: Callable[[float], Outcome[float]]) -> Outcome[Option[Prepared]]:
     """Reads the scene white under a panel prefix from the entering image while its manual white is off, keeping the stops `kept` accepts."""
-    return value(stage.values, bool, *prefix, _SCENE_WHITE).bind(
-        lambda manual: Ok(NOTHING) if manual else pixels(stage.image).bind(partial(_measured, stage.config)).bind(kept).map(lambda stops: Some({path_key(*prefix, _WHITE_STOPS): stops}))
+    return value(stage.values, bool, *prefix, SCENE_WHITE).bind(
+        lambda manual: Ok(NOTHING) if manual else pixels(stage.image).bind(partial(measured, stage.config)).bind(kept).map(lambda stops: Some({path_key(*prefix, WHITE_STOPS): stops}))
     )
 
 
@@ -482,31 +546,31 @@ def meter_white(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Sce
     config = PyOpenColorIO.GetCurrentConfig()
 
     def manual(prefix: tuple[InterfacePanel, ...], stops: float) -> Outcome[bool]:
-        return entered(identity, entry, {path_key(*prefix, _SCENE_WHITE): True, path_key(*prefix, _WHITE_STOPS): stops})
+        return entered(identity, entry, {path_key(*prefix, SCENE_WHITE): True, path_key(*prefix, WHITE_STOPS): stops})
 
     def curved(values: Mapping[Key, Value]) -> Outcome[bool]:
         return (
-            _white_panel(values)
+            white_panel(values)
             .bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="curve reading a scene white")))
-            .bind(lambda panel: _measured(config, file.pixels).bind(partial(manual, (panel,))))
+            .bind(lambda panel: measured(config, file.pixels).bind(partial(manual, (panel,))))
         )
 
     def hable_white(values: Mapping[Key, Value]) -> Outcome[bool]:
-        return _measured(config, file.pixels).bind(partial(_contrasted, values)).bind(partial(manual, ()))
+        return measured(config, file.pixels).bind(partial(contrasted, values)).bind(partial(manual, ()))
 
     return captured(identity, entry).map(valued).bind(hable_white if entry in hable.entries(identity, scene) else curved)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_CASES: Final = tuple(
+CASES: Final = tuple(
     (
         group,
         InterfacePanel.of(
             group.body.__name__,
             Interface(
-                inputs=tuple(socket for socket in parameters if socket.key != _WHITE_STOPS.key),
-                panels=tuple(_white(socket.default_value, toggle=False) for socket in parameters if socket.key == _WHITE_STOPS.key),
+                inputs=tuple(socket for socket in parameters if socket.key != WHITE_STOPS.key),
+                panels=tuple(white_panel_default(socket.default_value, toggle=False) for socket in parameters if socket.key == WHITE_STOPS.key),
             ),
             description=inspect.getdoc(group.body),
         ),
@@ -514,22 +578,60 @@ _CASES: Final = tuple(
     for group in (sigmoid, piecewise_power, logarithmic, reinhard_extended)
     for _, *parameters in (group.group.interface.inputs,)
 )
-_WHITENED: Final = MappingProxyType({panel.item.name: panel for _, panel in _CASES if panel.panels})
-_CURVE: Final = Socket(
-    key="curve", kind=bpy.types.NodeSocketMenu, description="Curve each rendering channel takes", default_value=_CASES[0][1].item.name, items=tuple(panel.item for _, panel in _CASES)
-)
-_METER: Final = READ.measuring(meter_white)
+WHITENED: Final = MappingProxyType({panel.item.name: panel for _, panel in CASES if panel.panels})
+CURVE: Final = Socket(key="curve", kind=bpy.types.NodeSocketMenu, description="Curve each rendering channel takes", default_value=CASES[0][1].item.name, items=tuple(panel.item for _, panel in CASES))
+METER: Final = READ.measuring(meter_white)
+HABLE_WHITE: Final = white_panel_default(float(numpy.log2(11.2)), toggle=True)
 
 tone_curve: Final = CompositorEffect(
-    record=ToneCurve, interface=Interface(inputs=(_CURVE,), panels=(*(panel for _, panel in _CASES), _APPLICATION)), mix=Mix.STRAIGHT, pointwise=True, registers=(_METER,)
+    record=ToneCurve,
+    interface=Interface(inputs=(CURVE,), panels=(*(panel for _, panel in CASES), APPLICATION)),
+    mix=Mix.STRAIGHT,
+    pointwise=True,
+    scale=EffectScale.BROAD,
+    synonyms=("tone curve", "tonemap", "filmic", "sigmoid", "drago", "reinhard", "piecewise", "rolloff", "highlights"),
+    main=CASES[0][1].socket("contrast").key,
+    usual=(0.5, 3.0),
+    registers=(METER,),
 )
 hable: Final = CompositorEffect(
-    record=Hable, interface=Interface(inputs=(_A, _B, _C, _D, _E, _F), panels=(_white(float(numpy.log2(11.2)), toggle=True),)), mix=Mix.STRAIGHT, pointwise=True, registers=(_METER,)
+    record=Hable,
+    interface=Interface(inputs=(A, B, C, D, E, F), panels=(HABLE_WHITE,)),
+    mix=Mix.STRAIGHT,
+    pointwise=True,
+    scale=EffectScale.BROAD,
+    synonyms=("hable", "tonemap", "uncharted", "filmic", "shoulder", "toe"),
+    main=HABLE_WHITE.inputs[0].key,
+    usual=(1.0, 6.0),
+    registers=(METER,),
 )
-neutral: Final = CompositorEffect(record=Neutral, mix=Mix.STRAIGHT, pointwise=True)
-photoreceptor: Final = CompositorEffect(record=Photoreceptor, interface=Interface(inputs=_ADAPTATION), mix=Mix.RESULT)
-tony: Final = CompositorEffect(record=Tony, mix=Mix.STRAIGHT, pointwise=True, registers=(TILES,))
+neutral: Final = CompositorEffect(
+    record=Neutral, mix=Mix.STRAIGHT, pointwise=True, scale=EffectScale.BROAD, synonyms=("neutral", "khronos", "pbr neutral", "tonemap", "gltf", "commerce"), main=None, usual=None, registers=(TILES,)
+)
+photoreceptor: Final = CompositorEffect(
+    record=Photoreceptor,
+    interface=Interface(inputs=ADAPTATION),
+    mix=Mix.RESULT,
+    scale=EffectScale.BROAD,
+    synonyms=("photoreceptor", "reinhard", "devlin", "tonemap", "adaptation", "hdr"),
+    main=ADAPTATION[0].key,
+    usual=(-2.0, 2.0),
+)
+tony: Final = CompositorEffect(
+    record=Tony, mix=Mix.STRAIGHT, pointwise=True, scale=EffectScale.BROAD, synonyms=("tony", "mcmapface", "tonemap", "sdr", "lut", "filmic"), main=None, usual=None, registers=(TILES,)
+)
+film: Final = CompositorEffect(
+    record=FilmTone,
+    interface=Interface(inputs=(STOCK,)),
+    mix=Mix.STRAIGHT,
+    pointwise=True,
+    scale=EffectScale.BROAD,
+    synonyms=("film", "flim", "print", "negative", "nostalgia", "silver", "analog", "stock", "tonemap"),
+    main=None,
+    usual=None,
+    registers=(TILES,),
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Hable", "Neutral", "Photoreceptor", "ToneCurve", "Tony", "download_tony_tables", "hable", "neutral", "photoreceptor", "tone_curve", "tony"]
+__all__ = ["FILM_STOCKS", "STOCK", "FilmTone", "Hable", "Neutral", "Photoreceptor", "ToneCurve", "Tony", "film", "hable", "neutral", "photoreceptor", "tone_curve", "tony"]

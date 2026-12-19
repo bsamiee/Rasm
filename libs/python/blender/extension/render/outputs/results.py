@@ -174,9 +174,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     consumers: tuple[Outcome[Consume], ...]
     coding: Outcome[Option[tuple[Snapshot, str]]] | None
 
-    def completed(
-        self, file: Multilayer, codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]], slot: int | None, slot_name: str | None, capture: Option[CanonicalCapture]
-    ) -> CompletedRender:
+    def completed(self, file: Multilayer, codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]], slot: int | None, slot_name: str | None, capture: Option[CanonicalCapture]) -> CompletedRender:
         """Resolves actual final and raw source ownership from native saved parts."""
         owners = owners_of(file)
         raw = tuple(name for name in owners if name and name != COMPOSITE)
@@ -707,11 +705,7 @@ def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor
     render_image = scene.render_image
     slot_index = render_image.render_slots.active_index if render_image is not None and render_image.render_slots.active is not None else None
     active_slot = render_image.render_slots.active if render_image is not None else None
-    slot_name = (
-        space.render_slot
-        if space is not None and space.is_render_viewer and space.render_slot
-        else (active_slot.name if active_slot is not None else None)
-    )
+    slot_name = space.render_slot if space is not None and space.is_render_viewer and space.render_slot else (active_slot.name if active_slot is not None else None)
     return slot_index, slot_name
 
 
@@ -721,9 +715,7 @@ def origins_service(identity: Identity) -> Generator[RenderOrigins]:
     service, intermediates = RenderOrigins(), INTERMEDIATES[identity]
 
     def active_target(scene: bpy.types.Scene) -> Option[SlotTarget]:
-        return option.of_optional(scene.render_image).bind(
-            lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, image.render_slots.active_index, slot.name))
-        )
+        return option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, image.render_slots.active_index, slot.name)))
 
     def opened(scene: bpy.types.Scene) -> Outcome[None]:
         match service.requests.get(scene.session_uid):
@@ -868,7 +860,9 @@ def origins_service(identity: Identity) -> Generator[RenderOrigins]:
 
     def consumed(done_render: CompletedRender, prepared: tuple[Outcome[Consume], ...], scope: ExitStack) -> Outcome[Option[str]]:
         with scope:
-            return accumulated(held.bind(lambda consume: consume(done_render)) for held in prepared).map(lambda steps: Some(", ".join(step for named in steps for step in named.to_list())).filter(bool))
+            return accumulated(held.bind(lambda consume: consume(done_render)) for held in prepared).map(
+                lambda steps: Some(", ".join(step for named in steps for step in named.to_list())).filter(bool)
+            )
 
     with ExitStack() as lifetime:
         lifetime.callback(service.renewed)
@@ -936,10 +930,7 @@ def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSour
 
 def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
     """Indexes every native Combined layer under its output owner."""
-    entries = sorted(
-        ((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""}),
-        key=lambda pair: pair[0],
-    )
+    entries = sorted(((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""}), key=lambda pair: pair[0])
     return MappingProxyType({owner: tuple(found for _, found in group) for owner, group in groupby(entries, key=lambda pair: pair[0])})
 
 

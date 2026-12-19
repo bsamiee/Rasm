@@ -8,17 +8,16 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.records import accumulated, Outcome
+from rasm.records import Outcome
 
 from ...commands.operators import Answer, Call, called, Done, Operator, Placement, Unchanged
 from ...data.ids.ownership import Ownership, Saved
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import root_in, rooted, struct_at
+from ...data.rna.paths import root_in, rooted, Struct, struct_at
 from ...data.rna.properties import choices
-from ...ui.layout.members import Member
-from ...ui.layout.rows import LightLinking, OperatorButton, realized, RowDraw
+from ...ui.layout.rows import operator_button, OperatorButton, realized, RowDraw
 from ..collections import created, relinked
 from ..objects import active_object
 
@@ -55,18 +54,30 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
         return *self.sets.values(), light_linking_unlink
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Returns each set's native 5.4 linking collection widget with stock link buttons and selection unlink button."""
+        """Returns each set's native 5.4 linking collection widget inside a shared row with its stock link and unlink buttons."""
 
         def reach(context: bpy.types.Context) -> Option[bpy.types.ObjectLightLinking]:
             return root_in(bpy.types.ViewLayer, context).bind(lambda layer: option.of_optional(layer.objects.active)).map(lambda item: item.light_linking)
 
-        def linking(link: Descriptor) -> Outcome[RowDraw]:
-            stock = (OperatorButton(target=Placement(LINKERS[link])), OperatorButton(target=Placement(bpy.ops.object.light_linking_unlink_from_collection)))
-            view = LightLinking(target=Member(root=bpy.types.ObjectLightLinking, path=(link.prop.identifier,), reach=Some(reach)))
-            return realized((view, *stock), identity)
+        def linking(link: Descriptor) -> RowDraw:
+            link_btn = Placement(LINKERS[link], {LINK_STATE.prop.identifier: "INCLUDE"})
+            unlink_btn = Placement(bpy.ops.object.light_linking_unlink_from_collection)
+
+            def draw_set(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+                match reach(context):
+                    case Some(light_linking):
+                        row = layout.row()
+                        row.column().template_light_linking_collection(row, light_linking, link.prop.identifier)
+                        controls = row.column(align=True)
+                        identity.telemetry.faulted(operator_button(controls, identity, link_btn, {"icon": "ADD", "text": ""}))
+                        identity.telemetry.faulted(operator_button(controls, identity, unlink_btn, {"icon": "REMOVE", "text": ""}))
+                    case _:
+                        return
+
+            return draw_set
 
         unlinks = tuple(OperatorButton(target=Placement(light_linking_unlink, {"collection": link.prop.identifier})) for link in self.sets)
-        return accumulated(map(linking, self.sets)).bind(lambda draws: realized((*draws, *unlinks), identity))
+        return realized((*(linking(link) for link in self.sets), *unlinks), identity)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

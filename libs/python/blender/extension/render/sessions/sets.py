@@ -222,7 +222,9 @@ class Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def shown_button(scene: bpy.types.Scene, held: str) -> None:
                 identity.telemetry.faulted(
-                    locked_store(store, scene=scene).bind(lambda locks: operator_button(layout, identity, request, {"text": "", "emboss": False, "icon": "LOCKED" if key in locks.of(held) else "UNLOCKED"}))
+                    locked_store(store, scene=scene).bind(
+                        lambda locks: operator_button(layout, identity, request, {"text": "", "emboss": False, "icon": "LOCKED" if key in locks.of(held) else "UNLOCKED"})
+                    )
                 )
 
             layout.context_pointer_set(name, holder)
@@ -861,7 +863,9 @@ def render_set_sync(category: Category, members: Members, call: Call[Empty]) -> 
     def wrote(targets: tuple[Owner, ...]) -> Outcome[Answer]:
         return transfers(members, category, context, targets).bind(
             lambda rows: (
-                written_transfers(members, category, context, targets).map(Applied.join).bind(lambda joined_applied: answered(joined_applied, reason, (("INFO", f"Synced {len(joined_applied.written)} {category.title} settings"),)))
+                written_transfers(members, category, context, targets)
+                .map(Applied.join)
+                .bind(lambda joined_applied: answered(joined_applied, reason, (("INFO", f"Synced {len(joined_applied.written)} {category.title} settings"),)))
                 if any(edits for _, _, edits in rows)
                 else Ok(Unchanged(reason=reason))
             )

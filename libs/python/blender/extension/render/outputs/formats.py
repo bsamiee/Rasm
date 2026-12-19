@@ -12,7 +12,7 @@ from expression.collections import seq
 import msgspec
 
 from rasm.imaging.files.buffers import Depth
-from rasm.records import accumulated, Fault, Outcome, Reason, transfer
+from rasm.records import accumulated, Fault, Faults, Outcome, Reason, transfer
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
 
@@ -112,7 +112,7 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
     @property
     def layered(self) -> bool:
         """Whether the format writes one multilayer file."""
-        return self.media_type == "MULTI_LAYER_IMAGE"
+        return self.media_type == "MULTI_LAYER_IMAGE" or self.file_format == "OPEN_EXR_MULTILAYER"
 
     def applied(self, settings: bpy.types.ImageFormatSettings) -> Outcome[None]:
         """Writes the set members onto image format settings."""
@@ -151,10 +151,27 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
         return bool(settings.hardware_encoder_available)
 
     def applied(self, settings: bpy.types.FFmpegSettings) -> Outcome[None]:
-        """Writes the set FFmpeg members onto `settings`, refusing hardware encoding when unavailable."""
-        if self.encoder == "HARDWARE" and not settings.hardware_encoder_available:
-            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings, member="hardware FFmpeg encoder unavailable on this host"))
-        return assigned(settings, member_paths(self.members()))
+        """Writes format/codec members before validating hardware encoder availability, rolling back on refusal."""
+        paths = member_paths(self.members())
+        encoder_key = ("encoder",)
+        non_encoder = {path: value for path, value in paths.items() if path != encoder_key}
+
+        def apply_with_rollback(prior: Snapshot) -> Outcome[None]:
+            def rollback_error(faults: Faults) -> Outcome[None]:
+                prior.apply(settings)
+                return Error(faults)
+
+            def finalize(_done: None) -> Outcome[None]:
+                if self.encoder == "HARDWARE" and not settings.hardware_encoder_available:
+                    prior.apply(settings)
+                    return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings, member="hardware FFmpeg encoder unavailable for selected codec/format"))
+                if encoder_key not in paths:
+                    return Ok(None)
+                return assigned(settings, {encoder_key: paths[encoder_key]}).or_else_with(rollback_error)
+
+            return (assigned(settings, non_encoder) if non_encoder else Ok(None)).or_else_with(rollback_error).bind(finalize)
+
+        return Snapshot.capture(settings, inactive=True).bind(apply_with_rollback)
 
 
 class FileItem(Settings, frozen=True, kw_only=True):

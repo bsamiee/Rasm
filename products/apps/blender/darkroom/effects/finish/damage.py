@@ -1,6 +1,8 @@
 """Projected film damage: speckles, scratches, and hairs integrated over each pixel's footprint, gate weave, and a stationary rough projector aperture."""
 
+from collections import OrderedDict
 from collections.abc import Callable
+from contextlib import nullcontext
 from functools import partial, reduce
 from typing import Annotated, Final, override
 
@@ -11,19 +13,30 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.blender.data import Identity
-from rasm.blender.nodes import column, decoded, Interface, InterfacePanel, Noise, POSITION, sampled, Voronoi, W
-from rasm.blender.render import CLOCK, Clock, CompositorEffect, CompositorRecord, Mix, precise, Prepared, SEED, Stage, toggled, value
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.lifecycle.registration import Resource
+from rasm.blender.nodes.expressions import column, POSITION, sampled, W
+from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel
+from rasm.blender.nodes.textures import Noise, Voronoi
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, path_key, precise, Prepared, Stage, toggled, value
+from rasm.blender.render.compositor.optics import CLOCK, Clock, SEED
 from rasm.imaging.files.buffers import checked, located, pixels
 from rasm.imaging.geometry.arithmetic import smoothstep
 from rasm.imaging.geometry.frames import Raster
 from rasm.imaging.sampling.integration import Estimate, footprint, Population, Precision
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
-from rasm.records import accumulated, AtLeastOne, joined, NonNegative, Outcome, paired, Positive, Unit
+from rasm.records import accumulated, AtLeastOne, content_hash, ContentHash, joined, NonNegative, Outcome, paired, Positive, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Parts = tuple[Option[Speckles], Option[Scratches], Option[Hairs], Option[Weave], Option[Gate]]
+type Parts = tuple[Option[Speckles], Option[Scratches], Option[Hairs], Option[Weave], Option[Gate]]
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+MARKS_LIMIT: Final = 8
+MARKS: Final = Resource[OrderedDict[ContentHash, NDArray[numpy.float64]]](
+    made=lambda _identity: nullcontext(OrderedDict[ContentHash, NDArray[numpy.float64]]()), renewed=Some(lambda _cache: OrderedDict[ContentHash, NDArray[numpy.float64]]())
+)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -63,32 +76,31 @@ class Scratches(msgspec.Struct, frozen=True, kw_only=True):
         """
         scale = self.count / extent[0]
         height, radius = clock * self.rate, self.width * scale / 2.0
-
-        def strip(index: int, left: float, right: float) -> NDArray[numpy.float64]:
-            cells = (
-                numpy
-                .stack(numpy.meshgrid(numpy.arange(index - 1, index + 2), numpy.arange(numpy.floor(height) - 1, numpy.floor(height) + 2), indexing="ij"), axis=-1)
-                .reshape(-1, 2)
-                .astype(numpy.int64)
-            )
-            draws = uniforms(cells, stream(Scratches, seed), 2)
-            sites = cells + draws
-            (x, y), (other_x, other_y) = sites.T[:, :, None], sites.T[:, None, :]
-            coefficient = 2.0 * (other_x - x)
-            bound = other_x**2 + other_y**2 - x**2 - y**2 - 2.0 * height * (other_y - y)
-            cut = bound / numpy.where(coefficient == 0.0, 1.0, coefficient)
-            upper = numpy.minimum.reduce((numpy.full(len(cells), min(right, index + 1.0)), sites[:, 0] + radius, numpy.where(coefficient > 0.0, cut, numpy.inf).min(axis=1)))
-            lower = numpy.maximum.reduce((numpy.full(len(cells), max(left, float(index))), sites[:, 0] - radius, numpy.where(coefficient < 0.0, cut, -numpy.inf).max(axis=1)))
-            earlier = (cells[None, :, 0] < cells[:, None, 0]) | ((cells[None, :, 0] == cells[:, None, 0]) & (cells[None, :, 1] < cells[:, None, 1]))
-            excluded = ((coefficient == 0.0) & ((bound < 0.0) | ((bound == 0.0) & earlier))).any(axis=1)
-            owned = numpy.where(excluded, 0.0, numpy.maximum(0.0, upper - lower)) / (right - left)
-            return owned @ numpy.column_stack((numpy.ones(len(cells)), draws[:, 1] < self.white))
-
-        def interval(left: float, right: float) -> NDArray[numpy.float64]:
-            return sum((strip(index, left, right) for index in range(int(numpy.floor(left)), int(numpy.floor(right)) + 1)), numpy.zeros(2, dtype=numpy.float64))
-
         start, step = raster.bounds.left * scale, raster.step[0] * scale
-        return numpy.stack([interval(start + index * step, start + (index + 1) * step) for index in range(raster.shape[1])])
+        columns = numpy.arange(raster.shape[1], dtype=numpy.float64)
+        lefts, rights = start + columns * step, start + (columns + 1.0) * step
+        first, last, row = int(numpy.floor(lefts[0])), int(numpy.floor(rights[-1])), int(numpy.floor(height))
+        strips = numpy.arange(first, last + 1, dtype=numpy.int64)
+        xs, ys = numpy.arange(first - 1, last + 2, dtype=numpy.int64), numpy.arange(row - 1, row + 2, dtype=numpy.int64)
+        grid = numpy.stack(numpy.meshgrid(xs, ys, indexing="ij"), axis=-1)
+        grid_draws = uniforms(grid.reshape(-1, 2), stream(Scratches, seed), 2).reshape(len(xs), 3, 2)
+        window = numpy.arange(len(strips))[:, None] + numpy.arange(3)[None, :]
+        cells, draws = grid[window].reshape(len(strips), 9, 2), grid_draws[window].reshape(len(strips), 9, 2)
+        sites = cells + draws
+        x, y, other_x, other_y = sites[:, :, 0, None], sites[:, :, 1, None], sites[:, None, :, 0], sites[:, None, :, 1]
+        coefficient = 2.0 * (other_x - x)
+        bound = other_x**2 + other_y**2 - x**2 - y**2 - 2.0 * height * (other_y - y)
+        cut = bound / numpy.where(coefficient == 0.0, 1.0, coefficient)
+        upper = numpy.minimum(numpy.minimum((strips + 1).astype(numpy.float64)[:, None], sites[:, :, 0] + radius), numpy.where(coefficient > 0.0, cut, numpy.inf).min(axis=2))
+        lower = numpy.maximum(numpy.maximum(strips.astype(numpy.float64)[:, None], sites[:, :, 0] - radius), numpy.where(coefficient < 0.0, cut, -numpy.inf).max(axis=2))
+        cell_x, cell_y, other_cx, other_cy = cells[:, :, 0, None], cells[:, :, 1, None], cells[:, None, :, 0], cells[:, None, :, 1]
+        earlier = (other_cx < cell_x) | ((other_cx == cell_x) & (other_cy < cell_y))
+        excluded = ((coefficient == 0.0) & ((bound < 0.0) | ((bound == 0.0) & earlier))).any(axis=2)
+        active = (~excluded) & (upper > lower)
+        low, high = lower[active], upper[active]
+        weights = numpy.column_stack((numpy.ones(len(low), dtype=numpy.float64), draws[:, :, 1][active] < self.white))
+        overlap = numpy.maximum(0.0, numpy.minimum(rights[:, None], high[None, :]) - numpy.maximum(lefts[:, None], low[None, :]))
+        return numpy.asarray((overlap @ weights) / (rights - lefts)[:, None], dtype=numpy.float64)
 
 
 class Hairs(msgspec.Struct, frozen=True, kw_only=True):
@@ -222,7 +234,7 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
             def part[T: msgspec.Struct](panel: InterfacePanel, record: T) -> Outcome[Option[T]]:
                 return toggled(values, partial(decoded, record, values, panel.key), panel)
 
-            def marks(seed: int, clock: float, found: _Parts) -> Outcome[NDArray[numpy.float64]]:
+            def marks(seed: int, clock: float, found: Parts) -> Outcome[NDArray[numpy.float64]]:
                 speckles, scratches, hairs, _, gate = found
                 return accumulated((
                     speckles.map(lambda held: held.covered(raster, precision, clock, seed=seed)).default_value(Ok(empty)),
@@ -235,8 +247,10 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
                     ),
                 )).map(lambda planes: numpy.concatenate(planes, axis=-1))
 
-            def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, found: _Parts) -> Outcome[Option[Prepared]]:
-                _, _, _, weave, gate = found
+            def damaged(plane: NDArray[numpy.float32], seed: int, clock: float, found: Parts) -> Outcome[Option[Prepared]]:
+                speckles, scratches, hairs, weave, gate = found
+                mark_parts = (speckles.to_optional(), scratches.to_optional(), hairs.to_optional(), gate.to_optional())
+                digest = content_hash(Damage, mark_parts, raster, extent, precision, seed, clock)
 
                 def woven(fields: NDArray[numpy.float64]) -> Outcome[tuple[NDArray[numpy.float64], tuple[NDArray[numpy.float32], ...]]]:
                     alpha = numpy.broadcast_to(plane[..., 3:], (*fields.shape[:-1], 1))
@@ -263,14 +277,14 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
                     estimate = Estimate.of(result, precision)
                     return located(estimate.value.astype(numpy.float32), source).map(lambda image: Some(estimate.holding(image)))
 
-                return marks(seed, clock, found).bind(woven).bind(gated)
+                return cached_marks(identity, digest, lambda: marks(seed, clock, found)).bind(woven).bind(gated)
 
             return joined(
                 damaged,
                 pixels(source),
                 value(values, Seed, SEED),
-                decoded(Clock(), values, _CLOCK.key).map(lambda held: held.timed(stage.scene)),
-                paired(part(_SPECKLES, Speckles()), part(_SCRATCHES, Scratches()), part(_HAIRS, Hairs()), part(_WEAVE, Weave()), part(_GATE, Gate())),
+                decoded(Clock(), values, FILM_CLOCK.key).map(lambda held: held.timed(stage.scene)),
+                paired(part(SPECKLES, Speckles()), part(SCRATCHES, Scratches()), part(HAIRS, Hairs()), part(WEAVE, Weave()), part(GATE, Gate())),
             )
 
         return prepared
@@ -278,16 +292,53 @@ class Damage(CompositorRecord, frozen=True, kw_only=True):
     requested = staticmethod(precise)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def cached_marks(identity: Identity, digest: ContentHash, build: Callable[[], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
+    """Returns cached baked mark planes for `digest`, building and caching on miss with bounded LRU eviction."""
+
+    def stored(cache: OrderedDict[ContentHash, NDArray[numpy.float64]], fields: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        fields.setflags(write=False)
+        cache[digest] = fields
+        cache.move_to_end(digest)
+        match len(cache) > MARKS_LIMIT:
+            case True:
+                cache.popitem(last=False)
+            case False:
+                pass
+        return fields
+
+    def resolved(cache: OrderedDict[ContentHash, NDArray[numpy.float64]]) -> Outcome[NDArray[numpy.float64]]:
+        match cache.get(digest):
+            case None:
+                return build().map(partial(stored, cache))
+            case hit:
+                cache.move_to_end(digest)
+                return Ok(hit)
+
+    return MARKS.get(identity).map(resolved).default_with(build)
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=24.0))
-_SPECKLES: Final = InterfacePanel.of("speckles", Speckles(), toggle=Some(True))
-_SCRATCHES: Final = InterfacePanel.of("scratches", Scratches(), toggle=Some(True))
-_HAIRS: Final = InterfacePanel.of("hairs", Hairs(), toggle=Some(False))
-_WEAVE: Final = InterfacePanel.of("weave", Weave(), toggle=Some(True))
-_GATE: Final = InterfacePanel.of("gate", Gate(), toggle=Some(False))
-damage: Final = CompositorEffect(record=Damage, interface=Interface(inputs=(SEED,), panels=(_CLOCK, _SPECKLES, _SCRATCHES, _HAIRS, _WEAVE, _GATE)), mix=Mix.RESULT)
+FILM_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=24.0))
+SPECKLES: Final = InterfacePanel.of("speckles", Speckles(), toggle=Some(True))
+SCRATCHES: Final = InterfacePanel.of("scratches", Scratches(), toggle=Some(True))
+HAIRS: Final = InterfacePanel.of("hairs", Hairs(), toggle=Some(False))
+WEAVE: Final = InterfacePanel.of("weave", Weave(), toggle=Some(True))
+GATE: Final = InterfacePanel.of("gate", Gate(), toggle=Some(False))
+damage: Final = CompositorEffect(
+    record=Damage,
+    interface=Interface(inputs=(SEED,), panels=(FILM_CLOCK, SPECKLES, SCRATCHES, HAIRS, WEAVE, GATE)),
+    mix=Mix.RESULT,
+    scale=EffectScale.FINE,
+    synonyms=("damage", "film damage", "dust", "speckles", "scratches", "hairs", "weave", "gate", "projector", "aged", "grunge", "vintage"),
+    main=path_key(SPECKLES.socket(Speckles.population, Population.density)),
+    usual=(0.005, 0.15),
+    registers=(MARKS,),
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Damage", "damage"]
+__all__ = ["Damage", "Gate", "Hairs", "Scratches", "Speckles", "Weave", "damage"]

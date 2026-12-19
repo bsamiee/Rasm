@@ -1,61 +1,69 @@
-"""Light-bearing media over the frame: a uniform medium along camera rays with SI depth transmittance, seeded opacity, and inscattered light, and a procedural field drifting, twirling, and evolving over the clock, emitting, absorbing, and scattering light."""
+"""Light-bearing media over the frame: uniform ray atmosphere with SI transmittance and opacity noise, depth-calibrated Beer-Lambert fog over the Depth pass, and a procedural light field drifting, twirling, and evolving over the clock."""
 
 from typing import Final, override
 
 import bpy
-import colour
 from expression import Ok, Some
 
-from rasm.blender.nodes import Expr, Interface, InterfacePanel, math, mixed, Socket, switched, textures, vector, where, xyz
-from rasm.blender.render import blurred, CLOCK, Clock, clocked, CompositorEffect, CompositorRecord, depth_precise, FRAME_METERS, GraphInputs, lenses, Mix, precise, SEED, timing, turned, with_alpha
-from rasm.blender.scene import cameras
+from rasm.blender.nodes.graph import Expr, math, mixed, switched, vector, where, xyz
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.textures import MapRange, Noise
+from rasm.blender.render.compositor.color_ops import with_alpha
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale, FRAME_METERS, GraphInputs, Mix, path_key, precise
+from rasm.blender.render.compositor.filters import blurred, Emission, emission, emitted, Incandescence
+from rasm.blender.render.compositor.geometry import bases, Basis, Perlin, textured, turned
+from rasm.blender.render.compositor.optics import chief_ray, CLOCK, Clock, clocked, SEED, timing
+from rasm.blender.scene.cameras import camera_type
+from rasm.imaging.color.colorimetry import srgb_eotf
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.sampling.tiles import stream
 from rasm.records import Outcome
-
-from .bases import bases, Basis, Perlin, textured
-from .emission import Emission, emission, emitted, Incandescence
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 # --- [ATMOSPHERE]
 
-_ATTENUATION_LENGTH: Final = Socket(key="attenuation_length", kind=bpy.types.NodeSocketFloat, description="Medium depth in meters passing 1/e of light", min_value=0.0, default_value=30.0)
-_START: Final = Socket(key="start", kind=bpy.types.NodeSocketFloat, description="Camera distance in meters where medium starts", min_value=0.0)
-_AMBIENT_COLOR: Final = Socket(
-    key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear scattered light", default_value=(*(float(colour.cctf_decoding(217 / 255, function="sRGB")),) * 3, 1.0)
-)
-_TINT: Final = Socket(key="tint", kind=bpy.types.NodeSocketColor, description="Scene-linear spread light factor", default_value=(GRAY, GRAY, GRAY, 1.0))
-_SPREAD: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Gaussian spread size", min_value=0.0, default_value=0.75)
-_AMBIENT: Final = InterfacePanel.of("ambient", Interface(inputs=(_AMBIENT_COLOR,)), description="Uniformly lit medium scattering one color toward camera")
-_DIFFUSED: Final = InterfacePanel.of("diffused", Interface(inputs=(_TINT, _SPREAD)), description="Frame light spread through medium and tinted")
-_LIGHTS: Final = Interface(panels=(_AMBIENT, _DIFFUSED))
-_LIGHT: Final = Socket(key="source", kind=bpy.types.NodeSocketMenu, description="Scattered light source", default_value=_AMBIENT.title, items=_LIGHTS.menu.items)
-_INSCATTERING: Final = InterfacePanel.of("inscattering", Interface(inputs=(_LIGHT,), panels=_LIGHTS.panels), description="Light the medium scatters toward camera")
-_VARIATION: Final = Socket(key="variation", kind=bpy.types.NodeSocketFloatFactor, description="Largest opacity share field removes", default_value=1.0)
-_CUTOFF_DISTANCE: Final = Socket(key="distance", kind=bpy.types.NodeSocketFloat, description="Ray distance in meters past which samples keep light", min_value=0.0, default_value=1000.0)
-_CUTOFF: Final = InterfacePanel.of("cutoff", Interface(inputs=(_CUTOFF_DISTANCE,)), description="Ray distance past which samples keep light", toggle=Some(False))
+HAZE_LEVEL: Final = float(srgb_eotf(217 / 255))
+ATTENUATION_LENGTH: Final = Socket(key="attenuation_length", kind=bpy.types.NodeSocketFloat, description="Medium depth in meters passing 1/e of light", min_value=0.0, default_value=30.0)
+START: Final = Socket(key="start", kind=bpy.types.NodeSocketFloat, description="Camera distance in meters where medium starts", min_value=0.0)
+AMBIENT_COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear scattered light", default_value=(HAZE_LEVEL, HAZE_LEVEL, HAZE_LEVEL, 1.0))
+TINT: Final = Socket(key="tint", kind=bpy.types.NodeSocketColor, description="Scene-linear spread light factor", default_value=(GRAY, GRAY, GRAY, 1.0))
+SPREAD: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Gaussian spread size", min_value=0.0, default_value=0.75)
+AMBIENT: Final = InterfacePanel.of("ambient", Interface(inputs=(AMBIENT_COLOR,)), description="Uniformly lit medium scattering one color toward camera")
+DIFFUSED: Final = InterfacePanel.of("diffused", Interface(inputs=(TINT, SPREAD)), description="Frame light spread through medium and tinted")
+LIGHTS: Final = Interface(panels=(AMBIENT, DIFFUSED))
+LIGHT: Final = Socket(key="source", kind=bpy.types.NodeSocketMenu, description="Scattered light source", default_value=AMBIENT.title, items=LIGHTS.menu.items)
+INSCATTERING: Final = InterfacePanel.of("inscattering", Interface(inputs=(LIGHT,), panels=LIGHTS.panels), description="Light the medium scatters toward camera")
+VARIATION: Final = Socket(key="variation", kind=bpy.types.NodeSocketFloatFactor, description="Largest opacity share field removes", default_value=1.0)
+CUTOFF_DISTANCE: Final = Socket(key="distance", kind=bpy.types.NodeSocketFloat, description="Ray distance in meters past which samples keep light", min_value=0.0, default_value=1000.0)
+CUTOFF: Final = InterfacePanel.of("cutoff", Interface(inputs=(CUTOFF_DISTANCE,)), description="Ray distance past which samples keep light", toggle=Some(False))
+
+# --- [DEPTH_FOG]
+
+FOG_DENSITY: Final = Socket(key="density", kind=bpy.types.NodeSocketFloat, description="Fog extinction density per meter", min_value=0.0, default_value=0.05)
+FOG_START: Final = Socket(key="start", kind=bpy.types.NodeSocketFloat, description="Depth in meters where fog starts", min_value=0.0)
+FOG_COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear fog light", default_value=(HAZE_LEVEL, HAZE_LEVEL, HAZE_LEVEL, 1.0))
 
 # --- [FIELDS]
 
-_FIRE: Final = Perlin(texture=textures.Noise(noise_dimensions="4D", scale=2.5, detail=4.0, distortion=1.0), stretch=2.0, cut=textures.MapRange(from_min=0.17))
-_GLOW: Final = Emission(spectrum=Incandescence(cool=800.0), intensity=0.0)
-_DRIFT: Final = Socket(key="drift", kind=bpy.types.NodeSocketVector2D, description="Velocity along field axes in greater frame sides per clock unit", default_value=(0.0, 2.8))
-_EVOLUTION: Final = Socket(key="evolution", kind=bpy.types.NodeSocketFloat, description="Signed feature evolution per clock unit")
-_CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Axis pivot in frame fractions", default_value=(0.5, 0.0))
-_ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Turn of field axes")
-_DENSITY: Final = Socket(key="density", kind=bpy.types.NodeSocketFloat, description="Optical depth at full density", min_value=0.0, default_value=2.0)
-_SCATTERED: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear light scattered toward camera", default_value=(0.04, 0.04, 0.04, 1.0))
-_EXTINCTION: Final = InterfacePanel.of("extinction", Interface(inputs=(_DENSITY, _SCATTERED)), description="Light the field absorbs and scatters", toggle=Some(False))
-_VORTEX_RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Twirl and widening reach over greater frame side", min_value=0.0, default_value=0.25)
-_TWIRL: Final = Socket(key="twirl", kind=bpy.types.NodeSocketFloatAngle, description="Turn at center, falling to 0 at radius", default_value=3.0)
-_ARMS: Final = Socket(key="arms", kind=bpy.types.NodeSocketInt, description="Field repeats around center, 0 leaving rings", min_value=0, default_value=1)
-_SPIN: Final = Socket(key="spin", kind=bpy.types.NodeSocketFloat, description="Vortex turn in radians per clock unit", default_value=1.0)
-_TUNNEL: Final = Socket(key="tunnel", kind=bpy.types.NodeSocketFloat, description="Axial sample height per unit radius", min_value=0.0, default_value=1.0)
-_VORTEX: Final = InterfacePanel.of("vortex", Interface(inputs=(_VORTEX_RADIUS, _TWIRL, _ARMS, _SPIN, _TUNNEL)), description="Polar twirl of field about center", toggle=Some(False))
-_WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketFloat, description="Horizontal radius over greater frame side", min_value=0.0, default_value=0.5)
-_HEIGHT: Final = Socket(key="height", kind=bpy.types.NodeSocketFloat, description="Vertical radius over greater frame side", min_value=0.0, default_value=0.5)
-_ENVELOPE: Final = InterfacePanel.of("envelope", Interface(inputs=(_WIDTH, _HEIGHT)), description="Falloff before the texture cut", toggle=Some(True))
+FIRE: Final = Perlin(texture=Noise(noise_dimensions="4D", scale=2.5, detail=4.0, distortion=1.0), stretch=2.0, cut=MapRange(from_min=0.17))
+GLOW: Final = Emission(spectrum=Incandescence(cool=800.0), intensity=0.0)
+DRIFT: Final = Socket(key="drift", kind=bpy.types.NodeSocketVector2D, description="Velocity along field axes in greater frame sides per clock unit", default_value=(0.0, 2.8))
+EVOLUTION: Final = Socket(key="evolution", kind=bpy.types.NodeSocketFloat, description="Signed feature evolution per clock unit")
+CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Axis pivot in frame fractions", default_value=(0.5, 0.0))
+ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Turn of field axes")
+DENSITY: Final = Socket(key="density", kind=bpy.types.NodeSocketFloat, description="Optical depth at full density", min_value=0.0, default_value=2.0)
+SCATTERED: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear light scattered toward camera", default_value=(0.04, 0.04, 0.04, 1.0))
+EXTINCTION: Final = InterfacePanel.of("extinction", Interface(inputs=(DENSITY, SCATTERED)), description="Light the field absorbs and scatters", toggle=Some(False))
+VORTEX_RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Twirl and widening reach over greater frame side", min_value=0.0, default_value=0.25)
+TWIRL: Final = Socket(key="twirl", kind=bpy.types.NodeSocketFloatAngle, description="Turn at center, falling to 0 at radius", default_value=3.0)
+ARMS: Final = Socket(key="arms", kind=bpy.types.NodeSocketInt, description="Field repeats around center, 0 leaving rings", min_value=0, default_value=1)
+SPIN: Final = Socket(key="spin", kind=bpy.types.NodeSocketFloat, description="Vortex turn in radians per clock unit", default_value=1.0)
+TUNNEL: Final = Socket(key="tunnel", kind=bpy.types.NodeSocketFloat, description="Axial sample height per unit radius", min_value=0.0, default_value=1.0)
+VORTEX: Final = InterfacePanel.of("vortex", Interface(inputs=(VORTEX_RADIUS, TWIRL, ARMS, SPIN, TUNNEL)), description="Polar twirl of field about center", toggle=Some(False))
+WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketFloat, description="Horizontal radius over greater frame side", min_value=0.0, default_value=0.5)
+HEIGHT: Final = Socket(key="height", kind=bpy.types.NodeSocketFloat, description="Vertical radius over greater frame side", min_value=0.0, default_value=0.5)
+ENVELOPE: Final = InterfacePanel.of("envelope", Interface(inputs=(WIDTH, HEIGHT)), description="Falloff before the texture cut", toggle=Some(True))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -69,17 +77,33 @@ class Atmosphere(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Mixes inscattered light over the stage input by medium coverage along each camera ray, coverage joining alpha."""
         read, source = shell.input, shell.color
-        distance = math("MULTIPLY", shell.layer("Depth"), read(FRAME_METERS)) / lenses.chief_ray(source)
-        transmittance = math("EXPONENT", math("MINIMUM", read(_START) - distance, 0.0) / read(_ATTENUATION_LENGTH))
-        kept = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", where(read(_CUTOFF) * (distance > read(_CUTOFF, _CUTOFF_DISTANCE)), 1.0, transmittance)),), socket="Image")
+        distance = math("MULTIPLY", shell.layer("Depth"), read(FRAME_METERS)) / chief_ray(source)
+        transmittance = math("EXPONENT", math("MINIMUM", read(START) - distance, 0.0) / read(ATTENUATION_LENGTH))
+        kept = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", where(read(CUTOFF) * (distance > read(CUTOFF, CUTOFF_DISTANCE)), 1.0, transmittance)),), socket="Image")
         ((field, _),) = textured(
-            shell, _NOISE.panel(_NOISE_BASIS.key), self.noise_basis, shell.space.point, clocked(read, _NOISE.panel(CLOCK.key)), read(_NOISE, SEED), streams=(stream(Atmosphere.noise_basis),)
+            shell, NOISE.panel(NOISE_BASIS.key), self.noise_basis, shell.space.point, clocked(read, NOISE.panel(CLOCK.key)), read(NOISE, SEED), streams=(stream(Atmosphere.noise_basis),)
         )
-        coverage = (1.0 - kept) * (1.0 - switched(read(_NOISE), 0.0, field * read(_NOISE, _VARIATION)))
+        coverage = (1.0 - kept) * (1.0 - switched(read(NOISE), 0.0, field * read(NOISE, VARIATION)))
         alpha = math("MULTIPLY_ADD", source["Alpha"], (1.0 - coverage).keyed("transmitted"), coverage)
-        spread = blurred(source, shell.space.pixel_size(read(_INSCATTERING, _DIFFUSED, _SPREAD)))
-        lit = shell.menu(_INSCATTERING, _LIGHT, cases={_AMBIENT.item: read(_INSCATTERING, _AMBIENT, _AMBIENT_COLOR), _DIFFUSED.item: vector("MULTIPLY", spread, read(_INSCATTERING, _DIFFUSED, _TINT))})
+        spread = blurred(source, shell.space.pixel_size(read(INSCATTERING, DIFFUSED, SPREAD)))
+        lit = shell.menu(INSCATTERING, LIGHT, cases={AMBIENT.item: read(INSCATTERING, AMBIENT, AMBIENT_COLOR), DIFFUSED.item: vector("MULTIPLY", spread, read(INSCATTERING, DIFFUSED, TINT))})
         return Ok(with_alpha(mixed(coverage, source, lit), alpha))
+
+    requested = staticmethod(depth_precise)
+
+
+class DepthFog(CompositorRecord, frozen=True, kw_only=True):
+    """Depth-calibrated height-free Beer-Lambert fog over the Depth pass in scene meters."""
+
+    @override
+    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
+        """Attenuates scene light by exp(-density * max(depth_m - start, 0)) and blends fog light over the frame, coverage joining alpha."""
+        read, source = shell.input, shell.color
+        depth_m = math("MULTIPLY", shell.layer("Depth"), read(FRAME_METERS))
+        transmittance = math("EXPONENT", math("MINIMUM", read(FOG_START) - depth_m, 0.0) * read(FOG_DENSITY)).keyed("transmittance")
+        coverage = 1.0 - transmittance
+        alpha = math("MULTIPLY_ADD", source["Alpha"], transmittance, coverage)
+        return Ok(with_alpha(mixed(coverage, source, read(FOG_COLOR)), alpha))
 
     requested = staticmethod(depth_precise)
 
@@ -87,63 +111,83 @@ class Atmosphere(CompositorRecord, frozen=True, kw_only=True):
 class NoiseField(CompositorRecord, frozen=True, kw_only=True):
     """Procedural light and haze added to frame: fire, smoke, mist, light leaks, and flow, its basis and emission holding their node settings and ramps."""
 
-    basis: Basis = _FIRE
-    emission: Emission = _GLOW
+    basis: Basis = FIRE
+    emission: Emission = GLOW
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Emits and extinguishes light over the field's density, coverage as alpha."""
         read, at = shell.input, shell.space
         clock = clocked(read, CLOCK).keyed("clock")
-        axis = turned(at, read(_CENTER), read(_ANGLE))
-        radius = read(_VORTEX, _VORTEX_RADIUS)
+        axis = turned(at, read(CENTER), read(ANGLE))
+        radius = read(VORTEX, VORTEX_RADIUS)
         rho = vector("LENGTH", axis) / radius
-        phase = math("MULTIPLY_ADD", math("ARCTAN2", axis["Y"], axis["X"]), read(_VORTEX, _ARMS), math("MULTIPLY_ADD", 1.0 - rho, read(_VORTEX, _TWIRL), clock * read(_VORTEX, _SPIN)))
-        cone = vector("SCALE", xyz(math("COSINE", phase), math("SINE", phase), read(_VORTEX, _TUNNEL)), math("MINIMUM", rho, 1.0) * radius)
-        reach = math("MAXIMUM", 1.0 - vector("LENGTH", axis / xyz(read(_ENVELOPE, _WIDTH), read(_ENVELOPE, _HEIGHT))), 0.0)
+        phase = math("MULTIPLY_ADD", math("ARCTAN2", axis["Y"], axis["X"]), read(VORTEX, ARMS), math("MULTIPLY_ADD", 1.0 - rho, read(VORTEX, TWIRL), clock * read(VORTEX, SPIN)))
+        cone = vector("SCALE", xyz(math("COSINE", phase), math("SINE", phase), read(VORTEX, TUNNEL)), math("MINIMUM", rho, 1.0) * radius)
+        reach = math("MAXIMUM", 1.0 - vector("LENGTH", axis / xyz(read(ENVELOPE, WIDTH), read(ENVELOPE, HEIGHT))), 0.0)
         ((density, tone),) = textured(
             shell,
-            _BASIS,
+            BASIS,
             self.basis,
-            switched(read(_VORTEX), axis, cone) - vector("SCALE", read(_DRIFT), clock),
-            clock * read(_EVOLUTION),
+            switched(read(VORTEX), axis, cone) - vector("SCALE", read(DRIFT), clock),
+            clock * read(EVOLUTION),
             read(SEED),
-            loss=switched(read(_ENVELOPE), 0.0, 1.0 - reach * reach),
+            loss=switched(read(ENVELOPE), 0.0, 1.0 - reach * reach),
             streams=(stream(NoiseField.basis),),
         )
-        coverage = 1.0 - switched(read(_EXTINCTION), 1.0, math("EXPONENT", -(density * read(_EXTINCTION, _DENSITY))))
+        coverage = 1.0 - switched(read(EXTINCTION), 1.0, math("EXPONENT", -(density * read(EXTINCTION, DENSITY))))
 
         def generated(lights: tuple[Expr, ...]) -> Expr:
-            light = switched(read(_EMISSION), (0.0, 0.0, 0.0), vector("SCALE", lights[0], density)) + vector("SCALE", read(_EXTINCTION, _SCATTERED), coverage)
+            light = switched(read(EMISSION), (0.0, 0.0, 0.0), vector("SCALE", lights[0], density)) + vector("SCALE", read(EXTINCTION, SCATTERED), coverage)
             return with_alpha(light, coverage)
 
-        return emitted(shell, _EMISSION, self.emission, (tone,)).map(generated)
+        return emitted(shell, EMISSION, self.emission, (tone,)).map(generated)
 
     requested = staticmethod(precise)
 
 
 # --- [INTERFACES] -----------------------------------------------------------------------
 
-_NOISE_BASIS: Final = bases("basis", Atmosphere().noise_basis, "Procedural opacity field")
-_NOISE: Final = InterfacePanel.of(
-    "noise", Interface(inputs=(_VARIATION, SEED), panels=(_NOISE_BASIS, InterfacePanel.of(CLOCK.key, Clock(speed=0.0)))), description="Seeded opacity reduction", toggle=Some(False)
+NOISE_BASIS: Final = bases("basis", Atmosphere().noise_basis, "Procedural opacity field")
+NOISE: Final = InterfacePanel.of(
+    "noise", Interface(inputs=(VARIATION, SEED), panels=(NOISE_BASIS, InterfacePanel.of(CLOCK.key, Clock(speed=0.0)))), description="Seeded opacity reduction", toggle=Some(False)
 )
-_BASIS: Final = bases("basis", _FIRE, "Procedural texture")
-_EMISSION: Final = emission("emission", _GLOW, "Light the field adds", Some(True))
+BASIS: Final = bases("basis", FIRE, "Procedural texture")
+EMISSION: Final = emission("emission", GLOW, "Light the field adds", Some(True))
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 atmosphere: Final = CompositorEffect(
     record=Atmosphere,
-    interface=Interface(inputs=(_ATTENUATION_LENGTH, _START), panels=(_INSCATTERING, _NOISE, _CUTOFF)),
+    interface=Interface(inputs=(ATTENUATION_LENGTH, START), panels=(INSCATTERING, NOISE, CUTOFF)),
     mix=Mix.RESULT,
-    check=Some(lambda _identity, scene, _entry: cameras.camera_type("PERSP", "ORTHO").check(bpy.context, Some(scene))),
+    scale=EffectScale.BROAD,
+    synonyms=("atmosphere", "fog", "haze", "mist", "aerial perspective", "scattering", "medium"),
+    main=path_key(ATTENUATION_LENGTH),
+    usual=(5.0, 100.0),
+    check=Some(lambda _identity, scene, _entry: camera_type("PERSP", "ORTHO").check(bpy.context, Some(scene))),
     derives=(timing,),
 )
+depth_fog: Final = CompositorEffect(
+    record=DepthFog,
+    interface=Interface(inputs=(FOG_DENSITY, FOG_START, FOG_COLOR)),
+    mix=Mix.RESULT,
+    scale=EffectScale.BROAD,
+    synonyms=("depth fog", "fog", "mist", "haze", "distance fog", "beer-lambert", "z depth", "aerial perspective"),
+    main=path_key(FOG_DENSITY),
+    usual=(0.005, 0.2),
+)
 noise_field: Final = CompositorEffect(
-    record=NoiseField, interface=Interface(inputs=(_DRIFT, _EVOLUTION, _CENTER, _ANGLE, SEED), panels=(_BASIS, _EMISSION, _EXTINCTION, CLOCK, _VORTEX, _ENVELOPE)), mix=Mix.RESULT, derives=(timing,)
+    record=NoiseField,
+    interface=Interface(inputs=(DRIFT, EVOLUTION, CENTER, ANGLE, SEED), panels=(BASIS, EMISSION, EXTINCTION, CLOCK, VORTEX, ENVELOPE)),
+    mix=Mix.RESULT,
+    scale=EffectScale.BROAD,
+    synonyms=("noise", "noise field", "fire", "smoke", "mist", "clouds", "fog", "light leaks", "flow", "vortex", "procedural"),
+    main=path_key(EMISSION.socket(Emission.intensity)),
+    usual=(-2.0, 4.0),
+    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Atmosphere", "NoiseField", "atmosphere", "noise_field"]
+__all__ = ["Atmosphere", "DepthFog", "NoiseField", "atmosphere", "depth_fog", "noise_field"]

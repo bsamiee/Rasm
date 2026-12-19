@@ -26,11 +26,11 @@ from ...data.rna.paths import RnaPath, root_in, rooted
 from ...data.rna.properties import reconciling, redeclared
 from ...data.rna.snapshots import Applied, assigned, Snapshot
 from ...errors import HostReason
+from ...nodes import reconcile
 from ...nodes.expressions import lowered
 from ...nodes.graph import Expr, mixed
 from ...nodes.interface import socket_at
 from ...nodes.reconcile import active_output, emptied, feeds, nested, tree_of
-from ...nodes.reconcile import reconciled as nodes_reconciled
 from ...settings.attachments import Attached, Attachment
 from ...ui.elements.menus import Append
 from ...ui.layout.lists import ItemList
@@ -277,7 +277,8 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
                 of=Some(item),
                 filled=lambda material: (
                     paired(
-                        tree_of(material).bind(lambda tree: nodes_reconciled(wanted, tree, identity)), written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO")
+                        tree_of(material).bind(lambda tree: reconcile.reconciled(wanted, tree, identity)),
+                        written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO"),
                     )
                     .bind(lambda _: reconciled(ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),)), values=Some(visibility)), item, ()))
                     .map(lambda _: material)
@@ -369,10 +370,7 @@ def light_bulk(call: Call[Bulk]) -> Outcome[Answer]:
             lambda items: answered(
                 Applied.join((
                     *(
-                        Snapshot.of(
-                            type(light),
-                            {("energy",): light.energy * factor, **({("exposure",): light.exposure + exposure_delta} if exposure_delta != 0.0 else {}), **colored},
-                        ).apply(light)
+                        Snapshot.of(type(light), {("energy",): light.energy * factor, **({("exposure",): light.exposure + exposure_delta} if exposure_delta != 0.0 else {}), **colored}).apply(light)
                         for light in dict.fromkeys(item.data for item in items if isinstance(item.data, bpy.types.PointLight | bpy.types.SpotLight | bpy.types.AreaLight | bpy.types.SunLight))
                     ),
                     *(

@@ -13,7 +13,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.ui import draw_handler
+from rasm.blender.ui.drawing.handlers import draw_handler
 from rasm.blender_host.bench.scenes import build_turntable_scene, digest_scene_geometry
 from rasm.blender_host.pixels import assert_non_black, read_exr
 from rasm.blender_host.plugin import UiPump
@@ -23,28 +23,28 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_OBJECTS = 200
-_TURNTABLE = 12
-_WARMUP = 10
-_MEASURED = 120
-_SIZES = (pytest.param(1920, 1080, id="size=1920x1080"), pytest.param(3840, 2160, id="size=3840x2160"))
+OBJECTS = 200
+TURNTABLE = 12
+WARMUP = 10
+MEASURED = 120
+SIZES = (pytest.param(1920, 1080, id="size=1920x1080"), pytest.param(3840, 2160, id="size=3840x2160"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("width,height", _SIZES)
+@pytest.mark.parametrize("width,height", SIZES)
 def test_eevee_offscreen(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, blender_artifacts: Path, width: int, height: int) -> None:
     """Measures a Darkroom EEVEE turntable render after two warmup renders compile the scene's shaders, with EXR readback outside the rounds."""
-    build_turntable_scene(camera_scene, object_count=_OBJECTS, frame_count=_TURNTABLE)
+    build_turntable_scene(camera_scene, object_count=OBJECTS, frame_count=TURNTABLE)
     camera_scene.render.engine = "BLENDER_EEVEE"
     camera_scene.render.resolution_x, camera_scene.render.resolution_y = width, height
     camera_scene.render.image_settings.file_format = "OPEN_EXR"
     darkroom.graded(camera_scene)
 
     def advanced() -> None:
-        camera_scene.frame_set(camera_scene.frame_current % _TURNTABLE + 1)
+        camera_scene.frame_set(camera_scene.frame_current % TURNTABLE + 1)
 
-    rendered = partial(darkroom.catalog.render.rendered, darkroom.identity, camera_scene, darkroom.render.RenderCall(review=False))
+    rendered = partial(darkroom.catalog.render.rendered, darkroom.identity, camera_scene, darkroom.execution.RenderCall(review=False))
     assert settled(benchmark.pedantic(rendered, setup=advanced, rounds=30, warmup_rounds=2)) == {"FINISHED"}
     output = blender_artifacts / f"eevee_{width}x{height}.exr"
     next(image for image in bpy.data.images if image.type == "RENDER_RESULT").save_render(str(output), scene=camera_scene)
@@ -57,7 +57,7 @@ def test_eevee_offscreen(benchmark: BenchmarkFixture, darkroom: SimpleNamespace,
 @pytest.mark.blender_ui
 def test_eevee_viewport(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, ui_pump: UiPump) -> Generator[float]:
     """Measures one rendered viewport redraw through the Darkroom viewport compositor per turntable frame, every shader compiled before the rounds, the composited frame differing from the frame without the compositor."""
-    build_turntable_scene(camera_scene, object_count=_OBJECTS, frame_count=_WARMUP + _MEASURED)
+    build_turntable_scene(camera_scene, object_count=OBJECTS, frame_count=WARMUP + MEASURED)
     camera_scene.render.engine = "BLENDER_EEVEE"
 
     def previewed(entry: bpy.types.SceneCompositorEffect) -> None:
@@ -100,9 +100,9 @@ def test_eevee_viewport(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
         yield from ui_pump.step()
         yield from ui_pump.wait_shader_compilation()
 
-    yield from chain.from_iterable(map(warmed, range(1, _WARMUP + 1)))
-    frames = iter(range(_WARMUP + 1, _WARMUP + _MEASURED + 1))
-    benchmark.pedantic(lambda: drawn(next(frames)), rounds=_MEASURED)
+    yield from chain.from_iterable(map(warmed, range(1, WARMUP + 1)))
+    frames = iter(range(WARMUP + 1, WARMUP + MEASURED + 1))
+    benchmark.pedantic(lambda: drawn(next(frames)), rounds=MEASURED)
     assert not bpy.app.is_job_running("SHADER_COMPILATION")
     composited = yield from captured()
     space.shading.use_compositor = "DISABLED"

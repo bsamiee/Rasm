@@ -37,6 +37,7 @@ from wakepy import keep
 from rasm.records import accumulated, Case, ContentHash, Fault, Faults, Outcome, paired, Reason, RecordFile, removed
 from rasm.telemetry import relayed
 
+from ..errors import RenderReason
 from .control import ControlAddress, leased, listening, locked, QueueControl, Request
 from .queue import Ending, observed, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
 
@@ -372,17 +373,19 @@ def signal_group(pid: int, sig: int) -> bool:
 
 
 def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float = TERMINATION_GRACE) -> None:
-    """Guarantees subprocess and owned process-group cleanup via stdin close, SIGTERM, grace wait, and SIGKILL."""
+    """Guarantees subprocess and owned process-group cleanup via stdin close, SIGTERM, grace wait, and SIGKILL without signaling reaped PIDs."""
     if child.stdin is not None and not child.stdin.closed:
         catch(child.stdin.close, exception=OSError)()
+    if child.returncode is not None:
+        return
+    if not (owned and hasattr(signal, "SIGTERM") and signal_group(child.pid, signal.SIGTERM)):
+        catch(child.terminate, exception=OSError)()
+    catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace)
     if child.poll() is None:
-        if not (owned and hasattr(signal, "SIGTERM") and signal_group(child.pid, signal.SIGTERM)):
-            catch(child.terminate, exception=OSError)()
-        catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace)
-    if owned and hasattr(signal, "SIGKILL"):
-        signal_group(child.pid, signal.SIGKILL)
-    if child.poll() is None:
-        catch(child.kill, exception=OSError)()
+        if owned and hasattr(signal, "SIGKILL"):
+            signal_group(child.pid, signal.SIGKILL)
+        if child.poll() is None:
+            catch(child.kill, exception=OSError)()
         catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace)
 
 
@@ -457,7 +460,7 @@ def supervise(
     def waited(child: subprocess.Popen[bytes]) -> Outcome[int]:
         control.worker(child.stdin)
         polls = takewhile(lambda _: not control.stopped, repeat(None))
-        return Seq.of_iterable(polls).try_pick(lambda _: polled(child)).default_with(lambda: Error(Fault.of(Reason.FAILED, child.pid, member="cancelled worker")))
+        return Seq.of_iterable(polls).try_pick(lambda _: polled(child)).default_with(lambda: Error(Fault.of(RenderReason.CANCELLED, child.pid, member="cancelled worker")))
 
     def confirmed(held: Progress, pending: tuple[tuple[int, int], ...]) -> Outcome[Progress]:
         missing = frozenset(pending).intersection(held.remaining(queue))
@@ -558,7 +561,7 @@ def stop(progress: Progress) -> Outcome[None]:
 
 def requested(progress: Progress, request: Request) -> Outcome[None]:
     """Dispatches `request` to the live control address held by `progress`."""
-    return progress.control.send(request) if progress.control is not None else Error(Fault.of(Reason.ABSENT, request, member="live queue supervisor"))
+    return progress.control.send(request) if progress.control is not None else Error(Fault.of(RenderReason.UNREACHABLE, request, member="live queue supervisor"))
 
 
 def cleared(stem: str, host: HostCommands) -> Outcome[None]:
@@ -613,5 +616,6 @@ __all__ = [
     "stop",
     "supervise",
     "terminate_child",
+    "traced_environment",
     "worked",
 ]

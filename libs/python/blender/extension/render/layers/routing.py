@@ -257,9 +257,7 @@ class PassFile(bpy.types.PropertyGroup):
     output: Annotated[
         str,
         bpy.props.EnumProperty(
-            name="Output",
-            description="Output class file holding pass",
-            items=choices((member.name, label(member.name.lower()), "") for member in Output if member is not Output.PREVIEW),
+            name="Output", description="Output class file holding pass", items=choices((member.name, label(member.name.lower()), "") for member in Output if member is not Output.PREVIEW)
         ),
     ]
 
@@ -479,6 +477,9 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
 # --- [LOBES]
 
 
+SOCKET_ALIASES: Final[Mapping[str, str]] = MappingProxyType({"use_pass_volume_direct": "Volume Direct"})
+
+
 def lobe_group() -> Outcome[NodeGroup]:
     """Builds shared lobe total group, `(direct + indirect) * color`."""
     interface = Interface(
@@ -490,8 +491,15 @@ def lobe_group() -> Outcome[NodeGroup]:
 
 
 def lobed(slots: tuple[frozenset[Descriptor], frozenset[Descriptor], frozenset[Descriptor]], offered: Mapping[str, Term], group: NodeGroup) -> Option[Expr]:
-    """Places lobe group over the live Render Layers outputs a family's direct, indirect, and color flags name, `Nothing` without a direct or indirect output."""
-    linked: dict[str, Term] = {slot: offered[name] for slot, flags in zip(LightSlot, slots, strict=True) for name in sorted(flag.prop.name for flag in flags) if name in offered}
+    """Places lobe group over live Render Layers outputs named by a family's flags (including EEVEE `Volume Direct` alias), `Nothing` without direct or indirect output."""
+
+    def socket_names(flag: Descriptor) -> tuple[str, ...]:
+        alias = SOCKET_ALIASES.get(flag.prop.identifier)
+        return (flag.prop.name, alias) if alias is not None and alias != flag.prop.name else (flag.prop.name,)
+
+    linked: dict[str, Term] = {
+        slot: offered[name] for slot, flags in zip(LightSlot, slots, strict=True) for name in sorted({candidate for flag in flags for candidate in socket_names(flag)}) if name in offered
+    }
     return Some(placed(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
 
 
@@ -805,10 +813,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
         def stock(enabled: frozenset[Descriptor], totals: tuple[Family, ...], derived: tuple[Derived, ...]) -> PassPreset:
             return PassPreset(
-                flags=Snapshot.of(
-                    bpy.types.ViewLayer,
-                    {flag.path: flag in enabled or (flag.prop.identifier.startswith("denoising_pass_") and isinstance(flag.prop, bpy.types.BoolProperty) and flag.prop.default) for _, flag in flags.every},
-                ),
+                flags=Snapshot.of(bpy.types.ViewLayer, {flag.path: flag in enabled for _, flag in flags.every}),
                 routing=Snapshot.of(self.routing.form, {("totals",): tuple(sorted(str(member.name) for member in totals)), ("derived",): tuple(sorted(str(member.name) for member in derived))}),
             )
 

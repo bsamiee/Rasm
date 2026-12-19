@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
 import re
-from typing import ClassVar, Final, Generic, Literal, Protocol, Self, TYPE_CHECKING, TypeVar
+from typing import Final, Generic, Literal, Protocol, Self, TYPE_CHECKING, TypeVar
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
@@ -38,9 +38,25 @@ if TYPE_CHECKING:
 class PanelType(Protocol):
     """Stock or extension panel class exposing Blender placement attributes without importing private `_bpy_types`."""
 
-    bl_space_type: ClassVar[str]
-    bl_region_type: ClassVar[str]
-    bl_rna: bpy.types.Struct
+    @property
+    def __name__(self) -> str:
+        """Python class name of the panel."""
+        ...
+
+    @property
+    def bl_space_type(self) -> str:
+        """Space type hosting the panel."""
+        ...
+
+    @property
+    def bl_region_type(self) -> str:
+        """Region type hosting the panel."""
+        ...
+
+    @property
+    def bl_rna(self) -> bpy.types.Struct:
+        """RNA struct definition of the panel."""
+        ...
 
 
 type FixedPlacement = Beside | Child | Sidebar | EditorRegion
@@ -55,7 +71,7 @@ G_co = TypeVar("G_co", bound=bpy.types.PropertyGroup, covariant=True, default=bp
 class Beside(msgspec.Struct, frozen=True):
     """Place of a stock panel: its editor and region, with the Properties tab or Sidebar tab it declares."""
 
-    panel: type[PanelType]
+    panel: PanelType | type[bpy.types.Panel]
 
     def members(self) -> dict[str, object]:
         """Copies the stock panel's editor, region, tab placement, and declared order."""
@@ -70,7 +86,7 @@ class Beside(msgspec.Struct, frozen=True):
 class Child(msgspec.Struct, frozen=True, kw_only=True):
     """Place under a stock parent panel, which draws its children whatever their category."""
 
-    parent: type[PanelType]
+    parent: PanelType | type[bpy.types.Panel]
 
     def members(self) -> dict[str, object]:
         """Copies the parent's editor and region and names it as parent."""

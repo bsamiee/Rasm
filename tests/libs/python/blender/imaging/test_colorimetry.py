@@ -127,3 +127,13 @@ def test_bradford_adaptation_satisfies_identity_white_mapping_inverse_and_scale_
     numpy.testing.assert_allclose(backward @ forward, numpy.eye(3), atol=1e-12)
     numpy.testing.assert_allclose(colorimetry.bradford_matrix(d50 * 4.2, d65 * 0.3), forward, atol=1e-12)
     assert math.isfinite(float(numpy.linalg.det(forward)))
+
+
+@pytest.mark.parametrize("standard, expected", [("BT.601", (0.299, 0.114)), ("BT.709", (0.2126, 0.0722)), ("BT.2020", (0.2627, 0.0593))])
+def test_ycbcr_standards_roundtrip_rgb_for_bt601_bt709_and_bt2020(standard: colorimetry.YCbCrStandard, expected: tuple[float, float]) -> None:
+    """ITU-R BT.601, BT.709, and BT.2020 luma weights and YCbCr matrices round-trip arbitrary RGB."""
+    assert colorimetry.ycbcr_weights(standard) == expected
+    probes = numpy.array([[0.8, 0.3, 0.1], [0.2, 0.7, 0.9], [0.5, 0.5, 0.5]], dtype=numpy.float64)
+    ycbcr = colorimetry.rgb_to_ycbcr(probes, standard=standard)
+    reconstructed = ycbcr @ colorimetry.ycbcr_to_rgb_matrix(standard=standard).T
+    numpy.testing.assert_allclose(reconstructed, probes, atol=1e-12)

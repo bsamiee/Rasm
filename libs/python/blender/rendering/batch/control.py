@@ -20,6 +20,8 @@ from portalocker.utils import LOCK_METHOD
 
 from rasm.records import Fault, Outcome, Reason
 
+from ..errors import RenderReason
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -55,8 +57,8 @@ class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
 
         return (
             catch(accepted, exception=OSError)()
-            .map_error(lambda error: Fault.of(Reason.ABSENT, request, error, member="live queue supervisor"))
-            .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, request, member="matching queue phase"))
+            .map_error(lambda error: Fault.of(RenderReason.UNREACHABLE, request, error, member="live queue supervisor"))
+            .filter_with(bool, lambda _: Fault.of(RenderReason.UNREACHABLE, request, member="matching queue phase"))
             .map(lambda _: None)
         )
 
@@ -198,13 +200,13 @@ def locked(path: Path, *, flags: portalocker.LockFlags = LOCK_METHOD) -> Generat
 
 
 def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, flags: portalocker.LockFlags = LOCK_METHOD) -> Outcome[T]:
-    """Runs an operation while holding its queue's exclusive lease, returning `UNMET` on contention without invoking `operation`."""
+    """Runs an operation while holding its queue's exclusive lease, returning `RenderReason.LOCKED` on contention without invoking `operation`."""
     match Lease.open(path, flags=flags):
         case Error(faults):
             return Error(faults)
         case Ok(lease):
             with lease:
-                return operation() if lease.acquired else Error(Fault.of(Reason.UNMET, path, member="exclusive queue ownership"))
+                return operation() if lease.acquired else Error(Fault.of(RenderReason.LOCKED, path, member="exclusive queue ownership"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

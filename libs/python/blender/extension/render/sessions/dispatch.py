@@ -616,8 +616,13 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
 
 def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Stops the queue, terminates any in-flight preparation subprocess, and cancels active renders."""
-    dispatcher.state.terminate_preparing()
-    return dispatcher.local_run(call.context).bind(lambda run: supervision.stop(run.progress).map(lambda _: Done(notes=(("INFO", f"Stop requested for {run.command.stem}"),))))
+    stopped_prepare = dispatcher.state.terminate_preparing()
+    return (
+        dispatcher
+        .local_run(call.context)
+        .bind(lambda run: supervision.stop(run.progress).map(lambda _: Done(notes=(("INFO", f"Stop requested for {run.command.stem}"),))))
+        .or_else_with(lambda faults: Ok(Done(notes=(("INFO", "Preparation stopped"),))) if stopped_prepare and all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults))
+    )
 
 
 def open_log(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:

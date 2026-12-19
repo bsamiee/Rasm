@@ -646,7 +646,6 @@ class StagedJob:
                 )
 
         with self.scope:
-            # Enforce scene.render.use_lock_interface = True across scene + every source before frame_change_pre mutates compositor effects, restoring original values on exit/error.
             seq.iter(lambda source: temporary(self.scope, source.render, use_lock_interface=True))(dict.fromkeys((scene, *self.sources)))
             seq.iter(partial(executing, self.scope, self.identity))(self.sources)
             self.scope.callback(restore_frame, scene, at, subframe, camera)

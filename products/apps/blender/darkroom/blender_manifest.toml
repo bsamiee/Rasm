@@ -9,11 +9,11 @@ maintainer          = "Bardia Samiee"
 type                = "add-on"
 tags                = ["Compositing", "Render", "Sequencer"]
 blender_version_min = "5.4.0"
-license             = ["SPDX:GPL-3.0-or-later", "SPDX:CC0-1.0"]
+license             = ["SPDX:GPL-3.0-or-later", "SPDX:CC0-1.0", "SPDX:MIT"]
 
 # --- [PERMISSIONS] ----------------------------------------------------------------------
 
 [permissions]
 files     = "Writes renders, exports, presets, extension data, OCIO config"
-network   = "Sends ntfy notices and downloads Tony McMapface"
+network   = "Sends optional ntfy render-queue notices"
 clipboard = "Copies and pastes setting values between scenes and files"

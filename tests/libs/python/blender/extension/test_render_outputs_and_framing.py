@@ -10,14 +10,18 @@ from expression import NOTHING, Some
 import PyOpenColorIO
 import pytest
 
-from rasm.blender import render
-from rasm.blender.data import Identity
+from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.errors import HostReason
+from rasm.blender.render.outputs.formats import code_step, OutputFormat, rounds_straight, validate_hdr_video, VideoFormat
+from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, gpu_texture_limit, RenderRegion, Whole
+from rasm.blender.render.outputs.paths import frame_file, OutputPath, ScenePaths
+from rasm.blender.render.outputs.results import LongestSide, proxied, restored, Scaled
 from rasm.blender_host.plugin import Registered
 from rasm.imaging.files.buffers import Depth
 from rasm.imaging.files.images import ImageFile, Storage
 from rasm.imaging.geometry.frames import Region
 from rasm.records import Reason
+from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
 from rasm.testing import refused, settled
 from rasm.testing.arrays import uniform_rgba
@@ -41,20 +45,20 @@ def test_framing_growth_exact_fractions_across_sensor_fits_and_pixel_aspect(
     """`Framing.growth` matches exact rational view-factor growth across `AUTO`, `HORIZONTAL`, `VERTICAL`, and non-square pixels."""
     camera = bpy.data.cameras.new("GrowthCam")
     camera.sensor_fit = sensor_fit
-    framing = render.Framing(resolution_x=res_x, resolution_y=res_y, resolution_percentage=100, pixel_aspect_x=aspect_x, pixel_aspect_y=aspect_y, density=1.0, extent=render.Whole(overscan=overscan))
+    framing = Framing(resolution_x=res_x, resolution_y=res_y, resolution_percentage=100, pixel_aspect_x=aspect_x, pixel_aspect_y=aspect_y, density=1.0, extent=Whole(overscan=overscan))
     assert framing.growth(camera) == Some(expected)
 
 
 def test_framing_zero_axis_has_no_growth() -> None:
     """Empty axis has no view-factor growth."""
     camera = bpy.data.cameras.new("ZeroCam")
-    zero_axis = render.Framing(resolution_x=0, resolution_y=0, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=render.Whole(overscan=0.1))
+    zero_axis = Framing(resolution_x=0, resolution_y=0, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=Whole(overscan=0.1))
     assert zero_axis.growth(camera) == NOTHING
 
 
 def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, camera_scene: bpy.types.Scene) -> None:
     """`Framing.bounds` matches float32 border arithmetic, `Framed.grown` widens camera and restores via `Recovery`."""
-    frame_size = render.FrameSize()
+    frame_size = FrameSize()
     active = registered((frame_size,))
     framed = settled(frame_size.bound(active))
 
@@ -77,37 +81,38 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
     assert cam_data.sensor_width == pytest.approx(36.0, rel=1e-4)
     assert settled(framed.base(scene)) == NOTHING
 
-    bordered = render.Framing(
+    bordered = Framing(
         resolution_x=200,
         resolution_y=100,
         resolution_percentage=100,
         pixel_aspect_x=1.0,
         pixel_aspect_y=1.0,
         density=1.0,
-        extent=render.RenderRegion(region=Region(left=0.25, bottom=0.1, right=0.75, top=0.9), crop=True),
+        extent=RenderRegion(region=Region(left=0.25, bottom=0.1, right=0.75, top=0.9), crop=True),
     )
     canvas, roi = bordered.bounds
     assert canvas == (200, 100)
     assert (roi.xbegin, roi.xend, roi.ybegin, roi.yend) == (50, 150, 10, 90)
     assert bordered.pixels() == (100, 80)
 
-    too_small = render.Framing(resolution_x=4, resolution_y=4, resolution_percentage=10, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0)
+    too_small = Framing(resolution_x=4, resolution_y=4, resolution_percentage=10, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0)
     refused(too_small.rendered(), Reason.OUTSIDE)
-    too_large = render.Framing(resolution_x=65536, resolution_y=65536, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=render.Whole(overscan=0.5))
+    too_large = Framing(resolution_x=65536, resolution_y=65536, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=Whole(overscan=0.5))
     refused(too_large.rendered(), Reason.OUTSIDE)
 
 
-@pytest.mark.parametrize("device, limit", [("GPU", 8192), ("CPU", 32768)])
-def test_compositor_capacity_enforces_device_limit(scene: bpy.types.Scene, device: Literal["GPU", "CPU"], limit: int) -> None:
-    """CPU and GPU capacity reject the first pixel beyond their device limit."""
+@pytest.mark.parametrize("device", ["GPU", "CPU"])
+def test_compositor_capacity_enforces_device_limit(scene: bpy.types.Scene, device: Literal["GPU", "CPU"]) -> None:
+    """CPU and GPU capacity reject the first pixel beyond their runtime-derived device limit."""
+    limit = gpu_texture_limit() if device == "GPU" else 32768
     scene.render.compositor_device = device
-    settled(render.capacity(scene, (limit, limit)))
-    refused(render.capacity(scene, (limit + 1, 100)), Reason.OUTSIDE)
+    settled(capacity(scene, (limit, limit)))
+    refused(capacity(scene, (limit + 1, 100)), Reason.OUTSIDE)
 
 
 def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, tmp_path: Path) -> None:
     """`OutputPath` resolves blend-file stem tokens, escapes templates, increments `next_version`, and builds layered vs per-pass `NodePaths`."""
-    paths_ext = render.ScenePaths()
+    paths_ext = ScenePaths()
     active = registered((paths_ext,))
     pathed = settled(paths_ext.bound(active))
     blend = tmp_path / "ACME_sh010.blend"
@@ -119,7 +124,7 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 
     day = datetime.date(2026, 5, 1)
 
-    path = settled(render.OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(blend), day))
+    path = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(blend), day))
     literal_path = settled(path.literal("ViewLayer", Output.BEAUTY, Some("Image"), 12, suffix=Some(".exr")))
     assert literal_path == render_output_dir / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
 
@@ -138,7 +143,8 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
     assert "Depth" in depth
     assert "Normal" in normal
 
-    refused(render.OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), HostReason.REQUIRED)
+    assert settled(frame_file(scene.render, 12)).name
+    refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), HostReason.REQUIRED)
 
 
 @pytest.mark.parametrize(
@@ -146,46 +152,54 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
     [(Output.BEAUTY, True, "OPEN_EXR_MULTILAYER", "16", "DWAB"), (Output.DATA, False, "OPEN_EXR", "32", "ZIP"), (Output.MATTE, True, "OPEN_EXR_MULTILAYER", "32", "ZIP")],
 )
 def test_output_format_exr_policy(output: Output, file_format: str, depth: str, codec: str, *, layered: bool) -> None:
-    """Output type fixes layered format, depth and codec."""
-    fmt = settled(render.OutputFormat.exr(output, layered=layered))
+    """Output type fixes layered format, depth, codec, and Blender 5.4 multi-part EXR (`use_exr_interleave=False`)."""
+    fmt = settled(OutputFormat.exr(output, layered=layered))
     assert (fmt.file_format, fmt.color_depth, fmt.exr_codec, fmt.layered) == (file_format, depth, codec, layered)
+    if layered:
+        assert fmt.use_exr_interleave is False
 
 
-def test_output_format_refuses_preview() -> None:
-    """Preview is not an EXR output class."""
-    refused(render.OutputFormat.exr(Output.PREVIEW, layered=False), Reason.OUTSIDE)
+def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.Scene) -> None:
+    """Preview is not an EXR output class; HDR video requires H265/AV1 with 10/12-bit depth."""
+    refused(OutputFormat.exr(Output.PREVIEW, layered=False), Reason.OUTSIDE)
+    scene.render.image_settings.media_type = "VIDEO"
+    scene.render.image_settings.color_depth = "8"
+    scene.render.ffmpeg.codec = "H264"
+    if scene.view_settings.is_hdr:
+        refused(validate_hdr_video(scene), RenderReason.UNSUPPORTED_FORMAT)
+    assert isinstance(VideoFormat.stored(scene.render.ffmpeg), VideoFormat)
 
 
 def test_output_format_held_restoration_and_proxies(identity: Identity, scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """`OutputFormat.exr` selects DWAB 16-bit for beauty and ZIP 32-bit for data/matte while refusing preview; `held` restores prior settings; `proxied`/`restored` round-trip."""
-    data = settled(render.OutputFormat.exr(Output.DATA, layered=False))
+    data = settled(OutputFormat.exr(Output.DATA, layered=False))
     settings = scene.render.image_settings
     settings.file_format = "PNG"
     settings.color_mode = "RGBA"
     settings.color_depth = "8"
-    assert render.code_step(settings) == pytest.approx(1.0 / 255.0)
-    assert render.rounds_straight(settings)
+    assert code_step(settings) == pytest.approx(1.0 / 255.0)
+    assert rounds_straight(settings)
 
     with data.held(settings) as applied:
         settled(applied)
         assert scene.render.image_settings.file_format == "OPEN_EXR"
-        assert render.code_step(settings) == 0.0
-        assert not render.rounds_straight(settings)
+        assert code_step(settings) == 0.0
+        assert not rounds_straight(settings)
     assert (scene.render.image_settings.file_format, scene.render.image_settings.color_depth) == ("PNG", "8")
 
-    assert render.Scaled().fitted(10, 5) == Some((5, 3))
-    assert render.LongestSide(pixels=4).fitted(8, 4) == Some((4, 2))
-    assert render.LongestSide(pixels=16).fitted(8, 4) == NOTHING
+    assert Scaled().fitted(10, 5) == Some((5, 3))
+    assert LongestSide(pixels=4).fitted(8, 4) == Some((4, 2))
+    assert LongestSide(pixels=16).fitted(8, 4) == NOTHING
 
     src = tmp_path / "plate.png"
     pixels = uniform_rgba((0.5, 0.5, 0.5), shape=(8, 12))
     settled(ImageFile(pixels=pixels, colorspace="sRGB").written(src, Storage(depth=Depth.UINT8), {}, ocio_config))
 
     img = bpy.data.images.load(str(src))
-    proxy_path = settled(render.proxied(img, identity, render.LongestSide(pixels=6), ocio_config))
+    proxy_path = settled(proxied(img, identity, LongestSide(pixels=6), ocio_config))
     assert proxy_path.is_some()
     assert Path(proxy_path.value).exists()
     assert Path(img.filepath) == Path(proxy_path.value)
 
-    settled(render.restored(img, identity))
+    settled(restored(img, identity))
     assert Path(img.filepath) == src

@@ -1,4 +1,4 @@
-"""Lines from rendered depth, identity, normal, and image discontinuities over optional edge-preserving paint."""
+"""Lines from rendered depth, identity, normal, and perceptual image discontinuities over optional edge-preserving paint, plus a standalone geometry outline from depth and normal passes."""
 
 from collections.abc import Callable
 from enum import auto, Enum
@@ -10,9 +10,14 @@ from expression import Ok, Option, Some
 import msgspec
 import numpy
 
-from rasm.blender.data import Descriptor
-from rasm.blender.nodes import cell, Component, Expr, Interface, InterfacePanel, math, MenuItem, Ramp, Scalar, Socket, StockInput, switched, vector, xyz
-from rasm.blender.render import camera_info, CompositorEffect, CompositorRecord, CryptomatteKind, dimensions, filtered, FRAME_SCALE, GraphInputs, Mix, PassRequest, uv_mapped
+from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.nodes.graph import cell, Component, Expr, math, mixed, Ramp, rgba, Scalar, switched, vector, xyz
+from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket, StockInput
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, FRAME_SCALE, GraphInputs, Mix, path_key
+from rasm.blender.render.compositor.filters import blurred, filtered
+from rasm.blender.render.compositor.geometry import dimensions, uv_mapped
+from rasm.blender.render.compositor.optics import camera_info
+from rasm.blender.render.layers.passes import CryptomatteKind, PassRequest
 from rasm.records import accumulated, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -36,65 +41,144 @@ class IdSource(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_NORMAL: Final = Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use_pass_normal"])
-_FRAME_WIDTH: Final = MenuItem(name="Frame", description="Line width as a frame share")
-_WORLD_WIDTH: Final = MenuItem(name="World", description="Line width as a surface length, narrowing with camera distance")
-_CENTER: Final = MenuItem(name="Center")
-_INSIDE: Final = MenuItem(name="Inside")
-_OUTSIDE: Final = MenuItem(name="Outside")
-_TYPE: Final = Socket(key="type", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Type"))
-_SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloat, description="Filter window radius over greater frame side", min_value=0.0, default_value=1 / 320)
-_UNIFORMITY: Final = Socket(key="uniformity", kind=bpy.types.NodeSocketFloat, description="Stroke direction smoothing radius over greater frame side", min_value=0.0, default_value=1 / 480)
-_SHARPNESS: Final = Socket(key="sharpness", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Sharpness"))
-_ECCENTRICITY: Final = Socket(key="eccentricity", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Eccentricity"))
-_HIGH_PRECISION: Final = Socket(key="high_precision", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="High Precision"))
-_ANISOTROPIC: Final = InterfacePanel.of("anisotropic", Interface(inputs=(_UNIFORMITY, _SHARPNESS, _ECCENTRICITY)))
-_CLASSIC: Final = InterfacePanel.of("classic", Interface(inputs=(_HIGH_PRECISION,)))
-_PAINT: Final = InterfacePanel.of("paint", Interface(inputs=(_TYPE, _SIZE), panels=(_ANISOTROPIC, _CLASSIC)), description="Kuwahara smoothing preserving edges before lines", toggle=Some(False))
-_COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Line display color", default_value=(0.0, 0.0, 0.0, 1.0))
-_WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketMenu, description="Line width as a frame share or a surface length", default_value=_FRAME_WIDTH.name, items=(_FRAME_WIDTH, _WORLD_WIDTH))
-_FRAME_SHARE: Final = Socket(key="frame_width", kind=bpy.types.NodeSocketFloat, description="Line width over greater frame side", min_value=0.0, default_value=1 / 640)
-_WORLD_LENGTH: Final = Socket(key="world_width", kind=bpy.types.NodeSocketFloatDistance, description="Line width on surface", min_value=0.0, default_value=0.00635)
-_LIMIT: Final = Socket(key="limit", kind=bpy.types.NodeSocketFloat, description="Width limit near camera over greater frame side", min_value=0.0, default_value=1 / 240)
-_LINE: Final = (_COLOR, _WIDTH, _FRAME_SHARE, _WORLD_LENGTH, _LIMIT)
-_OBJECTS: Final = Socket(key="objects", name="Object Changes", kind=bpy.types.NodeSocketBool, description="Lines at object boundaries")
-_MATERIALS: Final = Socket(key="materials", name="Material Changes", kind=bpy.types.NodeSocketBool, description="Lines at material boundaries")
-_PLACEMENT: Final = Socket(
-    key="placement", kind=bpy.types.NodeSocketMenu, description="Contour side outer lines cover, inside on nearer surface", default_value=_CENTER.name, items=(_CENTER, _INSIDE, _OUTSIDE)
+NORMAL: Final = Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use_pass_normal"])
+FRAME_WIDTH: Final = MenuItem(name="Frame", description="Line width as a frame share")
+WORLD_WIDTH: Final = MenuItem(name="World", description="Line width as a surface length, narrowing with camera distance")
+PIXEL_WIDTH: Final = MenuItem(name="Pixels", description="Contour width in screen pixels")
+CENTER: Final = MenuItem(name="Center")
+INSIDE: Final = MenuItem(name="Inside")
+OUTSIDE: Final = MenuItem(name="Outside")
+TYPE: Final = Socket(key="type", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Type"))
+SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloat, description="Filter window radius over greater frame side", min_value=0.0, default_value=1 / 320)
+UNIFORMITY: Final = Socket(key="uniformity", kind=bpy.types.NodeSocketFloat, description="Stroke direction smoothing radius over greater frame side", min_value=0.0, default_value=1 / 480)
+SHARPNESS: Final = Socket(key="sharpness", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Sharpness"))
+ECCENTRICITY: Final = Socket(key="eccentricity", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="Eccentricity"))
+HIGH_PRECISION: Final = Socket(key="high_precision", kind=StockInput(node=bpy.types.CompositorNodeKuwahara, input="High Precision"))
+ANISOTROPIC: Final = InterfacePanel.of("anisotropic", Interface(inputs=(UNIFORMITY, SHARPNESS, ECCENTRICITY)))
+CLASSIC: Final = InterfacePanel.of("classic", Interface(inputs=(HIGH_PRECISION,)))
+PAINT: Final = InterfacePanel.of("paint", Interface(inputs=(TYPE, SIZE), panels=(ANISOTROPIC, CLASSIC)), description="Kuwahara smoothing preserving edges before lines", toggle=Some(False))
+COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Line display color", default_value=(0.0, 0.0, 0.0, 1.0))
+WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketMenu, description="Line width as a frame share or a surface length", default_value=FRAME_WIDTH.name, items=(FRAME_WIDTH, WORLD_WIDTH))
+FRAME_SHARE: Final = Socket(key="frame_width", kind=bpy.types.NodeSocketFloat, description="Line width over greater frame side", min_value=0.0, default_value=1 / 640)
+WORLD_LENGTH: Final = Socket(key="world_width", kind=bpy.types.NodeSocketFloatDistance, description="Line width on surface", min_value=0.0, default_value=0.00635)
+LIMIT: Final = Socket(key="limit", kind=bpy.types.NodeSocketFloat, description="Width limit near camera over greater frame side", min_value=0.0, default_value=1 / 240)
+LINE: Final = (COLOR, WIDTH, FRAME_SHARE, WORLD_LENGTH, LIMIT)
+OUTLINE_UNITS: Final = Socket(key="units", kind=bpy.types.NodeSocketMenu, description="Contour width in pixels or world scene units", default_value=PIXEL_WIDTH.name, items=(PIXEL_WIDTH, WORLD_WIDTH))
+PIXEL_SIZE: Final = Socket(key="pixel_width", kind=bpy.types.NodeSocketFloat, description="Contour width in pixels", min_value=0.0, default_value=1.5)
+PIXEL_LIMIT: Final = Socket(key="pixel_limit", kind=bpy.types.NodeSocketFloat, description="Maximum world-unit contour width in pixels near camera", min_value=0.0, default_value=16.0)
+OBJECTS: Final = Socket(key="objects", name="Object Changes", kind=bpy.types.NodeSocketBool, description="Lines at object boundaries")
+MATERIALS: Final = Socket(key="materials", name="Material Changes", kind=bpy.types.NodeSocketBool, description="Lines at material boundaries")
+PLACEMENT: Final = Socket(
+    key="placement", kind=bpy.types.NodeSocketMenu, description="Contour side outer lines cover, inside on nearer surface", default_value=CENTER.name, items=(CENTER, INSIDE, OUTSIDE)
 )
-_GAP: Final = Socket(key="value", name="Depth Gap", kind=bpy.types.NodeSocketFloatFactor, default_value=0.05)
-_DEPTH_GAP: Final = InterfacePanel.of("depth_gap", Interface(inputs=(_GAP,)), description="Least relative gap (1 - near/far) at occluding surface", toggle=Some(True))
-_ANGLE: Final = Socket(key="value", name="Crease Angle", kind=bpy.types.NodeSocketFloatAngle, min_value=0.0, max_value=numpy.pi, default_value=float(numpy.pi - numpy.radians(134.4)))
-_CREASE_ANGLE: Final = InterfacePanel.of("crease_angle", Interface(inputs=(_ANGLE,)), description="Least neighboring normal angle drawing a line", toggle=Some(True))
-_CHANGE: Final = Socket(key="value", name="Contrast", kind=bpy.types.NodeSocketFloatFactor, default_value=0.1)
-_CONTRAST: Final = InterfacePanel.of("contrast", Interface(inputs=(_CHANGE,)), description="Least luminance-weighted display change, 1 from black to white", toggle=Some(False))
-_OUTER: Final = InterfacePanel.of(
-    "outer", Interface(inputs=(_OBJECTS, *_LINE, _PLACEMENT), panels=(_DEPTH_GAP,)), name="Outer Lines", description="Lines at occluding surfaces and object boundaries", toggle=Some(True)
+GAP: Final = Socket(key="value", name="Depth Gap", kind=bpy.types.NodeSocketFloatFactor, default_value=0.05)
+DEPTH_GAP: Final = InterfacePanel.of("depth_gap", Interface(inputs=(GAP,)), description="Least relative gap (1 - near/far) at occluding surface", toggle=Some(True))
+ANGLE: Final = Socket(key="value", name="Crease Angle", kind=bpy.types.NodeSocketFloatAngle, min_value=0.0, max_value=numpy.pi, default_value=float(numpy.pi - numpy.radians(134.4)))
+CREASE_ANGLE: Final = InterfacePanel.of("crease_angle", Interface(inputs=(ANGLE,)), description="Least neighboring normal angle drawing a line", toggle=Some(True))
+CHANGE: Final = Socket(key="value", name="Contrast", kind=bpy.types.NodeSocketFloatFactor, default_value=0.1)
+CONTRAST: Final = InterfacePanel.of("contrast", Interface(inputs=(CHANGE,)), description="Least perceptual Sobel contour step, 1 from black to white", toggle=Some(False))
+OUTER: Final = InterfacePanel.of(
+    "outer", Interface(inputs=(OBJECTS, *LINE, PLACEMENT), panels=(DEPTH_GAP,)), name="Outer Lines", description="Lines at occluding surfaces and object boundaries", toggle=Some(True)
 )
-_INNER: Final = InterfacePanel.of(
+INNER: Final = InterfacePanel.of(
     "inner",
-    Interface(inputs=(_MATERIALS, *_LINE), panels=(_CREASE_ANGLE, _CONTRAST)).defaulted({_FRAME_SHARE.key: 1 / 1280}),
+    Interface(inputs=(MATERIALS, *LINE), panels=(CREASE_ANGLE, CONTRAST)).defaulted({FRAME_SHARE.key: 1 / 1280}),
     name="Inner Lines",
-    description="Lines at surface turns, material boundaries, and image contrast",
+    description="Lines at surface turns, material boundaries, and perceptual image contrast",
     toggle=Some(True),
 )
-_NEAR: Final = Socket(key="near", kind=bpy.types.NodeSocketFloatDistance, description="Distance at ramp position 1, depth d reading near / d", min_value=1e-6, default_value=3.048)
-_TAPER: Final = InterfacePanel.of("taper", Interface(inputs=(_NEAR,)), name="Depth Taper", description="Width scaling with line depth", toggle=Some(False))
-_PAPER_COLOR: Final = Socket(key="value", name="Paper", kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0))
-_PAPER: Final = InterfacePanel.of("paper", Interface(inputs=(_PAPER_COLOR,)), description="Display color beneath lines, replacing image", toggle=Some(False))
+NEAR: Final = Socket(key="near", kind=bpy.types.NodeSocketFloatDistance, description="Distance at ramp position 1, depth d reading near / d", min_value=1e-6, default_value=3.048)
+TAPER: Final = InterfacePanel.of("taper", Interface(inputs=(NEAR,)), name="Depth Taper", description="Width scaling with line depth", toggle=Some(False))
+PAPER_COLOR: Final = Socket(key="value", name="Fill", kind=bpy.types.NodeSocketColor, description="Flat display color beneath lines", default_value=(1.0, 1.0, 1.0, 1.0))
+UNDERLAY: Final = Socket(key="underlay", name="Underlay", kind=bpy.types.NodeSocketFloatFactor, description="Amount of separately softened luminance blended into the fill", default_value=0.0)
+UNDERLAY_SOFTENING: Final = Socket(
+    key="softening",
+    name="Underlay Softening",
+    kind=bpy.types.NodeSocketFloat,
+    description="Gaussian blur radius of the luminance underlay over greater frame side",
+    min_value=0.0,
+    default_value=1 / 128,
+)
+PAPER: Final = InterfacePanel.of(
+    "paper", Interface(inputs=(PAPER_COLOR, UNDERLAY, UNDERLAY_SOFTENING)), description="Flat fill color and optional softened luminance underlay beneath lines, replacing image", toggle=Some(False)
+)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def dilated(mask: Scalar, steps: int) -> Expr:
+    """Applies integer step dilation or erosion to a mask."""
+    return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps), ("Type", "Steps")), socket="Mask")
+
+
+def depth_contours(depth: Expr, depth_gap: Expr, orthographic: Expr) -> tuple[Expr, Expr, Expr]:
+    """Returns occluding silhouette mask, nearest dilated inverse depth, and nearer-side mask from a Depth pass."""
+    inverse = math("DIVIDE", 1.0, depth)
+    coordinate = switched(orthographic, inverse, depth)
+    occluding = math("MULTIPLY", math("DIVIDE", filtered(coordinate, "Laplace"), coordinate), 8.0 / (3.0 * float(numpy.sqrt(2.0)))) > depth_gap
+    nearer = math("LESS_THAN", filtered(inverse, "Soften"), inverse * math("MULTIPLY_ADD", depth_gap, -0.25, 1.0))
+    return occluding, dilated(inverse, 1), nearer
+
+
+def normal_contours(normals: Expr, crease_angle: Expr) -> Expr:
+    """Returns surface crease mask where neighboring normals turn past `crease_angle`."""
+    return (math("GREATER_THAN", dilated(vector("LENGTH", normals), -1), 0.0)) * (vector("LENGTH", filtered(normals, "Sobel")) > math("SINE", crease_angle * 0.5) * 8.0)
+
+
+def world_scale(nearest: Expr, orthographic: Expr, frame_scale: Expr) -> Expr:
+    """Converts a surface world length into a greater-frame-side share at depth `1 / nearest`."""
+    focal = math("MINIMUM", *(abs(cell(camera_info("Projection Matrix"), index, index)) for index in (1, 2))) * 0.5 / frame_scale
+    return switched(orthographic, focal * nearest, focal)
+
+
+def sdf_field(core: Expr, extent: Expr) -> tuple[Expr, Expr]:
+    """Computes the pixel SDF of `core` and propagates `extent` from each nearest boundary pixel."""
+    signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", core),), socket="SDF")
+    seeded = core * extent
+    step = vector("DIVIDE", (1.0, 1.0, 0.0), dimensions(seeded))
+    uv = vector("MULTIPLY_ADD", signed.at("Nearest Pixel", bpy.types.NodeSocketVector), step, vector("MULTIPLY_ADD", step, (0.5, 0.5, 0.0), (0.0, 0.0, 1.0)))
+    return signed, uv_mapped(seeded, uv, interpolation="Nearest")["Red"]
+
+
+def centered_stroke(core: Expr, extent: Expr) -> Expr:
+    """Expands a binary contour core to a centered antialiased SDF stroke of pixel width `extent`."""
+    signed, width = sdf_field(core, extent)
+    return math("MULTIPLY_ADD", signed, -1.0, width * 0.5, clamp=True)
+
+
+def perceptual_contrast(image: Expr, threshold: Expr) -> Expr:
+    """Detects perceptual contours via cube-root lightness compression and three-channel Sobel magnitude."""
+    perceptual = Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", vector("MAXIMUM", image, (0.0, 0.0, 0.0))), ("Gamma", 1.0 / 3.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    return math("DIVIDE", vector("LENGTH", filtered(perceptual, "Sobel")), 4.0 * float(numpy.sqrt(3.0))) > threshold
+
+
+def paper_canvas(shell: GraphInputs, painted: Expr, source: Expr) -> Expr:
+    """Returns flat fill color with separately softened luminance underlay when Paper is on, else `painted`."""
+    fill = shell.input(PAPER, PAPER_COLOR)
+    luma = Expr(kind=bpy.types.CompositorNodeRGBToBW, inputs=(("Image", source),), socket="Val")
+    soft = blurred(luma, shell.space.pixel_size(shell.input(PAPER, UNDERLAY_SOFTENING)))["Red"]
+    clamped = math("MINIMUM", math("MAXIMUM", soft, 0.0), 1.0)
+    underlaid = mixed(shell.input(PAPER, UNDERLAY), fill, rgba(clamped, clamped, clamped, fill["Alpha"]))
+    return switched(shell.input(PAPER), painted, underlaid)
+
+
+def geometry_requested(layer: str) -> Outcome[PassRequest]:
+    """Requests depth and normal passes at full compositor precision."""
+    return Ok(PassRequest(layer=layer, flags=PassRequest.depth(layer, precise=True).flags | {NORMAL}, precise=True))
+
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Edges(CompositorRecord, frozen=True, kw_only=True):
-    """Lines from depth, identity, normal, and image changes over optional paint, identity read from the source passes and widths tapered through a ramp over line depth."""
+    """Lines from depth, identity, normal, and perceptual image changes over optional paint and flat fill with softened luminance underlay."""
 
     source: Annotated[IdSource, msgspec.Meta(description="Pass identifying objects and materials")] = IdSource.CRYPTOMATTE
     taper: Annotated[Ramp, msgspec.Meta(description="Width factor over near / depth, read as each color value")] = Ramp()
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Builds painted regions, rendered guide cores, and nearest-width line coverage.
+        """Builds painted regions, rendered and perceptual edge cores, flat fill with softened luminance underlay, and nearest-width line coverage.
 
         Args:
             shell: Entry image, parameter inputs, render layer, and record taper and source.
@@ -104,39 +188,29 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
         """
         frame, source = shell.space, shell.color
         depth, normals = shell.layer("Depth", bpy.types.NodeSocketFloat), shell.layer("Normal", bpy.types.NodeSocketVector)
-        paint = partial(shell.input, _PAINT)
-
-        def dilated(mask: Scalar, steps: int) -> Expr:
-            return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps), ("Type", "Steps")), socket="Mask")
-
+        paint = partial(shell.input, PAINT)
         kuwahara = Expr(
             kind=bpy.types.CompositorNodeKuwahara,
             inputs=(
                 ("Image", source),
-                ("Type", paint(_TYPE)),
-                ("Size", frame.pixels(paint(_SIZE))),
-                ("Uniformity", math("ROUND", frame.pixels(paint(_ANISOTROPIC, _UNIFORMITY)))),
-                ("Sharpness", paint(_ANISOTROPIC, _SHARPNESS)),
-                ("Eccentricity", paint(_ANISOTROPIC, _ECCENTRICITY)),
-                ("High Precision", paint(_CLASSIC, _HIGH_PRECISION)),
+                ("Type", paint(TYPE)),
+                ("Size", frame.pixels(paint(SIZE))),
+                ("Uniformity", math("ROUND", frame.pixels(paint(ANISOTROPIC, UNIFORMITY)))),
+                ("Sharpness", paint(ANISOTROPIC, SHARPNESS)),
+                ("Eccentricity", paint(ANISOTROPIC, ECCENTRICITY)),
+                ("High Precision", paint(CLASSIC, HIGH_PRECISION)),
             ),
             socket="Image",
             socket_type=bpy.types.NodeSocketColor,
         )
-        painted = switched(shell.input(_PAINT), source, kuwahara)
-        orthographic, inverse, depth_gap = camera_info("Is Orthographic"), math("DIVIDE", 1.0, depth), shell.input(_OUTER, _DEPTH_GAP, _GAP)
-        coordinate = switched(orthographic, inverse, depth)
-        occluding = math("MULTIPLY", math("DIVIDE", filtered(coordinate, "Laplace"), coordinate), 8.0 / (3.0 * float(numpy.sqrt(2.0)))) > depth_gap
-        turning = (math("GREATER_THAN", dilated(vector("LENGTH", normals), -1), 0.0)) * (
-            vector("LENGTH", filtered(normals, "Sobel")) > math("SINE", shell.input(_INNER, _CREASE_ANGLE, _ANGLE) * 0.5) * 8.0
-        )
-        nearer = math("LESS_THAN", filtered(inverse, "Soften"), inverse * math("MULTIPLY_ADD", depth_gap, -0.25, 1.0))
-        nearest = dilated(inverse, 1)
-        focal = math("MINIMUM", *(abs(cell(camera_info("Projection Matrix"), index, index)) for index in (1, 2))) * 0.5 / shell.input(FRAME_SCALE)
-        world_scale = switched(orthographic, focal * nearest, focal)
+        painted = switched(shell.input(PAINT), source, kuwahara)
+        orthographic = camera_info("Is Orthographic")
+        occluding, nearest, nearer = depth_contours(depth, shell.input(OUTER, DEPTH_GAP, GAP), orthographic)
+        turning = normal_contours(normals, shell.input(INNER, CREASE_ANGLE, ANGLE))
+        surface_scale = world_scale(nearest, orthographic, shell.input(FRAME_SCALE))
         tapering = Expr(
             kind=bpy.types.ShaderNodeValToRGB,
-            inputs=(("Fac", math("MULTIPLY", shell.input(_TAPER, _NEAR), nearest, clamp=True)),),
+            inputs=(("Fac", math("MULTIPLY", shell.input(TAPER, NEAR), nearest, clamp=True)),),
             content=Some(self.taper),
             socket="Color",
             socket_type=bpy.types.NodeSocketColor,
@@ -145,28 +219,14 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
 
         def reach(line: InterfacePanel) -> Expr:
             chosen = shell.menu(
-                line, _WIDTH, cases={_FRAME_WIDTH: shell.input(line, _FRAME_SHARE), _WORLD_WIDTH: math("MINIMUM", shell.input(line, _WORLD_LENGTH) * world_scale, shell.input(line, _LIMIT))}
+                line, WIDTH, cases={FRAME_WIDTH: shell.input(line, FRAME_SHARE), WORLD_WIDTH: math("MINIMUM", shell.input(line, WORLD_LENGTH) * surface_scale, shell.input(line, LIMIT))}
             )
-            return switched(shell.input(_TAPER), frame.pixels(chosen), frame.pixels(chosen) * tapered)
-
-        def field(core: Expr, extent: Expr) -> tuple[Expr, Expr]:
-            signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", core),), socket="SDF")
-            seeded = core * extent
-            step = vector("DIVIDE", (1.0, 1.0, 0.0), dimensions(seeded))
-            uv = vector("MULTIPLY_ADD", signed.at("Nearest Pixel", bpy.types.NodeSocketVector), step, vector("MULTIPLY_ADD", step, (0.5, 0.5, 0.0), (0.0, 0.0, 1.0)))
-            return signed, uv_mapped(seeded, uv, interpolation="Nearest")["Red"]
-
-        def centered(core: Expr, extent: Expr) -> Expr:
-            signed, width = field(core, extent)
-            return math("MULTIPLY_ADD", signed, -1.0, width * 0.5, clamp=True)
+            return switched(shell.input(TAPER), frame.pixels(chosen), frame.pixels(chosen) * tapered)
 
         def overlaid(line: InterfacePanel, coverage: Expr, below: Expr) -> tuple[Expr, Expr]:
             smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", coverage),), socket="Image", socket_type=bpy.types.NodeSocketColor)
             over = Expr(
-                kind=bpy.types.CompositorNodeAlphaOver,
-                inputs=(("Background", below), ("Foreground", shell.input(line, _COLOR)), ("Fac", smooth)),
-                socket="Image",
-                socket_type=bpy.types.NodeSocketColor,
+                kind=bpy.types.CompositorNodeAlphaOver, inputs=(("Background", below), ("Foreground", shell.input(line, COLOR)), ("Fac", smooth)), socket="Image", socket_type=bpy.types.NodeSocketColor
             )
             return switched(shell.input(line), below, over), math("MULTIPLY", smooth, shell.input(line))
 
@@ -176,26 +236,26 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
             def changed(axis: Component, gate: Expr) -> Expr:
                 return switched(gate, 0.0, dilated(identities[axis], 1) > dilated(identities[axis], -1))
 
-            canvas = switched(shell.input(_PAPER), painted, shell.input(_PAPER, _PAPER_COLOR))
-            outer_core = math("MAXIMUM", switched(shell.input(_OUTER, _DEPTH_GAP), 0.0, occluding), changed("X", shell.input(_OUTER, _OBJECTS)))
-            contrasting = math("DIVIDE", filtered(painted, "Sobel"), 4.0) > shell.input(_INNER, _CONTRAST, _CHANGE)
+            canvas = paper_canvas(shell, painted, source)
+            outer_core = math("MAXIMUM", switched(shell.input(OUTER, DEPTH_GAP), 0.0, occluding), changed("X", shell.input(OUTER, OBJECTS)))
+            contrasting = perceptual_contrast(painted, shell.input(INNER, CONTRAST, CHANGE))
             inner_terms = math(
                 "MAXIMUM",
-                math("MAXIMUM", switched(shell.input(_INNER, _CREASE_ANGLE), 0.0, turning), changed("Y", shell.input(_INNER, _MATERIALS))),
-                switched(shell.input(_INNER, _CONTRAST), 0.0, contrasting),
+                math("MAXIMUM", switched(shell.input(INNER, CREASE_ANGLE), 0.0, turning), changed("Y", shell.input(INNER, MATERIALS))),
+                switched(shell.input(INNER, CONTRAST), 0.0, contrasting),
             )
             inner_core = math("SUBTRACT", inner_terms, outer_core, clamp=True)
             near_core = outer_core * nearer
-            outer_reach = reach(_OUTER)
-            (near_sdf, near_size), (far_sdf, far_size) = field(near_core, outer_reach), field(outer_core - near_core, outer_reach)
+            outer_reach = reach(OUTER)
+            (near_sdf, near_size), (far_sdf, far_size) = sdf_field(near_core, outer_reach), sdf_field(outer_core - near_core, outer_reach)
             claimed = (near_size > 0.0) * math("MULTIPLY_ADD", far_sdf - near_sdf, 0.5, 0.5, clamp=True)
             placements = {
-                _CENTER: centered(outer_core, outer_reach),
-                _INSIDE: math("SUBTRACT", near_size, near_sdf, clamp=True) * claimed,
-                _OUTSIDE: math("SUBTRACT", far_size, far_sdf, clamp=True) * (1.0 - claimed),
+                CENTER: centered_stroke(outer_core, outer_reach),
+                INSIDE: math("SUBTRACT", near_size, near_sdf, clamp=True) * claimed,
+                OUTSIDE: math("SUBTRACT", far_size, far_sdf, clamp=True) * (1.0 - claimed),
             }
-            inner_drawn, inner_shown = overlaid(_INNER, centered(inner_core, reach(_INNER)), canvas)
-            outer_drawn, outer_shown = overlaid(_OUTER, shell.menu(_OUTER, _PLACEMENT, cases=placements), inner_drawn)
+            inner_drawn, inner_shown = overlaid(INNER, centered_stroke(inner_core, reach(INNER)), canvas)
+            outer_drawn, outer_shown = overlaid(OUTER, shell.menu(OUTER, PLACEMENT, cases=placements), inner_drawn)
             return outer_drawn.keeping(math("MAXIMUM", inner_shown, outer_shown).keyed("lines"))
 
         return accumulated(
@@ -210,15 +270,54 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
         def requested(layer: str) -> Outcome[PassRequest]:
             """Requests depth, normal, and the source's identity passes with the engines that write them, at full precision."""
             identities = self.source.requested(layer)
-            return Ok(msgspec.structs.replace(identities, flags=identities.flags | PassRequest.depth(layer, precise=True).flags | {_NORMAL}, precise=True))
+            return Ok(msgspec.structs.replace(identities, flags=identities.flags | PassRequest.depth(layer, precise=True).flags | {NORMAL}, precise=True))
 
         return requested
 
 
+class GeometryOutline(CompositorRecord, frozen=True, kw_only=True):
+    """Geometry contours from rendered depth and normal passes, sized in pixels or world scene units."""
+
+    @override
+    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
+        """Builds silhouette and crease contours from Depth and Normal passes over the image or paper fill."""
+        frame, source = shell.space, shell.color
+        depth, normals = shell.layer("Depth", bpy.types.NodeSocketFloat), shell.layer("Normal", bpy.types.NodeSocketVector)
+        orthographic = camera_info("Is Orthographic")
+        occluding, nearest, _ = depth_contours(depth, shell.input(DEPTH_GAP, GAP), orthographic)
+        turning = normal_contours(normals, shell.input(CREASE_ANGLE, ANGLE))
+        core = math("MAXIMUM", switched(shell.input(DEPTH_GAP), 0.0, occluding), switched(shell.input(CREASE_ANGLE), 0.0, turning))
+        world_pixels = math("MINIMUM", frame.pixels(shell.input(WORLD_LENGTH) * world_scale(nearest, orthographic, shell.input(FRAME_SCALE))), shell.input(PIXEL_LIMIT))
+        width = shell.menu(OUTLINE_UNITS, cases={PIXEL_WIDTH: shell.input(PIXEL_SIZE), WORLD_WIDTH: world_pixels})
+        smooth = Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", centered_stroke(core, width)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+        canvas = paper_canvas(shell, source, source)
+        over = Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=(("Background", canvas), ("Foreground", shell.input(COLOR)), ("Fac", smooth)), socket="Image", socket_type=bpy.types.NodeSocketColor)
+        return Ok(over.keeping(smooth.keyed("lines")))
+
+    requested = staticmethod(geometry_requested)
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-edges: Final = CompositorEffect(record=Edges, interface=Interface(panels=(_PAINT, _OUTER, _INNER, _TAPER, _PAPER)), mix=Mix.RESULT)
+edges: Final = CompositorEffect(
+    record=Edges,
+    interface=Interface(panels=(PAINT, OUTER, INNER, TAPER, PAPER)),
+    mix=Mix.RESULT,
+    scale=EffectScale.BROAD,
+    synonyms=("lines", "ink", "contour", "toon", "cel", "sketch", "cyanotype", "kuwahara", "illustration"),
+    main=path_key(OUTER, FRAME_SHARE),
+    usual=(0.0005, 0.005),
+)
+geometry_outline: Final = CompositorEffect(
+    record=GeometryOutline,
+    interface=Interface(inputs=(COLOR, OUTLINE_UNITS, PIXEL_SIZE, WORLD_LENGTH, PIXEL_LIMIT), panels=(DEPTH_GAP, CREASE_ANGLE, PAPER)),
+    mix=Mix.RESULT,
+    scale=EffectScale.BROAD,
+    synonyms=("outline", "silhouette", "contour", "wireframe", "technical", "depth", "normal", "blueprint", "line art"),
+    main=path_key(PIXEL_SIZE),
+    usual=(0.5, 4.0),
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Edges", "IdSource", "edges"]
+__all__ = ["Edges", "GeometryOutline", "IdSource", "edges", "geometry_outline"]

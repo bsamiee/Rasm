@@ -251,9 +251,7 @@ def material(setup: ShadingSetup, identity: Identity, scope: Option[ExitStack] =
     """Reuses or creates owned setup material, storing the setup on its tree, removing a created one on fault or scope unwind."""
 
     def built() -> Outcome[bpy.types.Material]:
-        return kept_block(
-            catch(bpy.data.materials.new, exception=RuntimeError)(label(setup.ownership.key)).map_error(partial(Fault.of, HostReason.REFUSED, setup.ownership.key)), emptied
-        )
+        return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(label(setup.ownership.key)).map_error(partial(Fault.of, HostReason.REFUSED, setup.ownership.key)), emptied)
 
     return setup.ownership.made(identity, built, filled=lambda held: tree_of(held).bind(lambda tree: stored(identity).write(tree, setup)).bind(lambda _: shaded(held, setup, identity)), scope=scope)
 

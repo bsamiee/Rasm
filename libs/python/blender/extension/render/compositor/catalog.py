@@ -39,8 +39,8 @@ from ...scene.cameras import required as require_cameras
 from ...settings.attachments import Stored
 from ...ui.elements.menus import Append, Menu, Submenus
 from ...ui.layout.rows import Opens, OperatorButton
-from .._outputs.framing import FrameSize
-from .._outputs.results import RENDER_ORIGINS
+from ..outputs.framing import FrameSize
+from ..outputs.results import RENDER_ORIGINS
 from .effects import (
     added_entry,
     captured,

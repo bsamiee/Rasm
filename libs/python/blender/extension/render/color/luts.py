@@ -35,20 +35,29 @@ from ...data.rna.paths import rna, RnaPath, rooted
 from ...data.rna.properties import case_choices, choices
 from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes.graph import member_paths
-from .._outputs.formats import OutputFormat
-from .._outputs.results import intermediate, INTERMEDIATES
-from .._previews.scenes import PreviewScene
+from ..outputs.formats import OutputFormat
+from ..outputs.results import intermediate, INTERMEDIATES
+from ..previews.runtime import PreviewScene
 from .buffers import invalidate_processor_cache
 from .spaces import viewed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class OwnedKey(Protocol):
+    """Minimal ownership descriptor carrying only its ownership key."""
+
+    @property
+    def key(self) -> Key:
+        """Ownership key."""
+        ...
+
+
 class PinnedRef(Protocol):
     """Minimal pinned-entry protocol carrying its ownership key."""
 
     @property
-    def ownership(self) -> Ownership[bpy.types.NodeTree]:
+    def ownership(self) -> OwnedKey:
         """Group tree ownership descriptor for this pinned entry."""
         ...
 
@@ -335,6 +344,7 @@ __all__ = [
     "EffectCatalog",
     "LatticeFields",
     "LutExport",
+    "OwnedKey",
     "PinnedRef",
     "RowRef",
     "ToneView",

@@ -331,12 +331,8 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
     # --- [INVALIDATION]
 
     @classmethod
-    def invalidate(cls, identity: Identity, *, scene: bpy.types.Scene | None = None, feed: Feed | None = None) -> None:
-        """Marks the queue dirty on a real event and arms a single coalesced debounce timer if not already running."""
-        if scene is not None:
-            bump_depsgraph_revision(scene)
-        backlog = BACKLOG[identity]
-        backlog.bump_generation(feed)
+    def arm_timer(cls, identity: Identity, backlog: Backlog) -> None:
+        """Arms the coalesced debounce timer when feeds are registered and no timer is active."""
         if not backlog.feeds:
             return
         if backlog.timer.filter(bpy.app.timers.is_registered).is_some():
@@ -351,6 +347,26 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
 
         backlog.timer = Some(timer_callback)
         bpy.app.timers.register(timer_callback, first_interval=cls.debounce, persistent=False)
+
+    @classmethod
+    def invalidate(cls, identity: Identity, *, scene: bpy.types.Scene | None = None, feed: Feed | None = None) -> None:
+        """Marks the queue dirty on a real event, bumps generation to cancel superseded work, and arms a coalesced debounce timer."""
+        if scene is not None:
+            bump_depsgraph_revision(scene)
+        backlog = BACKLOG[identity]
+        backlog.bump_generation(feed)
+        cls.arm_timer(identity, backlog)
+
+    @classmethod
+    def wake(cls, identity: Identity, *, feed: Feed | None = None) -> None:
+        """Wakes an idle queue without bumping generation or cancelling in-flight/queued work for `feed`."""
+        backlog = BACKLOG[identity]
+        if backlog.timer.filter(bpy.app.timers.is_registered).is_some():
+            return
+        if feed is not None and any(owner == Some(feed) for owner, _ in backlog.requests):
+            return
+        backlog.dirty = True
+        cls.arm_timer(identity, backlog)
 
     # --- [EXECUTION]
 
@@ -421,7 +437,6 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
                 has_more = identity.telemetry.reported(stepped)(manager).default_value(value=False)
                 return Ok(Some(self.debounce) if has_more else NOTHING)
             case bpy.types.WindowManager(is_interface_locked=True), _:
-                # Interface is locked during an active render; defer cleanly until render_post / render_complete wakes us.
                 backlog.dirty = True
                 return Ok(NOTHING)
             case _:

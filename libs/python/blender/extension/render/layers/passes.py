@@ -121,7 +121,7 @@ CYCLES_DENOISING_PASSES: Final = (DENOISING_ALBEDO, DENOISING_SPECULAR_ALBEDO, D
 CYCLES_DENOISING_MOTION_PASSES: Final = ("Denoising Backward Motion", "Denoising Specular Motion")
 EEVEE_DENOISING_PASSES: Final = (DENOISING_DEPTH, DENOISING_NORMAL, DENOISING_ROUGHNESS, DENOISING_DIFFUSE_ALBEDO, DENOISING_SPECULAR_ALBEDO)
 DEPRECATED_PASS_FLAGS: Final = frozenset({(bpy.types.ViewLayerEEVEE, "use_pass_bloom")})
-PASS_FLAG_PREFIXES: Final = ("use_pass_", "pass_debug_", "pass_render_", "denoising_store_", "denoising_pass_")
+PASS_FLAG_PREFIXES: Final = ("use_pass_", "pass_debug_", "pass_render_", "denoising_store_")
 ENGINE: Final = Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["engine"])
 CYCLES: Final = Setting(descriptor=ENGINE, accepted=("CYCLES",))
 EEVEE: Final = Setting(descriptor=ENGINE, accepted=("BLENDER_EEVEE",))
@@ -153,10 +153,7 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 (owner, Descriptor(root=bpy.types.ViewLayer, owner=path, prop=prop))
                 for path, owner, properties in structs
                 for prop in properties
-                if isinstance(prop, bpy.types.BoolProperty)
-                and not prop.is_readonly
-                and prop.identifier.startswith(PASS_FLAG_PREFIXES)
-                and (owner, prop.identifier) not in DEPRECATED_PASS_FLAGS
+                if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly and prop.identifier.startswith(PASS_FLAG_PREFIXES) and (owner, prop.identifier) not in DEPRECATED_PASS_FLAGS
             )
         )
 

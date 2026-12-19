@@ -170,7 +170,6 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         cx = crop.map(lambda region: (region.left + region.right) * 0.5).default_value(0.5)
         cy = crop.map(lambda region: (region.bottom + region.top) * 0.5).default_value(0.5)
         x0 = max(0, min(width - crop_w, round(cx * width - crop_w * 0.5)))
-        # Top-first rows correspond to inverted Y relative to bottom-up Region bounds.
         y0 = max(0, min(height - crop_h, round((1.0 - cy) * height - crop_h * 0.5)))
         sub = numpy.ascontiguousarray(self.file.pixels[y0 : y0 + crop_h, x0 : x0 + crop_w], dtype=numpy.float32)
         bounds = self.data.bounds
@@ -182,7 +181,12 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             top=bounds.top - (y0 / height) * span_y,
             bottom=bounds.top - ((y0 + crop_h) / height) * span_y,
         )
-        sub_file = ImageFile(pixels=sub, colorspace=self.file.colorspace, header=self.file.header)
+        cropped_header = OpenImageIO.ImageSpec(self.file.header)
+        cropped_header.width = crop_w
+        cropped_header.height = crop_h
+        cropped_header.full_width = crop_w
+        cropped_header.full_height = crop_h
+        sub_file = ImageFile(pixels=sub, colorspace=self.file.colorspace, header=cropped_header)
         return Ok(msgspec.structs.replace(self, file=sub_file, data=Raster(bounds=sub_bounds, shape=(crop_h, crop_w))))
 
 
@@ -410,23 +414,25 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         if not self.has_proxy(identity, scene) or side <= 0:
             return NOTHING
         changed, _token, found = self.states[identity][Handle.of(scene)].requests.wanting((Rank.ACTIVE, slot), (record, side, scale, crop))
-        if changed or found.is_none():
+        if changed:
             PreviewQueue.invalidate(identity, feed=self.jobs)
+        elif found.is_none():
+            PreviewQueue.wake(identity, feed=self.jobs)
         return found
 
     def released(self, identity: Identity, scene: bpy.types.Scene, slot: str, /) -> None:
         """Releases a picture preview and cancels its queued work."""
         self.states[identity][Handle.of(scene)].requests.held.pop((Rank.ACTIVE, slot), None)
 
-    def icon(
-        self, identity: Identity, scene: bpy.types.Scene, slot: str, record: Tiled, /, side: Option[int] = NOTHING, *, scale: EffectScale = EffectScale.BROAD
-    ) -> Option[int]:
+    def icon(self, identity: Identity, scene: bpy.types.Scene, slot: str, record: Tiled, /, side: Option[int] = NOTHING, *, scale: EffectScale = EffectScale.BROAD) -> Option[int]:
         """Records the slot's tile at its side in pixels and returns its published icon, waking the event-driven queue on miss."""
         source = Handle.of(scene)
         changed, _token, _ = self.states[identity][source].requests.wanting((Rank.SHOWN, slot), (record, side.default_with(lambda: bpy.app.render_preview_size), scale, NOTHING))
         found = PREVIEWS[identity].get((self.states, (source, slot))).map(lambda preview: preview.icon_id)
-        if changed or found.is_none():
+        if changed:
             PreviewQueue.invalidate(identity, feed=self.jobs)
+        elif found.is_none():
+            PreviewQueue.wake(identity, feed=self.jobs)
         return found
 
     def jobs(self, identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
@@ -485,12 +491,10 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             native_slot = self.states, (source, slot)
             location = rank, slot
             shown = PreviewKey.read(demand, side)
-            effect_digest = demand if isinstance(demand, bytes) else content_hash(EffectTiles, str(demand))
-            tile_key = TileKey(l1_revision=hot.revision, effect_digest=effect_digest, side=side, working_space=hot.working_space, scale=scale)
+            tile_key = Some(TileKey(l1_revision=hot.revision, effect_digest=demand, side=side, working_space=hot.working_space, scale=scale)) if isinstance(demand, bytes) else NOTHING
 
-            # Bounded LRU hit check for ACTIVE picture requests.
             if rank is Rank.ACTIVE:
-                match state.cache.get(tile_key):
+                match tile_key.bind(state.cache.get):
                     case Some(cached_preview):
                         if state.requests.published(location, token, cached_preview):
                             identity.telemetry.faulted(self.changed.fired())
@@ -504,7 +508,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         return previews.written(native_slot, shown, Some(shown.checkered(plane))).map(lambda _: None)
                     case (_, current, _), Rank.ACTIVE if current is token and isinstance(proxy, Some):
                         return effect_preview(demand, plane, proxy.value).bind(
-                            lambda result: self.changed.fired(changed=state.requests.published(location, token, state.cache.put(tile_key, result)))
+                            lambda result: self.changed.fired(changed=state.requests.published(location, token, tile_key.map(lambda key: state.cache.put(key, result)).default_value(result)))
                         )
                     case _:
                         return Ok(None)
@@ -777,13 +781,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def flipped(self, call: Call[Empty], change: Callable[[NodePreviews], Outcome[object]]) -> Outcome[Answer]:
         """Writes the change into the preference and refreshes thumbnails."""
-        return (
-            NODE_PREVIEWS.read(call.identity)
-            .bind(change)
-            .bind(lambda _: self.signal.fired())
-            .map(lambda _: PreviewQueue.invalidate(call.identity, feed=self.jobs))
-            .map(lambda _: Done())
-        )
+        return NODE_PREVIEWS.read(call.identity).bind(change).bind(lambda _: self.signal.fired()).map(lambda _: PreviewQueue.invalidate(call.identity, feed=self.jobs)).map(lambda _: Done())
 
     def toggle_node_previews(self, call: Call[Empty]) -> Outcome[Answer]:
         """Toggle node editor thumbnails."""
@@ -846,7 +844,9 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def pruned() -> Outcome[None]:
             return (
                 thumbnail_paths(identity)
-                .bind(lambda paths: catch(lambda: sorted(paths, key=lambda path: path.stat().st_mtime), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, thumbnail_folder(identity))))
+                .bind(
+                    lambda paths: catch(lambda: sorted(paths, key=lambda path: path.stat().st_mtime), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, thumbnail_folder(identity)))
+                )
                 .bind(lambda found: accumulated(removed(path) for path in found[:-limit]))
                 .map(lambda _: None)
             )

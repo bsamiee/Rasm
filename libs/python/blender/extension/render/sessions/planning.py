@@ -505,15 +505,17 @@ class QueueState:
         self.preparing = Some((plan, process))
         return process
 
-    def terminate_preparing(self) -> None:
-        """Terminates and reaps any active background preparation child (SIGTERM -> grace -> SIGKILL)."""
+    def terminate_preparing(self) -> bool:
+        """Terminates and reaps any active background preparation child, returning True when a live process was stopped."""
         match self.preparing:
             case Some((_, process)):
                 self.preparing = NOTHING
                 if process.poll() is None:
                     terminate_child(process, owned=True)
+                    return True
+                return False
             case _:
-                pass
+                return False
 
     def exited(self) -> Option[tuple[str, int]]:
         """Plan key and native preparation exit status once its process ends."""

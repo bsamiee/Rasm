@@ -9,7 +9,7 @@ dependencies = [
     "numpy",                # Pixel planes, captured overlay planes, and their digests
     "pytest",               # Benchmark discovery, parametrization, and fixtures
     "rasm-blender-host",    # Scene builders, data-block counts, registration, and the UI pump inside Blender
-    "rasm-extension",       # Library under test: data, nodes, render, and ui of `rasm.blender`
+    "rasm-extension[render]", # Library under test: data, nodes, render, and ui of `rasm.blender`
     "rasm-records",         # Content hashes of digests and the outcome type of effect graphs
     "rasm-testing[arrays]", # Settled outcomes, array digests, and the counter pass
 ]

@@ -575,9 +575,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 if (width, height) != size or viewer.channels < 4:
                     return Ok(NOTHING)
                 buf = numpy.empty((height, width, viewer.channels), dtype=numpy.float32)
-                return read_pixels_into(viewer, buf).map(
-                    lambda raw: Some(Readback(plane=numpy.ascontiguousarray(raw[::-1, :, :4], dtype=numpy.float32), colorspace=bpy.data.colorspace.working_space))
-                )
+                return read_pixels_into(viewer, buf).map(lambda raw: Some(Readback(plane=numpy.ascontiguousarray(raw[::-1, :, :4], dtype=numpy.float32), colorspace=bpy.data.colorspace.working_space)))
 
             return group_built.bind(lambda _: execute_render(scene)).bind(read_viewer)
 
@@ -600,7 +598,11 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 return (
                     expressions
                     .built(
-                        self.capture.key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(files)}, bpy.types.CompositorNodeTree, name=Some("Preview Capture")
+                        self.capture.key,
+                        Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)),
+                        {COLOR_RESULT.key: image.keeping(files)},
+                        bpy.types.CompositorNodeTree,
+                        name=Some("Preview Capture"),
                     )
                     .map(lambda group: msgspec.structs.replace(group, saved=Saved.NEVER))
                     .bind(lambda group: made(group, identity))
@@ -645,7 +647,9 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 match fast:
                     case Ok(Some(result)):
                         return Ok(result)
-                    case _:
+                    case Error(faults):
+                        return Error(faults)
+                    case Ok(Nothing()):
                         pass
             with ExitStack() as fallback_release:
                 return file_output_readback(scene, fallback_release)
@@ -703,13 +707,7 @@ class PreviewRuntime(msgspec.Struct, frozen=True, kw_only=True):
     preview: PreviewScene = PreviewScene()
 
     def sample(
-        self,
-        identity: Identity,
-        scene: bpy.types.Scene,
-        entries: tuple[bpy.types.SceneCompositorEffect, ...],
-        plane: NDArray[numpy.float32],
-        *,
-        working: WorkingSpace | str | None = None,
+        self, identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], *, working: WorkingSpace | str | None = None
     ) -> Outcome[NDArray[numpy.float32]]:
         """Samples `plane` through `entries`, converting cleanly to/from `working` when specified."""
         config = PyOpenColorIO.GetCurrentConfig()
@@ -717,11 +715,7 @@ class PreviewRuntime(msgspec.Struct, frozen=True, kw_only=True):
         if working is None:
             return self.preview.sampled(identity, scene, entries, plane)
         return paired(space_processor(config, working, host_working), space_processor(config, host_working, working)).bind(
-            lambda procs: (
-                self.preview
-                .sampled(identity, scene, entries, plane if procs[0].isNoOp() else applied(procs[0], plane))
-                .map(lambda out: out if procs[1].isNoOp() else applied(procs[1], out))
-            )
+            lambda procs: self.preview.sampled(identity, scene, entries, plane if procs[0].isNoOp() else applied(procs[0], plane)).map(lambda out: out if procs[1].isNoOp() else applied(procs[1], out))
         )
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
@@ -759,10 +753,8 @@ class Sampling(msgspec.Struct, frozen=True, kw_only=True):
     def sampled(self, identity: Identity, pixels: NDArray[numpy.float32], *, preview: PreviewScene | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Renders the pixels through the entries and closes them through the view."""
         runner = preview if preview is not None else PreviewScene()
-        return (
-            runner
-            .sampled_from(identity, self.scene, tuple(name for name, _ in self.entries), pixels)
-            .bind(lambda values: self.view.map(lambda view: view.form(PyOpenColorIO.GetCurrentConfig(), values)).default_value(Ok(values)))
+        return runner.sampled_from(identity, self.scene, tuple(name for name, _ in self.entries), pixels).bind(
+            lambda values: self.view.map(lambda view: view.form(PyOpenColorIO.GetCurrentConfig(), values)).default_value(Ok(values))
         )
 
 

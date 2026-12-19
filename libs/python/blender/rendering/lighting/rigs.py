@@ -24,6 +24,8 @@ from rasm.imaging.geometry.units import Bearing, Inclination
 from rasm.imaging.sampling.tiles import rng, Seed, SEED_BOUND
 from rasm.records import accumulated, Case, combined, content_hash, Fault, Finite, joined, NonNegative, Outcome, Positive, Reason, Unit
 
+from ..errors import RenderReason
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Emitter = Point | Spot | Disk | Sun
@@ -508,7 +510,7 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
             numpy.multiply(lit, reach[..., None], out=lit)
             return numpy.ascontiguousarray(lit, dtype=numpy.float32)
 
-        return formed().map_error(partial(Fault.of, Reason.FAILED, self))
+        return formed().map_error(partial(Fault.of, RenderReason.OVERFLOW, self, member="float32 radiance"))
 
 
 class Scattered(msgspec.Struct, frozen=True, kw_only=True):
@@ -565,14 +567,14 @@ class Draw(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def scaled(factors: tuple[float, ...], stops: float = 0.0) -> Outcome[float]:
-    """Returns product times 2**stops as float, overflow as `FAILED` fault."""
+    """Returns product times 2**stops as float, overflow as `RenderReason.OVERFLOW` fault."""
 
     @catch(exception=FloatingPointError)
     @numpy.errstate(over="raise")
     def product() -> float:
         return float(numpy.prod(factors) * numpy.exp2(stops))
 
-    return product().map_error(partial(Fault.of, Reason.FAILED, f"{factors} x 2^{stops}"))
+    return product().map_error(partial(Fault.of, RenderReason.OVERFLOW, f"{factors} x 2^{stops}", member="float64 scaling"))
 
 
 # --- [TABLES] ---------------------------------------------------------------------------
@@ -752,8 +754,10 @@ __all__ = [
     "Blinds",
     "Dapple",
     "Disk",
+    "Emitter",
     "Gel",
     "Highlight",
+    "Layout",
     "Light",
     "LightRole",
     "Matched",
@@ -761,6 +765,7 @@ __all__ = [
     "PlacedRig",
     "Point",
     "ReferenceDistribution",
+    "ReferenceFamily",
     "ReferenceImage",
     "Rig",
     "Rim",

@@ -1,14 +1,15 @@
-"""Darkroom registration lifecycle, effect ordering, and exclusive slots in Blender."""
+"""Darkroom registration lifecycle, effect ordering, stage borders, scale metadata, and exclusive slots in Blender."""
 
 import subprocess
 from types import SimpleNamespace
 
 import bpy
+from expression import Some
 from expression.collections import seq
 import pytest
 
-from rasm.blender.render import CompositorEffect
-from rasm.testing import settled
+from rasm.blender.render.compositor.effects import CompositorEffect, EffectScale, Toward
+from rasm.testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -54,12 +55,14 @@ assert added.name == {darkroom.catalog.exposure.title!r} and added.node_group is
 
 
 def test_catalog_orders_effects_inserted_out_of_order(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
-    """Effects placed out of order still process optics, grade, formation, then finish."""
+    """Effects placed out of order still process optics, grade, formation, then finish, and moving across the formation border is refused."""
     catalog = darkroom.catalog
-    settled(darkroom.data.assigned(camera_scene, {("render", "engine"): "CYCLES"}))
+    settled(darkroom.snapshots.assigned(camera_scene, {("render", "engine"): "CYCLES"}))
     dither, formation, exposure, denoise = (darkroom.place(camera_scene, effect) for effect in (catalog.dither, catalog.formation, catalog.exposure, catalog.spatial_denoise))
     expected = (denoise, exposure, formation, dither)
     assert tuple(entry for entry in camera_scene.compositor_effects if entry in expected) == expected
+    refused(catalog.chain.moved(darkroom.identity, camera_scene, formation.name, Some(Toward.UP)), darkroom.records.Reason.OUTSIDE)
+    assert all(effect.scale is EffectScale.FINE for effect in (catalog.grain, catalog.sharpen, catalog.dither, catalog.damage))
 
 
 def test_catalog_rivals_enforce_exclusivity_for_tones_and_singleton_slots(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
@@ -83,7 +86,7 @@ def test_catalog_rivals_enforce_exclusivity_for_tones_and_singleton_slots(darkro
     kept = darkroom.place(camera_scene, neutral)
 
     def verify_rival(effect: CompositorEffect) -> None:
-        returned = settled(catalog.chain.placed(darkroom.identity, camera_scene, effect, darkroom.render.Entry(record=effect.record())))
+        returned = settled(catalog.chain.placed(darkroom.identity, camera_scene, effect, darkroom.effects.Entry(record=effect.record())))
         assert returned == kept, effect.kind
         assert next(effect.entries(darkroom.identity, camera_scene), None) is None, effect.kind
 

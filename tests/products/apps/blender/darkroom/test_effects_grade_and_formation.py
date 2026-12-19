@@ -38,8 +38,9 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
 def test_exposure_gain_later_levels_and_local_exposure_invariants(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
     exposure_mod = darkroom.module("effects.grade.exposure")
+    geometry_mod = darkroom.module("rasm.blender.render.compositor.geometry")
     darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
-    darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, darkroom.render.path_key(darkroom.render.BLEND, darkroom.render.OPACITY): 0.5})
+    darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, darkroom.effects.path_key(geometry_mod.BLEND, geometry_mod.OPACITY): 0.5})
     disabled = darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 4.0})
     disabled.enable_for_render = False
 
@@ -76,7 +77,8 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(darkroom: Simp
 def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_match_oracles(
     darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
-    """`Primary`, `Zones`, `Saturation`, `WhiteBalance`, `Primaries`, and `GamutCompression` satisfy OCIO CPU oracles and color-science invariants."""
+    """`Primary`, `Zones`, `Saturation`, `WhiteBalance`, `Primaries`, `GamutCompression`, and `tone_deck` satisfy OCIO CPU oracles and Blender 5.4 node contracts."""
+    exposure_mod = darkroom.module("effects.grade.exposure")
     primary_mod = darkroom.module("effects.grade.primary")
     colorimetry_mod = darkroom.module("effects.grade.colorimetry")
 
@@ -94,6 +96,11 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     expected_primary = settled(darkroom.processors.converted(ocio_config, ocio_primary, plane[0, :, :3]))
     assert_pixels_close(primary_out[0, :, :3], expected_primary, rtol=1e-3, atol=2e-3, label="primary-vs-ocio")
     assert_pixels_close(primary_out[0, :, 3], plane[0, :, 3], rtol=0.0, atol=1e-6, label="primary-alpha")
+
+    primary_cdl = darkroom.place(camera_scene, primary_mod.primary, values={"type": "Offset/Power/Slope (ASC-CDL)"})
+    assert_pixels_close(sampler((primary_cdl,), plane)[0, :3, :3], plane[0, :3, :3], rtol=0.0, atol=1e-3, label="primary-asc-cdl-neutral")
+    primary_wp = darkroom.place(camera_scene, primary_mod.primary, values={"type": "White Point"})
+    assert_pixels_close(sampler((primary_wp,), plane)[0, :3, :3], plane[0, :3, :3], rtol=0.0, atol=1e-3, label="primary-white-point-neutral")
 
     sat_zero = darkroom.place(camera_scene, primary_mod.saturation, values={"scale": 0.0, "vibrance": 0.0})
     desat = sampler((sat_zero,), plane)
@@ -122,12 +129,25 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     wb_entry = darkroom.place(camera_scene, colorimetry_mod.white_balance)
     assert_pixels_close(sampler((wb_entry,), plane)[0, :3, :3], plane[0, :3, :3], rtol=0.0, atol=1e-3, label="white-balance-neutral")
 
+    darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 0.25})
+    assert primary_mod.tone_deck.bindings == (
+        (exposure_mod.exposure, exposure_mod.STOPS.key),
+        (colorimetry_mod.white_balance, colorimetry_mod.TEMPERATURE.key),
+        (primary_mod.primary, primary_mod.SLOPE.key),
+    )
+    assert primary_mod.tone_deck.bindings == primary_mod.TONE_DECK_BINDINGS
+    assert all(control.target(darkroom.identity, camera_scene).is_some() for control in primary_mod.tone_deck.controls)
+
     rgc_entry = darkroom.place(camera_scene, colorimetry_mod.gamut_compression)
     rgc_plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.4, 0.3, 0.25, 1.0), (2.0, -0.3, -0.2, 1.0)))
     rgc_out = sampler((rgc_entry,), rgc_plane)
     assert_pixels_close(rgc_out[0, :2, :3], rgc_plane[0, :2, :3], rtol=0.0, atol=1e-4, label="rgc-in-gamut-identity")
     assert float(rgc_out[0, 2, 1]) > float(rgc_plane[0, 2, 1])
     assert float(rgc_out[0, 2, 2]) > float(rgc_plane[0, 2, 2])
+    if colorimetry_mod.ACES_RGC_LOOK in ocio_config.getLookNames():
+        aces_rgc = PyOpenColorIO.LookTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, looks=colorimetry_mod.ACES_RGC_LOOK)
+        expected_rgc = settled(darkroom.processors.converted(ocio_config, aces_rgc, rgc_plane[0, :, :3]))
+        assert_pixels_close(rgc_out[0, :, :3], expected_rgc, rtol=1e-3, atol=2e-3, label="rgc-aces2-vs-ocio")
 
 
 def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
@@ -205,7 +225,7 @@ def test_curves_and_hue_curves_match_ocio_spline_grades(darkroom: SimpleNamespac
 def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
-    """`Neutral` matches the exact Khronos PBR Neutral formula across shadows, midtones, chromatic highlights, and extreme HDR."""
+    """`Neutral` matches Blender 5.4's bundled `luts/pbrNeutral.cube` in Linear Rec.709 and agrees with the Khronos PBR Neutral specification oracle across SDR and HDR."""
     tone_mod = darkroom.module("effects.formation.tone")
     entry = darkroom.place(camera_scene, tone_mod.neutral)
 
@@ -216,10 +236,19 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     rec709 = darkroom.processors.REC709_SCENE
     to_709 = PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709)
     from_709 = PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR)
-    in_709 = settled(darkroom.processors.converted(ocio_config, to_709, plane[0, :, :3])).astype(numpy.float64)
+    in_709 = settled(darkroom.processors.converted(ocio_config, to_709, plane[0, :, :3]))
+    lut_transform = PyOpenColorIO.GroupTransform([
+        PyOpenColorIO.AllocationTransform(allocation=PyOpenColorIO.ALLOCATION_LG2, vars=[-9.0, 10.0]),
+        PyOpenColorIO.FileTransform(src="pbrNeutral.cube", interpolation=PyOpenColorIO.INTERP_TETRAHEDRAL),
+    ])
+    lut_709 = settled(darkroom.processors.converted(ocio_config, lut_transform, in_709))
+    expected_lut = settled(darkroom.processors.converted(ocio_config, from_709, lut_709))
+    assert_pixels_close(out[0, :, :3], expected_lut, rtol=1e-3, atol=2e-3, label="khronos-pbr-neutral-cube")
+
+    in_64 = in_709.astype(numpy.float64)
     start_compression = 0.8 - 0.04
     desaturation = 0.15
-    pos = numpy.maximum(in_709, 0.0)
+    pos = numpy.maximum(in_64, 0.0)
     x = numpy.min(pos, axis=-1, keepdims=True)
     color = pos - numpy.where(x < 0.08, x - 6.25 * x * x, 0.04)
     peak = numpy.max(color, axis=-1, keepdims=True)
@@ -229,7 +258,36 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0)
     mapped_709 = numpy.where(peak < start_compression, color, scaled * (1.0 - g) + new_peak * g).astype(numpy.float32)
     expected = settled(darkroom.processors.converted(ocio_config, from_709, mapped_709))
-    assert_pixels_close(out[0, :, :3], expected, rtol=1e-3, atol=2e-3, label="khronos-pbr-neutral")
+    assert_pixels_close(out[0, :, :3], expected, rtol=1e-2, atol=5e-3, label="khronos-pbr-neutral-spec")
+
+
+def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
+    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+) -> None:
+    """Bundled offline `Tony` and runtime-baked `Film` stocks apply directly in the compositor without downloads or OCIO config installs."""
+    tone_mod = darkroom.module("effects.formation.tone")
+    film_mod = darkroom.module("rasm.imaging.color.film")
+    probes = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
+    plane = swatch_row(tuple((value, value, value, 1.0) for value in probes))
+
+    tony_entry = darkroom.place(camera_scene, tone_mod.tony)
+    tony_out = sampler((tony_entry,), plane)[0, :, 0]
+    assert numpy.all(numpy.isfinite(tony_out))
+    assert numpy.all(numpy.diff(tony_out) >= -1e-4)
+    assert float(tony_out[-1]) <= 1.01
+
+    film_entry = darkroom.place(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film"})
+    film_out = sampler((film_entry,), plane)
+    rec709 = darkroom.processors.REC709_SCENE
+    in_709 = settled(darkroom.processors.converted(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709), plane[0, :, :3]))
+    expected_709 = settled(film_mod.Film().developed(in_709))
+    expected_film = settled(darkroom.processors.converted(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), expected_709))
+    assert_pixels_close(film_out[0, :, :3], expected_film, rtol=1e-2, atol=5e-3, label="film-default-vs-oracle")
+
+    nostalgia_entry = darkroom.place(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film Nostalgia"})
+    silver_entry = darkroom.place(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film Silver"})
+    assert numpy.any(numpy.abs(sampler((nostalgia_entry,), plane)[0, :, :3] - film_out[0, :, :3]) > 1e-3)
+    assert numpy.any(numpy.abs(sampler((silver_entry,), plane)[0, :, :3] - film_out[0, :, :3]) > 1e-3)
 
 
 @pytest.mark.parametrize(

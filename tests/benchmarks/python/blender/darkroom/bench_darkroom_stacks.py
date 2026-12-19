@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import bpy
 import pytest
 
-from rasm.blender.render import LayerStack
+from rasm.blender.render.compositor.stacks import LayerStack
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import no_datablock_leaks
 from rasm.testing import settled
@@ -14,18 +14,18 @@ from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_LAYERS = (pytest.param(2, id="layers=2"), pytest.param(12, id="layers=12"))
-_EDITS = (pytest.param(0, id="edit=none"), pytest.param(1, id="edit=effect"))
+LAYERS = (pytest.param(2, id="layers=2"), pytest.param(12, id="layers=12"))
+EDITS = (pytest.param(0, id="edit=none"), pytest.param(1, id="edit=effect"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("removed", _EDITS)
-@pytest.mark.parametrize("layers", _LAYERS)
+@pytest.mark.parametrize("removed", EDITS)
+@pytest.mark.parametrize("layers", LAYERS)
 def test_layer_stacks_reconciled(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, layers: int, removed: int) -> None:
     """Measures one stack rebuild into its compositor group, the stack before it rebuilt in setup, the group matching the one the same rebuild leaves untimed."""
-    render, catalog = darkroom.render, darkroom.catalog
-    effects = tuple(render.Entry(record=effect.record()) for effect in (catalog.exposure, catalog.primary, catalog.curves))
+    catalog, stacks_mod = darkroom.catalog, darkroom.stacks
+    effects = tuple(darkroom.effects.Entry(record=effect.record()) for effect in (catalog.exposure, catalog.primary, catalog.curves))
 
     service = settled(catalog.stacks.bound(darkroom.identity))
     tree = settled(service.made(camera_scene, bpy.context))
@@ -34,9 +34,11 @@ def test_layer_stacks_reconciled(benchmark: BenchmarkFixture, darkroom: SimpleNa
         settled(service.rebuilt(camera_scene, tree, stack, bpy.context))
 
     before, after = (
-        render.LayerStack(
+        stacks_mod.LayerStack(
             layers=tuple(
-                render.StackLayer(key=f"layer_{index:02d}", name=f"Grade Layer {index:02d}", source=render.Adjustment(), effects=effects[: len(effects) - trimmed] if index == layers - 1 else effects)
+                stacks_mod.StackLayer(
+                    key=f"layer_{index:02d}", name=f"Grade Layer {index:02d}", source=stacks_mod.Adjustment(), effects=effects[: len(effects) - trimmed] if index == layers - 1 else effects
+                )
                 for index in range(layers)
             )
         )

@@ -10,6 +10,6 @@ dependencies = [
     "numpy",                # Plates, motion vectors, and pixel oracles
     "pytest",               # Benchmark discovery, parametrization, and fixtures
     "rasm-blender-host",    # In-Blender pytest host, preview sampler, scene builders, Cycles devices, and EXR readback
-    "rasm-extension",       # Darkroom's data, render, and dispatcher interfaces
+    "rasm-extension[render,lighting,pack]", # Darkroom's data, render, lighting, packing, and dispatcher interfaces
     "rasm-testing[arrays]", # Settled outcomes, synthetic HDR plates, array digests, and the benchmark fixture
 ]

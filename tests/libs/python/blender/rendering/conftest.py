@@ -13,7 +13,7 @@ import msgspec
 import pytest
 
 from rasm.rendering.batch.queue import FixedCamera, Frames, Job
-from rasm.rendering.batch.supervision import argument, HostCommands, RunCommand
+from rasm.rendering.batch.supervision import HostCommands, RunCommand
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ class _ScriptHost(HostCommands, frozen=True, kw_only=True):
 
     @override
     def argv(self, _command: RunCommand, record: msgspec.Struct, _file: Option[str] = NOTHING, /) -> tuple[str, ...]:
-        return self.binary, "-u", str(self.script), argument(record), self.folder
+        return self.binary, "-u", str(self.script), self.encoded(record), self.folder
 
 
 class _WorkerLog(logging.Handler):

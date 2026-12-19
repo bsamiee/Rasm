@@ -10,15 +10,25 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.blender.data import Snapshot
-from rasm.blender.render import Aim, ChartCalibration, ChartEditing, Charting, CompletedRender, fingerprinted, PlacedChart, RenderHistory
-from rasm.blender.ui import PreferencesPage
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.snapshots import Snapshot
+from rasm.blender.render.compositor.effects import EffectScale
+from rasm.blender.render.outputs.results import CompletedRender
+from rasm.blender.render.previews.fingerprints import bump_depsgraph_revision, fingerprinted, hot_fingerprint
+from rasm.blender.render.previews.queue import Backlog, Job, Rank
+from rasm.blender.render.previews.tiles import EffectPreview, TileCache, TileKey
+from rasm.blender.render.review.calibration import Aim, ChartCalibration
+from rasm.blender.render.review.history import RenderHistory
+from rasm.blender.render.review.scopes import Charting, compositing_log_window, DEFAULT_TONE_WINDOW, PlacedChart
+from rasm.blender.render.review.viewer import ChartEditing
+from rasm.blender.ui.elements.panels import PreferencesPage
 from rasm.blender_host.plugin import Registered
 from rasm.imaging.color.calibration import PublishedChart
 from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.images import emitted, Subimage
 from rasm.imaging.files.multilayer import Multilayer
-from rasm.records import Reason
+from rasm.imaging.geometry.frames import Raster, Region
+from rasm.records import Outcome, Reason
 from rasm.testing import refused, settled
 from rasm.testing.arrays import uniform_rgba
 
@@ -174,3 +184,41 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     assert not extra
     assert fault.reason.name == "MATCHED"
     assert fault.message == "Requires target on source chart COLORCHECKER_CLASSIC, got SPYDERCHECKR_24"
+
+
+def test_hot_fingerprint_tile_cache_lru_backlog_cancellation_and_tone_window_fallback(scene: bpy.types.Scene) -> None:
+    """L1 `hot_fingerprint` bumps cleanly, `TileCache` enforces LRU & `EffectScale.FINE`, `Backlog` drops stale generations, and `compositing_log_window` falls back to `[-8, +6]`."""
+    first = hot_fingerprint(scene)
+    bump_depsgraph_revision(scene)
+    second = hot_fingerprint(scene)
+    assert second.revision > first.revision
+    assert first != second
+
+    cache = TileCache(capacity=2)
+    raster = Raster(bounds=Region(), shape=(4, 4))
+    dummy = EffectPreview(key="tile", pixels=uniform_rgba((0.2, 0.3, 0.4)), data=raster, camera=raster)
+    k1 = TileKey(l1_revision=1, effect_digest=b"a", side=64, working_space="Linear", scale=EffectScale.BROAD)
+    k2 = TileKey(l1_revision=1, effect_digest=b"b", side=64, working_space="Linear", scale=EffectScale.FINE)
+    k3 = TileKey(l1_revision=2, effect_digest=b"c", side=64, working_space="Linear", scale=EffectScale.BROAD)
+    cache.put(k1, dummy)
+    cache.put(k2, dummy)
+    assert cache.get(k1) == Some(dummy)
+    cache.put(k3, dummy)
+    assert cache.get(k2) == NOTHING
+    assert cache.get(k1) == Some(dummy)
+    assert cache.get(k3) == Some(dummy)
+
+    backlog = Backlog()
+
+    def feed(_identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
+        return Ok(())
+
+    feed_id = backlog.register_feed(feed)
+    backlog.merged(((feed, (Job(place="tile", key="v1", rank=Rank.SHOWN, run=lambda: Ok(None)),)),))
+    gen1 = backlog.generations[feed_id]
+    assert backlog.is_current((feed_id, gen1))
+    backlog.bump_generation(feed)
+    assert backlog.generations[feed_id] > gen1
+    assert not backlog.is_current((feed_id, gen1))
+
+    assert compositing_log_window(PyOpenColorIO.Config.CreateRaw()) == DEFAULT_TONE_WINDOW == (-8.0, 6.0)

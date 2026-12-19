@@ -19,6 +19,8 @@ from rasm.imaging.files.buffers import Frozen
 from rasm.imaging.geometry.units import Bearing, Inclination
 from rasm.records import Count, Fault, Outcome, Reason
 
+from ..errors import RenderReason
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -216,7 +218,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
             origin = first.astimezone(datetime.UTC) if self.step % DAY else first
             return tuple((origin + frame * self.step).astimezone(zone) for frame in range(self.frames))
 
-        return stepped().map_error(functools.partial(Fault.of, Reason.FAILED, f"{first} + {self.frames} x {self.step}"))
+        return stepped().map_error(functools.partial(Fault.of, RenderReason.OVERFLOW, f"{first} + {self.frames} x {self.step}", member="datetime range"))
 
     def positions(self, site: Site, /, *, refraction: bool) -> Outcome[SunPosition]:
         """Returns the sun position at each study moment on the site clock, apparent with `refraction`, or `FAILED` fault."""

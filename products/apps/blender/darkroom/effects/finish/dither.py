@@ -13,32 +13,22 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.blender.data import choices, Identity, Key, Ownership, Saved, Snapshot, Tag, Value
-from rasm.blender.nodes import Expr, Generated, Interface, math, MenuItem, MenuItems, mixed, Socket, switched, vector
-from rasm.blender.render import (
-    captured,
-    chosen,
-    code_step,
-    CompositorEffect,
-    CompositorRecord,
-    DerivedInputs,
-    dimensions,
-    Finish,
-    GraphInputs,
-    Holds,
-    Mix,
-    PixelGrid,
-    precise,
-    rounds_straight,
-    space_item,
-    uv_mapped,
-    valued,
-    Written,
-)
-from rasm.blender.settings import Attachment
-from rasm.imaging.files.buffers import Coding, Depth, IntegerDepth
+from rasm.blender.data.ids.images import Tag
+from rasm.blender.data.ids.ownership import Ownership, Saved
+from rasm.blender.data.lifecycle.identity import Identity, Key
+from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.data.rna.properties import choices
+from rasm.blender.data.rna.snapshots import Snapshot
+from rasm.blender.nodes.graph import Expr, Generated, mixed, switched, vector
+from rasm.blender.nodes.interface import Interface, MenuItem, MenuItems, Socket
+from rasm.blender.render.compositor.color_ops import space_item
+from rasm.blender.render.compositor.effects import captured, chosen, CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, GraphInputs, Holds, Mix, precise, valued
+from rasm.blender.render.compositor.geometry import dimensions, PixelGrid, uv_mapped
+from rasm.blender.render.outputs.formats import code_step, rounds_straight
+from rasm.blender.render.outputs.results import Finish, Written
+from rasm.blender.settings.attachments import Attachment
+from rasm.imaging.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
 from rasm.imaging.files.images import Format, ImageFile, read_file, Storage
-from rasm.imaging.sampling.tiles import ranks
 from rasm.records import accumulated, content_hash, Fault, Outcome, Reason
 from rasm.rendering.outputs import Output
 
@@ -47,7 +37,7 @@ from ..formation.display import displayed_frame
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Method(Enum):
+class Method(Enum):
     """Triangular blue-noise offsets of one output code step, or Floyd-Steinberg diffusion of a whole-frame copy."""
 
     BLUE_NOISE = auto()
@@ -56,13 +46,13 @@ class _Method(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_METHOD: Final = Socket(
-    key="method", kind=bpy.types.NodeSocketMenu, description="Blue-noise dither or whole-frame error diffusion", default_value=MenuItem.of(_Method.BLUE_NOISE).name, items=MenuItems.of(_Method).items
+METHOD: Final = Socket(
+    key="method", kind=bpy.types.NodeSocketMenu, description="Blue-noise dither or whole-frame error diffusion", default_value=MenuItem.of(Method.BLUE_NOISE).name, items=MenuItems.of(Method).items
 )
-_STEP: Final = Socket(key="step", kind=bpy.types.NodeSocketFloat, description="Output code step")
-_STRAIGHT: Final = Socket(key="straight", kind=bpy.types.NodeSocketBool, description="Whether the writer rounds straight color")
-_COPY_DEPTHS: Final[Mapping[str, IntegerDepth]] = MappingProxyType({f"BIT_{depth.bits}": depth for depth in get_args(IntegerDepth.__value__)})
-_TILE: Final = Ownership(kind=bpy.types.Image, key="dither_tile", saved=Saved.USED)
+STEP: Final = Socket(key="step", kind=bpy.types.NodeSocketFloat, description="Output code step")
+STRAIGHT: Final = Socket(key="straight", kind=bpy.types.NodeSocketBool, description="Whether the writer rounds straight color")
+COPY_DEPTHS: Final[Mapping[str, IntegerDepth]] = MappingProxyType({f"BIT_{depth.bits}": depth for depth in get_args(IntegerDepth.__value__)})
+TILE: Final = Ownership(kind=bpy.types.Image, key="dither_tile", saved=Saved.USED)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -80,27 +70,25 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
         Returns:
             Selected image, or the data space fault.
         """
-        source, step, straight = shell.color, shell.input(_STEP), shell.input(_STRAIGHT)
+        source, step, straight = shell.color, shell.input(STEP), shell.input(STRAIGHT)
 
         def built(data: str) -> Expr:
             generated = Generated(
-                ownership=_TILE,
-                content=content_hash(Dither, providers=(OpenImageIO,)),
+                ownership=TILE,
+                content=content_hash(Dither, Coding.BLUE_NOISE.name, providers=(OpenImageIO,)),
                 name="Blue Noise Tile",
-                plane=lambda: ranks(OpenImageIO.ImageBufAlgo.bluenoise_image()).map(Some),
+                plane=lambda: Ok(Some(blue_noise_tpdf())),
                 tag=Tag(space=Some(data)),
             )
             tile = Expr(kind=bpy.types.CompositorNodeImage, content=Some(generated), socket="Image", socket_type=bpy.types.NodeSocketColor)
-            rank = uv_mapped(tile, vector("ADD", vector("DIVIDE", PixelGrid.of(source).point, dimensions(tile)), (0.0, 0.0, 1.0)), interpolation="Nearest", extension=("Repeat", "Repeat"))["Red"]
-            rectangular, signed = rank - 0.5, math("MULTIPLY_ADD", rank, 2.0, -1.0)
-            triangular_rank = math("SIGN", signed) * (1.0 - math("SQRT", 1.0 - abs(signed)))
+            tpdf = uv_mapped(tile, vector("ADD", vector("DIVIDE", PixelGrid.of(source).point, dimensions(tile)), (0.0, 0.0, 1.0)), interpolation="Nearest", extension=("Repeat", "Repeat"))
             weight = switched(straight, 1.0, source["Alpha"])
             value = vector("DIVIDE", source, weight)
             nearest = vector("MINIMUM", value, vector("SUBTRACT", (1.0, 1.0, 1.0), value))
             ends = vector("MINIMUM", vector("MAXIMUM", vector("DIVIDE", nearest, step * 0.5), (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0))
-            triangular = vector("MULTIPLY_ADD", ends, triangular_rank - rectangular, rectangular).keyed("triangular")
+            triangular = vector("MULTIPLY", ends, tpdf).keyed("triangular")
             added = mixed(1.0, source, vector("SCALE", triangular, step * weight), blend="ADD")
-            return shell.menu(_METHOD, cases={MenuItem.of(_Method.BLUE_NOISE): added, MenuItem.of(_Method.DIFFUSED): source})
+            return shell.menu(METHOD, cases={MenuItem.of(Method.BLUE_NOISE): added, MenuItem.of(Method.DIFFUSED): source})
 
         return space_item(shell.config, PyOpenColorIO.ROLE_DATA).map(built)
 
@@ -115,7 +103,7 @@ class DiffusedCopy(bpy.types.PropertyGroup):
         bpy.props.EnumProperty(
             name="Copy Depth",
             description="Channel depth of diffused PNG copy",
-            items=choices((name, bpy.path.display_name(name.lower()), "") for name in _COPY_DEPTHS),
+            items=choices((name, bpy.path.display_name(name.lower()), "") for name in COPY_DEPTHS),
             default=f"BIT_{Depth.UINT8.bits}",
         ),
     ]
@@ -124,13 +112,13 @@ class DiffusedCopy(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _coded(_identity: Identity, scene: bpy.types.Scene, _entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
+def coded(_identity: Identity, scene: bpy.types.Scene, _entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
     """Reads the output code step and whether the writer rounds straight color from the scene's output format."""
     settings = scene.render.image_settings
-    return Ok({_STEP.key: code_step(settings), _STRAIGHT.key: rounds_straight(settings)})
+    return Ok({STEP.key: code_step(settings), STRAIGHT.key: rounds_straight(settings)})
 
 
-def _copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome[None]:
+def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome[None]:
     """Writes a diffused PNG copy of a written float frame as the compositor stack displays it, when a render-enabled dither entry diffuses.
 
     Args:
@@ -146,7 +134,7 @@ def _copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcom
 
     def write(settings: DiffusedCopy, extension: str) -> Outcome[None]:
         target = Path(file.path).with_suffix(extension) if scene.render.use_file_extension else Path(f"{file.path}{extension}")
-        storage = Storage(depth=_COPY_DEPTHS[settings.depth], coding=Coding.DIFFUSED)
+        storage = Storage(depth=COPY_DEPTHS[settings.depth], coding=Coding.DIFFUSED)
 
         def displayed(source: ImageFile) -> Outcome[None]:
             plane = file.display.map(lambda window: source.pixels[window.ybegin : window.yend, window.xbegin : window.xend]).default_value(source.pixels)
@@ -159,31 +147,33 @@ def _copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcom
         return read_file(Path(file.path), config).bind(displayed)
 
     diffusing = accumulated(
-        captured(identity, entry).map(valued).bind(lambda values: chosen(values, _Method, _METHOD)).map(lambda method: method is _Method.DIFFUSED)
+        captured(identity, entry).map(valued).bind(lambda values: chosen(values, Method, METHOD)).map(lambda method: method is Method.DIFFUSED)
         for entry in dither.entries(identity, scene)
         if entry.enable_for_render
     ).map(lambda found: scene.render.use_compositing and any(found))
-    return diffusing.bind(lambda diffuses: _COPY.read(identity, scene).bind(lambda settings: suffix.bind(partial(write, settings))) if diffuses else Ok(None))
+    return diffusing.bind(lambda diffuses: COPY.read(identity, scene).bind(lambda settings: suffix.bind(partial(write, settings))) if diffuses else Ok(None))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_COPY: Final = Attachment(key="diffusion", form=DiffusedCopy, owner=bpy.types.Scene)
+COPY: Final = Attachment(key="diffusion", form=DiffusedCopy, owner=bpy.types.Scene)
 dither: Final = CompositorEffect(
     record=Dither,
-    interface=Interface(inputs=(_METHOD,)),
+    interface=Interface(inputs=(METHOD,)),
     mix=Mix.RESULT,
+    scale=EffectScale.FINE,
+    synonyms=("dither", "dithering", "blue noise", "banding", "deband", "quantization", "error diffusion", "floyd steinberg", "8-bit"),
     derives=(
         DerivedInputs(
-            of=_coded,
-            sockets=(_STEP, _STRAIGHT),
+            of=coded,
+            sockets=(STEP, STRAIGHT),
             reads=tuple((bpy.types.ImageFormatSettings, bpy.types.ImageFormatSettings.bl_rna.properties[name]) for name in ("media_type", "file_format", "color_depth", "color_mode")),
         ),
     ),
     holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "dither_intensity"): 0.0})),
-    registers=(_TILE, _COPY),
+    registers=(TILE, COPY),
 )
-diffuse: Final = Finish(run=_copied, outputs=frozenset({Output.PREVIEW}), formats=frozenset({"OPEN_EXR"}), depths=frozenset({Depth.HALF, Depth.FLOAT}))
+diffuse: Final = Finish(run=copied, outputs=frozenset({Output.PREVIEW}), formats=frozenset({"OPEN_EXR"}), depths=frozenset({Depth.HALF, Depth.FLOAT}))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

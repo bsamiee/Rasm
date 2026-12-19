@@ -1,5 +1,6 @@
 """Queue data models, scheduling DAGs, B-Renderon/JobFile targets, argument codecs, and live TCP control protocol."""
 
+import base64
 from collections.abc import Callable
 from datetime import datetime, timedelta, UTC
 from fractions import Fraction
@@ -23,8 +24,9 @@ import pytest
 from rasm.records import content_hash, Reason, RecordFile
 from rasm.rendering.batch import supervision
 from rasm.rendering.batch.queue import Ending, Forecast, Frames, FrameTime, Job, Liveness, MarkedCamera, Marker, observed, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderFrames, RenderQueue
-from rasm.rendering.batch.supervision import argued, argument, HostCommands, LocalMachine, Program, Run, RunFile
+from rasm.rendering.batch.supervision import HostCommands, LocalMachine, Program, Run, RunFile, traced_environment
 from rasm.rendering.batch.targets import JobFile, Renderon
+from rasm.rendering.errors import RenderReason
 from rasm.testing import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -222,17 +224,14 @@ def test_local_machine_schedule_respects_all_dag_and_frame_dependencies(make_job
     assert all(positions[before, queue.jobs[before].frames.numbers[-1]] < positions[part, job.frames.numbers[0]] for part, job in enumerate(queue.jobs) for before in job.prerequisites)
 
 
-def test_argument_and_argued_roundtrip() -> None:
-    """`argument`/`argued` round-trip command records."""
+def test_host_commands_encoded_roundtrip_and_traced_environment() -> None:
+    """`HostCommands.encoded` round-trips base64 JSON records and `traced_environment` injects uppercase W3C trace keys."""
     record = RenderFrames(scene="Main", frames=(1, 3, 5))
     decoder = msgspec.json.Decoder(RenderFrames)
-    assert settled(argued(decoder, "render args", argument(record))) == record
-
-
-@pytest.mark.parametrize("bad", ["!!!not-base64!!!", "bm90IGpzb24=", "e30="])
-def test_argued_refuses_invalid_encoding_json_and_schema(bad: str) -> None:
-    """Invalid base64, JSON, or schema returns UNREADABLE for the argument."""
-    assert len(refused(argued(msgspec.json.Decoder(RenderFrames), "render args", bad), Reason.UNREADABLE, subject="render args")) == 1
+    encoded = HostCommands.encoded(record)
+    assert decoder.decode(base64.b64decode(encoded)) == record
+    env = traced_environment()
+    assert all(key == key.upper() for key in env if key.lower() in {"traceparent", "tracestate", "baggage"})
 
 
 # --- [TARGETS]
@@ -290,7 +289,7 @@ def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render
     assert written == str(host.path(queue.stem, RunFile.LOG))
     path = host.path(queue.stem, RunFile.QUEUE)
     assert RENDER_QUEUE_DECODER.decode(path.read_bytes()) == queue
-    assert settled(argued(msgspec.json.Decoder(Run), "local", payload)) == Run(queue=str(path), target=target)
+    assert msgspec.json.Decoder(Run).decode(base64.b64decode(payload)) == Run(queue=str(path), target=target)
 
 
 @pytest.mark.enable_socket
@@ -299,7 +298,7 @@ def test_renderon_launches_detached_supervisor_when_executable_is_set(render_wor
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
     host, written, payload = _captured_submission(render_worker, Renderon(executable="/opt/b-renderon"), queue)
     assert written == str(host.path(queue.stem, RunFile.RENDERON))
-    assert settled(argued(msgspec.json.Decoder(Program), "renderon", payload)) == Program(key=queue.stem, argv=("/opt/b-renderon", "-sq", written))
+    assert msgspec.json.Decoder(Program).decode(base64.b64decode(payload)) == Program(key=queue.stem, argv=("/opt/b-renderon", "-sq", written))
 
 
 def test_job_file_writes_into_override_folder_and_relays_command_output(make_job: partial[Job], make_host: partial[HostCommands], tmp_path: Path) -> None:
@@ -339,7 +338,7 @@ def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], make_hos
         unused.bind(("127.0.0.1", 0))
         closed_port = unused.getsockname()[1]
     dead_run = msgspec.json.decode(msgspec.json.encode({"queue": run_without_control.queue, "target": {"kind": "LocalMachine"}, "control": {"port": closed_port, "attempt": str(uuid4())}}), type=Run)
-    assert len(refused(supervision.worked(dead_run, queue.key, host, lambda: Ok(None)), Reason.ABSENT)) == 1
+    assert len(refused(supervision.worked(dead_run, queue.key, host, lambda: Ok(None)), RenderReason.UNREACHABLE)) == 1
 
 
 def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(make_host: partial[HostCommands], tmp_path: Path) -> None:

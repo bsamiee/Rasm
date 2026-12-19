@@ -18,14 +18,14 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
-from rasm.blender.render import CompositorEffect, CompositorRecord
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
 from rasm.rendering.batch.supervision import HostCommands
 from rasm.testing import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_MOTION: tuple[tuple[int, int, float], ...] = (
+MOTION: tuple[tuple[int, int, float], ...] = (
     (30, 30, 0.25),
     (29, 31, 0.30),
     (32, 30, 0.50),
@@ -37,12 +37,13 @@ _MOTION: tuple[tuple[int, int, float], ...] = (
     (30, 33, 0.60),
     (33, 32, 0.75),
 )
-_DELIVERY: tuple[int, ...] = (1, 3, 5, 7, 9)
+DELIVERY: tuple[int, ...] = (1, 3, 5, 7, 9)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _stop_process(process: subprocess.Popen[bytes], /, *, timeout: float | None = None) -> None:
+def stop_process(process: subprocess.Popen[bytes], /, *, timeout: float | None = None) -> None:
+    """Terminates a subprocess if still running and waits for exit."""
     match process.poll():
         case None:
             process.kill()
@@ -51,13 +52,14 @@ def _stop_process(process: subprocess.Popen[bytes], /, *, timeout: float | None 
             return
 
 
-def _wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, *, timeout: float = 60.0) -> object:
+def wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, *, timeout: float = 60.0) -> object:
+    """Waits for a preparing queue subprocess and returns its written sent record."""
     queues = darkroom.plans.QUEUES[darkroom.identity]
     match queues.preparing:
         case Some((held_stem, process)) if held_stem == stem:
             with ExitStack() as cleanup:
                 cleanup.callback(setattr, queues, "preparing", NOTHING)
-                cleanup.callback(_stop_process, process)
+                cleanup.callback(stop_process, process)
                 assert process.wait(timeout=timeout) == 0
     refused_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.supervision.RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
     refused_record = settled(refused_file.found())
@@ -70,19 +72,21 @@ def _wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, 
             pytest.fail(f"Preparation for {stem} exited without writing sent record", pytrace=False)
 
 
-def _stage(
+def stage(
     darkroom: SimpleNamespace, config: PyOpenColorIO.Config, scene: bpy.types.Scene, plane: NDArray[numpy.float32], values: Mapping[object, object], /, *, precision: object | None = None
 ) -> object:
+    """Builds a compositor `Stage` over `plane` and `values`."""
     height, width, channels = plane.shape
     buf = settled(darkroom.buffers.located(plane, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT))))
     raster = darkroom.frames.Raster(bounds=darkroom.frames.Region(), shape=(height, width))
-    return darkroom.render.Stage(
+    return darkroom.effects.Stage(
         identity=darkroom.identity, values=values, config=config, image=buf, rasters=(raster, raster), scene=scene, precision=darkroom.integration.Precision() if precision is None else precision
     )
 
 
-def _configure_queue_dispatch(darkroom: SimpleNamespace, folder: Path, *, render_output: Path | None = None) -> tuple[object, object, str]:
-    queue = next(row for row in darkroom.renders.rows if isinstance(row, darkroom.render.QueueRun))
+def configure_queue_dispatch(darkroom: SimpleNamespace, folder: Path, *, render_output: Path | None = None) -> tuple[object, object, str]:
+    """Configures the Darkroom render queue to write job files into `folder`."""
+    queue = next(row for row in darkroom.renders.rows if isinstance(row, darkroom.dispatch.QueueRun))
     dispatcher = settled(queue.bound(darkroom.identity))
     options = settled(queue.preference.read(darkroom.identity))
     options.kind, options.folder, options.awake, options.shutdown, options.topic = "JobFile", str(folder), False, False, ""
@@ -116,27 +120,34 @@ def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable
     assert all(Path(module.__file__).resolve().is_relative_to(host_python) for module in modules.values())
     assert {name: module.__version__ for name, module in modules.items()} == {name: pins[name] for name in modules}
 
-    data = installed("rasm.blender.data")
     catalog = installed("catalog")
+    effects = installed("rasm.blender.render.compositor.effects")
 
     def place(scene: bpy.types.Scene, effect: CompositorEffect, record: CompositorRecord | None = None, *, values: Mapping[object, object] | None = None) -> bpy.types.SceneCompositorEffect:
         chosen = settled(effect.seeded(scene)) if record is None else record
-        entry = settled(catalog.chain.placed(identity, scene, effect, render.Entry(record=chosen)))
+        entry = settled(catalog.chain.placed(identity, scene, effect, effects.Entry(record=chosen)))
         assert isinstance(entry, bpy.types.SceneCompositorEffect)
         match values:
             case None:
                 pass
             case _:
-                settled(render.entered(identity, entry, values))
+                settled(effects.entered(identity, entry, values))
         return entry
 
     ns = SimpleNamespace(
         addon=addon,
         identity=identity,
-        data=data,
-        nodes=installed("rasm.blender.nodes"),
+        data=installed("rasm.blender.data.ids.ids"),
+        snapshots=installed("rasm.blender.data.rna.snapshots"),
+        nodes=installed("rasm.blender.nodes.graph"),
         render=render,
-        plans=installed("rasm.blender.render._sessions.plans"),
+        effects=effects,
+        spaces=installed("rasm.blender.render.color.spaces"),
+        luts=installed("rasm.blender.render.color.luts"),
+        scopes=installed("rasm.blender.render.review.scopes"),
+        outputs=installed("rasm.blender.render.outputs.results"),
+        plans=installed("rasm.blender.render.sessions.planning"),
+        dispatch=installed("rasm.blender.render.sessions.dispatch"),
         records=installed("rasm.records"),
         processors=installed("rasm.imaging.color.processors"),
         calibration=installed("rasm.imaging.color.calibration"),
@@ -148,20 +159,21 @@ def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable
         queue=installed("rasm.rendering.batch.queue"),
         supervision=installed("rasm.rendering.batch.supervision"),
         catalog=catalog,
+        interface=installed("interface"),
         renders=installed("render.renders"),
         temporal=installed("render.temporal"),
         looks=installed("color.looks"),
-        luts=installed("color.luts"),
-        response=installed("color.response"),
+        stock=installed("color.stock"),
+        proof=installed("review.proof"),
         metering=installed("review.metering"),
         results=installed("review.results"),
         module=installed,
         place=place,
-        stop_process=_stop_process,
+        stop_process=stop_process,
     )
-    ns.configure_queue = partial(_configure_queue_dispatch, ns)
-    ns.wait_for_sent = partial(_wait_for_sent, ns)
-    ns.stage = partial(_stage, ns, ocio_config)
+    ns.configure_queue = partial(configure_queue_dispatch, ns)
+    ns.wait_for_sent = partial(wait_for_sent, ns)
+    ns.stage = partial(stage, ns, ocio_config)
     return ns
 
 
@@ -215,24 +227,24 @@ def scene_proof(camera_scene: bpy.types.Scene, blender_artifacts: Path) -> Simpl
             color.default_value = (value, value, value, 1.0)
             color.keyframe_insert(data_path="default_value", frame=frame)
 
-        seq.iter(keyframe)(enumerate(_MOTION, start=1))
+        seq.iter(keyframe)(enumerate(MOTION, start=1))
         return quad
 
     def verify_delivery(source: Path, temporal: Path) -> None:
         composite_dir = artifacts / "composite"
         assert {path.name for path in composite_dir.iterdir() if path.is_dir()} == {temporal.stem}
-        expected_sets = ((composite_dir, 4, tuple(_MOTION[frame - 1][2] for frame in _DELIVERY)), (composite_dir / temporal.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
+        expected_sets = ((composite_dir, 4, tuple(MOTION[frame - 1][2] for frame in DELIVERY)), (composite_dir / temporal.stem, 5, (0.261875, 0.491875, 0.422975, 0.2456, 0.631875)))
         deliveries = tuple((version, tuple(sorted(folder.glob("*.exr"))), values) for folder, version, values in expected_sets)
-        assert all(len(outputs) == len(_DELIVERY) for _, outputs, _ in deliveries), deliveries
+        assert all(len(outputs) == len(DELIVERY) for _, outputs, _ in deliveries), deliveries
         assert all((artifacts / source.stem / f"v{version:03}").is_dir() for version, _, _ in deliveries)
 
         def verify_frame(proof: tuple[int, Path, int, float]) -> None:
             version, path, frame, expected = proof
-            x, y, _ = _MOTION[frame - 1]
+            x, y, _ = MOTION[frame - 1]
             actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
             wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
             assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=artifacts, label=f"v{version}-frame-{frame}")
 
-        seq.iter(verify_frame)((version, path, frame, value) for version, outputs, values in deliveries for path, frame, value in zip(outputs, _DELIVERY, values, strict=True))
+        seq.iter(verify_frame)((version, path, frame, value) for version, outputs, values in deliveries for path, frame, value in zip(outputs, DELIVERY, values, strict=True))
 
-    return SimpleNamespace(delivery=_DELIVERY, animate=animate, verify_delivery=verify_delivery)
+    return SimpleNamespace(delivery=DELIVERY, animate=animate, verify_delivery=verify_delivery)

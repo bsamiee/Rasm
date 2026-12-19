@@ -8,8 +8,10 @@ from expression import Ok, Some
 from expression.collections import seq
 import pytest
 
-from rasm.blender import render
-from rasm.blender.data import written
+from rasm.blender.data.rna.descriptors import written
+from rasm.blender.render.layers.passes import Derived, Family
+from rasm.blender.render.layers.routing import PassRouting, RoutingRow
+from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import datablock_counts, Registered
 from rasm.testing import settled
@@ -19,13 +21,13 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 pytestmark = pytest.mark.parametrize("layers", [pytest.param(1, id="layers=1"), pytest.param(8, id="layers=8")])
 
-_DIFFUSE = (frozenset({render.Family.DIFFUSE.name}), frozenset({render.Derived.DEPTH_MAP.name}))
-_EVERY = (frozenset(member.name for member in render.Family), frozenset(member.name for member in render.Derived))
+_DIFFUSE = (frozenset({Family.DIFFUSE.name}), frozenset({Derived.DEPTH_MAP.name}))
+_EVERY = (frozenset(member.name for member in Family), frozenset(member.name for member in Derived))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _routed(routing: render.PassRouting, scene: bpy.types.Scene, passes: tuple[frozenset[str], frozenset[str]], /) -> None:
+def _routed(routing: PassRouting, scene: bpy.types.Scene, passes: tuple[frozenset[str], frozenset[str]], /) -> None:
     """Routes every view layer's pass classes to the totals and derived passes given."""
 
     def apply(layer: bpy.types.ViewLayer) -> None:
@@ -35,15 +37,13 @@ def _routed(routing: render.PassRouting, scene: bpy.types.Scene, passes: tuple[f
     seq.iter(apply)(scene.view_layers)
 
 
-def _placed(
-    registered: Registered, scene: bpy.types.Scene, root: Path, layers: int, passes: tuple[frozenset[str], frozenset[str]], /
-) -> tuple[render.PassRouting, render.OutputPath, bpy.types.NodeTree]:
+def _placed(registered: Registered, scene: bpy.types.Scene, root: Path, layers: int, passes: tuple[frozenset[str], frozenset[str]], /) -> tuple[PassRouting, OutputPath, bpy.types.NodeTree]:
     """Binds routing, adds view layers up to `layers`, routes them, and places the scene's render path, which builds the routing group."""
-    routing = settled(render.RoutingRow.bound(registered((render.ScenePaths(), render.RoutingRow()))))
+    routing = settled(RoutingRow.bound(registered((ScenePaths(), RoutingRow()))))
     settled(written(scene.render, ("engine",), "CYCLES"))
     outputs = routing.pathed.attached.struct(scene)
     outputs.template = "{layer}/{pass}/{frame:4}"
-    path = settled(render.OutputPath.of(outputs, scene, (root.as_posix(), root), Some(root / "shot_01.blend"), datetime.date(2026, 5, 1)))
+    path = settled(OutputPath.of(outputs, scene, (root.as_posix(), root), Some(root / "shot_01.blend"), datetime.date(2026, 5, 1)))
 
     def add_layer(index: int, /) -> None:
         scene.view_layers.new(f"Layer {index:02d}")

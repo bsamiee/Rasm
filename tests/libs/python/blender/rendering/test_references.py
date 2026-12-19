@@ -5,8 +5,8 @@ import math
 import numpy
 import pytest
 
-from rasm.records import Reason
-from rasm.rendering.lighting.references import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
+from rasm.rendering.errors import RenderReason
+from rasm.rendering.lighting.rigs import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
 from rasm.testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -140,9 +140,9 @@ def test_rim_and_vignette_follow_radial_reach_boundaries() -> None:
         ReferenceImage(level=0.0, rim=Rim(amount=1e308, radius=0.0, falloff=1.0, color=(10.0, 1.0, 1.0))),
     ],
 )
-def test_plane_floating_point_overflow_returns_failed_fault(image: ReferenceImage) -> None:
-    """Floating-point overflow during plane synthesis returns a FAILED fault rather than raising or returning inf."""
-    assert len(refused(image.plane(8), Reason.FAILED)) == 1
+def test_plane_floating_point_overflow_returns_overflow_fault(image: ReferenceImage) -> None:
+    """Floating-point overflow during plane synthesis returns a `RenderReason.OVERFLOW` fault rather than raising or returning inf."""
+    assert len(refused(image.plane(8), RenderReason.OVERFLOW)) == 1
 
 
 # --- [PRESETS]

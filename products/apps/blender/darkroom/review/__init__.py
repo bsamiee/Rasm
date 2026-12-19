@@ -1,1 +1,1 @@
-"""Darkroom chart calibration, metering, and render review."""
+"""Darkroom review: look and parameter proofs, chart calibration, metering, and render results."""

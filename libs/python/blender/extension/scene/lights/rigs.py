@@ -34,9 +34,10 @@ from ...data.rna.descriptors import converted_value, Descriptor, Value, written
 from ...data.rna.paths import RnaPath, rooted
 from ...data.rna.properties import choices, enum_choices, reconciling
 from ...data.rna.snapshots import assigned, Snapshot
+from ...nodes import reconcile
 from ...nodes.expressions import lowered
 from ...nodes.graph import Expr, Generated
-from ...nodes.reconcile import reconciled as nodes_reconciled
+from ...nodes.interface import owned
 from ...nodes.reconcile import tree_of
 from ...render.color.buffers import lighting
 from ...settings.attachments import Attached, Attachment, Stored
@@ -231,9 +232,7 @@ def served(identity: Identity, item: bpy.types.Object) -> Outcome[bpy.types.Obje
 
 def resolved(view_layer: bpy.types.ViewLayer, identity: Identity) -> Outcome[bpy.types.Object]:
     """Returns the object holding the rig state every rig command reads: the active rig empty, else the rig empty serving the active object, else the active object."""
-    return active_object(view_layer).map(
-        lambda item: LightRig.empty.marked(identity, item).map(lambda _: item).or_else_with(lambda: LightRig.empty.found(identity, of=Some(item))).default_value(item)
-    )
+    return active_object(view_layer).map(lambda item: LightRig.empty.marked(identity, item).map(lambda _: item).or_else_with(lambda: LightRig.empty.found(identity, of=Some(item))).default_value(item))
 
 
 def states(identity: Identity, holder: bpy.types.Object) -> Outcome[tuple[Stored[RigState], RigState]]:
@@ -247,11 +246,7 @@ def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.ty
     return (
         rooted(bpy.types.ViewLayer, call.context)
         .bind(lambda layer: resolved(layer, call.identity))
-        .bind(
-            lambda rig: joined(
-                lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state)), LightRig.setup.read(call.identity, rig), states(call.identity, rig)
-            )
-        )
+        .bind(lambda rig: joined(lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state)), LightRig.setup.read(call.identity, rig), states(call.identity, rig)))
         .map(lambda _: Done())
     )
 
@@ -276,13 +271,18 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
 
 
 def ies_reconciled(light: bpy.types.Light, profile: str | None, identity: Identity) -> Outcome[None]:
-    """Reconciles a Blender 5.4 `ShaderNodeTexIES` light emission graph when `profile` is set, leaving non-IES lights clean."""
+    """Reconciles a Blender 5.4 `ShaderNodeTexIES` light emission graph when `profile` is set, clearing stale owned IES graphs back to default white emission when cleared."""
     if profile is None or not profile:
-        return Ok(None)
+        tree = light.node_tree
+        if tree is None or not owned(tree, identity):
+            return Ok(None)
+        default_emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", 1.0)), socket="Emission")
+        default_root = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", default_emission),), members={"is_active_output": True})
+        return lowered(bpy.types.ShaderNodeTree, default_root).bind(lambda graph: reconcile.reconciled(graph, tree, identity)).map(lambda _: None)
     ies = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")
     emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", ies)), socket="Emission")
     root = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
-    return joined(lambda graph, tree: nodes_reconciled(graph, tree, identity), lowered(bpy.types.ShaderNodeTree, root), tree_of(light)).map(lambda _: None)
+    return joined(lambda graph, tree: reconcile.reconciled(graph, tree, identity), lowered(bpy.types.ShaderNodeTree, root), tree_of(light)).map(lambda _: None)
 
 
 # --- [PLACEMENT]

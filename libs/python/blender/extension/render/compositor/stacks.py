@@ -60,14 +60,13 @@ from ...ui.layout.templates import Gallery
 from ...ui.layout.values import Listing
 from ...ui.resources.icons import Icons
 from ...ui.resources.theme import CLEAR
-from .._compositor.recombination import LightGroups, Recombination, Recombined, TermFilter
-from .._outputs.exports import Layering
-from .._outputs.formats import extension, FileItem, FileItems, OutputFormat
-from .._outputs.framing import FrameSize
-from .._outputs.paths import Pathed
-from .._view_layers.passes import PassFlags, PassRequest, required, used
-from .._view_layers.sources import lobe_group
 from ..color.spaces import viewed
+from ..layers.passes import CYCLES_DENOISING_MOTION_PASSES, denoising_passes, PassFlags, PassRequest, required, used
+from ..layers.routing import LightGroups, lobe_group, Recombination, Recombined, TermFilter
+from ..outputs.formats import extension, FileItem, FileItems, OutputFormat
+from ..outputs.framing import FrameSize
+from ..outputs.paths import Pathed
+from ..outputs.results import Layering
 from .catalog import Choice, OfferedEffects
 from .color_ops import COLOR_INPUT, COLOR_RESULT, with_alpha
 from .effects import (
@@ -1774,12 +1773,21 @@ def derived_view_layer_outputs(scene: bpy.types.Scene, view_layer: bpy.types.Vie
             return engine == "CYCLES" and identifier not in CYCLES_EXCLUDED_FLAGS
         return True
 
+    cycles_layer = struct_at(view_layer, ("cycles",)).to_optional() if engine == "CYCLES" else None
+    cycles_scene = struct_at(scene, ("cycles",)).to_optional() if engine == "CYCLES" else None
+    cycles_store = cycles_layer is not None and bool(getattr(cycles_layer, "denoising_store_passes", False))
+    cycles_motion = cycles_store and bool(getattr(cycles_layer, "denoising_store_motion_passes", False)) and not (scene.render.use_motion_blur and view_layer.use_motion_blur)
+
     def pass_names(identifier: str, prop_name: str) -> tuple[str, ...]:
         if identifier in CORE_PASS_NAMES:
             return CORE_PASS_NAMES[identifier]
         if identifier in CRYPTO_PREFIXES:
             prefix = CRYPTO_PREFIXES[identifier]
             return tuple(f"{prefix}{index:02d}" for index in range(crypto_depth))
+        if identifier == "denoising_store_passes":
+            return denoising_passes(engine)
+        if identifier == "denoising_store_motion_passes":
+            return CYCLES_DENOISING_MOTION_PASSES if cycles_motion else ()
         if engine == "BLENDER_EEVEE" and identifier in EEVEE_PASS_NAMES:
             return (EEVEE_PASS_NAMES[identifier],)
         return (prop_name,)
@@ -1792,13 +1800,7 @@ def derived_view_layer_outputs(scene: bpy.types.Scene, view_layer: bpy.types.Vie
         if flag.read(held) is True
         for name in pass_names(flag.prop.identifier, flag.prop.name)
     )
-    eevee_denoising = (
-        ("Denoising Depth", "Denoising Normal", "Denoising Roughness", "Denoising Diffuse Albedo", "Denoising Specular Albedo")
-        if engine == "BLENDER_EEVEE" and view_layer.eevee.denoising_store_passes
-        else ()
-    )
-    cycles_layer = struct_at(view_layer, ("cycles",)).to_optional() if engine == "CYCLES" else None
-    cycles_scene = struct_at(scene, ("cycles",)).to_optional() if engine == "CYCLES" else None
+    eevee_denoising = denoising_passes("BLENDER_EEVEE") if engine == "BLENDER_EEVEE" and view_layer.eevee.denoising_store_passes else ()
     cycles_denoising = (
         *(("Noisy Image",) if cycles_scene is not None and cycles_layer is not None and getattr(cycles_scene, "use_denoising", False) and getattr(cycles_layer, "use_denoising", False) else ()),
         *(
@@ -1810,19 +1812,7 @@ def derived_view_layer_outputs(scene: bpy.types.Scene, view_layer: bpy.types.Vie
             and getattr(cycles_layer, "use_pass_shadow_catcher", False)
             else ()
         ),
-        *(
-            ("Denoising Albedo", "Denoising Specular Albedo", "Denoising Normal", "Denoising Roughness", "Denoising Depth")
-            if cycles_layer is not None and getattr(cycles_layer, "denoising_store_passes", False)
-            else ()
-        ),
-        *(
-            ("Denoising Backward Motion", "Denoising Specular Motion")
-            if cycles_layer is not None
-            and getattr(cycles_layer, "denoising_store_passes", False)
-            and getattr(cycles_layer, "denoising_store_motion_passes", False)
-            and not (scene.render.use_motion_blur and view_layer.use_motion_blur)
-            else ()
-        ),
+        *(denoising_passes("CYCLES", motion=cycles_motion) if cycles_store else ()),
     )
     aov_outputs = () if engine == "BLENDER_WORKBENCH" else tuple(aov.name for aov in view_layer.aovs if aov.is_valid and aov.name)
     lightgroup_outputs = () if engine == "BLENDER_WORKBENCH" else tuple(f"Combined_{group.name}" for group in view_layer.lightgroups if group.name)

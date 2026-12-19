@@ -44,9 +44,9 @@ from ...nodes.reconcile import made as make_group
 from ...scene.cameras import required as require_cameras
 from ...settings.attachments import Stored
 from ...ui.layout.rows import RowContent
-from .._outputs.framing import FrameSize, Framing
-from .._view_layers.passes import PassRequest, required, used
 from ..color.buffers import space_processor
+from ..layers.passes import PassRequest, required, used
+from ..outputs.framing import FrameSize, Framing
 from .color_ops import COLOR_INPUT, COLOR_RESULT, converted_color, pointwise_color, with_alpha
 from .color_ops import straight as straight_alpha
 from .geometry import Blend, blended, FrameSpace, PixelGrid, uv_mapped

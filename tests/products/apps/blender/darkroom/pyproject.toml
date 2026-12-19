@@ -15,7 +15,7 @@ dependencies = [
     "openimageio",               # Readback of rendered EXR passes
     "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
     "rasm-blender-host",         # Host lifecycle, scene builders, and pixel matchers inside Blender
-    "rasm-extension",            # Extension interfaces Darkroom registers through
+    "rasm-extension[render,lighting,pack]", # Extension interfaces Darkroom registers through
     "rasm-records",              # Faults of refused operations
     "rasm-rendering",            # Render queues and batch supervision Darkroom drives
     "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes

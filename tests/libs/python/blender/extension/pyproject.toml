@@ -13,7 +13,7 @@ dependencies = [
     "openimageio",               # Readback of rendered and written images
     "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
     "rasm-blender-host",         # Host lifecycle, registration, and pixel matchers inside Blender
-    "rasm-extension",            # Library under test: data, nodes, render, and ui of `rasm.blender`
+    "rasm-extension[render,lighting,pack]", # Library under test: data, nodes, render, scene, lighting, packing, and ui of `rasm.blender`
     "rasm-imaging",              # LUT lattices, processors, and homographies the compositor matches
     "rasm-records",              # Faults and outcomes of refused operations
     "rasm-rendering",            # Batch supervision arguments of registered data

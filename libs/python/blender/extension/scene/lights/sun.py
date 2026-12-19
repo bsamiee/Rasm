@@ -78,9 +78,7 @@ class SunSetup(bpy.types.PropertyGroup):
     ]
     timing: Annotated[
         str,
-        bpy.props.EnumProperty(
-            name="Timing", description="Moment, or study keying one moment per frame", items=choices((timing.name, *timing.value) for timing in Timing), default=Timing.MOMENT.name
-        ),
+        bpy.props.EnumProperty(name="Timing", description="Moment, or study keying one moment per frame", items=choices((timing.name, *timing.value) for timing in Timing), default=Timing.MOMENT.name),
     ]
     year: Annotated[int, bpy.props.IntProperty(name="Year", min=datetime.MINYEAR, max=datetime.MAXYEAR, default=2000)]
     month: Annotated[int, bpy.props.IntProperty(name="Month", min=1, max=12, default=1)]
@@ -281,12 +279,11 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types.
         def updated(prepared: tuple[Option[NDArray[numpy.float32]], Option[tuple[tuple[NDArray[numpy.float32], bool], ...]]]) -> Outcome[tuple[bpy.types.Object, ...]]:
             vertices, loops = prepared
             sky_band, analemmas = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
-            return removed_sun_blocks(tuple(item for row, value in ((SceneSun.sky_band, vertices), (SceneSun.analemmas, loops)) if value.is_none() for item in row.serving(identity, scene)), identity).bind(
+            return removed_sun_blocks(
+                tuple(item for row, value in ((SceneSun.sky_band, vertices), (SceneSun.analemmas, loops)) if value.is_none() for item in row.serving(identity, scene)), identity
+            ).bind(
                 lambda _: accumulated((
-                    *(
-                        built((SceneSun.sky_band, SceneSun.mesh), sky_band, partial(bpy.data.meshes.new, sky_band), lambda mesh: shaped(mesh, points, traced().faces))
-                        for points in vertices.to_list()
-                    ),
+                    *(built((SceneSun.sky_band, SceneSun.mesh), sky_band, partial(bpy.data.meshes.new, sky_band), lambda mesh: shaped(mesh, points, traced().faces)) for points in vertices.to_list()),
                     *(built((SceneSun.analemmas, SceneSun.curve), analemmas, partial(bpy.data.curves.new, analemmas, "CURVE"), lambda curve: curved(curve, points)) for points in loops.to_list()),
                 ))
             )
@@ -378,11 +375,7 @@ def sun_place(call: Call[Empty]) -> Outcome[Done]:
 def sun_sync(call: Call[Empty]) -> Outcome[Answer]:
     """Synchronizes an existing scene sun and its following world nodes with current scene world and frame start inside Undo."""
     return rooted(bpy.types.Scene, call.context).bind(
-        lambda scene: (
-            sun_placed(scene, call.identity).map(lambda _: Done())
-            if SceneSun.sun.serving(call.identity, scene)
-            else Ok(Unchanged(reason=f"{scene.name} holds no placed sun"))
-        )
+        lambda scene: sun_placed(scene, call.identity).map(lambda _: Done()) if SceneSun.sun.serving(call.identity, scene) else Ok(Unchanged(reason=f"{scene.name} holds no placed sun"))
     )
 
 
@@ -391,7 +384,9 @@ def sun_remove(call: Call[Empty]) -> Outcome[Answer]:
     """Removes the scene sun, its paths, and its keys."""
     return rooted(bpy.types.Scene, call.context).bind(
         lambda scene: (
-            unkeyed(scene, call.identity, lambda _, following: following).bind(lambda _: removed_sun_blocks(blocks, call.identity)).map(lambda count: Done(notes=(("INFO", f"Removed {count} sun objects"),)))
+            unkeyed(scene, call.identity, lambda _, following: following)
+            .bind(lambda _: removed_sun_blocks(blocks, call.identity))
+            .map(lambda count: Done(notes=(("INFO", f"Removed {count} sun objects"),)))
             if (blocks := tuple(item for row in (SceneSun.sun, SceneSun.sky_band, SceneSun.analemmas) for item in row.serving(call.identity, scene)))
             else Ok(Unchanged(reason=f"{scene.name} holds no sun"))
         )

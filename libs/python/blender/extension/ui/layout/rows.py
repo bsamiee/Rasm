@@ -508,25 +508,36 @@ class SceneCompositorEffects(ConditionalRow, frozen=True, kw_only=True):
 
 
 class LightLinking(ConditionalRow, frozen=True, kw_only=True):
-    """Blender 5.4 `UILayout.template_light_linking_collection(context_layout, data, property)` widget."""
+    """Blender 5.4 `UILayout.template_light_linking_collection(context_layout, data, property)` over a shared `context_layout`."""
 
     target: Member
+    controls: tuple[RowContent, ...] = ()
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Attachments the target collection pointer reads."""
         return self.target.prerequisites
 
+    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+        """Acquires sibling controls sharing the light-linking context row."""
+        return acquired_rows(self.controls)
+
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Locates and binds the light-linking collection member."""
-        return self.target.located(identity).bind(lambda located: bound(identity, (located,), LightLinking.shown))
+        """Locates and binds the light-linking collection member and any sibling controls."""
+        side = realized(self.controls, identity).map(Some) if self.controls else Ok(NOTHING)
+        return self.target.located(identity).bind(lambda located: side.bind(lambda drawn_controls: bound(identity, (located,), partial(LightLinking.shown, drawn_controls))))
 
     @staticmethod
-    def shown(held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
-        """Draws the light linking collection inside its context row."""
+    def shown(controls: Option[RowDraw], held: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        """Draws the linking collection bound to the enclosing `layout` directly when standalone, or inside one shared `row` alongside `controls`."""
         _, (owner, prop_name) = held[0]
-        row = layout.row()
-        row.template_light_linking_collection(row, owner, prop_name)
+        match controls:
+            case Some(draw_controls):
+                row = layout.row()
+                row.column().template_light_linking_collection(row, owner, prop_name)
+                draw_controls(row.column(align=True), holder, context)
+            case _:
+                layout.column().template_light_linking_collection(layout, owner, prop_name)
 
 
 class PopupConfirm(Iconed, frozen=True, kw_only=True):

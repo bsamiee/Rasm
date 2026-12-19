@@ -240,12 +240,33 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
             rejected = partial(Fault.of, HostReason.REFUSED, stack)
 
             def removed(key: str) -> Outcome[None]:
-                return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)  # ty: ignore[invalid-argument-type]
+                match stack:
+                    case bpy.types.VertexGroups():
+                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
+                    case bpy.types.ObjectModifiers():
+                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
+                    case bpy.types.ObjectConstraints():
+                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
+                    case bpy.types.ObjectShaderFx():
+                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
+
+            def invoke_new(create: Callable[..., object], key: str) -> Outcome[object]:
+                return catch(create, exception=RuntimeError)(**({"name": key} if named else {}), **parameters[key]).map_error(rejected)
+
+            def created(key: str) -> Outcome[object]:
+                match stack:
+                    case bpy.types.VertexGroups():
+                        return invoke_new(stack.new, key)
+                    case bpy.types.ObjectModifiers():
+                        return invoke_new(stack.new, key)
+                    case bpy.types.ObjectConstraints():
+                        return invoke_new(stack.new, key)
+                    case bpy.types.ObjectShaderFx():
+                        return invoke_new(stack.new, key)
 
             def added(key: str) -> Outcome[None]:
                 return (
-                    catch(stack.new, exception=RuntimeError)(**({"name": key} if named else {}), **parameters[key])  # ty: ignore[invalid-argument-type]
-                    .map_error(rejected)
+                    created(key)
                     .bind(lambda made: option.of_optional(try_downcast(bpy.types.bpy_struct, made)).to_result_with(lambda: Fault.of(Reason.ABSENT, stack, member=key)))
                     .bind(lambda made: Ok(None) if named else written(made, ("name",), key).map(lambda _: None))
                 )
@@ -369,17 +390,4 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "VERTEX",
-    "ObjectState",
-    "StackEntry",
-    "active_object",
-    "bound_corners",
-    "descendants",
-    "owned_object",
-    "reconciled",
-    "reconciler",
-    "shaped",
-    "spawned",
-    "targets",
-]
+__all__ = ["VERTEX", "ObjectState", "StackEntry", "active_object", "bound_corners", "descendants", "owned_object", "reconciled", "reconciler", "shaped", "spawned", "targets"]

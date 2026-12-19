@@ -17,7 +17,7 @@ from rasm.records import Finite
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Rgb = tuple[Finite, Finite, Finite]
-type YCbCrStandard = Literal["BT.709", "BT.2020"]
+type YCbCrStandard = Literal["BT.601", "BT.709", "BT.2020"]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -98,7 +98,7 @@ BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = numpy.array(
 )
 BT709_XYZ_TO_RGB.setflags(write=False)
 
-YCBCR_WEIGHTS_TABLE: Final = MappingProxyType({"BT.709": (0.2126, 0.0722), "BT.2020": (0.2627, 0.0593)})
+YCBCR_WEIGHTS_TABLE: Final = MappingProxyType({"BT.601": (0.299, 0.114), "BT.709": (0.2126, 0.0722), "BT.2020": (0.2627, 0.0593)})
 
 COLORCHECKER_CLASSIC_NAMES: Final[tuple[str, ...]] = (
     "dark skin",
@@ -427,13 +427,13 @@ def srgb_oetf(linear: NDArray[numpy.float32 | numpy.float64] | float) -> NDArray
 
 
 def ycbcr_weights(standard: YCbCrStandard = "BT.709") -> tuple[float, float]:
-    """Returns `(Kr, Kb)` luma weights for ITU-R BT.709 or BT.2020."""
+    """Returns `(Kr, Kb)` luma weights for ITU-R BT.601, BT.709, or BT.2020."""
     return YCBCR_WEIGHTS_TABLE[standard]
 
 
-def rgb_to_ycbcr(rgb: NDArray[numpy.float32 | numpy.float64], weights: tuple[float, float] = YCBCR_WEIGHTS_TABLE["BT.709"]) -> NDArray[numpy.float64]:
+def rgb_to_ycbcr(rgb: NDArray[numpy.float32 | numpy.float64], weights: tuple[float, float] | None = None, *, standard: YCbCrStandard = "BT.709") -> NDArray[numpy.float64]:
     """Converts full-range normalized RGB to centered full-range `(Y, Cb, Cr)` with `Cb, Cr in [-0.5, 0.5]`."""
-    kr, kb = weights
+    kr, kb = YCBCR_WEIGHTS_TABLE[standard] if weights is None else weights
     kg = 1.0 - kr - kb
     values = numpy.asarray(rgb, dtype=numpy.float64)
     red, green, blue = values[..., 0], values[..., 1], values[..., 2]
@@ -443,9 +443,9 @@ def rgb_to_ycbcr(rgb: NDArray[numpy.float32 | numpy.float64], weights: tuple[flo
     return numpy.asarray(numpy.stack((luma, cb, cr), axis=-1), dtype=numpy.float64)
 
 
-def ycbcr_to_rgb_matrix(weights: tuple[float, float] = YCBCR_WEIGHTS_TABLE["BT.709"]) -> NDArray[numpy.float64]:
-    """Returns the exact closed-form 3x3 full-range `YCbCr -> RGB` conversion matrix for `(Kr, Kb)`."""
-    kr, kb = weights
+def ycbcr_to_rgb_matrix(weights: tuple[float, float] | None = None, *, standard: YCbCrStandard = "BT.709") -> NDArray[numpy.float64]:
+    """Returns the exact closed-form 3x3 full-range `YCbCr -> RGB` conversion matrix for `(Kr, Kb)` or `standard`."""
+    kr, kb = YCBCR_WEIGHTS_TABLE[standard] if weights is None else weights
     kg = 1.0 - kr - kb
     return numpy.array([[1.0, 0.0, 2.0 * (1.0 - kr)], [1.0, -2.0 * kb * (1.0 - kb) / kg, -2.0 * kr * (1.0 - kr) / kg], [1.0, 2.0 * (1.0 - kb), 0.0]], dtype=numpy.float64)
 

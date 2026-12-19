@@ -8,10 +8,14 @@ from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 
-from rasm.blender.commands import Answer, Call, Done, Empty, Operator
-from rasm.blender.data import rooted
-from rasm.blender.render import ChartCalibration, ChartEditing, entered, path_key
-from rasm.blender.ui import Beside, Icons, OperatorButton, Panel
+from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
+from rasm.blender.data.rna.paths import rooted
+from rasm.blender.render.compositor.effects import entered, path_key
+from rasm.blender.render.review.calibration import ChartCalibration
+from rasm.blender.render.review.viewer import ChartEditing
+from rasm.blender.ui.elements.panels import Beside, Panel
+from rasm.blender.ui.layout.rows import OperatorButton
+from rasm.blender.ui.resources.icons import Icons
 from rasm.records import joined, Outcome
 
 from ..catalog import chain
@@ -19,8 +23,8 @@ from ..effects.grade.colorimetry import MIXER, Primaries, REMAP
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_FLIP: Final = Path("flip.svg")
-_VERTICAL: Final = Path("flip-vertical.svg")
+FLIP: Final = Path("flip.svg")
+VERTICAL: Final = Path("flip-vertical.svg")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -30,27 +34,27 @@ def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
     """Write calibration into scene primaries."""
 
     def mixed(entry: bpy.types.SceneCompositorEffect, rows: tuple[tuple[float, float, float], ...]) -> Outcome[bool]:
-        return entered(call.identity, entry, {path_key(REMAP): MIXER.item.name, **{path_key(socket): row for socket, row in zip(MIXER.inputs, rows)}})
+        return entered(call.identity, entry, {path_key(REMAP): MIXER.item.name, **{path_key(socket): row for socket, row in zip(MIXER.inputs, rows, strict=True)}})
 
     return joined(
         lambda notes, scene: chain.assigned(call.identity, scene, Primaries()).bind(
-            lambda entry: mixed(entry, notes.calibration.color_matrix).map(lambda _: Done(notes=(*_calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
+            lambda entry: mixed(entry, notes.calibration.color_matrix).map(lambda _: Done(notes=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
         ),
-        _calibration.fitting(call),
+        calibration.fitting(call),
         rooted(bpy.types.Scene, call.context),
     )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=_FLIP, vertical=_VERTICAL), actions=(OperatorButton(target=apply_calibration),))
+calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), actions=(OperatorButton(target=apply_calibration),))
 rows: Final = (
-    Icons(turned=MappingProxyType({_VERTICAL: _FLIP})),
-    _calibration,
-    Panel(section=_calibration.section(), at=Beside(IMAGE_PT_image_properties)),
-    Panel(section=_calibration.node_section(), at=Beside(NODE_PT_active_node_generic)),
+    Icons(turned=MappingProxyType({VERTICAL: FLIP})),
+    calibration,
+    Panel(section=calibration.section(), at=Beside(IMAGE_PT_image_properties)),
+    Panel(section=calibration.node_section(), at=Beside(NODE_PT_active_node_generic)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["rows"]
+__all__ = ["apply_calibration", "rows"]

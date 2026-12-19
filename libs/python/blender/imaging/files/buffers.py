@@ -277,4 +277,22 @@ def applied(operation: PyOpenColorIO.CPUProcessor | Callable[[NDArray[numpy.floa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Coded", "Coding", "Depth", "Frozen", "IntegerDepth", "applied", "associated", "checked", "fitted", "located", "pixels", "premultiplied", "rescaled", "resized", "rgba", "unassociated"]
+__all__ = [
+    "Coded",
+    "Coding",
+    "Depth",
+    "Frozen",
+    "IntegerDepth",
+    "applied",
+    "associated",
+    "blue_noise_tpdf",
+    "checked",
+    "fitted",
+    "located",
+    "pixels",
+    "premultiplied",
+    "rescaled",
+    "resized",
+    "rgba",
+    "unassociated",
+]

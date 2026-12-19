@@ -194,9 +194,7 @@ def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, 
     group = entry.node_group
     group_uid = group.session_uid if group is not None else 0
     raw_inputs = getattr(getattr(entry, "properties", None), "inputs", None)
-    sockets: tuple[tuple[str, ScalarValue], ...] = (
-        tuple((item.identifier, scalar_socket_value(getattr(item, "value", None))) for item in raw_inputs) if raw_inputs is not None else ()
-    )
+    sockets: tuple[tuple[str, ScalarValue], ...] = tuple((item.identifier, scalar_socket_value(getattr(item, "value", None))) for item in raw_inputs) if raw_inputs is not None else ()
     return (entry.name, bool(entry.enable_for_render), bool(entry.enable_for_preview), group_uid, sockets)
 
 

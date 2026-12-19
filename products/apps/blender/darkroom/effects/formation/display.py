@@ -1,54 +1,51 @@
-"""Display formation: the chain entry forming scene-linear color through a display view, the scene views it holds, and BT.2390 peak mapping of formed absolute PQ codes into a display's peak and black."""
+"""Display formation: the thin Formation effect forming scene-linear color through Blender 5.4 Convert to Display, display helpers delegating to `rasm.blender.render.color.spaces`, and BT.2390 peak mapping."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
-from itertools import starmap
 from typing import Final, override
 
 import bpy
-from expression import Ok, Option, option, Some, try_downcast
+from expression import Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands import Answer, Call, Done, Operator, Unchanged
-from rasm.blender.data import Acquisitions, assigned, Identity, Key, rooted, Snapshot, Subscription
-from rasm.blender.nodes import Expr, Interface, owned, Socket
-from rasm.blender.render import ColorManagement, CompositorEffect, CompositorRecord, entered, followed, grades, GraphInputs, HdrWindow, Holds, Mix, Named, NO_LOOK, READ, Seeded, viewed
+from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.paths import rooted
+from rasm.blender.data.rna.snapshots import assigned, Snapshot
+from rasm.blender.nodes.graph import Expr
+from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.render.color import spaces
+from rasm.blender.render.color.spaces import DISPLAY_NODE, DisplayFollowing, HdrWindow, NO_LOOK, viewed
+from rasm.blender.render.compositor.color_ops import convert_to_display, eetf
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, entered, GraphInputs, Holds, Mix, Named, Seeded
+from rasm.blender.render.compositor.workspace import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import converted, DisplayView
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, combined, Fault, Outcome, Reason
-
-from ..grade.exposure import exposed
+from rasm.records import combined, Fault, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_DISPLAY: Final[Key] = "display"
-_SOURCE_PEAK: Final = Socket(key="source_peak", kind=bpy.types.NodeSocketFloat, description="Brightest frame luminance", min_value=0.0, max_value=10000.0, default_value=10000.0)
-_TARGET_PEAK: Final = Socket(key="target_peak", kind=bpy.types.NodeSocketFloat, description="Display peak luminance", min_value=0.0, max_value=10000.0, default_value=1000.0)
-_DISPLAY_BLACK: Final = Socket(key="display_black", kind=bpy.types.NodeSocketFloatFactor, description="Share of fitted peak luminance, inverse of display contrast ratio")
-_KNEE_OFFSET: Final = Socket(key="knee_offset", kind=bpy.types.NodeSocketFloat, description="Offset from fitted peak down to knee, 0.5 in BT.2390", min_value=0.5, max_value=2.0, default_value=0.5)
+SOURCE_PEAK: Final = Socket(key="source_peak", kind=bpy.types.NodeSocketFloat, description="Brightest frame luminance", min_value=0.0, max_value=10000.0, default_value=10000.0)
+TARGET_PEAK: Final = Socket(key="target_peak", kind=bpy.types.NodeSocketFloat, description="Display peak luminance", min_value=0.0, max_value=10000.0, default_value=1000.0)
+DISPLAY_BLACK: Final = Socket(key="display_black", kind=bpy.types.NodeSocketFloatFactor, description="Share of fitted peak luminance, inverse of display contrast ratio")
+KNEE_OFFSET: Final = Socket(key="knee_offset", kind=bpy.types.NodeSocketFloat, description="Offset from fitted peak down to knee, 0.5 in BT.2390", min_value=0.5, max_value=2.0, default_value=0.5)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Formation(CompositorRecord, frozen=True, kw_only=True):
-    """Scene-linear color formed through a display view, its display, view, look, exposure, and gamma the members of one Convert to Display node."""
+    """Scene-linear color formed through a display view via Blender 5.4 Convert to Display and ShaderNodeGamma."""
 
     display_view: DisplayView
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Builds the Convert to Display node keyed `display` between the view's exposure ahead and its display gamma after, the node holding the display, view, and look Blender lets it set."""
-        view, viewing = self.display_view, ColorManagement.of(self.display_view)
-        members = msgspec.structs.replace(viewing, view_settings=msgspec.structs.replace(viewing.view_settings, exposure=msgspec.UNSET, gamma=msgspec.UNSET)).members()
-        entering = exposed(shell.color, view.exposure) if view.exposure else shell.color
-        formed = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering),), members=members, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(_DISPLAY)
-        return Ok(
-            Expr(kind=bpy.types.CompositorNodeGamma, inputs=(("Image", formed), ("Gamma", view.inverse_gamma)), socket="Image", socket_type=bpy.types.NodeSocketColor) if view.gamma != 1.0 else formed
-        )
+        """Builds Blender 5.4 Convert to Display keyed `display` with exposure ahead and ShaderNodeGamma after."""
+        return Ok(convert_to_display(shell.color, self.display_view, key=Some(DISPLAY_NODE)))
 
 
 class PeakMapping(CompositorRecord, frozen=True, kw_only=True):
@@ -57,32 +54,7 @@ class PeakMapping(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Maps formed PQ codes through the BT.2390 EETF over live peak, black, and knee inputs."""
-        return Ok(grades.eetf(shell.color, source=shell.input(_SOURCE_PEAK), target=shell.input(_TARGET_PEAK), black=shell.input(_DISPLAY_BLACK), knee=shell.input(_KNEE_OFFSET)))
-
-
-class DisplayFollowing(msgspec.Struct, frozen=True, kw_only=True):
-    """Display device subscription writing the scene display into every formation entry forming for another."""
-
-    @staticmethod
-    def acquisitions(identity: Identity, /) -> Outcome[Acquisitions]:
-        """Returns the scene display device subscription, writing the scene display device to every formation display node showing another and storing the view Blender matched as the entry's record."""
-
-        def scene_followed(scene: bpy.types.Scene) -> Outcome[None]:
-            held = {node: entry for entry, node in displays(identity, scene)}
-
-            def stored(node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
-                return formation.revised(
-                    identity,
-                    scene,
-                    held[node],
-                    lambda record: Ok(msgspec.structs.replace(record, display_view=msgspec.structs.replace(view, exposure=record.display_view.exposure, gamma=record.display_view.gamma))),
-                    form=Formation,
-                )
-
-            return followed(scene, held).bind(lambda matched: accumulated(starmap(stored, matched))).map(lambda _: None)
-
-        settings = bpy.types.ColorManagedDisplaySettings
-        return Ok((Subscription(owner=settings, setting=settings.bl_rna.properties["display_device"], body=lambda: accumulated(map(scene_followed, bpy.data.scenes)).map(lambda _: None)),))
+        return Ok(eetf(shell.color, source=shell.input(SOURCE_PEAK), target=shell.input(TARGET_PEAK), black=shell.input(DISPLAY_BLACK), knee=shell.input(KNEE_OFFSET)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,7 +62,7 @@ class DisplayFollowing(msgspec.Struct, frozen=True, kw_only=True):
 # --- [VIEWS]
 
 
-def _unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
+def unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
     """Scene view settings passing formed values through: the scene display's data view with no look, exposure, gamma, white balance, or curve."""
     display = viewed(scene).display
     return (
@@ -113,14 +85,25 @@ def _unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
     )
 
 
+def formation_entries(identity: Identity, scene: bpy.types.Scene) -> Iterator[bpy.types.SceneCompositorEffect]:
+    """Yields the scene's owned formation entries in stack order."""
+    return formation.entries(identity, scene)
+
+
+def store_followed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
+    """Stores the matched display view on `entry`, preserving its exposure and gamma."""
+    return formation.revised(
+        identity,
+        scene,
+        entry,
+        lambda record: Ok(msgspec.structs.replace(record, display_view=msgspec.structs.replace(view, exposure=record.display_view.exposure, gamma=record.display_view.gamma))),
+        form=Formation,
+    )
+
+
 def displays(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns the scene's formation entries in stack order, each with the Convert to Display node its group owns."""
-    return tuple(
-        (entry, node)
-        for entry in formation.entries(identity, scene)
-        for group in option.of_optional(entry.node_group).to_list()
-        for node in option.of_optional(owned(group, identity).get(_DISPLAY)).bind(lambda found: option.of_optional(try_downcast(bpy.types.CompositorNodeConvertToDisplay, found))).to_list()
-    )
+    return spaces.displays(identity, scene, entries=formation.entries(identity, scene))
 
 
 def formed_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
@@ -130,7 +113,7 @@ def formed_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[Di
 
 def current_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[DisplayView]:
     """Returns the earliest formation entry's view, else the scene's."""
-    return formed_view(identity, scene).map(lambda found: found.default_with(lambda: viewed(scene)))
+    return spaces.current_view(identity, scene, reader=formed_view)
 
 
 def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[numpy.float32], source: str, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:
@@ -155,13 +138,13 @@ def encoding(identity: Identity, scene: bpy.types.Scene, config: PyOpenColorIO.C
     return current_view(identity, scene).bind(found)
 
 
-def reformed(identity: Identity, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed: Callable[[], Outcome[bool]]) -> Outcome[bool]:
+def reformed(identity: Identity, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed_write: Callable[[], Outcome[bool]]) -> Outcome[bool]:
     """Writes a changed view into the earliest formation entry, else the scene view settings, answering whether either changed."""
     return (
         option
         .of_optional(next(formation.entries(identity, scene), None))
         .map(lambda entry: formation.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))), form=Formation))
-        .default_with(unformed)
+        .default_with(unformed_write)
     )
 
 
@@ -174,7 +157,7 @@ def measure_peak(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.S
         Samples
         .of(PyOpenColorIO.GetCurrentConfig(), file.pixels)
         .map(Samples.peak)
-        .bind(lambda peak: peak.map(lambda value: entered(identity, entry, {_SOURCE_PEAK.key: value})).default_value(Ok(False)))
+        .bind(lambda peak: peak.map(lambda value: entered(identity, entry, {SOURCE_PEAK.key: value})).default_value(Ok(False)))
     )
 
 
@@ -195,14 +178,22 @@ formation: Final = CompositorEffect(
     record=Formation,
     mix=Mix.REPLACE,
     pointwise=True,
+    scale=EffectScale.BROAD,
+    synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
+    main=None,
+    usual=None,
     source=Seeded(seed=lambda scene: Formation(display_view=viewed(scene))),
-    holds=Holds(scene=_unformed),
-    registers=(Operator(form=Named, run=encode_formation), DisplayFollowing()),
+    holds=Holds(scene=unformed),
+    registers=(Operator(form=Named, run=encode_formation), DisplayFollowing(entries=formation_entries, on_match=store_followed)),
 )
 peak_mapping: Final = CompositorEffect(
     record=PeakMapping,
-    interface=Interface(inputs=(_SOURCE_PEAK, _TARGET_PEAK, _DISPLAY_BLACK, _KNEE_OFFSET)),
+    interface=Interface(inputs=(SOURCE_PEAK, TARGET_PEAK, DISPLAY_BLACK, KNEE_OFFSET)),
     pointwise=True,
+    scale=EffectScale.BROAD,
+    synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"),
+    main=TARGET_PEAK.key,
+    usual=(100.0, 4000.0),
     registers=(READ.measuring(measure_peak, condition=Some(HdrWindow(absolute=True))),),
 )
 
