@@ -49,22 +49,19 @@ def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
         cursor = copied = depth = 0
         while token := _SIGNATURE_TOKENS.search(args, cursor):
             cursor = token.end()
-            match token.lastgroup:
-                case "opening":
-                    depth += 1
-                case "closing":
-                    depth = max(0, depth - 1)
-                case "default" if depth == 0:
-                    brackets = _ANGLE_BRACKETS.finditer(args, cursor + 1)
-                    balances = accumulate(brackets, lambda state, bracket: (state[0] + (1 if bracket[0] == "<" else -1), bracket.end()), initial=(1, cursor))
-                    end = next((offset for balance, offset in balances if balance == 0), None)
-                    if end is None:
-                        break
-                    if not enum.fullmatch(args[cursor:end]):
-                        yield args[copied:cursor]
-                        yield "..."
-                        copied = end
-                    cursor = end
+            depth = max(0, depth + (token.lastgroup == "opening") - (token.lastgroup == "closing"))
+            if depth or token.lastgroup != "default":
+                continue
+            brackets = _ANGLE_BRACKETS.finditer(args, cursor + 1)
+            balances = accumulate(brackets, lambda state, bracket: (state[0] + (1 if bracket[0] == "<" else -1), bracket.end()), initial=(1, cursor))
+            end = next((offset for balance, offset in balances if balance == 0), None)
+            if end is None:
+                break
+            if not enum.fullmatch(args[cursor:end]):
+                yield args[copied:cursor]
+                yield "..."
+                copied = end
+            cursor = end
         yield args[copied:]
 
     return "".join(chunks())
@@ -108,14 +105,14 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
             case ModuleType() as module, [namespace, head, *tail] if all(part.isidentifier() for part in parts):
                 modules = (module, *self._bindings) if namespace == self._namespace else (module,)
                 candidates = (member for binding in modules for name in (head, f"Py{head}") if isinstance(member := member_at(binding, (name, *tail)), type) and member.__module__ == binding.__name__)
-                match next(candidates, None):
-                    case type() as bound:
-                        return ResolvedType(name=self.handle_type(bound))
-                    case None if namespace == self._namespace or module.__name__ == "OpenEXR":
-                        return self.parse_annotation_str("typing.Never")
-            case _, [opaque] if self._namespace is not None and opaque.startswith("objc_object<") and opaque.endswith(">"):
-                return self.parse_annotation_str("typing.Never")
-        return super().parse_type_str(annotation_str)
+                if (bound := next(candidates, None)) is not None:
+                    return ResolvedType(name=self.handle_type(bound))
+                opaque_type = namespace == self._namespace or module.__name__ == "OpenEXR"
+            case _, [opaque]:
+                opaque_type = self._namespace is not None and opaque.startswith("objc_object<") and opaque.endswith(">")
+            case _:
+                opaque_type = False
+        return self.parse_annotation_str("typing.Never") if opaque_type else super().parse_type_str(annotation_str)
 
     @override
     def parse_args_str(self, args_str: str) -> list[Argument]:

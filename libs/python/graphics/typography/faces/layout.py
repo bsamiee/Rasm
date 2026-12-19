@@ -1,10 +1,10 @@
 """Lookup records layout rules return and the feature emitter writes."""
 
 from typing import Annotated
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterator, Sequence
 
 import msgspec
-lazy from fontTools.ttLib.tables.otBase import BaseTable
+lazy from fontTools.ttLib.tables.otBase import BaseTable, BaseTTXConverter
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -86,14 +86,21 @@ type Lookups = Single | Ligatures | Contextual | Positions | Pairs | Lifts
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def native_layout(table: BaseTTXConverter | None, /) -> tuple[Sequence[BaseTable], Sequence[BaseTable], Sequence[BaseTable]]:
+    """Returns the native script, feature, and lookup lists, including their OpenType 1.2 layout forms."""
+    match table:
+        case BaseTTXConverter(table=BaseTable(ScriptList=scripts, FeatureList=features, LookupList=lookups)):
+            match table.table:
+                case BaseTable(ScriptList2=large_scripts, FeatureList2=large_features, LookupList2=large_lookups):
+                    selected = large_scripts or scripts, large_features or features, large_lookups or lookups
+                case _:
+                    selected = scripts, features, lookups
+            scripts, features, lookups = selected
+            return (scripts.ScriptRecord if scripts is not None else (), features.FeatureRecord if features is not None else (), lookups.Lookup if lookups is not None else ())
+        case _:
+            return (), (), ()
+
+
 def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
     """Unwraps native extension subtables without changing their priority."""
-
-    def unwrapped(table: BaseTable, /) -> BaseTable:
-        match table:
-            case BaseTable(ExtSubTable=BaseTable() as held):
-                return held
-            case _:
-                return table
-
-    yield from (unwrapped(entry.value) for entry in lookup.iterSubTables())
+    return (getattr(entry.value, "ExtSubTable", None) or entry.value for entry in lookup.iterSubTables())

@@ -31,9 +31,11 @@ from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
 
 from ._crashes import captured
-from .entries import PROCESSORS, unhandled
+from .entries import logger, PROCESSORS, unhandled
 from .export import detected
 from .settings import LogSettings
+
+_SDK_NAMESPACE = trace.__name__.partition(".")[0]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -51,7 +53,7 @@ def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:
 @contextmanager
 def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: str, scopes: Sequence[str], /) -> Generator[Callable[[LogSettings], None]]:
     root = logging.getLogger()
-    sdk = logging.Filter(trace.__name__.partition(".")[0])
+    sdk = logging.Filter(_SDK_NAMESPACE)
     sites: defaultdict[tuple[str, str, int], count[int]] = defaultdict(count)
 
     with ExitStack() as stack:
@@ -66,13 +68,12 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
         )
         entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
         attach(entries)
-        match sink:
-            case Path() if sys.stderr is not None and sys.stderr.isatty():
-                console = logging.StreamHandler()
-                console.setLevel(logging.WARNING)
-                console.addFilter(lambda record: record.name != service and not sdk.filter(record))
-                console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
-                attach(console)
+        if isinstance(sink, Path) and (stderr := sys.stderr) is not None and stderr.isatty():
+            console = logging.StreamHandler(stderr)
+            console.setLevel(logging.WARNING)
+            console.addFilter(lambda record: record.name != service and not sdk.filter(record))
+            console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
+            attach(console)
 
         stack.callback(root.setLevel, root.level)
         root.setLevel(logging.WARNING)
@@ -89,7 +90,7 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
         reload(settings)
         stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
         stack.callback(logging.setLoggerClass, logging.getLoggerClass())
-        structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=True)
+        structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=False)
 
         warning_hook = warnings.showwarning
         logging.captureWarnings(capture=True)
@@ -127,24 +128,37 @@ def instrumented(
         Callable that applies new log levels until exit.
     """
     with _loggers(sink, settings, service, version, scopes) as reload, captured(sink, service, settings.files), ExitStack() as stack:
-        previous = (trace.get_tracer_provider(), metrics.get_meter_provider(), get_logger_provider())
+        readers = (trace.get_tracer_provider, metrics.get_meter_provider, get_logger_provider)
+        previous = tuple(read() for read in readers)
+        propagator = propagate.get_global_textmap()
+        diagnostic = logging.getLogger(_SDK_NAMESPACE)
+        level = diagnostic.level
         try:
             OpenTelemetryConfigurator().configure(resource_attributes=dict(detected(service, version).attributes), span_processors=span_processors, log_record_processors=log_record_processors)
         finally:
-            current = (trace.get_tracer_provider(), metrics.get_meter_provider(), get_logger_provider())
-            stack.callback(
-                _shutdown,
-                release,
-                *(provider.shutdown for provider, before in zip(current, previous, strict=True) if provider is not before and isinstance(provider, TracerProvider | MeterProvider | LoggerProvider)),
+            if propagate.get_global_textmap() is not propagator:
+                stack.callback(propagate.set_global_textmap, propagator)
+            if diagnostic.level != level:
+                stack.callback(diagnostic.setLevel, level)
+            shutdowns = (
+                provider.shutdown
+                for read, before in zip(readers, previous, strict=True)
+                if (provider := read()) is not before and isinstance(provider, TracerProvider | MeterProvider | LoggerProvider)
             )
+            stack.callback(_shutdown, release, *shutdowns)
 
         excluded = set(map(str.strip, os.environ.get(OTEL_PYTHON_DISABLED_INSTRUMENTATIONS, "").split(",")))
-        for point in (point for point in entry_points(group="opentelemetry_instrumentor", name="system_metrics") if point.name not in excluded):
-            measured = point.load()(config={metric: labels for metric, labels in import_module(point.module)._build_default_config().items() if not metric.startswith("system.")})
-            if not measured.is_instrumented_by_opentelemetry:
-                measured.instrument()
+        instruments = entry_points(group="opentelemetry_instrumentor", name="system_metrics") if excluded.isdisjoint(("*", "system_metrics")) else ()
+        for point in instruments:
+            instrumentor = point.load()
+            if instrumentor.__new__(instrumentor).is_instrumented_by_opentelemetry:
+                continue
+            defaults = import_module(point.module)._build_default_config()
+            measured = instrumentor(config={metric: labels for metric, labels in defaults.items() if not metric.startswith("system.")})
+            measured.instrument()
+            if measured.is_instrumented_by_opentelemetry:
                 stack.callback(measured.uninstrument)
 
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
-        stack.enter_context(unhandled(structlog.stdlib.get_logger(service)))
+        stack.enter_context(unhandled(logger(service)))
         yield reload

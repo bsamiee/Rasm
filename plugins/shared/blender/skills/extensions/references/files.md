@@ -32,7 +32,7 @@ Network calls run from an explicit user action and read `bpy.app.online_access` 
 - Drops call the import operator with the first matching path in `filepath` and every matching path in `directory` and `files`, skipping other files
 - `bl_collection_import_enabled = True` opens a handler to collection importers, `importer_add` raising `RuntimeError` on one without it
 - Script calls and collection importers set `filepath` alone
-- Collection importers run the operator in an empty `context.blend_data` with `scene` `None`, and `collection` or view layer reads crash Blender
+- Collection importers supply an empty `context.blend_data` with `scene` `None`. Read `collection` and view layer only when a scene exists
 - IDs created in the importer's `blend_data` join its collection, and an import creating none returns `CANCELLED`
 
 One import operator serves drops, the file browser, scripts, and collection importers, creating IDs in `context.blend_data` and linking objects only under a scene:
@@ -55,7 +55,7 @@ class Import(bpy.types.Operator, ImportHelper):
     def execute(self, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
         paths = tuple(Path(self.directory, file.name) for file in self.files) or (Path(self.filepath),)
         created = tuple(data.objects.new(path.stem, None) for data in option.of_optional(context.blend_data).to_list() for path in paths)
-        seq.iter(option.of_optional(context.collection).filter(lambda _: context.scene is not None).to_list(), lambda collection: seq.iter(created, collection.objects.link))
+        seq.iter(option.of_optional(context.collection if context.scene is not None else None).to_list(), lambda collection: seq.iter(created, collection.objects.link))
         return {"FINISHED"}
 
 

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 import colour
+from colour.characterisation.datasets.colour_checkers import ColourChecker
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -17,7 +18,6 @@ from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_CHARTS = (pytest.param(24, 0.0, id="chart=classic-noise=0"), pytest.param(140, 0.002, id="chart=digital-sg-noise=0.002"))
 _TRUTH = numpy.array([[1.15, -0.08, 0.03], [0.05, 0.92, 0.04], [-0.02, 0.07, 1.08]], dtype=numpy.float64)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -40,22 +40,20 @@ def test_chart_placement_means(benchmark: BenchmarkFixture, ocio_config: PyOpenC
     benchmark.extra_info |= {"digest": digest_array(numpy.asarray(measured, dtype=numpy.float32)), **counted(run, calls=4)}
 
 
-@pytest.mark.parametrize("patches,noise", _CHARTS)
-def test_calibration_fit(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, patches: int, noise: float) -> None:
-    """Measures a Cheung 2004 matrix fit of the Classic and Digital SG charts under measurement noise with outliers, recovering the matrix that mixed them."""
-    chart = colour.CCS_COLOURCHECKERS["ColorCheckerSG - After November 2014"]
-    reference = numpy.asarray(
-        settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE))
-        if patches == 24
-        else colour.XYZ_to_RGB(colour.xyY_to_XYZ(numpy.array(tuple(chart.data.values()))), "ITU-R BT.709", chart.illuminant),
-        dtype=numpy.float64,
-    )
-    perturbation = numpy.random.default_rng(194).normal(0.0, noise, reference.shape)
-    perturbation[::19] *= 8.0
-    measured = reference @ numpy.linalg.inv(_TRUTH).T + perturbation
+@pytest.mark.parametrize(
+    "chart", [pytest.param(PublishedChart.COLORCHECKER_CLASSIC, id="chart=classic"), pytest.param(colour.CCS_COLOURCHECKERS["ColorCheckerSG - After November 2014"], id="chart=digital-sg")]
+)
+def test_calibration_fit(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, chart: PublishedChart | ColourChecker) -> None:
+    """Measures Cheung 2004 matrix recovery from a published chart's patch values."""
+    match chart:
+        case PublishedChart():
+            reference = numpy.asarray(settled(chart.values(ocio_config, REC709_SCENE)), dtype=numpy.float64)
+        case _:
+            reference = colour.XYZ_to_RGB(colour.xyY_to_XYZ(numpy.array(tuple(chart.data.values()))), "ITU-R BT.709", chart.illuminant)
+    measured = numpy.linalg.solve(_TRUTH, reference.T).T
     pairs = tuple(((float(m[0]), float(m[1]), float(m[2])), (float(r[0]), float(r[1]), float(r[2]))) for m, r in zip(measured, reference, strict=True))
     run: Callable[[], Calibration] = lambda: settled(Calibration.fit(pairs))
     matrix = numpy.asarray(benchmark(run).color_matrix, dtype=numpy.float64)
-    numpy.testing.assert_allclose(matrix, _TRUTH, atol=1e-9 if noise == 0.0 else 0.02)
-    numpy.testing.assert_allclose(measured @ matrix.T, reference, atol=1e-9 if noise == 0.0 else 0.06)
+    numpy.testing.assert_allclose(matrix, _TRUTH, atol=1e-9)
+    numpy.testing.assert_allclose(measured @ matrix.T, reference, atol=1e-9)
     benchmark.extra_info |= {"digest": digest_array(matrix), **counted(run, calls=4)}

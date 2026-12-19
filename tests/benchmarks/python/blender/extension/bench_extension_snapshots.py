@@ -6,7 +6,6 @@ from typing import Annotated
 
 import bpy
 from expression import Option, Some
-from expression.collections import seq
 import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
@@ -64,11 +63,8 @@ class _Owners:
         self.settings.gain = 9.0
         self.settings.rows.clear()
 
-        def move(pair: tuple[int, bpy.types.Object], /) -> None:
-            index, obj = pair
+        for index, obj in enumerate(self.objects):
             settled(assigned(obj, {("location",): (float(index), 0.5, 10.0)}))
-
-        seq.iter(move)(enumerate(self.objects))
 
     def projected(self, wanted: tuple[Snapshot, ...], present: tuple[Snapshot, ...], /) -> tuple[Snapshot, ...]:
         """Projects each wanted snapshot over its owner's present one, rotations and scales locked."""
@@ -76,12 +72,8 @@ class _Owners:
 
     def restored(self, snapshots: tuple[Snapshot, ...], /) -> None:
         """Writes each snapshot to its owner."""
-
-        def restore(pair: tuple[_Settings | bpy.types.Object, Snapshot], /) -> None:
-            owner, snapshot = pair
+        for owner, snapshot in zip((self.settings, *self.objects), snapshots, strict=True):
             settled(snapshot.apply(owner).outcome)
-
-        seq.iter(restore)(zip((self.settings, *self.objects), snapshots, strict=True))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -104,10 +96,8 @@ def owners(request: pytest.FixtureRequest, registered: Registered, scene: bpy.ty
     settings = settled(attachment.read(active, scene))
     settled(assigned(settings, {("gain",): 2.5, ("active_layer",): "Combined"}))
 
-    def add_row(index: int, /) -> None:
+    for index in range(rows):
         settled(assigned(settings.rows.add(), {("label",): f"row-{index:04d}", ("weight",): index * 0.25}))
-
-    seq.iter(add_row)(range(rows))
 
     def animated(obj: bpy.types.Object) -> bpy.types.Object:
         assert obj.keyframe_insert(data_path="location", frame=1)
@@ -129,9 +119,10 @@ def test_snapshot_capture(benchmark: BenchmarkFixture, owners: _Owners) -> None:
     before = datablock_counts()
 
     snapshots = benchmark(owners.captured)
-    assert tuple(settled(Snapshot.parsed("rna", text)) for text in _texts(snapshots)) == snapshots
+    texts = _texts(snapshots)
+    assert tuple(settled(Snapshot.parsed("rna", text)) for text in texts) == snapshots
     assert datablock_counts() == before
-    benchmark.extra_info |= {"digest": content_hash(Snapshot, _texts(snapshots)).hex(), **counted(owners.captured, calls=8)}
+    benchmark.extra_info |= {"digest": content_hash(Snapshot, texts).hex(), **counted(owners.captured, calls=8)}
 
 
 def test_snapshot_projected(benchmark: BenchmarkFixture, owners: _Owners) -> None:

@@ -15,18 +15,18 @@ from rasm.typography.shaping.runs import Binary
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_constructed(benchmark: BenchmarkFixture, face: Face, probe: tuple[bytes, Joinings, Corpus], built: Construction) -> None:
+def test_constructed(benchmark: BenchmarkFixture, face: Face, probe: tuple[bytes, Joinings, Corpus], compiled: bytes) -> None:
     """Constructs the probe face from a fresh original through import, every plan rule, its UFO, and ufo2ft compilation to bytes, equal inputs giving the session construction's bytes."""
     data, joinings, corpus = probe
 
     def build() -> bytes:
         return settled(constructed(Binary(data=data), face, corpus, joinings=joinings).bind(Construction.compiled))
 
-    compiled = benchmark(build)
-    assert compiled == settled(built.compiled())
-    with TTFont(BytesIO(compiled)) as font:
+    result = benchmark(build)
+    assert result == compiled
+    with TTFont(BytesIO(result)) as font:
         cmap = font.getBestCmap()
         assert cmap is not None
         assert set(joinings) <= cmap.keys()
         assert {"GDEF", "GPOS", "GSUB", "STAT"} <= set(font.keys())
-    benchmark.extra_info |= {"digest": digest_bytes(compiled), "font_bytes": len(compiled), **traced(build)}
+    benchmark.extra_info |= {"digest": digest_bytes(result), "font_bytes": len(result), **traced(build)}

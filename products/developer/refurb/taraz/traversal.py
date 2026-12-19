@@ -13,6 +13,7 @@ from mypy.nodes import (
     AwaitExpr,
     CallExpr,
     ConditionalExpr,
+    DictionaryComprehension,
     Expression,
     ExpressionStmt,
     FuncItem,
@@ -113,6 +114,12 @@ def evaluated[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
     return tuple(found for found in dict.fromkeys(descended((root,), _framed)) if isinstance(found, kinds))
 
 
+def iteration(comprehension: GeneratorExpr | DictionaryComprehension, /) -> tuple[Expression, ...]:
+    """Result expressions, inner iterables, and filters evaluated per iteration."""
+    output = (comprehension.left_expr,) if isinstance(comprehension, GeneratorExpr) else tuple(filter(None, (comprehension.key, comprehension.value)))
+    return (*output, *comprehension.sequences[1:], *chain.from_iterable(comprehension.condlists))
+
+
 def bound(values: Iterable[Expression], /) -> Iterator[Expression]:
     """Values an assignment can bind: each value, a walrus's own, both branches of a conditional, the result side of `and`, and both sides of `or`."""
 
@@ -190,4 +197,4 @@ def _childless(_node: TypeFormExpr | None, _visitor: TraverserVisitor) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("bound", "descended", "evaluated", "fields", "inert", "paired", "same", "steps", "walked")
+__all__ = ("bound", "descended", "evaluated", "fields", "inert", "iteration", "paired", "same", "steps", "walked")

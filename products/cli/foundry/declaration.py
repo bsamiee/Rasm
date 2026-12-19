@@ -1,7 +1,7 @@
 """Font set declarations: families and ornament sets of faces, each face's original file, and the folders a set's originals, approvals, and builds live in."""
 
 from collections import Counter
-from functools import cached_property, partialmethod
+from functools import cached_property
 from pathlib import Path
 from typing import Annotated
 
@@ -125,11 +125,18 @@ class Declared(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the approved shaping of a face."""
         return self.root / self.set.approvals / f"{face.postscript}.json"
 
-    def _output(self, folder: str | None, suffix: str, face: Faces, /) -> Path:
-        """Returns a face's output file under a folder, its typographic family's folder where none is named."""
-        return self.output / (face.typographic.replace(" ", "") if folder is None else folder) / f"{face.postscript}{suffix}"
+    def source(self, face: Faces, /) -> Path:
+        """Returns the UFO output for a face."""
+        return self.output / "source" / f"{face.postscript}.ufo"
 
-    source = partialmethod(_output, "source", ".ufo")
-    binary = partialmethod(_output, None, ".ttf")
-    check = partialmethod(_output, "check", ".json")
-    stamp = partialmethod(_output, None, ".json")
+    def binary(self, face: Faces, /) -> Path:
+        """Returns the TrueType output for a face under its typographic family."""
+        return self.output / face.typographic.replace(" ", "") / f"{face.postscript}.ttf"
+
+    def check(self, face: Faces, /) -> Path:
+        """Returns the check report for a face."""
+        return self.output / "check" / f"{face.postscript}.json"
+
+    def stamp(self, face: Faces, /) -> Path:
+        """Returns the build stamp beside a face's binary."""
+        return self.binary(face).with_suffix(".json")

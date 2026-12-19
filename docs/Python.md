@@ -47,7 +47,8 @@ Placement rules:
 - Root `[dependency-groups]` field groups (`core`, `arrays`, `typography`) list every third-party package of root members, stubs beside runtimes
 - Blender members name third-party packages directly, and Blender `dev` lists their stubs
 - Locks hold every version, and a member states a lower bound only for a release whose API it uses, the reason in the row comment
-- Code Blender's interpreter loads sits below a category-level `blender*` folder, the segment every uv, Ruff, and ty glob matches
+- Blender-specific source projects sit below a category-level `blender*` folder, the segment the uv, Ruff, and ty globs match
+- Shared distributions use syntax and dependencies supported by both interpreters
 - Root `[tool.tombi]` formats and checks every TOML file of the repository, Python or not
 - Use `docs/architecture/Python.md` for categories and distribution boundaries
 
@@ -111,7 +112,7 @@ name              = "rasm-<name>"
 version           = "0.1.0"
 description       = "<what the distribution is for>"
 classifiers       = ["Private :: Do Not Upload"]
-import-names      = ["rasm.<category>.<package>"]
+import-names      = ["rasm.<leaf>"]
 import-namespaces = ["rasm"]
 
 dependencies = [
@@ -133,8 +134,7 @@ targets.wheel.sources      = { "." = "rasm/<leaf>" }
 
 Distribution rules:
 - Sources sit beside `pyproject.toml` with no `src/` or package folder below the project
-- `targets.wheel.sources` maps the project folder to `rasm/<leaf>`, and PEP 794 `import-names` and `import-namespaces` declare that path
-- Each distribution owns `rasm.<category>.<package>` of implicit namespace `rasm`, so its import path matches its folder path
+- `targets.wheel.sources` maps the project folder to `rasm/<leaf>`. Declare its import name and shared namespace in package metadata. [PEP 794](https://peps.python.org/pep-0794/)
 - `dev-mode-dirs` names a projection root with a link from the import path to the project. The editable `.pth` lists only that root
 - Hatchling projection links are the editable form, as neither `uv_build` nor Hatchling exact editables map a folder to another import path
 - Every import package holds `py.typed`, which mypy reads on siblings it reaches through their `.pth`
@@ -145,8 +145,10 @@ Distribution rules:
 - Root `LICENSE` covers private members, which hold no `license`, `authors`, `readme`, `[project.urls]`, `LICENSE`, or `README.md`
 - Members without `[build-system]` are virtual (suites, benchmarks, extensions): uv installs their dependencies and never builds them
 - Dependency rows hold a comment naming what the package supplies
-- Entry points name modules by import name. Pytest discovers `pytest11` and Refurb discovers `refurb.plugins`
-- Stub distributions take the target name with suffix `-stubs`, and those of native modules run `pybind11-stubgen` in `hatch_build.py`
+- `[project.scripts]` points to the defining module's callable. Consumers import library operations from their defining modules
+- `[project.entry-points]` declares plugins for discovery. Use the host's explicit loading path when a plugin imports modules available only in that host
+- Native stub builds use `hatch_build.py` to read bindings installed for the build interpreter and package their `-stubs` import directories
+- `imaging-stubs` is a workspace member in the root and a noneditable path source in Blender. Its wheel tag identifies the interpreter used to generate it
 
 Blender extension manifests:
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
@@ -279,7 +281,7 @@ Suites, support distributions, and Blender host runs:
 - Pytest discovers `rasm.testing.plugin` through `pytest11`. It loads compatible extras from `pytest11.optional`. Suites name `rasm-testing[<extra>]` to receive those fixtures
 - With autoload disabled, pass `-p rasm_testing` before using an extra's command-line options. A base plugin loaded after option parsing can supply fixtures only
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
-- `rasm-blender-pytest` installs the packed archive once in an isolated offline Blender profile and runs pytest inside it with `-p rasm_blender_host`
+- `rasm-blender-pytest` installs the packed archive into an isolated offline profile. Blender's bootstrap loads pytest with `-p rasm.blender_host.plugin`
 - `test-host` keeps failure reports under `.artifacts/test/blender` and removes scratch after a pass. Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep successful reports too
 - Probe extension `tests/support/python/blender_host/probe_extension` hosts suites of libraries without an extension of their own
 - Use `docs/benchmarks/python.md` for Python benchmarks
@@ -292,7 +294,7 @@ Release rules:
 - Members published to PyPI remove the `Private` classifier and add `license = "MIT"` and a `LICENSE` file, which Hatchling selects by default
 - First PyPI release of a project needs a pending trusted publisher registered under its name
 - `@rasm/nx-blender` version actions write `version` in `blender_manifest.toml`, and `BLENDER_EXTENSIONS_TOKEN` authenticates the upload
-- Wheels hold the import package's `*.py` and `py.typed` alone, and sdists add `pyproject.toml`
+- Library wheels carry importable sources and `py.typed`. Native stub wheels carry generated `.pyi` files
 
 Extension archives of `pack`:
 - `pack` exports the owning lock to a pylock, omitting packages in the lock's `constraint-dependencies`, which Blender bundles
@@ -314,8 +316,8 @@ Add a library:
 6. Run `uv lock` in each root it joins, then `dev-setup uv` or `dev-setup blender`, and commit manifests, link, and locks
 
 Add a command-line product:
-1. Create `products/cli/<name>/` as a library, with `[project.scripts]` naming the entry point by import name
-2. Link, source, and lock it as a library, and `install` appears for it
+1. Create `products/cli/<name>/` with the library packaging layout and point `[project.scripts]` at the module that composes the command
+2. Link the import package, declare its workspace source, and update the lock so Nx can infer `install`
 
 Add a Blender extension:
 1. Create `products/apps/blender/<name>/` holding `blender_manifest.toml` and a virtual `pyproject.toml` with `version = "0.0.0"`
@@ -347,8 +349,8 @@ Change a setting:
 
 Upgrade:
 1. Run `nx upgrade rasm` for the root lock, its script locks, and every other catalog `rasm` holds, then `nx upgrade rasm-blender-workspace`
-2. Copy the root lock's `openexr` and `numpy` versions into the `openexr-stubs` build pins
-3. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
+2. Match the standalone `imaging-stubs` build pins for `openexr` and `numpy` to the root lock
+3. For a Blender upgrade, set its bundled constraints and update `imaging-stubs` build requirements for the host interpreter
 4. Run `uv lock` in `libs/python/blender`
 5. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
 6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks

@@ -77,9 +77,8 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
     face = source.face
     writer = FeatureWriter(source=source)
     info, metrics, languages = source.info, source.metrics, list(source.scripts)
-    categories = {glyph.name.text: glyph.role.category for glyph in source.glyphs}
     regular, bold, italic = 400, 700, metrics.italic_angle != 0
-    weight = face.weight if isinstance(face, Face) else regular
+    weight, width, design = (face.weight, face.width, {"dlng": sorted(face.genre.script.scripts)}) if isinstance(face, Face) else (regular, None, {})
     slope = "Italic" if italic else "Roman"
     upright = face.style.removesuffix(slope).strip() or "Regular"
 
@@ -114,7 +113,7 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
             openTypeOS2WinAscent=metrics.win_ascent,
             openTypeOS2WinDescent=metrics.win_descent,
             openTypeOS2WeightClass=weight,
-            openTypeOS2WidthClass=face.width if isinstance(face, Face) else None,
+            openTypeOS2WidthClass=width,
             openTypeOS2Selection=[7, 8],
             openTypeOS2Type=[2],
             openTypeHeadCreated=f"{info.created.astimezone(UTC):%Y/%m/%d %H:%M:%S}",
@@ -124,9 +123,9 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
         ),
     )
     ufo.lib.update({
-        **({OPENTYPE_CATEGORIES_KEY: categories} if any(isinstance(glyph.role, Mark | Ligature) for glyph in source.glyphs) else {}),
+        **({OPENTYPE_CATEGORIES_KEY: {glyph.name.text: glyph.role.category for glyph in source.glyphs}} if any(isinstance(glyph.role, Mark | Ligature) for glyph in source.glyphs) else {}),
         TRUETYPE_INSTRUCTIONS_KEY: {"formatVersion": "1", "controlValueProgram": "PUSHW[ ] 511 SCANCTRL[ ] PUSHB[ ] 4 SCANTYPE[ ]"},
-        **({OPENTYPE_META_KEY: {"slng": languages, **({"dlng": sorted(face.genre.script.scripts)} if isinstance(face, Face) else {})}} if languages else {}),
+        **({OPENTYPE_META_KEY: {"slng": languages, **design}} if languages else {}),
     })
     ufo.glyphOrder = list(ufo.keys())
     font = compileTTF(ufo, featureWriters=[writer], removeOverlaps=True, overlapsBackend="pathops", reverseDirection=True, useProductionNames=False, ftConfig={COMPRESSION_LEVEL: 9})
@@ -147,9 +146,12 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
 
 def metered(font: TTFont, info: ufoLib2.objects.Info, metrics: VerticalMetrics, /) -> None:
     """Writes the line and win metrics of a record into a compiled font's `hhea` and `OS/2` tables and the UFO info it compiles from, so source and binary agree."""
-    info.ascender, info.descender, info.openTypeOS2WinAscent, info.openTypeOS2WinDescent = metrics.ascender, metrics.descender, metrics.win_ascent, metrics.win_descent
-    font["hhea"].ascent, font["hhea"].descent = metrics.ascender, metrics.descender
-    vars(font["OS/2"]).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
+    hhea, os2 = font["hhea"], font["OS/2"]
+    info.ascender = hhea.ascent = metrics.ascender
+    info.descender = hhea.descent = metrics.descender
+    info.openTypeOS2WinAscent = metrics.win_ascent
+    info.openTypeOS2WinDescent = metrics.win_descent
+    vars(os2).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
 
 
 def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, joinings: Joinings) -> Outcome[Construction]:

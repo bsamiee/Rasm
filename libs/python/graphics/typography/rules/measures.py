@@ -45,12 +45,9 @@ def made(joinings: Joinings, name: GlyphName, advance: float, /, *, contours: tu
 def bounded_glyph(source: Source, code: int, /) -> Outcome[tuple[Glyph, paths.Box]]:
     """Returns the isolated glyph of a code point with its outline extent, `ABSENT` naming the key the face lacks or draws blank."""
     key = source.key(code)
-    return (
-        source
-        .glyph(key)
-        .map(lambda glyph: source.drawn(glyph.name.text))
-        .bind(lambda glyph: option.of_optional(paths.bounds(glyph.contours)).map(lambda box: (glyph, box)))
-        .to_result_with(lambda: Fault.of(Reason.ABSENT, source.face.postscript, member=f"outline of {key}"))
+    drawn = source.drawn(key) if key in source.named else None
+    return option.of_optional((drawn, box) if drawn is not None and (box := paths.bounds(drawn.contours)) else None).to_result_with(
+        lambda: Fault.of(Reason.ABSENT, source.face.postscript, member=f"outline of {key}")
     )
 
 
@@ -117,8 +114,8 @@ def dotted(glyph: Glyph, nuqta: float, /) -> tuple[tuple[tuple[Point, ...], ...]
     """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of up to two and a half nuqtas that does not cross the baseline at a joining edge, none for a zero nuqta."""
     match sorted(paths.groups(glyph.contours), key=paths.area, reverse=True) if nuqta else ():
         case [body, *rest]:
-            loose = tuple(piece for piece in rest if paths.area(piece) <= 2.5 * nuqta and not joining(glyph.name.form, glyph.advance, paths.bounds(piece)))
-            return (tuple(contour for piece in (body, *rest) if piece not in loose for contour in piece), loose)
+            loose, joined = Block(rest).partition(lambda piece: paths.area(piece) <= 2.5 * nuqta and not joining(glyph.name.form, glyph.advance, paths.bounds(piece)))
+            return (*body, *(*piece for piece in joined)), tuple(loose)
         case _:
             return (glyph.contours, ())
 

@@ -1,5 +1,6 @@
 """Face builds of a declared set across worker processes: sources reconciled from originals, binaries, inputs hashes that skip unchanged faces and checks, approvals, and publication."""
 
+from contextlib import ExitStack
 from datetime import timedelta
 from functools import cache, partial
 from importlib import metadata
@@ -11,14 +12,13 @@ lazy from collections import Counter
 lazy from collections.abc import Callable, Iterable
 lazy import hashlib
 lazy from io import BytesIO
-lazy from itertools import groupby
+lazy from itertools import groupby, starmap
 lazy import time
 
 from expression.extra.result import catch
 import msgspec
 lazy from anyio import amap, to_process, to_thread
-lazy from expression import Error, Nothing, Ok, Option, Some
-lazy from expression.extra import async_result
+lazy from expression import Error, Ok, Option
 lazy from fontTools.ttLib import TTFont, TTLibError
 lazy from fontTools.ufoLib import UFOReader
 lazy from fontTools.ufoLib.errors import UFOLibError
@@ -71,16 +71,16 @@ class _Built(msgspec.Struct, frozen=True, kw_only=True):
     duration: timedelta = timedelta()
     current: bool = False
 
-    @property
-    def report(self) -> Report:
-        return Report(face=self.face.postscript, duration=self.duration, hash=self.stamp.hash, current=self.current)
-
 
 class _Verdict(msgspec.Struct, frozen=True, kw_only=True):
     """Check report of one face: the identity of everything its measures read, and every finding they gave."""
 
     identity: ContentHash
     findings: tuple[Finding, ...]
+
+
+def _unbuilt(face: Faces, _original: Binary, _inputs: ContentHash, /) -> Outcome[_Built]:
+    return Error(Fault.of(Reason.ABSENT, face.postscript, member="current build"))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -96,8 +96,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
     cache: Path
     selected: tuple[Faces, ...]
     shared: ContentHash
-    modules: frozendict[str, bytes]
-    common: frozenset[str]
+    rules: frozendict[str, bytes]
     checking: tuple[tuple[str, bytes], ...]
 
     # --- [INPUTS]
@@ -105,54 +104,50 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def opened(cls, declaration: Path, name: str | None, /, *, output: Path, cache: Path) -> Outcome[Self]:
         """Reads selected faces and their corpus and fingerprints their sources, interpreter, and dependency closure."""
+        match RecordFile(path=declaration, decoder=msgspec.json.Decoder(FontSet)).read():
+            case Error() as error:
+                return error
+            case Ok(fonts):
+                held = Declared(set=fonts, root=declaration.parent, output=output)
+
         tools = (__name__.rpartition(".")[0], constructed.__module__.rpartition(".")[0])
         package = canonicalize_name(tools[0])
         checked = tuple(sorted({verified.__module__, Expected.__module__, inspected.__module__}))
         rules = {rule.__module__ for rule in (*get_args(Rules.__value__), Metrics)}
-        return (
-            RecordFile(path=declaration, decoder=msgspec.json.Decoder(FontSet))
-            .read()
-            .map(lambda held: Declared(set=held, root=declaration.parent, output=output))
-            .bind(
-                lambda held: combined(
-                    lambda texts, closure, selected, modules: cls(
-                        declaration=held,
-                        texts=texts,
-                        cache=cache,
-                        selected=selected,
-                        shared=content_hash(cls, texts, closure, sys.version_info, sys.platform),
-                        modules=modules,
-                        common=frozenset(modules.keys() - checked - rules),
-                        checking=tuple((module, modules[module]) for module in checked),
-                    ),
-                    RecordFile(path=held.corpus, decoder=msgspec.json.Decoder(Corpus)).read(),
-                    _closure(package).map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure")),
-                    held.set.selected(name),
-                    _fingerprinted(tools).map_error(partial(Fault.of, Reason.UNREADABLE, tools)),
-                )
-            )
+        return combined(
+            lambda texts, closure, selected, modules: cls(
+                declaration=held,
+                texts=texts,
+                cache=cache,
+                selected=selected,
+                shared=content_hash(cls, texts, closure, sys.version_info, sys.platform, tuple((module, modules[module]) for module in sorted(modules.keys() - checked - rules))),
+                rules=frozendict({module: modules[module] for module in rules}),
+                checking=tuple((module, modules[module]) for module in checked),
+            ),
+            RecordFile(path=held.corpus, decoder=msgspec.json.Decoder(Corpus)).read(),
+            _closure(package).map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure")),
+            fonts.selected(name),
+            _fingerprinted(tools).map_error(partial(Fault.of, Reason.UNREADABLE, tools)),
         )
 
     def _inputs(self, original: Binary, face: Faces, /) -> ContentHash:
-        """Hashes what one face's build reads: the shared hash, its original, record and plan, and the modules outside the rules with the rule modules of its plan, check-only modules outside every identity."""
+        """Hashes the shared inputs and the face's original, declaration, plan, and rule implementations."""
         plan = planned(face)
-        return content_hash(_Stamp, self.shared, original.data, face, plan, tuple((name, self.modules[name]) for name in sorted(self.common | {type(rule).__module__ for rule in plan})))
+        return content_hash(_Stamp, self.shared, original.data, face, plan, tuple((name, self.rules[name]) for name in sorted({type(rule).__module__ for rule in plan})))
 
-    def _kept(self, face: Faces, original: Binary, build: Callable[[Faces, Binary, ContentHash], Outcome[_Built]] | None, /) -> Outcome[_Built]:
+    def _kept(self, replace: Callable[[Faces, Binary, ContentHash], Outcome[_Built]], face: Faces, original: Binary, /) -> Outcome[_Built]:
         """Reads a build whose recorded hashes still match its inputs and stored binary, with the vertical metrics its stamp records, else compiles one through a step, flagging a kept build."""
         inputs = self._inputs(original, face)
         path = self.declaration.binary(face)
-        match (
+        return (
             RecordFile(path=self.declaration.stamp(face), decoder=msgspec.json.Decoder(_Stamp))
             .read()
             .to_option()
             .filter(lambda stamp: stamp.inputs == inputs)
             .filter(lambda stamp: read(path).map(_hashed) == Ok(stamp.hash))
-        ):
-            case Some(stamp):
-                return Ok(_Built(face=face, path=path, stamp=stamp, current=True))
-            case Nothing():
-                return Error(Fault.of(Reason.ABSENT, face.postscript, member="current build")) if build is None else build(face, original, inputs)
+            .map(lambda stamp: Ok(_Built(face=face, path=path, stamp=stamp, current=True)))
+            .default_with(partial(replace, face, original, inputs))
+        )
 
     # --- [BUILD]
 
@@ -195,72 +190,63 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
     def _realigned(self, done: _Built, metrics: VerticalMetrics, /) -> Outcome[_Built]:
         """Writes a build's UFO source and then its binary at a family's vertical metrics, and records the build, `UNREADABLE` for a stored binary or source fontTools refuses."""
         source, buffer = self.declaration.source(done.face), BytesIO()
-        opened = paired(
-            read(done.path).bind(
-                lambda data: catch(TTFont, exception=TTLibError)(BytesIO(data), lazy=True, recalcBBoxes=False, recalcTimestamp=False).map_error(partial(Fault.of, Reason.UNREADABLE, done.path))
-            ),
-            catch(ufoLib2.Font.open, exception=UFOLibError)(source, lazy=False).map_error(partial(Fault.of, Reason.UNREADABLE, source)),
-        )
-        match opened:
-            case Ok((font, ufo)):
-                with font:
+        with ExitStack() as opened:
+            match paired(
+                read(done.path).bind(
+                    lambda data: (
+                        catch(TTFont, exception=TTLibError)(BytesIO(data), lazy=True, recalcBBoxes=False, recalcTimestamp=False)
+                        .map(opened.enter_context)
+                        .map_error(partial(Fault.of, Reason.UNREADABLE, done.path))
+                    )
+                ),
+                catch(ufoLib2.Font.open, exception=UFOLibError)(source, lazy=False).map_error(partial(Fault.of, Reason.UNREADABLE, source)),
+            ):
+                case Ok((font, ufo)):
                     metered(font, ufo.info, metrics)
                     font.save(buffer)
-                return committed(source, lambda stage: catch(ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, source))).bind(
-                    lambda _: self._stored(done.face, done.stamp.inputs, done.stamp.own, buffer.getvalue(), metrics=metrics).map(lambda aligned: msgspec.structs.replace(done, stamp=aligned.stamp))
-                )
-            case Error():
-                return opened
+                case Error() as faults:
+                    return faults
+        return committed(source, lambda stage: catch(ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, source))).bind(
+            lambda _: self._stored(done.face, done.stamp.inputs, done.stamp.own, buffer.getvalue(), metrics=metrics).map(lambda aligned: msgspec.structs.replace(done, stamp=aligned.stamp))
+        )
 
-    def _staged(self, face: Faces, /, *, build: Callable[[Faces, Binary, ContentHash], Outcome[_Built]] | None = None) -> Outcome[_Built]:
+    def _staged(self, face: Faces, /, *, replace: Callable[[Faces, Binary, ContentHash], Outcome[_Built]] = _unbuilt) -> Outcome[_Built]:
         """Reads the current build or applies the supplied fallback and reports elapsed time and reuse."""
         started = time.monotonic_ns()
 
-        return (
-            read(self.declaration.original(face)).bind(Binary.of).bind(lambda original: self._kept(face, original, build)).map(lambda done: msgspec.structs.replace(done, duration=_elapsed(started)))
-        )
+        return read(self.declaration.original(face)).bind(Binary.of).bind(partial(self._kept, replace, face)).map(lambda done: msgspec.structs.replace(done, duration=_elapsed(started)))
 
     # --- [VERIFICATION]
 
-    def _met(self, done: _Built, verdict: _Verdict, /) -> Outcome[Report]:
-        """Returns a face's report where its verdict holds no finding, `UNMET` naming each missed requirement's count and the check report otherwise."""
+    def _met(self, done: _Built, verdict: _Verdict, /) -> Outcome[_Built]:
+        """Returns the accepted build or `UNMET` with the missed requirements and report path."""
         counts = Counter(finding.requirement for finding in verdict.findings)
         return (
             Error(Fault.of(Reason.UNMET, done.face.postscript, self.declaration.check(done.face), member=", ".join(f"{count} {requirement}" for requirement, count in counts.items())))
             if counts
-            else Ok(done.report)
+            else Ok(done)
         )
 
-    def _covering(self, face: Faces, /) -> Outcome[Coverage]:
-        """Returns the code points a built face answers for, a genre's for a text face and the mappings its written UFO states for an ornament face."""
-        match face:
-            case Face(genre=genre):
-                return Ok(genre.coverage)
-            case OrnamentFace():
-                source = self.declaration.source(face)
-
-                def codepoints() -> frozenset[int]:
-                    with UFOReader(source) as reader, reader.getGlyphSet() as glyphs:
-                        return frozenset(*codes for codes in glyphs.getUnicodes().values())
-
-                return (
-                    catch(codepoints, exception=UFOLibError)()
-                    .map_error(partial(Fault.of, Reason.UNREADABLE, source))
-                    .map(lambda required: Coverage(required=required, excluded=(), blocks=frozenset()))
-                )
-
-    def _measured(self, done: _Built, approval: Outcome[tuple[Option[Expected], ContentHash]], checks: Outcome[tuple[Check, ...]], /) -> Outcome[Report]:
+    def _measured(self, done: _Built, approval: Outcome[tuple[Option[Expected], ContentHash]], checks: Outcome[tuple[Check, ...]], /) -> Outcome[_Built]:
         """Measures the stored binary and records findings from its design requirements, Fontspector, and OTS."""
         started, face = time.monotonic_ns(), done.face
-        external = findings(done.path, checks, exempt=frozenset({"opentype/monospace"}) if isinstance(face, OrnamentFace) else frozenset())
+        coverage: Outcome[Coverage]
+        match face:
+            case Face(genre=genre):
+                external, coverage = findings(done.path, checks), Ok(genre.coverage)
+            case OrnamentFace():
+                external = findings(done.path, checks, exempt=frozenset({"opentype/monospace"}))
+                source = self.declaration.source(face)
+                coverage = catch(_ufo_coverage, exception=UFOLibError)(source).map_error(partial(Fault.of, Reason.UNREADABLE, source))
+
         return (
             joined(
-                lambda binary, original, coverage, prepared, joinings: verified(binary, face, original=original, coverage=coverage, approved=prepared[0], corpus=self.texts, joinings=joinings).map(
+                lambda binary, original, covered, prepared, joinings: verified(binary, face, original=original, coverage=covered, approved=prepared[0], corpus=self.texts, joinings=joinings).map(
                     lambda held: _Verdict(identity=prepared[1], findings=(*external, *held))
                 ),
                 read(done.path).bind(Binary.of),
                 read(self.declaration.original(face)).bind(Binary.of),
-                self._covering(face),
+                coverage,
                 approval,
                 fetched(self.cache),
             )
@@ -270,7 +256,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
 
     async def _settled(self) -> list[Outcome[_Built]]:
         """Stages every face across worker processes, compiling each without a current build, then aligns each typographic family's vertical metrics in a worker process per family, a family's alignment fault answering for each of its staged faces."""
-        held = await _across(partial(self._staged, build=self._built), self.selected)
+        held = await _across(partial(self._staged, replace=self._built), self.selected)
         families = tuple(
             tuple(members) for _, members in groupby(sorted((*outcome.to_option().to_list() for outcome in held), key=lambda done: done.face.typographic), key=lambda done: done.face.typographic)
         )
@@ -278,7 +264,7 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
 
         return [outcome.bind(lambda done: aligned[done.path].map(lambda moved: moved[done.path])) for outcome in held]
 
-    async def _verified(self, held: list[Outcome[_Built]], /) -> Outcome[tuple[Report, ...]]:
+    async def _verified(self, held: list[Outcome[_Built]], /) -> Outcome[tuple[_Built, ...]]:
         """Reuses current verdicts and measures stale faces in parallel after one Fontspector run over their families."""
         kept = tuple(*outcome.to_option().to_list() for outcome in held)
         files = {folder: tuple(sorted(folder.glob(f"*{suffix}"))) for folder, suffix in {(done.path.parent, done.path.suffix) for done in kept}}
@@ -299,17 +285,17 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
             for found in RecordFile(path=self.declaration.check(done.face), decoder=msgspec.json.Decoder(_Verdict)).read().to_option().to_list()
             if approvals[done.path].map(lambda prepared: prepared[1]) == Ok(found.identity)
         }
-        stale = tuple(dict.fromkeys(path for done in kept if done.path not in records for path in files[done.path.parent]))
+        stale = tuple(*files[folder] for folder in dict.fromkeys(done.path.parent for done in kept if done.path not in records))
         checks = await to_thread.run_sync(inspected, stale) if stale else Ok(frozendict())
 
-        async def verdict(done: _Built, /) -> Outcome[Report]:
+        async def verdict(done: _Built, /) -> Outcome[_Built]:
             match records.get(done.path):
                 case None:
                     return await to_process.run_sync(self._measured, done, approvals[done.path], checks.map(lambda results: results[done.path]))
                 case found:
                     return self._met(done, found)
 
-        return accumulated(await amap(async_result.bind(verdict), held))
+        return accumulated(await amap(lambda outcome: outcome.abind(verdict), held))
 
     # --- [ACTIONS]
 
@@ -319,11 +305,11 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
 
     async def build(self) -> Outcome[tuple[Report, ...]]:
         """Builds the selected faces and aligns their family metrics."""
-        return accumulated(outcome.map(lambda done: done.report) for outcome in await self._settled())
+        return accumulated(await self._settled()).map(_reports)
 
     async def check(self) -> Outcome[tuple[Report, ...]]:
         """Measures requirements for the selected current builds."""
-        return await self._verified(await _across(self._staged, self.selected))
+        return (await self._verified(await _across(self._staged, self.selected))).map(_reports)
 
     async def approve(self) -> Outcome[tuple[Report, ...]]:
         """Writes shaping approvals for the selected current builds."""
@@ -331,16 +317,15 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
 
     async def run(self) -> Outcome[tuple[Report, ...]]:
         """Builds selected faces, aligns their metrics, and measures requirements."""
-        return await self._verified(await self._settled())
+        return (await self._verified(await self._settled())).map(_reports)
 
-    async def publish(self, destination: Path, /) -> Outcome[tuple[Report, ...]]:
+    async def publish(self, /, destination: Path) -> Outcome[tuple[Report, ...]]:
         """Publishes the selected builds after every face passes verification."""
-        staged = await _across(self._staged, self.selected)
-
-        async def published(_: tuple[Report, ...], /) -> Outcome[tuple[Report, ...]]:
-            return accumulated(await _across(partial(_published, destination), (*outcome.to_option().to_list() for outcome in staged)))
-
-        return await (await self._verified(staged)).abind(published)
+        match await self._verified(await _across(self._staged, self.selected)):
+            case Ok(builds):
+                return accumulated(await _across(partial(_published, destination), builds))
+            case Error() as error:
+                return error
 
     def _sourced(self, face: Faces, /) -> Outcome[Report]:
         """Writes a face's UFO source from its original."""
@@ -363,6 +348,14 @@ class Builds(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [VERIFICATION]
+
+
+def _ufo_coverage(source: Path, /) -> Coverage:
+    with UFOReader(source) as reader, reader.getGlyphSet() as glyphs:
+        return Coverage(required=frozenset(*codes for codes in glyphs.getUnicodes().values()), excluded=(), blocks=frozenset())
+
 
 # --- [DIGESTS]
 
@@ -413,13 +406,17 @@ def _closure(package: str, /) -> frozendict[str, str]:
 # --- [ACTIONS]
 
 
+def _reports(builds: tuple[_Built, ...], /) -> tuple[Report, ...]:
+    return tuple(Report(face=done.face.postscript, duration=done.duration, hash=done.stamp.hash, current=done.current) for done in builds)
+
+
 def _published(destination: Path, done: _Built, /) -> Outcome[Report]:
     started = time.monotonic_ns()
     target = destination / done.path.name
     return (
         read(done.path)
         .filter_with(lambda data: _hashed(data) == done.stamp.hash, lambda _: Fault.of(Reason.ABSENT, done.face.postscript, member="verified build"))
-        .bind(lambda data: paired(committed(target, data), committed(target.with_suffix(".woff2"), compressed(data))))
+        .bind(lambda data: accumulated(starmap(committed, ((target, data), (target.with_suffix(".woff2"), compressed(data))))))
         .map(lambda _: Report(face=done.face.postscript, duration=_elapsed(started), hash=done.stamp.hash))
     )
 

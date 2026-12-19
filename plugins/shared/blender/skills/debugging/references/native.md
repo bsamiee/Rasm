@@ -44,7 +44,8 @@ GPU faults take the switch of their kind:
 - `--profile-gpu` writes `profile.json`, a Trace Event Format file of GPU debug groups, into the working folder
 - Viewport draws are timed by `bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=<n>)`, as `bpy` and `gpu` have no GPU timer query
 
-Captures run the [capture template](../templates/gpu_capture.py) in a Blender launched with `MTL_CAPTURE_ENABLED=1`:
+Install `pyobjc-framework-Metal` into `<scripts>/modules` for Blender's Python minor and macOS architecture. Launch Blender with `BLENDER_SYSTEM_SCRIPTS=<scripts>` and `MTL_CAPTURE_ENABLED=1`, then run the [capture template](../templates/gpu_capture.py).
+
 1. `<absolute file>` names the `.gputrace` file
 2. `with` block holds `bpy.ops.render.render()`, or `bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)` for a viewport draw
 3. `gpudebug --oneshot --json -t <file> -c list` reads it headless, `-c "go commands/cb<n>"` descending into a command buffer

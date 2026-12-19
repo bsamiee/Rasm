@@ -5,6 +5,7 @@ import functools
 import math
 
 from expression.collections import seq
+from fontTools.misc.arrayTools import calcBounds
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.perimeterPen import PerimeterPen
 from fontTools.pens.pointPen import PointToSegmentPen
@@ -47,23 +48,20 @@ def _rect(xmin: float, ymin: float, xmax: float, ymax: float, *, cw: bool = Fals
 def test_pieces_pairs_holes_with_smallest_outer_and_binary_groups_nested_islands() -> None:
     """`pieces` keeps a donut as one piece and splits a nested bullseye into outer ring + inner island, while `Binary.pieces` groups nested islands with their enclosing ring."""
     donut = (_rect(0, 0, 400, 400), _rect(100, 100, 300, 300, cw=True))
-    donut_pieces = pieces(donut)
-    assert len(donut_pieces) == 1
-    assert area(donut_pieces[0]) == pytest.approx(400.0**2 - 200.0**2)
+    (ring,) = pieces(donut)
+    assert area(ring) == pytest.approx(400.0**2 - 200.0**2)
 
     bullseye = (_rect(0, 0, 600, 600), _rect(100, 100, 500, 500, cw=True), _rect(200, 200, 400, 400))
-    split = sorted(map(area, pieces(bullseye)))
-    assert len(split) == 2
-    assert split == pytest.approx([200.0**2, 600.0**2 - 400.0**2])
+    assert sorted(map(area, pieces(bullseye))) == pytest.approx([200.0**2, 600.0**2 - 400.0**2])
 
     degenerate = ((Point(x=0.0, y=0.0), Point(x=100.0, y=0.0), Point(x=0.0, y=0.0)),)
     assert not pieces(degenerate)
 
-    data = draw_ttf({"uni0628": (700, ((0, 0, 600, 600), (200, 200, 400, 400), (620, 0, 680, 60)))})
-    grouped = Binary(data=data).pieces("uni0628")
-    assert len(grouped) == 2
-    assert grouped[0][0] == pytest.approx(600.0**2)
-    assert grouped[1][0] == pytest.approx(60.0**2)
+    thin_ring = ((0, 0, 600, 600), ((20, 20), (580, 20), (580, 580), (20, 580)))
+    data = draw_ttf({"uni0628": (700, (*thin_ring, (100, 100, 500, 500), (620, 0, 680, 60)))})
+    (enclosed_area, enclosed), (separate_area, _) = Binary(data=data).pieces("uni0628")
+    assert len(enclosed) == 3
+    assert (enclosed_area, separate_area) == pytest.approx((600.0**2 - 560.0**2 + 400.0**2, 60.0**2))
 
 
 def test_all_off_curve_and_implicit_midpoint_quadratic_contours_match_fonttools_pens() -> None:
@@ -111,9 +109,7 @@ def test_swept_quadratic_splits_at_nib_parallel_tangent_without_self_folding() -
     """A horizontal 120-unit nib swept along `x=300t, y=600t(1-t)` splits at its horizontal apex with zero self-intersection hole and exact analytic Minkowski area `30240 + 2880 + 1920 = 35040`."""
     arch = ((Point(x=0.0, y=0.0), Point(x=150.0, y=300.0, on=False), Point(x=300.0, y=0.0)),)
     ribbon = swept(arch, 120.0, 0.0)
-    parts = pieces(ribbon)
-    assert len(parts) == 1
-    assert len(parts[0]) == 1
+    ((_,),) = pieces(ribbon)
     assert area(ribbon) == pytest.approx(35040.0, abs=1.0)
 
 
@@ -155,9 +151,7 @@ def test_monoline_closed_square_matches_analytic_rounded_frame_area() -> None:
     """A round pen of width `w < S` along a closed square of side `S` produces one frame piece with an inner hole and exact rounded-corner area."""
     side, width = 200.0, 40.0
     frame = monoline((_rect(0.0, 0.0, side, side),), width, closed=True)
-    parts = pieces(frame)
-    assert len(parts) == 1
-    assert len(parts[0]) == 2
+    ((_, _),) = pieces(frame)
     expected = (side + width) ** 2 - (4.0 - math.pi) * (width / 2) ** 2 - (side - width) ** 2
     assert area(frame) == pytest.approx(expected, rel=1e-2, abs=6.0)
 
@@ -217,6 +211,6 @@ def test_outlines_snaps_straight_art_drops_slivers_and_opens_narrow_counters() -
     ring = (((0, 0), (400, 0), (400, 400), (0, 400)), ((180, 180), (180, 220), (220, 220), (220, 180)))
     base = settled(imported(draw_ttf(BEH | {"uni0645": (500, ring)}), face, frozendict()))
     opened = settled(Outlines(opened=0.08, letters=(0x0645,)).applied(base))
-    inner_contour = min(opened.drawn("uni0645").contours, key=lambda contour: max(pt.x for pt in contour) - min(pt.x for pt in contour))
-    hole_width = max(pt.x for pt in inner_contour) - min(pt.x for pt in inner_contour)
-    assert hole_width == pytest.approx(80.0, abs=1.5)
+    ((_, hole),) = pieces(opened.drawn("uni0645").contours)
+    left, _, right, _ = calcBounds(tuple((point.x, point.y) for point in hole))
+    assert right - left == pytest.approx(80.0, abs=1.5)

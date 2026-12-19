@@ -3,6 +3,7 @@
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
+from importlib import import_module
 from types import ModuleType
 from typing import Literal, Protocol, TYPE_CHECKING
 
@@ -21,6 +22,7 @@ from rasm.blender.nodes.sockets import new_group
 from rasm.blender.nodes.trees import linked_sockets
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry, Mix
 from rasm.blender.render.compositor.entries import added_entry
+from rasm.blender.render.compositor.inputs import entered
 from rasm.blender.render.previews.runtime import CameraPose, PreviewScene
 from rasm.blender_host.telemetry import record_pre_teardown_peak
 from rasm.records.faults import accumulated
@@ -40,12 +42,12 @@ class EffectPlacement(Protocol):
 
 def effect_placement(installed: Callable[[str], ModuleType], identity: Identity, offered: "OfferedEffects", /) -> EffectPlacement:
     """Binds the catalog and the installed entry and input operations once."""
-    entry = installed("rasm.blender.render.compositor.effects").Entry
-    entered = installed("rasm.blender.render.compositor.inputs").entered
+    entry = getattr(installed(Entry.__module__), Entry.__name__)
+    write = getattr(installed(entered.__module__), entered.__name__)
 
     def placed(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         active = settled(offered.placed(identity, scene, effect, entry(settled(effect.seeded(scene)) if record is None else record)))
-        return active if values is None else settled(entered(identity, active, values).map(lambda _: active))
+        return active if values is None else settled(write(identity, active, values).map(lambda _: active))
 
     return placed
 
@@ -114,8 +116,10 @@ def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.Scene
 
 @contextmanager
 def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, preview: PreviewScene | None = None) -> Generator[PreviewSampler]:
-    """Samples through the supplied or a fresh preview service and releases its newly owned runtime data."""
-    service = PreviewScene() if preview is None else preview
+    """Samples through the supplied service or one from the registration's SDK and releases newly owned runtime data."""
+    identity_module = Identity.__module__
+    namespace = next((base.__module__.removesuffix(identity_module) for base in type(identity).__mro__ if base.__module__.endswith(identity_module)), "")
+    service: PreviewScene = getattr(import_module(f"{namespace}{PreviewScene.__module__}"), PreviewScene.__name__)() if preview is None else preview
     baseline = frozenset(block.session_uid for block in service.runtime_blocks(identity))
 
     def release() -> None:

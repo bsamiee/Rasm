@@ -1,18 +1,17 @@
 """Blocking calls a coroutine evaluates in its own frame."""
 
 from collections.abc import Iterable
-from itertools import chain
 import socket
 import tempfile
 from typing import override, Self
 
-from mypy.nodes import AwaitExpr, CallExpr, FuncDef, GeneratorExpr, Node
+from mypy.nodes import AwaitExpr, CallExpr, FuncDef
 
 from .edits import Edit
 from .modules import Module
 from .rules import Rule
 from .symbols import fullname
-from .traversal import evaluated
+from .traversal import evaluated, iteration
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -48,14 +47,10 @@ class ErrorBlockingCall(Rule):
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports calls in a coroutine's body, the class bodies, decorators, and defaults it evaluates, and the first iterable of each generator inside it."""
-
-        def parts(generator: GeneratorExpr) -> tuple[Node, ...]:
-            return (generator.left_expr, *generator.sequences[1:], *chain.from_iterable(generator.condlists))
-
         owners = {call: owner for owner, call in file.calls(_BLOCKING)}
         frames = (
             *((function.body,) for function in file.nodes(FuncDef) if function.is_coroutine),
-            *(held for generator in file.generators for held in (parts(generator),) if any(generator.is_async) or any(evaluated(part, AwaitExpr) for part in held)),
+            *(held for generator in file.generators for held in (iteration(generator),) if any(generator.is_async) or any(evaluated(part, AwaitExpr) for part in held)),
         )
         module = file.spelling("anyio")
         return (

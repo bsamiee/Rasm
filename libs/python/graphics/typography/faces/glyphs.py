@@ -8,6 +8,7 @@ lazy from collections.abc import Callable, Mapping
 lazy from itertools import chain, groupby, pairwise
 lazy import unicodedata
 
+from fontTools.misc.transform import Identity
 import msgspec
 lazy from expression import Option, option
 lazy from expression.collections import seq
@@ -64,7 +65,7 @@ class Component(msgspec.Struct, frozen=True, kw_only=True):
     """Reference to another glyph under an affine transform."""
 
     name: str
-    transform: tuple[float, float, float, float, float, float] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    transform: tuple[float, float, float, float, float, float] = Identity
 
 
 # --- [ROLES]
@@ -230,7 +231,8 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         @cache
         def measured(name: str, /) -> tuple[float, float, float, float] | None:
             pen = BoundsPen(named)
-            seq.iter(lambda glyph: glyph.draw(pen))(self.glyph(name).to_list())
+            if (glyph := named.get(name)) is not None:
+                glyph.draw(pen)
             return pen.bounds
 
         return measured

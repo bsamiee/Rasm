@@ -155,7 +155,18 @@ def _flushed(paths: Iterable[Path], /) -> None:
         finally:
             os.close(descriptor)
 
-    seq.iter(synced)(path for path in paths if path.is_file() or (posix and path.is_dir()))
+    seq.iter(synced)(path for path in paths if path.is_file(follow_symlinks=False) or (posix and path.is_dir(follow_symlinks=False)))
+
+
+def _flushed_tree(path: Path, /) -> None:
+    def refused(error: OSError) -> None:
+        raise error
+
+    if path.is_dir(follow_symlinks=False):
+        for folder, _, files in path.walk(top_down=False, on_error=refused):
+            _flushed(chain((folder / name for name in files), (folder,)))
+    else:
+        _flushed((path,))
 
 
 def _directory_moved(source: Path, target: Path, /) -> None:
@@ -171,22 +182,21 @@ def _directory_moved(source: Path, target: Path, /) -> None:
 
 
 def _linked(source: Path, target: Path, /) -> None:
-    if source.is_symlink():
-        target.symlink_to(source.readlink(), target_is_directory=source.is_dir())
-    else:
-        target.hardlink_to(source)
-    source.unlink()
+    with ExitStack() as rollback:
+        if source.is_symlink():
+            target.symlink_to(source.readlink(), target_is_directory=source.is_dir())
+        else:
+            target.hardlink_to(source)
+        rollback.callback(target.unlink)
+        source.unlink()
+        rollback.pop_all()
 
 
 def no_clobber_move(source: Path, target: Path, /) -> None:
     """Moves an entry onto a free target, including case-only renames and moves between filesystems."""
-    match source.is_symlink(), source.is_dir():
-        case True, _:
-            move, copy, remove = _linked, partial(shutil.copy2, follow_symlinks=False), Path.unlink
-        case False, True:
-            move, copy, remove = _directory_moved, partial(shutil.copytree, symlinks=True), shutil.rmtree
-        case False, False:
-            move, copy, remove = _linked, shutil.copy2, Path.unlink
+    move, copy, remove = (
+        (_directory_moved, partial(shutil.copytree, symlinks=True), shutil.rmtree) if source.is_dir(follow_symlinks=False) else (_linked, partial(shutil.copy2, follow_symlinks=False), Path.unlink)
+    )
 
     try:
         move(source, target)
@@ -206,16 +216,17 @@ def no_clobber_move(source: Path, target: Path, /) -> None:
         with tempfile.TemporaryDirectory(dir=target.parent) as folder:
             staged = Path(folder) / target.name
             copy(source, staged)
-            _flushed(chain((staged,), staged.rglob("*")))
+            _flushed_tree(staged)
             move(staged, target)
         remove(source)
     _flushed({source.parent, target.parent})
 
 
-def _placed(place: Callable[[Path, Path], None], stage: Path, prior: Path, path: Path, /) -> None:
-    _flushed(chain((stage,), stage.rglob("*")))
-    with ExitStack() as undo:
-        if stage.is_dir() and path.is_dir() and place is not no_clobber_move:
+def _placed(place: Callable[[Path, Path], None], stage: Path, path: Path, /) -> None:
+    _flushed_tree(stage)
+    with ExitStack() as staged, ExitStack() as undo:
+        if place is not no_clobber_move and stage.is_dir(follow_symlinks=False) and path.is_dir(follow_symlinks=False):
+            prior = Path(staged.enter_context(tempfile.TemporaryDirectory(dir=stage.parent))) / path.name
             path.replace(prior)
             undo.callback(prior.replace, path)
         place(stage, path)
@@ -243,14 +254,14 @@ def committed(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *
                 case Error() as refused:
                     return refused
                 case Ok():
-                    _placed(place, stage, folder / f"{path.name}.prior", path)
+                    _placed(place, stage, path)
                     return Ok(path)
     except OSError as cause:
         return Error(Fault.of(Reason.UNWRITABLE, path, cause))
 
 
 def files_copied(pairs: Iterable[tuple[Path, Path]]) -> Outcome[tuple[Path, ...]]:
-    """Copies distinct pairs, returning targets in path order."""
+    """Copies distinct pairs in source order, breaking ties by target path, and returns their targets in that order."""
 
     def copy(source: Path, target: Path) -> object:
         return target if target.exists() and target.samefile(source) else shutil.copytree(source, target, dirs_exist_ok=True) if source.is_dir() else shutil.copy2(source, target)

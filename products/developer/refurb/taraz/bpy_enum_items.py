@@ -30,8 +30,6 @@ class ErrorEnumItemWithoutValue(Rule):
     @override
     @classmethod
     def found(cls, file: Module, /) -> Iterable[Self]:
-        bindings = {target.node: value for _, target, value in file.bindings if isinstance(target, NameExpr) and target.node is not None and file.written[target.node] == 1 and value is not None}
-
         def children(value: Expression) -> tuple[Expression, ...]:
             match value:
                 case TupleExpr(items=items) | ListExpr(items=items):
@@ -44,8 +42,8 @@ class ErrorEnumItemWithoutValue(Rule):
                     return (part,)
                 case CallExpr(callee=RefExpr(node=FuncDef() as function)) | RefExpr(node=FuncDef() as function):
                     return tuple(step.expr for step in evaluated(function.body, ReturnStmt) if step.expr is not None)
-                case RefExpr(node=variable) if variable in bindings:
-                    return (bindings[variable],)
+                case RefExpr(node=variable) if variable is not None and (held := file.assigned_once.get(variable)) is not None:
+                    return (held,)
                 case _:
                     return ()
 

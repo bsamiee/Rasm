@@ -1,17 +1,18 @@
 """Node group construction and reconciliation of `rasm.blender.nodes`: a cold nested build, a pass finding nothing to change beside unowned groups, and a ten-percent change."""
 
-from functools import partial
+from functools import partial, reduce
+from itertools import cycle
 
 import bpy
-from expression import Some
-from expression.collections import seq
 import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
+from rasm.blender.nodes.graph import End, RESULT
+from rasm.blender.nodes.groups import built, placed
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.reconcile import made, NodeGroup
-from rasm.blender.nodes.trees import group_tree
+from rasm.blender.nodes.terms import Expr, group_input, math
+from rasm.blender.nodes.trees import nested
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.telemetry import datablock_counts
 from rasm.records.stores import content_hash
@@ -28,56 +29,44 @@ _ROUNDS = 30
 
 
 def _nested(key: str, nodes: int, depth: int, sockets: int, /, *, mutated: bool = False) -> NodeGroup:
-    """Nests `depth` geometry node groups holding `nodes` nodes in all, each level a multiply-add chain over its paneled inputs and its child's result.
+    """Builds each nested group through the same expression compiler as authored node groups."""
+    quotient, remainder = divmod(nodes, depth)
+    output = Socket(key=RESULT, kind=bpy.types.NodeSocketFloat)
+    panel = max(1, sockets // 4)
 
-    Returns:
-        A node group with comparisons every tenth node and raised input defaults when mutated.
-    """
+    def level(child: NodeGroup | None, at: int) -> NodeGroup:
+        offset = int(mutated and at == 0)
+        inputs = tuple(Socket(key=f"param_{i:03d}", name=f"Param {i:03d}", kind=bpy.types.NodeSocketFloat, default_value=float(i + offset)) for i in range(sockets))
+        values = tuple(group_input(socket.key) for socket in inputs)
+        head = values[0] if child is None else placed(child, {socket.key: value for socket, value in zip(inputs, values, strict=True)}, output.key).keyed("nested")
+        panels = tuple(InterfacePanel(key=f"panel_{start}", inputs=inputs[start : start + panel]) for start in range(0, sockets, panel))
+        count = quotient + (at < remainder) - 2 - (child is not None)
 
-    def level(at: int, remaining: int) -> NodeGroup:
-        count = -(-remaining // (depth - at))
-        child = Some(level(at + 1, remaining - count)) if at + 1 < depth else None
-        inputs = tuple(Socket(key=f"param_{index:03d}", name=f"Param {index:03d}", kind=bpy.types.NodeSocketFloat, default_value=float(index + int(mutated and at == 0))) for index in range(sockets))
-        output = Socket(key="result", kind=bpy.types.NodeSocketFloat)
-        panel = max(1, sockets // 4)
-        maths = tuple(f"math_{index:03d}" for index in range(count - 2 - int(child is not None)))
-        head = End(node="nested", socket=output.key) if child is not None else End(node=INPUTS, socket=inputs[0].key)
-        return NodeGroup(
-            key=f"{key}_{at}",
-            name=f"Bench {key} {at}",
-            interface=Interface(outputs=(output,), panels=tuple(InterfacePanel(key=f"panel_{start}", inputs=inputs[start : start + panel]) for start in range(0, sockets, panel))),
-            graph=Graph(
-                kind=bpy.types.GeometryNodeTree,
-                nodes={
-                    INPUTS: Node(kind=bpy.types.NodeGroupInput),
-                    "output": Node(kind=bpy.types.NodeGroupOutput, members={"is_active_output": True}),
-                    **({"nested": Node(kind=bpy.types.GeometryNodeGroup, content=child)} if child is not None else {}),
-                    **{name: Node(kind=bpy.types.ShaderNodeMath, members={"operation": "COMPARE" if mutated and index % 10 == 0 else "MULTIPLY_ADD"}) for index, name in enumerate(maths)},
-                },
-                links=(
-                    *(Link(source=End(node=INPUTS, socket=socket.key), target=End(node="nested", socket=socket.key)) for socket in (inputs if child is not None else ())),
-                    *(
-                        Link(source=source, target=End(node=name, socket=slot))
-                        for index, name in enumerate(maths)
-                        for slot, source in enumerate((
-                            End(node=maths[index - 1], socket=0) if index else head,
-                            End(node=maths[index - 3], socket=0) if index >= 3 else End(node=INPUTS, socket=inputs[index % sockets].key),
-                            End(node=INPUTS, socket=inputs[(index + 1) % sockets].key),
-                        ))
-                    ),
-                    Link(source=End(node=maths[-1], socket=0), target=End(node="output", socket=output.key)),
-                ),
-            ),
-        )
+        def step(previous: Expr, row: tuple[int, Expr]) -> Expr:
+            index, bias = row
+            factor = values[index] if index < 3 else End(node=f"math_{index - 3:03d}")
+            operation = "COMPARE" if mutated and index % 10 == 0 else "MULTIPLY_ADD"
+            return math(operation, previous, factor, bias).keyed(f"math_{index:03d}")
 
-    return level(0, nodes)
+        result = reduce(step, zip(range(count), cycle((*values[1:], values[0])), strict=False), head)
+        return settled(built(f"{key}_{at}", Interface(outputs=(output,), panels=panels), {output.key: result}, bpy.types.GeometryNodeTree))
+
+    inner = level(None, depth - 1)
+    return reduce(level, reversed(range(depth - 1)), inner)
 
 
 def _fingerprint(tree: bpy.types.NodeTree, /) -> str:
-    operations = {node.name: node.operation for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeMath)}
-    defaults = {item.identifier: item.default_value for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocketFloat)}
-    nested = tuple(_fingerprint(child) for node in sorted(tree.nodes, key=lambda node: node.name) for child in group_tree(node).to_list())
-    return content_hash(NodeGroup, digest_node_tree(tree), operations, defaults, nested).hex()
+    return content_hash(
+        NodeGroup,
+        tuple(
+            (
+                digest_node_tree(group),
+                {node.name: node.operation for node in group.nodes if isinstance(node, bpy.types.ShaderNodeMath)},
+                {item.identifier: item.default_value for item in group.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocketFloat)},
+            )
+            for group in nested((tree,))
+        ),
+    ).hex()
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -102,11 +91,8 @@ def test_made(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth
 @pytest.mark.parametrize("groups", [pytest.param(0, id="groups=0"), pytest.param(500, id="groups=500")])
 def test_reconciled_unchanged(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth: int, sockets: int, groups: int) -> None:
     """Measures a reconciliation finding nothing to change in a file holding `groups` unowned node groups, each read for its ownership mark."""
-
-    def bystander(index: int, /) -> None:
+    for index in range(groups):
         bpy.data.node_groups.new(f"Bystander {index:03d}", "GeometryNodeTree")
-
-    seq.iter(bystander)(range(groups))
     group = _nested("unchanged", nodes, depth, sockets)
     tree = settled(made(group, identity))
     expected = _fingerprint(tree)

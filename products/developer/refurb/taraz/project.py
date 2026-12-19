@@ -16,6 +16,8 @@ from mypy.modulefinder import is_init_file
 from mypy.nodes import MypyFile
 from mypy.util import correct_relative_import, split_target
 
+from .edits import dotted
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -60,16 +62,6 @@ class _Manifest(msgspec.Struct, frozen=True, rename="kebab"):
 
 def _grouped[K, V](pairs: Iterator[tuple[K, V]], /) -> dict[K, tuple[V, ...]]:
     return {key: tuple(value for _, value in group) for key, group in groupby(sorted(pairs), key=lambda pair: pair[0])}
-
-
-def _dotted(node: ast.AST, /) -> str:
-    match node:
-        case ast.Name(id=name, ctx=ast.Load()):
-            return name
-        case ast.Attribute(value=value, attr=attribute, ctx=ast.Load()) if head := _dotted(value):
-            return f"{head}.{attribute}"
-        case _:
-            return ""
 
 
 def _loads(node: ast.AST, /) -> Iterator[ast.Name]:
@@ -161,7 +153,7 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
     qualified = frozenset(
         (source, tail.partition(".")[0])
         for module, parts in nodes.items()
-        for head, _, suffix in (_dotted(read).partition(".") for read in parts if isinstance(read, ast.Attribute))
+        for head, _, suffix in (dotted(read, context=ast.Load).partition(".") for read in parts if isinstance(read, ast.Attribute))
         for target in bindings.get((module, head), ())
         for reached in (split_target(trees, f"{target}.{suffix}"),)
         if reached is not None

@@ -87,7 +87,8 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
         Returns:
             One run per letter and mark pair, the first letter and its marks outermost.
         """
-        return _runs(self.letters, 2, marks, (("", ""),) if around is None else ((around, around),))
+        context = around or ""
+        return _runs(self.letters, 2, marks, ((context, context),))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

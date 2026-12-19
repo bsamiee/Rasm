@@ -1,9 +1,11 @@
 """`rasm.typography.outlines.paths`: unions of the glyphs of shaped words and lines, fill groups of every glyph a declared Text Naskh original draws, and stroke offsets of those glyphs."""
 
+from bisect import bisect_right
 from collections.abc import Callable
 from functools import reduce
 from itertools import groupby, starmap
 import math
+import re
 
 import msgspec
 import pytest
@@ -11,18 +13,16 @@ import pytest
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.paths import area, bounds, Box, groups, offset, union
-from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary, Shaped
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_SPANS = (
-    pytest.param(lambda placed: tuple(tuple(group) for filled, group in groupby(placed, key=bool) if filled), id="span=word"),
-    pytest.param(lambda placed: (tuple(filter(None, placed)),), id="span=line"),
-)
-_DISTANCES = (pytest.param(-12.0, id="distance=-12"), pytest.param(12.0, id="distance=12"))
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _words(shaped: Shaped, outlines: tuple[tuple[tuple[Point, ...], ...], ...], /) -> tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]:
+    """Groups drawn outlines by source words using HarfBuzz's UTF-8 byte clusters."""
+    ends = tuple(space.end() for space in re.finditer(rb"\s+", shaped.text.encode()))
+    drawn = ((placed.cluster, outline) for placed, outline in zip(shaped.placed, outlines, strict=True) if outline)
+    return tuple(tuple(outline for _, outline in word) for _, word in groupby(drawn, key=lambda row: bisect_right(ends, row[0])))
 
 
 def _flat(boxes: tuple[Box | None, ...], /) -> tuple[float | None, ...]:
@@ -34,10 +34,9 @@ def _flat(boxes: tuple[Box | None, ...], /) -> tuple[float | None, ...]:
 
 
 @pytest.fixture(scope="module")
-def glyphs(naskh: tuple[Binary, Corpus]) -> tuple[tuple[tuple[Point, ...], ...], ...]:
+def glyphs(naskh: Binary) -> tuple[tuple[tuple[Point, ...], ...], ...]:
     """Returns the outline of every glyph of the declared original that fills any area, drawn outside the rounds that read it."""
-    binary, _ = naskh
-    return tuple(outline for name in binary.order if (outline := binary.outline(name)) and area(outline) > 0)
+    return tuple(outline for name in naskh.order if (outline := naskh.outline(name)) and area(outline) > 0)
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -45,16 +44,15 @@ def glyphs(naskh: tuple[Binary, Corpus]) -> tuple[tuple[tuple[Point, ...], ...],
 # --- [TIMING]
 
 
-@pytest.mark.parametrize("split", _SPANS)
+@pytest.mark.parametrize("split", [pytest.param(_words, id="span=word"), pytest.param(lambda _, outlines: (tuple(filter(None, outlines)),), id="span=line")])
 def test_outline_union(
     benchmark: BenchmarkFixture,
-    naskh: tuple[Binary, Corpus],
+    naskh: Binary,
     naskh_runs: tuple[Shaped, ...],
-    split: Callable[[tuple[tuple[tuple[Point, ...], ...], ...]], tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]],
+    split: Callable[[Shaped, tuple[tuple[tuple[Point, ...], ...], ...]], tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]],
 ) -> None:
     """Unites the placed glyphs of each word or whole line of shaped corpus runs, joins and marks overlapping, each union spanning its glyphs' joint extent."""
-    binary, _ = naskh
-    spans = tuple(span for shaped in naskh_runs for span in split(binary.drawn(shaped)))
+    spans = tuple(*split(shaped, naskh.drawn(shaped)) for shaped in naskh_runs)
 
     def run() -> tuple[tuple[tuple[Point, ...], ...], ...]:
         return tuple(starmap(union, spans))
@@ -75,7 +73,7 @@ def test_outline_groups(benchmark: BenchmarkFixture, glyphs: tuple[tuple[tuple[P
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(tuple(len(parts) for parts in grouped))), **counted(run, calls=2), **traced(run)}
 
 
-@pytest.mark.parametrize("distance", _DISTANCES)
+@pytest.mark.parametrize("distance", [pytest.param(-12.0, id="distance=-12"), pytest.param(12.0, id="distance=12")])
 def test_outline_offset(benchmark: BenchmarkFixture, glyphs: tuple[tuple[tuple[Point, ...], ...], ...], distance: float) -> None:
     """Grows or shrinks every glyph the face draws by a stroke distance, each filled area moving the way the distance points."""
 

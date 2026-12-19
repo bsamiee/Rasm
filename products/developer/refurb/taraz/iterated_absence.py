@@ -12,18 +12,13 @@ from refurb.checks.common import stringify
 
 from .modules import Module
 from .rules import Rule
-from .symbols import EMPTY, formals, typed
+from .symbols import EMPTY, formals, value_type
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _typed(expression: Expression, /) -> Type:
-    """Type of an expression, `Any` where it names a symbol or resolves to nothing."""
-    return found if isinstance(found := typed(expression), Type) else AnyType(TypeOfAny.special_form)
-
-
-def _held(found: Type, /) -> tuple[TypeInfo, ...]:
-    return tuple(item.type for item in map(get_proper_type, flatten_nested_unions([found])) if is_named_instance(item, EMPTY))
+def _held(found: Type, /) -> TypeInfo | None:
+    return next((item.type for item in map(get_proper_type, flatten_nested_unions([found])) if is_named_instance(item, EMPTY)), None)
 
 
 def _iterating(info: TypeInfo, /) -> bool:
@@ -40,7 +35,7 @@ def _element(found: Type, /) -> Type:
 
 def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[Expression, Type], ...]:
     """Operands an assignment target unpacks, at each depth of its pattern."""
-    operand, found = (source, _typed(source)) if isinstance(source, Expression) else (target, source)
+    operand, found = (source, value_type(source)) if isinstance(source, Expression) else (target, source)
     match target, source if isinstance(source, TupleExpr | ListExpr) else get_proper_type(found):
         case ((TupleExpr(items=items) | ListExpr(items=items)), _) if any(isinstance(item, StarExpr) for item in items):
             return ((operand, found),)
@@ -54,7 +49,7 @@ def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[E
 
 def _passed(call: CallExpr, /) -> tuple[tuple[Expression, Type], ...]:
     """Arguments a call's matched signature takes as an iterable."""
-    actuals = tuple(map(_typed, call.args))
+    actuals = tuple(map(value_type, call.args))
     selected = formals(call) if any(map(_held, actuals)) else {}
     return tuple(
         (argument, actual)
@@ -64,7 +59,7 @@ def _passed(call: CallExpr, /) -> tuple[tuple[Expression, Type], ...]:
 
 
 def _looped(target: Expression, sequence: Expression, /) -> tuple[tuple[Expression, Type], ...]:
-    return ((sequence, found := _typed(sequence)), *_unpacked(target, _element(found)))
+    return ((sequence, found := value_type(sequence)), *_unpacked(target, _element(found)))
 
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -94,7 +89,7 @@ class ErrorIteratedAbsence(Rule):
     def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each operand a loop, unpacking, delegation, membership test, or iterable parameter reads."""
         operands = chain(
-            ((found.expr, _typed(found.expr)) for found in file.nodes(StarExpr, YieldFromExpr)),
+            ((found.expr, value_type(found.expr)) for found in file.nodes(StarExpr, YieldFromExpr)),
             chain.from_iterable(_looped(found.index, found.expr) for found in file.nodes(ForStmt) if not found.is_async),
             chain.from_iterable(
                 _looped(target, sequence)
@@ -103,11 +98,11 @@ class ErrorIteratedAbsence(Rule):
                 if not waited
             ),
             chain.from_iterable(_unpacked(target, found.rvalue) for found in file.nodes(AssignmentStmt) for target in found.lvalues),
-            ((right, _typed(right)) for found in file.nodes(ComparisonExpr) for operator, right in zip(found.operators, found.operands[1:]) if operator in {"in", "not in"}),
+            ((right, value_type(right)) for found in file.nodes(ComparisonExpr) for operator, right in zip(found.operators, found.operands[1:]) if operator in {"in", "not in"}),
             chain.from_iterable(map(_passed, file.nodes(CallExpr))),
         )
         return (
             cls.at(operand, f"`{stringify(operand)}` can hold `{info.name}`, whose iteration raises `EffectError`, read the value through its members or a pattern")
             for operand, found in dict(operands).items()
-            for info in _held(found)[:1]
+            if (info := _held(found)) is not None
         )

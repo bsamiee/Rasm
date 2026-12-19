@@ -111,49 +111,34 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                 facing = numpy.isfinite(gaps)
                 short = measures.middle(tuple(gaps[facing & standing[~left, None]].tolist())) - gaps
                 eased = numpy.where(numpy.abs(short) > self.tolerance * source.upm, numpy.maximum(short, numpy.minimum(carried, 0.0)), 0.0)
-                kerns = numpy.column_stack((
-                    numpy.where(facing, numpy.ceil(numpy.maximum(eased, numpy.maximum(clear, following))), 0.0),
-                    *[numpy.ceil(clear.max(axis=1, initial=width) - width)] * len(blanks),
-                ))
+                blanks_adjustment = numpy.ceil(clear.max(axis=1, initial=width) - width)
+                kerns = numpy.concatenate(
+                    (
+                        numpy.where(facing, numpy.ceil(numpy.maximum(eased, numpy.maximum(clear, following))), 0.0),
+                        numpy.broadcast_to(blanks_adjustment[:, None], (len(blanks_adjustment), len(blanks))),
+                    ),
+                    axis=1,
+                )
                 tails = tuple(glyph.name.text for glyph in letters if not glyph.name.form.left)
                 followers = (*(glyph.name.text for glyph in letters if not glyph.name.form.right), *blanks)
                 kern = frozendict(kern=frozendict[tuple[str, str], bool]())
+                pairs = frozendict({(tails[row], followers[column]): Adjustment(dx=value, advance=value) for row, column in numpy.argwhere(kerns).tolist() for value in (int(kerns[row, column]),)})
+                widened = tuple(
+                    Chain(input=((blanks, Adjustment(dx=otRound(grow / 2), advance=otRound(grow))), ((glyph.name.text,), None)))
+                    for glyph in source.by_role(Mark)
+                    if blanks and (rect := source.bounds(glyph.name.text)) is not None and (grow := rect[2] - rect[0] + 2 * floor - width) > 0
+                )
+                inherited = (
+                    msgspec.structs.replace(lookup, features=features)
+                    for lookup in source.lookups
+                    if (features := frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, Pairs) or tag not in kern}))
+                )
                 return Ok(
                     copy.replace(
                         source.replaced(
                             *(copy.replace(glyph, advance=width, anchors=tuple(copy.replace(anchor, x=width / 2) for anchor in glyph.anchors)) for name in blanks for glyph in (source.named[name],))
                         ),
-                        lookups=(
-                            *(
-                                msgspec.structs.replace(lookup, features=features)
-                                for lookup in source.lookups
-                                for features in (frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, Pairs) or tag not in kern}),)
-                                if features
-                            ),
-                            *(
-                                Pairs(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, values=values)
-                                for values in (
-                                    frozendict({
-                                        (tails[row], followers[column]): Adjustment(dx=value, advance=value) for row, column in numpy.argwhere(kerns).tolist() for value in (int(kerns[row, column]),)
-                                    }),
-                                )
-                                if values
-                            ),
-                            *(
-                                Lifts(features=kern, rules=rules)
-                                for rules in (
-                                    tuple(
-                                        Chain(input=((blanks, Adjustment(dx=otRound(grow / 2), advance=otRound(grow))), ((glyph.name.text,), None)))
-                                        for glyph in source.by_role(Mark)
-                                        for rect in (source.bounds(glyph.name.text),)
-                                        if rect is not None
-                                        for grow in (rect[2] - rect[0] + 2 * floor - width,)
-                                        if blanks and grow > 0
-                                    ),
-                                )
-                                if rules
-                            ),
-                        ),
+                        lookups=(*inherited, *((Pairs(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, values=pairs),) if pairs else ()), *((Lifts(features=kern, rules=widened),) if widened else ())),
                     )
                 )
             case Error() as refused:

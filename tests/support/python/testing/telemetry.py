@@ -47,6 +47,7 @@ def isolated_telemetry() -> Iterator[Callable[[], list[logging.Handler]]]:
         ExitStack() as restore,
     ):
         restore.callback(root.setLevel, root.level)
+        restore.callback(logging.disable, root.manager.disable)
         restore.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
         restore.callback(bind_contextvars, **get_contextvars())
         restore.callback(clear_contextvars)

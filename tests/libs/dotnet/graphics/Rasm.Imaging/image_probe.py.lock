@@ -8,13 +8,18 @@ prerelease-mode = "allow"
 
 [manifest]
 requirements = [
+    { name = "imaging-stubs", directory = "../../../../../libs/python/stubs/imaging-stubs" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs", directory = "../../../../../libs/python/stubs/openexr-stubs" },
     { name = "openimageio" },
     { name = "pillow" },
 ]
+
+[[package]]
+name = "imaging-stubs"
+version = "0.1.0"
+source = { directory = "../../../../../libs/python/stubs/imaging-stubs" }
 
 [[package]]
 name = "msgspec"
@@ -96,11 +101,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/a3/989e445b11743b0ce1be770569437c6da40f948ab8cf868db4fbf13beffe/openexr-3.5.5-cp315-cp315-win_amd64.whl", hash = "sha256:5360134f8cda13ba00361efc1a5f7e76c006384ca05522e01695a425a5c6f920", size = 1306598, upload-time = "2026-11-23T01:16:00.338Z" },
     { url = "https://files.pythonhosted.org/packages/f4/14/d091206a46ad1a9981d2ce0793cbaf7d5885bd2be81c3ae83d074ec3c726/openexr-3.5.5-cp315-cp315-win_arm64.whl", hash = "sha256:4abcf195809de5dccc7a1b00e9d0b44d702b76ff3e0eccddf76ff33b006efe02", size = 1395511, upload-time = "2026-11-23T01:16:01.596Z" },
 ]
-
-[[package]]
-name = "openexr-stubs"
-version = "0.1.0"
-source = { directory = "../../../../../libs/python/stubs/openexr-stubs" }
 
 [[package]]
 name = "openimageio"

@@ -33,7 +33,7 @@ from msgspec.structs import replace
 lazy import anyio
 lazy import anyio.to_process
 lazy import pyromark
-lazy from pyromark.event import Range
+lazy from pyromark.event import Event, Range
 lazy import regex
 lazy import tree_sitter
 lazy from wcwidth import width
@@ -62,8 +62,6 @@ class _Rule(StrEnum):
 type _Span = tuple[int, int]
 type _Edit = tuple[int, int, tuple[str, ...]]
 type _BlockKind = Literal["paragraph", "heading", "fence", "code_block", "table", "html_block", "hr", "front_matter", "definition"]
-type _Event = tuple[object, int, int]
-type _Pending = tuple[str, Literal["paragraph", "heading", "cell"], _Span, int, bool]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -155,10 +153,8 @@ class _Parsed(msgspec.Struct, frozen=True, gc=False):
     inlines: tuple[_Inline, ...] = ()
     lists: tuple[tuple[_Inline, ...], ...] = ()
     items: tuple[tuple[_Inline, ...], ...] = ()
-    buffer: tuple[_Event, ...] = ()
+    buffer: tuple[tuple[Event, Range], ...] = ()
     table: _Table | None = None
-    pending: _Pending | None = None
-    skip: str | None = None
     timeline: int | None = None
     verbatim: frozenset[int] = frozenset()
 
@@ -402,11 +398,11 @@ def _separated(raw: bytes, previous: tuple[int, int, bool], current: tuple[int, 
     return not (text and following and (end == start or raw[end:start] == b"\\"))
 
 
-def _inline(raw: bytes, starts: tuple[int, ...], buffer: tuple[_Event, ...], pending: _Pending, /) -> _Inline:
-    _, kind, span, _, item = pending
+def _inline(raw: bytes, starts: tuple[int, ...], contents: Iterable[tuple[Event, Range]], kind: Literal["paragraph", "heading", "cell"], row: int, /, *, item: bool = False) -> _Inline:
     events = tuple(
-        (event, begin - 1 if index == 0 and begin > 0 and raw[begin - 1] == 92 and isinstance(event, dict) and "Text" in event else begin, end, _linked(event))
-        for index, (event, begin, end) in enumerate((event, begin, end) for event, begin, end in buffer if not (isinstance(event, dict) and "TaskListMarker" in event))
+        (event, begin - 1 if index == 0 and begin > 0 and raw[begin - 1] == 92 and isinstance(event, dict) and "Text" in event else begin, at["end"], _linked(event))
+        for index, (event, at) in enumerate((event, at) for event, at in contents if not (isinstance(event, dict) and "TaskListMarker" in event))
+        for begin in (at["start"],)
     )
     match events:
         case ((_, start, _, _), *_):
@@ -433,7 +429,7 @@ def _inline(raw: bytes, starts: tuple[int, ...], buffer: tuple[_Event, ...], pen
                 visible[-1] == 0 and isinstance(last := events[-1][0], dict) and "Text" in last,
             )
         case _:
-            return _Inline((0, 0), (span[0], span[0]), kind, starts_item=item)
+            return _Inline((0, 0), (row, row), kind, starts_item=item)
 
 
 def _introduced(raw: bytes, blocks: tuple[_Block, ...], index: int | None, /) -> tuple[tuple[_Block, ...], str]:
@@ -444,91 +440,92 @@ def _introduced(raw: bytes, blocks: tuple[_Block, ...], index: int | None, /) ->
             return blocks, ""
 
 
-def _flushed(raw: bytes, parsed: _Parsed, /) -> _Parsed:
+def _text_block(raw: bytes, parsed: _Parsed, contents: Iterable[tuple[Event, Range]], /, *, span: _Span | None = None, level: int = 0) -> _Parsed:
     tag, _, first = parsed.stack[-1]
-    pending: _Pending = parsed.pending or ("", "paragraph", (0, 0), 0, first)
-    closing, kind, span, level, item = pending
-    inline, flushed = _inline(raw, parsed.starts, parsed.buffer, pending), replace(parsed, buffer=(), pending=None)
-    match closing, kind, parsed.table:
-        case "", _, _ if inline.span[0] == inline.span[1]:
-            return flushed
-        case _, "cell", _Table(rows=(*rows, row)) as table:
-            return replace(flushed, inlines=(*parsed.inlines, inline), table=replace(table, rows=(*rows, (*row, inline))))
-        case _, "heading" | "paragraph", _:
-            return replace(
-                flushed,
-                inlines=(*parsed.inlines, inline),
-                blocks=(*parsed.blocks, _Block(kind, span if closing else inline.lines, level, item, inline=inline, top_level=len(parsed.stack) == 1)),
-                stack=(*parsed.stack[:-1], (tag, len(parsed.blocks), bool(closing) and first)),
-                items=(*parsed.items[:-1], (*parsed.items[-1], inline)) if kind == "paragraph" and item and parsed.items else parsed.items,
-            )
-        case _:
-            return flushed
+    item = tag == "Item" and first
+    kind: Literal["heading", "paragraph"] = "heading" if level else "paragraph"
+    inline = _inline(raw, parsed.starts, contents, kind, span[0] if span else 0, item=item)
+    return (
+        replace(parsed, buffer=())
+        if span is None and inline.span[0] == inline.span[1]
+        else replace(
+            parsed,
+            buffer=(),
+            inlines=(*parsed.inlines, inline),
+            blocks=(*parsed.blocks, _Block(kind, span or inline.lines, level, item, inline=inline, top_level=len(parsed.stack) == 1)),
+            stack=(*parsed.stack[:-1], (tag, len(parsed.blocks), False)),
+            items=(*parsed.items[:-1], (*parsed.items[-1], inline)) if not level and item else parsed.items,
+        )
+    )
 
 
-def _stepped(raw: bytes, parsed: _Parsed, row: tuple[object, Range], /) -> _Parsed:
+def _parse_event(raw: bytes, events: Iterator[tuple[Event, Range]], parsed: _Parsed, row: tuple[Event, Range], /) -> _Parsed:
+    if parsed.timeline is not None:
+        return parsed
     event, at = row
     start, end = at["start"], at["end"]
     key, value = next(iter(event.items())) if isinstance(event, dict) else (event, None)
-    name = value if isinstance(value, str) else next((k for k in value if isinstance(k, str)), None) if isinstance(value, dict) else None
-
-    def framed(held: _Parsed, /) -> _Parsed:
-        (tag, last, first), line = held.stack[-1], bisect_right(held.starts, start) - 1
-        match key, name, value:
-            case "End", "Item" | "BlockQuote", _:
-                return replace(held, stack=held.stack[:-1])
-            case "End", "List", _:
-                return replace(held, stack=held.stack[:-1], lists=(*held.lists, held.items[-1]), items=held.items[:-1])
-            case "End", "Table", _ if (table := held.table) is not None:
-                return replace(held, tables=(*held.tables, table), table=None)
-            case "Start", "TableHead" | "TableRow", _ if (table := held.table) is not None:
-                return replace(held, table=replace(table, rows=(*table.rows, ()), lines=(*table.lines, line)))
-            case "Start", "TableCell", _:
-                return replace(held, pending=("TableCell", "cell", (line, 0), 0, False))
-            case "Start", "Item", _:
-                return replace(held, stack=(*held.stack, ("Item", None, True)))
-            case "Start", "List" | "BlockQuote" as container, _:
-                blocks, _ = _introduced(raw, held.blocks, last if container == "List" else None)
-                return replace(held, blocks=blocks, stack=(*held.stack[:-1], (tag, None, False), (container, None, True)), items=(*held.items, ()) if container == "List" else held.items)
-            case "Start", "Heading", {"Heading": {"level": str(rank)}}:
-                return replace(
-                    held, stack=(*held.stack[:-1], (tag, None, False)), pending=("Heading", "heading", _line_span(raw, held.starts, start, end), int(rank.removeprefix("H")), tag == "Item" and first)
-                )
-            case "Start", "Heading" | "Paragraph" as opened, _:
-                return replace(held, stack=(*held.stack[:-1], (tag, None, False)), pending=(opened, "paragraph", _line_span(raw, held.starts, start, end), 0, tag == "Item" and first))
-            case ("Start", "Table" | "MetadataBlock" | "CodeBlock" | "HtmlBlock", _) | ("Rule", _, _):
-                kind: _BlockKind = _LEAF_KINDS[name] if name in _LEAF_KINDS else "fence" if isinstance(value, dict) and isinstance(value.get("CodeBlock"), dict) else "code_block"
-                span = _line_span(raw, held.starts, start, end)
-                blocks, lead = _introduced(raw, held.blocks, last if kind == "table" else None)
-                entered = replace(held, blocks=(*blocks, _Block(kind, span, starts_item=tag == "Item" and first, top_level=len(held.stack) == 1)), stack=(*held.stack[:-1], (tag, len(blocks), False)))
-                match kind, value:
-                    case "table", {"Table": tuple(alignments)}:
-                        return replace(entered, table=_Table(span, tuple(map(str, alignments)), lead))
-                    case "html_block", _ if len(held.stack) == 1 and raw[start:end].strip() == b"<!-- timeline -->":
-                        return replace(entered, timeline=span[1])
-                    case _:
-                        return replace(entered, skip=name)
-            case _ if tag == "Item":
-                return replace(held, buffer=(*held.buffer, (event, start, end)))
-            case _:
-                return held
-
-    match parsed:
-        case _Parsed(timeline=int()):
-            return parsed
-        case _Parsed(skip=str(skipped)):
-            return replace(parsed, skip=None if key == "End" and name == skipped else skipped)
-        case _Parsed(pending=(closing, *_)):
-            return _flushed(raw, parsed) if key == "End" and name == closing else replace(parsed, buffer=(*parsed.buffer, (event, start, end)))
-        case _Parsed(buffer=(_, *_)) if (key, name) in {("Rule", None), ("End", "Item")} or (key == "Start" and name in _BLOCK_STARTS):
-            return framed(_flushed(raw, parsed))
+    match value:
+        case str():
+            name = value
+        case dict():
+            name = next(iter(value))
         case _:
-            return framed(parsed)
+            name = None
+    held = _text_block(raw, parsed, parsed.buffer) if parsed.buffer and ((key, name) in {("Rule", None), ("End", "Item")} or (key == "Start" and name in _BLOCK_STARTS)) else parsed
+    tag, last, first = held.stack[-1]
+    match key, name, value:
+        case "End", "Item" | "BlockQuote", _:
+            return replace(held, stack=held.stack[:-1])
+        case "End", "List", _:
+            return replace(held, stack=held.stack[:-1], lists=(*held.lists, held.items[-1]), items=held.items[:-1])
+        case "End", "Table", _ if (table := held.table) is not None:
+            return replace(held, tables=(*held.tables, table), table=None)
+        case "Start", "TableHead" | "TableRow", _ if (table := held.table) is not None:
+            return replace(held, table=replace(table, rows=(*table.rows, ()), lines=(*table.lines, bisect_right(held.starts, start) - 1)))
+        case "End", "TableHead" | "TableRow", _:
+            return held
+        case "Start", "TableCell", _ if (table := held.table) is not None:
+            cell_end = {"End": "TableCell"}
+            contents = takewhile(lambda inner: inner[0] != cell_end, events)
+            inline = _inline(raw, held.starts, contents, "cell", bisect_right(held.starts, start) - 1)
+            return replace(held, inlines=(*held.inlines, inline), table=replace(table, rows=(*table.rows[:-1], (*table.rows[-1], inline))))
+        case "Start", "Item", _:
+            return replace(held, stack=(*held.stack, ("Item", None, True)))
+        case "Start", "List" | "BlockQuote" as container, _:
+            blocks, _ = _introduced(raw, held.blocks, last if container == "List" else None)
+            return replace(held, blocks=blocks, stack=(*held.stack[:-1], (tag, None, False), (container, None, True)), items=(*held.items, ()) if container == "List" else held.items)
+        case ("Start", "Heading", {"Heading": {"level": str(rank)}}) | ("Start", "Paragraph", str(rank)):
+            level = int(rank[1:]) if name == "Heading" else 0
+            text_end = {"End": {"Heading": rank} if level else rank}
+            contents = takewhile(lambda inner: inner[0] != text_end, events)
+            return _text_block(raw, held, contents, span=_line_span(raw, held.starts, start, end), level=level)
+        case ("Start", "Table" | "MetadataBlock" | "CodeBlock" | "HtmlBlock", _) | ("Rule", None, _):
+            kind = _LEAF_KINDS.get(name, "fence" if isinstance(value, dict) and isinstance(value.get("CodeBlock"), dict) else "code_block")
+            span = _line_span(raw, held.starts, start, end)
+            blocks, lead = _introduced(raw, held.blocks, last if kind == "table" else None)
+            entered = replace(held, blocks=(*blocks, _Block(kind, span, starts_item=tag == "Item" and first, top_level=len(held.stack) == 1)), stack=(*held.stack[:-1], (tag, len(blocks), False)))
+            match kind, value:
+                case "table", {"Table": tuple(alignments)}:
+                    return replace(entered, table=_Table(span, tuple(map(str, alignments)), lead))
+                case "html_block", _ if len(held.stack) == 1 and raw[start:end].strip() == b"<!-- timeline -->":
+                    return replace(entered, timeline=span[1])
+                case "hr", _:
+                    return entered
+                case _:
+                    block_end = {"End": value if kind == "front_matter" else leaf}
+                    next(dropwhile(lambda inner: inner[0] != block_end, events), None)
+                    return entered
+        case _ if tag == "Item":
+            return replace(held, buffer=(*held.buffer, row))
+        case _:
+            return held
 
 
 def _parse_markdown(source: str, raw: bytes, /) -> _Parsed:
     options = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_TASKLISTS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS
-    parsed = reduce(partial(_stepped, raw), pyromark.events_with_range(source, options=options), _Parsed(_line_starts(raw)))
+    events = pyromark.events_with_range(source, options=options)
+    parsed = reduce(partial(_parse_event, raw, events), events, _Parsed(_line_starts(raw)))
     limit = len(parsed.starts) if parsed.timeline is None else parsed.timeline
     references = pyromark.reference_definitions(source, options=options).values() if "]:" in source else ()
     definitions = (_Block("definition", span, top_level=True) for found in references if (span := _line_span(raw, parsed.starts, found["span"]["start"], found["span"]["end"]))[1] <= limit)
@@ -737,26 +734,17 @@ def _grammars() -> frozendict[str, _Grammar]:
 
 
 def _empty_sections(doc: _Source) -> Iterator[_Edit]:
-    texts, end = doc.texts, len(doc.texts)
-    rows = tuple(n for n in reversed(range(end)) if texts[n].strip())
+    texts = doc.texts
+    end, dividers = len(texts), {n: divider.full for n, divider in doc.dividers}
+    spans = pairwise((*(n for n, text in enumerate(texts) if text.strip()), end))
 
-    def previous(state: tuple[int, int, int], n: int) -> tuple[int, int, int]:
-        section, divider, content = state
-        match doc.lines[n].comment:
-            case _Comment(kind="divider", full=True):
-                return n, n, content
-            case _Comment(kind="divider"):
-                return section, n, content
-            case _:
-                return section, divider, n
+    def empty(run: Iterable[_Span]) -> Iterator[int]:
+        rows = tuple(run)
+        last, stop = rows[-1]
+        section = next((row for row, _ in reversed(rows) if dividers[row]), last)
+        return (n for row, after in rows if stop == end or row not in {last, section} for n in range(row, after))
 
-    following = accumulate(rows, previous, initial=(end, end, end))
-    deleted = frozenset(
-        removed
-        for (upper, n), (section, divider, content) in zip(pairwise((end, *rows)), following)
-        if (comment := doc.lines[n].comment) and comment.kind == "divider" and content >= (section if comment.full else divider)
-        for removed in range(n, upper)
-    )
+    deleted = frozenset(n for divider, run in groupby(spans, lambda span: span[0] in dividers) if divider for n in empty(run))
     trailing = takewhile(lambda n: n in deleted or not texts[n].strip(), reversed(range(end))) if deleted else ()
     return ((n, n + 1, ()) for n in deleted.union(trailing))
 
@@ -863,21 +851,19 @@ def _source(path: Path, order: frozendict[str, int], texts: tuple[str, ...], /) 
     )
 
 
-def _written(path: Path, doc: _Markdown | _Source, /) -> int:
-    path.write_text("".join(f"{t}\n" for t in doc.texts), encoding="utf-8")
-    return doc.edits
-
-
-def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tuple[_Finding, ...], int]:
+def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tuple[str, ...], int]:
     with path.open(encoding="utf-8") as file:
         texts = tuple(line.removesuffix("\n") for line in file)
     doc, found = _markdown(path, texts) if path.suffix == ".md" else _source(path, order, texts)
     origins = (*(ln.origin for ln in doc.lines), len(texts))
-    return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in found), key=lambda f: f.line)), _written(path, doc) if fix and doc.edits else doc.edits
+    ordered = sorted(((f.line if fix else origins[f.line], f) for f in found), key=lambda row: row[0])
+    if fix and doc.edits:
+        path.write_text("\n".join((*doc.texts, "")), encoding="utf-8")
+    return tuple(f"{path}:{line + 1}: {f.rule.format(subject=f.subject, limit=_COLUMNS)}\n" for line, f in ordered), doc.edits
 
 
-def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bool) -> bytes:
-    return msgspec.msgpack.encode(tuple(_lint_one(p, o, fix=fix) for p, o in items))
+def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bool) -> tuple[tuple[tuple[str, ...], int], ...]:
+    return tuple(_lint_one(p, o, fix=fix) for p, o in items)
 
 
 app = App(help=__doc__, version_flags=())
@@ -897,38 +883,49 @@ def prose(*paths: ExistingPath, fix: bool = False) -> int:
     cwd, gs = Path.cwd().resolve(), _grammars()
 
     def git(directory: Path, /, *args: str | Path) -> str:
-        return subprocess.run(("git", "-C", directory, *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+        return os.fsdecode(subprocess.run(("git", "-C", directory, *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
 
-    roots = {
-        target: next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None) for target in paths or (Path(),) for folder in ((target if target.is_dir() else target.parent).resolve(),)
-    }
-    tops = {
-        root: root if (root / ".git").is_dir() else Path(view).resolve() if (view := git(root, "rev-parse", "--show-toplevel").strip()) else None
-        for root in dict.fromkeys(root for root in roots.values() if root is not None)
-    }
+    @cache
+    def repository(directory: Path, /) -> Path | None:
+        root = git(directory, "rev-parse", "--path-format=absolute", "--show-toplevel").removesuffix("\n")
+        return Path(root) if root else None
 
-    def group(target: Path) -> tuple[str, bool]:
-        return str(root) if (root := roots[target]) is not None else "", target.is_absolute()
-
-    def sourced(root: str, group_paths: Iterable[Path], *, absolute: bool) -> Iterator[tuple[Path, Path | None]]:
-        match tops.get(Path(root)) if root else None:
+    def sourced(top: Path | None, group_paths: Iterable[Path], *, absolute: bool) -> Iterator[Path]:
+        match top:
             case None:
-                return ((p, None) for target in group_paths for p in (target.rglob("*") if target.is_dir() else (target,)))
-            case top:
-                names = git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", *(t.resolve() for t in group_paths), ":(exclude,attr:linguist-generated=true)")
-                return ((p if absolute else p.relative_to(cwd, walk_up=True), top) for name in names.split("\0") if name for p in (top / name,))
+                return (p for target in group_paths for p in (target.rglob("*") if target.is_dir() else (target,)))
+            case Path():
+                names = git(
+                    top,
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                    "--deduplicate",
+                    "--",
+                    *(f":(literal){t.resolve()}" for t in group_paths),
+                    ":(exclude,attr:linguist-generated=true)",
+                )
+                return (p if absolute else p.relative_to(cwd, walk_up=True) for name in names.split("\0") if name for p in (top / name,))
 
-    fs = {os.path.abspath(path): (path, top) for (root, absolute), selected in groupby(sorted(roots, key=group), key=group) for path, top in sourced(root, selected, absolute=absolute)}
-    order = cache(_section_order)
-    work = tuple((p, order(t) if t and p.suffix != ".md" else frozendict()) for p, t in sorted(fs.values()) if (p.suffix == ".md" or p.suffix in gs) and p.is_file() and not p.is_symlink())
+    roots = [((repository((p if p.is_dir() else p.parent).resolve()), p.is_absolute()), p) for p in paths or (Path(),)]
+    files = {
+        os.path.abspath(p): (p, top)
+        for (top, absolute), selected in groupby(sorted(roots, key=lambda row: (str(row[0][0] or ""), row[0][1])), key=lambda row: row[0])
+        for p in sourced(top, (p for _, p in selected), absolute=absolute)
+    }
+    work = tuple(
+        (p, _section_order(top) if top and p.suffix != ".md" else frozendict()) for p, top in sorted(files.values()) if (p.suffix == ".md" or p.suffix in gs) and p.is_file() and not p.is_symlink()
+    )
+    lint = partial(_lint_batch, fix=fix)
     match min(os.process_cpu_count() or 1, len(work) // 64):
-        case pool if pool < 2:
-            reports = tuple(_lint_one(p, o, fix=fix) for p, o in work)
+        case 0 | 1:
+            reports = lint(work)
         case pool:
-            dec = msgspec.msgpack.Decoder(tuple[tuple[tuple[_Finding, ...], int], ...])
-            batches = tuple(map(dec.decode, anyio.run(anyio.amap, lambda b: anyio.to_process.run_sync(partial(_lint_batch, fix=fix), b), tuple(work[i::pool] for i in range(pool)))))
+            batches = anyio.run(anyio.amap, partial(anyio.to_process.run_sync, lint), (work[i::pool] for i in range(pool)))
             reports = tuple(r for row in zip_longest(*batches) for r in row if r is not None)
-    found = [f"{p}:{f.line + 1}: {f.rule.format(subject=f.subject, limit=_COLUMNS)}\n" for (p, _), (fs, _) in zip(work, reports) for f in fs]
+    found = tuple(chain.from_iterable(fs for fs, _ in reports))
     fixable = [] if fix else [f"{p}: fixable {e}\n" for (p, _), (_, e) in zip(work, reports) if e]
     edited = sum(e for _, e in reports)
     sys.stdout.writelines((*fixable, *found, f"findings: {len(found)}, {'fixed' if fix else 'fixable'}: {edited}\n"))

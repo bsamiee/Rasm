@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from datetime import date
 from enum import StrEnum
 from functools import singledispatch
+from itertools import chain
 import os
 import reprlib
 from string import Formatter
@@ -65,7 +66,7 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
         """Returns a message template with the fault fields filled, the form a translated template takes, and a cause it names no field for as a following sentence."""
         cause = "".join(traceback.format_exception_only(self.cause, show_group=True)).rstrip() if isinstance(self.cause, BaseExceptionGroup) else self.cause
         text = template.format(subject=self.subject, member=self.member, cause=cause)
-        return text if cause is None or any(field == "cause" for _, field, _, _ in Formatter().parse(template)) else f"{text}. {cause}"
+        return text if cause is None or _references(template, "cause") else f"{text}. {cause}"
 
     @classmethod
     def of(cls, reason: StrEnum, subject: object, cause: object | None = None, /, *, member: object | None = None) -> Faults:
@@ -92,10 +93,18 @@ shown.register(type | FunctionType, lambda value: value.__qualname__)
 shown.register(date, str)
 
 
+def _references(template: str, name: str, /) -> bool:
+    return any(
+        field == name or field.startswith((f"{name}.", f"{name}[")) or (bool(spec) and _references(spec, name))
+        for _, field, spec, _ in Formatter().parse(template)
+        if field is not None and spec is not None
+    )
+
+
 def accumulated[T](results: Iterable[Outcome[T]]) -> Outcome[tuple[T, ...]]:
     """Combines results, keeping every fault in input order."""
     held = tuple(results)
-    faults = (fault for result in held if isinstance(result, Error) for fault in result.error)
+    faults = chain.from_iterable(result.error for result in held if isinstance(result, Error))
     match next(faults, None):
         case None:
             return Ok(tuple(result.ok for result in held if isinstance(result, Ok)))

@@ -124,7 +124,7 @@ def pytest_pycollect_makeitem(collector: pytest.Module | pytest.Class, name: str
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Selects the cases of the mode's window kind, which `-m` narrows and never widens, and excludes GPU-only cases without a hardware backend."""
-    windowed = config.getoption("--blender-mode").windowed
+    windowed = not bpy.app.background
     gpu = config.getoption("--blender-gpu-backend") is not None
     kept = {item: (item.get_closest_marker("blender_ui") is not None) == windowed and (gpu or item.get_closest_marker("blender_gpu") is None) for item in items}
     config.hook.pytest_deselected(items=[item for item, keep in kept.items() if not keep])
@@ -231,35 +231,24 @@ def identity(addon: ModuleType) -> Iterator[Identity]:
     addon.unregister()
     with ExitStack() as cleanup:
         cleanup.callback(addon.register)
-        with addon.register.__self__.opened() as registered:
-            yield settled(registered)
+        yield settled(cleanup.enter_context(addon.register.__self__.opened()))
 
 
 @pytest.fixture(scope="session")
 def installed(addon: ModuleType) -> Installed:
     """Returns the importer of a module by its path inside the installed extension, `catalog` or a vendored library's `rasm.blender.render` alike."""
+    package = addon.__name__
 
     def imported(name: str, /) -> ModuleType:
-        return import_module(f"{addon.__name__}.{name}")
+        return import_module(f"{package}.{name}")
 
     return imported
 
 
 @pytest.fixture
-def sampler(identity: Identity, camera_scene: bpy.types.Scene, addon: ModuleType) -> Iterator[PreviewSampler]:
+def sampler(identity: Identity, camera_scene: bpy.types.Scene) -> Iterator[PreviewSampler]:
     """Holds one compositor sampler in the same module namespace as the registered effect types."""
-    source = "rasm.blender"
-    vendored = f"{addon.__name__}.{source}"
-    path = ".render.previews.runtime"
-    try:
-        runtime = import_module(path, vendored)
-    except ModuleNotFoundError as error:
-        match error.name:
-            case str(missing) if missing == vendored or vendored.startswith(f"{missing}."):
-                runtime = import_module(path, source)
-            case _:
-                raise
-    with preview_sampler(identity, camera_scene, preview=runtime.PreviewScene()) as active:
+    with preview_sampler(identity, camera_scene) as active:
         yield active
 
 
@@ -341,10 +330,8 @@ def render_output_dir(tmp_path: Path) -> Iterator[Path]:
     out_dir.mkdir()
     preferences = bpy.context.preferences
     assert preferences is not None
-    prior = preferences.filepaths.render_output_directory
-    preferences.filepaths.render_output_directory = str(out_dir)
-    with ExitStack() as cleanup:
-        cleanup.callback(setattr, preferences.filepaths, "render_output_directory", prior)
+    with pytest.MonkeyPatch.context() as scoped:
+        scoped.setattr(preferences.filepaths, "render_output_directory", str(out_dir))
         yield out_dir
 
 

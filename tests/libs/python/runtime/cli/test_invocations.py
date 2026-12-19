@@ -58,9 +58,10 @@ _LOGS = msgspec.json.Decoder(_LogEntry)
 )
 def test_output_dir_routes_media_and_log_but_leaves_per_user_defaults(kind: Folder, default: Callable[[PlatformDirsABC], Path], output: str | None) -> None:
     """Per-user folders default to platformdirs and only output folders reroute under an expanded output path."""
-    expected = default(PlatformDirs("probe-tool", appauthor=False))
-    assert Settings().folder(kind, "probe-tool") == expected
-    assert Settings(output_dir=Path("~/rasm-probe-out")).folder(kind, "probe-tool") == (expected if output is None else Path("~/rasm-probe-out").expanduser() / output)
+    tool, root = "probe-tool", Path("~/probe-out")
+    expected = default(PlatformDirs(tool, appauthor=False))
+    assert Settings().folder(kind, tool) == expected
+    assert Settings(output_dir=root).folder(kind, tool) == (expected if output is None else root.expanduser() / output)
 
 
 @pytest.mark.parametrize(
@@ -89,7 +90,7 @@ def test_invocation_runs_sync_and_async_commands_with_injected_folders(probe_app
     assert exited_with.value.code == 0
     captured = capfd.readouterr()
     assert not captured.err
-    assert msgspec.json.Decoder(_Payload).decode_lines(captured.out) == [_Payload(label=label, folder=str(expected))]
+    assert msgspec.json.Decoder(dict[str, str]).decode_lines(captured.out) == [{"label": label, "folder": str(expected)}]
     assert isinstance(span, ReadableSpan)
     assert (span.name, span.status.status_code) == (f"probe {command}", StatusCode.UNSET)
     records = _LOGS.decode_lines((output / "log" / "probe.log").read_bytes())
@@ -121,7 +122,9 @@ def test_refused_invocation_records_span_error_logs_faults_and_exits_with_sysexi
 
 def test_stderr_log_target_writes_json_entries_to_stderr_without_creating_log_file(probe_app: App, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     """`log_target='stderr'` streams structured JSON entries to stderr and creates no log file on disk."""
-    settings = Settings(output_dir=tmp_path / "out", log_target="stderr")
+    output = tmp_path / "out"
+    output.touch()
+    settings = Settings(output_dir=output, log_target="stderr")
     with invoked(probe_app, ("--unknown-token",), settings) as invocation:
         span = invocation.span
         with pytest.raises(SystemExit) as exited_with:
@@ -129,7 +132,7 @@ def test_stderr_log_target_writes_json_entries_to_stderr_without_creating_log_fi
     assert exited_with.value.code == 0
     assert isinstance(span, ReadableSpan)
     assert span.name == "probe"
-    assert not (tmp_path / "out" / "log" / "probe.log").exists()
+    assert output.is_file()
     captured = capfd.readouterr()
     assert not captured.out
     lines = _LOGS.decode_lines(captured.err)
@@ -179,8 +182,8 @@ def probe_app() -> App:
     app = App(name="probe", version="2.4.0")
 
     @app.command
-    def emit(label: str, *, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[_Payload]:
-        return Ok(_Payload(label=label, folder=str(cache)))
+    def emit(label: str, suffix: str = "", cache: Annotated[Path, Parameter(parse=False)] = Path(), /) -> Outcome[_Payload]:
+        return Ok(_Payload(label=label + suffix, folder=str(cache)))
 
     @app.command
     async def fetch(label: str, *, image: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[_Payload, ...]]:

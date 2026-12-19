@@ -6,7 +6,6 @@ from typing import override
 
 import bpy
 from expression import Ok
-from expression.collections import seq
 import pytest
 
 from rasm.blender.nodes.sockets import new_group
@@ -15,8 +14,9 @@ from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry
 from rasm.blender.render.compositor.inputs import GraphInputs
 from rasm.blender.render.compositor.layers import LayerStack, RenderPass, StackLayer
-from rasm.blender.render.compositor.stack_editor import LayerStackExtension
+from rasm.blender.render.compositor.stack_editor import LayerStackExtension, VIEW
 from rasm.blender.render.compositor.stacks import LayerStackService
+from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import Registered
 from rasm.blender_host.telemetry import datablock_counts
@@ -62,10 +62,12 @@ def _offered() -> OfferedEffects:
 
 @pytest.fixture(params=[pytest.param(1, id="layers=1"), pytest.param(32, id="layers=32")])
 def stack(request: pytest.FixtureRequest, registered: Registered, scene: bpy.types.Scene) -> tuple[LayerStackService, bpy.types.NodeTree, LayerStack]:
-    """Holds layer storage in a detached native group while row edits schedule refreshes of attached scene graphs."""
+    """Registers the stack's native storage without scheduling scene edits for the detached group."""
     offered = _offered()
     extension = LayerStackExtension(rows=offered)
-    service = settled(extension.bound(registered((offered, extension))))
+    layered = extension.layered
+    storage = Attachment(key=layered.key, form=layered.form, owner=layered.owner)
+    service = settled(extension.bound(registered((storage, VIEW))))
     view = scene.view_layers[0].name
     record = LayerStack(tuple(StackLayer(f"layer_{index}", f"Layer {index:02d}", RenderPass(layer=view), (Entry(_Grade(gain=1.0 + index * 0.05)),)) for index in range(1, request.param + 1)))
     return service, settled(new_group(bpy.types.CompositorNodeTree, "Layer Storage")), record
@@ -90,8 +92,10 @@ def test_layer_stack_written(benchmark: BenchmarkFixture, stack: tuple[LayerStac
     """Measures the store of every layer's structure and the native row order of a full stack, the empty stack written in setup."""
     service, tree, record = stack
     before = datablock_counts()
+    write = partial(service.written, tree)
+    empty = LayerStack()
 
-    benchmark.pedantic(lambda: settled(service.written(tree, record)), setup=lambda: settled(service.written(tree, LayerStack())), rounds=_ROUNDS, warmup_rounds=1)
+    benchmark.pedantic(lambda: settled(write(record)), setup=lambda: settled(write(empty)), rounds=_ROUNDS, warmup_rounds=1)
     assert settled(service.read(tree)) == record
     assert datablock_counts() == before
     benchmark.extra_info["digest"] = digest_node_tree(tree)
@@ -104,19 +108,18 @@ def test_offered_effects_placed(benchmark: BenchmarkFixture, registered: Registe
     active = registered((offered,))
     grade, finish = offered.rows
     scene.render.use_compositing = True
-    held = tuple(settled(offered.placed(active, scene, grade, Entry(_Grade(gain=1.0 + index * 0.05)))).name for index in range(effects))
-    last = settled(offered.placed(active, scene, finish, Entry(_Finish()))).name
+    place = partial(offered.placed, active, scene)
+    held = tuple(settled(place(grade, Entry(_Grade(gain=1.0 + index * 0.05)))).name for index in range(effects))
+    last = settled(place(finish, Entry(_Finish()))).name
     retained = frozenset((*held, last))
     before = datablock_counts()
+    record = Entry(_Grade(gain=0.5))
 
     def emptied() -> None:
-
-        def remove(name: str, /) -> None:
+        for name in (item.entry.name for item in offered.owned(active, scene) if item.entry.name not in retained):
             settled(offered.removed(active, scene, name))
 
-        seq.iter(remove)(item.entry.name for item in offered.owned(active, scene) if item.entry.name not in retained)
-
-    placed = benchmark.pedantic(lambda: settled(offered.placed(active, scene, grade, Entry(_Grade(gain=0.5)))).name, setup=emptied, rounds=_ROUNDS, warmup_rounds=1)
+    placed = benchmark.pedantic(lambda: settled(place(grade, record)).name, setup=emptied, rounds=_ROUNDS, warmup_rounds=1)
     names = tuple(item.entry.name for item in offered.owned(active, scene))
     assert names == (*held, placed, last)
     emptied()

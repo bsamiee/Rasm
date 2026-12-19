@@ -130,13 +130,10 @@ def test_tree_joined_and_merged_enforce_asymmetric_precedence() -> None:
 @given(target=_trees(), source=_trees())
 def test_transfer_updates_only_shared_owners_and_shared_value_names(target: Tree[int, str, str], source: Tree[int, str, str]) -> None:
     """`transfer(target, source)` never adds or deletes owners, children, or unshared value keys, updating solely values whose owner and field name exist in both trees."""
-    edits = transfer(target, source)
-    result = merge(target, edits)
-
-    source_owners = source.owners
-    assert _canonical(result) == (
+    source_values = {key: owner.values for key, owner in source.rows}
+    assert _canonical(merge(target, transfer(target, source))) == (
         target.roots,
-        {key: ({name: source_owners.get(key, Owner[int, str, str]()).values.get(name, value) for name, value in owner.rows}, owner.children) for key, owner in target.rows},
+        {key: ({name: source_values.get(key, {}).get(name, value) for name, value in owner.rows}, owner.children) for key, owner in target.rows},
     )
 
 
@@ -151,24 +148,13 @@ def test_revert_undoes_untouched_applied_values_while_preserving_post_apply_user
     """`revert(current, applied)` restores prior values strictly where `current` still equals `applied.after` and leaves every post-apply user edit intact."""
     applied = transfer(before, source)
     after = merge(before, applied)
-    applied_by_key = {edit.key: edit for edit in applied}
-
-    current_rows = tuple(
-        (key, Owner(rows=tuple((dict(owner.values) | {name: val for name, val in user_edits.get(key, {}).items() if name in owner.values}).items()), children=owner.children))
-        for key, owner in after.rows
+    current = Tree(
+        roots=after.roots, rows=tuple((key, Owner(rows=tuple((name, user_edits.get(key, {}).get(name, value)) for name, value in owner.rows), children=owner.children)) for key, owner in after.rows)
     )
-    current = Tree(roots=after.roots, rows=current_rows)
 
-    reverted = merge(current, revert(current, applied))
-    assert _canonical(reverted) == (
+    assert _canonical(merge(current, revert(current, applied))) == (
         current.roots,
-        {
-            key: (
-                {name: edit.before[name] if (edit := applied_by_key.get(key)) is not None and name in edit.after and value == edit.after[name] else value for name, value in owner.rows},
-                owner.children,
-            )
-            for key, owner in current.rows
-        },
+        {key: (dict(before.owners[key].values) | {name: value for name, value in owner.rows if value != after.owners[key].values[name]}, owner.children) for key, owner in current.rows},
     )
 
 
@@ -196,20 +182,22 @@ def test_reached_walks_dfs_preorder_deduplicating_diamonds_cycles_and_duplicate_
 def test_reached_matches_exact_graph_reachability_without_duplicates(size: int, data: strategies.DataObject) -> None:
     """On arbitrary directed graphs with cycles and self-loops, `reached` visits the exact transitive closure of `seeds` with zero duplicates."""
     nodes = tuple(range(size))
-    edges = {node: tuple(data.draw(strategies.lists(strategies.sampled_from(nodes), max_size=4))) for node in nodes} if nodes else {}
-    seeds = tuple(data.draw(strategies.lists(strategies.sampled_from(nodes), max_size=4))) if nodes else ()
+    neighbors = strategies.lists(strategies.sampled_from(nodes), max_size=4).map(tuple) if nodes else strategies.just(())
+    edges = {node: data.draw(neighbors) for node in nodes}
+    seeds = data.draw(neighbors)
 
-    walked = reached(seeds, lambda node: edges[node])
-    assert len(walked) == len(frozenset(walked))
+    walked = reached(seeds, edges.__getitem__)
+    visited = frozenset(walked)
+    assert len(walked) == len(visited)
 
     closure = reduce(lambda known, _: known | frozenset(neighbor for node in known for neighbor in edges[node]), nodes, frozenset(seeds))
-    assert frozenset(walked) == closure
+    assert visited == closure
 
 
 def test_reached_handles_chain_deeper_than_twice_recursion_limit() -> None:
     """`reached` walks chains deeper than `2 * sys.getrecursionlimit()` iteratively without hitting `RecursionError`."""
     depth = 2 * sys.getrecursionlimit() + 50
-    walked = reached((0,), lambda node: (node + 1,) if node + 1 < depth else ())
+    walked = reached((0,), lambda node: range(node + 1, min(node + 2, depth)))
     assert tuple(walked) == tuple(range(depth))
 
 
@@ -217,8 +205,8 @@ def test_reached_handles_chain_deeper_than_twice_recursion_limit() -> None:
 
 
 @pytest.fixture
-def owner_pair() -> tuple[Tree[int, str, str], Tree[int, str, str]]:
-    """Returns a 1,000-owner tree of four children each and its edit raising every fourth value and reversing every fourth sibling order, merged once so every codec and type cache is warm before memray traces."""
+def edited_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]]:
+    """Builds the 1,000-owner trees and the expected projection, warming diff and merge before tracing."""
     keys = tuple(f"n{index:04d}" for index in range(1000))
     rows = tuple((index, key, keys[index * 4 + 1 : index * 4 + 5]) for index, key in enumerate(keys))
     before = Tree(roots=keys[:1], rows=tuple((key, Owner(rows=(("a", index),), children=children)) for index, key, children in rows))
@@ -227,11 +215,13 @@ def owner_pair() -> tuple[Tree[int, str, str], Tree[int, str, str]]:
         rows=tuple((key, Owner(rows=(("a", index + 1),), children=children[::-1]) if index % 4 == 0 else Owner(rows=(("a", index),), children=children)) for index, key, children in rows),
     )
     merge(before, diff(before, after))
-    return before, after
+    return before, after, _canonical(after)
 
 
-def test_tree_diff_and_merge_stay_bounded_and_keep_nothing(owner_pair: tuple[Tree[int, str, str], Tree[int, str, str]], repeats: int) -> None:
+def test_tree_diff_and_merge_stay_bounded_and_keep_nothing(
+    edited_trees: tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]], repeats: int
+) -> None:
     """Repeated `diff` and `merge` of an edited tree peak under 12 MB and keep no native or Python allocation and no object past each rebuilt tree."""
-    before, after = owner_pair
-    assert all(_canonical(merge(before, diff(before, after))) == expected for expected in (_canonical(after),) for _ in range(repeats))
+    before, after, expected = edited_trees
+    assert all(_canonical(merge(before, diff(before, after))) == expected for _ in range(repeats))
     clear_type_lookup_cache()

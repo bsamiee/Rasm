@@ -101,21 +101,23 @@ def _fitted(source: str, start: int, end: int, text: str, /) -> _Part:
     return next((part for part in (*parts, wrapped) if shape is not None and _shape(_spliced(source, (part,))) == shape), parts[-1])
 
 
+def dotted(node: ast.AST, /, *, context: type[ast.expr_context] = ast.expr_context) -> str:
+    """Names a bare reference or attribute path in the requested syntax context."""
+    match node:
+        case ast.Name(id=name, ctx=held) if isinstance(held, context):
+            return name
+        case ast.Attribute(value=owner, attr=name, ctx=held) if isinstance(held, context) and (head := dotted(owner, context=context)):
+            return f"{head}.{name}"
+        case _:
+            return ""
+
+
 def rendered(template: str, values: Mapping[str, str], /) -> str:
     """Substitutes syntax nodes for captures and qualified declarations."""
 
-    def dotted(node: ast.AST) -> str | None:
-        match node:
-            case ast.Name(id=name):
-                return name
-            case ast.Attribute(value=owner, attr=name) if (head := dotted(owner)) is not None:
-                return f"{head}.{name}"
-            case _:
-                return None
-
     def parts(node: ast.AST) -> Iterable[_Part]:
         match node:
-            case ast.Name() | ast.Attribute() if (name := dotted(node)) is not None and name in values:
+            case ast.Name() | ast.Attribute() if (name := dotted(node)) and name in values:
                 return (_fitted(template, *source.span(node), values[name]),)
             case _:
                 return chain.from_iterable(map(parts, ast.iter_child_nodes(node)))
@@ -207,4 +209,4 @@ def applied(text: str, changes: Iterable[tuple[Edit, ...]], /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("Edit", "Source", "applied", "rendered")
+__all__ = ("Edit", "Source", "applied", "dotted", "rendered")

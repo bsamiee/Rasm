@@ -39,7 +39,7 @@ from rasm.blender_host.bootstrap import Bootstrap
 
 
 class RunMode(StrEnum):
-    """Execution mode selecting Blender windowing, measurement, collected cases, and the session deadline."""
+    """Execution mode selecting Blender windowing, measurement, and the session deadline."""
 
     HEADLESS = auto()
     UI = auto()
@@ -48,7 +48,7 @@ class RunMode(StrEnum):
 
     @property
     def windowed(self) -> bool:
-        """Whether Blender opens a window, which selects the `blender_ui` cases."""
+        """Whether to launch Blender with a window."""
         return self in {RunMode.UI, RunMode.VIEWPORT}
 
     @property
@@ -59,13 +59,10 @@ class RunMode(StrEnum):
     @property
     def window(self) -> tuple[str, ...]:
         """Blender startup arguments for this mode's window and audio."""
-        match self:
-            case RunMode.HEADLESS | RunMode.BENCH:
-                return ("--background",)
-            case RunMode.UI:
-                return ("--enable-event-simulate", "--no-window-focus", "-noaudio")
-            case RunMode.VIEWPORT:
-                return ("--no-window-focus", "-noaudio")
+        if not self.windowed:
+            return ("--background",)
+        simulation = ("--enable-event-simulate",) if self is RunMode.UI else ()
+        return (*simulation, "--no-window-focus", "-noaudio")
 
     @property
     def deadline(self) -> int:
@@ -406,7 +403,7 @@ def run_blender_pytest(
                 install_ns=launched - install_started if installation is not None else None,
                 expected_build=expected,
                 test_dependencies=test_dependencies,
-                gpu_backend=gpu_backend,
+                gpu_backend=gpu_backend.value if gpu_backend is not None else None,
             )
             command = (
                 *startup,

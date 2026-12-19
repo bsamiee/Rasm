@@ -1,6 +1,7 @@
 """Memfile edits and native blend-file I/O with the extension handlers installed."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 
@@ -57,7 +58,7 @@ def test_blend_io(benchmark: BenchmarkFixture, blend: Path, *, save: bool) -> No
     "parts", [pytest.param((0,), id="edit=transform"), pytest.param((1,), id="edit=shared-mesh"), pytest.param((2,), id="edit=id-property"), pytest.param((0, 1, 2), id="edit=mixed")]
 )
 @pytest.mark.parametrize("step", ["push", "undo", "redo"])
-def test_memfile_step(benchmark: BenchmarkFixture, request: pytest.FixtureRequest, scene: bpy.types.Scene, parts: tuple[int, ...], step: str) -> None:
+def test_memfile_step(benchmark: BenchmarkFixture, scene: bpy.types.Scene, parts: tuple[int, ...], step: str) -> None:
     """Measure each native memfile operation independently over one untimed scene edit."""
     root, *_, last = build_instanced_field(scene, object_count=5000, mesh_cuts=91, idprop_count=100_000)
     mesh = root.data
@@ -77,10 +78,11 @@ def test_memfile_step(benchmark: BenchmarkFixture, request: pytest.FixtureReques
         bpy.data.objects[first_name]["bench_payload"]["k00000"] = 10.0
 
     operations: tuple[Callable[[], None], ...] = (move, lift, annotate)
+    selected = tuple(operations[part] for part in parts)
 
     def edit() -> None:
-        for part in parts:
-            operations[part]()
+        for operation in selected:
+            operation()
 
     push = partial(bpy.ops.ed.undo_push, message="Edit")
     undo, redo = bpy.ops.ed.undo, bpy.ops.ed.redo
@@ -96,12 +98,13 @@ def test_memfile_step(benchmark: BenchmarkFixture, request: pytest.FixtureReques
     assert bpy.ops.ed.undo_push(message="Initial") == {"FINISHED"}
     match step:
         case "push":
-            assert benchmark.pedantic(push, setup=edit, teardown=restore, rounds=10, warmup_rounds=1) == {"FINISHED"}
-            match request.config.getoption("benchmark_disable"):
-                case True:
-                    restore()
-                case _:
-                    pass
+            with ExitStack() as round_state:
+
+                def prepared() -> None:
+                    edit()
+                    round_state.callback(restore)
+
+                assert benchmark.pedantic(push, setup=prepared, teardown=round_state.close, rounds=10, warmup_rounds=1) == {"FINISHED"}
         case "undo":
             assert benchmark.pedantic(undo, setup=prepare_undo, rounds=10, warmup_rounds=1) == {"FINISHED"}
         case _:

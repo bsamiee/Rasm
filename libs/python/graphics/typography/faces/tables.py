@@ -27,18 +27,21 @@ class Header(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def read(cls, font: TTFont, /) -> Self:
         """Reads each field from its owning OpenType table."""
-        head, hhea, os2, post = font["head"], font["hhea"], font["OS/2"], font["post"]
-        return cls(
-            units_per_em=head.unitsPerEm,
-            created=head.created,
-            font_revision=head.fontRevision,
-            lowest_rec_ppem=head.lowestRecPPEM,
-            ascent=hhea.ascent,
-            descent=hhea.descent,
-            line_gap=hhea.lineGap,
-            caret_offset=hhea.caretOffset,
-            ach_vend_id=os2.achVendID,
-            us_win_ascent=os2.usWinAscent,
-            us_win_descent=os2.usWinDescent,
-            italic_angle=post.italicAngle,
+        head, hhea, os2, post = (vars(font[tag]) for tag in ("head", "hhea", "OS/2", "post"))
+        return msgspec.convert(
+            {
+                "units_per_em": head["unitsPerEm"],
+                "created": head["created"],
+                "font_revision": head["fontRevision"],
+                "lowest_rec_ppem": head["lowestRecPPEM"],
+                "ascent": hhea["ascent"],
+                "descent": hhea["descent"],
+                "line_gap": hhea["lineGap"],
+                "caret_offset": hhea["caretOffset"],
+                "ach_vend_id": os2["achVendID"],
+                "us_win_ascent": os2["usWinAscent"],
+                "us_win_descent": os2["usWinDescent"],
+                "italic_angle": post["italicAngle"],
+            },
+            type=cls,
         )

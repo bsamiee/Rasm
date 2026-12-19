@@ -39,17 +39,19 @@ _CONTEXTUAL_LOOKUPS = (
     (
         '<LookupType value="6"/><LookupFlag value="0"/><ChainContextSubst index="0" Format="1">'
         '<Coverage><Glyph value="a"/></Coverage><ChainSubRuleSet index="0"><ChainSubRule index="0">'
-        f'<Backtrack index="0" value="c"/><LookAhead index="0" value="b"/>{_SUB_REC}</ChainSubRule></ChainSubRuleSet></ChainContextSubst>'
+        f'<Backtrack index="0" value="c"/><Backtrack index="1" value="b"/><LookAhead index="0" value="b"/>{_SUB_REC}</ChainSubRule></ChainSubRuleSet></ChainContextSubst>'
     ),
     (
         '<LookupType value="6"/><LookupFlag value="0"/><ChainContextSubst index="0" Format="2">'
-        '<Coverage><Glyph value="a"/></Coverage><BacktrackClassDef><ClassDef glyph="c" class="1"/></BacktrackClassDef>'
+        '<Coverage><Glyph value="a"/></Coverage><BacktrackClassDef><ClassDef glyph="c" class="1"/><ClassDef glyph="b" class="2"/></BacktrackClassDef>'
         '<InputClassDef><ClassDef glyph="a" class="1"/></InputClassDef><LookAheadClassDef><ClassDef glyph="b" class="1"/></LookAheadClassDef>'
-        f'<ChainSubClassSet index="0" empty="1"/><ChainSubClassSet index="1"><ChainSubClassRule index="0"><Backtrack index="0" value="1"/><LookAhead index="0" value="1"/>{_SUB_REC}</ChainSubClassRule></ChainSubClassSet></ChainContextSubst>'
+        '<ChainSubClassSet index="0" empty="1"/><ChainSubClassSet index="1"><ChainSubClassRule index="0">'
+        f'<Backtrack index="0" value="1"/><Backtrack index="1" value="2"/><LookAhead index="0" value="1"/>{_SUB_REC}</ChainSubClassRule></ChainSubClassSet></ChainContextSubst>'
     ),
     (
         '<LookupType value="6"/><LookupFlag value="0"/><ChainContextSubst index="0" Format="3">'
-        f'<BacktrackCoverage index="0"><Glyph value="c"/></BacktrackCoverage><InputCoverage index="0"><Glyph value="a"/></InputCoverage><LookAheadCoverage index="0"><Glyph value="b"/></LookAheadCoverage>{_SUB_REC}</ChainContextSubst>'
+        '<BacktrackCoverage index="0"><Glyph value="c"/></BacktrackCoverage><BacktrackCoverage index="1"><Glyph value="b"/></BacktrackCoverage>'
+        f'<InputCoverage index="0"><Glyph value="a"/></InputCoverage><LookAheadCoverage index="0"><Glyph value="b"/></LookAheadCoverage>{_SUB_REC}</ChainContextSubst>'
     ),
 )
 
@@ -177,7 +179,7 @@ def test_imported_refuses_corrupt_bytes_as_unreadable(payload: bytes) -> None:
 
 def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None:
     """`imported` decodes `ContextSubst` and `ChainContextSubst` formats 1, 2, and 3 into `Contextual` rules with backtrack reversed and nested lookups attached."""
-    feature_refs = "".join(f'<LookupListIndex index="{idx}" value="{idx + 1}"/>' for idx in range(6))
+    feature_refs = "".join(f'<LookupListIndex index="{idx}" value="{idx + 1}"/>' for idx, _ in enumerate(_CONTEXTUAL_LOOKUPS[1:]))
     lookups = "".join(f'<Lookup index="{idx}">{body}</Lookup>' for idx, body in enumerate(_CONTEXTUAL_LOOKUPS))
     gsub_xml = (
         f'<ttFont><GSUB><Version value="0x00010000"/>'
@@ -185,18 +187,19 @@ def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None
         f'<FeatureList><FeatureRecord index="0"><FeatureTag value="calt"/><Feature>{feature_refs}</Feature></FeatureRecord></FeatureList>'
         f"<LookupList>{lookups}</LookupList></GSUB></ttFont>"
     ).encode()
-    rect = ((0, 0, 100, 100),)
-    tt = TTFont(BytesIO(draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect), "d": (300, rect)}, cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"})))
-    tt.importXML(BytesIO(gsub_xml))
-    out = BytesIO()
-    tt.save(out)
-    source = settled(imported(out.getvalue(), NASKH, frozendict()))
+    data = draw_ttf(dict.fromkeys("abcd", (300, ((0, 0, 100, 100),))), cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"})
+    with TTFont(BytesIO(data)) as font, BytesIO(gsub_xml) as layout, BytesIO() as compiled:
+        font.importXML(layout)
+        font.save(compiled)
+        source = settled(imported(compiled.getvalue(), NASKH, frozendict()))
 
-    contextuals = tuple(lookup for lookup in source.lookups if isinstance(lookup, Contextual))
-    assert len(contextuals) == 6
-    assert all(len(lookup.rules) == 1 for lookup in contextuals)
-    assert all(isinstance(lookup.rules[0].input[0][1][0], Single) and lookup.rules[0].input[0][1][0].mapping["uni0627"] == "uni0627.alt0" for lookup in contextuals)
-    assert all(lookup.rules[0].backtrack == (("uni062A",),) and lookup.rules[0].lookahead == (("uni0628",),) for lookup in contextuals[3:])
+    contextuals = tuple(lookup.rules for lookup in source.lookups if isinstance(lookup, Contextual))
+    assert tuple(map(len, contextuals)) == (1,) * 6
+    chains = tuple(*rules for rules in contextuals)
+    alef, beh, teh = ("uni0627",), ("uni0628",), ("uni062A",)
+    assert tuple((rule.backtrack, tuple(names for names, _ in rule.input), rule.lookahead) for rule in chains) == (*(((), (alef, beh), ()),) * 3, *(((beh, teh), (alef,), (beh,)),) * 3)
+    assert tuple(tuple(len(applied) for _, applied in rule.input) for rule in chains) == ((1, 0),) * 3 + ((1,),) * 3
+    assert all(isinstance(nested, Single) and tuple(nested.mapping.items()) == (("uni0627", "uni0627.alt0"),) for rule in chains for nested in rule.input[0][1])
 
 
 @pytest.mark.parametrize(

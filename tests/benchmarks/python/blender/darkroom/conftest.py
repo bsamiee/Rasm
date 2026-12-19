@@ -3,7 +3,6 @@
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
-from types import ModuleType
 
 import bpy
 from numpy import float32
@@ -18,6 +17,7 @@ from rasm.blender.render.previews.tiles import EffectTiles
 from rasm.blender.render.sessions.execution import RenderCall
 from rasm.blender.render.sessions.staging import StagedRender
 from rasm.blender_host.pixels import read_exr
+from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import effect_placement, EffectPlacement, preview_sampler, PreviewSampler
 from rasm.testing.outcomes import settled
 
@@ -25,29 +25,38 @@ from rasm.testing.outcomes import settled
 
 
 @pytest.fixture(scope="session")
-def offered(installed: Callable[[str], ModuleType]) -> OfferedEffects:
-    """Returns the installed catalog's effect definitions and placement service."""
+def offered(installed: Installed) -> OfferedEffects:
+    """Returns the installed effect catalog."""
     rows: OfferedEffects = installed("catalog").effect_chain.rows
     return rows
 
 
-@pytest.fixture
-def place(installed: Callable[[str], ModuleType], offered: OfferedEffects, identity: Identity) -> EffectPlacement:
+@pytest.fixture(scope="session")
+def place(installed: Installed, offered: OfferedEffects, identity: Identity) -> EffectPlacement:
     """Binds effect placement to the installed registration."""
     return effect_placement(installed, identity, offered)
 
 
-@pytest.fixture
-def studio_grade(installed: Callable[[str], ModuleType], place: EffectPlacement, camera_scene: bpy.types.Scene) -> Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]]:
-    """Returns the exposure, glare and primary grade shared by the two studio renders."""
+@pytest.fixture(scope="session")
+def exposed(installed: Installed, place: EffectPlacement) -> Callable[[bpy.types.Scene, float], bpy.types.SceneCompositorEffect]:
+    """Places the installed exposure with a caller's scene-linear gain in stops."""
     exposure = installed("effects.grade.exposure")
-    effects = (installed("effects.optics.glare").glare, installed("effects.grade.primary").primary)
-    placed = partial(place, camera_scene)
-    return lambda: (placed(exposure.exposure, values={exposure.STOPS.key: 0.5}), *map(placed, effects))
+    effect, key = exposure.exposure, exposure.STOPS.key
+    return lambda scene, stops: place(scene, effect, values={key: stops})
 
 
 @pytest.fixture
-def render_studio(installed: Callable[[str], ModuleType], identity: Identity, camera_scene: bpy.types.Scene) -> Callable[[], frozenset[str]]:
+def studio_grade(
+    exposed: Callable[[bpy.types.Scene, float], bpy.types.SceneCompositorEffect], offered: OfferedEffects, place: EffectPlacement, camera_scene: bpy.types.Scene
+) -> Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]]:
+    """Returns the exposure, glare and primary grade shared by the studio renders."""
+    placed = partial(place, camera_scene)
+    effects = (offered.keyed["glare"], offered.keyed["primary"])
+    return lambda: (exposed(camera_scene, 0.5), *map(placed, effects))
+
+
+@pytest.fixture
+def render_studio(installed: Installed, identity: Identity, camera_scene: bpy.types.Scene) -> Callable[[], frozenset[str]]:
     """Binds a still render using the installed catalog's staged renderer."""
     render: StagedRender = installed("catalog").effect_chain.render
     call: RenderCall = installed("rasm.blender.render.sessions.execution").RenderCall(review=False)
@@ -57,25 +66,27 @@ def render_studio(installed: Callable[[str], ModuleType], identity: Identity, ca
 @pytest.fixture
 def capture_exr(camera_scene: bpy.types.Scene, tmp_path: Path) -> Callable[[], NDArray[float32]]:
     """Read the staged render in scene-linear color through Blender's native EXR writer."""
+    camera_scene.render.image_settings.file_format = "OPEN_EXR"
     path = tmp_path / "studio.exr"
 
     def capture() -> NDArray[float32]:
-        image = next(image for image in bpy.data.images if image.type == "RENDER_RESULT")
+        image = camera_scene.render_image
+        assert image is not None
         image.save_render(str(path), scene=camera_scene)
         return read_exr(path)
 
     return capture
 
 
-@pytest.fixture
-def tiles(installed: Callable[[str], ModuleType]) -> EffectTiles:
+@pytest.fixture(scope="session")
+def tiles(installed: Installed) -> EffectTiles:
     """Returns the catalog's tile renderer and its preview scene."""
     service: EffectTiles = installed("catalog").effect_chain.tiles
     return service
 
 
 @pytest.fixture
-def stacks(installed: Callable[[str], ModuleType], identity: Identity) -> LayerStackService:
+def stacks(installed: Installed, identity: Identity) -> LayerStackService:
     """Binds the catalog's layer stacks for the installed extension."""
     extension: LayerStackExtension = installed("catalog").effect_chain.stacks
     return settled(extension.bound(identity))

@@ -2,11 +2,10 @@
 
 __lazy_modules__ = ("memray",)
 
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from contextvars import ContextVar
 import ctypes
-import errno
 from functools import cache, wraps
 import gc
 import hashlib
@@ -15,7 +14,6 @@ from io import DEFAULT_BUFFER_SIZE
 import operator
 import os
 from pathlib import Path
-from shutil import which
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -30,6 +28,7 @@ import pytest_benchmark.session
 
 if sys.platform != "win32":
     import memray
+    from pytest_memray.utils import value_or_ini
 
 if TYPE_CHECKING:
     from pytest_memray.marks import Stack
@@ -374,12 +373,8 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
             raise ValueError("A process measurement requires an executable and its argument sequence")
         case _:
             executable = command[0]
-    windows = sys.platform == "win32"
-    resolved = None if windows else which(executable, path=os.pathsep.join(os.get_exec_path(env)))
-    if not windows and resolved is None:
-        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), executable)
     with TemporaryFile() as errors:
-        with subprocess.Popen(command, executable=resolved, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors, close_fds=windows, restore_signals=windows) as child:
+        with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors) as child:
             if sys.platform == "win32":
                 code, metrics = child.wait(), {}
             else:
@@ -431,19 +426,15 @@ def pytest_addoption(pluginmanager: pytest.PytestPluginManager) -> None:
     pluginmanager.load_setuptools_entrypoints("pytest11", name="memray")
 
 
-def _tracked(config: pytest.Config, /) -> bool:
-    return config.pluginmanager.has_plugin("memray_manager") and bool(config.getoption("memray") or config.getini("memray"))
-
-
-def _memory_profiled(item: pytest.Function, /) -> bool:
-    return _tracked(item.config) or (item.config.pluginmanager.has_plugin("memray_manager") and any(map(item.get_closest_marker, _BUDGETS)))
+def _tracked(config: pytest.Config, /, *, markers: Iterable[pytest.Mark] = ()) -> bool:
+    return sys.platform != "win32" and config.pluginmanager.has_plugin("memray_manager") and (bool(value_or_ini(config, "memray")) or any(mark.name in _BUDGETS for mark in markers))
 
 
 def _measuring(module: pytest.Module, /) -> bool:
     config = module.config
     match config.pluginmanager.get_plugin("pytest-benchmark"):
         case pytest_benchmark.session.BenchmarkSession(skip=False) as session:
-            return _tracked(config) or bool(
+            timing = bool(
                 module.path.match("bench_*.py")
                 or session.only
                 or session.json
@@ -454,7 +445,8 @@ def _measuring(module: pytest.Module, /) -> bool:
                 or config.getoption("benchmark_enable")
             )
         case _:
-            return _tracked(config)
+            timing = False
+    return timing or _tracked(config)
 
 
 def _measured(item: pytest.Item, /) -> bool:
@@ -464,7 +456,7 @@ def _measured(item: pytest.Item, /) -> bool:
         case _, pytest_benchmark.session.BenchmarkSession(only=True):
             return False
         case pytest.Function(), _:
-            return _memory_profiled(item)
+            return _tracked(item.config, markers=item.iter_markers())
         case _:
             return False
 
@@ -495,7 +487,7 @@ def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> Generator[None, object, o
     benchmark = pyfuncitem.funcargs.get("benchmark")
     with ExitStack() as cleanup:
         cleanup.callback(_SAMPLING.reset, _SAMPLING.set(not isinstance(benchmark, pytest_benchmark.fixture.BenchmarkFixture) or benchmark.enabled))
-        cleanup.callback(_MEMRAY_TRACKING.reset, _MEMRAY_TRACKING.set(_memory_profiled(pyfuncitem)))
+        cleanup.callback(_MEMRAY_TRACKING.reset, _MEMRAY_TRACKING.set(_tracked(pyfuncitem.config, markers=pyfuncitem.iter_markers())))
         return (yield)
 
 

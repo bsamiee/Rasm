@@ -2,7 +2,8 @@
 
 from collections import UserDict
 from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
+from copy import copy
 from datetime import datetime, UTC
 from functools import partial
 import logging
@@ -11,7 +12,7 @@ import sys
 import threading
 import traceback
 from types import MappingProxyType
-from typing import Final, override
+from typing import Final, override, Self
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.log_utils import std_to_otel
@@ -40,6 +41,11 @@ class _Entry(UserDict[str, object]):
     def __str__(self) -> str:
         """Returns the event."""
         return str(self["event"])
+
+    @override
+    def copy(self) -> Self:
+        """Copies the entry for a formatter while its original remains readable."""
+        return copy(self)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -118,8 +124,12 @@ def _nested(service: str, version: str, export: Callable[[logging.LogRecord], Lo
     """Returns an entry as one log record in key order: severity, scope, and process id from its stdlib record, a record holding no level unspecified, event name and trace context beside the body, every other field under `attributes`."""
     record = event_dict["_record"]
     severity = std_to_otel(record.levelno or logging.NOTSET)
-    body = event_dict["body"]
-    event = {"event_name": event_dict[OTEL_EVENT_NAME]} if OTEL_EVENT_NAME in event_dict else {}
+    message: EventDict = {
+        "severity_text": severity.name,
+        "severity_number": severity,
+        "body": event_dict["body"],
+        **({"event_name": event_dict[OTEL_EVENT_NAME]} if OTEL_EVENT_NAME in event_dict else {}),
+    }
     span = trace.get_current_span().get_span_context()
     correlation = (
         dict(zip(_CONTEXT_KEYS, (trace.format_trace_id(span.trace_id), trace.format_span_id(span.span_id), f"{span.trace_flags:02x}"), strict=True))
@@ -131,13 +141,10 @@ def _nested(service: str, version: str, export: Callable[[logging.LogRecord], Lo
     failure, fields = (exception, fields | {"exception"}) if isinstance(exception, Mapping) else ({}, fields)
     attributes = {**failure, **ProcessorFormatter.remove_processors_meta(logger, method, {key: value for key, value in event_dict.items() if key not in fields})}
     if export is not None and (target := export(record)) is not None:
-        target.emit(timestamp=round(record.created * 1_000_000_000), severity_text=severity.name, severity_number=severity, body=body, attributes=attributes, **event)
+        target.emit(timestamp=round(record.created * 1_000_000_000), attributes=attributes, **message)
     return {
         "timestamp": event_dict["timestamp"],
-        "severity_text": severity.name,
-        "severity_number": severity.value,
-        "body": body,
-        **event,
+        **message,
         "scope": record.name,
         **correlation,
         **({"attributes": attributes} if attributes else {}),
@@ -205,16 +212,14 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
         return
     process, thread, unraisable = sys.excepthook, threading.excepthook, sys.unraisablehook
     owner = object()
+    roots = frozenset(packages)
+    prefixes = tuple(f"{package}." for package in roots)
 
     def logged(level: int, value: BaseException | None, /) -> None:
         match value:
             case Exception() if _UNHANDLED.get(key) is owner and (
                 not packages
-                or any(
-                    (module := frame.f_globals.get("__name__")) == package or (isinstance(module, str) and module.startswith(f"{package}."))
-                    for frame, _ in traceback.walk_tb(value.__traceback__)
-                    for package in packages
-                )
+                or any(isinstance(module := frame.f_globals.get("__name__"), str) and (module in roots or module.startswith(prefixes)) for frame, _ in traceback.walk_tb(value.__traceback__))
             ):
                 log.log(level, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
             case _:
@@ -236,7 +241,12 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
         chained(unraisable, logging.ERROR, lambda arguments: arguments.exc_value),
     )
 
-    def restored() -> None:
+    try:
+        yield
+    except BaseException as error:
+        logged(logging.CRITICAL, error)
+        raise
+    finally:
         del _UNHANDLED[key]
         if sys.excepthook is installed[0]:
             sys.excepthook = process
@@ -244,8 +254,3 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
             threading.excepthook = thread
         if sys.unraisablehook is installed[2]:
             sys.unraisablehook = unraisable
-
-    with ExitStack() as scope:
-        scope.callback(restored)
-        scope.push(lambda _, error, _traceback: logged(logging.CRITICAL, error))
-        yield

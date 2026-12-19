@@ -50,15 +50,13 @@ class ManualSpanProcessor(SpanProcessor):
         with self._export:
             allowed = self._allowed()
             with self._queue:
-                match self._ended:
-                    case None:
-                        return True
-                    case ended if not allowed:
-                        return not ended
-                    case ended:
-                        batch = tuple(ended)
-                        ended.clear()
-            return not batch or self._exporter.export(batch) is SpanExportResult.SUCCESS
+                ended = self._ended
+                if ended is None:
+                    return True
+                if not ended or not allowed:
+                    return not ended
+                self._ended = deque(maxlen=ended.maxlen)
+            return self._exporter.export(tuple(ended)) is SpanExportResult.SUCCESS
 
     @override
     def shutdown(self) -> None:
@@ -66,15 +64,12 @@ class ManualSpanProcessor(SpanProcessor):
         with self._export:
             with self._queue:
                 ended, self._ended = self._ended, None
-            match ended:
-                case None:
-                    return
-                case ended:
-                    try:
-                        if ended and self._allowed():
-                            self._exporter.export(tuple(ended))
-                    finally:
-                        self._exporter.shutdown()
+            if ended is not None:
+                try:
+                    if ended and self._allowed():
+                        self._exporter.export(tuple(ended))
+                finally:
+                    self._exporter.shutdown()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -92,11 +87,15 @@ def provider(service: str, version: str, /, *processors: SpanProcessor) -> Trace
 
 
 @cache
+def _detected(_pid: int, service: str, version: str, /) -> Resource:
+    detectors = tuple(point.load()() for point in entry_points(group="opentelemetry_resource_detector") if point.name in {"host", "os", "process"})
+    return get_aggregated_resources(detectors, Resource.get_empty()).merge(Resource.create({SERVICE_NAME: service, SERVICE_VERSION: version}))
+
+
 def detected(service: str, version: str, /) -> Resource:
     """Returns the resource of a service's exported signals, detected once per process.
 
     Its name and version are the ones given, over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` as `Resource.create` orders them.
     Every other attribute of those variables and of the detectors `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` names sits over the process, runtime, operating system, and host attributes the SDK's own detectors read.
     """
-    detectors = tuple(point.load()() for point in entry_points(group="opentelemetry_resource_detector") if point.name in {"host", "os", "process"})
-    return get_aggregated_resources(detectors, Resource.get_empty()).merge(Resource.create({SERVICE_NAME: service, SERVICE_VERSION: version}))
+    return _detected(os.getpid(), service, version)

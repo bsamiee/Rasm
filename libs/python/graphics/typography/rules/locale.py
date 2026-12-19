@@ -2,9 +2,9 @@
 
 import sys
 lazy import copy
-lazy from functools import partial, reduce
+lazy from functools import cache, partial, reduce
 lazy from heapq import nsmallest
-lazy from itertools import islice, pairwise
+lazy from itertools import pairwise
 lazy import math
 lazy import unicodedata
 
@@ -18,11 +18,11 @@ lazy from scipy.special import cosdg, sindg
 lazy from rasm.records.faults import Outcome
 
 from ..faces.coverage import Coverage
-from ..faces.declaration import Arrangement, Code, Foot, Script
+from ..faces.declaration import Arrangement, Code, Derived, Foot, Script
 from . import measures
 lazy from ..faces.glyphs import Component, Glyph, Mark, Point, Side, Source
 lazy from ..faces.joining import Joining, Joinings
-lazy from ..faces.layout import Ligatures, Single
+lazy from ..faces.layout import Ligatures, Lookups, Single
 lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths
 
@@ -42,49 +42,7 @@ class Locale(measures.Rule, frozen=True, kw_only=True):
         boxes: dict[Code | None, paths.Box] = {
             code: paths.Box(*rect) for code in {script.stem, *(sign.reference for sign in script.derived)} if code is not None and (rect := source.bounds(source.key(code))) is not None
         }
-        derived = tuple(
-            measures.made(joinings, name, advance, contours=(*body, *(*paths.transformed(piece, Offset(x, y)) for piece, *_ in ring for x, y in spots)))
-            for sign in script.derived
-            if sign.reference in boxes or (sign.height is None and sign.foot in {Foot.OWN, Foot.BASE})
-            for name in (GlyphName(stem=(sign.code,), suffixes=() if sign.variant is None else (sign.variant,)),)
-            if not (sign.kept and (held := source.named.get(name.text)) and held.contours)
-            for key, *parts in ((source.key(sign.model) if isinstance(sign.model, int) else sign.model, *map(source.key, sign.parts)),)
-            if source.named.keys() >= {key, *parts} and (box := paths.bounds(source.drawn(key).contours))
-            for reference in (boxes.get(sign.reference, box),)
-            for factor in (1.0 if sign.height is None or sign.around else sign.height * reference.height / box.height,)
-            for scaled in (paths.transformed(source.drawn(key).contours, Scale(factor)),)
-            for pieces in (paths.pieces(scaled) if sign.around or sign.repeats else (),)
-            for ring in (
-                sorted(
-                    ((piece, cell, 1.25 * cell.width) for piece in (nsmallest(2, pieces, key=paths.area) if len(pieces) > 2 else ()) for cell in (paths.bounds(piece),) if cell),
-                    key=lambda row: row[1].ymin,
-                )[:1],
-            )
-            for advance, body, spots in (
-                (
-                    (2 * (radius + step), (), tuple(zip(radius + step - x + radius * cosdg(turns), reference.middle[1] - y + radius * sindg(turns), strict=True)))
-                    for _, cell, step in ring
-                    if sign.height is not None
-                    for radius, turns, (x, y) in ((sign.height * reference.height / 2, numpy.linspace(0.0, 360.0, sign.around, endpoint=False), cell.middle),)
-                )
-                if sign.around
-                else (
-                    (
-                        source.drawn(key).advance * factor + extent.width - factor * box.width + shift,
-                        paths.transformed(leaned, Offset(factor * box.xmin + shift + extent.width / 2, level).rotate(math.pi * sign.turned).translate(-extent.middle[0], -extent.middle[1])),
-                        tuple((index * step, 0.0) for *_, step in ring for index in range(sign.repeats)),
-                    )
-                    for shift in (sign.repeats * sum(step for *_, step in ring),)
-                    for joined in (
-                        reduce(partial(_arranged, sign.arrangement, sign.gap * measure.stroke(scaled)), (paths.transformed(source.drawn(part).contours, Scale(factor)) for part in parts), scaled),
-                    )
-                    for x, y in ((paths.bounds(joined) or box).middle,)
-                    for leaned in (paths.transformed(joined, Offset(x, y).skew(math.radians(sign.slant)).translate(-x, -y)),)
-                    for extent in (paths.bounds(leaned) or box,)
-                    for level in ({Foot.OWN: extent.middle[1], Foot.BASE: extent.height / 2, Foot.MIDDLE: reference.middle[1] + extent.height / 2, Foot.CENTER: reference.middle[1]}[sign.foot],)
-                )
-            )
-        )
+        derived = tuple(glyph for sign in script.derived if (glyph := _derived(source, sign, boxes.get(sign.reference), joinings)) is not None)
         seated = tuple(
             copy.replace(glyph, contours=(*base, *paths.transformed(marks, Offset(under.middle[0] - over.middle[0], 0.0))), components=())
             for stem in (boxes.get(script.stem),)
@@ -110,24 +68,28 @@ class Locale(measures.Rule, frozen=True, kw_only=True):
             if (code in script.spaces or unicodedata.category(chr(code)) not in {"Cn", "Zs"}) and coverage.exclusion(code).is_none()
         )
         bases = {ord(spelled[0]) for code in wanted if (spelled := unicodedata.normalize("NFD", chr(code))) != chr(code)}
-        groups = {code: joinings[code][1] for code in drawn.encoded if code in joinings}
+        forms_of = cache(partial(_forms, joinings))
+        donors = {
+            (joinings[code][1], form): held
+            for code in reversed(tuple(drawn.encoded))
+            if code in joinings
+            for form in Form
+            if (held := drawn.named.get(drawn.key(code, form))) is not None and held.contours
+        }
         nuqta = paths.area(measures.nuqta(drawn, self.dot))
         based = drawn.replaced(
             *(
                 measures.made(joinings, GlyphName(stem=(code,), form=form), model.advance, contours=measures.dotted(model, nuqta)[0])
                 for code in sorted({*drawn.encoded, *bases} & joinings.keys())
                 if not unicodedata.decomposition(chr(code)) and joinings[code][1] != "No_Joining_Group"
-                for form in _forms(joinings, code)
-                if drawn.key(code, form) not in drawn.named
-                for model in islice(
-                    (held for other, group in groups.items() if other != code and group == joinings[code][1] for held in drawn.glyph(drawn.key(other, form)).to_list() if held.contours), 1
-                )
+                for form in forms_of(code)
+                if drawn.key(code, form) not in drawn.named and (model := donors.get((joinings[code][1], form))) is not None
             )
         )
         composed = tuple(
             copy.replace(parts[0], codes=parts[0].codes | {code}) if keys == (name.text,) else measures.made(joinings, name, parts[0].advance, components=tuple(Component(name=key) for key in keys))
             for code in wanted
-            for form in _forms(joinings, code)
+            for form in forms_of(code)
             for name in (GlyphName(stem=(code,), form=form),)
             for keys in (_resolved(joinings, based, code, form),)
             for parts in (tuple(based.named[key] for key in keys),)
@@ -148,35 +110,74 @@ class Locale(measures.Rule, frozen=True, kw_only=True):
             **{copy.replace(name, suffixes=()).text: name.text for name in added if name.suffixes == (language,)},
         })
         required = {(lead, *tail) for lead, tails in script.rlig.items() for tail in ((), *zip(tails))}
-        relaid = tuple(
-            laid
-            for lookup in source.lookups
-            for features in (frozendict({tag: systems for tag, systems in lookup.features.items() if tag != "locl"}),)
-            if features
-            for laid in (
-                (
-                    copy.replace(lookup, features=frozendict({tag: features[tag] for tag, own in mappings.items() if own == mapping}), mapping=mapping)
-                    for mappings in ({tag: lookup.mapping | forms.get(tag, {}) for tag in features},)
-                    for mapping in dict.fromkeys(mappings.values())
-                )
-                if isinstance(lookup, Single)
-                else (
-                    copy.replace(
-                        lookup,
-                        features=frozendict(rlig=frozendict(sorted((*scope.items() for scope in features.values()), key=lambda row: row[1]) if all(features.values()) else ())) if needed else features,
-                        rules=tuple(rule for own, rule in rows if own is needed),
+
+        def relaid(lookup: Lookups, /) -> tuple[Lookups, ...]:
+            features = frozendict({tag: systems for tag, systems in lookup.features.items() if tag != "locl"})
+            match lookup:
+                case _ if not features:
+                    return ()
+                case Single(mapping=held):
+                    mappings = {tag: held | forms.get(tag, {}) for tag in features}
+                    return tuple(
+                        copy.replace(lookup, features=frozendict({tag: features[tag] for tag, own in mappings.items() if own == mapping}), mapping=mapping)
+                        for mapping in dict.fromkeys(mappings.values())
                     )
-                    for rows in (tuple(("rlig" not in features and source.named[rule[1]].name.codes[:2] in required, rule) for rule in lookup.rules),)
-                    for needed in dict.fromkeys(own for own, _ in rows)
-                )
-                if isinstance(lookup, Ligatures)
-                else (msgspec.structs.replace(lookup, features=features),)
+                case Ligatures(rules=rules):
+                    promote = "rlig" not in features
+                    rows = tuple((promote and source.named[target].name.codes[:2] in required, (parts, target)) for parts, target in rules)
+                    scopes = frozendict(rlig=frozendict(sorted((*scope.items() for scope in features.values()), key=lambda row: row[1]) if all(features.values()) else ()))
+                    return tuple(
+                        copy.replace(lookup, features=scopes if needed else features, rules=tuple(rule for own, rule in rows if own is needed)) for needed in dict.fromkeys(own for own, _ in rows)
+                    )
+                case _:
+                    return (msgspec.structs.replace(lookup, features=features),)
+
+        return Ok(
+            copy.replace(
+                done, lookups=(*((Single(features=frozendict(locl=frozendict({script.language: False})), order=-1, mapping=local),) if local else ()), *(*relaid(lookup) for lookup in source.lookups))
             )
         )
-        return Ok(copy.replace(done, lookups=(*((Single(features=frozendict(locl=frozendict({script.language: False})), order=-1, mapping=local),) if local else ()), *relaid)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _derived(source: Source, sign: Derived, reference: paths.Box | None, joinings: Joinings, /) -> Glyph | None:
+    """Draws a derived sign from available glyphs under its layout and repetition values."""
+    name = GlyphName(stem=(sign.code,), suffixes=() if sign.variant is None else (sign.variant,))
+    held = source.named.get(name.text)
+    key = source.key(sign.model) if isinstance(sign.model, int) else sign.model
+    parts = tuple(map(source.key, sign.parts))
+    if (reference is None and (sign.height is not None or sign.foot not in {Foot.OWN, Foot.BASE})) or (sign.kept and held is not None and held.contours) or not source.named.keys() >= {key, *parts}:
+        return None
+    model = source.drawn(key)
+    box = paths.bounds(model.contours)
+    if box is None:
+        return None
+    reference = reference or box
+    factor = sign.height * reference.height / box.height if sign.height is not None and not sign.around else 1.0
+    scaled = paths.transformed(model.contours, Scale(factor))
+    pieces = paths.pieces(scaled) if sign.around or sign.repeats else ()
+    ring = min(((piece, cell) for piece in nsmallest(2, pieces, key=paths.area) if (cell := paths.bounds(piece))), key=lambda row: row[1].ymin, default=None) if len(pieces) > 2 else None
+    step = 1.25 * ring[1].width if ring else 0.0
+    if sign.around:
+        if ring is None or sign.height is None:
+            return None
+        piece, cell = ring
+        radius, (x, y) = sign.height * reference.height / 2, cell.middle
+        turns = numpy.linspace(0.0, 360.0, sign.around, endpoint=False)
+        spots = zip(radius + step - x + radius * cosdg(turns), reference.middle[1] - y + radius * sindg(turns), strict=True)
+        return measures.made(joinings, name, 2 * (radius + step), contours=tuple(*paths.transformed(piece, Offset(dx, dy)) for dx, dy in spots))
+    shift = sign.repeats * step
+    joined = reduce(partial(_arranged, sign.arrangement, sign.gap * measure.stroke(scaled)), (paths.transformed(source.drawn(part).contours, Scale(factor)) for part in parts), scaled)
+    x, y = (paths.bounds(joined) or box).middle
+    leaned = paths.transformed(joined, Offset(x, y).skew(math.radians(sign.slant)).translate(-x, -y))
+    extent = paths.bounds(leaned) or box
+    level = {Foot.OWN: extent.middle[1], Foot.BASE: extent.height / 2, Foot.MIDDLE: reference.middle[1] + extent.height / 2, Foot.CENTER: reference.middle[1]}[sign.foot]
+    advance = model.advance * factor + extent.width - factor * box.width + shift
+    body = paths.transformed(leaned, Offset(factor * box.xmin + shift + extent.width / 2, level).rotate(math.pi * sign.turned).translate(-extent.middle[0], -extent.middle[1]))
+    repeated = tuple(*paths.transformed(ring[0], Offset(index * step, 0.0)) for index in range(sign.repeats)) if ring else ()
+    return measures.made(joinings, name, advance, contours=(*body, *repeated))
 
 
 def _forms(joinings: Joinings, code: int, /) -> tuple[Form, ...]:
@@ -188,11 +189,8 @@ def _forms(joinings: Joinings, code: int, /) -> tuple[Form, ...]:
 def _resolved(joinings: Joinings, source: Source, code: int, form: Form, /) -> tuple[str, ...]:
     """Keys of the glyphs drawing a code point in a form: its own glyph, else the parts its canonical, positional, or no-break decomposition names resolved alike, empty where a part has none."""
     own = source.key(code, form if form in _forms(joinings, code)[1:] else None)
-    match source.named.get(own):
-        case Glyph():
-            return (own,)
-        case None:
-            pass
+    if own in source.named:
+        return (own,)
     match unicodedata.decomposition(chr(code)).split():
         case [tag, head, *rest] if tag[1:5] in Form:
             shape = Form(tag[1:5])
@@ -206,12 +204,16 @@ def _resolved(joinings: Joinings, source: Source, code: int, form: Form, /) -> t
 
 def _arranged(arrangement: Arrangement, gap: float, drawing: tuple[tuple[Point, ...], ...], part: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[Point, ...], ...]:
     """Joins a part to a drawing: centered a gap under it, centered over it within its height grown by the gap, or a gap after it on its own height."""
-    match arrangement, paths.bounds(drawing), paths.bounds(part):
-        case Arrangement.STACKED, paths.Box(middle=(x, _), ymin=ymin), paths.Box(middle=(own, _), ymax=ymax):
-            return paths.union(drawing, paths.transformed(part, Offset(x - own, ymin - gap - ymax)))
-        case Arrangement.OVERLAID, paths.Box(middle=(x, y), ymin=ymin, ymax=ymax), paths.Box(middle=(own, level)):
-            return paths.union(drawing, paths.strip(paths.transformed(part, Offset(x - own, y - level)), ymin - gap, ymax + gap, axis=1))
-        case Arrangement.ROW, paths.Box(xmax=xmax), paths.Box(xmin=xmin):
-            return paths.union(drawing, paths.transformed(part, Offset(xmax + gap - xmin, 0.0)))
-        case _:
-            return drawing
+    frame, piece = paths.bounds(drawing), paths.bounds(part)
+    if frame is None or piece is None:
+        return drawing
+    x, y = frame.middle
+    own_x, own_y = piece.middle
+    match arrangement:
+        case Arrangement.STACKED:
+            placed = paths.transformed(part, Offset(x - own_x, frame.ymin - gap - piece.ymax))
+        case Arrangement.OVERLAID:
+            placed = paths.strip(paths.transformed(part, Offset(x - own_x, y - own_y)), frame.ymin - gap, frame.ymax + gap, axis=1)
+        case Arrangement.ROW:
+            placed = paths.transformed(part, Offset(frame.xmax + gap - piece.xmin, 0.0))
+    return paths.union(drawing, placed)

@@ -58,7 +58,6 @@ def test_cycles_capture(
         settled(assigned(camera_scene, {("cycles", "samples"): samples, ("cycles", "use_adaptive_sampling"): False, ("cycles", "use_denoising"): False}))
         camera_scene.render.resolution_x, camera_scene.render.resolution_y = resolution
         camera_scene.render.resolution_percentage = 100
-        camera_scene.render.image_settings.file_format = "OPEN_EXR"
         studio_grade()
         started = perf_counter_ns()
         first_result = render_studio()
@@ -70,12 +69,4 @@ def test_cycles_capture(
     assert_non_black(pixels, label=f"cycles-{complexity}")
     low, high = numpy.quantile(pixels[..., :3], (0.1, 0.9), axis=(0, 1))
     assert numpy.any(high - low > 1e-3), f"Cycles {complexity} studio render has no spatial contrast"
-    benchmark.extra_info |= {
-        "digest": digest_array(pixels),
-        "scene_first_frame_ns": first_frame,
-        "compute_backend": backend.value,
-        "resolution": resolution,
-        "samples": samples,
-        "denoising": False,
-        "frame": camera_scene.frame_current,
-    }
+    benchmark.extra_info.update(digest=digest_array(pixels), scene_first_frame_ns=first_frame, compute_backend=backend.value)

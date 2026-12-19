@@ -42,16 +42,13 @@ class UiPump:
 
     def area(self, space_type: str = "VIEW_3D", /) -> tuple[bpy.types.Area, bpy.types.Region]:
         """Returns the first area matching `space_type` and its `WINDOW` region on the active window."""
-        screen = self.window.screen
-        match next((candidate for candidate in screen.areas if candidate.type == space_type), None):
-            case None:
-                pytest.fail(f"Active screen holds no {space_type} area", pytrace=False)
-            case area:
-                match next((candidate for candidate in area.regions if candidate.type == "WINDOW"), None):
-                    case None:
-                        pytest.fail(f"{space_type} area holds no WINDOW region", pytrace=False)
-                    case region:
-                        return area, region
+        area = next((candidate for candidate in self.window.screen.areas if candidate.type == space_type), None)
+        if area is None:
+            pytest.fail(f"Active screen holds no {space_type} area", pytrace=False)
+        region = next((candidate for candidate in area.regions if candidate.type == "WINDOW"), None)
+        if region is None:
+            pytest.fail(f"{space_type} area holds no WINDOW region", pytrace=False)
+        return area, region
 
     def wait_shader_compilation(self, /, *, timeout: float = 30.0, interval: float = 0.01) -> Generator[float]:
         """Pumps Blender's main loop until deferred EEVEE/viewport shader compilation finishes."""

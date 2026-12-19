@@ -10,6 +10,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+from textwrap import dedent
 import threading
 from typing import override, Protocol
 import warnings
@@ -28,11 +29,10 @@ import structlog
 
 from rasm.telemetry.process import instrumented
 from rasm.telemetry.settings import LogSettings
-from rasm.testing.telemetry import QUIET_OTEL_ENV
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.usefixtures("quiet_telemetry")
+pytestmark = pytest.mark.usefixtures("quiet_telemetry", "log_settings")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -90,9 +90,10 @@ def test_entries_and_records_pass_the_levels_their_loggers_take(scope: Scope, tm
     assert _bodies(tmp_path) == [("suite.part", "own info"), ("httpx", "filtered debug"), ("anyio", "other warning")]
 
 
-def test_the_yielded_call_applies_other_settings_and_exit_restores_levels(scope: Scope, tmp_path: Path) -> None:
+def test_the_yielded_call_applies_other_settings_and_exit_restores_levels(scope: Scope, tmp_path: Path, request: pytest.FixtureRequest) -> None:
     """The call the scope yields moves the scope loggers to another settings record's level, and exit gives each logger the level it held before entry."""
     held = logging.getLogger("suite.reloaded")
+    request.addfinalizer(functools.partial(held.setLevel, held.level))
     held.setLevel(logging.CRITICAL)
     with scope(settings=LogSettings(level="warning"), scopes=("suite.reloaded",)) as reload:
         held.info("before")
@@ -194,21 +195,32 @@ def test_exit_bounds_wait_for_a_stuck_flush_to_release(scope: Scope) -> None:
 
 def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path: Path) -> None:
     """A live process's locked crash log is untouched by a peer, its non-empty dump survives after exit, and the clean peer removes its own empty crash log."""
-    entered = (
-        "import faulthandler, os, sys\n"
-        "from pathlib import Path\n"
-        "from rasm.telemetry.settings import LogSettings\n"
-        "from rasm.telemetry.process import instrumented\n"
-        "root = Path(sys.argv[1])\n"
-        "scope = instrumented(root, service='suite', version='1.2.3', settings=LogSettings(), scopes=())\n"
-        "scope.__enter__()\n"
+    program = dedent(
+        """
+        import faulthandler
+        import os
+        from pathlib import Path
+        import sys
+
+        from rasm.telemetry.process import instrumented
+        from rasm.telemetry.settings import LogSettings
+
+        root = Path(sys.argv[1])
+        with instrumented(root, service="suite", version="1.2.3", settings=LogSettings(), scopes=()):
+            print(flush=True)
+            if sys.stdin.readline():
+                with (root / f"suite.{os.getpid()}.crash.log").open("r+b") as held:
+                    faulthandler.dump_traceback(file=held)
+                os._exit(0)
+        """
     )
-    dumping = "print(flush=True)\nsys.stdin.readline()\nwith (root / f'suite.{os.getpid()}.crash.log').open('ab') as held:\n    faulthandler.dump_traceback(file=held)\nos._exit(0)\n"
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "PYTHONFAULTHANDLER"))} | QUIET_OTEL_ENV
-    with subprocess.Popen([sys.executable, "-c", f"{entered}{dumping}", str(tmp_path)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
+    command = (sys.executable, "-c", program, str(tmp_path))
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONFAULTHANDLER"}
+    with subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker, ExitStack() as reap:
+        reap.callback(worker.kill)
         assert worker.stdout is not None
         worker.stdout.readline()
-        clean = subprocess.run([sys.executable, "-c", f"{entered}scope.__exit__(None, None, None)\n", str(tmp_path)], env=env, capture_output=True, text=True)
+        clean = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
         worker.communicate("\n")
     assert worker.returncode == 0
     assert clean.returncode == 0, clean.stderr
@@ -218,19 +230,13 @@ def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path
 
 def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope: Scope, tmp_path: Path) -> None:
     """Entering a scope removes abandoned empty crash logs and keeps only the newest `settings.files` non-empty dumps."""
-    abandoned_empty = tmp_path / "suite.100001.crash.log"
-    oldest = tmp_path / "suite.100002.crash.log"
-    middle = tmp_path / "suite.100003.crash.log"
-    newest = tmp_path / "suite.100004.crash.log"
-    abandoned_empty.write_text("", encoding="utf-8")
-
-    def dated_dump(dump: tuple[int, Path]) -> None:
-        offset, path = dump
+    (tmp_path / "suite.100001.crash.log").touch()
+    for offset in range(1, 4):
+        path = tmp_path / f"suite.{100001 + offset}.crash.log"
         path.write_text(f"dump {offset}\n", encoding="utf-8")
         timestamp = 1_700_000_000 + offset * 60
         os.utime(path, (timestamp, timestamp))
 
-    seq.iter(dated_dump)(enumerate((oldest, middle, newest), start=1))
     with scope(settings=LogSettings(files=2)):
         pass
     assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == ["suite.100003.crash.log", "suite.100004.crash.log"]
@@ -240,6 +246,6 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
 
 
 @pytest.fixture
-def scope(tmp_path: Path) -> Scope:
+def scope(tmp_path: Path, log_settings: LogSettings) -> Scope:
     """Bind the test folder and fixture defaults to process instrumentation."""
-    return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=LogSettings(), scopes=())
+    return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=log_settings, scopes=())

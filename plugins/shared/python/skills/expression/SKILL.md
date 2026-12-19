@@ -9,33 +9,28 @@ description: "Use when calling an expression member, covering cases, results, op
 
 ## [01]-[CASES]
 
-`Some`, `Nothing`, `Ok`, and `Error` are frozen case classes, `Option[T]` and `Result[T, E]` are the unions over them, and `match` reads each case by its class:
+`Option[T]` and `Result[T, E]` are unions of frozen cases. Compose operations on the union while each step returns the same kind of outcome. `merged` combines present values and keeps the sole present value when the other is absent:
 
 ```python
 def merged[T](join: Callable[[T, T], T], left: Option[T], right: Option[T], /) -> Option[T]:
-    match left, right:
-        case Nothing(), _:
-            return right
-        case Some(), Nothing():
-            return left
-        case Some(first), Some(second):
-            return Some(join(first, second))
+    return left.map2(join, right).or_else(left).or_else(right)
 ```
 
-`merged(max, Some(1), NOTHING)` returns `Some(1)`, and `case Ok(value)` and `case Error(error)` read a result the same way:
+`merged(max, Some(1), NOTHING)` returns `Some(1)`. Use class patterns to extract cases that need distinct work at a boundary:
 - `NOTHING` is the empty instance, `Nothing()`, copy, pickle, and decoding return it, and `Nothing` alone names the class
 - `case Nothing():` matches the empty case, and bare `case Nothing:` captures every subject
 - `isinstance(value, Some | Nothing)` and `isinstance(value, Ok | Error)` test a case, `isinstance` over `Option` or `Result` raises `TypeError`
-- `option.is_some`, `option.is_none`, `result.is_ok`, and `result.is_error` narrow to a case, methods `is_some()` and `is_ok()` narrow nothing
+- Module predicates narrow the true branch with `TypeGuard`. Use class patterns or `isinstance` to narrow both sides of a closed union
 - `.some`, `.ok`, and `.error` read a narrowed case and fail ty on a union, `Ok` has no `.value`, and `NOTHING.value` raises `ValueError`
 - `await`, iteration, and `*` unpacking read an `Ok` or `Some` value and raise `EffectError` on `Error` or `Nothing`
-- Cases define no `__bool__` and no ordering: every value is truthy, and `<`, `max`, and `sorted` without `key` raise `TypeError`
+- Every case is truthy. Inspect the case to distinguish success or presence, and supply a key for ordering
 - Cases hash by value, `Option[K]` keys hold `NOTHING` for absence, `hash(Ok([...]))` raises `TypeError`, and `copy.replace` builds a case
 
 ## [02]-[RESULTS]
 
 `merge()` unwraps either case of a `Result[T, T]`, and `outcome.map(render).map_error(report).merge()` answers both cases with no `match`:
 - `default_with` and `or_else_with` callbacks take the error on `Result` and nothing on `Option`
+- Pass costly or effectful fallback calls as functions to evaluate them only on absence or failure
 - `map2` takes `other` first on `Result` and `mapper` first on `Option`, and a `Result` pair keeps the first error
 - `catch(f, exception=E)(arguments)` returns `Ok` or `Error[E]` for one raising call with `f`'s parameters, and `exception` takes one class
 - Steps returning `Result` catch their raising call inside, as ty types `catch` over such a step `Ok[Ok[T] | Error[F] | T]`
@@ -53,11 +48,12 @@ def held[T](kind: type[T], value: object, /) -> Option[T]:
 ```
 
 Options narrow and read through module functions:
-- `try_downcast` returns `T | None`, and a parameterized `kind` raises `TypeError`
+- `try_downcast` takes a runtime class and returns `T | None`. Decode parameterized forms through a typed codec
 - `.bind(lambda found: held(kind, found))` narrows an `Option[object]`, and an `isinstance` filter keeps the wide type
 - `option.of_optional` maps `None` alone to `NOTHING`, and `Some(None)` is a `Some`
 - `starmap(f)` on `Some` and `Block` unpacks a tuple value into parameters of `f` with each element typed
 - `Seq.of_iterable(layers).try_pick(lambda layer: layer.try_find(key))` reads the first layer holding `key` and calls no later layer
+- Use `choose` to keep every present projection and `try_pick` to stop at the first. `bind(identity)` flattens a nested option
 
 ## [04]-[NESTING]
 
@@ -70,10 +66,12 @@ Nested results and options hold outcomes a consumer handles apart:
 ```python
 def patched[K, N, E](lookup: Callable[[K], Result[N, E]], current: Option[N], edit: Option[Option[K]], /) -> Result[Option[N], E]:
     match edit:
-        case Some(wanted):
-            return wanted.map(lambda key: lookup(key).map(Some)).default_value(Ok(NOTHING))
         case Nothing():
             return Ok(current)
+        case Some(Nothing()):
+            return Ok(NOTHING)
+        case Some(Some(key)):
+            return lookup(key).map(Some)
 ```
 
 `NOTHING` keeps `current`, `Some(NOTHING)` clears it, and `Some(Some(key))` sets the node `lookup` finds or fails with its error.
@@ -174,7 +172,8 @@ def counted(limit: int, text: str, /) -> Result[int, ValueError | int]:
 ```
 
 `counted(100, "500")` returns `Error(500)`, and `traverse(partial(counted, 100), Block.of("3", "500", "x"))` returns it for the batch:
-- `traverse(f, block)` calls `f` on every item from last to first and returns the first error in input order, and `sequence(block)` takes results
+- `traverse(f, block)` calls `f` on every item from last to first and returns the first error in input order. Keep `f` pure when order matters
+- `sequence(block)` combines outcomes already computed
 - `pipeline(f, g)(x)` is `f(x).bind(g)` with overloads up to six steps, and `expression.extra.option.pipeline` composes option steps
 - `pipeable(f, *rest)` binds `rest` after the subject, and `compose(str.strip, pipeable(textwrap.shorten, width=width))` types each step
 

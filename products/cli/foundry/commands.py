@@ -45,7 +45,7 @@ async def publish(declaration: Path, destination: Path, /, name: str | None = No
     Returns:
         One report per face in declaration order, or the faults of staging, verification, or writing a published file.
     """
-    return await _performed(lambda builds: builds.publish(destination), declaration, name, output=output, cache=cache)
+    return await _performed(partial(Builds.publish, destination=destination), declaration, name, output=output, cache=cache)
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------

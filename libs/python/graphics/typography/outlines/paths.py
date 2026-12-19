@@ -1,8 +1,8 @@
 """Pen conversion, booleans, pieces, extents, affine maps and stroke offsets over quadratic outlines through skia-pathops."""
 
 from functools import partial, reduce
-from typing import Literal, Protocol
-lazy from itertools import groupby, pairwise
+from typing import Literal
+lazy from itertools import chain, groupby, pairwise
 
 import msgspec
 lazy from fontTools.misc.arrayTools import insetRect, offsetRect, sectRect, unionRect
@@ -19,15 +19,6 @@ lazy from ..faces.glyphs import draw_points, Point, traced
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Axis = Literal[0, 1]
-
-
-class _Path(Protocol):
-    @property
-    def area(self) -> float: ...
-
-    def draw(self, pen: AbstractPen, /) -> None: ...
-
-    def simplify(self, *, keep_starting_points: bool) -> None: ...
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -96,7 +87,8 @@ class Box(msgspec.Struct, frozen=True):
     def strips(self, count: int, /, axis: Axis = 0) -> tuple[Box, ...]:
         """Returns `count` equal strips laid across the extent along an axis, left to right or bottom to top."""
         low, high = msgspec.structs.astuple(self)[axis::2]
-        return tuple(self.band(low + index * (high - low) / count, low + (index + 1) * (high - low) / count, axis) for index in range(count))
+        edges = (low + index * (high - low) / count for index in range(1, count + 1))
+        return tuple(self.band(start, end, axis) for start, end in pairwise(chain((low,), edges)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -113,17 +105,15 @@ def trace(pen: AbstractPen, outline: tuple[tuple[Point, ...], ...], /, *, closed
     draw_points(PointToSegmentPen(_rounded(pen)), outline, closed=closed)
 
 
-def _native(outline: tuple[tuple[Point, ...], ...], /) -> _Path:
-    path: _Path = pathops.Path()
-    trace(pathops.Path.getPen(path), outline)
+def _native(outline: tuple[tuple[Point, ...], ...], /) -> object:
+    path = pathops.Path()
+    trace(path.getPen(), outline)
     return path
 
 
-def filled(outline: tuple[tuple[Point, ...], ...], /) -> _Path:
-    """Returns the native nonzero fill with overlaps removed and counter-clockwise outer contours."""
-    path = _native(outline)
-    path.simplify(keep_starting_points=False)
-    return path
+def filled(pen: AbstractPen, outline: tuple[tuple[Point, ...], ...], /) -> None:
+    """Draws the nonzero fill with overlaps removed and counter-clockwise outer contours."""
+    pathops.simplify(_native(outline), keep_starting_points=False).draw(pen)
 
 
 def segments(outline: tuple[tuple[Point, ...], ...], /, *, closed: bool = True) -> tuple[tuple[tuple[float, float], ...], ...]:
@@ -144,8 +134,9 @@ def segments(outline: tuple[tuple[Point, ...], ...], /, *, closed: bool = True) 
 
 
 def union(*outlines: tuple[tuple[Point, ...], ...]) -> tuple[tuple[Point, ...], ...]:
-    """Returns the nonzero union of outlines, every overlap and retraced spur removed, each outline simplified then folded in pairwise, the form resolving slivers and near-coincident edges the native builder and a raw pair refuse."""
-    return traced(reduce(lambda held, path: pathops.op(held, path, pathops.PathOp.UNION, keep_starting_points=False), map(filled, outlines), pathops.Path()).draw)
+    """Returns the nonzero union of outlines, removing overlaps and retraced spurs after simplifying each input."""
+    shapes = (pathops.simplify(_native(outline), keep_starting_points=False) for outline in outlines)
+    return traced(reduce(lambda held, path: pathops.op(held, path, pathops.PathOp.UNION, keep_starting_points=False), shapes, next(shapes, pathops.Path())).draw)
 
 
 def combined(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], operation: int, /) -> tuple[tuple[Point, ...], ...]:
@@ -155,7 +146,7 @@ def combined(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...],
 
 def pieces(outline: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[tuple[Point, ...], ...], ...]:
     """Splits the union of an outline into connected fills in drawing order, each outer contour with the holes whose smallest enclosing outer it is, an outer enclosing no area no fill."""
-    contours = tuple(pathops.Path(filled(outline)).contours)
+    contours = tuple(pathops.simplify(_native(outline), keep_starting_points=False).contours)
     outers = tuple(contour for contour in contours if not contour.clockwise)
     ascending = sorted(outers, key=lambda contour: contour.area)
     owners = tuple((hole, next((outer for outer in ascending if outer.contains(hole.firstPoints[0])), None)) for hole in contours if hole.clockwise)
@@ -163,19 +154,15 @@ def pieces(outline: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[tuple[Point
 
 
 def groups(outline: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[tuple[Point, ...], ...], ...]:
-    """Pieces of an outline, each lying inside another's outer contour joined to the smallest such piece, a contour drawing's core with the ring around it, smallest first, the boolean run only where one piece's extent holds the other's."""
+    """Returns each outermost fill with the islands inside its exterior, ordered by the outermost fill's area."""
     held = sorted(((piece, box) for piece in pieces(outline) if (box := bounds(piece))), key=lambda row: area(row[0]))
-
-    def assigned(roots: tuple[int, ...], index: int, /) -> tuple[int, ...]:
-        piece, box = held[index]
-        containers = ((root, held[at]) for at, root in enumerate(roots, index + 1))
-        owner = next((root for root, (outer, frame) in containers if box in frame and not combined(piece, outer[:1], pathops.PathOp.DIFFERENCE)), index)
-        return (owner, *roots)
-
     indices = range(len(held))
-    roots = reduce(assigned, reversed(indices), ())
+    containers = sorted(indices, key=lambda index: area(held[index][0][:1]), reverse=True)
+    roots = tuple(
+        next(root for root in containers if root == index or (box in held[root][1] and not combined(piece, held[root][0][:1], pathops.PathOp.DIFFERENCE))) for index, (piece, box) in enumerate(held)
+    )
     ordered = sorted(indices, key=lambda index: (roots[index], -index))
-    return tuple(union(*(held[member][0] for member in members)) for _, members in groupby(ordered, key=roots.__getitem__))
+    return tuple(tuple(*held[member][0] for member in members) for _, members in groupby(ordered, key=roots.__getitem__))
 
 
 def strip(outline: tuple[tuple[Point, ...], ...], low: float, high: float, /, axis: Axis = 0) -> tuple[tuple[Point, ...], ...]:
@@ -190,9 +177,12 @@ def strip(outline: tuple[tuple[Point, ...], ...], low: float, high: float, /, ax
 # --- [EXTENTS]
 
 
-def area(outline: tuple[tuple[Point, ...], ...], /) -> float:
-    """Returns the filled area of the outline's union."""
-    return filled(outline).area
+def area(outline: tuple[tuple[Point, ...], ...], /, *, pen: AbstractPen | None = None) -> float:
+    """Returns the filled area of the outline's union and draws that union when given a pen."""
+    shape = pathops.simplify(_native(outline), keep_starting_points=False)
+    if pen is not None:
+        shape.draw(pen)
+    return float(shape.area)
 
 
 def bounds(outline: tuple[tuple[Point, ...], ...], /) -> Box | None:
@@ -228,7 +218,7 @@ def offset(outline: tuple[tuple[Point, ...], ...], distance: float, /, *, join: 
         case magnitude if magnitude < numpy.finfo(numpy.float32).smallest_normal:
             return union(outline)
         case magnitude:
-            body = filled(outline)
+            body = pathops.simplify(_native(outline), keep_starting_points=False)
             stroked, rim = pathops.Path(body), pathops.Path()
             stroked.stroke(2 * magnitude, pathops.LineCap.BUTT_CAP, pathops.LineJoin.MITER_JOIN if join is None else join, miter_limit)
             stroked.convertConicsToQuads()

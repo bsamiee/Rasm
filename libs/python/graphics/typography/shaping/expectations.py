@@ -2,6 +2,7 @@
 
 from functools import partial
 from typing import Self
+lazy from itertools import product
 
 import msgspec
 lazy from expression.extra.result import catch
@@ -47,7 +48,7 @@ class Expected(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         """
         return cls(
             configuration=_Configuration(forbidden_glyphs=binary.order[:1]),
-            tests=tuple(_Test(input=line, expectation=binary.shaped(line, language=language).serialized, language=language) for line in corpus.lines for language in corpus.languages),
+            tests=tuple(_Test(input=line, expectation=binary.shaped(line, language=language).serialized, language=language) for line, language in product(corpus.lines, corpus.languages)),
         )
 
     @classmethod
@@ -55,7 +56,7 @@ class Expected(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         """Decodes shaping JSON.
 
         Returns:
-            Ok(expectations), `INVALID` fault for malformed JSON or a field outside its record.
+            Ok(expectations), `INVALID` fault for malformed JSON or invalid field values.
         """
         return catch(msgspec.json.Decoder(cls).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, "shaping expectations"))
 
@@ -66,8 +67,9 @@ class Expected(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     def regressed(self, binary: Binary, /) -> tuple[tuple[str, str, str], ...]:
         """Each test a font shapes apart from its expectation, and each forbidden glyph a test shapes to, as input, measured glyphs, and bound."""
-        runs = tuple((test, binary.shaped(test.input, language=test.language)) for test in self.tests)
+        forbidden = frozenset(self.configuration.forbidden_glyphs)
+        runs = tuple((test, run.serialized, run.names) for test in self.tests for run in (binary.shaped(test.input, language=test.language),))
         return (
-            *((test.input, run.serialized, test.expectation) for test, run in runs if run.serialized != test.expectation),
-            *((test.input, glyph, "no forbidden glyph") for test, run in runs for glyph in run.names if glyph in self.configuration.forbidden_glyphs),
+            *((test.input, shaped, test.expectation) for test, shaped, _ in runs if shaped != test.expectation),
+            *((test.input, glyph, "no forbidden glyph") for test, _, glyphs in runs for glyph in glyphs if glyph in forbidden),
         )

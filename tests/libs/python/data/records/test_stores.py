@@ -12,7 +12,7 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Reason
 from rasm.records.fields import Count, Name
 from rasm.records.stores import committed, content_hash, ContentHash, existing, files_copied, folder_made, mirrored, no_clobber_move, RecordFile, removed
 from rasm.testing.bench import clear_type_lookup_cache
@@ -93,8 +93,8 @@ def test_record_file_refuses_malformed_nul_invalid_utf8_and_schema_violations(tm
     path.write_bytes(payload)
     store = RecordFile(path=path, decoder=_DECODER)
 
-    outcomes: tuple[Outcome[object], ...] = (store.read(), store.found(), store.revised(lambda _: pytest.fail("Invalid records must not be revised")))
-    assert [len(refused(outcome, Reason.INVALID, subject=str(path), cause=msgspec.DecodeError)) for outcome in outcomes] == [1] * len(outcomes)
+    for outcome in (store.read(), store.found(), store.revised(lambda _: pytest.fail("Invalid records must not be revised"))):
+        assert len(refused(outcome, Reason.INVALID, subject=str(path), cause=msgspec.DecodeError)) == 1
     assert path.read_bytes() == payload
 
 
@@ -157,11 +157,11 @@ def test_no_clobber_move_moves_absent_refuses_existing_and_allows_case_rename(tm
     assert (other.read_bytes(), target.read_bytes()) == (b"new", b"payload")
 
     lower = tmp_path / "case_name.txt"
-    upper = tmp_path / "CASE_NAME.txt"
+    upper = lower.with_name(lower.name.upper())
     lower.write_bytes(b"renamed")
     no_clobber_move(lower, upper)
     assert upper.read_bytes() == b"renamed"
-    assert any(entry.name == "CASE_NAME.txt" for entry in tmp_path.iterdir())
+    assert any(entry.name == upper.name for entry in tmp_path.iterdir())
 
 
 def test_committed_cleans_staging_folder_on_success_fault_and_exception(tmp_path: Path) -> None:
@@ -211,7 +211,7 @@ def test_committed_replaces_directory_and_rolls_back_prior_on_place_failure(tmp_
 
 
 def test_files_copied_deduplicates_skips_samefile_copies_trees_and_accumulates_faults(tmp_path: Path) -> None:
-    """`files_copied` deduplicates pairs, returns targets in sorted order, skips `samefile`, copies both files and directory trees, and accumulates faults across failures."""
+    """`files_copied` deduplicates and sorts pairs by source then target, skips `samefile`, copies files and directory trees, and accumulates faults."""
     file_src = tmp_path / "src.txt"
     file_src.write_bytes(b"hello")
     dir_src = tmp_path / "dir_src"
@@ -351,12 +351,13 @@ def test_existing_returns_deepest_existing_ancestor_directory(tmp_path: Path) ->
 
 @pytest.fixture
 def stored_batch(tmp_path: Path) -> tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]]:
-    """Returns a record file holding 1,000 tagged entries and those entries, read once so its decoder and file reads are warm before memray traces."""
+    """Writes 1,000 tagged entries and retains the warm decode so msgspec can reuse its cached keys during tracing."""
     store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(tuple[_Entry, ...]))
     batch = tuple(_Entry(zeta=f"entry-{index:05d}", alpha=index % 64 + 1, tags=frozendict({f"k{slot}": (index + slot) % 97 for slot in range(6)})) for index in range(1000))
     settled(store.written(batch))
-    settled(store.read())
-    return store, batch
+    decoded = settled(store.read())
+    assert decoded == batch
+    return store, decoded
 
 
 def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeats: int) -> None:

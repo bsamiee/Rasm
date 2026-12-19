@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import inspect
 from pathlib import Path
 import sys
-from typing import Never, TextIO
+from typing import Never
 
 lazy from cyclopts import App
 lazy from expression import Error, Ok
@@ -16,11 +16,12 @@ lazy from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 lazy from opentelemetry.trace import Span, StatusCode
 lazy from structlog.stdlib import BoundLogger, get_logger
 
-lazy from rasm.cli.results import exited
-lazy from rasm.cli.settings import Folder, Settings
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.telemetry.process import instrumented
 lazy from rasm.telemetry.settings import LogSettings
+
+lazy from .results import exited
+lazy from .settings import Folder, LogTarget, Settings
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -61,11 +62,9 @@ class Invocation:
         """
         self.log.debug("Command started")
         command, bound, ignored = self.app.parse_args(self.tokens)
-        supplied = {name: value for name, value in dependencies.items() if name in ignored}
-        folders = {kind.value: self.folder(kind) for kind in Folder if ignored.get(kind) is Path and kind not in supplied}
-        injected = folders | supplied
-        bound.arguments.update(injected)
-        if any(bound.signature.parameters[name].kind is inspect.Parameter.POSITIONAL_ONLY for name in injected):
+        folders = {kind.value: self.folder(kind) for kind in Folder if ignored.get(kind) is Path and kind not in dependencies}
+        bound.arguments |= folders | {name: dependencies[name] for name in ignored.keys() & dependencies.keys()}
+        if any(parameter.kind is inspect.Parameter.POSITIONAL_ONLY for name, parameter in bound.signature.parameters.items() if name in ignored):
             bound.apply_defaults()
         result = command(*bound.args, **bound.kwargs)
         self.ended(await result if not isinstance(result, Ok | Error) and inspect.isawaitable(result) else result)
@@ -85,24 +84,23 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings | None = None,
     Yields:
         An invocation with active logging and tracing.
     """
-    tool, module = app.name[0], inspect.getmodule(app.meta.default_command)
-    spec = module.__spec__ if module else None
-    scopes = (tool, spec.parent) if spec and spec.parent and spec.parent != tool else (tool,)
+    tool, module = app.name[0], inspect.getmodule(app.meta.default_command or app.default_command)
+    spec = module.__spec__ if module is not None else None
+    parent = spec.parent if spec is not None else None
+    scopes = (tool, parent) if parent is not None and parent not in {"", tool} else (tool,)
     with ExitStack() as stack:
         try:
             held = settings if settings is not None else Settings()
-            sinks: frozendict[str, Callable[[], Path | TextIO]] = frozendict(file=lambda: held.folder(Folder.LOG, tool), stderr=lambda: sys.stderr)
-            target = sinks.get(held.log_target)
-            sink = (target or next(iter(sinks.values())))()
-            version = app.version if isinstance(app.version, str) else ""
-            reload = stack.enter_context(instrumented(sink, service=tool, version=version, settings=held.log, scopes=scopes))
+            version = app.version
+            sink = sys.stderr if held.log_target == LogTarget.STDERR else held.folder(Folder.LOG, tool)
+            reload = stack.enter_context(instrumented(sink, service=tool, version=version if isinstance(version, str) else "", settings=held.log, scopes=scopes))
         except (ConfigurationError, OSError, RuntimeError, ValueError) as error:
             reason = Reason.UNWRITABLE if isinstance(error, OSError) else Reason.INVALID
             sys.exit(exited(Error(Fault.of(reason, tool, error))))
         warning = get_logger(__name__).warning
         prefix = f"{tool.replace('-', '_').upper()}_LOG_"
 
-        unrecognized = (("target", held.log_target, " ".join(sinks)),) if target is None else ()
+        unrecognized = (("target", held.log_target, " ".join(LogTarget)),) if held.log_target not in LogTarget else ()
         for name, value, accepted in (*unrecognized, *held.log.unrecognized):
             warning("Setting unrecognized", variable=f"{prefix}{name.upper()}", value=value, accepted=accepted)
 

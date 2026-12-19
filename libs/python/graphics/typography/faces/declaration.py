@@ -8,6 +8,7 @@ lazy import unicodedata
 
 import msgspec
 from ufoLib2.objects.info import WidthClass
+lazy from ufo2ft.fontInfoData import normalizeNameForPostscript, normalizeStringForPostscript
 
 from .coverage import Coverage
 from .layout import Tag
@@ -62,20 +63,12 @@ class Advance(StrEnum):
     @property
     def feature(self) -> str:
         """OpenType feature tag setting digits at this advance."""
-        match self:
-            case Advance.TABULAR:
-                return "tnum"
-            case Advance.PROPORTIONAL:
-                return "pnum"
+        return "tnum" if self is Advance.TABULAR else "pnum"
 
     @property
     def other(self) -> Advance:
         """The advance kind the face's alternate digits take."""
-        match self:
-            case Advance.TABULAR:
-                return Advance.PROPORTIONAL
-            case Advance.PROPORTIONAL:
-                return Advance.TABULAR
+        return Advance.PROPORTIONAL if self is Advance.TABULAR else Advance.TABULAR
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -331,7 +324,8 @@ class _Named(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=st
     @property
     def postscript(self) -> str:
         """PostScript name ufo2ft writes from the typographic family and style, names joined without spaces (`BannaiOutline-Regular`)."""
-        return f"{self.typographic}-{self.style}".replace(" ", "")
+        normalized: str = normalizeStringForPostscript(normalizeNameForPostscript(f"{self.typographic}-{self.style}"))
+        return normalized
 
 
 class Face(_Named, frozen=True, kw_only=True):

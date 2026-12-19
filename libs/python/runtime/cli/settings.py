@@ -25,6 +25,13 @@ class Folder(StrEnum):
     RUNTIME = auto()
 
 
+class LogTarget(StrEnum):
+    """Destinations supported by the invocation's structured log."""
+
+    FILE = auto()
+    STDERR = auto()
+
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -38,7 +45,8 @@ class Settings:
 
     log: Annotated[LogSettings, Parameter(name="*", name_transform="log-{}".format)] = field(default_factory=LogSettings, doc="Levels and rotation of the log.")
     log_target: str = field(
-        default="file", doc="Destination of the log: `file` for the rotated file `<log folder>/<tool>.log` every process of the tool appends to, `stderr` for the standard error a container collects."
+        default=LogTarget.FILE.value,
+        doc="Destination of the log: `file` for the rotated file `<log folder>/<tool>.log` every process of the tool appends to, `stderr` for the standard error a container collects.",
     )
     output_dir: Path | None = field(
         default=None, doc="Folder of logs, images, video, and audio, each kind in its own subfolder, the tool's per-user log folder and its cache folder by kind when omitted."

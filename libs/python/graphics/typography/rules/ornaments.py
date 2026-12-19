@@ -1,10 +1,11 @@
 """Ornament sets: template text removed, copies of one drawing merged, art keeps its Private Use code point or takes the next from the first at even bearings, overlapping tiles keep theirs, and the word space is set."""
 
-lazy from itertools import accumulate, groupby, islice
+lazy from functools import reduce
 lazy import unicodedata
 
 import msgspec
 lazy from expression import Ok
+lazy from expression.collections import Map
 lazy from fontTools.misc.transform import Offset
 
 lazy from rasm.records.faults import Outcome
@@ -32,9 +33,9 @@ class Ornaments(measures.Rule, frozen=True, kw_only=True):
             slots = tuple((abs(box.xmin - (glyph.advance - box.xmax)), glyph.advance) for glyph, box, _ in group if box.xmin >= 0 and glyph.advance >= box.xmax)
             return min(slots)[1] if slots else group[0][1].width + 2 * spare
 
-        codes = source.encoded
-        held = frozenset(name for code, name in codes.items() if unicodedata.category(chr(code)) == "Co")
-        text = frozenset(name for code, name in codes.items() if unicodedata.category(chr(code)) not in {"Co", "Zs"}) - held
+        categories = {code: unicodedata.category(chr(code)) for code in source.encoded}
+        held = frozenset(name for code, name in source.encoded.items() if categories[code] == "Co")
+        text = frozenset(name for code, name in source.encoded.items() if categories[code] not in {"Co", "Zs"}) - held
         art = tuple(
             (glyph, box, paths.transformed(glyph.contours, Offset(-box.xmin, -box.ymin)))
             for own in source.by_role(Ornament)
@@ -42,40 +43,39 @@ class Ornaments(measures.Rule, frozen=True, kw_only=True):
             if glyph.advance > 1 and glyph.name.text not in text and (box := paths.bounds(glyph.contours))
         )
 
-        def classified(prior: tuple[tuple[int, ...], int], index: int, /) -> tuple[tuple[int, ...], int]:
-            representatives, _ = prior
+        def classified(groups: Map[int, tuple[int, ...]], index: int, /) -> Map[int, tuple[int, ...]]:
             _, box, shape = art[index]
-            owner = next(
-                (at for at in representatives for _, head, model in (art[at],) if abs(head.width - box.width) <= 1 and abs(head.height - box.height) <= 1 and paths.iou(model, shape) >= self.same),
-                index,
+            owner, members = next(
+                (
+                    (at, members)
+                    for at, members in groups.to_seq()
+                    for _, head, model in (art[at],)
+                    if abs(head.width - box.width) <= 1 and abs(head.height - box.height) <= 1 and paths.iou(model, shape) >= self.same
+                ),
+                (index, ()),
             )
-            return ((*representatives, index), index) if owner == index else (representatives, owner)
+            return groups.add(owner, (*members, index))
 
-        labels = islice(accumulate(range(len(art)), classified, initial=((), 0)), 1, None)
-        owners = sorted(((owner, index) for index, (_, owner) in enumerate(labels)), key=lambda row: row[0])
-        heads = tuple((art[head], tuple(art[index] for _, index in group)) for head, group in groupby(owners, key=lambda row: row[0]))
-        owned = {head.name.text: own for (head, _, _), group in heads if (own := tuple(sorted({code for glyph, _, _ in group for code in glyph.codes if unicodedata.category(chr(code)) == "Co"})))}
+        groups = reduce(classified, range(len(art)), Map[int, tuple[int, ...]].empty())
+        heads = tuple((art[head], tuple(art[index] for index in members)) for head, members in groups.to_seq())
+        owned = {head.name.text: own for (head, _, _), group in heads if (own := tuple(sorted({code for glyph, _, _ in group for code in glyph.codes if categories[code] == "Co"})))}
         reserved = frozenset(*values for values in owned.values())
         fresh = (code for code in range(self.first, 0x110000) if code not in reserved and unicodedata.category(chr(code)) == "Co")
-        points = {head.name.text: owned.get(head.name.text) or (next(fresh),) for (head, _, _), _ in heads}
         spare = measures.middle(tuple(side for glyph, box, _ in art for side in (box.xmin, glyph.advance - box.xmax) if side > 0))
         kept = tuple(
             Glyph(
-                name=GlyphName(stem=(points[head.name.text][0],)),
-                role=Ornament(),
-                advance=advance,
-                codes=frozenset(points[head.name.text]),
-                contours=head.contours if tile else paths.transformed(head.contours, box.centered(advance)),
+                name=GlyphName(stem=(codes[0],)), role=Ornament(), advance=advance, codes=frozenset(codes), contours=head.contours if tile else paths.transformed(head.contours, box.centered(advance))
             )
             for (head, box, _), group in heads
+            for codes in (owned.get(head.name.text) or (next(fresh),),)
             for tile in (box.xmin < 0 or box.xmax > head.advance,)
             for advance in ((head.advance if tile else even(group, spare)),)
         )
-        spaces = {glyph.name.text: values for glyph in source.glyphs for values in (frozenset(code for code in glyph.codes if unicodedata.category(chr(code)) == "Zs"),) if values}
+        spaces = {glyph.name.text: values for glyph in source.glyphs if (values := frozenset(code for code in glyph.codes if categories[code] == "Zs"))}
         primary = min(spaces, key=lambda name: min(spaces[name])) if spaces else None
         nonbreaking = ord("\N{NO-BREAK SPACE}")
         words = tuple(
-            msgspec.structs.replace(source.named[name], advance=self.space * source.upm, codes=values | {nonbreaking} if name == primary and nonbreaking not in codes else values)
+            msgspec.structs.replace(source.named[name], advance=self.space * source.upm, codes=values | {nonbreaking} if name == primary and nonbreaking not in categories else values)
             for name, values in spaces.items()
         )
         rest = tuple(glyph for glyph in source.glyphs if not isinstance(glyph.role, Ornament) and glyph.name.text not in spaces)

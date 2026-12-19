@@ -74,6 +74,7 @@ Each row of weights `kernel` returns sums to 1, and `offsets` stays unwritten. E
 - `np.asarray(<x>, copy=False)` and `reshape(<shape>, copy=False)` return a view or raise `ValueError`, and default `copy=None` copies when it must
 - `astype(<dtype>, copy=False)` returns the array itself when its dtype matches
 - `sliding_window_view` and `broadcast_to` return read-only views
+- Copy a view while its owner is live when a native buffer can expire, be reused, or be freed before consumers finish
 - Arrays build once (`np.fromiter(items, dtype, count=n)`, one `np.concatenate`)
 
 ## [04]-[FLOATING_POINT]

@@ -72,10 +72,10 @@ def _branched(held: object, scope: Mapping[SymbolNode, int], /) -> tuple[Hashabl
             inner = {**scope, **{target.node: len(scope) + index for index, target in enumerate(flatten(TupleExpr(held.indices))) if isinstance(target, NameExpr) and target.node is not None}}
             output = (held.left_expr,) if isinstance(held, GeneratorExpr) else (held.key, held.value)
             return (type(held), len(held.indices)), (*zip(held.sequences, chain((scope,), repeat(inner))), *zip((*held.indices, held.condlists, *output), repeat(inner)))
-        case CallExpr(analyzed=None) | OpExpr(analyzed=None) | IndexExpr(analyzed=None):
-            return type(held), tuple(zip(fields(held), repeat(scope)))
-        case (AwaitExpr() | BytesExpr() | ComparisonExpr() | ComplexExpr() | ConditionalExpr() | DictExpr() | EllipsisExpr() | FloatExpr() | IntExpr()) | (
-            ListComprehension() | ListExpr() | SetComprehension() | SetExpr() | SliceExpr() | StarExpr() | StrExpr() | TupleExpr() | UnaryExpr()
+        case (
+            (CallExpr(analyzed=None) | OpExpr(analyzed=None) | IndexExpr(analyzed=None))
+            | (AwaitExpr() | BytesExpr() | ComparisonExpr() | ComplexExpr() | ConditionalExpr() | DictExpr() | EllipsisExpr() | FloatExpr() | IntExpr())
+            | (ListComprehension() | ListExpr() | SetComprehension() | SetExpr() | SliceExpr() | StarExpr() | StrExpr() | TupleExpr() | UnaryExpr())
         ):
             return type(held), tuple(zip(fields(held), repeat(scope)))
         case tuple() | list():

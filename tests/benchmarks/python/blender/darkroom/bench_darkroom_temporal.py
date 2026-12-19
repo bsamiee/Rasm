@@ -1,8 +1,6 @@
 """Darkroom temporal denoise `blended_frame` over motion-compensated windows of one and two neighbors, at a cache-resident and a DRAM-resident frame size."""
 
-from collections.abc import Callable
 from functools import partial
-from types import ModuleType
 
 import bpy
 import numpy
@@ -11,6 +9,7 @@ import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_non_black
+from rasm.blender_host.plugin import Installed
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
@@ -25,8 +24,8 @@ _FRAMES = (pytest.param(2, id="frames=2"), pytest.param(3, id="frames=3"))
 
 @pytest.mark.parametrize("frames", _FRAMES)
 @pytest.mark.parametrize("height,width", _SIZES)
-def test_temporal_blend(benchmark: BenchmarkFixture, installed: Callable[[str], ModuleType], identity: Identity, camera_scene: bpy.types.Scene, height: int, width: int, frames: int) -> None:
-    """Measures one temporal blend of a center frame with its neighbors under the scene's default settings, alpha kept and color moved, a window without neighbors returning the center unchanged."""
+def test_temporal_blend(benchmark: BenchmarkFixture, installed: Installed, identity: Identity, camera_scene: bpy.types.Scene, height: int, width: int, frames: int) -> None:
+    """Measures a temporal blend with the scene's default settings, preserving alpha and changing color."""
     denoise = installed("render.temporal").temporal_denoise
     base = synthetic_hdr_grid(height, width, channels=4, gain=1.0, edge_alpha=0.5, seed=2026)
     rng = numpy.random.default_rng(2043)

@@ -9,7 +9,7 @@ lazy import numpy
 lazy from numpy.typing import NDArray
 lazy from pathops import PathOp
 lazy from scipy.optimize import minimize_scalar
-lazy from shapely import build_area, linestrings, maximum_inscribed_circle, MultiLineString, multilinestrings, MultiPolygon, node, Polygon
+lazy from shapely import build_area, distance, from_ragged_array, GeometryType, linestrings, maximum_inscribed_circle, MultiPolygon, node, points, Polygon, STRtree
 
 lazy from ..faces.glyphs import Point
 lazy from . import paths
@@ -33,15 +33,15 @@ class _Moments(msgspec.Struct, frozen=True, kw_only=True):
 def perimeter(outline: tuple[tuple[Point, ...], ...], /) -> float:
     """Returns the edge length of the outline's union."""
     pen = PerimeterPen()
-    paths.filled(outline).draw(pen)
+    paths.filled(pen, outline)
     return float(pen.value)
 
 
 def stroke(outline: tuple[tuple[Point, ...], ...], /) -> float:
     """Returns the mean stroke width as twice the area over the perimeter, 0 for the empty outline."""
-    path, pen = paths.filled(outline), PerimeterPen()
-    path.draw(pen)
-    return 2 * path.area / float(pen.value) if pen.value else 0.0
+    pen = PerimeterPen()
+    area = paths.area(outline, pen=pen)
+    return 2 * area / float(pen.value) if pen.value else 0.0
 
 
 def restroked(outline: tuple[tuple[Point, ...], ...], pen: float, /) -> tuple[tuple[Point, ...], ...]:
@@ -66,7 +66,7 @@ def counters(outline: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[tuple[Poi
 def moments(outline: tuple[tuple[Point, ...], ...], /) -> _Moments:
     """Returns the center of mass, principal axis, and elongation of the outline's filled area from its first and second moments, an elongation infinite for a filled line."""
     pen = StatisticsPen()
-    paths.filled(outline).draw(pen)
+    paths.filled(pen, outline)
     middle, spread = (pen.varianceX + pen.varianceY) / 2, math.hypot((pen.varianceX - pen.varianceY) / 2, pen.covariance)
     return _Moments(
         centre=(float(pen.meanX), float(pen.meanY)),
@@ -79,7 +79,7 @@ def moments(outline: tuple[tuple[Point, ...], ...], /) -> _Moments:
 
 
 def _flattened(outline: tuple[tuple[Point, ...], ...], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.intp]]:
-    """Points of the outline's lines and quadratics flattened within a quarter unit with the segment each lies on, a quadratic cut into as many steps as the square root of its second difference length, a line held as a quadratic with its middle as control."""
+    """Flattens each outline segment within a quarter unit, retaining the offsets of each segment."""
     held = numpy.array(
         tuple(segment if len(segment) == 3 else (segment[0], ((segment[0][0] + segment[1][0]) / 2, (segment[0][1] + segment[1][1]) / 2), segment[1]) for segment in paths.segments(outline)),
         dtype=numpy.float64,
@@ -90,27 +90,31 @@ def _flattened(outline: tuple[tuple[Point, ...], ...], /) -> tuple[NDArray[numpy
     offsets = numpy.cumulative_sum(samples, include_initial=True)
     t = ((numpy.arange(len(runs)) - offsets[runs]) / steps[runs])[:, None]
     start, control, end = held[runs].transpose(1, 0, 2)
-    return ((1 - t) ** 2 * start + 2 * t * (1 - t) * control + t**2 * end, runs)
+    samples = (1 - t) ** 2 * start + 2 * t * (1 - t) * control + t**2 * end
+    return samples, offsets
 
 
-def _strung(points: NDArray[numpy.float64], runs: NDArray[numpy.intp], /) -> MultiLineString:
-    return multilinestrings(linestrings(points, indices=runs))
+def _linework(samples: NDArray[numpy.float64], offsets: NDArray[numpy.intp], /) -> NDArray[numpy.object_]:
+    """Join the sampled segments without bridging discontinuities in the outline."""
+    return from_ragged_array(GeometryType.MULTILINESTRING, samples, (offsets, numpy.array((0, offsets.size - 1))))
 
 
-def _axis_distance(vertices: NDArray[numpy.float64], spans: NDArray[numpy.float64], ids: NDArray[numpy.intp], /) -> float:
-    adjacent = ids[1:] == ids[:-1]
-    x0, y0 = spans[:-1][adjacent].T
-    x1, y1 = spans[1:][adjacent].T
-    x, y = vertices.T[:, :, None]
-    across = x1 != x0
-    slope = numpy.divide(y1 - y0, x1 - x0, out=numpy.zeros_like(x0), where=across)
-    inside = across & (numpy.minimum(x0, x1) <= x) & (x <= numpy.maximum(x0, x1))
-    return float(numpy.min(numpy.abs(y - y0 - (x - x0) * slope), initial=math.inf, where=inside))
+def _axis_distance(vertices: NDArray[numpy.float64], target: NDArray[numpy.float64], offsets: NDArray[numpy.intp], axis: paths.Axis, /) -> float:
+    across = 1 - axis
+    interior = numpy.delete(numpy.arange(len(target) - 1), offsets[1:-1] - 1)
+    starts = interior[target[interior, across] != target[interior + 1, across]]
+    edges = numpy.stack((target[starts], target[starts + 1]), axis=1)
+    spans = edges[:, :, across]
+    projected = numpy.asarray(linestrings(numpy.stack((spans, numpy.zeros_like(spans)), axis=-1)), dtype=numpy.object_)
+    vertex, edge = STRtree(projected).query(points(vertices[:, across], 0))
+    start, end = edges[edge].transpose(1, 0, 2)
+    slope = (end[:, axis] - start[:, axis]) / (end[:, across] - start[:, across])
+    return float(numpy.min(numpy.abs(vertices[vertex, axis] - start[:, axis] - (vertices[vertex, across] - start[:, across]) * slope), initial=math.inf))
 
 
 def inradius(outline: tuple[tuple[Point, ...], ...], /) -> float:
     """Returns the largest inscribed circle's radius, 0 for edges enclosing no area, retaining holes and islands, the union's edges noded where flattening crosses them."""
-    match build_area(node(_strung(*_flattened(paths.union(outline))))):
+    match build_area(node(_linework(*_flattened(paths.union(outline))))).item():
         case Polygon() | MultiPolygon() as filled:
             return float(maximum_inscribed_circle(filled, tolerance=0.25).length)
         case _:
@@ -128,17 +132,19 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
     Returns:
         The separation for disjoint outlines, the boolean intersection run only where their flattened extents meet within the flattening tolerance, else the negative radius of the largest circle inside their intersection.
     """
-    (points, runs), (others, sides) = (_flattened(paths.transformed(outline, (0.0, 1.0, 1.0, 0.0, 0.0, 0.0)) if axis == 0 else outline) for outline in (a, b))
-    facing = len(points) > 0 and len(others) > 0
-    match paths.combined(a, b, PathOp.INTERSECTION) if facing and (points.min(axis=0) <= others.max(axis=0) + 0.25).all() and (others.min(axis=0) <= points.max(axis=0) + 0.25).all() else ():
-        case () if not facing:
+    (one, first_offsets), (two, second_offsets) = map(_flattened, (a, b))
+    low = numpy.stack((one.min(axis=0, initial=math.inf), two.min(axis=0, initial=math.inf)))
+    high = numpy.stack((one.max(axis=0, initial=-math.inf), two.max(axis=0, initial=-math.inf)))
+    overlap = paths.combined(a, b, PathOp.INTERSECTION) if (low <= high[::-1] + 0.25).all() else ()
+    match overlap, axis:
+        case (), _ if not one.size or not two.size:
             return math.inf
-        case () if axis is None:
-            return float(_strung(points, runs).distance(_strung(others, sides)))
-        case ():
-            return min(_axis_distance(points, others, sides), _axis_distance(others, points, runs))
-        case overlaps:
-            return -inradius(overlaps)
+        case (), None:
+            return float(distance(_linework(one, first_offsets), _linework(two, second_offsets)).item())
+        case (), (0 | 1) as direction:
+            return min(_axis_distance(one, two, second_offsets, direction), _axis_distance(two, one, first_offsets, direction))
+        case intersection, _:
+            return -inradius(intersection)
 
 
 # --- [COVERAGE]

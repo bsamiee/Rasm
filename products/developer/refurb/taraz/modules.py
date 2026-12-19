@@ -122,6 +122,11 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
         )
 
     @cached_property
+    def assigned_once(self) -> Mapping[SymbolNode, Expression]:
+        """Values sourced from a declaration with one binding in the module."""
+        return {target.node: value for _, target, value in self.bindings if isinstance(target, NameExpr) and target.node is not None and value is not None and self.written[target.node] == 1}
+
+    @cached_property
     def exports(self) -> tuple[StrExpr, ...]:
         """Items the module's `__all__` lists, through assignment or extension."""
         return tuple(

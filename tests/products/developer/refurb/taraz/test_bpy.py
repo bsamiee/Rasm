@@ -68,9 +68,9 @@ CASES = frozendict(
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")
-def test_only_collection_tests_dropped_values_and_unreleased_listeners_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_only_collection_tests_dropped_values_and_unreleased_listeners_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """A type test naming the collection struct reports once per reference, through nested tuples, `|` unions, and class and union aliases, an enum item tuple without `value` reports, and a listener no held name releases reports.
 
     The owning `Object`, the `bpy_prop_collection` base every collection value matches, a full item tuple, and a release naming the registered function pass.
     """
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())

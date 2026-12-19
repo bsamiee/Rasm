@@ -3,14 +3,20 @@
 from collections.abc import Iterable
 from contextlib import AsyncExitStack, ExitStack
 from functools import partial, partialmethod
+from itertools import groupby
 from typing import override, Self
 
 from mypy.nodes import CallExpr, DictExpr, DictionaryComprehension, Expression, ExpressionStmt, LambdaExpr, ListComprehension, ListExpr, MemberExpr, SetComprehension, SetExpr
 
 from .modules import Module
 from .rules import Rule
-from .symbols import based, classed, fullname, resolved
+from .symbols import based, fullname, resolved
 from .traversal import same
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_CALLABLE_FACTORIES = frozenset(map(fullname, (partial, partialmethod)))
+_OWNER_FACTORIES = _CALLABLE_FACTORIES | frozenset(map(fullname, (object, dict, list, set, bytearray)))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -18,33 +24,17 @@ from .traversal import same
 def _registry(receiver: Expression, /) -> str:
     """Resolve an application handler list or a class that accepts a draw extension."""
     name = resolved(receiver)
-    match name.rpartition(".")[0], classed(receiver):
-        case "bpy.app.handlers", _:
-            return name
-        case _, info if info is not None and any(info.has_base(f"bpy.types.{kind}") for kind in ("Header", "Menu", "Panel", "UIList")):
-            return name
-        case _:
-            return ""
+    return name if name.rpartition(".")[0] == "bpy.app.handlers" or based(receiver, *(f"bpy.types.{kind}" for kind in ("Header", "Menu", "Panel", "UIList"))) else ""
 
 
 def _fresh_callable(value: Expression, /) -> bool:
-    match value:
-        case LambdaExpr():
-            return True
-        case CallExpr(callee=callee):
-            return resolved(callee) in {fullname(partial), fullname(partialmethod)}
-        case _:
-            return False
+    return isinstance(value, LambdaExpr) or (isinstance(value, CallExpr) and resolved(value.callee) in _CALLABLE_FACTORIES)
 
 
 def _fresh_owner(value: Expression, /) -> bool:
-    match value:
-        case DictExpr() | DictionaryComprehension() | ListExpr() | ListComprehension() | SetExpr() | SetComprehension():
-            return True
-        case CallExpr(callee=callee):
-            return resolved(callee) in map(fullname, (object, dict, list, set, bytearray)) or _fresh_callable(value)
-        case _:
-            return _fresh_callable(value)
+    return isinstance(value, LambdaExpr | DictExpr | DictionaryComprehension | ListExpr | ListComprehension | SetExpr | SetComprehension) or (
+        isinstance(value, CallExpr) and resolved(value.callee) in _OWNER_FACTORIES
+    )
 
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -76,7 +66,9 @@ class ErrorUnreleasedListener(Rule):
                     return None
 
         calls = file.nodes(CallExpr)
-        released = tuple(entry for entry in map(release, calls) if entry is not None)
+        released = {
+            registry: tuple(callback for _, callback in entries) for registry, entries in groupby(sorted(filter(None, map(release, calls)), key=lambda entry: entry[0]), key=lambda entry: entry[0])
+        }
         return (
             *(
                 cls.at(call, f"`{file.line(call)}` attaches a callable the module cannot release by identity, pass the same callable to the registry's `remove`")
@@ -84,8 +76,8 @@ class ErrorUnreleasedListener(Rule):
                 if isinstance(call.callee, MemberExpr) and call.callee.name in {"append", "prepend"}
                 if (registry := _registry(call.callee.expr))
                 for callback in call.args[:1]
-                if (_fresh_callable(callback) or "unregister" in file.tree.names or any(owner == registry for owner, _ in released))
-                and not any(owner == registry and (removed is None or (not _fresh_callable(callback) and same(callback, removed))) for owner, removed in released)
+                for fresh in (_fresh_callable(callback),)
+                if (fresh or "unregister" in file.tree.names or registry in released) and not any(removed is None or (not fresh and same(callback, removed)) for removed in released.get(registry, ()))
             ),
             *(
                 cls.at(call, f"`{file.line(call)}` releases a callable built at the call, pass the callable used during attachment")

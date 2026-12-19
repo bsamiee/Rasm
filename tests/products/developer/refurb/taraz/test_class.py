@@ -108,9 +108,9 @@ REPAIRS = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_only_mutable_fields_forwarding_properties_and_bound_partials_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """A record lacking `frozen=True` or holding a mutable field, a property returning another object's attribute, and a class attribute holding a `partial` report, and a nontrivial accessor, a `staticmethod` partial, and a local partial pass."""
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")

@@ -2,6 +2,7 @@
 
 import sys
 from typing import Annotated
+lazy from collections.abc import Iterable, Iterator
 lazy from functools import cache, partial, reduce
 lazy from heapq import nlargest
 lazy from itertools import combinations, groupby, pairwise, zip_longest
@@ -23,7 +24,7 @@ from .faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Shear
 lazy from .faces import coverage
 lazy from .faces.glyphs import Point, Side
 lazy from .faces.joining import Joining, Joinings
-lazy from .faces.layout import subtables
+lazy from .faces.layout import native_layout, subtables
 lazy from .faces.names import GlyphName
 lazy from .outlines import measure, paths
 lazy from .rules import measures
@@ -119,7 +120,7 @@ class MarkClearance(_Requirement, frozen=True, kw_only=True):
             and box.shifted(placed.x, placed.y).grown(reach := reaches[other.cluster == placed.cluster]) & extent
             and (apart := gap(piece, other.glyph, Offset(placed.x - other.x, placed.y - other.y))) < reach
         )
-        return tuple((f"{' '.join(pair)} in {text}", measured, bound) for pair, (measured, bound, text) in reversed(dict(sorted(rows, reverse=True)).items()))
+        return tuple((f"{' '.join(pair)} in {text}", measured, bound) for pair, (measured, bound, text) in _least_by_subject(rows))
 
 
 class PartClearance(_Requirement, frozen=True, kw_only=True):
@@ -143,7 +144,7 @@ class PartClearance(_Requirement, frozen=True, kw_only=True):
             for a, b in pairwise(placed for placed, _ in binary.placed_extents(text, language) if placed.glyph not in held)
             if not _joined(joinings, a.glyph, b.glyph) and (distance := apart(a.glyph, b.glyph, b.x - a.x, b.y - a.y)) < self.gap * binary.upem
         )
-        return tuple((f"{' '.join(pair)} in {text}", distance, self.gap) for pair, (distance, text) in reversed(dict(sorted(rows, reverse=True)).items()))
+        return tuple((f"{' '.join(pair)} in {text}", distance, self.gap) for pair, (distance, text) in _least_by_subject(rows))
 
 
 class MarkSide(_Requirement, frozen=True, kw_only=True):
@@ -160,7 +161,7 @@ class MarkSide(_Requirement, frozen=True, kw_only=True):
             for placed, box in binary.placed_extents(text, language)
             if placed.glyph in below and box.ymax > 0
         )
-        return tuple((f"{glyph} in {text}", top, 0.0) for glyph, (top, text) in reversed(dict(sorted(rows, reverse=True)).items()))
+        return tuple((f"{glyph} in {text}", top, 0.0) for glyph, (top, text) in _least_by_subject(rows))
 
 
 class MarkLine(_Requirement, frozen=True, kw_only=True):
@@ -188,12 +189,13 @@ class LigatureArea(_Requirement, frozen=True, kw_only=True):
 
     ratio: Ratio = 0.5
 
-    def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float, float], ...]:
+    def measured(self, binary: Binary, /, **_context: object) -> tuple[tuple[str, float, float], ...]:
         """Filled area of each GSUB ligature against its components' summed area and its span against its advance, zero references meeting either bound."""
         font = binary.tables
+        _, _, lookups = native_layout(font.get("GSUB"))
         ligatures = dict.fromkeys(
             (font["hmtx"][rule.LigGlyph][0], tuple(binary.order[font.getGlyphID(glyph)] for glyph in (rule.LigGlyph, first, *rule.Component)))
-            for lookup in (font["GSUB"].table.LookupList.Lookup if "GSUB" in font else ())
+            for lookup in lookups
             for sub in subtables(lookup)
             if isinstance(sub, LigatureSubst)
             for first, rules in sub.ligatures.items()
@@ -255,10 +257,10 @@ class Seam(_Requirement, frozen=True, kw_only=True):
             The lowest and highest column ratio of each line and size outside the band.
         """
 
-        def ratios(outlines: tuple[tuple[tuple[tuple[Point, ...], ...], paths.Box], ...], size: int, /) -> tuple[float, ...]:
+        def ratios(outlines: tuple[tuple[tuple[tuple[Point, ...], ...], paths.Box], ...], size: int, /) -> Iterator[float]:
             unit, box = binary.upem / size, reduce(paths.Box.__or__, (extent for _, extent in outlines))
             left, bottom, right, top = math.floor(box.xmin / unit), math.floor(box.ymin / unit), math.ceil(box.xmax / unit), math.ceil(box.ymax / unit)
-            return tuple(
+            return (
                 math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*(measure.column_coverage(part, strip, top - bottom, axis=1) for part in parts), strict=True)) / whole
                 for strip in paths.Box(xmin=left * unit, ymin=bottom * unit, xmax=right * unit, ymax=top * unit).strips(right - left)
                 if len(parts := tuple(part for outline, extent in outlines if extent & strip and (part := paths.combined(outline, (strip.contour,), PathOp.INTERSECTION)))) > 1
@@ -388,6 +390,10 @@ class Finding(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [MEASURES]
+
+
+def _least_by_subject[K, V](rows: Iterable[tuple[K, V]], /) -> Iterator[tuple[K, V]]:
+    return (next(group) for _, group in groupby(sorted(rows), key=lambda row: row[0]))
 
 
 def _nuqta(binary: Binary, /) -> float:

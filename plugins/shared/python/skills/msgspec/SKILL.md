@@ -172,7 +172,8 @@ On `linked` output, `msgspec.msgpack.decode(data, type=<Record>, ext_hook=partia
 
 MessagePack differs from JSON on integers, binary, datetimes, UUIDs, and non-finite floats:
 - Integers outside `-2**63` to `2**64 - 1` raise `OverflowError`, and JSON writes them whole
-- `bytes` fields refuse `str` items, and a `memoryview` target views `bin` data in the input buffer, which the view keeps alive
+- `bytes` fields refuse `str` items. A `memoryview` target or `ext_hook` sees a one-dimensional unsigned-byte view sharing the input buffer
+- Views keep the input buffer alive. Copy data needed past a caller-owned buffer's reuse
 - Aware `datetime` encodes as the timestamp extension, and naive `datetime` as ISO text
 - `Encoder(uuid_format="bytes")` writes a `UUID` as its 16 bytes, an option the JSON encoder lacks
 - `NaN` and infinities encode as floats and decode back unchanged
@@ -193,7 +194,7 @@ MessagePack differs from JSON on integers, binary, datetimes, UUIDs, and non-fin
 |  [08]   | `"1.5"`, `1.5`   | `int`                   | Refused  | Refused                    |
 
 Lax unions holding `str` keep text (`"1"` into `int | str` stays `"1"`), and `Finite` refuses the `nan` and `inf` lax text yields. Options decide which names, keys, and native values a conversion reads:
-- Mapping input reads wire names, and a Python name under `rename` fails as a missing field
+- Mapping input reads wire names, and a Python name under `rename` fails as a missing field. `convert` accepts mapping objects for `TypedDict` targets
 - `from_attributes=True` reads Python names through nested objects
 - `str_keys=True` decodes text keys into `int` or `UUID` keys, and `builtin_types` passes listed native values through
 - `to_builtins` applies renames, tags, omitted defaults, and `UNSET`, and writes `Decimal`, `datetime`, `UUID`, `bytes` as text strict `convert` reads
@@ -235,7 +236,7 @@ Over `Host` with `address: IPv4Address` and `port` bounded by `Meta(ge=1, le=655
 
 ## [11]-[TYPING]
 
-Decoders expand `type` statements, PEP 695 parameters, and unquoted forward references at first use, and unparametrized parameters decode as their bound. Forms msgspec reads in part take a replacement:
+Decoders expand type declarations and forward references at first use. Pass a parametrized target so generic fields decode with their concrete types. JSON and MessagePack decode signatures accept `TypeForm[T]` and return `T` (PEP 747). Forms msgspec reads in part take a replacement:
 
 | [INDEX] | [FORM]                                  | [BEHAVIOR]                          | [REPLACEMENT]                    |
 | :-----: | :-------------------------------------- | :---------------------------------- | :------------------------------- |

@@ -1,16 +1,16 @@
 """Keyed owner trees with their edits, and walks reaching each node once."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
 from difflib import SequenceMatcher
 from functools import cached_property, reduce
-from itertools import chain
+from itertools import chain, filterfalse
 from operator import eq
 from types import MappingProxyType
 from typing import final, Self
 
 from expression import NOTHING, Option, Some
-from expression.collections import Block, seq
+from expression.collections import Block
 import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -149,23 +149,30 @@ def diff[V, K: Hashable, N: Hashable](before: Tree[V, K, N], after: Tree[V, K, N
 
 
 def merge[V, K: Hashable, N: Hashable](state: Tree[V, K, N], edits: Iterable[Edit[V, K, N]]) -> Tree[V, K, N]:
-    """Applies edits drawn against state, value changes of one owner in edit order and entering owners by target index."""
+    """Applies value changes in edit order, retaining field positions and placing entering owners by target index."""
     held = tuple(edits)
     gone = frozenset(edit.key for edit in held if isinstance(edit, Deleted))
     lifted = gone.union(edit.key for edit in held if isinstance(edit, Moved))
-    rows = {key: owner.rows for key, owner in state.rows if key not in gone} | {edit.key: edit.rows for edit in held if isinstance(edit, Inserted)}
+    owners = {key: owner for key, owner in state.rows if key not in gone} | {edit.key: Owner(rows=edit.rows) for edit in held if isinstance(edit, Inserted)}
     changed: defaultdict[K, list[Reparametrized[V, K, N]]] = defaultdict(list)
     for edit in held:
         if isinstance(edit, Reparametrized):
             changed[edit.key].append(edit)
 
     def applied(values: tuple[tuple[N, V], ...], edit: Reparametrized[V, K, N], /) -> tuple[tuple[N, V], ...]:
-        return tuple({**{name: value for name, value in values if name not in edit.before}, **edit.after}.items())
+        removed = edit.before.keys() - edit.after.keys()
+        return tuple({**{name: value for name, value in values if name not in removed}, **edit.after}.items())
 
-    order: defaultdict[Option[K], deque[K]] = defaultdict(deque, {parent: deque(key for key in children if key not in lifted) for parent, children in _siblings(state)})
-    entering = sorted((edit for edit in held if isinstance(edit, Inserted | Moved)), key=lambda edit: edit.place.index)
-    seq.iter(lambda edit: order[edit.place.parent].insert(edit.place.index, edit.key))(entering)
-    return Tree(roots=tuple(order[NOTHING]), rows=tuple((key, Owner(rows=reduce(applied, changed.get(key, ()), row), children=tuple(order.get(Some(key), ())))) for key, row in rows.items()))
+    order: defaultdict[Option[K], list[K]] = defaultdict(list, {parent: list(filterfalse(lifted.__contains__, children)) for parent, children in _siblings(state)})
+    for edit in sorted((edit for edit in held if isinstance(edit, Inserted | Moved)), key=lambda edit: edit.place.index):
+        order[edit.place.parent].insert(edit.place.index, edit.key)
+
+    def updated(key: K, owner: Owner[V, K, N], /) -> Owner[V, K, N]:
+        rows = reduce(applied, changed.get(key, ()), owner.rows)
+        children = tuple(order.get(Some(key), ()))
+        return owner if rows is owner.rows and children == owner.children else msgspec.structs.replace(owner, rows=rows, children=children)
+
+    return msgspec.structs.replace(state, roots=tuple(order[NOTHING]), rows=tuple((key, updated(key, owner)) for key, owner in owners.items()))
 
 
 def transfer[V, K: Hashable, N: Hashable](target: Tree[V, K, N], source: Tree[V, K, N], *, equal: Callable[[V, V], bool] = eq) -> tuple[Reparametrized[V, K, N], ...]:
@@ -193,14 +200,14 @@ def reached[T: Hashable | type](seeds: Iterable[T], children: Callable[[T], Iter
     """Returns seeds and every node children reach from them, depth first in child order, each node once at its first reach."""
 
     def walked() -> Iterator[T]:
-        seen, pending = set[T](), [iter(seeds)]
+        seen = set[T]()
+        pending = [filterfalse(seen.__contains__, seeds)]
         while pending:
             for node in pending[-1]:
-                if node not in seen:
-                    seen.add(node)
-                    pending.append(iter(children(node)))
-                    yield node
-                    break
+                seen.add(node)
+                pending.append(filterfalse(seen.__contains__, children(node)))
+                yield node
+                break
             else:
                 pending.pop()
 

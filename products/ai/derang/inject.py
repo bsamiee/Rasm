@@ -16,15 +16,15 @@ def inject(*, site: str, host: str, answer: int, folder: str, children: bool) ->
         sys.path.append(site)
         try:
             import debugpy
-            from debugpy.server import api
 
-            match getattr(api.listen, "called", False):
-                case True:
-                    endpoint = getattr(api.get_global_debugger(), "_server_socket_name", None)
-                case _:
+            match debugpy.get_debugger_endpoint():
+                case None if debugpy.is_client_connected():
+                    response = "listened"
+                case None:
                     debugpy.configure(subProcess=children)
-                    endpoint = debugpy.listen((host, 0))
-            response = "listened" if endpoint is None else {"listening": endpoint[:2]}
+                    response = {"listening": debugpy.listen((host, 0))}
+                case endpoint:
+                    response = {"listening": endpoint}
         except (ImportError, OSError, RuntimeError) as error:
             response = {"refused": repr(error)}
         answering.sendall(json.dumps(response).encode())

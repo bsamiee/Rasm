@@ -4,7 +4,6 @@ from dataclasses import replace
 import gzip
 import zlib
 
-from expression.collections import seq
 from opentelemetry.exporter.otlp.common import http
 from opentelemetry.exporter.otlp.proto.http import Compression
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
@@ -43,31 +42,23 @@ from rasm.testing.hosting import Answer, Hosted
     ],
 )
 def test_collector_posts_protobuf_spans(
-    hosted: Hosted, monkeypatch: pytest.MonkeyPatch, collector: Collector, variables: dict[str, str], path: str, headers: dict[str, str], encoding: str | None
+    hosted: Hosted, monkeypatch: pytest.MonkeyPatch, tracing: TracerProvider, collector: Collector, variables: dict[str, str], path: str, headers: dict[str, str], encoding: str | None
 ) -> None:
     """Explicit options or environment fallbacks select the wire destination, headers, and codec without changing span data."""
     base, received = hosted(lambda _: Answer())
-    seq.iter(lambda variable: monkeypatch.setenv(variable[0], variable[1].format(base=base)))(variables.items())
+    for name, template in variables.items():
+        monkeypatch.setenv(name, template.format(base=base))
     configured = replace(collector, endpoint=f"{base}{collector.endpoint}" if collector.endpoint is not None else None)
     memory = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(configured.exporter()))
-    provider.add_span_processor(SimpleSpanProcessor(memory))
-    with provider.get_tracer("probe").start_as_current_span("render.frame") as span:
+    tracing.add_span_processor(SimpleSpanProcessor(configured.exporter()))
+    tracing.add_span_processor(SimpleSpanProcessor(memory))
+    with tracing.get_tracer("probe").start_as_current_span("render.frame") as span:
         span.set_attribute("frame", 7)
-    provider.shutdown()
     (request,) = received
     assert (request.method, request.path, request.headers.get("content-encoding")) == ("POST", path, encoding)
     assert headers.items() <= request.headers.items()
-    match request.headers.get("content-encoding"):
-        case "gzip":
-            payload = gzip.decompress(request.body)
-        case "deflate":
-            payload = zlib.decompress(request.body)
-        case _:
-            payload = request.body
-    envelope = ExportTraceServiceRequest()
-    envelope.ParseFromString(payload)
+    decompress = {"gzip": gzip.decompress, "deflate": zlib.decompress, None: bytes}[encoding]
+    envelope = ExportTraceServiceRequest.FromString(decompress(request.body))
     (wire_span,) = (span for resource_spans in envelope.resource_spans for scope_spans in resource_spans.scope_spans for span in scope_spans.spans)
     (mem_span,) = memory.get_finished_spans()
     assert mem_span.context is not None

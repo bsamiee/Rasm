@@ -102,16 +102,18 @@ Folders inside a target change no name, access level, or import, as every file j
 
 ## [07]-[SHADERS]
 
-Metal sources sit in the `Metal/` folder of the module whose Swift encodes their dispatch, and that module loads their `default.metallib` from `Bundle.module`, as the main bundle's default library holds no library module's shaders:
+Swift-owned Metal sources sit in their module's `Metal/` folder. Load `default.metallib` from `Bundle.module` in the module that builds it.
+
 - Headers sit at the deepest `Metal/` level holding every source including them, and a domain of sibling sources takes a subfolder
 - `Metal/` subfolders take the `snake_case` form of the Swift domain folder dispatching their sources (`Viewport/`, `viewport/`)
 - Structures Swift and MSL share sit once in a C header module with `static_assert` size, alignment, and offset checks on both sides
-- Shaders and headers a C++ package owns stay at its path, reached through a C or `.systemLibrary` target checked by that CMake project alone
-- Exported shader symbols stay unique within each metallib. Keep dispatch and shared layout declarations with the operation using those symbols
+- Keep shared MSL operations with their native owner and publish them as MSL headers. Expose host declarations through the Clang module map
+- Keep native kernels in their CMake package and reach them through a C or `.systemLibrary` target
+- Keep exported shader symbols unique within each metallib. Select them from typed operations at the dispatch boundary
 
 | [INDEX] | [SMELL]                                                      | [REBUILD]                                              |
 | :-----: | :----------------------------------------------------------- | :----------------------------------------------------- |
-|  [01]   | Feature shaders in an engine module another one dispatches   | Shader moves to the module dispatching it              |
+|  [01]   | Feature-owned shader in a lower-level module                 | Shader moves to the feature module                     |
 |  [02]   | `.metal` source beside the folder of its domain              | Source joins that folder                               |
 |  [03]   | Stage or drawer folder (`compute/`, `render/`, `shared/`)    | Domain folders, shared headers at their readers' level |
 |  [04]   | Layout struct declared in Swift and again in MSL             | One C header both import                               |

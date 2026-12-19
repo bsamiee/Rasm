@@ -1,16 +1,20 @@
 """Evaluated instance copies, mesh acquisition and release, and repeated surface queries."""
 
 from functools import partial
+from itertools import product
 
 import bpy
 from expression import Some
 from mathutils import Vector
-import numpy
 import pytest
 
-from rasm.blender.data.ids.evaluation import hit, Instance, instances, meshed
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.nodes.sockets import new_group
+from rasm.blender.data.ids.evaluation import evaluated_depsgraph, geometry, hit, Instance, instances, meshed
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.nodes.graph import RESULT
+from rasm.blender.nodes.groups import built
+from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.reconcile import made
+from rasm.blender.nodes.terms import Expr, group_input
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
 from rasm.blender_host.telemetry import datablock_counts
 from rasm.testing.arrays import digest_array
@@ -20,7 +24,7 @@ from rasm.testing.outcomes import settled
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _DOWN = Some(Vector((0.0, 0.0, -1.0)))
-_ORIGINS = tuple(Vector((((index % 16) - 7.5) * 0.02, ((index // 16) - 7.5) * 0.02, 5.0)) for index in range(256))
+_ORIGINS = tuple(Vector(((column - 7.5) * 0.02, (row - 7.5) * 0.02, 5.0)) for row, column in product(range(16), repeat=2))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -91,26 +95,21 @@ def test_hit(benchmark: BenchmarkFixture, scene: bpy.types.Scene) -> None:
 
 
 @pytest.mark.parametrize("first", [pytest.param(True, id="evaluation=first"), pytest.param(False, id="evaluation=dirty")])
-def test_modifier_evaluated(benchmark: BenchmarkFixture, scene: bpy.types.Scene, *, first: bool) -> None:
-    """Measures native subdivision evaluation on a connected mesh after enabling a fresh graph or tagging a reused one."""
+def test_modifier_evaluated(benchmark: BenchmarkFixture, identity: Identity, scene: bpy.types.Scene, *, first: bool) -> None:
+    """Measures graph acquisition after enabling a fresh subdivision modifier or editing its source mesh."""
     (target,) = build_instanced_field(scene, object_count=1, mesh_cuts=24)
     base = target.data
     view_layer = bpy.context.view_layer
     assert isinstance(base, bpy.types.Mesh)
     assert view_layer is not None
-    tree = settled(new_group(bpy.types.GeometryNodeTree, "Subdivision"))
-    geometry_in = tree.interface.new_socket(name="Geometry", in_out="INPUT")
-    geometry_out = tree.interface.new_socket(name=geometry_in.name, in_out="OUTPUT")
-    settled(written(geometry_in, ("socket_type",), bpy.types.NodeSocketGeometry.__name__))
-    settled(written(geometry_out, ("socket_type",), bpy.types.NodeSocketGeometry.__name__))
-    start = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
-    end = tree.nodes.new(bpy.types.NodeGroupOutput.__name__)
-    subdivide = tree.nodes.new(bpy.types.GeometryNodeSubdivideMesh.__name__)
-    level = subdivide.inputs["Level"]
-    assert isinstance(level, bpy.types.NodeSocketInt)
-    level.default_value = 2
-    tree.links.new(start.outputs["Geometry"], subdivide.inputs["Mesh"])
-    tree.links.new(subdivide.outputs["Mesh"], end.inputs["Geometry"])
+    level = 2
+    kind = bpy.types.NodeSocketGeometry
+    mesh_input = Socket(key="source", name="Geometry", kind=kind)
+    output = Socket(key=RESULT, name="Geometry", kind=kind)
+    subdivision = Expr.of(bpy.types.GeometryNodeSubdivideMesh, group_input(mesh_input.key, kind), level, socket="Mesh", socket_type=kind)
+    group = settled(built("subdivision", Interface(inputs=(mesh_input,), outputs=(output,)), {output.key: subdivision}, bpy.types.GeometryNodeTree))
+    tree = settled(made(group, identity))
+    assert isinstance(tree, bpy.types.GeometryNodeTree)
 
     modifier = target.modifiers.new("Subdivision", "NODES")
     assert isinstance(modifier, bpy.types.NodesModifier)
@@ -135,10 +134,8 @@ def test_modifier_evaluated(benchmark: BenchmarkFixture, scene: bpy.types.Scene,
         base.vertices[0].co.z = -base.vertices[0].co.z
         base.update()
 
-    benchmark.pedantic(view_layer.update, setup=first_evaluation if first else dirty_evaluation, rounds=15, warmup_rounds=1)
-    evaluated = target.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-    assert isinstance(evaluated, bpy.types.Mesh)
-    assert len(evaluated.polygons) == len(base.polygons) * 3 * 4 ** (level.default_value - 1)
-    vertices = numpy.empty((len(evaluated.vertices), 3), dtype=numpy.float32)
-    evaluated.vertices.foreach_get("co", vertices.reshape(-1))
-    benchmark.extra_info["digest"] = digest_array(vertices)
+    depsgraph = settled(benchmark.pedantic(partial(evaluated_depsgraph, view_layer), setup=first_evaluation if first else dirty_evaluation, rounds=15, warmup_rounds=1))
+    mesh = settled(geometry(target, depsgraph, point_attributes=None, instance_attributes=None)).mesh
+    assert mesh is not None
+    assert len(mesh.face_offsets) - 1 == len(base.polygons) * 3 * 4 ** (level - 1)
+    benchmark.extra_info["digest"] = digest_array(mesh.positions)

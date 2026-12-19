@@ -23,7 +23,8 @@ def _fork_registrations() -> list[Callable[[], None]]:
         if registrations:
             registrations[-1]()
 
-    getattr(os, "register_at_fork", lambda **_: None)(after_in_child=reopen)
+    if hasattr(os, "register_at_fork"):
+        os.register_at_fork(after_in_child=reopen)
     return registrations
 
 
@@ -39,7 +40,6 @@ def _abandoned(path: Path, /) -> os.stat_result | None:
 def captured(sink: Path | TextIO, service: str, retained: int, /) -> Generator[None]:
     """Send fatal Python tracebacks to a stream or a locked per-process file."""
     restore = faulthandler.enable if faulthandler.is_enabled() else faulthandler.disable
-    destination: IO[bytes] | TextIO
     with ExitStack() as files, ExitStack() as scope:
         match sink:
             case Path() as folder:
@@ -70,12 +70,11 @@ def captured(sink: Path | TextIO, service: str, retained: int, /) -> Generator[N
                 kept = nlargest(retained, (path for path, held in ended.items() if held.st_size), key=lambda path: ended[path].st_mtime_ns)
                 for path in ended.keys() - kept:
                     path.unlink(missing_ok=True)
-                destination = files.enter_context(opened())
                 registrations = _fork_registrations()
                 registrations.append(reopen)
                 scope.callback(registrations.remove, reopen)
+                reopen()
             case _:
-                destination = sink
-        faulthandler.enable(destination)
+                faulthandler.enable(sink)
         scope.callback(restore)
         yield
