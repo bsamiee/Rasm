@@ -9,7 +9,7 @@ on:
         branches: [main]
         paths-ignore: ['**/*.md']
     repository_dispatch:
-        types: [deploy]
+        types: [doppler]
     workflow_dispatch:
         inputs:
             preview:
@@ -31,17 +31,36 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+    runners:
+        name: Select the deployment runner
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        outputs:
+            linux: ${{ steps.read.outputs.linux }}
+        steps:
+            - name: Read the runner plan
+              id: read
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |-
+                  gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/runners.json?ref=${GITHUB_SHA}" --header 'Accept: application/vnd.github.raw+json' --jq '"linux=\(.["x86_64-linux"].runner)"' >>"${GITHUB_OUTPUT}"
     deploy:
+        needs: runners
         name: ${{ case(inputs.preview == true, 'Preview stacks', 'Apply stacks') }}
         if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
+        runs-on: ${{ needs.runners.outputs.linux }}
         timeout-minutes: 45
         environment:
             name: deploy
             deployment: false
         permissions:
             contents: read
-            actions: read # Finds the most recent deployed ancestor
+            # --- [DOPPLER_DISPATCH_HISTORY]
+            actions: read
+            # --- [APPLIED_CHECKOUT_RECORDS]
+            deployments: write
             id-token: write # Google workload identity federation
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -105,16 +124,39 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: nx run-many --targets=dry-run --projects="${PROJECTS}"
             - name: Apply infrastructure
+              id: infrastructure
               if: ${{ inputs.preview != true && steps.cloud.outputs.infra != '' }}
               env:
                   INFRA: ${{ steps.cloud.outputs.infra }}
-              run: nx run "${INFRA}:deploy"
-            # Apps read the secrets infrastructure writes, so a failed apply stops them
+              run: |-
+                  DEFER_WEBHOOK_ENDPOINT=true nx run "${INFRA}:deploy"
+                  jq -r --arg project "${INFRA}" 'select(.project == $project) | "receiver=\(.outputs.pendingReceiver.value)"' "${ARTIFACTS_DIR}"/pulumi/*.json >> "${GITHUB_OUTPUT}"
+            - name: Deploy the new receiver path and switch the endpoint
+              if: ${{ steps.infrastructure.outputs.receiver != '' }}
+              env:
+                  RECEIVER: ${{ steps.infrastructure.outputs.receiver }}
+                  INFRA: ${{ steps.cloud.outputs.infra }}
+              run: |-
+                  nx run "${RECEIVER}:deploy"
+                  nx run "${INFRA}:deploy"
             - name: Deploy apps
-              if: ${{ inputs.preview != true && steps.cloud.outputs.apps != '' }}
+              if: ${{ inputs.preview != true && (steps.cloud.outputs.apps != '' || steps.infrastructure.outputs.receiver != '') }}
               env:
                   PROJECTS: ${{ steps.cloud.outputs.apps }}
-              run: nx run-many --targets=deploy --projects="${PROJECTS}"
+                  RECEIVER: ${{ steps.infrastructure.outputs.receiver }}
+              run: nx run-many --targets=deploy --projects="${PROJECTS}${PROJECTS:+${RECEIVER:+,}}${RECEIVER}"
+
+            - name: Record the applied checkout
+              if: ${{ inputs.preview != true }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  WATERMARK: ${{ steps.base.outputs.watermark }}
+                  APPLIED: ${{ steps.base.outputs.checkout }}
+              run: |-
+                  deployments="repos/${GITHUB_REPOSITORY}/deployments"
+                  id=$(jq -n '{ref: env.APPLIED, environment: "infrastructure", task: "applied", auto_merge: false, required_contexts: [], payload: {doppler: (env.WATERMARK | tonumber)}}' |
+                      gh api "${deployments}" --input - --jq .id)
+                  gh api "${deployments}/${id}/statuses" -f state=success --silent
 
             # --- [REPORTS]
 

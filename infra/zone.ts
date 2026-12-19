@@ -13,20 +13,21 @@ const decodePermissionGroup = Schema.decodeUnknownPromise(Schema.Struct({ id: Sc
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const configureZone = ({ domain, hosts, cloudflare: { accountId } }: Pick<Inventory, 'domain' | 'hosts' | 'cloudflare'>) => {
+const configureZone = ({ domain, hosts, publicServices, cloudflare: { accountId } }: Pick<Inventory, 'domain' | 'hosts' | 'publicServices' | 'cloudflare'>) => {
     const { zoneId } = getZoneOutput({ filter: { name: domain } });
     const permissionGroups = getAccountApiTokenPermissionGroupsListOutput({ accountId, scope: ZONE_SCOPE }).results;
     return {
         zoneId,
         dnssec: new ZoneDnssec(domain, { zoneId, status: 'active' }),
         http3: new ZoneSetting(`${domain}-http3`, { zoneId, settingId: 'http3', value: 'on' }),
-        records: Record.collect(hosts, (label, { records, cnames }) => {
+        services: Record.collect(publicServices, (name, content) => new DnsRecord(name, { zoneId, name, content, type: 'CNAME', ttl: 1, proxied: false })),
+        records: Record.collect(hosts, (label, { records, ingress }) => {
             const host = `${label}.${domain}`;
+            const common = { zoneId, name: host, ttl: 1, proxied: false };
             return [
-                ...Record.toEntries(records).flatMap(([type, contents]) => contents.map((content) => ({ key: `${host}/${content}`, name: host, type, content }))),
-                ...cnames.map((name) => ({ key: name, name, type: 'CNAME', content: host })),
-                ...(cnames.length === 0 ? [] : [{ key: `${host}/HTTPS`, name: host, type: 'HTTPS', data: { priority: 1, target: '.', value: 'alpn="h3,h2"' } }]),
-            ].map(({ key, ...record }, index) => new DnsRecord(key, { zoneId, ttl: 1, proxied: false, ...record }, { aliases: index === 0 ? [{ name: host }] : [] }));
+                ...Record.toEntries(records).flatMap(([type, contents]) => contents.map((content) => new DnsRecord(`${host}/${content}`, { ...common, type, content }))),
+                ...(ingress === null ? [] : [new DnsRecord(`${host}/HTTPS`, { ...common, type: 'HTTPS', data: { priority: 1, target: '.', value: `alpn="${ingress.alpn.join(',')}"${ingress.port === 443 ? '' : ` port=${ingress.port}`}` } })]),
+            ];
         }),
         dnsToken: new AccountToken(`${domain}-dns`, {
             accountId,

@@ -21,6 +21,7 @@
         "@pulumi/onepassword": "link:sdks/onepassword/nodejs",
         "@pulumi/pulumi": "catalog:",
         "@pulumi/tailscale": "catalog:",
+        "@pulumi/tls": "catalog:",
         "@rasm/errors": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",

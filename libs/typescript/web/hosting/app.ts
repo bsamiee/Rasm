@@ -107,6 +107,10 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
 
     // --- [NAMING]
 
+    storageName(environment: keyof typeof App.environments, variable: string, scope?: string) {
+        return scope === undefined ? this.resourceName(environment, variable) : this.resourceName('production', variable, scope);
+    }
+
     resourceName(environment: keyof typeof App.environments, ...variables: readonly string[]) {
         return `${[this.name, ...variables].flatMap((part) => (String.isNonEmpty(part) ? [String.snakeToKebab(String.toLowerCase(part))] : [])).join('-')}${App.environments[environment].suffix}`;
     }

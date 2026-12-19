@@ -17,27 +17,28 @@ const decodePolicy = Schema.decodeUnknownPromise(Schema.fromJsonString(Schema.St
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createWorkloadIdentityFederation = (
-    project: string,
-    {
-        repositoryName,
-        repoId,
-        repository,
-        environments,
-    }: { readonly repositoryName: string; readonly repoId: Input<number>; readonly repository: Input<string>; readonly environments: Readonly<Record<keyof typeof serviceAccounts, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>> },
+    origin: Readonly<Record<'key' | 'project', string>> & {
+        readonly provider: github.Provider;
+        readonly repoId: Input<number>;
+        readonly repository: Input<string>;
+        readonly environments: Readonly<Record<keyof typeof serviceAccounts, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>>;
+    },
 ) => {
+    const { key, provider, repoId, repository, environments } = origin;
+    const project = `${origin.project}-release`;
     const dependsOn = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'].map((api) => new projects.Service(`${project}-${api}`, { project, service: `${api}.googleapis.com`, disableOnDestroy: false }));
     const pool = new iam.WorkloadIdentityPool(`${project}-github`, { project, workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn });
     const poolProvider = new iam.WorkloadIdentityPoolProvider(`${project}-github`, {
         project,
         workloadIdentityPoolId: pool.workloadIdentityPoolId,
         workloadIdentityPoolProviderId: 'github',
-        displayName: repositoryName,
+        displayName: key,
         attributeMapping: { 'google.subject': 'assertion.sub', 'attribute.environment': 'assertion.environment' },
         attributeCondition: interpolate`assertion.repository_id == '${repoId}'`,
         oidc: { issuerUri: 'https://token.actions.githubusercontent.com' },
     });
-    const accounts = Record.map(serviceAccounts, ({ accountId, displayName, roles }, key) => {
-        const { environment, variables } = environments[key];
+    const accounts = Record.map(serviceAccounts, ({ accountId, displayName, roles }, purpose) => {
+        const { environment, variables } = environments[purpose];
         const account = new serviceaccount.Account(`${project}-${accountId}`, { project, accountId, displayName }, { dependsOn });
         return {
             account,
@@ -45,7 +46,7 @@ const createWorkloadIdentityFederation = (
             roles: roles.map((role) => new projects.IAMMember(`${project}-${accountId}-${role}`, { project, role, member: account.member })),
             variables: Record.map<string, Input<string>, github.ActionsEnvironmentVariable>(
                 { ...variables, GOOGLE_WORKLOAD_IDENTITY_PROVIDER: poolProvider.name, GOOGLE_SERVICE_ACCOUNT: account.email },
-                (value, variableName) => new github.ActionsEnvironmentVariable(`${repositoryName}-${key}-${variableName}`, { repository, environment, variableName, value }),
+                (value, variableName) => new github.ActionsEnvironmentVariable(`${key}-${purpose}-${variableName}`, { repository, environment, variableName, value }, { provider }),
             ),
         };
     });

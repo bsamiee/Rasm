@@ -34,16 +34,12 @@ def fold($label; $answer; $open; body): "<details\({"true": " open"}[$open | tos
 
 # --- [DEPLOY] ---------------------------------------------------------------------------
 
-def deployed($history; $run_id):
-    (first(.[] | select(.id == $run_id)) // error("Current Deploy run missing from workflow history")) as $current
-    # Older pushes covered code and older Doppler runs covered apps. Current applies cover both.
-    | INDEX($history | to_entries[]; .value) as $ancestors
-    | map(select(.conclusion == "success" and $ancestors[.head_sha] != null)) as $successful
-    | ($successful | map(select(.event == "push" or .display_title == $current.display_title)) | min_by($ancestors[.head_sha].key)) as $base
-    | if $base == null then "commit="
-      else ($successful | map(select(.event == "repository_dispatch" or .display_title == $current.display_title)) | max_by(.run_number)) as $synced
-      | "commit=\($base.head_sha)", "secrets=\(any(.[]; .event == "repository_dispatch" and ($synced == null or .run_number > $synced.run_number)))"
-      end;
+def deployed($history; $watermark):
+    INDEX($history | to_entries[]; .value) as $ancestors
+    | map(select($ancestors[.sha] != null)) as $applied
+    | ($applied | min_by($ancestors[.sha].key)) as $base
+    | ([$applied[].watermark] | max // 0) as $included
+    | "commit=\($base.sha // "")", "checkout=\($history[0])", "watermark=\([$included, $watermark] | max)", "secrets=\($watermark > $included)";
 
 def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^(?:@[^/]+/)?nx-(.+)$")[]] | unique - ["workspace"] - $nx_plugins | join(",");
 
@@ -57,11 +53,13 @@ def stack_summary($projects):
         table(["Time"]; (.[] | {
             Stack: "`\(.stack)`",
             Project: .project,
+            Checkout: .checkout[:12],
+            Platform: .platform[:12],
             Result: (if .result == "failed" then "Failed" else {"preview": "Previewed", "up": "Applied", "destroy": "Destroyed"}[.operation] end),
             Changes: (.summary.resourceChanges // {} | to_entries | map("\(.value) \(.key)") | join(", ")),
             Time: ((.summary.durationSeconds | values | duration) // ""),
             Pulumi: (if .url then "[Open](\(.url))" else "" end)
-        }), (($projects - $reached)[] | {Stack: "", Project: ., Result: "No stack result", Changes: "", Time: "", Pulumi: ""}))
+        }), (($projects - $reached)[] | {Stack: "", Project: ., Checkout: "", Platform: "", Result: "No stack result", Changes: "", Time: "", Pulumi: ""}))
     end;
 
 # --- [RELEASE] --------------------------------------------------------------------------

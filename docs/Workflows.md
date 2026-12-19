@@ -11,9 +11,10 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Each apply checks out current `main` and finds the newest first-parent commit covered by a successful apply, including `HEAD`
 - Git lists paths touched since that commit, including reversions. Nx selects the affected deployment targets
 - Deploy tracks Doppler changes separately. A dispatch after the last successful app reconciliation adds every hosted app's configuration to the changed paths, even when another run replaced the dispatch
-- Missing history for the current run stops selection. With no successful ancestor, Deploy warns and selects every stack
-- Infrastructure applies first because hosted apps read its secrets. A failed infrastructure update stops app deployment
-- Google workload identity uses environment `deploy`. Pulumi records stack operations in the job summary
+- The runner comes from the pinned Forge plan in [runners.json](../.github/workflows/runners.json). With no applied ancestor, Deploy selects every stack
+- After the selected operations succeed, Deploy records the checkout SHA and highest included Doppler dispatch ID as a GitHub deployment. Retries compare those records against the first-parent history of the checkout
+- Infrastructure applies first. When a registered webhook path changes, Deploy publishes the new receiver path, switches the endpoint and redeploys the Worker with the replacement secret
+- Google workload identity uses environment `deploy`. Cloud previews and applies refresh provider state. The summary includes the checkout SHA and locked Forge revision
 
 ## [02]-[RELEASE]
 
@@ -39,4 +40,4 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [04]-[MAINTENANCE]
 
-`nx upgrade` moves third-party action pins and the `platform` flake input. The Nix environment action uses the Forge revision in `flake.lock`.
+Run `nx upgrade rasm -- platform` after publishing Forge to advance that input. A full `nx upgrade rasm` also updates the other inputs and third-party actions. The workspace target stages the flake lock, Nix action revision, runner plan, Actions lock and hk version together. Preview with the target's dry-run option.

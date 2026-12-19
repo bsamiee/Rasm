@@ -365,7 +365,7 @@ jobs:
             fail-fast: false
             matrix:
                 include: ${{ fromJSON(needs.version.outputs.unreal) }}
-        runs-on: [self-hosted, unreal]
+        runs-on: ${{ fromJSON(vars.UNREAL_RUNNER).labels }}
         timeout-minutes: 120
         environment: *release
         permissions:
@@ -376,11 +376,9 @@ jobs:
                 username: ${{ github.repository_owner }}
                 password: ${{ secrets.EPIC_GHCR_TOKEN }}
             options: --memory=20g
-            env:
-                NIX_JOB_TEMP: ${{ vars.UNREAL_RUNNER_TEMP }}
             volumes:
                 - /nix:/nix:ro
-                - ${{ vars.UNREAL_RUNNER_TEMP }}:${{ vars.UNREAL_RUNNER_TEMP }}
+                - ${{ fromJSON(vars.UNREAL_RUNNER).root }}:${{ fromJSON(vars.UNREAL_RUNNER).root }}
         env:
             ATTACH: ${{ matrix.projects }}
             HOME: /home/ue4
@@ -391,6 +389,8 @@ jobs:
             - name: Set up Nix
               timeout-minutes: *net-timeout
               uses: $/.github/actions/nix-env
+              env:
+                  NIX_JOB_TEMP: ${{ format(fromJSON(vars.UNREAL_RUNNER).temp, runner.name) }}
               with:
                   dev-shell: ci-unreal
                   install: skip
