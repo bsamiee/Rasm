@@ -10,8 +10,8 @@
 - Queued waits (`Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, `Sender::reserve`) lose their queue position on drop
 - Futures raced or replaced in one scope pin on the stack through `pin!` and swap through `Pin::set`
 - Arms returning differing future types meet as one `Either` through `left_future` and `right_future`
-- End the scope of temporary buffers before an unrelated `.await` so a suspended future releases their storage
-- `Box::pin` supplies indirection for recursion and type erasure. Boxing can shrink a parent future by moving a child to the heap
+- Drop temporary allocations before an unrelated `.await`. A future's inline size excludes heap allocations it retains
+- `Box::pin` enables recursion and type erasure. Boxing a child can shrink the parent future at the cost of a heap allocation
 
 ## [02]-[TASKS]
 
@@ -51,8 +51,8 @@ Accepting ends when `stop` fires or an accept fails, and `close` on that end wit
 - `drop_guard` (`drop_guard_ref` while a scope reads the token) cancels a scope's token and each child on every exit path
 - `child_token` hands a consumer a token that cancels with its parent and never cancels the parent
 - `JoinQueue` joins in spawn order and `JoinSet` in completion order. Dropping either requests cancellation of its remaining tasks
-- Once a `spawn_blocking` closure starts, it runs past an abort. Give the closure a way to finish and keep its resources alive until it returns
-- `JoinSet::join_all` resumes a task's panic, and an awaited `JoinHandle` resumes its own through `panic::resume_unwind(error.into_panic())`
+- Dropping a `JoinHandle` detaches the task. A running `spawn_blocking` closure outlives an abort and needs a way to finish
+- `JoinSet::join_all` resumes a task panic. For a `JoinHandle` panic, call `panic::resume_unwind(error.into_panic())`
 - `From<JoinError> for io::Error` erases the panic payload, so no join result converts through `io::Error::from`
 - Tasks many holders share go in an `Arc<AbortOnDropHandle<T>>`, and the last holder's drop aborts the task
 - Blocking threads read a stream as an iterator through `executor::block_on_stream`
@@ -113,6 +113,7 @@ where S: Sensor {
 `sample` consumes an `Interval` holding its period and missed-tick policy, and each tick yields a reading or an `Err` item while the stream continues:
 - `interval` ticks at once, then each period, and `set_missed_tick_behavior` replaces its default `Burst` of missed ticks with `Delay` or `Skip`
 - Consumers stop at the first `Err` through `try_for_each`, or record each failure and continue through `for_each` over a `match`
+- Consume through the source's terminal result when the caller depends on complete delivery. An early item can precede a transport failure
 - `ready_chunks(limit.get())` batches waiting items into one write or one commit per batch
 - Sources of different item types merge in arrival order through `stream::select` into `Either` for a pair, `stream_select!` over an enum for more
 - `stream_select!` polls its sources alike, where a nested `select` gives its outer source half the polls

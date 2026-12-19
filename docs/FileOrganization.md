@@ -83,12 +83,12 @@ Packages hold at most one entry file, the file their language's module system or
 - Host entries (plug-in, extension, build tool plugin) register what the host loads and compose library workflows
 - Files a host's manifest names take the role name the host documents
 
-| [INDEX] | [SMELL]                                                         | [REBUILD]                                                     |
-| :-----: | :-------------------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | Entry file declaring types, functions, or constants             | Items move to their concept modules, entry keeps its lines    |
-|  [02]   | Barrel: index module, umbrella header, or re-export of a module | Deleted, consumers importing each module where it is declared |
-|  [03]   | Program or host entry holding arguments, commands, or steps     | Concept modules of the package, the entry composing them      |
-|  [04]   | Library and program entries in one package                      | Program in a product or `tests/` project of its own           |
+| [INDEX] | [SMELL]                                                     | [REBUILD]                                                  |
+| :-----: | :---------------------------------------------------------- | :--------------------------------------------------------- |
+|  [01]   | Entry file declaring types, functions, or constants         | Items move to their concept modules, entry keeps its lines |
+|  [02]   | Barrel offering a second path to the same declarations      | Readers use the package's chosen public path               |
+|  [03]   | Program or host entry holding arguments, commands, or steps | Concept modules of the package, the entry composing them   |
+|  [04]   | Library and program entries in one package                  | Program in a product or `tests/` project of its own        |
 
 ## [05]-[MODULES]
 
@@ -175,7 +175,7 @@ Each declaration takes the narrowest scope its readers need, stated once through
 ## [09]-[ERRORS]
 
 Packages that introduce failures declare one error type at their root. Its reasons distinguish the cases callers can act on.
-- Failures of every operation in a package are reasons of its one error, as a second error type splits what callers match
+- Use the package error for new failures or recovery context. Return a dependency error directly when it describes the whole failure
 - Reasons carry typed values, and a reason holds no message or subject string
 - Base errors every package's error builds on sit in the package owning the capability they add (formatting, diagnostics)
 - Packages extending a dependency's types and adding no failure of their own return that dependency's error and declare none

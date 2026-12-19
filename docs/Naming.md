@@ -90,7 +90,7 @@ Rust takes these forms:
 - `PascalCase`: types, traits, and enum variants, acronyms as one word (`RenderQueue`, `Uuid`)
 - `snake_case`: functions, methods, modules, fields, and locals (`render_queue`)
 - `UPPER_CASE`: constants and statics (`MAX_SAMPLES`)
-- Use `as_` for a free borrowed view, `to_` for a conversion that leaves its input usable and `into_` for one that consumes it
+- Use `as_` for a free borrowed view, `to_` for a conversion that does work and leaves its input usable, and `into_` for a consuming conversion
 
 ## [08]-[TYPESCRIPT]
 

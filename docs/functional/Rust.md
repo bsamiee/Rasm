@@ -91,4 +91,4 @@ fn changed(path: &Path, desired: &[u8]) -> io::Result<bool> {
 
 `changed` propagates read errors. Callers that create missing files can match `ErrorKind::NotFound` at the read boundary and leave every other failure intact.
 
-Group independent futures with `join!`. Apply the same distinction as for synchronous results once they finish. For a stream of independent operations, choose a concurrency bound from the resource being used and retain each input's identity through completion. Ordered consumption, concurrent execution and short-circuiting are separate choices. Dropping a pending future ends this caller's wait. The external operation may already have taken effect.
+Join independent futures when each must reach its own outcome. Use an early-returning join when dropping the remaining futures is valid. Keep effects in sequence when one depends on another's success. For a stream of independent operations, choose a concurrency bound from the resource being used and retain each input's identity through completion. Ordered consumption, concurrent execution and short-circuiting are separate choices. An external effect can survive the future that started it.

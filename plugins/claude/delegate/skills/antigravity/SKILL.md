@@ -141,9 +141,8 @@ Your scope is <paths and callers>. Others own <paths>. Leave edits uncommitted.
 - For a visual judge, the artifact and the reference alone, never the plan or the code that produced it
 - For video holding small text (terminal, code, hashes), a copy cropped to that region and upscaled 2x: characters read wrong at 720p
 - For a write, name the capability, its callers, the owning API and the files to edit together. Leave changes uncommitted
-- For performance work, give the caller, workload and cost. Any target belongs to that operation across its files
-- For a suspected cost, request a read-only proposal naming the wasted work and the smallest change that removes it. No change is a valid answer
-- Keep estimates apart from measurements. Each measured gain names the baseline, workload, metric and work included
+- For performance work, name the caller's operation, the workload and the cost. Scope edits to that operation across its files
+- For a suspected cost, ask for a read-only proposal identifying work the caller can avoid. A proposal can leave the code as written
 - For a review, the diff range and its intent alone, never findings this session already holds, as `agy` has no review command of its own
 - For a draft, the facts and the reader, never an earlier draft
 - For a grind, state the outcome and give a file for unresolved work
@@ -164,4 +163,5 @@ Exit codes describe how `agy` ended a run.
 - Timed-out runs return a partial `response` with `finished_reason` `print_timeout`
 - Read structured answers from the result file
 - Generated images sit in the run's artifacts until a shell or file write copies them, which a look-only run refuses
-- Judge a build from the changed files and their callers. A completed run can leave code untouched or change behavior beyond its scope
+- Judge the changed files and their callers. Account for behavior changes and work moved to another stage or resource
+- Label estimates. Attribute each measurement to its baseline, workload, metric and work included

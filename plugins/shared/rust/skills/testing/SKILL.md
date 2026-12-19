@@ -234,7 +234,7 @@ Forms on the left hide what broke, and each rebuilds to the form beside it:
 
 ## [04]-[COUNTED_WORK]
 
-Tests hold the work an algorithm promises (comparisons, loads, polls, allocations) against a bound computed from its input:
+Tests count the work an algorithm promises (comparisons, requests, loads) against a bound computed from its input:
 
 ```rust
 #[rstest]
@@ -259,11 +259,10 @@ fn insertion_point_takes_one_comparison_per_halving(#[case] len: u64) {
 ```
 
 `insertion` is a binary search taking its predicate, and `worst` covers every probe, as one probe can end a search early:
-- Bound work the algorithm promises (comparisons, requests). Compiler optimizations can change allocation counts across builds
 - Passed closures count in a captured `Cell`, or an `AtomicUsize` across threads, and code bounded by `Ord` takes an element whose `cmp` counts
 - Exact promises take `assert_eq!` on the count: one load per distinct key, and zero calls after a refusal that runs first
-- Allocations count in a `#[global_allocator]` wrapping `System` in a test target of its own, read before and after the one call under test
-- Thread-local counters cover work on one thread. For work spread across threads, isolate the process and count through worker completion
+- Count allocations in a dedicated target with `#[global_allocator]` over `System`. Compilers can eliminate allocations across builds
+- Thread-local counters observe one thread's allocator calls. For work spread across threads, isolate the process and count through worker completion
 
 ## [05]-[SMELLS]
 

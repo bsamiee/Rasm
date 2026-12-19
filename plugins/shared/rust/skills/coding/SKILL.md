@@ -297,7 +297,7 @@ Ownership states who decides a value's lifetime:
 - Buffers kept across calls hold at most the depth or batch their reader takes
 - Values tasks share for reading are `Arc<str>`, `Arc<[T]>`, or the handle a dependency states for them
 - Owned sources move into their result through `into_iter()`
-- Steps only some inputs take return `Cow<'_, T>`, the untouched path borrowing its input
+- Return `Cow<'_, T>` when an unchanged result can borrow from input the caller already retains
 - Readers of shared state project the fields they read through a closure (`read(|held| held.items.get(index).map(reader))`)
 - Checks over parts of one shared state run in one read, and per-event serializers derive `Serialize` on a record borrowing long-lived data
 - Keys computed per element borrow a path the item holds for its source lifetime, as a cloned key costs one clone per element
@@ -393,7 +393,7 @@ pub enum LedgerError {
 - Failures differing only in subject share a variant carrying the subject's existing type. Split variants when callers handle them differently
 - Refusals of a part (a column, a member) are variants of the one crate enum, nesting `Box<Self>` or `NEVec<(Key, Self)>`
 - Borrow context or reuse a shared handle when errors would otherwise clone a record
-- Box a rare error payload when a smaller `Result` or future justifies allocating on failure. `result_large_err` describes the error alone
+- Box a rare payload when shrinking frequent `Result` values or futures offsets the allocation. `result_large_err` measures only the error
 - Messages render fields their source omits and branch through `fmt::from_fn`, `Report` printing each source after them
 - Fields named `source` hold the typed foreign error in place of `Box<dyn Error>`, and `FromStr` returns the crate error as its `Err`
 - Refusals the crate decides are its own variant of typed facts, in place of a foreign or text error built from a string (`io::Error::other(..)`)
