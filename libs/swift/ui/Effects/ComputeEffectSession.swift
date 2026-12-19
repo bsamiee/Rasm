@@ -419,7 +419,7 @@ public final class ComputeEffectSession: Sendable {
     public func resources<each Key: Hashable & Sendable, Value: Sendable>(
         of effect: Any.Type, for key: (repeat each Key), in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
-        let signature = Self.signature(of: key)
+        let signature = Self.signature(of: repeat each key)
         return try cached(of: effect, signature: signature, in: graph) { () throws(RenderingError) in
             let allocator = Allocator(device: device)
             let value = try make(allocator)
@@ -430,7 +430,7 @@ public final class ComputeEffectSession: Sendable {
     public func resources<each Key: Hashable & Sendable, Value: Sendable>(
         of effect: Any.Type, for key: (repeat each Key), in graph: borrowing PassGraph, allocations: (Value) -> [any MTLAllocation], make: () throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
-        let signature = Self.signature(of: key)
+        let signature = Self.signature(of: repeat each key)
         return try cached(of: effect, signature: signature, in: graph) { () throws(RenderingError) in
             let value = try make()
             return (value, allocations(value))
@@ -526,7 +526,7 @@ public final class ComputeEffectSession: Sendable {
         return resolved
     }
 
-    private static func signature<each Key: Hashable & Sendable>(of key: (repeat each Key)) -> [ConcurrencyExtras.AnyHashableSendable] {
+    private static func signature<each Key: Hashable & Sendable>(of key: repeat each Key) -> [ConcurrencyExtras.AnyHashableSendable] {
         var values = [ConcurrencyExtras.AnyHashableSendable(ObjectIdentifier((repeat each Key).self))]
         repeat values.append(ConcurrencyExtras.AnyHashableSendable(each key))
         return values

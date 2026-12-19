@@ -2,6 +2,8 @@
 
 import itertools
 import pathlib
+import struct
+import zlib
 
 from expression import NOTHING, Ok, option, Some
 from expression.collections import seq
@@ -18,7 +20,7 @@ from rasm.imaging.files import images
 from rasm.imaging.files.buffers import Coding, Depth
 from rasm.imaging.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
 from rasm.imaging.files.images import Codec, Deflate, Format, ImageFile, Plain, read_codes, read_file, Storage
-from rasm.imaging.files.multilayer import Matte, Multilayer, Pass, PassRole
+from rasm.imaging.files.multilayer import IdLifetime, IdManifest, Matte, Multilayer, Pass, PassRole
 from rasm.imaging.geometry.lenses import Optics
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -90,6 +92,8 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
     assert reloaded_exr.header.get_string_attribute("colorInteropID")
     numpy.testing.assert_allclose(reloaded_exr.pixels, hdr_plane, atol=1e-6)
     assert settled(read_codes(exr_path)) is NOTHING
+    assert settled(ImageFile.layers(exr_path)) == ("",)
+    assert (Plain(codec=Codec.HTJ2K256).lossy, Plain(codec=Codec.ZSTD).lossy) == (False, False)
 
     untagged_cfg = PyOpenColorIO.Config()
     untagged_cfg.setVersion(2, 0)
@@ -148,6 +152,25 @@ def test_document_writes_layered_tiff_with_masks_groups_and_unicode_names(ocio_c
         masked_layer = parsed.layers.layers[2]
         assert any(ch.channelid == psdtags.PsdChannelId.USER_LAYER_MASK for ch in masked_layer.channels)
 
+    assert settled(Document.layer_names(out)) == ("Base", "Masked_層", "グループ")
+    reread = settled(Document.read(out, colorspace="sRGB - Display"))
+    numpy.testing.assert_array_equal(reread.composite, composite)
+    assert len(reread.layers) == 2
+
+    for dtype, fill, mask_val in ((numpy.uint16, 42000, 32768), (numpy.float32, 0.75, 0.25)):
+        c = numpy.full((h, w, 3), fill, dtype=dtype)
+        a = numpy.full((h, w), 65535 if dtype is numpy.uint16 else 1.0, dtype=dtype)
+        m = numpy.full((h, w), mask_val, dtype=dtype)
+        comp = numpy.concatenate((c, a[..., None]), axis=-1)
+        doc_path = tmp_path / f"layered_{dtype.__name__}.tif"
+        settled(Document(layers=(PixelLayer(name="Layer", color=c, alpha=a, mask=Some(m)),), composite=comp, colorspace="sRGB - Display", density=72.0 / 0.0254).written(doc_path, ocio_config))
+        decoded = settled(Document.read(doc_path, colorspace="sRGB - Display"))
+        layer0 = decoded.layers[0]
+        assert isinstance(layer0, PixelLayer)
+        numpy.testing.assert_allclose(layer0.color, c, atol=1e-6)
+        (decoded_mask,) = layer0.mask.to_list()
+        numpy.testing.assert_allclose(decoded_mask, m, atol=1e-6)
+
 
 def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
     """LinearRaw DNG writes DNGVersion, inverted ColorMatrix1, exposure, and optics tags, and refuses singular bases."""
@@ -191,6 +214,9 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     settled(Multilayer.written(path, tuple(itertools.batched((beauty, depth), passes)), storage, (8, 6), {"volatile": "v1", "stable": "keep"}, lambda p: Ok(planes[p])))
 
     multi = settled(Multilayer.read(path))
+    assert set(settled(Multilayer.layer_names(path))) == {"Beauty", "Depth"}
+    assert multi.metadata(0).get("stable") == "keep"
+    assert settled(multi.id_manifest(0)) is NOTHING
     expected = ("dwaa", "zip") if passes == 1 else ("zip",)
     assert tuple(part.get_string_attribute("compression")[: len(codec)] for part, codec in zip(multi.parts.values(), expected, strict=True)) == expected
 
@@ -293,3 +319,53 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
 
     assert Plain(codec=Codec.PIZ).lossy is False
     assert Plain(codec=Codec.PXR24).lossy is True
+
+    # Real OpenEXR v0 IDManifest payload with prefix compression, RLE mapping, and storage schemes 0, 1, 2
+    payload = bytearray()
+    payload += struct.pack("<I", 0)  # version 0
+    # 2 strings: "asset/hero", then prefix-compressed (common=6) "villain" -> "asset/villain"
+    payload += struct.pack("<iBB", 2, 10, 8) + b"asset/hero" + bytes([6]) + b"villain"
+    payload += struct.pack("<iii", 1, 0, 1)  # RLE mapping [0..1]
+    payload += struct.pack("<i", 3)  # 3 groups covering storage schemes 0 (u64), 1 (u32), 2 (varint)
+    for ch_name, lifetime_byte, scheme, encoded_id in (
+        (b"Crypto64", 0, 0, struct.pack("<Q", 0x100000001)),
+        (b"Crypto32", 1, 1, struct.pack("<I", 0x12345678)),
+        (b"CryptoVar", 2, 2, bytes([0x85, 0x02])),  # varint 261
+    ):
+        payload += struct.pack("<iB", 1, len(ch_name)) + ch_name
+        payload += struct.pack("<iB", 1, 4) + b"name"
+        payload += struct.pack("<B", lifetime_byte)
+        payload += struct.pack("<I", 14) + b"murmurhash3_32"
+        payload += struct.pack("<I", 6) + b"uint32"
+        payload += struct.pack("<Bi", scheme, 2)
+        payload += encoded_id + bytes([0])
+        payload += (struct.pack("<Q", 1) if scheme == 0 else struct.pack("<I", 1) if scheme == 1 else bytes([1])) + bytes([1])
+    compressed_manifest = struct.pack("<Q", len(payload)) + zlib.compress(bytes(payload))
+    manifest_spec = OpenImageIO.ImageSpec(2, 2, 3, OpenImageIO.FLOAT)
+    manifest_spec.attribute("openexr:compressedIDManifest", OpenImageIO.TypeDesc(f"uint8[{len(compressed_manifest)}]"), numpy.frombuffer(compressed_manifest, dtype=numpy.uint8))
+    manifest_multi = Multilayer(path=tmp_path / "manifest.exr", parts={0: manifest_spec})
+    (decoded_manifest,) = settled(manifest_multi.id_manifest(0)).to_list()
+    assert isinstance(decoded_manifest, IdManifest)
+    assert len(decoded_manifest.groups) == 3
+    assert decoded_manifest.groups[0].lifetime is IdLifetime.FRAME
+    assert decoded_manifest.groups[0].entries[0x100000001] == ("asset/hero",)
+    assert decoded_manifest.groups[0].entries[0x100000002] == ("asset/villain",)
+    assert decoded_manifest.groups[1].entries[0x12345678] == ("asset/hero",)
+    assert decoded_manifest.groups[2].lifetime is IdLifetime.STABLE
+    assert decoded_manifest.groups[2].entries[261] == ("asset/hero",)
+    assert decoded_manifest.groups[2].entries[262] == ("asset/villain",)
+
+    # Blender 5.4 namespace-prefixed display interop ID CICP resolution
+    rec2020_cfg = PyOpenColorIO.Config()
+    rec2020_cfg.setVersion(2, 5)
+    rec2020_disp = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="Rec.2020")
+    rec2020_disp.setInteropID("blender:g24_rec2020_display")
+    rec2020_cfg.addColorSpace(rec2020_disp)
+    rec2020_png = tmp_path / "rec2020.png"
+    settled(ImageFile(pixels=numpy.full((2, 2, 3), 0.5, dtype=numpy.float32), colorspace="Rec.2020").written(rec2020_png, Storage(depth=Depth.UINT8), {}, rec2020_cfg))
+    rec2020_in = OpenImageIO.ImageInput.open(str(rec2020_png))
+    assert rec2020_in is not None
+    try:
+        assert tuple(rec2020_in.spec().getattribute("CICP")) == (9, 14, 0, 1)
+    finally:
+        rec2020_in.close()

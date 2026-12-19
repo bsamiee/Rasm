@@ -1,3 +1,4 @@
+using System.Text;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -6,7 +7,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Blocks;
 
@@ -18,7 +18,13 @@ public closed record PieceVisibility {
     public sealed record InViewport(Guid Viewport) : PieceVisibility;
 }
 
-public sealed record ExplodedPiece(Guid Instance, RhinoObject Piece, ObjectAttributes Attributes, Transform Xform);
+public sealed record BlockAttributeField(string Key, string Prompt, string DefaultValue);
+
+public closed record ExplodedPiece(Guid Instance, ObjectAttributes Attributes) {
+    public sealed record Geometry(Guid Instance, GeometryBase Shape, ObjectAttributes Attributes, Transform Xform) : ExplodedPiece(Instance, Attributes);
+
+    public sealed record Nested(Guid Instance, InstanceDefinition Definition, ObjectAttributes Attributes, Transform WorldXform) : ExplodedPiece(Instance, Attributes);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,21 +33,29 @@ public static class Instances {
     // --- [FACTS]
 
     extension(InstanceObject instance) {
-        public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields()
+        public IO<Seq<(BlockAttributeField Field, string Value)>> AttributeFields(RhinoDoc doc)
             => IO.lift(() => Conversions.Required(instance.InstanceDefinition).Map(definition => {
                 ObjectAttributes attributes = instance.Attributes;
-                return Conversions.Rows(TextFields.GetInstanceAttributeFields(definition))
+                return ExtractFields(doc, definition, HashSet<Guid>())
                     .Map(field => (Field: field, Value: Conversions.Present(attributes.GetUserString(field.Key)).IfNone(field.DefaultValue))).Strict();
             })).OnMainThread;
+
+        public IO<Option<RhinoObject>> SubObject(ComponentIndex component)
+            => IO.lift(() => Optional(instance.SubObjectFromComponentIndex(component))).OnMainThread;
+
+        public IO<Option<int>> NestingLevel(RhinoDoc doc, Guid definition)
+            => Definitions.Local(doc, definition).Map(local => instance.UsesDefinition(local.Index, out int level) ? Some(level) : None).Bracket().OnMainThread;
     }
+
+    public static IO<Seq<BlockAttributeField>> AttributeFields(RhinoDoc doc, Guid definition)
+        => Definitions.Local(doc, definition).Map(local => ExtractFields(doc, local, HashSet<Guid>())).Bracket().OnMainThread;
 
     // --- [ATTRIBUTES]
 
-    public static Fin<Seq<Step<ObjectAttributes>>> Filled(InstanceDefinition definition, HashMap<string, string> values) {
-        HashSet<string> keys = values.IsEmpty ? [] : toHashSet(Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)).Map(static field => field.Key));
-        return Calls.Each(toSeq<(string Key, string Value)>(values), (entry, index) => Fault.Unless(keys.Contains(entry.Key), RhinoReason.Missing, entry.Key, index)
-            .Map(_ => Step.Of<ObjectAttributes>(staged => staged.SetUserString(entry.Key, entry.Value))));
-    }
+    public static Fin<Seq<Step<ObjectAttributes>>> Filled(HashMap<string, string> values)
+        => Calls.Each(toSeq<(string Key, string Value)>(values), static (entry, index) =>
+            Fault.Unless(!string.IsNullOrWhiteSpace(entry.Key), RhinoReason.Unqualified, entry.Key, index)
+                .Map(_ => Step.Of<ObjectAttributes>(staged => staged.SetUserString(entry.Key, entry.Value))));
 
     // --- [WRITES]
 
@@ -50,7 +64,7 @@ public static class Instances {
         Option<HistoryRecord> history = default, Option<RowOrigin> origin = default)
         => (from local in Definitions.Local(doc, definition)
             from valid in IO.lift(Calls.Each(xforms, static (xform, index) => Fault.Unless(xform.IsValid, RhinoReason.Invalid, xform, index)))
-            from steps in IO.lift(Filled(local, fields))
+            from steps in IO.lift(Filled(fields))
             from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
             from filled in EditStage.InPlace<ObjectAttributes>().Apply(staged, steps)
             let reference = origin == Some(RowOrigin.Reference)
@@ -58,6 +72,18 @@ public static class Instances {
                 Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(local.Index, xform, filled, history.ValueUnsafe(), reference)), index, definition))),
                 new Redraw.Silent())
             select placed.Value).Bracket().OnMainThread;
+
+    public static IO<Seq<Guid>> ReplaceDefinition(RhinoDoc doc, ObjectTarget instances, Guid definition)
+        => Commits.Commit(doc, nameof(ReplaceDefinition),
+            (from local in Definitions.Local(doc, definition)
+             from found in instances.In(doc)
+             from typed in IO.lift(Calls.Each<RhinoObject, InstanceObject>(
+                 found,
+                 static (item, index) => item is InstanceObject instance ? instance : Fault.Of(RhinoReason.Mismatched, item.Id, index)))
+             from replaced in IO.lift(Calls.Each(typed, (instance, index) =>
+                 Fault.Unless(doc.Objects.ReplaceInstanceObject(instance.Id, local.Index), RhinoReason.Declined, instance.Id, index).Map(_ => instance.Id)))
+             select replaced).Bracket(),
+            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     // --- [EXPLODING]
 
@@ -71,17 +97,24 @@ public static class Instances {
             from committed in Commits.Commit(doc, nameof(Explode), Replaced(doc, result.Instances, result.Pieces, deleteInstances), new Redraw.Silent())
             select committed.Value).Bracket().OnMainThread;
 
-    private static IO<Seq<Guid>> Replaced(RhinoDoc doc, Seq<Guid> instances, Seq<ExplodedPiece> pieces, bool deleteInstances)
-        => from ids in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).MapM(item => item.Piece.Piece switch {
-            InstanceObject nestedInstance => IO.lift(() => Conversions.Required(nestedInstance.InstanceDefinition, item.Index).Bind(definition =>
-                Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index,
-                    item.Piece.Xform * nestedInstance.InstanceXform, item.Piece.Attributes)), item.Index, item.Piece.Instance))),
-            var shape => use(EditStage.Geometry<GeometryBase>().Apply(shape.Geometry, [Step.Transformed<GeometryBase>(item.Piece.Xform)]))
-                .Bind(copy => ObjectEdits.Add(doc, [new GeometryPair(copy, Some(item.Piece.Attributes))]))
-                .Bind(added => IO.lift(Conversions.Required(added.Head, item.Index))).Bracket(),
-        })
-           from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(instances), Prune.Delete).Map(unit)).As()
-           select ids;
+    private static IO<Seq<Guid>> Replaced(RhinoDoc doc, Seq<Guid> instances, Seq<ExplodedPiece> pieces, bool deleteInstances) {
+        Seq<(int Index, ExplodedPiece Piece)> indexed = pieces.Map(static (piece, index) => (Index: index, Piece: piece)).Strict();
+        Seq<(int Index, ExplodedPiece.Geometry Piece)> geometries = indexed.Choose(static row => row.Piece is ExplodedPiece.Geometry geometry ? Some((row.Index, geometry)) : None).Strict();
+        Seq<(int Index, ExplodedPiece.Nested Piece)> nestedRows = indexed.Choose(static row => row.Piece is ExplodedPiece.Nested nested ? Some((row.Index, nested)) : None).Strict();
+        return (from transformed in Scopes.Acquired(Scopes.Transfer(geometries.Map(static row =>
+                    EditStage.Geometry<GeometryBase>().Apply(row.Piece.Shape, [Step.Transformed<GeometryBase>(row.Piece.Xform)]))))
+                from geometryIds in transformed.IsEmpty
+                    ? IO.pure(Seq<Guid>())
+                    : ObjectEdits.Add(doc, transformed.Zip(geometries).Map(static pair => new GeometryPair(pair.First, Some(pair.Second.Piece.Attributes))).Strict())
+                from nestedIds in IO.lift(() => Calls.Each(nestedRows, (row, _) =>
+                    Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(row.Piece.Definition.Index, row.Piece.WorldXform, row.Piece.Attributes)),
+                        row.Index, row.Piece.Instance)))
+                let byPosition = toHashMap(geometries.Zip(geometryIds).Map(static pair => (pair.First.Index, pair.Second))
+                    + nestedRows.Zip(nestedIds).Map(static pair => (pair.First.Index, pair.Second)))
+                let ordered = toSeq(Range(0, pieces.Count)).Map(index => byPosition[index]).Strict()
+                from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(instances), Prune.Delete).Map(unit)).As()
+                select ordered).Bracket();
+    }
 
     private static IO<(Seq<Guid> Instances, Seq<ExplodedPiece> Pieces)> Pieces(RhinoDoc doc, ObjectTarget instances, bool nested, Option<PieceVisibility> visibility)
         => from viewport in IO.lift(() => visibility.Traverse(held => held switch {
@@ -109,5 +142,120 @@ public static class Instances {
         => from held in Conversions.Required(piece, index)
            from validAttributes in Conversions.Required(attributes, index)
            from valid in Fault.Unless(validAttributes.IsValidWithLog(out string log), RhinoReason.Invalid, log, index)
-           select new ExplodedPiece(instance, held, validAttributes, xform);
+           from built in held switch {
+               InstanceObject nested => Conversions.Required(nested.InstanceDefinition, index)
+                   .Map<ExplodedPiece>(definition => new ExplodedPiece.Nested(instance, definition, validAttributes, xform * nested.InstanceXform)),
+               _ => Conversions.Required(held.Geometry, index)
+                   .Map<ExplodedPiece>(geometry => new ExplodedPiece.Geometry(instance, geometry, validAttributes, xform)),
+           }
+           select built;
+
+    // --- [FIELD_PARSING]
+
+    private static Seq<BlockAttributeField> ExtractFields(RhinoDoc doc, InstanceDefinition definition, HashSet<Guid> visited) {
+        if (visited.Contains(definition.Id))
+            return [];
+
+        HashSet<Guid> nextVisited = visited.Add(definition.Id);
+        Seq<BlockAttributeField> direct = Conversions.Rows(definition.GetObjects())
+            .Bind(member => member.Geometry switch {
+                AnnotationBase annotation => ParseBlockFields(annotation.PlainTextWithFields),
+                InstanceReferenceGeometry reference => Optional(doc.InstanceDefinitions.Find(reference.ParentIdefId, ignoreDeletedInstanceDefinitions: true))
+                    .Match(
+                        Some: child => {
+                            using InstanceDefinition held = child;
+                            return ExtractFields(doc, held, nextVisited);
+                        },
+                        None: static () => Seq<BlockAttributeField>()),
+                _ => [],
+            }).Strict();
+        return toSeq(direct.DistinctBy(static field => field.Key, StringComparer.OrdinalIgnoreCase)).Strict();
+    }
+
+    private static Seq<BlockAttributeField> ParseBlockFields(string? text) {
+        if (string.IsNullOrEmpty(text))
+            return [];
+
+        return Scan(text, 0, []).Strict();
+
+        static Seq<BlockAttributeField> Scan(string source, int offset, Seq<BlockAttributeField> found) {
+            int start = source.IndexOf("%<", offset, StringComparison.Ordinal);
+            if (start < 0)
+                return found;
+
+            int end = source.IndexOf(">%", start + 2, StringComparison.Ordinal);
+            if (end < 0)
+                return found;
+
+            ReadOnlySpan<char> body = source.AsSpan(start + 2, end - start - 2).Trim();
+            Option<BlockAttributeField> parsed = ParseCall(body);
+            return Scan(source, end + 2, parsed.Match(Some: found.Add, None: () => found));
+        }
+
+        static Option<BlockAttributeField> ParseCall(ReadOnlySpan<char> expression) {
+            const string Prefix = nameof(Rhino.Runtime.TextFields.BlockAttributeText);
+            if (!expression.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
+                return None;
+
+            ReadOnlySpan<char> rest = expression[Prefix.Length..].Trim();
+            if (rest.Length < 2 || rest[0] is not '(' || rest[^1] is not ')')
+                return None;
+
+            Seq<string> arguments = ParseArguments(rest[1..^1]);
+            return arguments.IsEmpty || string.IsNullOrWhiteSpace(arguments[0])
+                ? None
+                : Some(new BlockAttributeField(arguments[0], arguments.Count > 1 ? arguments[1] : "", arguments.Count > 2 ? arguments[2] : ""));
+        }
+
+        static Seq<string> ParseArguments(ReadOnlySpan<char> inner) {
+            Seq<string> results = [];
+            int index = 0;
+            while (index < inner.Length) {
+                while (index < inner.Length && char.IsWhiteSpace(inner[index])) index++;
+                if (index >= inner.Length)
+                    break;
+
+                (string value, int next) = ParseOne(inner, index);
+                results = results.Add(value);
+                index = next;
+                while (index < inner.Length && char.IsWhiteSpace(inner[index])) index++;
+                if (index < inner.Length && inner[index] is ',') index++;
+            }
+
+            return results;
+        }
+
+        static (string Value, int Next) ParseOne(ReadOnlySpan<char> span, int start) {
+            int pos = start;
+            if (pos + 1 < span.Length && span[pos] is 'u' or 'U' or 'r' or 'R' && span[pos + 1] is '"' or '\'') pos++;
+            if (pos < span.Length && span[pos] is '"' or '\'') {
+                char quote = span[pos++];
+                StringBuilder decoded = new();
+                while (pos < span.Length && span[pos] != quote) {
+                    if (span[pos] is '\\' && pos + 1 < span.Length) {
+                        pos++;
+                        _ = decoded.Append(span[pos] switch {
+                            'n' => '\n',
+                            'r' => '\r',
+                            't' => '\t',
+                            '\\' => '\\',
+                            '"' => '"',
+                            '\'' => '\'',
+                            var other => other,
+                        });
+                        pos++;
+                    } else
+                        _ = decoded.Append(span[pos++]);
+                }
+
+                if (pos < span.Length && span[pos] == quote) pos++;
+                return (decoded.ToString(), pos);
+            }
+
+            int comma = span[pos..].IndexOf(',');
+            int end = comma < 0 ? span.Length : pos + comma;
+            ReadOnlySpan<char> token = span[pos..end].Trim();
+            return (token.Equals("None", StringComparison.OrdinalIgnoreCase) ? "" : token.ToString(), end);
+        }
+    }
 }

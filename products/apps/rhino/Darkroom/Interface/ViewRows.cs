@@ -6,13 +6,13 @@ using Darkroom.Queue;
 using NodaTime;
 using Rasm.Data.Records;
 using Rasm.Hosting;
+using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
@@ -34,7 +34,6 @@ using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rhino;
-using Rhino.Display;
 using SkiaSharp;
 using SuperLinq;
 using Wacton.Unicolour;
@@ -136,10 +135,10 @@ internal static class ViewRows {
         Seq<(RenderSize Size, string Label)> papers = FrameRatio.Regional(FrameRatio.RegionOf(LocalText.Culture))
             .Map(static paper => (Size: (RenderSize)paper.RenderSize, Label: DarkroomWords.Write(LocalText.Culture, "Views.PaperSize", ("sheet", paper.Size.Name)))).Strict();
         return new Field<QueuedRender, RenderSize>(Property.Of(static (QueuedRender held) => held.Size) with {
-            Domain = entry => new Domain<RenderSize>.Offered((
+            Domain = entry => new Domain<RenderSize>.Offered(entry.Size.Cons(
                 PixelsOf(entry.Size, CameraRows.PlannedCamera(room, entry)).Filter(static pixels => pixels.Width > 0 && pixels.Height > 0)
                     .ToSeq().Bind<RenderSize>(pixels => FrameRatio.Presets((double)pixels.Width / pixels.Height).Map<RenderSize>(static size => size))
-                    + room.Queue.Sizes + papers.Map(static paper => paper.Size)).Cons(entry.Size).Distinct()),
+                    + room.Queue.Sizes + papers.Map(static paper => paper.Size)).Distinct()),
         }) {
             Face = (entry, value) => new Item<RenderSize>(papers.Find(paper => paper.Size == value).Map(static paper => paper.Label)
                 .IfNone(() => SizeOf(value, CameraRows.PlannedCamera(room, entry)))),
@@ -211,11 +210,11 @@ internal static class ViewRows {
 
     private static Item<ViewAddition> Addition(ViewAddition addition)
         => addition switch {
-            ViewAddition.ThisCamera => new(DarkroomWords.Write("Camera.SaveCurrent")),
-            ViewAddition.Placed => new(DarkroomWords.Write("AddView.PlaceCamera")),
-            ViewAddition.Motion => new(DarkroomWords.Write("Camera.AddMotion")),
+            ViewAddition.ThisCamera => new(DarkroomWords.Write(LocalText.Culture, "Camera.SaveCurrent")),
+            ViewAddition.Placed => new(DarkroomWords.Write(LocalText.Culture, "AddView.PlaceCamera")),
+            ViewAddition.Motion => new(DarkroomWords.Write(LocalText.Culture, "Camera.AddMotion")),
             ViewAddition.Existing { View: var view } => new(CameraRows.Source(view)),
-            ViewAddition.Animated { Sequence: var sequence } => new(DarkroomWords.Write(sequence.Kind switch {
+            ViewAddition.Animated { Sequence: var sequence } => new(DarkroomWords.Write(LocalText.Culture, sequence.Kind switch {
                 AnimationKind.Sun { Window.CaptureType: Rhino.DocObjects.AnimationProperties.CaptureTypes.DaySunStudy } => "AddView.Sun",
                 AnimationKind.Sun => "AddView.SeasonalSun",
                 AnimationKind.Turntable or AnimationKind.Orbit => "AddView.Turntable",
@@ -224,16 +223,25 @@ internal static class ViewRows {
                 AnimationKind.Keyframes => "Camera.Connect",
             })) {
                 Note = Some(sequence.Kind is AnimationKind.Sun { Window: var window }
-                    ? DarkroomWords.Write("AddView.SunRange", ("start", window.Start.ToString("g", LocalText.Culture)),
+                    ? DarkroomWords.Write(LocalText.Culture, "AddView.SunRange", ("start", window.Start.ToString("g", LocalText.Culture)),
                         ("end", window.End.ToString("g", LocalText.Culture)))
-                    : DarkroomWords.Write("AddView.Frames", ("count", sequence.Frames))),
+                    : DarkroomWords.Write(LocalText.Culture, "AddView.Frames", ("count", sequence.Frames))),
             },
         };
 
     private static IO<Unit> Added(DarkroomState room, ViewAddition addition)
         => addition switch {
             ViewAddition.ThisCamera => SavedCamera(room, new ViewportTarget.Active(), None),
-            ViewAddition.Placed => CameraRows.Start(room.Document, "AddView.PlaceCamera", PlacedCamera(room)),
+            ViewAddition.Placed => CameraRows.Start(room.Document, "AddView.PlaceCamera",
+from stopped in CameraRows.Stop(room.Document)
+from placed in CameraRows.Picking(room.Document,
+    from location in PickedCameraPoint(room.Document, "AddView.CameraLocation")
+    from camera in new CameraSource.Port(location.Source).Read(room.Document)
+    from target in PickedCameraPoint(room.Document, "AddView.CameraTarget", Some(location.Point), Some(camera))
+    from aimed in IO.lift(camera.Aimed(location.Point, target.Point))
+    select (location.Source, Camera: aimed))
+from saved in SavedCamera(room, placed.Source, Some(placed.Camera))
+select unit),
             ViewAddition.Motion => CameraRows.Motion(room, None),
             ViewAddition.Existing { View: var view } =>
                 from id in QueuedRender.Identify(room.Document, view)
@@ -243,17 +251,6 @@ internal static class ViewRows {
             ViewAddition.Animated { Sequence: var sequence } => RenderQueue.AddedAnimation(room.Document, sequence, QueuedRender.Of(new RenderView.Active()))
                 .Bind(entry => Select(room, entry)),
         };
-
-    private static IO<Unit> PlacedCamera(DarkroomState room)
-        => from stopped in CameraRows.Stop(room.Document)
-           from placed in CameraRows.Picking(room.Document,
-               from location in PickedCameraPoint(room.Document, "AddView.CameraLocation")
-               from camera in new CameraSource.Port(location.Source).Read(room.Document)
-               from target in PickedCameraPoint(room.Document, "AddView.CameraTarget", Some(location.Point), Some(camera))
-               from aimed in IO.lift(camera.Aimed(location.Point, target.Point))
-               select (location.Source, Camera: aimed))
-           from saved in SavedCamera(room, placed.Source, Some(placed.Camera))
-           select unit;
 
     private static IO<(ViewportTarget Source, Point3d Point)> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default,
         Option<CameraView> camera = default)
@@ -267,7 +264,7 @@ internal static class ViewRows {
                    && start.ForAll(origin => origin.DistanceTo(pick.Point) > doc.ModelAbsoluteTolerance), RhinoReason.Invalid, pick.Point)
                 .Map(_ => (row.Target, pick.Point))))).Ask(doc);
 
-    internal static IO<Unit> SavedCamera(DarkroomState room, ViewportTarget source, Option<CameraView> camera, Option<Series> series = default)
+    internal static IO<Unit> SavedCamera(DarkroomState room, ViewportTarget source, Option<CameraView> camera, Option<Queue.Series> series = default)
         => from stopped in CameraRows.Stop(room.Document)
            from named in NamedViews.Table.Entries(room.Document).OnMainThread
            let basis = DarkroomWords.Write(LocalText.Culture, camera.IsSome ? "AddView.CameraName" : "AddView.ThisCamera")
@@ -798,7 +795,8 @@ internal static class ViewRows {
                 Style = Spacing(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(0.25f))),
             },
             .. start.IsNone && ready.IsNone ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal,
-                Note(start.Map(Clock).IfNone(string.Empty)).Stretched(PhysicalAxis.Horizontal), Note(ready.IfNone(string.Empty))) {
+                start.Map<View>(at => Note(Clock(at))).IfNone(static () => new View.Layers()).Stretched(PhysicalAxis.Horizontal),
+                ready.Map<View>(Note).IfNone(static () => new View.Layers())) {
                 Align = UnitPoint.Leading,
             }),
         ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
@@ -836,13 +834,13 @@ internal static class ViewRows {
             .Skip(1).Map(static date => (date.Entry, (date.Start, date.Finish))));
         HashMap<Guid, long> sizes = room.Delivery.Plan.Map(plan => toHashMap(plan.Files.OfType<PlannedFile.Print>().GroupBy(static file => file.View)
             .Select(static group => (group.Key, long.CreateSaturating(toSeq(group).Map(static file => (Int128)file.WrittenBytes.IfNone(file.EstimatedBytes)).Sum()))))).IfNone([]);
-        Seq<long> quoted = selected.Choose(sizes.Find).Filter(static count => count > 0).Strict();
+        Seq<long> quoted = toSeq(selected).Choose(sizes.Find).Filter(static count => count > 0).Strict();
         long bytes = long.CreateSaturating(quoted.Map(static count => (Int128)count).Sum());
-        string figure = morning ? selected.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Morning.None")
+        Option<string> figure = morning ? Some(selected.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Morning.None")
             : quoted.Count == selected.Count ? DarkroomWords.FormatBytes(bytes, LocalText.Culture)
-            : DarkroomWords.Write(LocalText.Culture, "Morning.Selected", ("count", selected.Count))
+            : DarkroomWords.Write(LocalText.Culture, "Morning.Selected", ("count", selected.Count)))
             : run.Estimate.Filter(static estimate => estimate.Total > 0).Map(static estimate => (double)estimate.Completed / estimate.Total)
-                .Map(share => share.ToString("P0", LocalText.Culture)).IfNone(string.Empty);
+                .Map(share => share.ToString("P0", LocalText.Culture));
         Bound<Seq<QueuedRender>> rows = (morning ? WallEntries : NightEntries).Member.In(form.State);
         CollectionView<QueuedRender> list = new(rows, entry => SessionRow(room, entry, sizes.Find(entry.Id), due.Find(entry.Id)),
             static entry => DarkroomInterface.KeyOf(entry.Id)) {
@@ -859,7 +857,7 @@ internal static class ViewRows {
                 Conversions.Present(!available.IsEmpty, DarkroomState.Write(room.Document, view => view with {
                     LeftOut = clear ? view.LeftOut.Union(available) : view.LeftOut.Except(available),
                 }))))) : list;
-        View heading = Heading(title, summary, new View.Text(figure) { Role = morning ? TypeRole.Title : TypeRole.Figure });
+        View heading = Heading(title, summary, figure.Map<View>(value => new View.Text(value) { Role = morning ? TypeRole.Title : TypeRole.Figure }).ToSeq());
         Seq<View> controls = morning ? [
             Button(selected.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Files.Choose")
                 : DarkroomWords.Write(LocalText.Culture, "Morning.Deliver", ("count", selected.Count)),
@@ -896,7 +894,7 @@ internal static class ViewRows {
             && take.Exists(static progress => progress.PriorFailure.IsSome);
         Fin<EffectChain> grade = run.Grade(entry, room.Looks, room.Stack);
         Option<string> failure = run.Skipped(entry.Id)
-            || Conversions.Present(morning && !available && frames != 0, DarkroomWords.Write(LocalText.Culture, "Morning.Missing"))
+            || Conversions.Present(morning && !available && frames is not 0, DarkroomWords.Write(LocalText.Culture, "Morning.Missing"))
             || (morning && available ? grade.Match<Option<string>>(Succ: static _ => None,
                 Fail: static error => Some(error.Message)) : None);
         Option<string> savedAt = take.Bind(static progress => progress.FinishedAt).Map(at => DarkroomWords.Write(LocalText.Culture,
@@ -905,6 +903,7 @@ internal static class ViewRows {
             string size = SizeOf(entry.Size, room.Picture.Prints.Find(entry.Id).Map(static kept => kept.Camera));
             return savedAt.Map(time => DarkroomWords.Write(LocalText.Culture, "Morning.PrintDetails", ("size", size), ("clock", time))).IfNone(size);
         }
+
         string retry = morning ? DarkroomWords.Write(LocalText.Culture, "Morning.Retry") : DarkroomWords.Write(LocalText.Culture, "Run.RetryLast");
         return new Item<QueuedRender>(entry.Label) {
             Picture = RunPicture(room, entry, take, grade),
@@ -996,7 +995,7 @@ internal static class ViewRows {
         string selected = DarkroomWords.Write(LocalText.Culture, "Morning.Selected", ("count", room.MorningPrints.Count(entry => !room.View.LeftOut.Contains(entry.Id))));
         return new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(title) { Role = TypeRole.Title },
-            Note(room.MorningWall ? selected : string.Empty).Stretched(PhysicalAxis.Horizontal),
+            (room.MorningWall ? (View)Note(selected) : new View.Layers()).Stretched(PhysicalAxis.Horizontal),
             Button(DarkroomWords.Write(LocalText.Culture, "Morning.Close"), Some(DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall().View)))) {
             Align = UnitPoint.Center,
         }.Stretched(PhysicalAxis.Horizontal);
@@ -1092,7 +1091,7 @@ internal static class ViewRows {
             Scale = Vector256.Create(1d, 0d, 0d, 1d),
         };
 
-        private static ColorValue Gray(float alpha) => s_gray with { Alpha = Fraction.Create(alpha) };
+        private static ColorValue Gray(float alpha) => s_gray with { Alpha = Fraction.Clamped(alpha) };
 
         public override View Drawn(Context context) {
             object key = KeyPlanSnapshot.KeyOf(Room);
@@ -1135,10 +1134,10 @@ internal static class ViewRows {
 
             Seq<Pinned> Grouped<T>(Seq<KeyPlanCamera> cameras, Func<KeyPlanCamera, T> key, Func<KeyPlanCamera, Seq<KeyPlanCamera>, Pinned> draw)
                 => toSeq(from grouped in cameras.GroupBy(key)
-                         let group = toSeq(grouped).Strict()
-                         let front = (group.Find(Pointed) || group.Find(Chosen)).IfNone(() => group[0])
+                         let peers = toSeq(grouped).Strict()
+                         let front = (peers.Find(Pointed) || peers.Find(Chosen)).IfNone(() => peers[0])
                          orderby Pointed(front) ? 2 : Chosen(front) ? 1 : 0
-                         select draw(front, group)).Strict();
+                         select draw(front, peers)).Strict();
 
             (Behavior Behavior, Accessible Spoken) BehaviorFor(KeyPlanCamera camera, Seq<KeyPlanCamera> group, bool station) {
                 Option<QueuedRender> entry = camera.Entry.Bind(entries.Find);
@@ -1159,7 +1158,7 @@ internal static class ViewRows {
                 Style = new Look(s_cue) {
                     States = toHashSet(Seq(Conversions.Present(active, StyleState.Chosen),
                         Hover.Filter(held => held.Within(key)).Map(static _ => StyleState.Hovered)).Somes()),
-                    Rules = new([(s_cue, Station(timing) with { Fills = [new Material.Solid(Gray(0.58f))] })]),
+                    Rules = new([(s_cue, Station(timing) with { Fills = Seq<Material>(new Material.Solid(Gray(0.58f))) })]),
                 },
                 Behavior = Behavior.None with {
                     Part = Some<Part>(new Part.Press(_ => CameraRows.Seek(Room.Document, entry, cue.Frame))),
@@ -1211,10 +1210,10 @@ internal static class ViewRows {
         }
 
         private static ViewStyle Station(TimingCurve timing) {
-            ViewStyle Ink(float alpha) => new() { Strokes = Seq(new Stroke(Gray(alpha))) };
+            static ViewStyle Ink(float alpha) => new() { Strokes = Seq(new Stroke(Gray(alpha))) };
             ViewStyle pointed = Ink(1f);
             return Ink(0.68f) with {
-                Fills = [],
+                Fills = Seq<Material>(),
                 Lengths = [(StyleLength.Reach, new Metric.Points(StationReach))],
                 States = [(StyleState.Chosen, Ink(0.87f)),
                     (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],
@@ -1242,36 +1241,36 @@ internal static class ViewRows {
         }
 
         private static Marker Marked(IconSet set, SKPath outline, float size)
-            => new(new Icon.Outlined(new Shape.Icon(set, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
+            => new(new Rasm.UI.Media.Icon.Outlined(new Shape.Icon(set, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
 
         private static Pinned Linework(Seq<Vector2> points, float alpha, Seq<PathEffect> patterns = default)
             => new(s_plane.Center, new Mark(new Figure.Path(points)) {
                 Inspect = false,
                 Style = new Look(s_track) {
                     Rules = new([(s_track, ViewStyle.Unpainted with {
-                        Strokes = Seq(new Stroke(Gray(alpha)) { Patterns = patterns }),
+                        Strokes = Seq(new Stroke(Gray(alpha)) { Patterns = patterns.IsEmpty ? [] : [patterns] }),
                         Lengths = [(StyleLength.Stroke, new Metric.Stems(0.8f))],
                     })]),
                 },
             });
 
         private static Seq<Pinned> Legend(KeyPlanSnapshot snapshot) {
-            const float inset = 10f;
-            const float tick = 3f;
-            float baseline = KeyPlanSnapshot.Points.Height - inset;
+            const float Inset = 10f;
+            const float Tick = 3f;
+            float baseline = KeyPlanSnapshot.Points.Height - Inset;
             Seq<Pinned> compass = snapshot.NorthUp
-                ? [new(new Vector2(inset, inset / 2f), Note(DarkroomWords.Write(LocalText.Culture, "Views.North"))) { Align = UnitPoint.Top },
-                    Linework([new(inset - tick, inset * 2.5f), new(inset, inset * 2f), new(inset + tick, inset * 2.5f)], 0.65f),
-                    Linework([new(inset, inset * 2f), new(inset, inset * 3f)], 0.65f)]
+                ? [new(new Vector2(Inset, Inset / 2f), Note(DarkroomWords.Write(LocalText.Culture, "Views.North"))) { Align = UnitPoint.Top },
+                    Linework([new(Inset - Tick, Inset * 2.5f), new(Inset, Inset * 2f), new(Inset + Tick, Inset * 2.5f)], 0.65f),
+                    Linework([new(Inset, Inset * 2f), new(Inset, Inset * 3f)], 0.65f)]
                 : [];
             return compass + (from width in snapshot.ModelWidth
                               where !LengthUnit.IsNone(snapshot.Units.Length)
                               from domain in AxisRange.Validated(0f, (float)width).ToOption()
                               from length in new Axis.Linear(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
-                              let end = inset + (float)(length.Value / width * KeyPlanSnapshot.Points.Width)
+                              let end = Inset + (float)(length.Value / width * KeyPlanSnapshot.Points.Width)
                               select Seq<Pinned>(
-                                  Linework([new(inset, baseline - tick), new(inset, baseline), new(end, baseline), new(end, baseline - tick)], 0.65f),
-                                  new(new Vector2(inset, baseline - tick * 2f), Note(snapshot.Units.Format(length.Value))) { Align = UnitPoint.BottomLeading }))
+                                  Linework([new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)], 0.65f),
+                                  new(new Vector2(Inset, baseline - Tick * 2f), Note(snapshot.Units.Format(length.Value))) { Align = UnitPoint.BottomLeading }))
                 .IfNone([]);
         }
 
@@ -1281,7 +1280,7 @@ internal static class ViewRows {
             IO<Unit> Visit(QueuedRender queued) => Stand(Room, queued,
                 Room.View.CameraFrame.Filter(frame => frame.Entry == queued.Id).Map(static frame => frame.Frame), showViewport: true);
             Seq<(QueuedRender Entry, string Caption)> choices = group.Count < 2 ? [] : group.Map(choice => (choice.Entry, Caption(choice.Entry))).Strict();
-            HashSet<string> repeated = toHashSet(choices.GroupBy(static choice => choice.Caption)
+            HashSet<string> repeated = toHashSet(choices.GroupBy(static choice => choice.Caption, StringComparer.Ordinal)
                 .Where(static same => same.Skip(1).Any()).Select(static same => same.Key));
             Seq<(QueuedRender Entry, string Name)> names = choices.Map((choice, index) => (choice.Entry, Name: repeated.Contains(choice.Caption)
                 ? string.Create(LocalText.Culture, $"{choice.Caption} ({index + 1})") : choice.Caption)).Strict();

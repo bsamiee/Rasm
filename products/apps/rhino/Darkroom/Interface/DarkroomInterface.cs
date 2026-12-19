@@ -158,10 +158,8 @@ internal static class DarkroomInterface {
         View body = form.State.Targets.Head.Map(room => page.Key switch {
             var key when key == Views => ViewRows.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
-            _ when room.RenderingPreview => RenderPanel(room, form.State, look ? form with {
-                Groups = [new Group<DarkroomState>(EffectRows.Rendering(room, culture))],
-                Filter = Search.Everything,
-                Results = None,
+            _ when room.RenderingPreview => RenderPanel(room, form.State, look ? new Form<DarkroomState>(form.State, new Group<DarkroomState>(EffectRows.Rendering(room, culture))) {
+                Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures,
             } : form),
             _ when !look => RenderPanel(room, form.State, new View.Flex(PhysicalAxis.Vertical,
                 room.Picture.Frame.IsSome ? form : EmptyPicture(room, form.State, look: false),
@@ -178,7 +176,7 @@ internal static class DarkroomInterface {
         }.Grown();
     }
 
-    private static View SearchEntry(CultureInfo culture, TextField search, Snapshot<DarkroomState> state) {
+    private static View.Flex SearchEntry(CultureInfo culture, TextField search, Snapshot<DarkroomState> state) {
         string prompt = DarkroomWords.Write(culture, "Picture.Search");
         string dismiss = DarkroomWords.Write(culture, "Picture.CloseSearch");
         Sizing.Fixed close = new(new Metric.Controls(0.75f));
@@ -207,7 +205,7 @@ internal static class DarkroomInterface {
         };
     }
 
-    private static View EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state, bool look) {
+    private static View.Flex EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state, bool look) {
         CultureInfo culture = state.Format.Culture;
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Text(look ? DarkroomWords.Write(culture, "Picture.Empty") : DarkroomPanes.CameraName(room)) {

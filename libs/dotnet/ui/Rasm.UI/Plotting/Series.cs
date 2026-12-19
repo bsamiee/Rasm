@@ -11,6 +11,128 @@ namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[SmartEnum]
+public sealed partial class HistogramState {
+    public static readonly HistogramState Missing = new();
+    public static readonly HistogramState Empty = new();
+    public static readonly HistogramState Populated = new();
+}
+
+public sealed record HistogramBin(float Low, float High, float Weight, int Count);
+
+public sealed record HistogramSummary(
+    HistogramState State,
+    Seq<HistogramBin> Bins,
+    float UnderflowWeight,
+    int UnderflowCount,
+    float OverflowWeight,
+    int OverflowCount,
+    float InvalidWeight,
+    int InvalidCount,
+    float InRangeWeight,
+    int InRangeCount,
+    int TotalSamples) {
+    public Option<float> Reference { get; init; }
+    public Option<float> LogBase { get; init; }
+
+    public static HistogramSummary From(Samples values, Option<Samples> weights, Seq<float> cuts, Seq<(float First, float Second)> bins, BinScale mode) {
+        ReadOnlySpan<float> sampleSpan = values.Values.Span;
+        ReadOnlySpan<float> weightSpan = weights.Match(Some: static held => held.Values.Span, None: static () => ReadOnlySpan<float>.Empty);
+        bool weighted = !weightSpan.IsEmpty;
+        float[] edgeArray = [.. cuts];
+        int binCount = bins.Count;
+        double[] binWeights = new double[binCount];
+        int[] binCounts = new int[binCount];
+        double underflowWeight = 0d;
+        int underflowCount = 0;
+        double overflowWeight = 0d;
+        int overflowCount = 0;
+        double invalidWeight = 0d;
+        int invalidCount = 0;
+        double inRangeWeight = 0d;
+        int inRangeCount = 0;
+        float lowEdge = edgeArray[0];
+        float highEdge = edgeArray[^1];
+
+        for (int index = 0; index < sampleSpan.Length; index++) {
+            float sample = sampleSpan[index];
+            float weight = weighted ? weightSpan[index] : 1f;
+            if (!float.IsFinite(weight) || weight < 0f) {
+                invalidCount++;
+                continue;
+            }
+
+            if (!float.IsFinite(sample)) {
+                invalidCount++;
+                invalidWeight += weight;
+                continue;
+            }
+
+            if (sample < lowEdge) {
+                underflowCount++;
+                underflowWeight += weight;
+                continue;
+            }
+
+            if (sample > highEdge) {
+                overflowCount++;
+                overflowWeight += weight;
+                continue;
+            }
+
+            int slot = sample.Equals(highEdge)
+                ? binCount - 1
+                : System.Array.BinarySearch(edgeArray, sample) switch {
+                    >= 0 and var exact => int.Min(exact, binCount - 1),
+                    var next => int.Clamp(~next - 1, 0, binCount - 1),
+                };
+            binCounts[slot]++;
+            binWeights[slot] += weight;
+            inRangeCount++;
+            inRangeWeight += weight;
+        }
+
+        HistogramState state = sampleSpan.Length is 0
+            ? HistogramState.Missing
+            : inRangeCount is 0 ? HistogramState.Empty : HistogramState.Populated;
+        Seq<HistogramBin> summaryBins = bins.Map((bin, index) => new HistogramBin(bin.First, bin.Second, Samples.Canonical((float)binWeights[index]), binCounts[index])).Strict();
+        return new HistogramSummary(
+            state,
+            summaryBins,
+            Samples.Canonical((float)underflowWeight),
+            underflowCount,
+            Samples.Canonical((float)overflowWeight),
+            overflowCount,
+            Samples.Canonical((float)invalidWeight),
+            invalidCount,
+            Samples.Canonical((float)inRangeWeight),
+            inRangeCount,
+            sampleSpan.Length) {
+            LogBase = mode switch {
+                BinScale.Logarithmic log => log.Base,
+                BinScale.Linear => None,
+            },
+            Reference = mode switch {
+                BinScale.Logarithmic log => log.Reference,
+                BinScale.Linear => None,
+            },
+        };
+    }
+}
+
+public closed record BinScale {
+    public Samples Transform(Samples samples)
+        => this switch {
+            Linear => samples,
+            Logarithmic log => Samples.Immutable([.. samples.Items.Select(raw =>
+                float.IsFinite(raw) && raw > 0f ? (float)(Math.Log(raw / log.Reference) / Math.Log(log.Base)) : float.NaN)]),
+        };
+
+    public sealed record Linear : BinScale;
+
+    public sealed record Logarithmic(float Base = 2f, float Reference = 1f) : BinScale;
+}
+
 public sealed record Series(Key Key, string Label, Figure Figure) {
     private const double Deviations = 9d;
     private const double Tail = 3d;
@@ -21,24 +143,46 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
     public Option<ColorValue> Color { get; init; }
     public Option<double> Value { get; init; }
     public Option<Vector2> LabelAt { get; init; }
+    public Option<PlotPlane> Plane { get; init; }
+    public Option<string> Unit { get; init; }
+    public Option<PlotChannel> Channel { get; init; }
+    public Option<HistogramSummary> HistogramInfo { get; init; }
 
     public static Fin<Series> Histogram(Key key, string label, Samples samples, Option<Seq<float>> edges = default)
-        => from cuts in edges.Match(
-               Some: static stated => stated.Strict(),
-               None: () => Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length)
-                   .Map(_ => samples.Reach.Cuts(1f / (float)(Math.Log2(samples.Ordered.Length) + 1d))))
-           let bins = cuts.Zip(cuts.Skip(1)).Strict()
-           from _ in Fault.Unless(!bins.IsEmpty && cuts.ForAll(float.IsFinite) && bins.ForAll(static bin => bin.First < bin.Second), UIReason.Order, cuts)
-           let ranks = double.BitDecrement(cuts[0]).Cons(cuts.Tail.Map(static edge => (double)edge))
-               .Map(edge => Rank(samples.Ordered, edge)).Strict()
-           let counts = ranks.Zip(ranks.Tail, static (low, high) => (float)(high - low)).Strict()
-           let width = cuts[1] - cuts[0]
-           from figure in bins.ForAll(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
-               ? AxisRange.Validated(cuts[0] + width / 2f, cuts[0] + width / 2f + width * int.Max(1, counts.Count - 1))
-                   .Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts.ToArray())))
-               : new Figure.Path(new Vector2(cuts[0], 0f).Cons(bins.Zip(counts, static (bin, count) => Seq(new Vector2(bin.First, count), new Vector2(bin.Second, count)))
-                   .Flatten()).Add(new Vector2(cuts[cuts.Count - 1], 0f))) { Closed = true }
-           select new Series(key, label, figure);
+        => WeightedHistogram(key, label, samples, None, edges, None);
+
+    public static Fin<Series> WeightedHistogram(
+        Key key,
+        string label,
+        Samples samples,
+        Option<Samples> weights = default,
+        Option<Seq<float>> edges = default,
+        Option<BinScale> scale = default) {
+        BinScale mode = scale.IfNone(static () => new BinScale.Linear());
+        return from validWeights in Fault.Unless(weights.ForAll(held => held.Values.Length == samples.Values.Length), UIReason.Range, samples.Values.Length)
+               from validScale in mode switch {
+                   BinScale.Linear => unit,
+                   BinScale.Logarithmic log => Fault.Unless(
+                       float.IsFinite(log.Base) && log.Base > 1f && float.IsFinite(log.Reference) && log.Reference > 0f,
+                       UIReason.Range, (log.Base, log.Reference)),
+               }
+               let transformed = mode.Transform(samples)
+               from cuts in edges.Match<Fin<Seq<float>>>(
+                   Some: static stated => stated.Map(Samples.Canonical).Strict(),
+                   None: () => Fault.Unless(transformed.Ordered.Length > 0, UIReason.Missing, samples.Values.Length)
+                       .Map(_ => transformed.Reach.Cuts(1f / (float)(Math.Log2(transformed.Ordered.Length) + 1d))))
+               let bins = cuts.Zip(cuts.Skip(1)).Strict()
+               from validBins in Fault.Unless(!bins.IsEmpty && cuts.ForAll(float.IsFinite) && bins.ForAll(static bin => bin.First < bin.Second), UIReason.Order, cuts)
+               let accounted = HistogramSummary.From(transformed, weights, cuts, bins, mode)
+               let counts = accounted.Bins.Map(static bin => bin.Weight).Strict()
+               let width = cuts[1] - cuts[0]
+               from figure in bins.ForAll(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
+                   ? AxisRange.Validated(cuts[0] + width / 2f, cuts[0] + width / 2f + width * int.Max(1, counts.Count - 1))
+                       .Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts.ToArray())))
+                   : new Figure.Path(new Vector2(cuts[0], 0f).Cons(bins.Zip(counts, static (bin, count) => Seq(new Vector2(bin.First, count), new Vector2(bin.Second, count)))
+                       .Flatten()).Add(new Vector2(cuts[cuts.Count - 1], 0f))) { Closed = true }
+               select new Series(key, label, figure) { HistogramInfo = accounted };
+    }
 
     public static Fin<Series> Density(Key key, string label, Samples samples, Option<Factor> bandwidth = default, Option<AxisRange> domain = default, int count = 256,
         Option<Func<double, double>> kernel = default)
@@ -142,5 +286,4 @@ public sealed partial class Stacking {
             TensorPrimitives.Divide(bounds, totals, shares);
             return shares;
         }).IfNone(bounds));
-
 }

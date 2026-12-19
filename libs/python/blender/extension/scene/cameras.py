@@ -50,7 +50,7 @@ class RegionBounds(Protocol):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_PRIORS: Final = "camera_prior"
+PRIORS: Final = "camera_prior"
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -245,13 +245,13 @@ def camera_type(*accepted: str) -> Setting:
 
 def required(values: Snapshot, scene: bpy.types.Scene, identity: Identity) -> Outcome[None]:
     """Applies requirements to render cameras, recording earliest prior and final values."""
-    recovery = Recovery.before_after(identity, _PRIORS)
+    recovery = Recovery.before_after(identity, PRIORS)
     return render_cameras(scene).bind(lambda cameras: accumulated(recovery.recorded(camera, ((camera, values),), lambda ends: ends) for camera in cameras)).map(lambda _: None)
 
 
 def released(identity: Identity) -> Outcome[None]:
     """Restores prior camera values unless later edits changed them."""
-    return accumulated(map(Recovery.before_after(identity, _PRIORS).reverted, bpy.data.cameras)).map(lambda _: None)
+    return accumulated(map(Recovery.before_after(identity, PRIORS).reverted, bpy.data.cameras)).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

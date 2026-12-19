@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -44,6 +45,10 @@ internal sealed record TextTag(string Value) {
 
 internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sources, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, sources.Dialect, sources, ambient) {
+    private static readonly IComparer<NpgsqlTid> s_tidOrder = Comparer<NpgsqlTid>.Create(static (left, right)
+        => left.BlockNumber != right.BlockNumber
+            ? left.BlockNumber.CompareTo(right.BlockNumber)
+            : left.OffsetNumber.CompareTo(right.OffsetNumber));
 
     // --- [SESSIONS]
 
@@ -64,9 +69,17 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             (SqlAccess.Write or SqlAccess.Direct, _) => (access, NpgsqlTransactionOptions.None),
         };
         return PostgresSources.Opened(Sources[route]).Using(
-            connection => when(route is SqlAccess.Read && Sources.Replicated, Sources.Written.ValueIO.Bind(written => when(
-                    written > default(NpgsqlLogSequenceNumber), Reached(connection, written, Sources.Address.Limits.Statement, WalPosition.StandbyReplay, primaryFallback: true))))
-                .Bind(_ => isolation.Match(Some: level => Transacted(connection, level, options, body), None: () => Connected(connection).Using(body))),
+            connection => when(route is SqlAccess.Read && Sources.Replicated, Sources.Written.ValueIO.Bind(written => written.Match(
+                    Some: fence => fence.Lsn > default(NpgsqlLogSequenceNumber)
+                        ? ReachedFence(connection, fence, Sources.Address.Limits.Statement)
+                        : unitIO,
+                    None: static () => unitIO)))
+                .Bind(_ => isolation.Match(
+                    Some: level => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
+                        from result in IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction))).Using(body)
+                        from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
+                        select result),
+                    None: () => Connected(connection).Using(body))),
             (connection, outcome) => when(access is SqlAccess.Write && outcome.IsSucc && Sources.Replicated, Connected(connection).Using(Noted))
                 .As().Ensuring(IO.liftVAsync(() => connection.DisposeAsync().ToUnit())));
     }
@@ -74,40 +87,30 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     private IO<DataConnection> Connected(NpgsqlConnection connection)
         => IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)));
 
-    private IO<T> Transacted<T>(NpgsqlConnection connection, IsolationLevel level, NpgsqlTransactionOptions options, Func<DataConnection, IO<T>> body)
-        => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
-            from result in IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction))).Using(body)
-            from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
-            select result);
-
-    internal Fin<IO<IO<T>>> Evented<T>(SqlAccess access, Func<DataConnection, IDocumentSession, IO<T>> run, Option<StreamKey> stream, Option<Scope> scope = default)
+    internal Fin<IO<IO<T>>> Evented<T>(SqlAccess access, Func<DataConnection, IDocumentSession, Instant, IO<T>> run, Option<StreamKey> stream, Option<Scope> scope = default)
         => stream.Traverse(Sources.Address.Identified).As().Bind(_ => Session(
             access,
-            (db, _) => IO.lift(Optional(db.Transaction as NpgsqlTransaction).ToFin(Fault.Of(DataReason.Unsupported, (Engine: typeof(IDocumentStore), Access: access))))
-                .Map(transaction => Sources.Events.LightweightSession(SessionOptions.ForTransaction(transaction)))
-                .Using(session => run(db, session)),
+            (db, at) => Sources.Clock.Run(at,
+                IO.lift(Optional(db.Transaction as NpgsqlTransaction).ToFin(Fault.Of(DataReason.Unsupported, (Engine: typeof(IDocumentStore), Access: access))))
+                    .Map(transaction => Sources.Events.LightweightSession(SessionOptions.ForTransaction(transaction)))
+                    .Using(session => run(db, session, at))),
             Some(IsolationLevel.ReadCommitted),
             scope));
 
     internal Fin<IO<IO<T>>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
         => Session(
             SqlAccess.Direct,
-            (db, at) => (
-                from backend in Scalar<int>(db, "SELECT pg_backend_pid()")
-                let connection = (NpgsqlConnection)db.OpenDbConnection()
-                from direct in guard<Error>(backend == connection.ProcessID, () => Fault.Of(DataReason.Unsupported, (Backend: backend, Client: connection.ProcessID)))
+            (db, at) =>
+                from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
+                from direct in PostgresSources.VerifyDirectSession(connection)
                 let key = unchecked((int)ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)))
-                from value in WithinMaintenanceLimits(db,
-                    IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
+                from value in Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
+                    .Bind(_ => IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
                         _ => run(db, at).Bind(result => Noted(db).Map(_ => result)),
                         _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit())))
-                select value),
+                    .Ensuring(Run(db, "RESET lock_timeout; RESET statement_timeout; RESET transaction_timeout"))
+                select value,
             scope: scope);
-
-    private IO<T> WithinMaintenanceLimits<T>(DataConnection db, IO<T> body)
-        => Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
-            .Bind(_ => body)
-            .Ensuring(Run(db, "RESET lock_timeout; RESET statement_timeout; RESET transaction_timeout"));
 
     // --- [POSITIONS]
 
@@ -119,19 +122,45 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     internal IO<Unit> Noted(DataConnection db)
         => when(Sources.Replicated,
-            from lsn in Position(db)
-            from advanced in Sources.Written.SwapIO(held => NpgsqlLogSequenceNumber.Larger(held, lsn))
+            from rows in IO.liftAsync(env => db.QueryToArrayAsync(
+                static row => new WalFence(row.GetInt64(0), row.GetInt32(1), row.GetFieldValue<NpgsqlLogSequenceNumber>(2)),
+                "SELECT (SELECT system_identifier FROM pg_control_system()), (SELECT timeline_id FROM pg_control_checkpoint()), pg_current_wal_insert_lsn()",
+                env.Token))
+            from advanced in Sources.Written.SwapIO(held => Some(held.Match(
+                Some: prior => (prior.SystemId == rows[0].SystemId, rows[0].TimelineId.CompareTo(prior.TimelineId)) switch {
+                    (true, < 0) => prior,
+                    (true, 0) => prior with { Lsn = NpgsqlLogSequenceNumber.Larger(prior.Lsn, rows[0].Lsn) },
+                    _ => rows[0],
+                },
+                None: () => rows[0])))
             select unit).As();
 
     internal Fin<IO<IO<Unit>>> WaitForPosition(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, WalPosition position, Option<Scope> scope)
         => Fault.Unless(scope.IsNone && AmbientScope.IsNone, DataReason.Unsupported, (Scope: scope, Operation: nameof(PostgresAddress.WaitForLsn)))
-            .Map(_ => (position is WalPosition.PrimaryFlush ? Some(Sources.Direct) : Sources.Standby)
-                .Traverse(source => PostgresSources.Opened(source).Using(connection => Reached(connection, lsn, timeout, position))).As()
-                .Map(static _ => unit)
+            .Bind(_ => (position is WalPosition.PrimaryFlush ? Some(Sources.Direct) : Sources.Standby)
+                .ToFin(Fault.Of(DataReason.Unsupported, (Operation: nameof(PostgresAddress.WaitForLsn), Position: position))))
+            .Map(source => PostgresSources.Opened(source).Using(connection => Reached(connection, lsn, timeout, position))
                 .MapFail(Faulted)
                 .Map(IO.pure));
 
-    private static IO<Unit> Reached(NpgsqlConnection connection, NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, WalPosition position, bool primaryFallback = false)
+    private static IO<Unit> ReachedFence(NpgsqlConnection connection, WalFence fence, NodaTime.Duration timeout) {
+        const string LineageQuery =
+            "SELECT pg_is_in_recovery(), (SELECT system_identifier FROM pg_control_system()), (SELECT timeline_id FROM pg_control_checkpoint())";
+        return IO.lift(() => new NpgsqlCommand(LineageQuery, connection)).Using(command =>
+                IO.liftAsync(env => command.ExecuteReaderAsync(env.Token)).Using(reader =>
+                    from hasRow in IO.liftAsync(env => reader.ReadAsync(env.Token))
+                    from present in guard<Error>(hasRow, () => Fault.Of(DataReason.Unavailable, (fence.Lsn, Status: (object?)"lineage unavailable")))
+                    select (InRecovery: reader.GetBoolean(0), SystemId: reader.GetInt64(1), TimelineId: reader.GetInt32(2))))
+            .Bind(state => state.InRecovery
+                ? state.SystemId == fence.SystemId && state.TimelineId <= fence.TimelineId
+                    ? Reached(connection, fence.Lsn, timeout, WalPosition.StandbyReplay)
+                    : IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (fence.Lsn, Status: (object?)"lineage mismatch")))
+                : state.SystemId == fence.SystemId && state.TimelineId == fence.TimelineId
+                    ? unitIO
+                    : IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (fence.Lsn, Status: (object?)"not in recovery"))));
+    }
+
+    private static IO<Unit> Reached(NpgsqlConnection connection, NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, WalPosition position)
         => IO.lift(() => new NpgsqlCommand(
                 $"WAIT FOR LSN '{lsn}' WITH (MODE '{position switch {
                     WalPosition.StandbyReplay => "standby_replay",
@@ -140,9 +169,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     WalPosition.PrimaryFlush => "primary_flush",
                 }}', TIMEOUT '{Milliseconds(timeout)}', NO_THROW)",
                 connection) { CommandTimeout = 0 })
-            .Using(wait => IO.liftAsync(env => wait.ExecuteScalarAsync(env.Token)))
-            .Bind(status => (status, primaryFallback) switch {
-                ("success", _) or ("not in recovery", true) => unitIO,
+            .Using(static wait => IO.liftAsync(env => wait.ExecuteScalarAsync(env.Token)))
+            .Bind(status => status switch {
+                "success" => unitIO,
                 _ => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (Lsn: lsn, Status: status))),
             });
 
@@ -224,37 +253,33 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     // --- [EVENTS]
 
     protected override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when, Seq<(string Kind, string Value)> tags) {
-        Fin<IO<IO<StreamReceipt>>> Save(Func<IDocumentSession, IEvent[], IO<StreamAction>> append)
-            => TextTag.From(tags).Bind(marked => Evented(SqlAccess.Write, (_, session) =>
-                from built in IO.lift(() => Built(session, events, marked))
+        Fin<IO<IO<StreamReceipt>>> Save(Func<IDocumentSession, IEvent[], IO<Unit>> append)
+            => TextTag.From(tags).Bind(marked => Evented(SqlAccess.Write, (_, session, at) =>
+                from built in IO.lift(() => Built(session, events, marked, at))
                 from appended in append(session, built)
                 from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
                 select Receipt(built[^1]), stream));
 
-        IO<StreamAction> Append(IDocumentSession session, IEvent[] built) => IO.lift(() => stream.Switch(state: (session.Events, Built: built),
+        IO<Unit> Append(IDocumentSession session, IEvent[] built) => IO.lift(() => ignore(stream.Switch(state: (session.Events, Built: built),
             guid: static (state, id) => state.Events.Append(id, state.Built),
-            @string: static (state, key) => state.Events.Append(key, state.Built)));
+            @string: static (state, key) => state.Events.Append(key, state.Built))));
 
         return when.Match(
             Some: stated => stated switch {
                 Precondition.Absent => Save((session, built) => IO.lift(() =>
-                    stream.Switch(state: (session.Events, Built: built),
+                    ignore(stream.Switch(state: (session.Events, Built: built),
                         guid: static (state, id) => state.Events.StartStream(id, state.Built),
-                        @string: static (state, key) => state.Events.StartStream(key, state.Built)))),
-                Precondition.Exists => Save((session, built) =>
-                    from state in IO.liftAsync(env => stream.Switch(state: (session.Events, env.Token),
-                        guid: static (held, id) => held.Events.FetchStreamStateAsync(id, held.Token),
-                        @string: static (held, key) => held.Events.FetchStreamStateAsync(key, held.Token)))
-                    from present in guard<Error>(state is not null, () => Fault.Of(DataReason.NotFound, (Stream: stream, When: stated)))
-                    from added in Append(session, built)
-                    select added),
+                        @string: static (state, key) => state.Events.StartStream(key, state.Built))))),
+                Precondition.Exists => Save((session, built) => IO.liftAsync(env => stream.Switch(state: (session.Events, env.Token, Built: built),
+                    guid: static (state, id) => state.Events.AppendExclusive(id, state.Token, [.. state.Built]).ToUnit(),
+                    @string: static (state, key) => state.Events.AppendExclusive(key, state.Token, [.. state.Built]).ToUnit()))),
                 Precondition.AtVersion { Version: var version } =>
                     from valid in Fault.Unless(version >= 0 && version <= long.MaxValue - events.Count, DataReason.Invalid, (Stream: stream, When: stated))
                     let expected = version + events.Count
                     from plan in Save((session, built) => IO.lift(() =>
-                        stream.Switch(state: (session.Events, Expected: expected, Built: built),
+                        ignore(stream.Switch(state: (session.Events, Expected: expected, Built: built),
                             guid: static (state, id) => state.Events.Append(id, state.Expected, state.Built),
-                            @string: static (state, key) => state.Events.Append(key, state.Expected, state.Built))))
+                            @string: static (state, key) => state.Events.Append(key, state.Expected, state.Built)))))
                     select plan | @catch(DataReason.Taken.IsCauseOf, error =>
                         IO.fail<IO<StreamReceipt>>(Fault.Of(DataReason.Conflict, (Stream: stream, When: stated), inner: error))),
                 Precondition.Matching => Fault.Of(DataReason.Unsupported, (Stream: stream, When: stated)),
@@ -269,58 +294,62 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                stream.IsSome || (Sources.Address.Coordinator.IsSome && !Sources.Address.AsyncProjections.IsEmpty),
                DataReason.Unsupported,
                (Log: typeof(TEvent), Sources.Address.Daemon))
-           from plan in Evented(SqlAccess.Read, (db, session) => Recorded<TEvent>(db, session, stream, marked, fromSequence, limit), stream)
+           from plan in Evented(SqlAccess.Read, (db, session, _) => Recorded<TEvent>(db, session, stream, marked, fromSequence, limit), stream)
            select plan;
 
     private IO<Seq<RecordedEvent<TEvent>>> Recorded<TEvent>(DataConnection db, IDocumentSession session, Option<StreamKey> stream, Seq<TextTag> tags, long fromSequence,
-        Option<int> limit) where TEvent : class
-        => from mark in stream.IsSome
-               ? IO.pure(long.MaxValue)
-               : Scalar<long>(db, $"SELECT COALESCE(max(last_seq_id), 0) FROM {Logged("mt_event_progression")} WHERE name = '{ShardState.HighWaterMark}'")
-           let ordered = tags
-               .Fold(Selected<TEvent>(session, stream), static (rows, tag) => rows.Where(recorded => recorded.HasTag(tag)))
-               .Where(recorded => recorded.Sequence > fromSequence && recorded.Sequence <= mark)
-               .OrderBy(static recorded => recorded.Sequence)
-           from found in IO.liftAsync(env => QueryableExtensions.ToListAsync(
-               limit.Fold(ordered.AsQueryable(), static (rows, count) => rows.Take(count)), env.Token))
-           from marked in found.Count is 0
-               ? IO.pure<(long Sequence, TextTag Tag)[]>([])
-               : IO.liftAsync(env => db.QueryToArrayAsync(
-                   static row => (Sequence: row.GetInt64(0), Tag: new TextTag(row.GetString(1))),
-                   $"SELECT seq_id, value FROM {Logged($"mt_event_tag_{TextTag.Suffix}")} WHERE seq_id = ANY(@sequences)",
-                   env.Token,
-                   new DataParameter("sequences", found.Select(static recorded => recorded.Sequence).ToArray())))
-           let tagged = marked.ToLookup(static row => row.Sequence, static row => row.Tag.Pair)
-           select toSeq(found).Choose(recorded => recorded.Data is TEvent data
-               ? Some(new RecordedEvent<TEvent>(Streamed(recorded), recorded.Version, recorded.Sequence, Instant.FromDateTimeOffset(recorded.Timestamp), data,
-                   toSeq(tagged[recorded.Sequence]).Somes()))
-               : None);
+        Option<int> limit) where TEvent : class {
+        Option<Type[]> knownTypes = typeof(TEvent) == typeof(object)
+            ? Option<Type[]>.None
+            : Some<Type[]>([
+                .. Sources.Events.Options.Events.AllKnownEventTypes().Select(static known => known.EventType)
+                    .Append(typeof(TEvent))
+                    .Where(static type => type is { IsAbstract: false, IsInterface: false } && type.IsAssignableTo(typeof(TEvent)))
+                    .Distinct(),
+            ]);
+        IQueryable<IEvent> selected = knownTypes.Fold(
+            stream.Fold(
+                session.Events.QueryAllRawEvents(),
+                static (IQueryable<IEvent> rows, StreamKey key) => key.Switch(state: rows,
+                    guid: static (query, id) => query.Where(recorded => recorded.StreamId == id),
+                    @string: static (query, text) => query.Where(recorded => recorded.StreamKey == text))),
+            static (rows, types) => rows.Where(recorded => recorded.EventTypesAre(types)));
+        return from mark in stream.IsSome
+                   ? IO.pure(long.MaxValue)
+                   : Scalar<long>(db, $"SELECT COALESCE(max(last_seq_id), 0) FROM {Logged("mt_event_progression")} WHERE name = '{ShardState.HighWaterMark}'")
+               let ordered = tags
+                   .Fold(selected, static (rows, tag) => rows.Where(recorded => recorded.HasTag(tag)))
+                   .Where(recorded => recorded.Sequence > fromSequence && recorded.Sequence <= mark)
+                   .OrderBy(static recorded => recorded.Sequence)
+               from found in IO.liftAsync(env => QueryableExtensions.ToListAsync(
+                   limit.Fold(ordered.AsQueryable(), static (rows, count) => rows.Take(count)), env.Token))
+               from marked in found.Count is 0
+                   ? IO.pure<(long Sequence, TextTag Tag)[]>([])
+                   : IO.liftAsync(env => db.QueryToArrayAsync(
+                       static row => (Sequence: row.GetInt64(0), Tag: new TextTag(row.GetString(1))),
+                       $"SELECT seq_id, value FROM {Logged($"mt_event_tag_{TextTag.Suffix}")} WHERE seq_id = ANY(@sequences)",
+                       env.Token,
+                       new DataParameter("sequences", found.Select(static recorded => recorded.Sequence).ToArray())))
+               let tagged = marked.ToLookup(static row => row.Sequence, static row => row.Tag.Pair)
+               select toSeq(found).Choose(recorded => recorded.Data is TEvent data
+                   ? Some(new RecordedEvent<TEvent>(Streamed(recorded), recorded.Version, recorded.Sequence, Instant.FromDateTimeOffset(recorded.Timestamp), data,
+                       toSeq(tagged[recorded.Sequence]).Somes()))
+                   : None);
+    }
 
-    internal static IEvent[] Built<TEvent>(IDocumentSession session, Seq<TEvent> stated, Seq<TextTag> tags) where TEvent : class
-        => [.. stated.Map(data => {
-            IEvent built = session.Events.BuildEvent(data);
-            _ = tags.Iter(tag => built.AddTag(tag));
-            return built;
-        })];
+    internal static IEvent[] Built<TEvent>(IDocumentSession session, Seq<TEvent> stated, Seq<TextTag> tags, Instant at) where TEvent : class {
+        DateTimeOffset stamped = at.ToDateTimeOffset();
+        return [
+            .. stated.Map(data => {
+                IEvent built = session.Events.BuildEvent(data);
+                built.Timestamp = stamped;
+                _ = tags.Iter(tag => built.AddTag(tag));
+                return built;
+            }),
+        ];
+    }
 
     internal static StreamReceipt Receipt(IEvent last) => new(Streamed(last), last.Version, last.Sequence);
-
-    private IQueryable<IEvent> Selected<TEvent>(IDocumentSession session, Option<StreamKey> stream) where TEvent : class
-        => (typeof(TEvent) == typeof(object)
-                ? Option<Type[]>.None
-                : Some<Type[]>([
-                    .. Sources.Events.Options.Events.AllKnownEventTypes().Select(static known => known.EventType)
-                        .Append(typeof(TEvent))
-                        .Where(static type => type is { IsAbstract: false, IsInterface: false } && type.IsAssignableTo(typeof(TEvent)))
-                        .Distinct(),
-                ]))
-            .Fold(
-                stream.Fold(
-                    session.Events.QueryAllRawEvents(),
-                    static (IQueryable<IEvent> rows, StreamKey key) => key.Switch(state: rows,
-                        guid: static (query, id) => query.Where(recorded => recorded.StreamId == id),
-                        @string: static (query, text) => query.Where(recorded => recorded.StreamKey == text))),
-                static (rows, types) => rows.Where(recorded => recorded.EventTypesAre(types)));
 
     private static StreamKey Streamed(IEvent recorded) => recorded.StreamKey is { } text ? new StreamKey(text) : new StreamKey(recorded.StreamId);
 
@@ -332,10 +361,22 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         => (Indexed<TRow>(), filter.Traverse(held => held.Predicate(Mapping)).As())
             .Apply(static (indexed, predicate) => (indexed.Entity, indexed.Lexical, indexed.Vectors, Predicate: predicate))
             .As()
-            .Bind(search => Searched<TRow, NpgsqlTid>(
-                mode, limit, Dialect.RowIdColumn, search.Lexical.Map(static side => side.Column),
-                (rowId, lexemes, depth) => Worded(search.Lexical, rowId, lexemes, search.Predicate, depth),
-                (rowId, embedding, depth) => Nearest(search.Entity, search.Vectors, rowId, embedding, search.Predicate, depth)));
+            .Bind(search => {
+                Option<VectorMetric> vectorMetric = mode.Nearest.Bind(embedding => search.Vectors
+                    .Filter(static spec => spec.Quantization is not VectorQuantization.Int8)
+                    .Find(candidate => candidate.Dimensions == embedding.Length)
+                    .Map(static spec => spec.Metric));
+                return Searched<TRow, NpgsqlTid>(
+                    mode,
+                    limit,
+                    Dialect.RowIdColumn,
+                    search.Lexical.Map(static side => side.Column),
+                    search.Predicate,
+                    (rowId, lexemes, depth) => Worded(search.Lexical, rowId, lexemes, search.Predicate, depth),
+                    (rowId, embedding, depth) => Nearest(search.Entity, search.Vectors, rowId, embedding, search.Predicate, mode.VectorSearch, depth),
+                    vectorMetric,
+                    s_tidOrder);
+            });
 
     protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
         => from indexed in Indexed<TRow>()
@@ -385,10 +426,10 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                         .Fold(eligible, (rows, phrase) => rows.Where(row => SearchSql.Holds(Sql.Property<string>(row, side.Column.MemberName), side.Config, phrase.Text)))
                         .OrderBy(row => SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index))
                         .Take(depth)
-                        .Select(row => new {
-                            Row = rowId.Compile()(row),
+                        .Select(StoreMapping.Project(rowId, (row, id) => new {
+                            Row = id,
                             Score = -side.Weight * SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index),
-                        }))
+                        })))
                     .Aggregate(static (left, right) => left.Concat(right))
                     .GroupBy(static hit => hit.Row, static hit => hit.Score)
                     .Select(static scores => new { Row = scores.Key, Score = scores.Sum() })
@@ -397,32 +438,37 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 select toSeq(found).Map(static hit => (hit.Row, hit.Score)));
 
     private Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Nearest<TRow>(EntityDescriptor entity, Seq<SchemaSpec<TRow>.Vector> specs,
-        Expression<Func<TRow, NpgsqlTid>> rowId, ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class {
+        Expression<Func<TRow, NpgsqlTid>> rowId, ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, VectorSearchMode searchMode, int depth)
+        where TRow : class {
         Seq<SchemaSpec<TRow>.Vector> available = specs.Filter(static spec => spec.Quantization is not VectorQuantization.Int8).Strict();
         return from supported in Fault.Unless(!available.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Vector)))
                from spec in available.Find(candidate => candidate.Dimensions == embedding.Length)
                    .ToFin(Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Dimensions: available.Map(static candidate => candidate.Dimensions), embedding.Length)))
+               from column in entity.Described(spec.Column.MemberName)
                from present in (!Filter.IsNull(spec.Column)).Predicate(Mapping)
-               let raw = spec.Column.Selector
-               let vector = Expression.Lambda<Func<TRow, object>>(raw.Body, raw.Parameters)
+               let vector = column.Value<TRow, Vector>()
                let query = new DataParameter { Value = new Vector(embedding), DataType = DataType.Udt, DbType = "vector" }
                let exactOp = PostgresSchema.Operators(spec.Metric).Exact
                let exact = $"({{0}} {exactOp} {{1}})"
+               let exactForced = $"(({{0}} {exactOp} {{1}}) + 0.0)"
                let masked = $"{PostgresSchema.Masked(spec, "{0}")} {(spec.Quantization is VectorQuantization.Bit ? "<~>" : exactOp)} {PostgresSchema.Masked(spec, "{1}")}"
-               let tuning = spec.Kind switch {
-                   VectorIndexKind.Hnsw => Seq(("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)), ("hnsw.iterative_scan", "'relaxed_order'")),
-                   VectorIndexKind.IvfFlat => Seq(
-                       ("ivfflat.iterative_scan", "'relaxed_order'"),
-                       ("ivfflat.probes", PostgresSchema.Probes(
-                           SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth))),
-               }
+               let tuning = searchMode is VectorSearchMode.Exact
+                   ? Seq<(string Name, string Expression)>()
+                   : spec.Kind switch {
+                       VectorIndexKind.Hnsw => Seq(("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)), ("hnsw.iterative_scan", "'relaxed_order'")),
+                       VectorIndexKind.IvfFlat => Seq(
+                           ("ivfflat.iterative_scan", "'relaxed_order'"),
+                           ("ivfflat.probes", PostgresSchema.Probes(
+                               SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth))),
+                   }
+               let orderExpr = searchMode is VectorSearchMode.Exact ? exactForced : masked
                select new Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>(db =>
                    from tuned in Tuned(db, tuning)
                    from found in IO.liftAsync(env => Kept(db, predicate)
                        .Where(present)
-                       .OrderBy(row => Sql.Expr<double>(masked, vector.Compile()(row), query))
+                       .OrderBy(StoreMapping.Compose(vector, cell => Sql.Expr<double>(orderExpr, cell, query)))
                        .Take(depth)
-                       .Select(row => new { Row = rowId.Compile()(row), Distance = Sql.Expr<double>(exact, vector.Compile()(row), query) })
+                       .Select(StoreMapping.Project(rowId, vector, (id, cell) => new { Row = id, Distance = Sql.Expr<double>(exact, cell, query) }))
                        .OrderBy(static hit => hit.Distance)
                        .ToArrayAsync(env.Token))
                    select toSeq(found).Map(hit => (hit.Row, SearchIndex.Similarity(spec.Metric, hit.Distance))));
@@ -443,26 +489,43 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         => WatchSubscription.FromSource(channel, prefix, Sources.Notices.Listen(channel)).Map(IO.pure);
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) {
-        IO<string> prepared = Opened(SqlAccess.Direct, None, db =>
-            from slot in Scalar<string>(db, $"SELECT {PostgresSources.Slot(Sources.Address, subscriber)}")
-            from dropped in IO.liftAsync(env => db.ExecuteAsync(
-                "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots"
-                + " WHERE database = current_database() AND slot_name = @slot AND invalidation_reason IS NOT NULL",
-                new { slot }, env.Token))
-            from started in IO.liftAsync(env => db.ExecuteAsync(
-                "WITH started AS MATERIALIZED (SELECT pg_create_logical_replication_slot(@slot, 'pgoutput', false, false, true)"
-                + " WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = @slot))"
-                + " SELECT pg_logical_emit_message(true, @slot, '') FROM started",
-                new { slot }, env.Token))
-            select slot);
+        IO<string> Prepared(Option<ReplicationIdentity> established)
+            => Opened(SqlAccess.Direct, None, db =>
+                from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
+                from direct in PostgresSources.VerifyDirectPrimary(connection)
+                from slot in Scalar<string>(db, $"SELECT {PostgresSources.Slot(Sources.Address, subscriber)}")
+                from existing in IO.liftAsync(env => db.QueryToArrayAsync(
+                    static row => row.IsDBNull(0) ? Option<string>.None : Some(row.GetString(0)),
+                    "SELECT invalidation_reason FROM pg_replication_slots WHERE database = current_database() AND slot_name = @slot",
+                    env.Token,
+                    new DataParameter("slot", slot)))
+                from intact in existing.Length > 0
+                    ? existing[0].Match(
+                        Some: reason => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (Slot: slot, Invalidation: reason))),
+                        None: static () => unitIO)
+                    : established.Match(
+                        Some: prior => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (Slot: prior.Slot, Reason: "replication slot missing on reconnect"))),
+                        None: () => IO.liftAsync(env => db.ExecuteAsync(
+                                "WITH started AS MATERIALIZED (SELECT pg_create_logical_replication_slot(@slot, 'pgoutput', false, false, true)"
+                                + " WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = @slot))"
+                                + " SELECT pg_logical_emit_message(true, @slot, '') FROM started",
+                                new { slot }, env.Token))
+                            .Map(static _ => unit))
+                select slot);
+
         return Sources.Address.Connections.Subscriber($"{Sources.Address.DatabaseSchema} {subscriber}")
             .Map(settings => IO.pure(IO.pure(PostgresFeed.Followed(
-                IO.lift(() => new LogicalReplicationConnection(settings) { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) }).Transferring(connection =>
+                established => IO.lift(() => new LogicalReplicationConnection(settings)).Transferring(connection =>
                     from opened in IO.liftAsync(env => connection.Open(env.Token).ToUnit())
                     from supported in IO.lift(PostgresAddress.ValidateServerVersion(connection.PostgreSqlVersion))
-                    from slot in prepared
+                    from slot in Prepared(established)
+                    from system in IO.liftAsync(env => connection.IdentifySystem(env.Token))
+                    let identity = new ReplicationIdentity(system.SystemId, system.Timeline, slot)
+                    from same in guard<Error>(
+                        established.ForAll(prior => prior == identity),
+                        () => Fault.Of(DataReason.Unavailable, (Expected: established, Actual: identity)))
                     from token in IO.token
-                    select new PostgresFeed(connection, PostgresSources.Channel(Sources.Address), slot, token)),
+                    select new PostgresFeed(connection, PostgresSources.Channel(Sources.Address), slot, identity, token)),
                 channels.Distinct().Strict(),
                 Faulted))));
     }

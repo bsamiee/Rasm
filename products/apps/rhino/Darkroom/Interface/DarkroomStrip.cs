@@ -5,7 +5,6 @@ using Darkroom.Queue;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -23,7 +22,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
@@ -804,7 +802,7 @@ internal static class DarkroomStrip {
 
         IO<Unit> Fill(long start) {
             bool Active(DarkroomView view) => view.Held<PictureTool.Strip>().Exists(tool =>
-                tool.Bands.Session == strip.Session && tool.Bands.Filling == Some((band.Id, start)));
+                tool.Bands.Session == strip.Session && tool.Bands.Filling.Exists(fill => fill.Id == band.Id && fill.Started == start));
             IO<Fraction> tick = MainLoop.Turn.Bind(_ => IO.lift(() => Fraction.Clamped((float)(DarkroomPlugIn.Clock.GetElapsedTime(start) / s_fillTime))));
             return (from opened in DarkroomState.Write(doc, view => view.Held<PictureTool.Strip>().Exists(tool => tool.Bands == strip)
                         ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Filling = Some((band.Id, start)) })) }

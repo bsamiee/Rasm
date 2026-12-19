@@ -236,9 +236,7 @@ struct EffectsOracleTests {
     private static let distanceMasks: [(width: Int, height: Int, seeds: [Int])] = [(1, 1, []), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])]
     private static let distanceFormats: [MTLPixelFormat] = [.r8Unorm, .rgba32Float]
 
-    @Test(.tags(.metal), .metal4, arguments: Self.distanceMasks, Self.distanceFormats) func jumpFloodDistance(
-        _ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat
-    ) async throws {
+    @Test(.tags(.metal), .metal4, arguments: Self.distanceMasks, Self.distanceFormats) func jumpFloodDistance(_ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
         let (width, height, seeds) = mask

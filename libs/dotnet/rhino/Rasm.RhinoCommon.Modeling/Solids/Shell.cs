@@ -58,8 +58,8 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
                     Walls: walls))
                  from parts in Scopes.Acquired(Scopes.Transfer(Seq(
                     Calls.Many(() => answered.Offsets),
-                    Calls.Many(() => answered.Blends, minimum: 0),
-                    Calls.Many(() => answered.Walls, minimum: 0))), static sets => IO.lift(() => sets.Flatten().Iter(static piece => piece.Dispose())))
+                    Calls.Many(() => answered.Blends ?? [], minimum: 0),
+                    Calls.Many(() => answered.Walls ?? [], minimum: 0))), static sets => IO.lift(() => sets.Flatten().Iter(static piece => piece.Dispose())))
                  from offsets in solid ? parts[0].MapM(BrepEdit.Outward) : IO.pure(parts[0])
                  select new ShellShapes(offsets) {
                      Blends = parts[1],

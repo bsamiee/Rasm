@@ -7,6 +7,7 @@ using Rasm.Drafting;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;

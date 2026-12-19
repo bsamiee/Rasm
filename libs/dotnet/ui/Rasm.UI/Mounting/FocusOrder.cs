@@ -49,13 +49,36 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
 
     internal Option<Seq<Key>> Toward(Seq<Key> focused, Bearing toward)
         => from index in Holding(focused)
-           from origin in Stops[index].Find(node => node.Path == focused)
-           let candidates = Stops.Map((stop, at) => (at == index) switch {
-               true => stop.Filter(node => node.Path != focused),
-               false => Entry(stop, toward.Sign).ToSeq(),
-           }).Flatten()
-           from target in Toward(origin.Frame, candidates.Map(static node => (node.Path, node.Frame)), toward)
+           let stop = Stops[index]
+           from origin in stop.Find(node => node.Path == focused)
+           from target in stop.Count > 1
+               ? Roving(stop, origin, toward)
+               : Toward(origin.Frame, Stops.Map((other, at) => (at == index) switch {
+                   true => Seq<AccessibilityNode>(),
+                   false => Entry(other, toward.Sign).ToSeq(),
+               }).Flatten().Map(static node => (node.Path, node.Frame)), toward)
            select target;
+
+    internal static Option<Seq<Key>> Roving(Seq<AccessibilityNode> stop, AccessibilityNode origin, Bearing toward)
+        => toward.Granularity.Switch(
+            (Stop: stop, Origin: origin, Toward: toward),
+            end: static held => (held.Toward.Sign < 0 ? held.Stop.Head : held.Stop.Last)
+                .Filter(node => node.Path != held.Origin.Path)
+                .Map(static node => node.Path),
+            page: static held => held.Stop.FindIndex(node => node.Path == held.Origin.Path) switch {
+                >= 0 and var at => held.Stop.At(int.Clamp(at + held.Toward.Sign * int.Max(1, held.Stop.Count / 2), 0, held.Stop.Count - 1))
+                    .Filter(node => node.Path != held.Origin.Path)
+                    .Map(static node => node.Path),
+                _ => None,
+            },
+            step: static held => Toward(held.Origin.Frame, held.Stop.Filter(node => node.Path != held.Origin.Path)
+                    .Map(static node => (node.Path, node.Frame)), held.Toward)
+                || (held.Stop.FindIndex(node => node.Path == held.Origin.Path) switch {
+                    >= 0 and var at => held.Stop.At(MathNet.Numerics.Euclid.Modulus(at + held.Toward.Sign, held.Stop.Count))
+                        .Filter(node => node.Path != held.Origin.Path)
+                        .Map(static node => node.Path),
+                    _ => None,
+                }));
 
     internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
         => toSeq(candidates.Choose(candidate => Distance(origin, candidate.Frame, toward)

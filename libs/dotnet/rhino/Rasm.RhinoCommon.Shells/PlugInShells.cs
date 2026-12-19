@@ -220,6 +220,8 @@ internal closed record ShellOutput {
     internal sealed record Host(HostIdentity Identity, string Context, EquatableArray<HostExport> Exports) : ShellOutput;
 }
 
+internal sealed record SyntaxCandidate(string MetadataName, string TreePath, int IdentifierStart, string SimpleName, bool IsFileLocal);
+
 internal sealed record ShellPlan(ShellOutput Output, EquatableArray<ShellFinding> Findings) {
     internal static ShellPlan Empty { get; } = new(new ShellOutput.Nothing(), Findings: []);
 }
@@ -231,10 +233,19 @@ internal sealed record ShellSource(string Hint, string Text);
 [Generator(LanguageNames.CSharp)]
 public sealed class PlugInShells : IIncrementalGenerator {
     public void Initialize(IncrementalGeneratorInitializationContext context) {
+        IncrementalValueProvider<EquatableArray<SyntaxCandidate>> candidates = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                predicate: static (node, _) => ShellReader.IsCandidateDeclaration(node),
+                transform: ShellReader.ReadSyntaxCandidate)
+            .Where(static candidate => candidate is not null)
+            .Select(static (candidate, _) => candidate!)
+            .Collect()
+            .Select(static (collected, _) => ShellReader.NormalizeCandidates(collected));
         IncrementalValueProvider<ShellPlan> plan = context.AnalyzerConfigOptionsProvider
             .Select(static (config, _) => ShellOptions.Read(config.GlobalOptions))
             .Combine(context.CompilationProvider)
-            .Select(static (input, token) => ShellReader.Plan(input.Right, input.Left, token));
+            .Combine(candidates)
+            .Select(static (input, token) => ShellReader.Plan(input.Left.Right, input.Left.Left, input.Right, token));
         context.RegisterSourceOutput(plan.SelectMany(static (held, _) => ShellWriter.Sources(held.Output)), static (output, source) => output.AddSource(source.Hint, source.Text));
         context.RegisterSourceOutput(plan.SelectMany(static (held, _) => held.Findings.Items), static (output, finding) => output.ReportDiagnostic(finding.Diagnostic));
     }

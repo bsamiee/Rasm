@@ -185,7 +185,7 @@ def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[Non
             pass
         case _:
             return Error(Fault.of(Reason.OUTSIDE, image, plane.shape, member="image pixel dimensions"))
-    straight = _unassociated(plane) if straight_alpha(image) else plane
+    straight = unassociated(plane) if straight_alpha(image) else plane
     color = numpy.repeat(straight, 3, axis=-1) if channels == 1 and image.channels >= 3 else straight
     channels = color.shape[2]
     if image.channels == channels:
@@ -197,7 +197,7 @@ def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[Non
     return catch(image.pixels.foreach_set, exception=TypeError)(buffer.reshape(-1)).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: image.update())
 
 
-def _unassociated(plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+def unassociated(plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     """Converts premultiplied RGBA float32 pixels to straight alpha without external imaging libraries."""
     if plane.shape[-1] != 4:
         return plane

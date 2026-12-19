@@ -1,12 +1,10 @@
 #pragma once
 
-#include <stddef.h>
 #include <stdint.h>
 
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,7 +18,13 @@ typedef enum __attribute__((flag_enum)) rhino_write_flags : uint32_t {
     rhino_write_flags_none = 0U,
     rhino_write_flags_textures = 1U << 0U,
     rhino_write_flags_temporary_file = 1U << 1U,
-    rhino_write_flags_autosave = 1U << 2U
+    rhino_write_flags_autosave = 1U << 2U,
+    rhino_write_flags_compression = 1U << 3U,
+    rhino_write_flags_notes = 1U << 4U,
+    rhino_write_flags_reference_models = 1U << 5U,
+    rhino_write_flags_selected_subobjects = 1U << 6U,
+    rhino_write_flags_batch_mode = 1U << 7U,
+    rhino_write_flags_allow_headless_ui = 1U << 8U
 } rhino_write_flags;
 
 typedef enum rhino_write_destination : uint32_t {
@@ -63,28 +67,11 @@ typedef struct rhino_file_write {
     uint8_t reserved[7];
 } rhino_file_write;
 
-typedef struct rhino_layer_look {
-    rhino_color color;
-    int32_t linetype_index;
-    bool visible;
-    uint8_t reserved[3];
-} rhino_layer_look;
-
-typedef struct rhino_linked_layer {
-    rhino_uuid id;
-    rhino_layer_look authored;
-    rhino_layer_look current;
-} rhino_linked_layer;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_document_write_read(uint32_t document, rhino_rows write);
 
 [[gnu::nothrow]] rhino_status rhino_document_file_write(const rhino_write_request* request, rhino_rows write);
-
-[[gnu::nothrow]] rhino_status rhino_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers);
-
-[[gnu::nothrow]] rhino_status rhino_block_keep(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name);
 
 #pragma clang assume_nonnull end
 

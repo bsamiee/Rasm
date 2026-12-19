@@ -205,21 +205,28 @@ def ensure_profile_version(config: PyOpenColorIO.Config) -> None:
 
 def collect_interop_ids(*configs: PyOpenColorIO.Config) -> dict[str, str]:
     """Collects non-empty OCIO 2.5 `interop_id` metadata per colorspace name across configs, earlier configs taking precedence."""
-    collected: dict[str, str] = {}
-    for cfg in reversed(configs):
-        for space in cfg.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL):
-            if identifier := space.getInteropID():
-                collected[space.getName()] = identifier
-    return collected
+    return {
+        space.getName(): identifier
+        for cfg in reversed(configs)
+        for space in cfg.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
+        if (identifier := space.getInteropID())
+    }
 
 
 def restore_interop_ids(config: PyOpenColorIO.Config, interop_ids: dict[str, str]) -> None:
     """Restores any missing `interop_id` metadata on merged colorspaces in `config`."""
-    for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL):
-        if not space.getInteropID() and (identifier := interop_ids.get(space.getName())) is not None:
-            updated = copy.deepcopy(space)
-            updated.setInteropID(identifier)
-            config.addColorSpace(updated)
+
+    def attach(pair: tuple[PyOpenColorIO.ColorSpace, str]) -> None:
+        space, identifier = pair
+        updated = copy.deepcopy(space)
+        updated.setInteropID(identifier)
+        config.addColorSpace(updated)
+
+    seq.iter(attach)(
+        (space, identifier)
+        for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
+        if not space.getInteropID() and (identifier := interop_ids.get(space.getName())) is not None
+    )
 
 
 def absorbed_source(merge: PyOpenColorIO.ConfigMergingParameters, base: PyOpenColorIO.Config, entry: tuple[PyOpenColorIO.Config, pathlib.Path], /) -> PyOpenColorIO.Config:

@@ -45,7 +45,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
 
     // --- [CAPTURE]
 
-    private sealed record Site(long Revision, DocumentUnits Units, Option<Plane> Compass, BoundingBox Model);
+    private sealed record Site(long Revision, DocumentUnits Units, Option<Rhino.Geometry.Plane> Compass, BoundingBox Model);
     private sealed record Travel(Seq<(bool Aim, Seq<Point3d> Points)> Paths, Seq<(Guid View, int Frame, Point3d Eye)> Cues);
     private sealed record Station(CameraView View, Option<(CameraTrack Track, Travel Motion)> Travel);
     private sealed record PlanReading(long Generation, Option<(object Key, KeyPlanSnapshot Plan)> Ready);
@@ -100,7 +100,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                    .Map(found => found.Map(camera => (Entry: Some(entry.Id), Camera: camera)))).Map(static rows => rows.Somes().Strict())
                from site in cache.Site.ValueIO.Bind(found => found.Filter(site => site.Revision == revision)
                    .Map(IO.pure).IfNone(() => ReadSite(room.Document, revision)
-                       .Bind(site => cache.Site.SwapIO(_ => Some(site)).Map(_ => site))))
+                       .Bind((Site site) => cache.Site.SwapIO((Option<Site> _) => Some(site)).Map((Option<Site> _) => site))))
                let units = site.Units
                let stations = cameras.Map(static row => (row.Entry, row.Camera.View))
                let located = (room.Queue.Entries.IsEmpty ? Current(room).Map(static camera => (Entry: Option<Guid>.None, View: camera)).ToSeq() : stations)
@@ -113,11 +113,11 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                }).IfNone(static () => new Travel([], []))
                let box = BoundingBox.Union(site.Model, new BoundingBox(located.Map(static row => row.Camera.Pose.Frame.Origin)
                    + motion.Paths.Bind(static path => path.Points) + motion.Cues.Map(static cue => cue.Eye)))
-               from plan in IO.lift(() => box.IsValid
-                   ? PlanProjection.Fit(site.Compass.IfNone(Plane.WorldXY), box, Pixels, units.Length,
+               from plan in IO.lift<Option<PlanProjection>>(() => box.IsValid
+                   ? PlanProjection.Fit(site.Compass.IfNone(Rhino.Geometry.Plane.WorldXY), box, Pixels, units.Length,
                        units.Tolerances.Absolute, 1d / (1d - 2d * Reach / Points.Height)).Map(Some)
-                   : Fin.Succ(Option<PlanProjection>.None))
-               from drawn in plan.Traverse(projection => (site.Model.IsValid ? Lines(room, cache, projection.Camera) : IO.pure(Option<ReadOnlyMemory<byte>>.None))
+                   : Option<PlanProjection>.None)
+               from drawn in plan.Traverse(projection => (site.Model.IsValid ? DrawLines(room, cache, projection.Camera) : IO.pure(Option<ReadOnlyMemory<byte>>.None))
                    .Map(lines => Placed(projection, located, motion, lines, units, site.Compass.IsSome) with {
                        Selection = room.View.Entry.Bind(id => selected.Map(held => (id, held.Track))),
                    })).As()
@@ -130,18 +130,20 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
             from bounds in IO.lift(() => doc.Objects.BoundingBoxVisible)
             select new Site(revision, units, anchor.Map(static site => site.Compass).Filter(static plane => plane.IsValid), bounds)).OnMainThread;
 
-    private static CameraView In(CameraView camera, LengthUnit unit)
-        => camera.Unit == unit || LengthUnit.IsNone(camera.Unit) || LengthUnit.IsNone(unit) ? camera : camera.In(unit);
+    private static CameraView In(CameraView camera, LengthUnit unit) {
+        LengthUnit source = camera.Unit;
+        return source == unit || LengthUnit.IsNone(in source) || LengthUnit.IsNone(in unit) ? camera : camera.In(unit);
+    }
 
     private static double Scale(LengthUnit from, LengthUnit to)
-        => from == to || LengthUnit.IsNone(from) || LengthUnit.IsNone(to) ? 1d : LengthUnit.Scale(from, to);
+        => from == to || LengthUnit.IsNone(in from) || LengthUnit.IsNone(in to) ? 1d : LengthUnit.Scale(in from, in to);
 
     private static Option<Size> FixedPixels(RenderSize size) => size is RenderSize.Fixed { Pixels: var pixels } ? Some(pixels) : None;
 
-    private static IO<Option<ReadOnlyMemory<byte>>> Lines(DarkroomState room, Cache cache, CameraView camera)
+    private static IO<Option<ReadOnlyMemory<byte>>> DrawLines(DarkroomState room, Cache cache, CameraView camera)
         => cache.Lines.ValueIO.Bind(prior => prior.Filter(held => held.Revision == room.Picture.PlanRevision.Model && held.Camera.SameProjection(camera))
             .Map(static held => IO.pure(Some(held.Lines))).IfNone(() =>
-                (FrameOverlay.Draw(room.Document, camera, DisplayModeDescription.ShadedId,
+                FrameOverlay.Draw(room.Document, camera, DisplayModeDescription.ShadedId,
                         OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.SubDWires, new OverlayFormat.Coverage())
                     .Bind(raster => IO.lift(raster.TryGetMemory(out Memory<byte> lines)
                         ? Fin.Succ((ReadOnlyMemory<byte>)lines) : Fault.Of(RhinoReason.Mismatched, camera.Pixels)))
@@ -152,8 +154,8 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     private static IO<Station> ReadCamera(DarkroomState room, QueuedRender entry)
         => from opening in entry.Camera(room.Document)
            let selected = room.View.Entry == Some(entry.Id)
-           from track in (entry.Series.Filter(static series => series.Moves).Traverse(series => entry.Track(room.Document, series, opening)).As()
-               | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraTrack>.None)))
+           from track in entry.Series.Filter(static series => series.Moves).Traverse(series => entry.Track(room.Document, series, opening)).As()
+               | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraTrack>.None))
            let at = track.Bind(static found => found.Frame(0).ToOption()).IfNone(opening)
            from sized in IO.lift(entry.OutputCamera(at))
            let path = track.Filter(_ => selected).Map(found => (found.Map(entry.OutputCamera),
@@ -168,10 +170,10 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
             .Map(keys => keys.Views.Zip(track.CueFrames).Choose(cue => track.Frame(cue.Second).ToOption()
                 .Map(view => (View: cue.First, Frame: cue.Second, Camera: view))).Strict()).IfNone([]);
         HashMap<double, CameraView> exact = toHashMap(cues.Map(cue => (cue.Frame / end, cue.Camera)));
-        double[] cuts = track.CutFrames.Map(frame => frame / end).ToArray();
+        double[] cuts = [.. track.CutFrames.Map(frame => frame / end)];
         Seq<double> samplesAndCues = times + cues.Map(cue => cue.Frame / end) + track.CutFrames.Map(frame => (frame - 1d) / end);
         bool aim = kind.Exists(static held => held is AnimationKind.CameraAndTarget);
-        Seq<(bool Aim, Seq<Point3d> Points)> paths = toSeq(Enumerable.Order(samplesAndCues.Distinct()).GroupBy(Part))
+        Seq<(bool Aim, Seq<Point3d> Points)> paths = toSeq(samplesAndCues.Distinct().Order().GroupBy(Part))
             .Choose(group => toSeq(group).Traverse(share => exact.Find(share).Map<Fin<CameraView>>(static frame => frame)
                 .IfNone(() => track.At(share))).As().ToOption()).Filter(static path => path.Count > 1)
             .Bind(path => Seq((Aim: false, Points: path.Map(static camera => camera.Pose.Frame.Origin).Strict()))
@@ -198,6 +200,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
             Point2d delta = Offset(point);
             return origin + new Vector2((float)(delta.X * scale), (float)(delta.Y * scale));
         }
+
         return (from frustum in camera.Frustum(new Interval(0d, camera.TargetDepth))
                 from field in plan.Project(frustum)
                 let radius = field.Outline.Map(Offset).Map(static point => double.Hypot(point.X, point.Y)).Max(0d)
@@ -207,7 +210,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                 let near = Place(field.Near, scale)
                 let far = Place(field.Far, scale)
                 select new KeyPlanCamera(entry, origin, outline, Faded(outline, near, far), camera))
-            .IfFail(() => new KeyPlanCamera(entry, origin, [], new GradientShape.Radial(UnitPoint.Center), camera));
+            .IfFail(_ => new KeyPlanCamera(entry, origin, [], new GradientShape.Radial(UnitPoint.Center), camera));
     }
 
     private static Vector2 OnMap(Point2d normalized)

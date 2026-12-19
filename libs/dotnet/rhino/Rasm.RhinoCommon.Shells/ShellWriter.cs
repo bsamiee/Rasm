@@ -100,10 +100,14 @@ internal static class ShellWriter {
                     System.Reflection.MethodInfo[] named = System.Array.FindAll(
                         entry.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly),
                         method => string.Equals(method.Name, name, System.StringComparison.Ordinal));
-                    return System.Array.Find(named, method => System.Linq.Enumerable.SequenceEqual(Signature(method), wanted)) is { } bound
-                        ? bound.CreateDelegate<T>()
-                        : throw new System.MissingMethodException(
-                            $"{entry.AssemblyQualifiedName} exports no {name} taking {Described(wanted)}; found {string.Join("; ", System.Array.ConvertAll(named, static method => Described(Signature(method))))}");
+                    System.Reflection.MethodInfo[] exact = System.Array.FindAll(named, method => System.Linq.Enumerable.SequenceEqual(Signature(method), wanted));
+                    return exact switch {
+                        [var bound] => bound.CreateDelegate<T>(),
+                        [_, _, ..] => throw new System.Reflection.AmbiguousMatchException(
+                            $"{entry.AssemblyQualifiedName} exports {exact.Length} ambiguous {name} overloads matching {Described(wanted)}"),
+                        [] => throw new System.MissingMethodException(
+                            $"{entry.AssemblyQualifiedName} exports no {name} taking {Described(wanted)}; found {string.Join("; ", System.Array.ConvertAll(named, static method => Described(Signature(method))))}"),
+                    };
                 }
 
                 private static System.Type Opened() {
@@ -112,6 +116,8 @@ internal static class ShellWriter {
                         ? location
                         : throw new System.InvalidOperationException($"{shell.FullName} has no file location to resolve {BodyPath} against");
                     string body = System.IO.Path.GetFullPath(System.IO.Path.Join(System.IO.Path.GetDirectoryName(shellPath), BodyPath));
+                    if (!System.IO.File.Exists(body))
+                        throw new System.IO.FileNotFoundException($"Shell '{shellPath}' expects body '{BodyName}' at '{body}' (relative '{BodyPath}'), but the file is missing.", body);
                     string component = !System.IO.File.Exists(System.IO.Path.ChangeExtension(body, ".deps.json"))
                         && System.IO.File.Exists(System.IO.Path.ChangeExtension(shellPath, ".deps.json")) ? shellPath : body;
                     System.Reflection.AssemblyName found = System.Reflection.AssemblyName.GetAssemblyName(body);
@@ -140,14 +146,72 @@ internal static class ShellWriter {
                     => assemblyName switch {
                         { Name: { } simple, CultureName: { Length: > 0 } culture } => Resolved(assemblyName) ?? Packaged(culture, $"{simple}.dll"),
                         { Name: { } simple } when s_shared.Contains(simple) => host.LoadFromAssemblyName(assemblyName),
-                        { Name: { } simple } => Resolved(assemblyName) ?? Packaged($"{simple}.dll") ?? Hosted(assemblyName),
+                        { Name: { } simple } => Resolved(assemblyName) ?? Packaged($"{simple}.dll") ?? (IsOptionalProbe(simple) ? null : Hosted(assemblyName)),
                         _ => null,
                     };
 
+                private static bool IsOptionalProbe(string simpleName)
+                    => simpleName.EndsWith(".resources", System.StringComparison.OrdinalIgnoreCase)
+                        || simpleName.EndsWith(".XmlSerializers", System.StringComparison.OrdinalIgnoreCase);
+
                 protected override nint LoadUnmanagedDll(string unmanagedDllName)
-                    => (resolver.ResolveUnmanagedDllToPath(unmanagedDllName) ?? colocated?.ResolveUnmanagedDllToPath(unmanagedDllName)) is { } path
+                    => (resolver.ResolveUnmanagedDllToPath(unmanagedDllName)
+                            ?? colocated?.ResolveUnmanagedDllToPath(unmanagedDllName)
+                            ?? PackagedNative(unmanagedDllName)) is { } path
                         ? LoadUnmanagedDllFromPath(path)
                         : 0;
+
+                private string? PackagedNative(string name) {
+                    if (string.IsNullOrEmpty(name))
+                        return null;
+
+                    if (System.IO.Path.IsPathRooted(name))
+                        return System.IO.File.Exists(name) ? name : null;
+
+                    if (!string.Equals(System.IO.Path.GetFileName(name), name, System.StringComparison.Ordinal))
+                        return null;
+
+                    string[] files = NativeCandidates(name);
+                    string[] directories = NativeDirectories();
+                    for (int dir = 0; dir < directories.Length; dir++)
+                        for (int file = 0; file < files.Length; file++) {
+                            string candidate = System.IO.Path.Join(directories[dir], files[file]);
+                            if (System.IO.File.Exists(candidate))
+                                return candidate;
+                        }
+
+                    return null;
+                }
+
+                private static string[] NativeCandidates(string name)
+                    => System.OperatingSystem.IsMacOS()
+                        ? UnixNativeCandidates(name, ".dylib")
+                        : System.OperatingSystem.IsWindows()
+                            ? name.EndsWith(".dll", System.StringComparison.OrdinalIgnoreCase) ? [name] : [name, name + ".dll"]
+                            : System.OperatingSystem.IsLinux()
+                                ? UnixNativeCandidates(name, ".so")
+                                : [name];
+
+                private static string[] UnixNativeCandidates(string name, string extension)
+                    => (name.StartsWith("lib", System.StringComparison.Ordinal), name.EndsWith(extension, System.StringComparison.OrdinalIgnoreCase)) switch {
+                        (true, true) => [name],
+                        (true, false) => [name, name + extension],
+                        (false, true) => [name, "lib" + name],
+                        (false, false) => [name, name + extension, "lib" + name, "lib" + name + extension],
+                    };
+
+                private string[] NativeDirectories() {
+                    string rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+                    string os = System.OperatingSystem.IsMacOS() ? "osx" : System.OperatingSystem.IsWindows() ? "win" : System.OperatingSystem.IsLinux() ? "linux" : "";
+                    string arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+                    string osArch = os.Length > 0 ? $"{os}-{arch}" : "";
+                    string ridDir = rid.Length > 0 ? System.IO.Path.Join(directory, "runtimes", rid, "native") : "";
+                    string osArchDir = osArch.Length > 0 && !string.Equals(osArch, rid, System.StringComparison.OrdinalIgnoreCase)
+                        ? System.IO.Path.Join(directory, "runtimes", osArch, "native")
+                        : "";
+                    string osDir = os.Length > 0 ? System.IO.Path.Join(directory, "runtimes", os, "native") : "";
+                    return System.Array.FindAll<string>([ridDir, osArchDir, osDir, directory], static path => path.Length > 0);
+                }
 
                 private System.Reflection.Assembly? Resolved(System.Reflection.AssemblyName assemblyName)
                     => resolver.ResolveAssemblyToPath(assemblyName) is { } path ? LoadFromAssemblyPath(path) : null;
@@ -162,8 +226,8 @@ internal static class ShellWriter {
                 private System.Reflection.Assembly Hosted(System.Reflection.AssemblyName assemblyName) {
                     try {
                         return host.LoadFromAssemblyName(assemblyName);
-                    } catch (System.IO.FileNotFoundException missing) {
-                        throw new System.IO.FileNotFoundException($"{BodyName} resolves {assemblyName.FullName} neither beside its body in {directory} nor through {host.Name}", assemblyName.Name, missing);
+                    } catch (System.Exception error) when (error is System.IO.FileNotFoundException or System.IO.FileLoadException) {
+                        throw new System.IO.FileNotFoundException($"{BodyName} resolves {assemblyName.FullName} neither beside its body in {directory} nor through {host.Name}", assemblyName.Name, error);
                     }
                 }
             }

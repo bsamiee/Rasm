@@ -18,7 +18,7 @@ public sealed record PlotFrame {
     internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
 
     public PlotPlane Plane { get; init; }
-    public SKMatrix Matrix { get; init { field = value; _inverse = value.Inverse; } }
+    public SKMatrix Matrix { get; init { field = value.Canonical; _inverse = field.Inverse; } }
 
     public PlotFrame Magnified(SKPoint center, Factor scale) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale, center.X, center.Y)) };
 
@@ -55,6 +55,34 @@ public sealed record PlotFrame {
     public Option<Vector2> At(SKPoint local) => Valued(local).Map(Plane.Constrained);
 
     public float Pixels(PhysicalAxis along) => MathF.Abs(along.Of(Scale)) * Plane.Length(along);
+
+    public SKPoint Clamped(SKPoint local) {
+        SKRect box = Box.Standardized;
+        return new SKPoint(float.Clamp(local.X, box.Left, box.Right), float.Clamp(local.Y, box.Top, box.Bottom));
+    }
+
+    public SKRect Clamped(SKRect rect) {
+        SKRect box = Box.Standardized;
+        SKRect item = rect.Standardized;
+        float width = float.Min(item.Width, box.Width);
+        float height = float.Min(item.Height, box.Height);
+        float left = float.Clamp(item.Left, box.Left, float.Max(box.Left, box.Right - width));
+        float top = float.Clamp(item.Top, box.Top, float.Max(box.Top, box.Bottom - height));
+        return SKRect.Create(left, top, width, height);
+    }
+
+    public bool IsIsotropicLinear {
+        get {
+            if (Plane is not PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y }
+                || x.Exponent != Factor.Unit || y.Exponent != Factor.Unit
+                || Matrix is not { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f })
+                return false;
+            float sx = MathF.Abs(Matrix.ScaleX / x.Domain.Span);
+            float sy = MathF.Abs(Matrix.ScaleY / y.Domain.Span);
+            float upper = float.Max(sx, sy);
+            return upper is > 0f and < float.PositiveInfinity && MathF.Abs(sx - sy) <= 1e-4f * upper;
+        }
+    }
 
     internal SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
 
@@ -179,7 +207,7 @@ internal sealed record Pen(float Stroke, float Spacing) {
     public static Pen Hit { get; } = new(0f, 0f);
 
     public float Icon { get; init; }
-    public SKMatrix Device { get; init { field = value; _inverse = value.Inverse; } } = SKMatrix.Identity;
+    public SKMatrix Device { get; init { field = value.Canonical; _inverse = field.Inverse; } } = SKMatrix.Identity;
 
     internal float Density => Device.MapRadius(1f);
 
@@ -204,5 +232,11 @@ internal sealed record Pen(float Stroke, float Spacing) {
 internal static class SkiaMatrices {
     extension(SKMatrix matrix) {
         internal Option<SKMatrix> Inverse => matrix.TryInvert(out SKMatrix inverted) ? Some(inverted) : None;
+
+        internal SKMatrix Canonical
+            => new(
+                Samples.Canonical(matrix.ScaleX), Samples.Canonical(matrix.SkewX), Samples.Canonical(matrix.TransX),
+                Samples.Canonical(matrix.SkewY), Samples.Canonical(matrix.ScaleY), Samples.Canonical(matrix.TransY),
+                Samples.Canonical(matrix.Persp0), Samples.Canonical(matrix.Persp1), Samples.Canonical(matrix.Persp2));
     }
 }

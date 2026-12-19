@@ -20,9 +20,11 @@ internal static class ReferenceScene {
     }
 
     internal static FileMetadata Described(ReferenceChoice choice, FileMetadata metadata)
-        => metadata with { Fields = metadata.Fields.Add(nameof(ReferenceChoice.Seed), choice.Seed.ToString(CultureInfo.InvariantCulture))
-            .Add(choice.Distribution.IsSome ? nameof(ReferenceDistribution) : nameof(ReferencePreset),
-                choice.Distribution.Map(static distribution => distribution.Key).IfNone(choice.Preset.Key)) };
+        => metadata with {
+            Fields = metadata.Fields.Add(nameof(ReferenceChoice.Seed), choice.Seed.ToString(CultureInfo.InvariantCulture))
+                .Add(choice.Distribution.IsSome ? nameof(ReferenceDistribution) : nameof(ReferencePreset),
+                    choice.Distribution.Map(static distribution => distribution.Key).IfNone(choice.Preset.Key)),
+        };
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

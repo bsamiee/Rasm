@@ -1,3 +1,4 @@
+using System.Net.Mime;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
@@ -5,9 +6,33 @@ using Rasm.Traversals;
 
 namespace Rasm.Data.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum StageVisibility {
+    PerEntry,
+    AtomicDirectory,
+    CommittedManifest,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record StageEntry(string RelativeName, string StagedKey, string DestinationKey);
+
+public closed record StagedSource {
+    public sealed record Bytes(ReadOnlyMemory<byte> Data, Option<BlobHeaders> Headers = default) : StagedSource;
+
+    public sealed record Input(Func<IO<Stream>> Open, Option<BlobHeaders> Headers = default) : StagedSource;
+
+    public sealed record Writer(Func<Stream, IO<Unit>> Encode, Option<BlobHeaders> Headers = default) : StagedSource;
+
+    public sealed record File(FilePath Path, Option<BlobHeaders> Headers = default) : StagedSource;
+
+    public sealed record PathWriter(Func<FilePath, IO<Unit>> Write, Option<FileExtension> Suffix = default) : StagedSource;
+}
+
+public sealed record StagedItem(string RelativeName, string DestinationKey, StagedSource Source);
+
+public sealed record PublishedSet(Guid StageId, string ManifestKey, Revision ManifestRevision, StageVisibility Visibility, Seq<FileReceipt> Receipts);
 
 [TypeShape(InferClosedTypePolymorphism = true)]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "state")]
@@ -222,14 +247,142 @@ public static class StagedSet {
 
     public static IO<StageManifest> PublishFiles(Store store, FolderPath folder, Guid stageId, string prefix,
         Seq<(FilePath Path, Func<FilePath, IO<Unit>> Write)> files, Func<StageManifest, IO<Unit>> checkpoint, Option<Precondition> condition = default)
-        => from prepared in store.Run(Prepare(stageId, prefix, files.Map(file =>
-               (Path.GetFileName(file.Path.To()), Path.GetRelativePath(folder.To(), file.Path.To())))))
+        => from entries in IO.lift(files.Traverse(file => RelativeEntry(folder, file.Path)).As())
+           from distinct in FilePublication.DistinctDestinations(files.Map(static file => file.Path))
+           from prepared in store.Run(Prepare(stageId, prefix, entries))
            from written in (checkpoint(prepared) >> files.Zip(prepared.Entries).MapM(row =>
-               IO.lift(FilePath.From(Path.Combine(folder.To(), row.Second.StagedKey))).Bind(row.First.Write)).Map(unit))
+               from staged in IO.lift(FilePath.From(Path.Join(folder.To(), row.Second.StagedKey)))
+               from created in FilePublication.OffUi(FilePublication.Answered(staged.Folder, IO.lift(() => Directory.CreateDirectory(staged.Folder))))
+               from produced in row.First.Write(staged)
+               select unit).Map(unit))
                | @catch(error => store.Run(prepared.Discard()).Uninterrupted
                    .MapFail(cleanup => error + cleanup) >> IO.fail<Unit>(error))
            from sealedSet in store.Run(prepared.Seal(DigestKind.Xxh128))
            from decided in checkpoint(sealedSet)
            from committed in store.Run(sealedSet.Commit(condition))
            select committed;
+
+    public static IO<StageManifest> Publish(Store store, Guid stageId, string prefix, Seq<StagedItem> items, DigestKind digest,
+        Option<Func<StageManifest, IO<Unit>>> checkpoint = default, Option<Precondition> condition = default)
+        => from prepared in store.Run(Prepare(stageId, prefix, items.Map(static item => (item.RelativeName, item.DestinationKey))))
+           from written in (checkpoint.Traverse(step => step(prepared)).As() >> items.Zip(prepared.Entries).MapM(row =>
+               store.Run(StageWrite(row.Second, row.First.Source))).Map(unit))
+               | @catch(error => store.Run(prepared.Discard()).Uninterrupted
+                   .MapFail(cleanup => error + cleanup) >> IO.fail<Unit>(error))
+           from sealedSet in store.Run(prepared.Seal(digest))
+           from decided in checkpoint.Traverse(step => step(sealedSet)).As()
+           from committed in store.Run(sealedSet.Commit(condition))
+           select committed;
+
+    public static IO<Seq<FileReceipt>> PublishDirectory(FolderPath target, Seq<StagedItem> items, Option<DigestKind> digest = default,
+        Durability durability = Durability.ContentAndDirectory) {
+        DigestKind kind = digest.IfNone(DigestKind.Xxh128);
+        Durability contentDurability = durability is Durability.Atomic ? Durability.Atomic : Durability.Content;
+        return from valid in IO.lift(
+                   from nonEmpty in Fault.Unless(!items.IsEmpty, DataReason.Invalid, target)
+                   from parsed in items.Traverse(item => FolderAddress.Parts(item.RelativeName).Map(parts => (Parts: parts, Item: item))).As()
+                   let allNames = items.Map(static item => item.RelativeName).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
+                   from unique in Fault.Unless(allNames.Count == items.Count, DataReason.Invalid, target)
+                   from noAncestors in items.Traverse(item => Fault.Unless(!FolderAddress.HasPrefixParent(item.RelativeName, allNames), DataReason.Invalid, item.RelativeName)).As()
+                   select parsed)
+               from parent in IO.lift(FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To()))
+               from created in FilePublication.OffUi(FilePublication.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))))
+               from receipts in FilePublication.ReserveScratchDir(parent).Using(
+                   scratchDir =>
+                       from staged in valid.MapM(row => WriteDirectoryItem(scratchDir, row.Parts, row.Item, kind, contentDurability))
+                       from distinct in FilePublication.DistinctDestinations(staged.Map(static row => row.Path))
+                       from syncedDirs in FilePublication.Flushed(staged.Bind(row => IntermediateFolders(row.Path.Folder, scratchDir)), durability)
+                       from published in FilePublication.PublishDirectory(scratchDir, target, durability)
+                       select staged.Map(static row => row.Receipt),
+                   static scratchDir => FilePublication.RemoveScratchDir(scratchDir).Uninterrupted)
+               select receipts;
+    }
+
+    public static IO<PublishedSet> PublishManifest(Store store, Guid stageId, string prefix, string manifestKey, Seq<StagedItem> items, DigestKind digest,
+        Option<Func<StageManifest, IO<Unit>>> checkpoint = default, Option<Precondition> entryCondition = default, Option<Precondition> manifestCondition = default)
+        => from committed in Publish(store, stageId, prefix, items, digest, checkpoint, entryCondition)
+           from encoded in IO.lift(StageManifest.Codec.Encode(committed))
+           from outcome in store.Run(Blob.Write(
+               new BlobTarget.Named(manifestKey),
+               new BlobSource.Bytes(encoded.Bytes),
+               new BlobHeaders(ContentType: MediaTypeNames.Application.Json),
+               manifestCondition))
+           from revision in IO.lift(outcome.Value.Revision.ToFin(Fault.Of(DataReason.Unreadable, manifestKey)))
+           select new PublishedSet(committed.StageId, manifestKey, revision, StageVisibility.CommittedManifest, committed.Receipts);
+
+    public static Operation<Option<StageManifest>> ReadManifest(string manifestKey)
+        => Blob.Read(manifestKey, static (_, content) => IO.liftAsync(async env => {
+            await using MemoryStream buffer = new();
+            await content.CopyToAsync(buffer, env.Token).ConfigureAwait(false);
+            return buffer.ToArray();
+        })).MapFin(found => found.Traverse(static bytes => StageManifest.Codec.Decode(new EncodedBytes(CodecKind.Json, bytes))).As());
+
+    private static Fin<(string RelativeName, string DestinationKey)> RelativeEntry(FolderPath folder, FilePath path)
+        => from inside in Fault.Unless(FolderPath.IsWithin(folder.To(), path.To()), DataReason.Invalid, (Folder: folder, Path: path))
+           let relative = Path.GetRelativePath(folder.To(), path.To()).Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/')
+           from parts in FolderAddress.Parts(relative)
+           select (RelativeName: relative, DestinationKey: relative);
+
+    private static Operation<Unit> StageWrite(StageEntry entry, StagedSource source)
+        => new(Replay.Once, (target, scope, _) => target switch {
+            FolderInterpreter folder => Scope.Writable(scope).Map(_ => folder.WriteStaged(entry, source).Map(IO.pure)),
+            _ => source switch {
+                StagedSource.Bytes { Data: var data, Headers: var headers } =>
+                    WriteStagedBlob(target, scope, entry, new BlobSource.Bytes(data), headers),
+                StagedSource.Writer { Encode: var encode, Headers: var headers } =>
+                    WriteStagedBlob(target, scope, entry, new BlobSource.Writer(encode), headers),
+                StagedSource.File { Path: var path, Headers: var headers } =>
+                    WriteStagedBlob(target, scope, entry, new BlobSource.File(path), headers),
+                StagedSource.Input { Open: var open, Headers: var headers } =>
+                    WriteStagedBlob(
+                        target,
+                        scope,
+                        entry,
+                        new BlobSource.Writer(dest => open().Using(src => IO.liftAsync(env => src.CopyToAsync(dest, env.Token).ToUnit()))),
+                        headers),
+                StagedSource.PathWriter { Write: var write, Suffix: var suffix } =>
+                    from writable in Scope.Writable(scope)
+                    from supported in Blob.Streaming(target, scope, None)
+                    from tempRoot in FolderPath.From(Path.GetTempPath())
+                    let ext = (suffix | FileExtension.From(Path.GetExtension(entry.RelativeName)).ToOption()).IfNone(FilePublication.Temporary)
+                    select FilePublication.ReserveScratchDir(tempRoot).Using(
+                        scratchDir =>
+                            from tempFile in IO.lift(FilePath.From(Path.Join(scratchDir.To(), Path.ChangeExtension(Path.GetRandomFileName(), ext.To()))))
+                            from encoded in FilePublication.WritePath(tempFile, write, FileWriteMode.CreateNew, Durability.Atomic, suffix)
+                            from uploaded in IO.lift(target.WriteBlob(new BlobTarget.Named(entry.StagedKey), new BlobSource.File(tempFile), new BlobHeaders(), None))
+                                .Bind(static step => step.Flatten())
+                            select unit,
+                        static scratchDir => FilePublication.RemoveScratchDir(scratchDir).Uninterrupted).Map(IO.pure),
+            },
+        });
+
+    private static Fin<IO<IO<Unit>>> WriteStagedBlob(StoreInterpreter target, Option<Scope> scope, StageEntry entry, BlobSource blobSource, Option<BlobHeaders> headers)
+        => from writable in Scope.Writable(scope)
+           from supported in Blob.Streaming(target, scope, Some(blobSource))
+           from plan in target.WriteBlob(new BlobTarget.Named(entry.StagedKey), blobSource, headers.IfNone(static () => new BlobHeaders()), None)
+           select plan.Map(static read => read.Map(static _ => unit));
+
+    private static Seq<FolderPath> IntermediateFolders(FolderPath folder, FolderPath root)
+        => folder == root || Path.GetDirectoryName(folder.To()) is not { Length: > 0 } parent
+            ? []
+            : folder.Cons(IntermediateFolders(FolderPath.Of(parent), root));
+
+    private static IO<(FilePath Path, FileReceipt Receipt)> WriteDirectoryItem(FolderPath scratchDir, Seq<NamePart> parts, StagedItem item, DigestKind digest, Durability durability)
+        => from path in IO.lift(scratchDir.File(parts))
+           from created in FilePublication.OffUi(FilePublication.Answered(path.Folder, IO.lift(() => Directory.CreateDirectory(path.Folder))))
+           from written in item.Source switch {
+               StagedSource.Bytes { Data: var data } => FilePublication.Write(path, FilePublication.Writing(data), FileWriteMode.CreateNew, durability),
+               StagedSource.Writer { Encode: var encode } => FilePublication.Write(path, encode, FileWriteMode.CreateNew, durability),
+               StagedSource.Input { Open: var open } => FilePublication.Write(path,
+                   dest => open().Using(src => IO.liftAsync(env => src.CopyToAsync(dest, env.Token).ToUnit())), FileWriteMode.CreateNew, durability),
+               StagedSource.File { Path: var file } => FilePublication.Write(path,
+                   dest => file.Opened().Bind(src => IO.liftAsync(env => src.CopyToAsync(dest, env.Token).ToUnit())).Bracket(), FileWriteMode.CreateNew, durability),
+               StagedSource.PathWriter { Write: var write, Suffix: var suffix } => FilePublication.WritePath(path, write, FileWriteMode.CreateNew, durability, suffix),
+           }
+           from receipt in (
+               from stream in use(() => path.OpenRead())
+               from fileId in FilePublication.Identity(stream.SafeFileHandle, path)
+               from hashed in FolderInterpreter.HashedStream(stream, digest)
+               select new FileReceipt(item.DestinationKey, hashed.ByteCount, hashed.Digest, fileId)).Bracket()
+           select (Path: path, Receipt: receipt);
 }

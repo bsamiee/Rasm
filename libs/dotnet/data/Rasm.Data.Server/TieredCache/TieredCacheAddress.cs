@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NodaTime;
@@ -14,18 +15,62 @@ public sealed record TieredCacheAddress(
     Option<string> Backplane = default,
     Option<CacheEntryPolicy> DefaultPolicy = default,
     Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress {
+    public const long DefaultMemorySizeLimit = 10_000L;
+
     public bool InvalidateAcrossNodes { get; init; } = true;
+
+    public Option<long> MemorySizeLimit { get; init; } = DefaultMemorySizeLimit;
+
+    public Option<ValkeyConnectionOptions> Connection { get; init; }
+
+    public bool AllowAdHocCodecs { get; init; }
+
+    internal Seq<RegisteredCodec> Codecs { get; init; }
 
     internal Option<string> Invalidation => Backplane || (InvalidateAcrossNodes ? Distributed.Map(static held => held.Configuration) : None);
 
     internal Option<CacheTiers> Shared { get; init; }
 
-    internal Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> Telemetry { get; init; }
+    internal Option<ILoggerFactory> Loggers { get; init; }
+
+    internal Option<StackExchangeRedisInstrumentation> Tracing { get; init; }
+
+    public TieredCacheAddress WithCodec<TValue>(string region, StoreCodec<TValue> codec, Option<string> identity = default)
+        => this with {
+            Codecs = Codecs.Add(new RegisteredCodec<TValue>(
+                region,
+                identity.IfNone(() => $"{Uri.EscapeDataString(region)}:{typeof(TValue).FullName ?? typeof(TValue).Name}:{codec.Kind.Key}"),
+                codec)),
+        };
+
+    internal Fin<TieredCacheAddress> Validated() {
+        Fin<Unit> basics = (
+                Fault.Unless(!string.IsNullOrWhiteSpace(Name), DataReason.Invalid, this),
+                Fault.Unless(MemorySizeLimit.ForAll(static limit => limit >= 1L), DataReason.Invalid, (Name, MemorySizeLimit)),
+                DefaultPolicy.Traverse(static policy => policy.Validated()).As().Map(static _ => unit),
+                Connection.Traverse(static stated => stated.Validated()).As().Map(static _ => unit))
+            .Apply(static (_, _, _, _) => unit)
+            .As();
+        return basics.Bind(_ => ValidateCodecs()).Map(_ => this);
+    }
+
+    private Fin<Unit> ValidateCodecs() {
+        Dictionary<string, RegisteredCodec> identities = new(StringComparer.Ordinal);
+        Dictionary<(string Region, Type ValueType), RegisteredCodec> slots = [];
+        foreach (RegisteredCodec entry in Codecs) {
+            if (string.IsNullOrWhiteSpace(entry.Identity)
+                || !identities.TryAdd(entry.Identity, entry)
+                || !slots.TryAdd((entry.Region, entry.ValueType), entry))
+                return Fault.Of(DataReason.Invalid, (Name, entry.Region, entry.ValueType, entry.Identity));
+        }
+
+        return unit;
+    }
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => Shared.Match(
             Some: held => IO.pure<StoreInterpreter>(new TieredCacheInterpreter(now, held)),
-            None: () => IO.lift(() => CacheTiers.Create(this)
-                    .Map<StoreInterpreter>(built => new TieredCacheInterpreter(now, built, Some(built.DisposeAsync))))
+            None: () => CacheTiers.Open(this)
+                .Map<StoreInterpreter>(built => new TieredCacheInterpreter(now, built, Some(built.DisposeAsync)))
                 .MapFail(ValkeyConnection.Faulted));
 }

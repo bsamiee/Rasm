@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Geometry.Intersect;
 
@@ -23,10 +24,13 @@ public sealed partial class Tolerances {
             ? null
             : Fault.Of(RhinoReason.OutOfRange, (absolute, relative, angle));
 
-    public static IO<Tolerances> Read(RhinoDoc doc, Option<Space> space = default) => DocumentUnits.Read(doc, space).Map(static units => units.Tolerances);
+    public static IO<Tolerances> Read(RhinoDoc doc, Option<Space> space = default)
+        => IO.lift(() => space.IfNone(Space.Model) == Space.Model
+            ? Validated(doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians)
+            : Validated(doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians)).OnMainThread;
 
     public bool Matches(Plane left, Plane right)
-        => left.IsValid && right.IsValid && left.Origin.DistanceToSquared(right.Origin) <= Absolute * Absolute
+        => left.IsValid && right.IsValid && left.Origin.DistanceTo(right.Origin) <= Absolute
         && left.XAxis.IsParallelTo(right.XAxis, Angle) is 1
         && left.YAxis.IsParallelTo(right.YAxis, Angle) is 1;
 }

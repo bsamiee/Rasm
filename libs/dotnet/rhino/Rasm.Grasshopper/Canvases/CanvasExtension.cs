@@ -78,7 +78,7 @@ public closed record FloatingPlacement {
     public sealed record Target(Func<Document, Option<PointF>> Resolve) : FloatingPlacement;
 
     public sealed record Object(ObjectQuery Query) : FloatingPlacement {
-        public Func<IAttributes, PointF> Anchor { get; init; } = static attributes => attributes.Pivot;
+        public Func<IAttributes, PointF> Locate { get; init; } = static attributes => attributes.Pivot;
     }
 }
 
@@ -287,7 +287,7 @@ public closed record CanvasExtension {
             FloatingPlacement.Target target => Optional(canvas.Document).Bind(target.Resolve).Filter(Finite)
                 .Map(static point => (Some(point), (IDocumentObject?)null)),
             FloatingPlacement.Object item => Optional(canvas.Document).Bind(document => item.Query.Find(document) switch {
-                [var owner] when item.Anchor(owner.Attributes) is var anchor && Finite(anchor) => Some((Some(anchor), (IDocumentObject?)owner)),
+                [var owner] when item.Locate(owner.Attributes) is var anchor && Finite(anchor) => Some((Some(anchor), (IDocumentObject?)owner)),
                 _ => None,
             }),
         };

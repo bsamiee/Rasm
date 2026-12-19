@@ -18,14 +18,14 @@ from rasm.records import Fault, Outcome, Reason
 
 type Struct = bpy.types.bpy_struct[object]
 type Native = Struct | bpy.types.bpy_prop_collection[Struct]
-type _Step = str | int | tuple[str]
-type RnaPath = tuple[_Step, ...]
+type Step = str | int | tuple[str]
+type RnaPath = tuple[Step, ...]
 type NativeOwner = tuple[Native, RnaPath]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_FIRST_TOKEN: Final = re.compile(r"""(?P<attr>[^\W\d]\w*)|\[(?P<index>[0-9]+)\]|\[(?P<quote>['"])(?P<key>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)\]""")
-_NEXT_TOKEN: Final = re.compile(r"""\.(?P<attr>[^\W\d]\w*)|\[(?P<index>[0-9]+)\]|\[(?P<quote>['"])(?P<key>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)\]""")
+FIRST_TOKEN: Final = re.compile(r"""(?P<attr>[^\W\d]\w*)|\[(?P<index>[0-9]+)\]|\[(?P<quote>['"])(?P<key>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)\]""")
+NEXT_TOKEN: Final = re.compile(r"""\.(?P<attr>[^\W\d]\w*)|\[(?P<index>[0-9]+)\]|\[(?P<quote>['"])(?P<key>(?:\\.|(?!(?P=quote))[^\\])*)(?P=quote)\]""")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ _NEXT_TOKEN: Final = re.compile(r"""\.(?P<attr>[^\W\d]\w*)|\[(?P<index>[0-9]+)\]
 def rna(path: RnaPath) -> str:
     """Returns host path text."""
 
-    def token(step: _Step) -> str:
+    def token(step: Step) -> str:
         match step:
             case str():
                 return f".{step}"
@@ -57,34 +57,33 @@ def parsed_path(text: str) -> Outcome[RnaPath]:
     Returns:
         Parsed RNA path steps, or an `UNREADABLE` fault for text outside the host's path grammar.
     """
-    if not text:
-        return Ok(())
-    steps: list[_Step] = []
-    position, length = 0, len(text)
-    while position < length:
-        pattern = _FIRST_TOKEN if position == 0 else _NEXT_TOKEN
-        matched = pattern.match(text, position)
-        if matched is None:
+    length = len(text)
+
+    def decoded_key(quote: str, raw_key: str) -> Outcome[Step]:
+        if "\\" not in raw_key:
+            return Ok((raw_key,))
+        try:
+            unescaped: object = ast.literal_eval(f"{quote}{raw_key}{quote}")
+        except (SyntaxError, ValueError):
             return Error(Fault.of(Reason.UNREADABLE, text))
-        position = matched.end()
-        if (attr := matched.group("attr")) is not None:
-            steps.append(attr)
-        elif (index := matched.group("index")) is not None:
-            steps.append(int(index))
-        else:
-            raw_key: str = matched.group("key")
-            if "\\" not in raw_key:
-                steps.append((raw_key,))
-            else:
-                quote: str = matched.group("quote")
-                try:
-                    unescaped = ast.literal_eval(f"{quote}{raw_key}{quote}")
-                except (SyntaxError, ValueError):
-                    return Error(Fault.of(Reason.UNREADABLE, text))
-                if not isinstance(unescaped, str):
-                    return Error(Fault.of(Reason.UNREADABLE, text))
-                steps.append((unescaped,))
-    return Ok(tuple(steps))
+        return Ok((unescaped,)) if isinstance(unescaped, str) else Error(Fault.of(Reason.UNREADABLE, text))
+
+    def token_step(matched: re.Match[str]) -> Outcome[Step]:
+        match matched.group("attr"), matched.group("index"):
+            case str(attr), _:
+                return Ok(attr)
+            case None, str(index):
+                return Ok(int(index))
+            case _:
+                return decoded_key(matched.group("quote"), matched.group("key"))
+
+    def scan(position: int, acc: RnaPath) -> Outcome[RnaPath]:
+        if position == length:
+            return Ok(acc)
+        matched = (FIRST_TOKEN if position == 0 else NEXT_TOKEN).match(text, position)
+        return Error(Fault.of(Reason.UNREADABLE, text)) if matched is None else token_step(matched).bind(lambda step: scan(matched.end(), (*acc, step)))
+
+    return scan(0, ())
 
 
 def defined(struct: object) -> Option[bpy.types.Struct]:
@@ -116,7 +115,7 @@ def id_path(struct: Native) -> Option[RnaPath]:
                 catch(struct.path_from_id, exception=ValueError)()
                 .to_option()
                 .bind(lambda text: parsed_path(text).to_option())
-                .or_else_with(lambda: Block.of_seq(reversed(struct.rna_ancestors())).try_head().bind(lambda parent: _held(struct, parent)))
+                .or_else_with(lambda: Block.of_seq(reversed(struct.rna_ancestors())).try_head().bind(lambda parent: held_path(struct, parent)))
             )
 
 
@@ -228,20 +227,20 @@ def root_in[K: Native](root: type[K], context: bpy.types.Context) -> Option[K]:
         if root is bpy.types.Context
         else root_in(bpy.types.Preferences, context).bind(lambda preferences: addon_preferences(preferences, root.bl_idname)).to_list()
         if issubclass(root, bpy.types.AddonPreferences)
-        else (getattr(context, member) for member in _members(root))
+        else (getattr(context, member) for member in context_members(root))
     )
     return next((Some(value) for value in candidates if isinstance(value, root)), NOTHING)
 
 
 def rooted[K: Native](root: type[K], context: bpy.types.Context) -> Outcome[K]:
     """Returns context-held root, absent fault naming first matching member."""
-    return root_in(root, context).to_result_with(lambda: Fault.of(Reason.ABSENT, "bpy.context", member=Block.of_seq(_members(root)).try_head().default_value(root.__name__)))
+    return root_in(root, context).to_result_with(lambda: Fault.of(Reason.ABSENT, "bpy.context", member=Block.of_seq(context_members(root)).try_head().default_value(root.__name__)))
 
 
 # --- [READS]
 
 
-def _held(struct: Struct, parent: Struct) -> Option[RnaPath]:
+def held_path(struct: Struct, parent: Struct) -> Option[RnaPath]:
     """Returns path of the pointer member or collection element of parent holding struct, the first holding member read alone."""
     steps: Iterator[RnaPath] = (
         (prop.identifier,) if isinstance(prop, bpy.types.PointerProperty) else (prop.identifier, index)
@@ -254,7 +253,7 @@ def _held(struct: Struct, parent: Struct) -> Option[RnaPath]:
 
 
 @cache
-def _members[K: Native](root: type[K]) -> tuple[str, ...]:
+def context_members[K: Native](root: type[K]) -> tuple[str, ...]:
     """Returns context pointers able to hold root type, read from the context's static definition once per type."""
     return tuple(prop.identifier for prop in bpy.types.Context.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty) and issubclass(root, type(prop.fixed_type)))
 

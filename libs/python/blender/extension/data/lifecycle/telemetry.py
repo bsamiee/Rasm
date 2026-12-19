@@ -55,7 +55,7 @@ class SpanCollector(Protocol):
         """Returns a new OTLP HTTP span exporter posting to this collector."""
 
 
-type _ConfigDigest = tuple[str, int, object, int, bool, Option[tuple[str | None, tuple[tuple[str, str], ...] | None, float | None, Compression | None]]]
+type ConfigDigest = tuple[str, int, object, int, bool, Option[tuple[str | None, tuple[tuple[str, str], ...] | None, float | None, Compression | None]]]
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -97,7 +97,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         self.tracer = trace.get_tracer(package)
         self._export: Option[TracerProvider] = NOTHING
         self._collector: Option[SpanCollector] = NOTHING
-        self._digest: Option[_ConfigDigest] = NOTHING
+        self._digest: Option[ConfigDigest] = NOTHING
         self._logged: set[str] = set()
         self._lock = RLock()
 
@@ -120,7 +120,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def __enter__(self) -> Self:
         """Opens the log file and attaches load/save/render handlers until scope exit."""
         self._opened(self.settings, NOTHING)
-        self._digest = Some(_config_digest(self.settings, NOTHING, online=bpy.app.online_access))
+        self._digest = Some(config_digest(self.settings, NOTHING, online=bpy.app.online_access))
 
         bpy.app.handlers.load_post.append(self._loaded)
         self._scope.callback(bpy.app.handlers.load_post.remove, self._loaded)
@@ -159,7 +159,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         Returns:
             Ok when unchanged or reopened, `UNWRITABLE` fault when the log folder refuses creation.
         """
-        target = _config_digest(settings, collector, online=bpy.app.online_access)
+        target = config_digest(settings, collector, online=bpy.app.online_access)
         if self._digest == Some(target):
             return Ok(None)
 
@@ -254,7 +254,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _config_digest(settings: LogSettings, collector: Option[SpanCollector], /, *, online: bool) -> _ConfigDigest:
+def config_digest(settings: LogSettings, collector: Option[SpanCollector], /, *, online: bool) -> ConfigDigest:
     """Computes a comparable digest over active log settings, online flag, and effective collector options."""
     active = collector.filter(lambda _: online).map(lambda target: (target.endpoint, None if target.headers is None else tuple(sorted(target.headers.items())), target.timeout, target.compression))
     return (settings.level, settings.size, settings.age, settings.files, online, active)

@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
 from itertools import chain, repeat, starmap
-from typing import Annotated, Final
+from typing import Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, snd, Some, try_downcast
@@ -17,24 +17,23 @@ from numpy.typing import NDArray
 
 from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason, typed
 
-from ..commands.operators import Answer, answered, Call, called, Operator
+from ..commands.operators import called
 from ..data.ids.ids import Handle
 from ..data.ids.ownership import kept_block, Ownership, retained
 from ..data.lifecycle.identity import Identity
-from ..data.rna.conditions import chosen, Objects, Scenes, Scope, scope_choice, SCOPE_COLLECTION, Selection, ViewLayers
+from ..data.rna.conditions import Objects, Scenes, Scope, Selection, ViewLayers
 from ..data.rna.descriptors import Descriptor, written
 from ..data.rna.paths import rna_definition, rooted
-from ..data.rna.properties import redeclared
 from ..data.rna.snapshots import Applied, Snapshot
 from ..errors import HostReason
 from .collections import relinked
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Entries = Mapping[str, Option[Snapshot] | StackEntry]
-type _Stack = bpy.types.VertexGroups | bpy.types.ObjectModifiers | bpy.types.ObjectConstraints | bpy.types.ObjectShaderFx
-type _Mover = Callable[[str, int], Outcome[None]]
-type _Step = Callable[[], Outcome[None]]
+type Entries = Mapping[str, Option[Snapshot] | StackEntry]
+type Stack = bpy.types.VertexGroups | bpy.types.ObjectModifiers | bpy.types.ObjectConstraints | bpy.types.ObjectShaderFx
+type Mover = Callable[[str, int], Outcome[None]]
+type Step = Callable[[], Outcome[None]]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -65,34 +64,25 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
     constraints: Option[Mapping[str, StackEntry]] = NOTHING
     shader_effects: Option[Mapping[str, StackEntry]] = NOTHING
 
-    def stacks(self, item: bpy.types.Object) -> tuple[tuple[_Stack, Outcome[_Mover], Option[_Entries]], ...]:
+    def stacks(self, item: bpy.types.Object) -> tuple[tuple[Stack, Outcome[Mover], Option[Entries]], ...]:
         """Returns object stacks with their reorder call and desired entries."""
         return (
             (
                 item.vertex_groups,
-                Ok(partial(_vertex_group_moved, item)).filter_with(
+                Ok(partial(vertex_group_moved, item)).filter_with(
                     lambda _: not (isinstance(item.data, bpy.types.Lattice) and item.mode == "EDIT"),
                     lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.mode", item.mode, member="Object Mode for lattice vertex-group reordering"),
                 ),
                 self.vertex_groups,
             ),
-            (item.modifiers, Ok(partial(_modifier_moved, item.modifiers)), self.modifiers),
+            (item.modifiers, Ok(partial(modifier_moved, item.modifiers)), self.modifiers),
             (
                 item.constraints,
                 Ok(lambda name, index: catch(item.constraints.move, exception=RuntimeError)(item.constraints.find(name), index).map_error(partial(Fault.of, HostReason.REFUSED, item.constraints))),
                 self.constraints,
             ),
-            (item.shader_effects, Ok(partial(_shader_effect_moved, item)), self.shader_effects),
+            (item.shader_effects, Ok(partial(shader_effect_moved, item)), self.shader_effects),
         )
-
-
-class LevelEdit(bpy.types.PropertyGroup):
-    """Viewport and render subdivision levels within Subsurf bounds and the objects they write."""
-
-    levels: Annotated[int, redeclared(Descriptor.of(bpy.types.SubsurfModifier, ("levels",), bpy.types.IntProperty).prop)]
-    render_levels: Annotated[int, redeclared(Descriptor.of(bpy.types.SubsurfModifier, ("render_levels",), bpy.types.IntProperty).prop)]
-    scope: Annotated[str, scope_choice(Selection)]
-    collection: Annotated[str, SCOPE_COLLECTION]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -165,7 +155,7 @@ def owned_object[D: bpy.types.ID](
 # --- [CHANGES]
 
 
-def _vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcome[None]:
+def vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcome[None]:
     """Moves a vertex group through the stock operator, preserving weights and active group."""
     groups = item.vertex_groups
     before = groups.find(name)
@@ -185,12 +175,12 @@ def _vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcom
         )
 
 
-def _shader_effect_moved(item: bpy.types.Object, name: str, index: int) -> Outcome[None]:
+def shader_effect_moved(item: bpy.types.Object, name: str, index: int) -> Outcome[None]:
     """Moves a shader effect through the stock operator, preserving effect data."""
     return called(bpy.ops.object.shaderfx_move_to_index, {"shaderfx": name, "index": index}, override=Some(bpy.context.temp_override(object=item, active_object=item))).map(lambda _: None)
 
 
-def _modifier_moved(stack: bpy.types.ObjectModifiers, name: str, index: int) -> Outcome[None]:
+def modifier_moved(stack: bpy.types.ObjectModifiers, name: str, index: int) -> Outcome[None]:
     """Moves a modifier within its live pinned segment, reporting the boundary Blender refuses without an error."""
     before = stack.find(name)
     modifier = stack[before]
@@ -232,7 +222,7 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
         data, parent = found
         pointed = tuple((path, block) for path, held in ((("data",), data), (("parent",), parent)) for block in held.to_list())
 
-        def restacked(stack: _Stack, move: Outcome[_Mover], entries: _Entries) -> Outcome[tuple[_Step, ...]]:
+        def restacked(stack: Stack, move: Outcome[Mover], entries: Entries) -> Outcome[tuple[Step, ...]]:
             new = rna_definition(stack).functions["new"]
             choices = {
                 parameter.identifier: tuple(choice.identifier for choice in parameter.enum_items)
@@ -269,9 +259,9 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
             ).map(snd)
 
         refused = partial(Fault.of, HostReason.REFUSED, item)
-        unchanged: Outcome[tuple[_Step, ...]] = Ok(())
+        unchanged: Outcome[tuple[Step, ...]] = Ok(())
 
-        def resized(slots: tuple[Snapshot, ...]) -> Outcome[tuple[_Step, ...]]:
+        def resized(slots: tuple[Snapshot, ...]) -> Outcome[tuple[Step, ...]]:
             def sized(materials: bpy.types.IDMaterials) -> None:
                 delta = len(slots) - len(materials)
                 change = partial(materials.append, None) if delta > 0 else materials.pop
@@ -289,7 +279,7 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
                 .map(lambda materials: (lambda: catch(sized, exception=RuntimeError)(materials).map_error(refused),) if len(materials) != len(slots) else ())
             )
 
-        def layered(layer: bpy.types.ViewLayer) -> tuple[_Step, ...]:
+        def layered(layer: bpy.types.ViewLayer) -> tuple[Step, ...]:
             def wrote(write: Callable[[bool], None], /, *, value: bool) -> Outcome[None]:
                 return catch(write, exception=RuntimeError)(value).map_error(refused)
 
@@ -377,27 +367,10 @@ def targets(scope: Scope, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy
             return combined(lambda owners, view_layer: tuple((item, (view_layer,)) for item in owners), scope.owners(context), rooted(bpy.types.ViewLayer, context))
 
 
-@Operator.of(LevelEdit, options=frozenset({"PRESET", "UNDO"}))
-def subdivision_levels(call: Call[LevelEdit]) -> Outcome[Answer]:
-    """Writes subdivision levels to the modifiers in scope."""
-    snapshots = {kind: Snapshot.of(kind, {("levels",): call.properties.levels, ("render_levels",): call.properties.render_levels}) for kind in (bpy.types.SubsurfModifier, bpy.types.MultiresModifier)}
-    return (
-        chosen(call.properties)
-        .bind(lambda scope: targets(scope, call.context))
-        .bind(
-            lambda reached: answered(
-                Applied.join(tuple(snapshot.apply(entry) for item, _ in reached for entry in item.modifiers for kind, snapshot in snapshots.items() if isinstance(entry, kind))),
-                "No Subsurf or Multires modifier in scope takes new levels",
-            )
-        )
-    )
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "VERTEX",
-    "LevelEdit",
     "ObjectState",
     "StackEntry",
     "active_object",
@@ -408,6 +381,5 @@ __all__ = [
     "reconciler",
     "shaped",
     "spawned",
-    "subdivision_levels",
     "targets",
 ]

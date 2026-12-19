@@ -1,17 +1,18 @@
-"""Scrambled Sobol integration with replicate error, pixel footprint integrals, and soft disc populations splatted with occlusion into rasters."""
+"""Scrambled Sobol integration with streaming Welford replicate error, pixel footprint integrals, and soft disc populations splatted with occlusion into rasters."""
 
-from collections.abc import Callable, Sequence
-from functools import partial
+from collections.abc import Callable, Iterable, Sequence
+from functools import partial, reduce
 import math
 import sys
-from typing import Annotated, Generic, TypeVar
+from typing import Annotated
 
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 from optype import CanAdd
-from scipy.stats import qmc, sem
+from scipy.stats import qmc
 
 from rasm.records import accumulated, content_hash, Fault, NonNegative, Outcome, Positive, Reason, Unit
 
@@ -21,7 +22,8 @@ from .tiles import rng, Seed, uniforms
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-_T_co = TypeVar("_T_co", covariant=True)
+type WelfordState = tuple[int, NDArray[numpy.float64] | None, NDArray[numpy.float64] | None]
+type StreamState = tuple[WelfordState, tuple[Fault, ...]]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -40,18 +42,29 @@ class Precision(msgspec.Struct, frozen=True, kw_only=True):
         return qmc.Sobol(dimensions, scramble=True, bits=64, rng=rng(content_hash(Precision), self.seed, replicate, *key)).random_base2(self.power)
 
 
-class Estimate(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True, eq=False):  # ruff: ignore[non-pep695-generic-class]
-    """Estimated value with replicate standard error."""
+class Estimate[T](msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Estimated value with replicate standard error of the mean accumulated via streaming Welford."""
 
-    value: _T_co
+    value: T
     standard_error: NDArray[numpy.float64]
     precision: Precision
-    replicates: NDArray[numpy.float64]
+    replicates: NDArray[numpy.float64] | None = None
+
+    @staticmethod
+    def streamed(observations: Iterable[NDArray[numpy.float64]], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
+        """Accumulates replicate mean and standard error of the mean in O(1) working memory via Welford's online algorithm."""
+        count, mean, m2 = reduce(welford_step, observations, (0, None, None))
+        if mean is None or m2 is None or count < 2:
+            message = f"Estimate.streamed requires at least 2 observations, received {count}"
+            raise ValueError(message)
+        sem = numpy.sqrt(numpy.maximum(m2 / ((count - 1) * count), 0.0))
+        return Estimate(value=mean, standard_error=numpy.asarray(sem, dtype=numpy.float64), precision=precision)
 
     @staticmethod
     def of(replicates: NDArray[numpy.float64], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
-        """Returns replicate mean and standard error of the mean."""
-        return Estimate(value=numpy.asarray(numpy.mean(replicates, axis=0)), standard_error=numpy.asarray(sem(replicates, axis=0)), precision=precision, replicates=replicates)
+        """Returns replicate mean and standard error of the mean over an existing replicate stack."""
+        streamed = Estimate.streamed(replicates, precision)
+        return Estimate(value=streamed.value, standard_error=streamed.standard_error, precision=precision, replicates=replicates)
 
     def holding[U](self, value: U) -> "Estimate[U]":
         """Returns same statistics over another value."""
@@ -105,7 +118,7 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def integrated(self, raster: Raster, *, precision: Precision, stream: int = 0, paint: Callable[[float], float] = float) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-        """Estimates mean disc coverage and covered `paint` tone over each pixel of `raster`, each disc's Sobol net rotated by its own draws.
+        """Estimates mean disc coverage and covered `paint` tone over each pixel of `raster` using streaming Welford accumulation.
 
         Returns:
             `(rows, columns, 2)` coverage and covered paint, or `FAILED` fault.
@@ -134,7 +147,7 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
                 numpy.add.at(sums, (rows * width + columns)[inside], masses[inside])
                 return sums.reshape(height, width, 2)
 
-            return Estimate.of(numpy.stack([replicated(replicate) for replicate in range(precision.replicates)]), precision)
+            return Estimate.streamed((replicated(replicate) for replicate in range(precision.replicates)), precision)
 
         return computed().map_error(partial(Fault.of, Reason.FAILED, self))
 
@@ -146,6 +159,41 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def welford_step(state: WelfordState, observation: NDArray[numpy.float64]) -> WelfordState:
+    """Advances one streaming Welford mean and M2 observation in place over two float64 buffers."""
+    count, mean, m2 = state
+    sample = numpy.asarray(observation, dtype=numpy.float64)
+    next_count = count + 1
+    if mean is None or m2 is None:
+        return (next_count, sample.copy(), numpy.zeros_like(sample, dtype=numpy.float64))
+    delta = sample - mean
+    mean += delta / next_count
+    m2 += delta * (sample - mean)
+    return (next_count, mean, m2)
+
+
+def stream_outcomes(observations: Iterable[Outcome[NDArray[numpy.float64]]], precision: Precision) -> Outcome[Estimate[NDArray[numpy.float64]]]:
+    """Streams fallible replicate observations through Welford online mean/variance, retaining all faults in order without stacking replicates."""
+
+    def fold(state: StreamState, result: Outcome[NDArray[numpy.float64]]) -> StreamState:
+        welford, faults = state
+        match result:
+            case Error(errs):
+                return (welford, (*faults, *errs))
+            case Ok(sample):
+                return (welford, faults) if faults else (welford_step(welford, sample), faults)
+
+    (count, mean, m2), faults = reduce(fold, observations, ((0, None, None), ()))
+    match faults:
+        case (head, *rest):
+            return Error((head, *rest))
+        case _:
+            if mean is None or m2 is None or count < 2:
+                return Error(Fault.of(Reason.FAILED, precision, f"requires at least 2 replicates, got {count}"))
+            sem = numpy.sqrt(numpy.maximum(m2 / ((count - 1) * count), 0.0))
+            return Ok(Estimate(value=mean, standard_error=numpy.asarray(sem, dtype=numpy.float64), precision=precision))
 
 
 def placement[V: Arithmetic](
@@ -182,7 +230,7 @@ def placement[V: Arithmetic](
 def integrated(
     request: msgspec.Struct, field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], bounds: tuple[tuple[float, ...], tuple[float, ...]], *, precision: Precision
 ) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-    """Estimates a positive rectangular field integral with replicate standard error."""
+    """Estimates a positive rectangular field integral with streaming Welford replicate standard error."""
     lower, upper = numpy.asarray(bounds, dtype=numpy.float64)
     width = upper - lower
     volume = numpy.prod(width)
@@ -192,14 +240,17 @@ def integrated(
     def averaged(values: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         return numpy.asarray(numpy.mean(values, axis=0) * volume)
 
-    return accumulated(
-        field(lower + width * precision.points(len(lower), replicate)).bind(lambda values: averaged(values).map_error(partial(Fault.of, Reason.FAILED, request)))
-        for replicate in range(precision.replicates)
-    ).map(lambda values: Estimate.of(numpy.stack(values), precision))
+    return stream_outcomes(
+        (
+            field(lower + width * precision.points(len(lower), replicate)).bind(lambda values: averaged(values).map_error(partial(Fault.of, Reason.FAILED, request)))
+            for replicate in range(precision.replicates)
+        ),
+        precision,
+    )
 
 
 def footprint(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], raster: Raster, precision: Precision) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-    """Estimates the mean of `field`, read at `(points, 2)` global positions as `(points, channels)`, over each pixel's square footprint.
+    """Estimates the mean of `field`, read at `(points, 2)` global positions as `(points, channels)`, over each pixel's square footprint via streaming Welford.
 
     Returns:
         `(rows, columns, channels)` footprint means with replicate error, or the field's faults.
@@ -212,9 +263,7 @@ def footprint(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.fl
             lambda rows: numpy.stack(rows, dtype=numpy.float64)
         )
 
-    return accumulated(replicated(precision.points(2, replicate)) for replicate in range(precision.replicates)).map(
-        lambda replicates: Estimate.of(numpy.stack(replicates, dtype=numpy.float64), precision)
-    )
+    return stream_outcomes((replicated(precision.points(2, replicate)) for replicate in range(precision.replicates)), precision)
 
 
 def transmitted(gains: NDArray[numpy.float64], coverage: NDArray[numpy.float64]) -> NDArray[numpy.float64]:

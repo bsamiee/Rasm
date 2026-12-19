@@ -1,6 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using BitFaster.Caching;
-using BitFaster.Caching.Atomic;
 using BitFaster.Caching.Lru;
 using NodaTime;
 
@@ -10,94 +10,581 @@ namespace Rasm.Data;
 
 internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duration> defaultExpiry, FavorWarmPartition fallback, Map<string, FavorWarmPartition> capacities)
     : StoreInterpreter(now) {
+    private static readonly TimeSpan s_horizonSpan = ComputeHorizonSpan();
+    private static readonly NodaTime.Duration s_horizonDuration = NodaTime.Duration.FromTimeSpan(s_horizonSpan);
+    private static readonly BitFaster.Caching.Duration s_horizon = BitFaster.Caching.Duration.FromTimeSpan(s_horizonSpan);
+
     private readonly AtomHashMap<string, Region> _regions = AtomHashMap<string, Region>();
 
     protected internal override StoreCapabilities Capabilities => StoreCapabilities.Cache | StoreCapabilities.LocalCache;
 
+    public override ValueTask DisposeAsync() {
+        foreach (Region region in _regions.Values)
+            region.Dispose();
+        _regions.Clear();
+        return base.DisposeAsync();
+    }
+
+    protected internal override Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TKey, TValue>(string region, TKey key, bool allowStale)
+        => IO.lift(() => _regions.Find(region))
+            .Bind(found => found.Match<IO<CacheLookup<TValue>>>(
+                Some: held => held is Region<TKey, TValue> typed
+                    ? typed.Lookup(key, Now)
+                    : IO.fail<CacheLookup<TValue>>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))),
+                None: static () => IO.pure<CacheLookup<TValue>>(new CacheLookup<TValue>.Miss())))
+            .Map(IO.pure);
+
+    protected internal override Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TValue>(string region, string key, StoreCodec<TValue> codec, bool allowStale)
+        => LookupCache<string, TValue>(region, key, allowStale);
+
     protected internal override Fin<IO<IO<TValue>>> GetOrAdd<TKey, TValue>(string region, TKey key, Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy)
-        => Fault.Unless(
-                policy.ForAll(static held => held is {
-                    FailSafeMax.IsNone: true, SoftTimeout.IsNone: true, HardTimeout.IsNone: true, Jitter.IsNone: true, EagerRefresh.IsNone: true,
-                }),
-                DataReason.Unsupported,
-                (Engine: typeof(MemoryInterpreter), Region: region, Policy: policy))
-            .Map(_ => IO.lift(() => _regions.FindOrAdd(region, () => new Region<TKey, TValue>(region, capacities.Find(region).IfNone(fallback))))
-                .Bind(held => held is Region<TKey, TValue> typed
-                    ? typed.GetOrAdd(key, factory, Now, policy, defaultExpiry)
-                    : IO.fail<TValue>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))))
+        => SupportedPolicy(region, policy)
+            .Map(_ => ResolvedRegion<TKey, TValue>(region)
+                .Bind(typed => typed.GetOrAdd(key, factory, Now, policy, defaultExpiry))
                 .Map(IO.pure));
 
     protected internal override Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec,
         Option<CacheEntryPolicy> policy) => GetOrAdd(region, key, factory, policy);
 
+    protected internal override Fin<IO<IO<Unit>>> SetCache<TKey, TValue>(string region, TKey key, TValue value, Option<CacheEntryPolicy> policy)
+        => SupportedPolicy(region, policy)
+            .Map(_ => ResolvedRegion<TKey, TValue>(region)
+                .Bind(typed => typed.Set(key, value, Now, policy, defaultExpiry))
+                .Map(IO.pure));
+
+    protected internal override Fin<IO<IO<Unit>>> SetCache<TValue>(string region, string key, TValue value, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy)
+        => SetCache(region, key, value, policy);
+
     protected internal override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Evict(region, key);
 
-    protected internal override Fin<IO<IO<Unit>>> Evict<TKey>(string region, TKey key) => Changed(region, (held, _) => held.Evict(key));
+    protected internal override Fin<IO<IO<Unit>>> Evict<TKey>(string region, TKey key) => RemoveCache(region, key, CacheRemoval.Evict);
 
-    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Changed(region, (held, at) => held.EvictTag(tag, at));
+    protected internal override Fin<IO<IO<Unit>>> RemoveCacheKey(string region, string key, CacheRemoval mode) => RemoveCache(region, key, mode);
+
+    protected internal override Fin<IO<IO<Unit>>> RemoveCache<TKey>(string region, TKey key, CacheRemoval mode)
+        => mode switch {
+            CacheRemoval.Expire => Fault.Of(DataReason.Unsupported, (Engine: typeof(MemoryInterpreter), Region: region, Mode: mode)),
+            CacheRemoval.Evict => Changed(region, (held, _) => held.Remove(key, cancelRunning: false)),
+            CacheRemoval.Remove => Changed(region, (held, _) => held.Remove(key, cancelRunning: true)),
+        };
+
+    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Changed(region, (held, _) => held.EvictTags([tag]));
+
+    protected internal override Fin<IO<IO<Unit>>> EvictTags(string region, Seq<string> tags)
+        => tags.IsEmpty ? IO.pure(IO.pure(unit)) : Changed(region, (held, _) => held.EvictTags(tags));
 
     protected internal override Fin<IO<IO<Unit>>> Retain<TKey>(string region, Func<TKey, bool> keep) => Changed(region, (held, at) => held.Retain(keep, at));
+
+    private static Fin<Unit> SupportedPolicy(string region, Option<CacheEntryPolicy> policy)
+        => Fault.Unless(
+            policy.ForAll(static held => held is {
+                FailSafeMax.IsNone: true,
+                FailSafeThrottle.IsNone: true,
+                SoftTimeout.IsNone: true,
+                HardTimeout.IsNone: true,
+                Jitter.IsNone: true,
+                EagerRefresh.IsNone: true,
+                Size.IsNone: true,
+            }),
+            DataReason.Unsupported,
+            (Engine: typeof(MemoryInterpreter), Region: region, Policy: policy));
+
+    private IO<Region<TKey, TValue>> ResolvedRegion<TKey, TValue>(string region) where TKey : notnull
+        => IO.lift(() => _regions.FindOrAdd(region, () => new Region<TKey, TValue>(region, capacities.Find(region).IfNone(fallback))))
+            .Bind(held => held is Region<TKey, TValue> typed
+                ? IO.pure(typed)
+                : IO.fail<Region<TKey, TValue>>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))));
 
     private Fin<IO<IO<Unit>>> Changed(string region, Func<Region, Instant, Fin<Unit>> change)
         => Now.Bind(at => IO.lift(() => _regions.Find(region).Map(held => change(held, at)).IfNone(unit))).Map(IO.pure);
 
-    private abstract class Region {
-        internal abstract Fin<Unit> Evict<TKey>(TKey key);
+    private static TimeSpan ComputeHorizonSpan() {
+        BitFaster.Caching.Duration zero = BitFaster.Caching.Duration.FromMilliseconds(0);
+        BitFaster.Caching.Duration epoch = BitFaster.Caching.Duration.SinceEpoch();
+        TimeSpan span = TimeSpan.FromTicks(OperatingSystem.IsMacOS() ? 92_233_720_368_547_760L / 4L : TimeSpan.MaxValue.Ticks / 4L);
+        while (span > TimeSpan.FromDays(1)) {
+            BitFaster.Caching.Duration candidate = BitFaster.Caching.Duration.FromTimeSpan(span);
+            if (candidate > zero && epoch + candidate > epoch)
+                return span;
+            span = TimeSpan.FromTicks(span.Ticks / 2L);
+        }
+
+        return span;
+    }
+
+    private static BitFaster.Caching.Duration ToBitFaster(NodaTime.Duration span)
+        => span >= s_horizonDuration ? s_horizon : BitFaster.Caching.Duration.FromTimeSpan(span.ToTimeSpan());
+
+    private abstract class Region : IDisposable {
+        internal abstract Fin<Unit> Remove<TKey>(TKey key, bool cancelRunning);
 
         internal abstract Fin<Unit> Retain<TKey>(Func<TKey, bool> keep, Instant at);
 
-        internal abstract Fin<Unit> EvictTag(string tag, Instant at);
+        internal abstract Fin<Unit> EvictTags(Seq<string> tags);
+
+        public abstract void Dispose();
     }
 
-    private sealed class Region<TKey, TValue>(string name, ICapacityPartition capacity) : Region where TKey : notnull {
-        private readonly ICache<TKey, Entry> _entries = new ConcurrentLruBuilder<TKey, Entry>().WithCapacity(capacity).Build();
+    private sealed class Region<TKey, TValue> : Region where TKey : notnull {
+        private readonly string _name;
+        private readonly ICache<TKey, Entry> _entries;
+        private readonly Lock _indexGate = new();
+        private readonly Dictionary<string, Dictionary<TKey, Entry>> _tagMembers = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, long> _tagEpochs = new(StringComparer.Ordinal);
+        private long _nextId;
+        private long _generation;
 
-        internal override Fin<Unit> Evict<TOther>(TOther key)
-            => key is TKey held ? ignore(_entries.TryRemove(held)) : Fault.Of(DataReason.Invalid, (Region: name, Key: typeof(TOther), Held: typeof(TKey)));
+        internal Region(string name, ICapacityPartition capacity) {
+            _name = name;
+            _entries = new ConcurrentLruBuilder<TKey, Entry>()
+                .WithCapacity(capacity)
+                .WithExpireAfter(new EntryExpiry())
+                .WithMetrics()
+                .Build();
+            if (_entries.Events.HasValue) {
+                _entries.Events.Value.ItemRemoved += OnItemRemoved;
+                _entries.Events.Value.ItemUpdated += OnItemUpdated;
+            }
+        }
 
-        internal override Fin<Unit> Retain<TOther>(Func<TOther, bool> keep, Instant at)
-            => keep is Func<TKey, bool> typed ? Dropped(at, entry => !typed(entry.Key)) : Fault.Of(DataReason.Invalid, (Region: name, Key: typeof(TOther), Held: typeof(TKey)));
+        public override void Dispose() {
+            if (_entries.Events.HasValue) {
+                _entries.Events.Value.ItemRemoved -= OnItemRemoved;
+                _entries.Events.Value.ItemUpdated -= OnItemUpdated;
+            }
 
-        internal override Fin<Unit> EvictTag(string tag, Instant at) => Dropped(at, entry => entry.Value.Tags.Exists(held => string.Equals(held, tag, StringComparison.Ordinal)));
+            Seq<Entry> remaining = toSeq(_entries).Map(static pair => pair.Value).Strict();
+            _entries.Clear();
+            lock (_indexGate)
+                _tagMembers.Clear();
+            remaining.Iter(static entry => entry.Invalidate(cancelRunning: true));
+        }
+
+        internal IO<CacheLookup<TValue>> Lookup(TKey key, IO<Instant> now)
+            => now.Map(at => {
+                if (!_entries.TryGet(key, out Entry? current))
+                    return new CacheLookup<TValue>.Miss();
+                if (current.IsStale(at, _tagEpochs)) {
+                    EvictExact(key, current, cancelRunning: false);
+                    return new CacheLookup<TValue>.Miss();
+                }
+
+                return current.Stored.Match<CacheLookup<TValue>>(
+                    Some: static held => new CacheLookup<TValue>.Fresh(held.Value),
+                    None: static () => new CacheLookup<TValue>.Miss());
+            });
+
+        internal IO<Unit> Set(TKey key, TValue value, IO<Instant> now, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
+            => now.Map(at => {
+                Option<NodaTime.Duration> lifetime = policy.Bind(static stated => stated.Expiry) || defaultExpiry;
+                ImmutableArray<string> tags = NormalizedTags(policy);
+                lock (_indexGate) {
+                    long generation = Interlocked.Increment(ref _generation);
+                    Entry entry = new(Interlocked.Increment(ref _nextId), generation, lifetime, tags, Some((value, at)));
+                    _entries.AddOrUpdate(key, entry);
+                    RegisterTagsLocked(key, entry);
+                }
+
+                return unit;
+            });
 
         internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, IO<Instant> now, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
-            => now.Bind(at => IO.liftVAsync(async env => {
-                Entry entry = _entries.TryGet(key, out Entry? current) switch {
-                    true when !current.Expired(at) => current,
-                    true => ignore(_entries.TryRemove(KeyValuePair.Create(key, current))).Return(Added()),
-                    false => Added(),
-                };
+            => IO.liftVAsync(async env => {
+                Instant at = await now.RunAsync(env).ConfigureAwait(false);
+                while (true) {
+                    env.Token.ThrowIfCancellationRequested();
+                    if (_entries.TryGet(key, out Entry? current)) {
+                        if (current.IsStale(at, _tagEpochs)) {
+                            EvictExact(key, current, cancelRunning: false);
+                            continue;
+                        }
 
-                ValueTask<(TValue Value, Instant StoredAt)> pending = entry.Value.GetValueAsync(
-                    key,
-                    static (held, load) => IO.lift(load.Factory)
-                        .Flatten()
-                        .Bind(value => load.Now.Map(storedAt => (Value: value, StoredAt: storedAt)))
-                        .IfFail(error => {
-                            _ = load.Entries.TryRemove(KeyValuePair.Create(held, load.Entry));
-                            return IO.fail<(TValue Value, Instant StoredAt)>(error);
-                        })
-                        .RunAsync(CancellationToken.None)
-                        .AsTask(),
-                    (Entries: _entries, Entry: entry, Factory: factory, Now: now));
-                ValueTask<(TValue Value, Instant StoredAt)> waiting = pending.IsCompletedSuccessfully ? pending : new(pending.AsTask().WaitAsync(env.Token));
-                return (await waiting.ConfigureAwait(false)).Value;
+                        if (current.Stored.Match<Outcome>(Some: static held => new Outcome.Value(held.Value), None: static () => new Outcome.Retry())
+                            is Outcome.Value { Held: var cached })
+                            return cached;
 
-                Entry Added()
-                    => _entries.GetOrAdd(key, static (_, spec) => new Entry(
-                        spec.Policy.Bind(static stated => stated.Expiry) || spec.DefaultExpiry, spec.Policy.ToSeq().Bind(static stated => stated.Tags)),
-                        (Policy: policy, DefaultExpiry: defaultExpiry));
-            }));
+                        if (await AwaitExistingAsync(key, current, factory, now, env).ConfigureAwait(false) is Outcome.Value { Held: var awaited })
+                            return awaited;
 
-        private Unit Dropped(Instant at, Func<KeyValuePair<TKey, Entry>, bool> spent)
-            => toSeq(_entries).Filter(entry => entry.Value.Expired(at) || spent(entry)).Strict().Iter(entry => ignore(_entries.TryRemove(entry)));
+                        EvictExact(key, current, cancelRunning: false);
+                        continue;
+                    }
 
-        private sealed class Entry(Option<NodaTime.Duration> lifetime, Seq<string> tags) {
-            internal AsyncAtomicFactory<TKey, (TValue Value, Instant StoredAt)> Value { get; } = new();
+                    Option<NodaTime.Duration> lifetime = policy.Bind(static stated => stated.Expiry) || defaultExpiry;
+                    long startGeneration = Volatile.Read(ref _generation);
+                    Entry candidate = new(Interlocked.Increment(ref _nextId), startGeneration, lifetime, NormalizedTags(policy), None);
+                    Entry winner = _entries.GetOrAdd(key, static (_, pending) => pending, candidate);
+                    if (!ReferenceEquals(winner, candidate)) {
+                        candidate.Invalidate(cancelRunning: true);
+                        continue;
+                    }
 
-            internal bool Expired(Instant at) => lifetime.Exists(span => Value.IsValueCreated && at - Value.ValueIfCreated.StoredAt >= span);
+                    bool registered;
+                    lock (_indexGate) {
+                        registered = !candidate.IsInvalidated && !candidate.IsTagInvalidated(_tagEpochs);
+                        if (registered)
+                            RegisterTagsLocked(key, candidate);
+                    }
 
-            internal Seq<string> Tags { get; } = tags;
+                    if (!registered) {
+                        EvictExact(key, candidate, cancelRunning: true);
+                        continue;
+                    }
+
+                    if (await AwaitExistingAsync(key, candidate, factory, now, env).ConfigureAwait(false) is Outcome.Value { Held: var computed })
+                        return computed;
+
+                    EvictExact(key, candidate, cancelRunning: false);
+                }
+            });
+
+        internal override Fin<Unit> Remove<TOther>(TOther key, bool cancelRunning) {
+            if (key is not TKey held)
+                return Fault.Of(DataReason.Invalid, (Region: _name, Key: typeof(TOther), Held: typeof(TKey)));
+            Entry? removed;
+            lock (_indexGate) {
+                _ = Interlocked.Increment(ref _generation);
+                if (!_entries.TryRemove(held, out removed))
+                    return unit;
+                UnregisterTagsLocked(held, removed);
+            }
+
+            removed.Invalidate(cancelRunning);
+            return unit;
+        }
+
+        internal override Fin<Unit> Retain<TOther>(Func<TOther, bool> keep, Instant at) {
+            if (keep is not Func<TKey, bool> typed)
+                return Fault.Of(DataReason.Invalid, (Region: _name, Key: typeof(TOther), Held: typeof(TKey)));
+            Seq<KeyValuePair<TKey, Entry>> victims = toSeq(_entries)
+                .Filter(entry => entry.Value.IsStale(at, _tagEpochs) || !typed(entry.Key))
+                .Strict();
+            victims.Iter(pair => EvictExact(pair.Key, pair.Value, cancelRunning: false));
+            return unit;
+        }
+
+        internal override Fin<Unit> EvictTags(Seq<string> tags) {
+            List<(TKey Key, Entry Entry)> victims = [];
+            lock (_indexGate) {
+                long invalidation = Interlocked.Increment(ref _generation);
+                foreach (string tag in tags) {
+                    _tagEpochs[tag] = invalidation;
+                    if (_tagMembers.Remove(tag, out Dictionary<TKey, Entry>? members)) {
+                        foreach (KeyValuePair<TKey, Entry> member in members)
+                            victims.Add((member.Key, member.Value));
+                    }
+                }
+            }
+
+            foreach ((TKey key, Entry entry) in victims) {
+                entry.Invalidate(cancelRunning: false);
+                _ = _entries.TryRemove(KeyValuePair.Create(key, entry));
+                UnregisterTags(key, entry);
+            }
+
+            return unit;
+        }
+
+        private async ValueTask<Outcome> AwaitExistingAsync(TKey key, Entry entry, Func<IO<TValue>> factory, IO<Instant> now, EnvIO env) {
+            return entry.Join() switch {
+                JoinOutcome.Immediate { Held: var immediate } => new Outcome.Value(immediate),
+                JoinOutcome.Retry => new Outcome.Retry(),
+                JoinOutcome.Starter { Sink: var sink, FillToken: var fillToken } => await WaitJoinedAsync(StartFill(fillToken, sink)).ConfigureAwait(false),
+                JoinOutcome.Follower { Task: var running } => await WaitJoinedAsync(running).ConfigureAwait(false),
+            };
+
+            Task<(TValue Value, Instant StoredAt)> StartFill(CancellationToken fillToken, TaskCompletionSource<(TValue Value, Instant StoredAt)> sink) {
+                _ = RunFillAsync(fillToken, sink);
+                return sink.Task;
+            }
+
+            async ValueTask<Outcome> WaitJoinedAsync(Task<(TValue Value, Instant StoredAt)> running) {
+                try {
+                    (TValue value, _) = await running.WaitAsync(env.Token).ConfigureAwait(false);
+                    return new Outcome.Value(value);
+                } finally {
+                    if (entry.Leave())
+                        EvictExact(key, entry, cancelRunning: false);
+                }
+            }
+
+            async Task RunFillAsync(CancellationToken fillToken, TaskCompletionSource<(TValue Value, Instant StoredAt)> sink) {
+                try {
+                    using EnvIO scope = EnvIO.New(token: fillToken, syncContext: env.SyncContext);
+                    TValue value = await IO.lift(factory).Flatten().RunAsync(scope).ConfigureAwait(false);
+                    Instant storedAt = await now.RunAsync(scope).ConfigureAwait(false);
+                    bool keep;
+                    lock (_indexGate) {
+                        keep = !entry.IsInvalidated && !entry.IsTagInvalidated(_tagEpochs);
+                        if (keep)
+                            entry.Complete(value, storedAt);
+                        else {
+                            entry.Invalidate(cancelRunning: false);
+                            UnregisterTagsLocked(key, entry);
+                        }
+                    }
+
+                    if (keep)
+                        _ = _entries.TryGet(key, out _);
+                    else
+                        _ = _entries.TryRemove(KeyValuePair.Create(key, entry));
+
+                    _ = sink.TrySetResult((value, storedAt));
+                } catch (OperationCanceledException canceled) when (fillToken.IsCancellationRequested) {
+                    EvictExact(key, entry, cancelRunning: false);
+                    _ = sink.TrySetCanceled(canceled.CancellationToken);
+                } catch (Exception thrown) {
+                    EvictExact(key, entry, cancelRunning: false);
+                    _ = sink.TrySetException(thrown);
+                } finally {
+                    entry.ReleaseFill();
+                }
+            }
+        }
+
+        private void EvictExact(TKey key, Entry entry, bool cancelRunning) {
+            entry.Invalidate(cancelRunning);
+            _ = _entries.TryRemove(KeyValuePair.Create(key, entry));
+            UnregisterTags(key, entry);
+        }
+
+        private void OnItemRemoved(object? sender, ItemRemovedEventArgs<TKey, Entry> args) {
+            if (args.Value is not { } entry)
+                return;
+            UnregisterTags(args.Key, entry);
+            entry.Invalidate(cancelRunning: false);
+        }
+
+        private void OnItemUpdated(object? sender, ItemUpdatedEventArgs<TKey, Entry> args) {
+            if (args.OldValue is not { } oldEntry || oldEntry.Id == args.NewValue?.Id)
+                return;
+            UnregisterTags(args.Key, oldEntry);
+            oldEntry.Invalidate(cancelRunning: false);
+        }
+
+        private void RegisterTagsLocked(TKey key, Entry entry) {
+            foreach (string tag in entry.Tags) {
+                if (!_tagMembers.TryGetValue(tag, out Dictionary<TKey, Entry>? members)) {
+                    members = [];
+                    _tagMembers[tag] = members;
+                }
+
+                members[key] = entry;
+            }
+        }
+
+        private void UnregisterTags(TKey key, Entry entry) {
+            if (entry.Tags.IsEmpty)
+                return;
+            lock (_indexGate)
+                UnregisterTagsLocked(key, entry);
+        }
+
+        private void UnregisterTagsLocked(TKey key, Entry entry) {
+            foreach (string tag in entry.Tags) {
+                if (_tagMembers.TryGetValue(tag, out Dictionary<TKey, Entry>? members)
+                    && members.TryGetValue(key, out Entry? current)
+                    && current.Id == entry.Id) {
+                    _ = members.Remove(key);
+                    if (members.Count is 0)
+                        _ = _tagMembers.Remove(tag);
+                }
+            }
+        }
+
+        private static ImmutableArray<string> NormalizedTags(Option<CacheEntryPolicy> policy)
+            => policy.Match<ImmutableArray<string>>(
+                Some: static stated => stated.Tags.IsEmpty ? [] : [.. stated.Tags.Distinct(StringComparer.Ordinal)],
+                None: static () => []);
+
+        private closed record Outcome {
+            internal sealed record Value(TValue Held) : Outcome;
+
+            internal sealed record Retry : Outcome;
+        }
+
+        private closed record JoinOutcome {
+            internal sealed record Immediate(TValue Held) : JoinOutcome;
+
+            internal sealed record Starter(TaskCompletionSource<(TValue Value, Instant StoredAt)> Sink, CancellationToken FillToken) : JoinOutcome;
+
+            internal sealed record Follower(Task<(TValue Value, Instant StoredAt)> Task) : JoinOutcome;
+
+            internal sealed record Retry : JoinOutcome;
+        }
+
+        private sealed class EntryExpiry : IExpiryCalculator<TKey, Entry> {
+            public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, Entry value) => value.WallRemaining() ?? s_horizon;
+
+            public BitFaster.Caching.Duration GetExpireAfterRead(TKey key, Entry value, BitFaster.Caching.Duration current) => value.WallRemaining() ?? s_horizon;
+
+            public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, Entry value, BitFaster.Caching.Duration current) => value.WallRemaining() ?? s_horizon;
+        }
+
+        private sealed record WallDeadline(BitFaster.Caching.Duration ExpiresAt);
+
+        private sealed class Entry {
+            private readonly Lock _gate = new();
+            private readonly Option<NodaTime.Duration> _lifetime;
+            private readonly long _startGeneration;
+            private CancellationTokenSource? _cts;
+            private TaskCompletionSource<(TValue Value, Instant StoredAt)>? _pending;
+            private Option<(TValue Value, Instant StoredAt)> _stored;
+            private WallDeadline? _wallDeadline;
+            private int _waiters;
+            private int _canceling;
+            private bool _invalidated;
+            private bool _finished;
+
+            internal Entry(long id, long startGeneration, Option<NodaTime.Duration> lifetime, ImmutableArray<string> tags, Option<(TValue Value, Instant StoredAt)> stored) {
+                Id = id;
+                _startGeneration = startGeneration;
+                _lifetime = lifetime;
+                Tags = tags;
+                _stored = stored;
+                _finished = stored.IsSome;
+                _cts = stored.IsSome ? null : new CancellationTokenSource();
+                _wallDeadline = stored.IsSome
+                    ? lifetime.Map(static span => new WallDeadline(BitFaster.Caching.Duration.SinceEpoch() + ToBitFaster(span))).ValueUnsafe()
+                    : null;
+            }
+
+            internal long Id { get; }
+
+            internal ImmutableArray<string> Tags { get; }
+
+            internal bool IsInvalidated => Volatile.Read(ref _invalidated);
+
+            internal Option<(TValue Value, Instant StoredAt)> Stored {
+                get {
+                    lock (_gate)
+                        return _stored;
+                }
+            }
+
+            internal bool IsStale(Instant at, ConcurrentDictionary<string, long> tagEpochs)
+                => IsInvalidated || _lifetime.Exists(span => Stored.Exists(held => at - held.StoredAt >= span)) || IsTagInvalidated(tagEpochs);
+
+            internal bool IsTagInvalidated(ConcurrentDictionary<string, long> tagEpochs) {
+                if (Tags.IsEmpty)
+                    return false;
+                foreach (string tag in Tags) {
+                    if (tagEpochs.TryGetValue(tag, out long invalidatedAt) && invalidatedAt > _startGeneration)
+                        return true;
+                }
+
+                return false;
+            }
+
+            internal BitFaster.Caching.Duration? WallRemaining() {
+                if (Volatile.Read(ref _wallDeadline) is not { } deadline)
+                    return null;
+                BitFaster.Caching.Duration now = BitFaster.Caching.Duration.SinceEpoch();
+                return deadline.ExpiresAt > now ? deadline.ExpiresAt - now : BitFaster.Caching.Duration.FromMilliseconds(0);
+            }
+
+            internal void Complete(TValue value, Instant storedAt) {
+                WallDeadline? deadline = _lifetime
+                    .Map(static span => new WallDeadline(BitFaster.Caching.Duration.SinceEpoch() + ToBitFaster(span)))
+                    .ValueUnsafe();
+                lock (_gate)
+                    _stored = Some((value, storedAt));
+                Volatile.Write(ref _wallDeadline, deadline);
+            }
+
+            internal JoinOutcome Join() {
+                lock (_gate) {
+                    if (_invalidated)
+                        return new JoinOutcome.Retry();
+                    if (_stored.IsSome)
+                        return _stored.Match<JoinOutcome>(
+                            Some: static held => new JoinOutcome.Immediate(held.Value),
+                            None: static () => new JoinOutcome.Retry());
+                    if (_cts is null)
+                        return new JoinOutcome.Retry();
+                    _waiters++;
+                    if (_pending is null) {
+                        _pending = new TaskCompletionSource<(TValue Value, Instant StoredAt)>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        return new JoinOutcome.Starter(_pending, _cts.Token);
+                    }
+
+                    return new JoinOutcome.Follower(_pending.Task);
+                }
+            }
+
+            internal bool Leave() {
+                CancellationTokenSource? toCancel = null;
+                bool orphaned = false;
+                lock (_gate) {
+                    if (_waiters > 0)
+                        _waiters--;
+                    if (_waiters is 0 && !_finished) {
+                        Volatile.Write(ref _invalidated, value: true);
+                        if (_cts is not null) {
+                            _canceling++;
+                            toCancel = _cts;
+                        }
+
+                        orphaned = true;
+                    }
+                }
+
+                CancelAndRelease(toCancel);
+                return orphaned;
+            }
+
+            internal void Invalidate(bool cancelRunning) {
+                CancellationTokenSource? toCancel = null;
+                CancellationTokenSource? toDispose = null;
+                lock (_gate) {
+                    Volatile.Write(ref _invalidated, value: true);
+                    if (_pending is null && _cts is not null) {
+                        _finished = true;
+                        if (_canceling is 0) {
+                            toDispose = _cts;
+                            _cts = null;
+                        }
+                    } else if (cancelRunning && !_finished && _cts is not null) {
+                        _canceling++;
+                        toCancel = _cts;
+                    }
+                }
+
+                CancelAndRelease(toCancel);
+                toDispose?.Dispose();
+            }
+
+            internal void ReleaseFill() {
+                CancellationTokenSource? toDispose = null;
+                lock (_gate) {
+                    _finished = true;
+                    if (_canceling is 0) {
+                        toDispose = _cts;
+                        _cts = null;
+                    }
+                }
+
+                toDispose?.Dispose();
+            }
+
+            private void CancelAndRelease(CancellationTokenSource? target) {
+                if (target is null)
+                    return;
+                try {
+                    target.Cancel();
+                } finally {
+                    CancellationTokenSource? toDispose = null;
+                    lock (_gate) {
+                        _canceling--;
+                        if (_finished && _canceling is 0) {
+                            toDispose = _cts;
+                            _cts = null;
+                        }
+                    }
+
+                    toDispose?.Dispose();
+                }
+            }
         }
     }
 }

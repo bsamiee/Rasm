@@ -12,6 +12,7 @@
 - Tests are written only at user request
 - Run `hk check` on changed files for formatting and file rules, and `nx affected -t <build|check|test>` or `nx <target> <project>` for compiler, analyzer, style, lint, and test results; never call `dotnet`, `cmake`, `cargo`, `swift`, `xcodebuild`, or `clang-tidy` directly on project code
 - Omit git hooks and local-equivalent CI lint, format, type, unit, or validation gates; keep CI strictly for remote hosts, deploys, and releases
+- Tests, benchmarks, and automation suites own their environment: pure decisions take supplied records, time, input, and preferences, and native behavior runs in a fixture owning its app, profile, HOME, document, or container, never the owner's desktop, input, accounts, or running apps
 
 ## [01]-[ARCHITECTURE]
 
@@ -20,11 +21,14 @@
 - Sibling components share one model and read shared dependencies from context in place of threading them inconsistently by argument
 - Unify repeated structures into higher-order abstractions and rebuild declaring modules with every consumer in one atomic step
 - Capability only grows: each operation, case, option, and setting stays reachable, read today or not, and half-built features get finished
+- Extracting product logic builds the general operation in the package owning the field, so the product keeps only the values it decides; moving product code with its names, numbers, and branches, or a package shaped around one product, is a shuffle
+- A requested look (weight, color, hover, line, motion, shader) is one value of a library degree carried down to the code that draws it, set by the product, with the earlier look kept reachable as another value
 
 [DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, full API depth over shallow wrappers:
 - Close dependency gaps with a package, package configuration, a newer release, or a typed decode at the boundary, never a copy of external types
 - Target the newest package, host, and language release, prereleases included, an older release from memory is a defect
 - Reference a package directly in every project that names its types, a transitive reference supplies no global using, alias, or analyzer
+- A claimed host or SDK limit cites the newest release's SDK, release notes, or source, and the step on our side blocking it is fixed, never shipped as an approximation or a held-back pin
 
 [DERIVATION]: Values and behavior derive from the code, host, or package that already states them:
 - Decode boundary strings once into the typed value or union they stand for, never let a string decide behavior or rename strings in an enum

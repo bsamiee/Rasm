@@ -1,9 +1,9 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Grasshopper2.Animation;
 using Grasshopper2.Doc;
 using Grasshopper2.UI;
-using NodaTime;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
@@ -25,7 +25,7 @@ public sealed record AnimationTimeline {
     public double FrameRate { get; }
     public bool Cyclic { get; }
     public int ImageCount => Cyclic ? FrameCount - 1 : FrameCount;
-    public Duration PlaybackDuration => Duration.FromSeconds(ImageCount / FrameRate);
+    public NodaTime.Duration PlaybackDuration => NodaTime.Duration.FromSeconds(ImageCount / FrameRate);
 
     public static AnimationTimeline Of(Animation animation) => new(animation.Id, animation.FrameCount, animation.FrameRate, animation.Cyclic);
 
@@ -38,8 +38,8 @@ public sealed record AnimationTimeline {
 
     public Fin<AnimationFrame> At(int index) => Conversions.Within(index, ImageCount).Map(_ => Sample(index));
 
-    public Fin<AnimationFrame> At(Duration time)
-        => Fault.Unless(time >= Duration.Zero && time < PlaybackDuration, RhinoReason.OutOfRange, time)
+    public Fin<AnimationFrame> At(NodaTime.Duration time)
+        => Fault.Unless(time >= NodaTime.Duration.Zero && time < PlaybackDuration, RhinoReason.OutOfRange, time)
             .Map(_ => int.Min(ImageCount - 1, (int)double.Ceiling(time.TotalSeconds * FrameRate)))
             .Map(Sample).Map(frame => frame.Time <= time ? frame : Sample(frame.Index - 1));
 
@@ -56,8 +56,8 @@ public sealed record AnimationFrame {
     public int ImageCount => Timeline.ImageCount;
     public double FrameRate => Timeline.FrameRate;
     public double Progress => Index / (FrameCount - 1d);
-    public Duration Time => Duration.FromSeconds(Index / FrameRate);
-    public Duration PlaybackDuration => Timeline.PlaybackDuration;
+    public NodaTime.Duration Time => NodaTime.Duration.FromSeconds(Index / FrameRate);
+    public NodaTime.Duration PlaybackDuration => Timeline.PlaybackDuration;
 
     public Fin<CameraView> Camera(CameraTrack track) => track.At(Progress);
 }
@@ -134,10 +134,10 @@ public static class Animations {
             select report).Bracket();
 
     public static IO<Unit> Evaluate(Document document, Animation animation, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> consume,
-        Range? frames = null, RhinoDoc? model = null, Seq<AnimationKey> keys = default)
+        System.Range? frames = null, RhinoDoc? model = null, Seq<AnimationKey> keys = default)
         => IO.lift(() => {
             Animation authored = GrasshopperIO.IO.Duplicate(animation);
-            (int start, int length) = (frames ?? Range.All).GetOffsetAndLength(authored.ImageCount);
+            (int start, int length) = (frames ?? System.Range.All).GetOffsetAndLength(authored.ImageCount);
             return (authored, start, length);
         }).OnMainThread.Bind(range => range.length is 0 ? unitIO : WithSnapshot(document, range.authored,
             evaluation => evaluation.Evaluate(Enumerable.Range(range.start, range.length), consume), model, keys));
@@ -187,7 +187,7 @@ public sealed class AnimationEvaluation {
         Seq<AnimationBinding> bindings = toSeq(animation.Bindings).Filter(static binding => binding.Enabled).Strict();
         ILookup<Guid, AnimationKey> keyed = keys.ToLookup(static key => key.ObjectId);
         return from unique in Conversions.Unique(bindings, static binding => binding.ObjectId)
-               from matched in Fault.Unless(keyed.All(group => unique.Exists(binding => binding.ObjectId == group.Key)), RhinoReason.Missing, animation.Id)
+               from matched in Fault.Unless(keyed.All(tracks => unique.Exists(binding => binding.ObjectId == tracks.Key)), RhinoReason.Missing, animation.Id)
                from tracks in unique.Traverse(binding => Track.Open(graph, timeline, binding, keyed[binding.ObjectId])).As()
                select new AnimationEvaluation(graph, timeline, model, mode, tracks.Strict(), serialize);
     }

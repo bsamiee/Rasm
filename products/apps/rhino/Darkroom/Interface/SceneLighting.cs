@@ -25,7 +25,7 @@ using Wacton.Unicolour;
 namespace Darkroom.Interface;
 
 internal static class SceneLighting {
-    internal static Command<DarkroomState> AimAtSample { get; } = Row.Run<DarkroomState>(Word("AimSample"), static room =>
+    internal static Command<DarkroomState> AimAtSample { get; } = Row.Run<DarkroomState>(Word(LocalText.Culture, "AimSample"), static room =>
         Picking(room, from sample in IO.lift(Sample(room).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
                       from lamp in Selected(room, aiming: true)
                       from changes in DocumentEvents.Diff(room.Document, sample.Stamp)
@@ -65,9 +65,7 @@ internal static class SceneLighting {
 
     internal static bool HasOlderPicture(DarkroomState room)
         => room.Picture.Frame.IsSome && room.Picture.Active.IsNone && (room.Picture.Changes.Scene &
-            (SceneInvalidation.Light | SceneInvalidation.Environment | SceneInvalidation.Sun | SceneInvalidation.Skylight)) != SceneInvalidation.None;
-
-    internal static string Word(string key) => DarkroomWords.Write(LocalText.Culture, $"SceneLight.{key}");
+            (SceneInvalidation.Light | SceneInvalidation.Environment | SceneInvalidation.Sun | SceneInvalidation.Skylight)) is not SceneInvalidation.None;
 
     internal static string Word(CultureInfo culture, string key) => DarkroomWords.Write(culture, $"SceneLight.{key}");
 
@@ -79,18 +77,21 @@ internal static class SceneLighting {
         => Picking(room, Manipulate(room.Document, lamp, label, locate));
 
     internal static IO<Unit> Change(DarkroomState room, LightState lamp, string key, Step<Light> change)
-        => Committed(room.Document, key, Lights.Edit(room.Document, lamp.Id, InStyle(lamp, change)));
+        => Committed(room.Document, key, Lights.Edit(room.Document, lamp.Id, change with {
+            Run = light => IO.lift(Fault.Unless(light.LightStyle == lamp.Spec.Shape.Style, RhinoReason.Mismatched, lamp.Id)) >> change.Run(light),
+            Holds = change.Holds.Map<Func<Light, bool>>(holds => light => light.LightStyle == lamp.Spec.Shape.Style && holds(light)),
+        }));
 
     internal static IO<Unit> Number(DarkroomState room, LightState lamp, string key, Scale scale, double initial, Func<double, Step<Light>> change)
-        => Picking(room, Prompt.Of(Word(key), new ValueRequest<double>(new Domain<double>.Measured(scale)) { Default = Some(initial) },
+        => Picking(room, Prompt.Of(Word(LocalText.Culture, key), new ValueRequest<double>(new Domain<double>.Measured(scale)) { Default = Some(initial) },
             entered => entered.GotDefault ? unitIO : Change(room, lamp, key, change(entered.Value))).Ask(room.Document));
 
     internal static IO<Unit> SetColor(DarkroomState room, LightState lamp, Color initial)
         => IO.lift(() => {
             Color color = initial;
-            return Rhino.UI.Dialogs.ShowColorDialog(ref color, includeButtonColors: false, dialogTitle: Word("Color")) ? Some(color) : None;
+            return Rhino.UI.Dialogs.ShowColorDialog(ref color, includeButtonColors: false, dialogTitle: Word(LocalText.Culture, "Color")) ? Some(color) : None;
         }).OnMainThread.Bind(chosen => chosen.Map(color => Change(room, lamp, "Color",
-            Step.Set(static light => light.Diffuse, static (light, diffuse) => light.Diffuse = diffuse, color))).IfNone(unitIO));
+            Step.Set(static (Light light) => light.Diffuse, static (light, diffuse) => light.Diffuse = diffuse, color))).IfNone(unitIO));
 
     internal static Step<Light> Temperature(double kelvin)
         => Step.Write<Light>(light => IO.lift(() => {
@@ -99,17 +100,17 @@ internal static class SceneLighting {
         }));
 
     internal static IO<Unit> Rename(DarkroomState room, LightState lamp)
-        => Picking(room, Prompt.Of(Word("Rename"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
+        => Picking(room, Prompt.Of(Word(LocalText.Culture, "Rename"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
             Default = lamp.Spec.Name,
             Entry = TextEntry.Literal,
         }, entered => entered.GotDefault ? unitIO : Change(room, lamp, "Rename",
-            Step.Set(static light => light.Name, static (light, name) => light.Name = name, entered.Value.Trim()))).Ask(room.Document));
+            Step.Set(static (Light light) => light.Name, static (light, name) => light.Name = name, entered.Value.Trim()))).Ask(room.Document));
 
     internal static IO<Unit> Duplicate(DarkroomState room, LightState lamp)
         => Picking(room, from plan in IO.lift(() => Move(lamp.Spec.Shape, room.Document.ModelAbsoluteTolerance)
                              .ToFin(Fault.Of(RhinoReason.Unavailable, lamp.Id))).OnMainThread
                          from shape in Pick(room.Document, "Duplicate", plan, Some(lamp.Id), Hue(lamp))
-                         from copy in Commits.Commit(room.Document, Word("Duplicate"), Lights.Duplicate(room.Document, lamp.Id,
+                         from copy in Commits.Commit(room.Document, Word(LocalText.Culture, "Duplicate"), Lights.Duplicate(room.Document, lamp.Id,
                              Unchanged(lamp, shape.Written())))
                          from focused in Focus(room.Document, Some(copy.Value))
                          select unit);
@@ -118,30 +119,21 @@ internal static class SceneLighting {
         => Committed(room.Document, "Remove", Lights.Remove(room.Document, lamp.Id)) >> Focus(room.Document, None);
 
     internal static IO<Unit> Add(DarkroomState room, LightStyle style)
-        => Picking(room, from defaults in Defaults(style)
+        => Picking(room, from defaults in use(() => new Light { LightStyle = style })
+                             .Bind(light => IO.lift(() => LightSpec.Of(light).Bind(found => found.ToFin(Fault.Of(RhinoReason.Unsupported, style)))))
+                             .Bracket().OnMainThread
                          from source in PickPoint(room.Document, "PlaceSource")
                          from tolerance in IO.lift(() => room.Document.ModelAbsoluteTolerance).OnMainThread
                          from shape in Place(room.Document, defaults.Shape, source, tolerance)
-                         from created in Commits.Commit(room.Document, Word("Add"), Lights.Put(room.Document, None,
+                         from created in Commits.Commit(room.Document, Word(LocalText.Culture, "Add"), Lights.Put(room.Document, None,
                              defaults with { Shape = shape, Enabled = true }))
                          from focused in Focus(room.Document, Some(created.Value))
                          select unit);
 
     internal static Color Hue(LightState lamp) => lamp.Spec.Color is Color diffuse ? diffuse : System.Drawing.Color.White;
 
-    private static IO<LightSpec> Defaults(LightStyle style)
-        => (from light in use(() => new Light { LightStyle = style })
-            from spec in IO.lift(() => LightSpec.Of(light).Bind(found => found.ToFin(Fault.Of(RhinoReason.Unsupported, style))))
-            select spec).Bracket().OnMainThread;
-
     private static IO<Unit> Committed<T>(RhinoDoc doc, string label, IO<T> work)
-        => Commits.Commit(doc, Word(label), work, new Redraw.AllViews()).Map(unit);
-
-    private static Step<Light> InStyle(LightState lamp, Step<Light> change)
-        => change with {
-            Run = light => IO.lift(Fault.Unless(light.LightStyle == lamp.Spec.Shape.Style, RhinoReason.Mismatched, lamp.Id)) >> change.Run(light),
-            Holds = change.Holds.Map<Func<Light, bool>>(holds => light => light.LightStyle == lamp.Spec.Shape.Style && holds(light)),
-        };
+        => Commits.Commit(doc, Word(LocalText.Culture, label), work, new Redraw.AllViews()).Map(unit);
 
     private static Step<Light> Unchanged(LightState lamp, Step<Light> change)
         => change with {
@@ -157,7 +149,7 @@ internal static class SceneLighting {
            select unit;
 
     private static IO<LightState> Selected(DarkroomState room, bool aiming)
-        => Prompt.Of(Word(aiming ? "PickAimable" : "PickLight"), new ObjectRequest(ObjectType.Light) {
+        => Prompt.Of(Word(LocalText.Culture, aiming ? "PickAimable" : "PickLight"), new ObjectRequest(ObjectType.Light) {
             Scope = SelectionScope.None,
             PreSelect = false,
             DeselectAllBeforePostSelect = false,
@@ -197,11 +189,11 @@ internal static class SceneLighting {
         => (changes.Scene & (SceneInvalidation.Clipping | SceneInvalidation.Ground)) is SceneInvalidation.None
            && !changes.Objects.Values.Any(change => change.Bounds.IsEmpty || change.Bounds.Exists(box =>
                Intersection.LineBox(ray, box, tolerance, out Interval hit)
-               && hit.Min <= 1d + tolerance / ray.Length && hit.Max >= 0d));
+               && hit.IsValid && hit.Min <= 1d + tolerance / ray.Length && hit.Max >= 0d));
 
     private static IO<Point3d> PickPoint(RhinoDoc doc, string key, PointRequest? request = null)
-        => Prompt.Of(Word(key), request ?? new(), pick => IO.lift(Fault.Unless(pick.Point.IsValid && pick.View.Exists(static view => view.Space == Space.Model),
-            RhinoReason.Invalid, pick.Point))).Ask(doc);
+        => Prompt.Of(Word(LocalText.Culture, key), request ?? new(), static pick => IO.lift(Fault.Unless(
+            pick.Point.IsValid && pick.View.Exists(static view => view.Space == Space.Model), RhinoReason.Invalid, pick.Point).Map(_ => pick.Point))).Ask(doc);
 
     private static IO<LightShape> Pick(RhinoDoc doc, string key, LightPlacement plan, Option<Guid> exclude, Color color)
         => (from preview in use(static () => new Light { IsEnabled = true })
@@ -226,7 +218,7 @@ internal static class SceneLighting {
             : unitIO;
 
     internal static Option<LightPlacement> Move(LightShape shape, double _) => shape.Center.Map(center => new LightPlacement(center,
-        at => Fault.Unless(at.IsValid, RhinoReason.Invalid, at).Map(point => shape.Translated(point - center))) {
+        at => Fault.Unless(at.IsValid, RhinoReason.Invalid, at).Map(_ => shape.Translated(at - center))) {
         Guide = new Guide { Elevator = ElevatorMode.FromPlane },
     });
 
@@ -238,25 +230,25 @@ internal static class SceneLighting {
             LightShape.PointLight point => IO.pure<LightShape>(point with { Location = source }),
             LightShape.DirectionalLight or LightShape.SpotLight => Pick(doc, "PickTarget", new LightPlacement(source,
                 target => Fault.Unless(target.DistanceTo(source) > tolerance, RhinoReason.Invalid, target)
-                    .Map<LightShape>(point => defaults is LightShape.SpotLight spot
-                        ? spot with { Location = source, Direction = point - source }
-                        : new LightShape.DirectionalLight(source, point - source))) { SnapToSurface = true }, None, System.Drawing.Color.White),
+                    .Map<LightShape>(_ => defaults is LightShape.SpotLight spot
+                        ? spot with { Location = source, Direction = target - source }
+                        : new LightShape.DirectionalLight(source, target - source))) { SnapToSurface = true }, None, System.Drawing.Color.White),
             LightShape.LinearLight or LightShape.RectangularLight =>
                 from end in PickPoint(doc, "PickLength", new PointRequest { Base = Some(source) })
                 let along = end - source
                 from valid in IO.lift(Fault.Unless(along.Length > tolerance, RhinoReason.Invalid, end))
                 from shape in Pick(doc, "PickWidth", new LightPlacement(source, at => Area(defaults.Style, source, along, at, tolerance)), None, System.Drawing.Color.White)
                 select shape,
-            _ => IO.fail<LightShape>(Fault.Of(RhinoReason.Unsupported, defaults.Style)),
+            LightShape.AmbientLight => IO.fail<LightShape>(Fault.Of(RhinoReason.Unsupported, defaults.Style)),
         };
 
     private static Fin<LightShape> Area(LightStyle style, Point3d source, Vector3d along, Point3d end, double tolerance) {
         Vector3d unitAxis = along / along.Length;
         Vector3d offset = end - source;
-        Vector3d width = offset - (offset * unitAxis) * unitAxis;
-        return Fault.Unless(width.IsValid && width.Length > tolerance, RhinoReason.Invalid, end).Map<LightShape>(across => style switch {
-            LightStyle.WorldLinear => new LightShape.LinearLight(source, along, across),
-            _ => new LightShape.RectangularLight(source, along, across, Vector3d.CrossProduct(across, along) / (across.Length * along.Length)),
+        Vector3d width = offset - offset * unitAxis * unitAxis;
+        return Fault.Unless(width.IsValid && width.Length > tolerance, RhinoReason.Invalid, end).Map<LightShape>(_ => style switch {
+            LightStyle.WorldLinear => new LightShape.LinearLight(source, along, width),
+            _ => new LightShape.RectangularLight(source, along, width, Vector3d.CrossProduct(width, along) / (width.Length * along.Length)),
         });
     }
 }

@@ -10,7 +10,9 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.ui import AreaQuery, Canvas, captured, draw_handler, Drawing, DrawingPart, FontStyle, Overlay, Rect
+from rasm.blender.ui.drawing.canvas import Canvas, captured, FontStyle, Rect
+from rasm.blender.ui.drawing.handlers import draw_handler, Drawing, DrawingPart, Overlay
+from rasm.blender.ui.screens.areas import AreaQuery
 from rasm.blender_host.plugin import datablock_counts, Registered, UiPump
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array

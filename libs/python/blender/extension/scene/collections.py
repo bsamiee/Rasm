@@ -23,7 +23,7 @@ from ..errors import HostReason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Member = bpy.types.Object | bpy.types.Collection
+type Member = bpy.types.Object | bpy.types.Collection
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -62,23 +62,21 @@ def walked(root: bpy.types.LayerCollection) -> Block[tuple[bpy.types.LayerCollec
 # --- [MEMBERSHIP]
 
 
-def _entries(collection: bpy.types.Collection) -> dict[_Member, bpy.types.CollectionObject | bpy.types.CollectionChild]:
+def collection_entries(collection: bpy.types.Collection) -> dict[Member, bpy.types.CollectionObject | bpy.types.CollectionChild]:
     """Returns the entry of each member by member, children before objects."""
-    return dict[_Member, bpy.types.CollectionObject | bpy.types.CollectionChild](
-        chain(zip(collection.children, collection.collection_children), zip(collection.objects, collection.collection_objects))
-    )
+    return dict[Member, bpy.types.CollectionObject | bpy.types.CollectionChild](chain(zip(collection.children, collection.collection_children), zip(collection.objects, collection.collection_objects)))
 
 
-def order_of(collection: bpy.types.Collection, /) -> dict[_Member, CollectionOrder]:
+def order_of(collection: bpy.types.Collection, /) -> dict[Member, CollectionOrder]:
     """Returns Blender 5.4 Outliner `sort_index` and `parented_sort_index` metadata for every member of `collection`."""
-    return {member: CollectionOrder.of(entry) for member, entry in _entries(collection).items()}
+    return {member: CollectionOrder.of(entry) for member, entry in collection_entries(collection).items()}
 
 
-def reordered(collection: bpy.types.Collection, order: Mapping[_Member, CollectionOrder], /) -> Outcome[None]:
+def reordered(collection: bpy.types.Collection, order: Mapping[Member, CollectionOrder], /) -> Outcome[None]:
     """Writes `sort_index` (and `parented_sort_index` on `CollectionObject`) for each specified collection member."""
-    entries = _entries(collection)
+    entries = collection_entries(collection)
 
-    def apply_entry(member: _Member, target: CollectionOrder) -> Outcome[None]:
+    def apply_entry(member: Member, target: CollectionOrder) -> Outcome[None]:
         match entries.get(member):
             case None:
                 return Error(Fault.of(Reason.ABSENT, collection, member=member.name))
@@ -91,12 +89,12 @@ def reordered(collection: bpy.types.Collection, order: Mapping[_Member, Collecti
     return accumulated(starmap(apply_entry, order.items())).map(lambda _: None)
 
 
-def relinked(collection: bpy.types.Collection, members: tuple[_Member, ...], *, linked: bool) -> Outcome[tuple[_Member, ...]]:
+def relinked(collection: bpy.types.Collection, members: tuple[Member, ...], *, linked: bool) -> Outcome[tuple[Member, ...]]:
     """Links absent members, or unlinks present ones, once each through the host collection each belongs to."""
     held = frozenset((*collection.objects, *collection.children))
     changed = tuple(item for item in dict.fromkeys(members) if (item in held) is not linked)
 
-    def step(item: _Member) -> Outcome[None]:
+    def step(item: Member) -> Outcome[None]:
         match item:
             case bpy.types.Object():
                 action = collection.objects.link if linked else collection.objects.unlink
@@ -115,7 +113,7 @@ def active_editable(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Collec
     """Returns active collection or nearest editable included ancestor."""
     active = view_layer.active_layer_collection
     path = next((*ancestors, node) for node, ancestors in walked(view_layer.layer_collection) if node == active)
-    return option.of_optional(next((layer.collection for layer in reversed(tuple(takewhile(lambda layer: not layer.exclude, path))) if _editable(layer.collection)), None)).to_result_with(
+    return option.of_optional(next((layer.collection for layer in reversed(tuple(takewhile(lambda layer: not layer.exclude, path))) if editable(layer.collection)), None)).to_result_with(
         lambda: Fault.of(Reason.ABSENT, view_layer, member="active_layer_collection")
     )
 
@@ -132,7 +130,7 @@ def instanced(collection: bpy.types.Collection, target: bpy.types.Collection, na
     )
 
 
-def _editable(collection: bpy.types.Collection) -> bool:
+def editable(collection: bpy.types.Collection) -> bool:
     return collection.is_editable and collection.override_library is None and collection.importer is None
 
 
@@ -141,12 +139,12 @@ def _editable(collection: bpy.types.Collection) -> bool:
 
 def created(parent: Option[bpy.types.Collection], name: str) -> Outcome[bpy.types.Collection]:
     """Creates collection under parent named name, removing it on fault."""
-    return kept_block(catch(bpy.data.collections.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)), lambda made: _parented(made, parent))
+    return kept_block(catch(bpy.data.collections.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)), lambda made: parented(made, parent))
 
 
 def cloned(collection: bpy.types.Collection, parent: Option[bpy.types.Collection]) -> Outcome[bpy.types.Collection]:
     """Returns shallow copy linked into parent, removing it on fault."""
-    return kept_block(_copied(collection), lambda made: _parented(made, parent))
+    return kept_block(copied_block(collection), lambda made: parented(made, parent))
 
 
 def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, copies: frozenset[type[bpy.types.ID]]) -> Outcome[bpy.types.Collection]:
@@ -155,7 +153,7 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
     with ExitStack() as rollback:
 
         def copied[T: bpy.types.ID](blocks: Iterable[T]) -> Outcome[dict[T, T]]:
-            return accumulated(kept_block(_copied(block), Ok, Some(rollback)).map(lambda held: (block, held)) for block in blocks).map(dict[T, T])
+            return accumulated(kept_block(copied_block(block), Ok, Some(rollback)).map(lambda held: (block, held)) for block in blocks).map(dict[T, T])
 
         def finished(
             collections: dict[bpy.types.Collection, bpy.types.Collection], objects: dict[bpy.types.Object, bpy.types.Object], data: dict[bpy.types.ID, bpy.types.ID]
@@ -220,14 +218,14 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
             def rebuilt(original: bpy.types.Collection) -> Outcome[None]:
                 made = collections[original]
                 members = (*original.objects, *original.children)
-                wanted: tuple[_Member, ...] = (*(objects[item] for item in original.objects), *(collections.get(child, child) for child in original.children))
+                wanted: tuple[Member, ...] = (*(objects[item] for item in original.objects), *(collections.get(child, child) for child in original.children))
                 return (
                     accumulated(Snapshot.capture(held) for held in (*original.collection_objects, *original.collection_children))
                     .bind(
                         lambda values: (
                             relinked(made, members, linked=False)
                             .bind(lambda _: relinked(made, wanted, linked=True))
-                            .map(lambda _: _entries(made))
+                            .map(lambda _: collection_entries(made))
                             .bind(lambda entries: accumulated(snapshot.apply(entries[item]).outcome for item, snapshot in zip(wanted, values)))
                         )
                     )
@@ -235,7 +233,7 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
                 )
 
             def placed(_: tuple[None, ...]) -> Outcome[bpy.types.Collection]:
-                made, rows = collections[collection], _entries(parent)
+                made, rows = collections[collection], collection_entries(parent)
                 ordered = (
                     *sorted((item for item, held in rows.items() if held.sort_index >= 0), key=lambda item: rows[item].sort_index),
                     *(item for item, held in rows.items() if held.sort_index < 0),
@@ -246,7 +244,9 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
                     .of_optional(rows.get(collection))
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, parent, member=collection.name))
                     .bind(Snapshot.capture)
-                    .bind(lambda values: relinked(parent, (made,), linked=True).map(lambda _: _entries(parent)).bind(lambda entries: values.apply(entries[made]).outcome.map(lambda _: entries)))
+                    .bind(
+                        lambda values: relinked(parent, (made,), linked=True).map(lambda _: collection_entries(parent)).bind(lambda entries: values.apply(entries[made]).outcome.map(lambda _: entries))
+                    )
                     .bind(
                         lambda entries: reduce(
                             lambda held, step: held.bind(step),
@@ -283,7 +283,7 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
 def grouped(item: bpy.types.Object, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.Collection]:
     """Adds object to a new collection under editable scene holders or scene root, removing the new collection on fault."""
     linking = frozenset(item.users_collection)
-    holders = tuple(held for held in (scene.collection, *scene.collection.children_recursive) if held in linking and _editable(held)) or (scene.collection,)
+    holders = tuple(held for held in (scene.collection, *scene.collection.children_recursive) if held in linking and editable(held)) or (scene.collection,)
     return kept_block(
         created(NOTHING, name), lambda made: relinked(made, (item,), linked=True).bind(lambda _: accumulated(relinked(held, (made,), linked=True) for held in holders)).map(lambda _: made)
     )
@@ -305,11 +305,11 @@ def deleted(collection: bpy.types.Collection) -> Outcome[int]:
     return released(tree).bind(lambda count: released(tuple(item for item in items if item.users == 0)).map(lambda orphans: count + orphans))
 
 
-def _parented(collection: bpy.types.Collection, parent: Option[bpy.types.Collection]) -> Outcome[bpy.types.Collection]:
+def parented(collection: bpy.types.Collection, parent: Option[bpy.types.Collection]) -> Outcome[bpy.types.Collection]:
     return parent.map(lambda held: relinked(held, (collection,), linked=True).map(lambda _: collection)).default_value(Ok(collection))
 
 
-def _copied[T: bpy.types.ID](block: T) -> Outcome[T]:
+def copied_block[T: bpy.types.ID](block: T) -> Outcome[T]:
     copied = block.copy()
     return option.of_optional(copied).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="copy"))
 

@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Wacton.Unicolour;
 
 namespace Arches.Widgets;
@@ -205,7 +204,7 @@ internal static class GuideDrawing {
     public static Widget Aimed(PointMove move, ArchGround ground, ArchPlane placement) {
         Point3d at = ground.At(placement);
         (Vector3d along, Vector3d normal, _) = placement.Laid(ground);
-        Plane plane = new(at, along, Vector3d.CrossProduct(normal, along));
+        Rhino.Geometry.Plane plane = new(at, along, Vector3d.CrossProduct(normal, along));
         WidgetStyle ink = s_enclosing with { Stroke = Some<WidgetPaint>(Active) };
         WidgetPart center = WidgetPart.Anchored(at);
         Scalar unit = new Scalar.PointAt(center);

@@ -8,9 +8,9 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.metering import Bands, Chromaticity, Clipping, Histogram, Meter, Samples
+from rasm.imaging.analysis.metering import Bands, Chromaticity, ChromaticProfile, ClippedCounts, Clipping, Histogram, Meter, Reach, Samples, StopHistogram, TileTones, Vectorscope
 from rasm.imaging.color import colorimetry
-from rasm.imaging.color.processors import DisplayView, GRAY
+from rasm.imaging.color.processors import DisplayView, GRAY, WorkingSpace
 from rasm.imaging.geometry.frames import Region
 from rasm.testing import settled
 
@@ -81,8 +81,11 @@ def test_histogram_edges_clipping_counts_and_nan_mask_exclusion(ocio_config: PyO
     assert int(hist.counts.sum()) == 3
     numpy.testing.assert_array_equal(hist.channels.sum(axis=1), [3, 3, 3])
     (clipped,) = hist.clipped.to_list()
-    numpy.testing.assert_array_equal(clipped[0], [1, 0, 0])
-    numpy.testing.assert_array_equal(clipped[1], [0, 1, 2])
+    assert isinstance(clipped, ClippedCounts)
+    numpy.testing.assert_array_equal(clipped.channels[0], [1, 0, 0])
+    numpy.testing.assert_array_equal(clipped.channels[1], [0, 1, 2])
+    assert (clipped.low_union_count, clipped.high_union_count, clipped.covered_count) == (1, 2, 3)
+    assert clipped.high_percent == pytest.approx(200.0 / 3.0)
 
     probe = numpy.array([-1.0, 0.0, 0.5, 1.0, 16.0, numpy.nan, numpy.inf], dtype=numpy.float64)
     all_mask = Histogram.mask(probe, 0, edges.size)
@@ -146,3 +149,46 @@ def test_chromaticity_bins_d65_gray_and_reports_working_and_optional_display_pri
 
     raw_chrom = settled(Chromaticity.of(ocio_config, plane, DisplayView(display="sRGB - Display", view="Raw"), (80, 90), extent))
     assert raw_chrom.display is NOTHING
+
+
+def test_stop_histogram_vectorscope_reach_tiles_and_wide_gamut_working_space(ocio_config: PyOpenColorIO.Config) -> None:
+    """StopHistogram maps 0.18 to 0 stops with union clipping; Vectorscope, Reach, TileTones, ChromaticProfile, and wide-gamut WorkingSpace agree."""
+    quad = numpy.array([[[2.0, 2.0, 2.0, 1.0], [2.0, 0.5, 0.5, 1.0]], [[0.18, 0.18, 0.18, 1.0], [5.0, 5.0, 5.0, 0.0]]], dtype=numpy.float32)
+    graded_quad = quad * numpy.array([0.5, 0.5, 0.5, 1.0], dtype=numpy.float32)
+    stop_hist = settled(StopHistogram.of(ocio_config, quad, graded=graded_quad, clip=(0.0, 1.0)))
+    assert stop_hist.edges[0] == pytest.approx(-8.0)
+    assert stop_hist.edges[-1] == pytest.approx(6.0)
+    assert int(stop_hist.ungraded.sum()) == 3
+    assert stop_hist.graded.is_some()
+    assert stop_hist.high_union_count == 2
+    assert stop_hist.covered_count == 3
+    assert stop_hist.high_percent == pytest.approx(200.0 / 3.0, rel=1e-4)
+    zero_bin = int(numpy.searchsorted(stop_hist.edges, 0.0, side="right")) - 1
+    assert stop_hist.ungraded[zero_bin] == 1
+
+    neutral = numpy.full((8, 8, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
+    scope = settled(Vectorscope.of(ocio_config, neutral, (16, 16)))
+    assert float(scope.trace.sum()) == 64.0
+    assert scope.inverse.shape == (3, 3)
+
+    after = neutral.copy()
+    after[2, 5, :3] = (0.9, 0.5, 0.5)
+    reach = settled(Reach.of(neutral, after, quantile=0.96))
+    assert reach.peak == pytest.approx(0.4, abs=1e-6)
+    assert reach.hotspot == pytest.approx(((5 + 0.5) / 8, 1.0 - (2 + 0.5) / 8), abs=1e-6)
+    assert reach.gain > 0.0
+
+    tones = settled(TileTones.of(ocio_config, neutral, (2, 2)))
+    assert tones.means.shape == (2, 2)
+    assert tones.coverage.shape == (2, 2)
+    profile = settled(ChromaticProfile.of(ocio_config, neutral))
+    assert profile.mean_chroma == pytest.approx(0.0, abs=1e-6)
+    assert profile.peak_chroma == pytest.approx(0.0, abs=1e-6)
+
+    aces = WorkingSpace(name="ACEScg", interop_id="lin_ap1_scene")
+    rec2020 = WorkingSpace(name="Linear Rec.2020", interop_id="lin_rec2020_scene")
+    pure_red = numpy.full((2, 2, 3), (1.0, 0.0, 0.0), dtype=numpy.float32)
+    aces_luma = float(settled(Samples.of(ocio_config, pure_red, working=aces)).luminance[0, 0])
+    rec2020_luma = float(settled(Samples.of(ocio_config, pure_red, working=rec2020)).luminance[0, 0])
+    assert aces_luma == pytest.approx(0.26767218, abs=5e-4)
+    assert rec2020_luma == pytest.approx(0.26270021, abs=5e-4)

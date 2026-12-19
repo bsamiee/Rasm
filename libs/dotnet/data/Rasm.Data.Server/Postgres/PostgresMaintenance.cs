@@ -15,13 +15,15 @@ file sealed record Finding(string Subject, string Reason, string? Remedy);
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchema schema, MaintenanceMode mode, Retention retention,
-    Func<SqlAccess, Func<DataConnection, IO<Seq<MaintenanceStep.Finding>>>, IO<Seq<MaintenanceStep.Finding>>> read) {
+    Func<SqlAccess, Func<DataConnection, IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>>,
+        IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>> read) {
     private sealed record MaintenanceCommand(string Subject, long Count, string Statement);
 
     private const long MinimumBytes = 1 << 20;
 
     internal static Fin<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>> Run(PostgresSources sources, MaintenanceMode mode, Retention retention,
-        Func<SqlAccess, Func<DataConnection, IO<Seq<MaintenanceStep.Finding>>>, IO<Seq<MaintenanceStep.Finding>>> read)
+        Func<SqlAccess, Func<DataConnection, IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>>,
+            IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>>> read)
         => PostgresSchema.Read(sources)
             .Map<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>>(schema => new PostgresMaintenance(sources, schema, mode, retention, read).Execute);
 
@@ -45,7 +47,7 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
                    env.Token))
                from done in Changes(at, kept, silent, probe[0]).MapM(change => Apply(db, change))
                from found in Findings(kept, silent, probe[0]).MapM(finding => Observe(db, finding))
-               select done.Flatten() + found.Flatten();
+               select done.Flatten() + found.Flatten().Distinct();
     }
 
     private IO<Seq<MaintenanceStep>> Apply(DataConnection db, (Func<MaintenanceCommand, MaintenanceStep> Step, Seq<string> Queries) change) {
@@ -60,17 +62,38 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
         };
     }
 
-    private IO<Seq<MaintenanceStep>> Observe(DataConnection db, (Seq<SqlAccess> Observers, Seq<string> Queries) finding) {
+    private IO<Seq<MaintenanceStep>> Observe(DataConnection db, (Seq<SqlAccess> Observers, Seq<string> Queries, bool RequireStandby) finding) {
         IO<Seq<MaintenanceStep.Finding>> Query(DataConnection connection)
             => PostgresInterpreter.QueryUnion<Finding>(connection, finding.Queries)
                 .Map(static rows => rows.Map(static row => new MaintenanceStep.Finding(row.Subject, row.Reason, Optional(row.Remedy))));
 
-        IO<Seq<MaintenanceStep.Finding>> Inspect(SqlAccess access) => access is SqlAccess.Direct ? Query(db) : read(access, Query);
+        IO<Either<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>> Inspect(SqlAccess access)
+            => access is SqlAccess.Direct
+                ? Query(db).Map(Right<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>)
+                : (read(access, connection => finding.RequireStandby && access is SqlAccess.Read
+                        ? PostgresInterpreter.Scalar<bool>(connection, "SELECT pg_is_in_recovery()").Bind(inRecovery => inRecovery
+                            ? Query(connection).Map(Right<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>)
+                            : IO.pure(Left<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>(new MaintenanceStep.Finding(
+                                nameof(SqlAccess.Read),
+                                "standby route resolved to primary, so standby maintenance checks were skipped"))))
+                        : Query(connection).Map(Right<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>))
+                    | @catch(
+                        static error => DataReason.Unsupported.IsCauseOf(error)
+                            || DataReason.Unavailable.IsCauseOf(error)
+                            || DataReason.AccessDenied.IsCauseOf(error)
+                            || error.HasException<PostgresException>(),
+                        error => IO.pure(Left<MaintenanceStep.Finding, Seq<MaintenanceStep.Finding>>(
+                            new MaintenanceStep.Finding(access.ToString(), error.Message)))));
 
-        return finding.Observers.MapM(Inspect).Map(static seen => seen.Tail
-            .Map(static rows => toSet(rows.Map(static row => row.Subject)))
-            .Fold(seen[0], static (held, subjects) => held.Filter(row => subjects.Contains(row.Subject)))
-            .Map<MaintenanceStep>(identity));
+        return finding.Observers.MapM(Inspect).Map(static seen => {
+            (Seq<MaintenanceStep.Finding> skipped, Seq<Seq<MaintenanceStep.Finding>> observed) = seen.PartitionSequence();
+            return !skipped.IsEmpty
+                ? skipped.Map<MaintenanceStep>(identity)
+                : observed.Tail
+                    .Map(static rows => toSet(rows.Map(static row => row.Subject)))
+                    .Fold(observed[0], static (held, subjects) => held.Filter(row => subjects.Contains(row.Subject)))
+                    .Map<MaintenanceStep>(identity);
+        });
     }
 
     private Seq<(Func<MaintenanceCommand, MaintenanceStep> Step, Seq<string> Queries)> Changes(Instant at, string kept, string silent,
@@ -109,10 +132,11 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
         ];
     }
 
-    private Seq<(Seq<SqlAccess> Observers, Seq<string> Queries)> Findings(string kept, string silent, (bool StatTuple, bool TextSearch) features) {
+    private Seq<(Seq<SqlAccess> Observers, Seq<string> Queries, bool RequireStandby)> Findings(string kept, string silent, (bool StatTuple, bool TextSearch) features) {
         string limit = PostgresInterpreter.Milliseconds(sources.Address.Limits.Transaction);
         string prefixMatch = string.Join(" AND ", Seq("indkey::int2[]", "indoption::int2[]", "indclass::oid[]", "indcollation::oid[]")
             .Map(static col => $"(wide.{col})[0:narrow.indnatts - 1] = (narrow.{col})[0:narrow.indnatts - 1]"));
+        bool usesTextSearch = schema.Extensions.Exists(static ext => string.Equals(ext, "pg_textsearch", StringComparison.Ordinal));
         return [
             ([SqlAccess.Direct], [
                 "SELECT db.datname, issue.reason, issue.remedy FROM pg_database AS db CROSS JOIN LATERAL (VALUES"
@@ -181,7 +205,11 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
                         + " FROM heaps, LATERAL pgstattuple_approx(oid) WHERE dead_tuple_percent + approx_free_percent > 50"
                     : "SELECT 'pgstattuple', 'pgstattuple is absent or inaccessible, so heap and b-tree bloat cannot be measured',"
                         + " 'CREATE EXTENSION pgstattuple; GRANT pg_stat_scan_tables TO ' || quote_ident(current_user)",
-            ]),
+                .. usesTextSearch && !features.TextSearch
+                    ? Seq("SELECT 'pg_textsearch', 'pg_textsearch compaction functions are absent or inaccessible, so BM25 compaction was skipped',"
+                        + " 'CREATE EXTENSION pg_textsearch'")
+                    : Seq<string>(),
+            ], false),
             (sources.Replicated ? Seq(SqlAccess.Direct, SqlAccess.Read) : Seq(SqlAccess.Direct), [
                 "SELECT root::text, format('%s written on every change and never read since %s', pg_size_pretty(sum(pg_relation_size(indexrelid))),"
                 + " coalesce(max(stats_reset)::text, 'it was made')), format('DROP INDEX %s%s', CASE relkind WHEN 'i' THEN 'CONCURRENTLY ' ELSE '' END, root)"
@@ -191,20 +219,20 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
                 + $" WHERE indrelid IN ({kept}) AND NOT indisunique AND indisvalid"
                 + " AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = indrelid AND conkey[1] = indkey[0])"
                 + $" GROUP BY root, relkind HAVING sum(idx_scan) = 0 AND sum(pg_relation_size(indexrelid)) > {MinimumBytes}",
-            ]),
+            ], sources.Replicated),
             ([SqlAccess.Write], [
                 "SELECT current_user::text, 'no limit ends an idle or endless transaction of this role, which then holds its locks and stops vacuum',"
                 + $" {string.Join(" || '; ' || ", PostgresSchema.Limits(sources.Address.Limits)
                     .Map(static row => $"format('ALTER ROLE %I IN DATABASE %I SET {row.Name} = %L', current_user, current_database(), '{row.Value}')"))}"
                 + " WHERE '0' IN (current_setting('idle_in_transaction_session_timeout'), current_setting('transaction_timeout'))",
-            ]),
+            ], false),
             .. sources.Replicated
                 ? Seq((Observers: Seq(SqlAccess.Read), Queries: Seq(
                     $"SELECT * FROM ({Misset(
                         ("sync_replication_slots", "off", "a subscriber loses its place in a failover to this standby", "on"),
                         ("hot_standby_feedback", "off", "vacuum on its primary cancels long reads here, and subscribers are never carried over", "on"))})"
-                    + " AS misset WHERE pg_is_in_recovery()")))
-                : Seq<(Seq<SqlAccess> Observers, Seq<string> Queries)>(),
+                    + " AS misset WHERE pg_is_in_recovery()"), RequireStandby: true))
+                : Seq<(Seq<SqlAccess> Observers, Seq<string> Queries, bool RequireStandby)>(),
         ];
     }
 

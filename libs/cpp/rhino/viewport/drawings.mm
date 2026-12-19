@@ -218,23 +218,23 @@ auto gradient_of(const rhino_path_gradient& gradient) -> std::expected<Path::Fil
     return values::require(gradient.count > 0U && std::in_range<int>(gradient.count), values::Rhino_error::invalid).and_then([&gradient] {
         return values::build_from(
             [&gradient](std::span<const rhino_color> colors, std::span<const float> stops) -> std::expected<Path::Fill, values::Rhino_error> {
-                if (colors.size() == 1U) {
-                    return Path::Fill{colors.front()};
-                }
-                const ON_3dPoint from{gradient.from.x, gradient.from.y, 0.0};
-                const ON_3dPoint to{gradient.to.x, gradient.to.y, 0.0};
-                const bool valid = from.IsValid() && to.IsValid() && from != to && std::isfinite(gradient.repeat) && std::ranges::all_of(stops, [](float stop) static { return std::isfinite(stop); })
-                                   && std::ranges::is_sorted(stops);
-                return values::require(valid, values::Rhino_error::invalid).transform([&] {
-                    return Path::Fill{Path::Gradient{
-                        .colors = colors | std::views::transform([](rhino_color color) static { return std::bit_cast<std::int32_t>(color.argb); }) | std::ranges::to<std::vector>(),
-                        .stops = stops | std::views::transform([](float stop) static { return static_cast<double>(stop); }) | std::ranges::to<std::vector>(),
-                        .from = from,
-                        .to = to,
-                        .repeat = gradient.repeat,
-                        .linear = !gradient.radial
-                    }};
-                });
+                const auto ramp = [&] {
+                    const ON_3dPoint from{gradient.from.x, gradient.from.y, 0.0};
+                    const ON_3dPoint to{gradient.to.x, gradient.to.y, 0.0};
+                    const bool valid = from.IsValid() && to.IsValid() && from != to && std::isfinite(gradient.repeat)
+                                       && std::ranges::all_of(stops, [](float stop) static { return std::isfinite(stop); }) && std::ranges::is_sorted(stops);
+                    return values::require(valid, values::Rhino_error::invalid).transform([&] {
+                        return Path::Fill{Path::Gradient{
+                            .colors = colors | std::views::transform([](rhino_color color) static { return std::bit_cast<std::int32_t>(color.argb); }) | std::ranges::to<std::vector>(),
+                            .stops = stops | std::views::transform([](float stop) static { return static_cast<double>(stop); }) | std::ranges::to<std::vector>(),
+                            .from = from,
+                            .to = to,
+                            .repeat = gradient.repeat,
+                            .linear = !gradient.radial
+                        }};
+                    });
+                };
+                return colors.size() == 1U ? Path::Fill{colors.front()} : ramp();
             },
             values::elements_of(gradient.colors, gradient.count),
             values::elements_of(gradient.stops, gradient.count));

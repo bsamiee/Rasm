@@ -41,7 +41,7 @@ internal closed record ProfileLine {
         double direction = double.CopySign(1d, to - from);
         Seq<double> stations = profiles.Bind(static profile => {
             Seq<double> cuts = profile.Stations.Add(1d);
-            return cuts + (0d.Cons(cuts).Zip(cuts, static (start, end) => (start + end) / 2d));
+            return cuts + 0d.Cons(cuts).Zip(cuts, static (start, end) => (start + end) / 2d);
         });
         return toSeq(Generate.LinearSpaced(count, from, to)
             .Concat(stations.Add(1d).Concat(stations.Map(static station => 2d - station))

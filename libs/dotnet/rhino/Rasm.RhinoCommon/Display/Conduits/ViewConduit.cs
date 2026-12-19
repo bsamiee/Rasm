@@ -121,7 +121,7 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                             .Choose(static args => Conversions.Present(args.TheObject is DetailViewObject, unit))
                         + DocumentEvents.ObjectReplaced.WithHeadless(HeadlessSources.All).In(target.Document)
                             .Choose(args => Conversions.Present(
-                                target.Document.Objects.FindId(args.Added.Id) is DetailViewObject
+                                target.Document.Objects.FindId(args.Added.Id) is DetailViewObject { IsDeleted: false }
                                 || ports.Value.Exists(static port => port.Kind is ViewportType.DetailViewport), unit)))
                         .Within(_ => when(IO.lift(() => !closed.Value),
                             Resolved(target, tolerateMissing: true).Bind(rows =>

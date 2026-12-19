@@ -83,6 +83,8 @@ typedef struct rhino_snapshot_request {
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_camera_read(uint32_t document, rhino_text name, void* viewport);
 
+[[gnu::nothrow]] rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, void* view);
+
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus

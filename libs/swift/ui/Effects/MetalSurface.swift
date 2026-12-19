@@ -488,15 +488,32 @@ private final class SharedTickScheduler: Sendable {
     }
 }
 
+private struct DisplayLinkFactory: @unchecked Sendable {
+    // QuartzCore binds the drawable source during construction. The run-loop thread then owns the link.
+    private let layer: CAMetalLayer
+    private let delegate: any CAMetalDisplayLinkDelegate & Sendable
+
+    init(layer: CAMetalLayer, delegate: any CAMetalDisplayLinkDelegate & Sendable) {
+        self.layer = layer
+        self.delegate = delegate
+    }
+
+    func make() -> CAMetalDisplayLink {
+        let link = CAMetalDisplayLink(metalLayer: layer)
+        link.delegate = delegate
+        return link
+    }
+}
+
 private final class SharedLoopMailbox: Sendable {
-    enum Command {
-        case register(id: UUID, link: CAMetalDisplayLink, playback: DisplayLinkPlayback)
+    enum Command: Sendable {
+        case register(id: UUID, factory: DisplayLinkFactory, playback: DisplayLinkPlayback)
         case update(id: UUID, playback: DisplayLinkPlayback)
         case wake(id: UUID)
         case unregister(id: UUID)
     }
 
-    private struct LoopState {
+    private struct LoopState: Sendable {
         var commands: [Command] = []
         var wakeup: (CFRunLoop, CFRunLoopSource)?
     }
@@ -505,7 +522,7 @@ private final class SharedLoopMailbox: Sendable {
 
     func setWakeup(_ wakeup: (CFRunLoop, CFRunLoopSource)?) { state.withLock { $0.wakeup = wakeup } }
 
-    func enqueue(_ command: sending Command) {
+    func enqueue(_ command: Command) {
         state.withLock { current in
             current.commands.append(command)
             switch current.wakeup {
@@ -517,7 +534,7 @@ private final class SharedLoopMailbox: Sendable {
         }
     }
 
-    func drain() -> sending [Command] {
+    func drain() -> [Command] {
         state.withLock { current in
             let drained = current.commands
             current.commands = []
@@ -541,7 +558,7 @@ private final class SharedDisplayLinkRunLoop: Thread {
         start()
     }
 
-    func register(id: UUID, link: sending CAMetalDisplayLink, playback: DisplayLinkPlayback) { mailbox.enqueue(.register(id: id, link: link, playback: playback)) }
+    func register(id: UUID, factory: DisplayLinkFactory, playback: DisplayLinkPlayback) { mailbox.enqueue(.register(id: id, factory: factory, playback: playback)) }
 
     func update(id: UUID, playback: DisplayLinkPlayback) { mailbox.enqueue(.update(id: id, playback: playback)) }
 
@@ -578,7 +595,8 @@ private final class SharedDisplayLinkRunLoop: Thread {
     private func drainCommands() {
         mailbox.drain().forEach { command in
             switch command {
-            case .register(let id, let link, let playback):
+            case .register(let id, let factory, let playback):
+                let link = factory.make()
                 link.add(to: .current, forMode: .common)
                 apply(playback, to: link)
                 links[id] = (link, playback)
@@ -2107,19 +2125,18 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                     case .dedicatedThread: nil
                     }
                 let handler = BackgroundRenderDelegate(id: id, snapshot: snapshot, frameRing: ring, session: session, requests: requests, scheduler: scheduler)
-                let link = CAMetalDisplayLink(metalLayer: layer)
-                link.delegate = handler
+                let factory = DisplayLinkFactory(layer: layer, delegate: handler)
                 let handle: BackgroundRunnerHandle =
                     switch mode {
                     case .sharedRunLoop:
                         {
                             let shared = SharedDisplayLinkRunLoop.shared
-                            shared.register(id: id, link: link, playback: playback)
+                            shared.register(id: id, factory: factory, playback: playback)
                             return .shared(id: id, loop: shared)
                         }()
                     case .dedicatedThread(let resolvedStack):
                         {
-                            let runner = DedicatedDisplayLinkRunner(stackSize: resolvedStack, displayLink: link)
+                            let runner = DedicatedDisplayLinkRunner(stackSize: resolvedStack, displayLink: factory.make())
                             runner.update(playback)
                             return .dedicated(runner)
                         }()

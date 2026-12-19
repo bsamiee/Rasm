@@ -314,8 +314,9 @@ auto decode_localizer(const ON_Localizer& localizer) -> std::optional<rhino_loca
                      }}
                    : std::nullopt;
     case ON_Localizer::plane_type: {
-        const ON_Plane plane{localizer.m_P, localizer.m_V};
-        return !localizer.m_V.IsTiny() && plane.IsValid()
+        ON_Plane plane;
+        return ON_IsValid(localizer.m_P.x) && localizer.m_V.IsValid() && !localizer.m_V.IsTiny()
+                   && plane.CreateFromEquation(ON_PlaneEquation{localizer.m_V.x, localizer.m_V.y, localizer.m_V.z, localizer.m_P.x}) && plane.IsValid()
                    ? std::optional{rhino_localizer{
                          .kind = rhino_localizer_kind_plane, .reserved = 0U, .support_distance = support, .falloff_distance = falloff, .shape = {.plane = values::plane_record(plane)}
                      }}

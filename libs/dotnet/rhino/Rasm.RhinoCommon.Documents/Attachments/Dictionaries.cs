@@ -1,6 +1,6 @@
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Drawing;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -63,24 +63,30 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
 }
 
 public closed record AttachmentAddress : StoreAddress {
-    public sealed record Entries(CommonObject Owner, string Name) : AttachmentAddress;
+    public sealed record Entries(CommonObject Owner, string Name) : AttachmentAddress {
+        public Option<Func<CommonObject, IO<Unit>>> Commit { get; init; }
+    }
 
-    public sealed record Attached(CommonObject Owner, string Slot, Func<AttachedDocuments> Create) : AttachmentAddress;
+    public sealed record Attached(CommonObject Owner, string Slot, Func<AttachedDocuments> Create) : AttachmentAddress {
+        public Option<Func<CommonObject, IO<Unit>>> Commit { get; init; }
+    }
 
     public sealed record UserText(TextOwner Owner, Option<KeyName> Section = default) : AttachmentAddress;
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => this switch {
-            Entries entries => IO.lift<StoreInterpreter>(() => new DictionaryInterpreter(now, entries.Owner, entries.Name)),
+            Entries entries => IO.lift<StoreInterpreter>(() => new DictionaryInterpreter(now, entries.Owner, entries.Name, commit: entries.Commit)),
             Attached attached => Scopes.Transfer(attached.Create, data => IO.lift(Conversions.Identified(data.GetType()))
-                .Map(StoreInterpreter (_) => new DictionaryInterpreter(now, attached.Owner, attached.Slot, Some(data)))),
+                .Map(StoreInterpreter (_) => new DictionaryInterpreter(now, attached.Owner, attached.Slot, Some(data), attached.Commit))),
             UserText text => IO.lift<StoreInterpreter>(() => new UserTextInterpreter(now, text.Owner, text.Section)),
         };
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DictionaryInterpreter(IO<Instant> now, CommonObject owner, string name, Option<AttachedDocuments> attachment = default) : StoreInterpreter(now) {
+internal sealed class DictionaryInterpreter(
+    IO<Instant> now, CommonObject owner, string name, Option<AttachedDocuments> attachment = default, Option<Func<CommonObject, IO<Unit>>> commit = default)
+    : StoreInterpreter(now) {
     private const string SchemaKey = "Schema";
     private const string AtKey = "At";
 
@@ -95,52 +101,66 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, CommonObject owner,
         return base.DisposeAsync();
     }
 
-    private Fin<ArchivableDictionary> Writable
+    private IO<T> Hosted<T>(IO<T> work) => IO.lift(() => owner.IsDocumentControlled).Bind(hosted => hosted ? work.OnMainThread : work);
+
+    private Fin<(ArchivableDictionary Dictionary, Option<AttachedDocuments> Document)> Writable
         => attachment.Match(
-            Some: data => owner.UserData.Find(data.GetType()) switch {
-                AttachedDocuments held => held.Documents,
-                null when !_transferred.Value && owner.UserData.Add(data) => ignore(_transferred.Swap(static _ => true)).Return(data.Documents),
+            Some: data => (owner.HasUserData ? owner.UserData.Find(data.GetType()) : null) switch {
+                AttachedDocuments held => (held.Documents, Some(held)),
+                null when !_transferred.Value && owner.UserData.Add(data) => ignore(_transferred.Swap(static _ => true)).Return((data.Documents, Some(data))),
                 _ => Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: name)),
             },
-            None: () => Optional(owner.UserDictionary).ToFin(Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: name))));
+            None: () => Optional(owner.UserDictionary).ToFin(Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: name)))
+                .Map(static dictionary => (dictionary, Option<AttachedDocuments>.None)));
 
     // --- [DOCUMENTS]
 
     protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => IO.lift(() => Bucket(collection).Bind(bucket => bucket.Nested(key))
-                .Bind(found => found.Traverse(entry => Entry(key, entry)).As()))
-            .OnMainThread.Map(static found => IO.pure(found));
+        => Hosted(IO.lift(() => Bucket(collection)
+                .Bind(bucket => bucket.Map(static held => held.Dictionary).Nested(key))
+                .Bind(found => found.Traverse(entry => Entry(key, entry)).As())))
+            .Map(static found => IO.pure(found));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (name, collection, key, when))
            from valid in Fault.Unless(name.Length > 0 && collection.Length > 0 && key.Length > 0, DataReason.Invalid, (name, collection, key))
-           select Now.Bind(at => IO.lift(() =>
-               from entry in content.Dictionary
-               from stamped in Fault.Unless(entry.Set(AtKey, at.ToUnixTimeTicks()) && version.ForAll(schema => entry.Set(SchemaKey, schema)),
-                   DataReason.AccessDenied, (name, collection, key))
-               from root in Writable
-               from slot in root.Child(name)
-               from bucket in slot.Child(collection)
-               from stored in Fault.Unless(bucket.Set(key, entry), DataReason.AccessDenied, (name, collection, key))
-               select content.Digest)).OnMainThread.Map(static revision => IO.pure(revision));
+           select Hosted(Now.Bind(at => IO.lift(() =>
+                   from entry in content.Dictionary
+                   from stamped in Fault.Unless(entry.Set(AtKey, at.ToUnixTimeTicks()) && version.ForAll(schema => entry.Set(SchemaKey, schema)),
+                       DataReason.AccessDenied, (name, collection, key))
+                   from root in Writable
+                   from slot in root.Dictionary.Child(name)
+                   from bucket in slot.Child(collection)
+                   from stored in Fault.Unless(bucket.Set(key, entry), DataReason.AccessDenied, (name, collection, key))
+                   select ignore(root.Document.Iter(static held => held.MarkChanged())).Return(content.Digest)))
+               .Bind(revision => commit.Traverse(write => write(owner)).As().Map(_ => revision)))
+               .Map(static revision => IO.pure(revision));
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
         => Fault.Unless(when.IsNone, DataReason.Unsupported, (name, collection, key, when))
-            .Map(_ => IO.lift(() => Bucket(collection).Map(bucket => bucket.Exists(held => held.Remove(key))))
-                .OnMainThread.Map(static removed => IO.pure(removed)));
+            .Map(_ => Hosted(IO.lift(() => Bucket(collection).Map(bucket => bucket.Exists(held => {
+                    bool removed = held.Dictionary.Remove(key);
+                    if (removed) _ = held.Document.Iter(static document => document.MarkChanged());
+                    return removed;
+                })))
+                .Bind(removed => (removed ? commit.Traverse(write => write(owner)).As().Map(static _ => unit) : unitIO).Map(_ => removed)))
+                .Map(static removed => IO.pure(removed)));
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
-        => IO.lift(() => Bucket(collection).Bind(bucket => bucket.Traverse(held => Listed(held, page)).As()).Map(static rows => rows.IfNone([])))
-            .OnMainThread.Map(static rows => IO.pure(rows));
+        => Hosted(IO.lift(() => Bucket(collection).Bind(bucket => bucket.Traverse(held => Listed(held.Dictionary, page)).As()).Map(static rows => rows.IfNone([]))))
+            .Map(static rows => IO.pure(rows));
 
     // --- [ENTRIES]
 
-    private Fin<Option<ArchivableDictionary>> Bucket(string collection)
+    private Fin<Option<(ArchivableDictionary Dictionary, Option<AttachedDocuments> Document)>> Bucket(string collection)
         => attachment.Match(
-                Some: data => Optional(owner.UserData.Find(data.GetType()) as AttachedDocuments).Map(static held => held.Documents),
-                None: () => Some(owner.AttachedDictionary))
-            .Nested(name)
-            .Bind(slot => slot.Nested(collection));
+            Some: data => (owner.HasUserData ? Optional(owner.UserData.Find(data.GetType()) as AttachedDocuments) : None)
+                .Match<Fin<Option<(ArchivableDictionary Dictionary, Option<AttachedDocuments> Document)>>>(
+                    Some: held => Some(held.Documents).Nested(name).Bind(slot => slot.Nested(collection))
+                        .Map(found => found.Map(bucket => (bucket, Some(held)))),
+                    None: static () => Option<(ArchivableDictionary, Option<AttachedDocuments>)>.None),
+            None: () => owner.TryAttachedDictionary.Nested(name).Bind(slot => slot.Nested(collection))
+                .Map(static found => found.Map(static bucket => (bucket, Option<AttachedDocuments>.None))));
 
     private static Fin<Seq<Stored<Unit>>> Listed(ArchivableDictionary held, Page page)
         => page.Over(held.Keys, identity)
@@ -159,7 +179,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, CommonObject owner,
 
 public static class DictionaryCodec {
     public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
-        Converters = { new TypeConverterJson<Color>(), new UnicolourJson(), new LengthUnitJson() },
+        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson() },
     };
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
@@ -173,7 +193,7 @@ public static class DictionaryCodec {
     public static DictionaryCodec<T> Json<T>(string name, int version) => Of<T>(name, version, Info<T>());
 
     private static void Cased(JsonTypeInfo info) {
-        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true, PolymorphismOptions: null }
+        Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type: { IsAbstract: true, IsValueType: false }, PolymorphismOptions: null }
             ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
                 .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.GetGenericArguments().Length == info.Type.GenericTypeArguments.Length)
                 .Map(nested => nested.IsGenericTypeDefinition ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
@@ -193,7 +213,9 @@ public static class ArchivableDictionaries {
     private static readonly Guid s_shared = new(0x2544A64E, 0x220D, 0x4D65, 0xB8, 0xD4, 0x61, 0x1B, 0xB5, 0x7B, 0x46, 0xC7);
 
     extension(CommonObject owner) {
-        public ArchivableDictionary AttachedDictionary => owner.UserData.Contains(s_shared) ? owner.UserDictionary : new ArchivableDictionary();
+        public Option<ArchivableDictionary> TryAttachedDictionary => owner.HasUserData && owner.UserData.Contains(s_shared) ? Some(owner.UserDictionary) : None;
+
+        public ArchivableDictionary AttachedDictionary => owner.TryAttachedDictionary.IfNone(static () => new ArchivableDictionary());
     }
 
     // --- [STORAGE]
@@ -243,9 +265,29 @@ public static class ArchivableDictionaries {
         public Fin<Option<T>> Find<T>(string key) where T : notnull
             => (dictionary.TryGetValue(key, out object held), held, typeof(T).IsEnum) switch {
                 (false, _, _) => Option<T>.None,
-                (true, string text, true) when Enum.TryParse(typeof(T), text, ignoreCase: true, out object? parsed) => Conversions.Cast<T>(parsed, key).Map(Some),
+                (true, string text, true) => Enum.TryParse(typeof(T), text, ignoreCase: true, out object? parsed)
+                    && (Enum.IsDefined(typeof(T), parsed) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false))
+                    ? Conversions.Cast<T>(parsed, key).Map(Some)
+                    : Fault.Of(RhinoReason.Mismatched, (key, text, typeof(T))),
+                (true, byte or sbyte or short or ushort or int or uint or long or ulong, true) =>
+                    Try.lift(() => Convert.ChangeType(held, Enum.GetUnderlyingType(typeof(T)), CultureInfo.InvariantCulture))
+                        .Run()
+                        .MapFail(error => Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)), inner: error))
+                        .Bind(converted => Enum.IsDefined(typeof(T), converted) || typeof(T).IsDefined(typeof(FlagsAttribute), inherit: false)
+                            ? Conversions.Cast<T>(Enum.ToObject(typeof(T), converted), key).Map(Some)
+                            : Fault.Of(RhinoReason.Mismatched, (key, held, typeof(T)))),
                 (true, _, _) => Conversions.Cast<T>(held, key).Map(Some),
             };
+
+        public Fin<Option<TEnum>> FindEnum<TEnum>(string key) where TEnum : struct, Enum
+            => !dictionary.ContainsKey(key)
+                ? Option<TEnum>.None
+                : dictionary.TryGetEnumValue(key, out TEnum direct)
+                    ? Some(direct)
+                    : dictionary.Find<TEnum>(key);
+
+        public Fin<Unit> PutEnum<TEnum>(string key, TEnum value) where TEnum : struct, Enum
+            => Fault.Unless(dictionary.SetEnumValue(key, value), RhinoReason.Declined, key);
 
         public Fin<T> Required<T>(string key) where T : notnull => dictionary.Find<T>(key).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, key)));
 
@@ -309,38 +351,155 @@ public static class ArchivableDictionaries {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-file sealed class TypeConverterJson<T> : JsonConverter<T> {
-    private static readonly TypeConverter s_converter = TypeDescriptor.GetConverter(typeof(T));
+file sealed class ColorJson : JsonConverter<Color> {
+    public override Color Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        if (reader.TokenType is not JsonTokenType.String || reader.GetString() is not { } text)
+            throw new JsonException($"Expected {nameof(Color)} string");
+        ReadOnlySpan<char> span = text.AsSpan().Trim();
+        if (span.IsEmpty) return Color.Empty;
+        if (span[0] is '#')
+            return span.Length switch {
+                9 when uint.TryParse(span[1..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint argb) => Color.FromArgb(unchecked((int)argb)),
+                7 when uint.TryParse(span[1..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint rgb) => Color.FromArgb(unchecked((int)(0xFF000000u | rgb))),
+                _ => throw new JsonException($"Invalid {nameof(Color)} hex value '{text}'"),
+            };
+        if (span.Contains(',')) {
+            Span<Range> parts = stackalloc Range[5];
+            return span.Split(parts, ',', StringSplitOptions.TrimEntries) switch {
+                3 when byte.TryParse(span[parts[0]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte r)
+                    && byte.TryParse(span[parts[1]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte g)
+                    && byte.TryParse(span[parts[2]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte b) => Color.FromArgb(r, g, b),
+                4 when byte.TryParse(span[parts[0]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte a)
+                    && byte.TryParse(span[parts[1]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte r)
+                    && byte.TryParse(span[parts[2]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte g)
+                    && byte.TryParse(span[parts[3]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte b) => Color.FromArgb(a, r, g, b),
+                _ => throw new JsonException($"Invalid {nameof(Color)} value '{text}'"),
+            };
+        }
 
-    public override T? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => reader.GetString() is { } text ? (T?)s_converter.ConvertFromInvariantString(text) : default;
+        return !char.IsAsciiDigit(span[0]) && span[0] is not ('-' or '+') && Enum.TryParse(span, ignoreCase: true, out KnownColor known) && Enum.IsDefined(known)
+            ? Color.FromKnownColor(known)
+            : throw new JsonException($"Invalid {nameof(Color)} value '{text}'");
+    }
 
-    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteStringValue(s_converter.ConvertToInvariantString(value));
+    public override void Write(Utf8JsonWriter writer, Color value, JsonSerializerOptions options) {
+        if (value.IsEmpty) {
+            writer.WriteStringValue("");
+            return;
+        }
+
+        Span<char> hex = stackalloc char[9];
+        hex[0] = '#';
+        uint argb = unchecked((uint)value.ToArgb());
+        if (!argb.TryFormat(hex[1..], out int written, "X8", CultureInfo.InvariantCulture))
+            throw new JsonException($"Failed to format {nameof(Color)}");
+        writer.WriteStringValue(hex[..(written + 1)]);
+    }
 }
 
 file sealed class UnicolourJson : JsonConverter<Unicolour> {
-    public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue, var alpha]
-            ? new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha)
-            : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
+    public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        if (reader.TokenType is not JsonTokenType.StartArray)
+            throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
+        double red = NextDouble(ref reader, options);
+        double green = NextDouble(ref reader, options);
+        double blue = NextDouble(ref reader, options);
+        double alpha = NextDouble(ref reader, options);
+        if (!reader.Read() || reader.TokenType is not JsonTokenType.EndArray)
+            throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
+        return new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha);
+    }
 
-    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, new[] { value.RgbLinear.R, value.RgbLinear.G, value.RgbLinear.B, value.Alpha.A }, options);
+    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options) {
+        writer.WriteStartArray();
+        WriteDouble(writer, value.RgbLinear.R, options);
+        WriteDouble(writer, value.RgbLinear.G, options);
+        WriteDouble(writer, value.RgbLinear.B, options);
+        WriteDouble(writer, value.Alpha.A, options);
+        writer.WriteEndArray();
+    }
+
+    private static double NextDouble(ref Utf8JsonReader reader, JsonSerializerOptions options) {
+        if (!reader.Read()) throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
+        if (reader.TokenType is JsonTokenType.Number) return reader.GetDouble();
+        if (reader.TokenType is JsonTokenType.String && (options.NumberHandling & JsonNumberHandling.AllowNamedFloatingPointLiterals) is not 0) {
+            if (reader.ValueTextEquals("NaN"u8)) return double.NaN;
+            if (reader.ValueTextEquals("Infinity"u8)) return double.PositiveInfinity;
+            if (reader.ValueTextEquals("-Infinity"u8)) return double.NegativeInfinity;
+        }
+
+        throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
+    }
+
+    private static void WriteDouble(Utf8JsonWriter writer, double value, JsonSerializerOptions options) {
+        if (!double.IsFinite(value) && (options.NumberHandling & JsonNumberHandling.AllowNamedFloatingPointLiterals) is not 0)
+            writer.WriteStringValue(double.IsNaN(value) ? "NaN"u8 : double.IsPositiveInfinity(value) ? "Infinity"u8 : "-Infinity"u8);
+        else writer.WriteNumberValue(value);
+    }
 }
 
 file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
-    private sealed record Custom(string Name, double MetersPerUnit);
+    private const string NameProperty = "Name";
+    private const string MetersPerUnitProperty = "MetersPerUnit";
 
-    public override LengthUnit Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => reader.TokenType is JsonTokenType.StartObject
-            ? CustomUnit(JsonElement.ParseValue(ref reader), options)
-            : KnownUnit(JsonSerializer.Deserialize<UnitSystem>(ref reader, options));
+    public override LengthUnit Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        if (reader.TokenType is JsonTokenType.StartObject) {
+            string nameKey = options.PropertyNamingPolicy?.ConvertName(NameProperty) ?? NameProperty;
+            string metersKey = options.PropertyNamingPolicy?.ConvertName(MetersPerUnitProperty) ?? MetersPerUnitProperty;
+            StringComparison comparison = options.PropertyNameCaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            int count = 0;
+            Option<string> name = None;
+            Option<double> meters = None;
+            while (reader.Read() && reader.TokenType is not JsonTokenType.EndObject) {
+                if (reader.TokenType is not JsonTokenType.PropertyName || reader.GetString() is not { } property)
+                    throw new JsonException("Missing custom length unit property");
+                if (!reader.Read()) throw new JsonException("Unexpected end of custom length unit");
+                count++;
+                if (string.Equals(property, nameKey, comparison)) {
+                    if (reader.TokenType is not JsonTokenType.String || reader.GetString() is not { } text)
+                        throw new JsonException("Invalid custom length unit name");
+                    name = Some(text);
+                } else if (string.Equals(property, metersKey, comparison)) {
+                    if (reader.TokenType is not JsonTokenType.Number)
+                        throw new JsonException("Invalid custom length unit scale");
+                    meters = Some(reader.GetDouble());
+                } else if (options.UnmappedMemberHandling is JsonUnmappedMemberHandling.Disallow)
+                    throw new JsonException($"Unknown custom length unit property '{property}'");
+                else reader.Skip();
+            }
 
-    public override void Write(Utf8JsonWriter writer, LengthUnit value, JsonSerializerOptions options)
-        => (value.ToUnitSystem(out double metersPerUnit) switch {
-            UnitSystem.CustomUnits => JsonSerializer.SerializeToElement(new Custom(value.Name, metersPerUnit), options),
-            var system => JsonSerializer.SerializeToElement(system, options),
-        }).WriteTo(writer);
+            if (reader.TokenType is not JsonTokenType.EndObject) throw new JsonException("Unterminated custom length unit");
+            return count is 0
+                ? default
+                : name.Bind(heldName => meters.Map(heldMeters => (Name: heldName, Meters: heldMeters))).Match(
+                    Some: static custom => Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.Meters)).Run()
+                        .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException())),
+                    None: static () => throw new JsonException("Missing custom length unit"));
+        }
+
+        if (reader.TokenType is JsonTokenType.String)
+            return reader.GetString() is { } label && Enum.TryParse(label, ignoreCase: true, out UnitSystem parsed)
+                ? KnownUnit(parsed)
+                : throw new JsonException("Invalid length unit");
+        if (reader.TokenType is JsonTokenType.Number) {
+            UnitSystem numeric = (UnitSystem)reader.GetInt32();
+            return Enum.IsDefined(numeric) ? KnownUnit(numeric) : throw new JsonException($"{numeric} has no length unit");
+        }
+
+        throw new JsonException("Invalid length unit token");
+    }
+
+    public override void Write(Utf8JsonWriter writer, LengthUnit value, JsonSerializerOptions options) {
+        UnitSystem system = value.ToUnitSystem(out double metersPerUnit);
+        if (system is UnitSystem.CustomUnits) {
+            string nameKey = options.PropertyNamingPolicy?.ConvertName(NameProperty) ?? NameProperty;
+            string metersKey = options.PropertyNamingPolicy?.ConvertName(MetersPerUnitProperty) ?? MetersPerUnitProperty;
+            writer.WriteStartObject();
+            writer.WriteString(nameKey, value.Name);
+            writer.WriteNumber(metersKey, metersPerUnit);
+            writer.WriteEndObject();
+        } else writer.WriteStringValue(Enum.GetName(system) ?? system.ToString());
+    }
 
     private static LengthUnit KnownUnit(UnitSystem system)
         => system switch {
@@ -349,13 +508,4 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
             _ when LengthUnit.IsKnownLengthUnit(system, out LengthUnit unit) => unit,
             _ => throw new JsonException($"{system} has no length unit"),
         };
-
-    private static LengthUnit CustomUnit(JsonElement item, JsonSerializerOptions options)
-        => item.GetPropertyCount() is 0
-            ? default
-            : item.Deserialize<Custom>(options) switch {
-                { } custom => Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.MetersPerUnit)).Run()
-                    .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException())),
-                null => throw new JsonException("Missing custom length unit"),
-            };
 }

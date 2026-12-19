@@ -71,7 +71,7 @@ public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Fu
             Replay.Atomic => DataReason.All(error, static reason => reason == DataReason.Contended) && RetryWhen.ForAll(retry => retry(error)),
             Replay.Pure or Replay.Idempotent => !DataReason.IsCancelled(error) && RetryWhen.Match(
                 Some: retry => !DataReason.IsPermanentError(error) && retry(error),
-                None: () => DataReason.Any(error, static reason => reason.IsTransient)),
+                None: () => DataReason.All(error, static reason => reason.IsTransient)),
         };
 }
 
@@ -94,13 +94,13 @@ public sealed class Store : IAsyncDisposable {
 
     internal StoreInterpreter Interpreter { get; }
 
-    public Fin<Unit> Check<T>(Operation<T> op) => Try.lift<IO<IO<T>>>(() => Plan(op)).Run().Map(static _ => unit);
+    public Fin<Unit> Check<T>(Operation<T> op)
+        => Try.lift(() => _ambient.ForAll(static held => held.Lease.Value)
+            ? op.Prepare().Check(Interpreter, _ambient.Map(static held => held.Scope), _policy)
+            : Errors.Closed).Run();
 
     internal static IO<T> Within<T>(StoreInterpreter target, Option<ExecutionPolicy> policy, Scope scope, Func<Store, IO<T>> work)
         => IO.lift(() => new Store(target, policy, Some((scope, Atom(value: true))))).Using(work);
-
-    private Fin<IO<IO<T>>> Plan<T>(Operation<T> op)
-        => _ambient.ForAll(static held => held.Lease.Value) ? op.Plan(Interpreter, _ambient.Map(static held => held.Scope), _policy) : Errors.Closed;
 
     public IO<T> Run<T>(Operation<T> op) {
         return _policy.Bind(static held => held.Trace).Match(
@@ -130,7 +130,9 @@ public sealed class Store : IAsyncDisposable {
     }
 
     private IO<T> Planned<T>(Operation<T> op, Activity? activity = null) {
-        IO<IO<IO<T>>> planned = IO.lift(() => Plan(op));
+        IO<IO<IO<T>>> planned = IO.lift(() => _ambient.ForAll(static held => held.Lease.Value)
+            ? op.Prepare().Bind(Interpreter, _ambient.Map(static held => held.Scope), _policy)
+            : Errors.Closed);
         return (activity is null ? planned : planned.IfFail(error =>
                 IO.lift(() => Completed(activity, Some(error))) >> IO.fail<IO<IO<T>>>(error)))
             .Bind(stage => Execute(stage.Flatten().BracketFail(), op.Replay, activity));
@@ -210,6 +212,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual StoreCapabilities Capabilities => StoreCapabilities.None;
 
+    protected internal virtual bool AcceptsDocumentBatchMatching => Capabilities.HasFlag(StoreCapabilities.BatchMatching);
+
     public virtual ValueTask DisposeAsync() {
         GC.SuppressFinalize(this);
         return ValueTask.CompletedTask;
@@ -218,6 +222,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     private Fault<DataReason> Refused([CallerMemberName] string hook = "") => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Hook: hook));
 
     // --- [SCOPES]
+
+    internal virtual StoreInterpreter ForScopeCheck(Scope scope) => this;
 
     protected internal virtual Fin<Unit> Accepts(Scope scope)
         => Fault.Unless(
@@ -269,6 +275,16 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
         Option<Scope> scope) where TRow : class => Refused();
 
+    protected internal virtual Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after, Option<int> limit,
+        Option<Scope> scope) where TRow : class
+        => after.IsNone && order.ForAll(static sort => sort.Nulls is NullOrder.Last)
+            ? SelectRows(where, order.Map(static sort => (sort.Column, sort.Order)), limit, scope)
+            : Refused();
+
+    protected internal virtual Fin<IO<IO<long>>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
+
+    protected internal virtual Fin<IO<IO<bool>>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
+
     protected internal virtual Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) => Refused();
 
     protected internal virtual Fin<IO<IO<TResult>>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
@@ -302,11 +318,34 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
         Option<string> partition) => Refused();
 
+    protected internal virtual Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+        Option<string> partition, Option<int> maxActive) => maxActive.IsNone ? Lease(queue, worker, lease, count, partition) : Refused();
+
     protected internal virtual Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action) => Refused();
+
+    protected internal virtual Fin<IO<IO<LeaseTransition>>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
+        => action is LeaseAction.Checkpoint { Extension.IsSome: true }
+            ? Refused()
+            : UpdateLease(queue, id, token, action).Map(static stage => stage.Map(static read => read.Map(static outcome => new LeaseTransition(outcome, None))));
 
     protected internal virtual Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action) => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, WorkFilter where) => Refused();
+
+    protected internal virtual Fin<IO<IO<Seq<WorkSummary>>>> InspectSummary(string queue, WorkFilter where)
+        => Inspect(queue, where).Map(static stage => stage.Map(static read => read.Map(static items => items.Map(static item => new WorkSummary(
+            item.Id,
+            item.Partition,
+            item.Status,
+            item.Checkpoint.IsSome,
+            item.Owner,
+            item.HeartbeatAt,
+            item.Attempts,
+            item.MaxAttempts,
+            item.Priority,
+            item.VisibleAt,
+            item.UpdatedAt,
+            item.Detail)).Strict())));
 
     // --- [BLOBS]
 
@@ -346,17 +385,48 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [CACHE]
 
+    protected internal virtual Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TKey, TValue>(string region, TKey key, bool allowStale) where TKey : notnull => Refused();
+
+    protected internal virtual Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TValue>(string region, string key, StoreCodec<TValue> codec, bool allowStale) => Refused();
+
     protected internal virtual Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec,
         Option<CacheEntryPolicy> policy) => Refused();
 
     protected internal virtual Fin<IO<IO<TValue>>> GetOrAdd<TKey, TValue>(string region, TKey key, Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy)
         where TKey : notnull => Refused();
 
+    protected internal virtual Fin<IO<IO<TValue>>> GetOrAddConditional<TKey, TValue>(string region, TKey key,
+        Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy) where TKey : notnull => Refused();
+
+    protected internal virtual Fin<IO<IO<TValue>>> GetOrAddConditional<TValue>(string region, string key,
+        Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy) => Refused();
+
+    protected internal virtual Fin<IO<IO<Unit>>> SetCache<TKey, TValue>(string region, TKey key, TValue value, Option<CacheEntryPolicy> policy)
+        where TKey : notnull => Refused();
+
+    protected internal virtual Fin<IO<IO<Unit>>> SetCache<TValue>(string region, string key, TValue value, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy)
+        => Refused();
+
     protected internal virtual Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Refused();
 
     protected internal virtual Fin<IO<IO<Unit>>> Evict<TKey>(string region, TKey key) where TKey : notnull => key is string text ? EvictKey(region, text) : Refused();
 
+    protected internal virtual Fin<IO<IO<Unit>>> RemoveCacheKey(string region, string key, CacheRemoval mode)
+        => mode is CacheRemoval.Evict ? EvictKey(region, key) : Refused();
+
+    protected internal virtual Fin<IO<IO<Unit>>> RemoveCache<TKey>(string region, TKey key, CacheRemoval mode) where TKey : notnull
+        => key is string text ? RemoveCacheKey(region, text, mode) : mode is CacheRemoval.Evict ? Evict(region, key) : Refused();
+
     protected internal virtual Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Refused();
+
+    protected internal virtual Fin<IO<IO<Unit>>> EvictTags(string region, Seq<string> tags)
+        => tags.Count switch {
+            0 => Fault.Unless(Capabilities.HasFlag(StoreCapabilities.Cache), DataReason.Unsupported, (Engine: GetType(), Hook: nameof(EvictTags)))
+                .Map(static _ => IO.pure(IO.pure(unit))),
+            1 => EvictTag(region, tags[0]),
+            _ => tags.Traverse(tag => EvictTag(region, tag)).As().Map(static stages =>
+                stages.MapM(static stage => stage).Map(static reads => reads.IterM(static read => read))),
+        };
 
     protected internal virtual Fin<IO<IO<Unit>>> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Refused();
 

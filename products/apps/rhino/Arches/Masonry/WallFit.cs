@@ -31,7 +31,7 @@ internal static class WallFit {
         => wall.Match(Left: IO.pure, Right: static extrusion => Scopes.Acquired(IO.lift(() => Solid(extrusion))));
 
     private static Option<Tolerances> Units(RhinoObject found)
-        => Optional(found.Document).Bind(doc => Tolerances.Validated(
+        => Optional(found.Document).Bind(static doc => Tolerances.Validated(
             doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians).ToOption());
 
     private static Option<T> Read<T>(RhinoObject found, Func<Brep, Option<T>> read) where T : notnull
@@ -91,7 +91,7 @@ internal static class WallFit {
         double right = double.Min(last, bound.Max.X / bay.Length);
         Seq<(Complex First, Complex Second)> edges = roof.Zip(roof.Tail).Strict();
         Seq<double> spans = toSeq(wall.Vertices
-            .Select(vertex => ((vertex.Location - frame.Origin) * frame.XAxis) / bay.Length)
+            .Select(vertex => (vertex.Location - frame.Origin) * frame.XAxis / bay.Length)
             .Where(along => along > left + inset && along < right - inset).Distinct()).Strict();
         int samples = int.Max(3, (int)double.Sqrt(roof.Count));
         return right - left > 2d * inset

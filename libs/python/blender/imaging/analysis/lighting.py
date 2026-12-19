@@ -1,11 +1,10 @@
-"""Subject lighting, spatial cues, and distinct linear-light palettes."""
+"""Subject lighting, spatial cues, and distinct linear-light palettes in explicit working space."""
 
 from enum import auto, Enum
 import functools
 import math
 from typing import ClassVar
 
-import colour
 from expression import NOTHING, Option, Some
 import msgspec
 import numpy
@@ -14,12 +13,13 @@ import PyOpenColorIO
 from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
-from rasm.records import AtLeastOne, Count, Frozen, NonNegative, Outcome, paired, Percent, Positive, Unit
+from rasm.records import AtLeastOne, Count, NonNegative, Outcome, paired, Positive, Unit
 
-from ..color.colorimetry import WhitePoint
-from ..color.processors import basis
-from ..files.buffers import fitted
+from ..color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
+from ..color.processors import basis, WorkingSpace
+from ..files.buffers import fitted, Frozen
 from ..geometry.frames import Region
+from ..geometry.units import Percent
 from .metering import Samples
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -96,8 +96,8 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
     center_ratio: AtLeastOne = 1.08
     ring_ratio: AtLeastOne = 1.25
     subject_ratio: AtLeastOne = 1.05
-    high_key_luminance: NonNegative = float(colour.cctf_decoding(0.45, function="sRGB"))
-    low_key_luminance: NonNegative = float(colour.cctf_decoding(0.22, function="sRGB"))
+    high_key_luminance: NonNegative = float(srgb_eotf(0.45))
+    low_key_luminance: NonNegative = float(srgb_eotf(0.22))
     high_key_contrast: NonNegative = 2.0
     low_key_contrast: NonNegative = 3.0
     low_key_split: Unit = 0.42
@@ -120,8 +120,8 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             else LightingMood.NEUTRAL
         )
 
-    def read(self, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Outcome[Option[LightingReading]]:
-        """Reads lighting of plane fitted within `grid` pixels, or absence without covered samples inside the `subject` region."""
+    def read(self, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Option[LightingReading]]:
+        """Reads lighting of plane fitted within `grid` pixels in explicit `working` space, or absence without covered samples inside `subject`."""
 
         def measured(pair: tuple[Samples, NDArray[numpy.float64]]) -> Option[LightingReading]:
             samples, matrix = pair
@@ -184,7 +184,7 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             clusters = clusters[counts[clusters] > 0]
             means = numpy.stack(tuple(numpy.bincount(labels, weights=channel, minlength=counts.size)[clusters] for channel in (*colors.T, *points.T)), axis=-1) / counts[clusters, None]
             tristimulus = means[:, :3] @ matrix.T
-            lab = colour.XYZ_to_Oklab(tristimulus / numpy.maximum(tristimulus[:, 1:2], Samples.floor))
+            lab = xyz_to_oklab(tristimulus / numpy.maximum(tristimulus[:, 1:2], Samples.floor))
             distances = cdist(lab, lab)
 
             def merged(state: tuple[tuple[int, ...], NDArray[numpy.float64]], index: int) -> tuple[tuple[int, ...], NDArray[numpy.float64]]:
@@ -239,7 +239,7 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
                 )
             )
 
-        return fitted(plane, (self.grid, self.grid), filtername="triangle").bind(lambda values: paired(Samples.of(config, values), basis(config, PyOpenColorIO.ROLE_SCENE_LINEAR))).map(measured)
+        return fitted(plane, (self.grid, self.grid), filtername="triangle").bind(lambda values: paired(Samples.of(config, values, working=working), basis(config, working))).map(measured)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

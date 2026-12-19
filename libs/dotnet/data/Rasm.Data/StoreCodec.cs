@@ -7,6 +7,7 @@ using System.IO.Hashing;
 using System.IO.Pipelines;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -218,7 +219,7 @@ public closed record StoreCodec<T> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StoreCodec {
-    internal static ImmutableArray<IMessagePackConverterFactory> BuiltInFactories { get; } = [MarshaledConverterFactory.Derived];
+    internal static ImmutableArray<IMessagePackConverterFactory> BuiltInFactories { get; } = [CollectionConverterFactory.Instance, MarshaledConverterFactory.Derived];
 
     private static readonly MessagePackSerializer s_messagePack = new() { ConverterFactories = BuiltInFactories };
 
@@ -398,6 +399,328 @@ public sealed class HashMapMarshaler<TKey, TValue> : IMarshaler<HashMap<TKey, TV
 [GenerateShapeFor<Page>]
 [GenerateShapeFor<ChangeNotice>]
 internal sealed partial class StoreShapes;
+
+file delegate TCollection SpanBuilder<TItem, out TCollection>(ReadOnlySpan<TItem> items);
+
+file static class CollectionIo {
+    internal static ITypeShape<T> ShapeFor<T>(ITypeShapeProvider provider) => provider.GetTypeShape<T>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<T>();
+
+    internal static TCollection ReadArray<TItem, TCollection>(
+        ref MessagePackReader reader,
+        SerializationContext context,
+        int count,
+        MessagePackConverter<TItem?> elementConverter,
+        SpanBuilder<TItem?, TCollection> build) {
+        int maxPrealloc = context.Security.MaxCollectionPreallocation;
+        if (count <= maxPrealloc) {
+            TItem?[] rented = ArrayPool<TItem?>.Shared.Rent(count);
+            try {
+                for (int i = 0; i < count; i++) {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    rented[i] = elementConverter.Read(ref reader, context);
+                }
+
+                return build(rented.AsSpan(0, count));
+            } finally {
+                ArrayPool<TItem?>.Shared.Return(rented, RuntimeHelpers.IsReferenceOrContainsReferences<TItem?>());
+            }
+        }
+
+        List<TItem?> items = new(maxPrealloc);
+        for (int i = 0; i < count; i++) {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            items.Add(elementConverter.Read(ref reader, context));
+        }
+
+        return build(CollectionsMarshal.AsSpan(items));
+    }
+
+    internal static TMap ReadMap<TKey, TValue, TMap>(
+        ref MessagePackReader reader,
+        SerializationContext context,
+        int count,
+        MessagePackConverter<TKey> keyConverter,
+        MessagePackConverter<TValue?> valueConverter,
+        SpanBuilder<(TKey, TValue?), TMap> build) {
+        int maxPrealloc = context.Security.MaxCollectionPreallocation;
+        if (count <= maxPrealloc) {
+            (TKey, TValue?)[] rented = ArrayPool<(TKey, TValue?)>.Shared.Rent(count);
+            try {
+                for (int i = 0; i < count; i++) {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    TKey key = keyConverter.Read(ref reader, context) is { } held
+                        ? held
+                        : throw new FormatException($"Map key {typeof(TKey).Name} received nil");
+                    rented[i] = (key, valueConverter.Read(ref reader, context));
+                }
+
+                return build(rented.AsSpan(0, count));
+            } finally {
+                ArrayPool<(TKey, TValue?)>.Shared.Return(rented, RuntimeHelpers.IsReferenceOrContainsReferences<(TKey, TValue?)>());
+            }
+        }
+
+        List<(TKey, TValue?)> items = new(maxPrealloc);
+        for (int i = 0; i < count; i++) {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            TKey key = keyConverter.Read(ref reader, context) is { } held
+                ? held
+                : throw new FormatException($"Map key {typeof(TKey).Name} received nil");
+            items.Add((key, valueConverter.Read(ref reader, context)));
+        }
+
+        return build(CollectionsMarshal.AsSpan(items));
+    }
+}
+
+file sealed class CollectionConverterFactory : IMessagePackConverterFactory {
+    private static readonly FrozenDictionary<Type, MethodInfo> s_families = new Dictionary<Type, MethodInfo> {
+        [typeof(Option<>)] = StoreCodec.Family(CreateOption<object>),
+        [typeof(Seq<>)] = StoreCodec.Family(CreateSeq<object>),
+        [typeof(Lst<>)] = StoreCodec.Family(CreateLst<object>),
+        [typeof(Arr<>)] = StoreCodec.Family(CreateArr<object>),
+        [typeof(Set<>)] = StoreCodec.Family(CreateSet<object>),
+        [typeof(LanguageExt.HashSet<>)] = StoreCodec.Family(CreateHashSet<object>),
+        [typeof(Map<,>)] = StoreCodec.Family(CreateMap<object, object>),
+        [typeof(HashMap<,>)] = StoreCodec.Family(CreateHashMap<object, object>),
+    }.ToFrozenDictionary();
+
+    internal static CollectionConverterFactory Instance { get; } = new();
+
+    public MessagePackConverter? CreateConverter(Type type, ITypeShape? shape, in ConverterContext context)
+        => type.IsGenericType && s_families.TryGetValue(type.GetGenericTypeDefinition(), out MethodInfo? family)
+            ? StoreCodec.Closed<Func<ITypeShapeProvider, MessagePackConverter>>(family, type.GenericTypeArguments)(
+                context.TypeShapeProvider ?? StoreCodec.Shapes)
+            : null;
+
+    private static MessagePackConverter CreateOption<T>(ITypeShapeProvider provider) => new OptionConverter<T>(CollectionIo.ShapeFor<T>(provider));
+
+    private static MessagePackConverter CreateSeq<T>(ITypeShapeProvider provider) => new SeqConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+
+    private static MessagePackConverter CreateLst<T>(ITypeShapeProvider provider) => new LstConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+
+    private static MessagePackConverter CreateArr<T>(ITypeShapeProvider provider) => new ArrConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+
+    private static MessagePackConverter CreateSet<T>(ITypeShapeProvider provider) => new SetConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+
+    private static MessagePackConverter CreateHashSet<T>(ITypeShapeProvider provider) => new HashSetConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+
+    private static MessagePackConverter CreateMap<TKey, TValue>(ITypeShapeProvider provider)
+        => new MapConverter<TKey, TValue>(CollectionIo.ShapeFor<TKey>(provider), CollectionIo.ShapeFor<TValue?>(provider));
+
+    private static MessagePackConverter CreateHashMap<TKey, TValue>(ITypeShapeProvider provider)
+        => new HashMapConverter<TKey, TValue>(CollectionIo.ShapeFor<TKey>(provider), CollectionIo.ShapeFor<TValue?>(provider));
+}
+
+file sealed class OptionConverter<T>(ITypeShape<T> elementShape) : MessagePackConverter<Option<T>> {
+    public override Option<T> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return None;
+
+        context.DepthStep();
+        int count = reader.ReadArrayHeader();
+        return count switch {
+            0 => None,
+            1 => context.GetConverter(elementShape).Read(ref reader, context) is { } item
+                ? Some(item)
+                : throw new FormatException($"Option<{typeof(T).Name}> received null element"),
+            _ => throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"Option<{typeof(T).Name}> expects 0 or 1 element, got {count}")),
+        };
+    }
+
+    public override void Write(ref MessagePackWriter writer, in Option<T> value, SerializationContext context) {
+        if (value.IsNone) {
+            writer.WriteArrayHeader(0);
+            return;
+        }
+
+        context.DepthStep();
+        writer.WriteArrayHeader(1);
+        T? item = value.ValueUnsafe();
+        context.GetConverter(elementShape).Write(ref writer, in item, context);
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() {
+            ["type"] = "array",
+            ["items"] = context.GetJsonSchema(elementShape),
+            ["minItems"] = 0,
+            ["maxItems"] = 1,
+        };
+}
+
+file sealed class SeqConverter<T>(ITypeShape<T?> elementShape) : MessagePackConverter<Seq<T?>> {
+    public override Seq<T?> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return [];
+
+        context.DepthStep();
+        int count = reader.ReadArrayHeader();
+        return count is 0 ? [] : CollectionIo.ReadArray<T, Seq<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Seq.createRange);
+    }
+
+    public override void Write(ref MessagePackWriter writer, in Seq<T?> value, SerializationContext context) {
+        context.DepthStep();
+        MessagePackConverter<T?> elementConverter = context.GetConverter(elementShape);
+        ReadOnlySpan<T?> items = value.AsSpan();
+        writer.WriteArrayHeader(items.Length);
+        for (int i = 0; i < items.Length; i++)
+            elementConverter.Write(ref writer, in items[i], context);
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
+}
+
+file sealed class LstConverter<T>(ITypeShape<T?> elementShape) : MessagePackConverter<Lst<T?>> {
+    public override Lst<T?> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return [];
+
+        context.DepthStep();
+        int count = reader.ReadArrayHeader();
+        return count is 0 ? [] : CollectionIo.ReadArray<T, Lst<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.List.createRange);
+    }
+
+    public override void Write(ref MessagePackWriter writer, in Lst<T?> value, SerializationContext context) {
+        context.DepthStep();
+        MessagePackConverter<T?> elementConverter = context.GetConverter(elementShape);
+        writer.WriteArrayHeader(value.Count);
+        foreach (T? item in value)
+            elementConverter.Write(ref writer, in item, context);
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
+}
+
+file sealed class ArrConverter<T>(ITypeShape<T?> elementShape) : MessagePackConverter<Arr<T?>> {
+    public override Arr<T?> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return [];
+
+        context.DepthStep();
+        int count = reader.ReadArrayHeader();
+        return count is 0 ? [] : CollectionIo.ReadArray<T, Arr<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Arr.create);
+    }
+
+    public override void Write(ref MessagePackWriter writer, in Arr<T?> value, SerializationContext context) {
+        context.DepthStep();
+        MessagePackConverter<T?> elementConverter = context.GetConverter(elementShape);
+        ReadOnlySpan<T?> items = value.AsSpan();
+        writer.WriteArrayHeader(items.Length);
+        for (int i = 0; i < items.Length; i++)
+            elementConverter.Write(ref writer, in items[i], context);
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
+}
+
+file sealed class SetConverter<T>(ITypeShape<T?> elementShape) : MessagePackConverter<Set<T?>> {
+    public override Set<T?> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return [];
+
+        context.DepthStep();
+        int count = reader.ReadArrayHeader();
+        return count is 0 ? [] : CollectionIo.ReadArray<T, Set<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Set.createRange);
+    }
+
+    public override void Write(ref MessagePackWriter writer, in Set<T?> value, SerializationContext context) {
+        context.DepthStep();
+        MessagePackConverter<T?> elementConverter = context.GetConverter(elementShape);
+        writer.WriteArrayHeader(value.Count);
+        foreach (T? item in value)
+            elementConverter.Write(ref writer, in item, context);
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
+}
+
+file sealed class HashSetConverter<T>(ITypeShape<T?> elementShape) : MessagePackConverter<LanguageExt.HashSet<T?>> {
+    public override LanguageExt.HashSet<T?> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return [];
+
+        context.DepthStep();
+        int count = reader.ReadArrayHeader();
+        return count is 0 ? [] : CollectionIo.ReadArray<T, LanguageExt.HashSet<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.HashSet.createRange);
+    }
+
+    public override void Write(ref MessagePackWriter writer, in LanguageExt.HashSet<T?> value, SerializationContext context) {
+        context.DepthStep();
+        MessagePackConverter<T?> elementConverter = context.GetConverter(elementShape);
+        writer.WriteArrayHeader(value.Count);
+        foreach (T? item in value)
+            elementConverter.Write(ref writer, in item, context);
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
+}
+
+file sealed class MapConverter<TKey, TValue>(
+    ITypeShape<TKey> keyShape,
+    ITypeShape<TValue?> valueShape) : MessagePackConverter<Map<TKey, TValue?>> {
+    public override Map<TKey, TValue?> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return [];
+
+        context.DepthStep();
+        int count = reader.ReadMapHeader();
+        return count is 0
+            ? []
+            : CollectionIo.ReadMap<TKey, TValue, Map<TKey, TValue?>>(ref reader, context, count, context.GetConverter(keyShape), context.GetConverter(valueShape), LanguageExt.Map.createRange);
+    }
+
+    public override void Write(ref MessagePackWriter writer, in Map<TKey, TValue?> value, SerializationContext context) {
+        context.DepthStep();
+        MessagePackConverter<TKey> keyConverter = context.GetConverter(keyShape);
+        MessagePackConverter<TValue?> valueConverter = context.GetConverter(valueShape);
+        writer.WriteMapHeader(value.Count);
+        foreach ((TKey key, TValue? item) in value) {
+            TKey? held = key;
+            keyConverter.Write(ref writer, in held, context);
+            valueConverter.Write(ref writer, in item, context);
+        }
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() { ["type"] = "object", ["additionalProperties"] = context.GetJsonSchema(valueShape) };
+}
+
+file sealed class HashMapConverter<TKey, TValue>(
+    ITypeShape<TKey> keyShape,
+    ITypeShape<TValue?> valueShape) : MessagePackConverter<HashMap<TKey, TValue?>> {
+    public override HashMap<TKey, TValue?> Read(ref MessagePackReader reader, SerializationContext context) {
+        if (reader.TryReadNil())
+            return [];
+
+        context.DepthStep();
+        int count = reader.ReadMapHeader();
+        return count is 0
+            ? []
+            : CollectionIo.ReadMap<TKey, TValue, HashMap<TKey, TValue?>>(
+                ref reader, context, count, context.GetConverter(keyShape), context.GetConverter(valueShape), LanguageExt.HashMap.createRange);
+    }
+
+    public override void Write(ref MessagePackWriter writer, in HashMap<TKey, TValue?> value, SerializationContext context) {
+        context.DepthStep();
+        MessagePackConverter<TKey> keyConverter = context.GetConverter(keyShape);
+        MessagePackConverter<TValue?> valueConverter = context.GetConverter(valueShape);
+        writer.WriteMapHeader(value.Count);
+        foreach ((TKey key, TValue? item) in value) {
+            TKey? held = key;
+            keyConverter.Write(ref writer, in held, context);
+            valueConverter.Write(ref writer, in item, context);
+        }
+    }
+
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
+        => new() { ["type"] = "object", ["additionalProperties"] = context.GetJsonSchema(valueShape) };
+}
 
 file sealed class MarshaledConverter<T, TSurrogate>(IMarshaler<T, TSurrogate> marshaler, ITypeShape<TSurrogate> shape) : MessagePackConverter<T> {
     public override bool PreferAsyncSerialization => true;

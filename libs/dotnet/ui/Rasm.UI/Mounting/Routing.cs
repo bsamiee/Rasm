@@ -40,12 +40,24 @@ public sealed partial record Mount {
             InputEvent.Rotate rotate => Latch.Received(this, pane, rotate.Phase, rotate.At, new Gesture.Rotate(rotate.At, rotate.Radians) { Modifiers = rotate.Modifiers }, now),
             InputEvent.Pressed pressed => Keyed(pane, pressed, now),
             InputEvent.Released released => Unpressed(released),
-            InputEvent.Composed composed => Typed(new Gesture.Composing(composed.Marked, composed.Replaced) { Modifiers = composed.Modifiers }),
-            InputEvent.Inserted inserted => (Keys.Entering.IsSome ? Option<Mount>.None : Numbered(inserted.Text, inserted.Modifiers, now))
-                .IfNone(() => Typed(new Gesture.Typed(inserted.Text, inserted.Replaced) { Modifiers = inserted.Modifiers })),
-            InputEvent.Unfocused => (this with { Keys = Keys with { Focus = None, Entering = None, Pending = None } }).Unheld(Laid.Map).Cancel(),
-            InputEvent.FocusRequested focus => Semantic(pane, focus.Element).Filter(static node => !node.Actions.IsEmpty)
-                .Map(node => Refocused(Some(node.Path)).Handled).IfNone(this),
+            InputEvent.Composed composed => Typed(new Gesture.Composing(composed.Marked, composed.Replaced) {
+                Modifiers = composed.Modifiers,
+                Field = composed.Field,
+                Revision = composed.Revision,
+                Clauses = composed.Clauses,
+                Affinity = composed.Affinity,
+            }),
+            InputEvent.Inserted inserted => (Keys.Entering.IsSome || inserted.Field.IsSome || inserted.Unmark
+                    ? Option<Mount>.None
+                    : Numbered(inserted.Text, inserted.Modifiers, now))
+                .IfNone(() => Typed(new Gesture.Typed(inserted.Text, inserted.Replaced) {
+                    Modifiers = inserted.Modifiers,
+                    Field = inserted.Field,
+                    Revision = inserted.Revision,
+                    Unmark = inserted.Unmark,
+                })),
+            InputEvent.Unfocused => Blur(),
+            InputEvent.FocusRequested focus => RequestedFocus(pane, focus.Element),
             InputEvent.ScrollPosition scroll => Semantic(pane, scroll.Element).Filter(static node => node.Role == AccessRole.ScrollArea)
                 .Bind(node => Offset(Laid.Map, node.Path, scroller => Some(scroller.Overflow.Max * (float)scroll.Position))).IfNone(this),
             InputEvent.Assign assign => Assigned(pane, assign).IfNone(this),
@@ -64,7 +76,54 @@ public sealed partial record Mount {
     private Option<AccessibilityNode> Semantic(Key pane, Key element)
         => Laid.Spoken.Find(pane).Bind(tree => tree.Find(element)).Filter(static node => !node.Phase.Has(StyleState.Disabled));
 
+    private Mount Blur() {
+        Mount settled = Keys.Entering.Filter(static session => session.Selection.HasMarkedText)
+            .Bind(_ => Keys.Focused.Bind(focus => Edited(Laid.Map, focus, new Gesture.EditText(new TextEditCommand.Settle(Commit: true)))))
+            .IfNone(this);
+        return (settled with { Keys = settled.Keys with { Focus = None, Entering = None, Pending = None } })
+            .Unheld(settled.Laid.Map)
+            .Cancel();
+    }
+
+    private Mount RequestedFocus(Key pane, Key element)
+        => Semantic(pane, element).Filter(static node => !node.Actions.IsEmpty)
+            .Map(node => Refocused(Some(node.Path)).Handled)
+            .IfNone(() => VirtualPath(pane, element)
+                .Map(path => Refocused(Some(path)).Handled)
+                .IfNone(this));
+
+    private Option<Seq<Key>> VirtualPath(Key pane, Key element) {
+        Seq<PaneTree> trees = Laid.Trees.Find(pane).ToSeq() + Laid.Trees.Values.ToSeq().Filter(tree => tree.Pane != pane);
+        return trees.Choose(tree => FindInLists(tree, element)).Head;
+
+        static Option<Seq<Key>> FindInLists(PaneTree tree, Key sought)
+            => (from list in tree.Layout.Bearing(NodeTrait.Listing).Choose(tree.Index.Find)
+                from view in list.View.Case<View.List>()
+                from match in sought switch {
+                    Key.Path path when path.Segments.Count > list.Path.Count && path.Segments.StartsWith(list.Path)
+                        && path.Segments.At(list.Path.Count).Exists(itemKey => view.Keys.Position(itemKey).IsSome)
+                        => Some(path.Segments),
+                    _ when view.Keys.Position(sought).IsSome => Some(list.Path.Add(sought)),
+                    _ => Option<Seq<Key>>.None,
+                }
+                select match).Head;
+    }
+
     private Option<Mount> Assigned(Key pane, InputEvent.Assign input)
+        => input.Text.Match(
+            Some: text => AssignedText(pane, input.Element, text),
+            None: () => AssignedNumber(pane, input));
+
+    private Option<Mount> AssignedText(Key pane, Key element, string text)
+        => from node in Semantic(pane, element)
+           from owner in Laid.Map.Owner(node.Path)
+           from enter in Optional(owner.Part as Part.Enter)
+           where enter.Text.Settable && !enter.Rules.Secret
+           let focused = Refocused(Some(node.Path))
+           from applied in focused.Performed(focused.Laid.Map, owner, node.Path, new Gesture.Typed(text, None) { Assigned = true })
+           select applied;
+
+    private Option<Mount> AssignedNumber(Key pane, InputEvent.Assign input)
         => from node in Semantic(pane, input.Element)
            where double.IsFinite(input.Value) && node.Spoken.Value.Exists(value => value is AccessValue.Ranged { Settable: true } range
                && input.Value >= range.Min && input.Value <= range.Max)
@@ -99,21 +158,19 @@ public sealed partial record Mount {
             (Part, Gesture) => from tree in owner.Path.Head.Bind(map.Presented)
                                from reply in new HitTarget(tree, owner, over).Performed(Keys.Editing(owner), gesture)
                                let activated = gesture is Gesture.Perform { Act.Activates: true }
-                               let keys = Keys.Entered(reply.Track)
-                               let entered = owner.Part is Part.Enter && gesture is Gesture.Perform { Act: var act } && act == Act.Cancel
-                                   ? keys with { Entering = None } : keys
-                               let held = (this with { Keys = entered })
+                               let keys = reply.ClearedEntering ? Keys with { Entering = None } : Keys.Entered(reply.Track)
+                               let held = (this with { Keys = keys })
                                    .Ran(Some(owner.Path).Filter(_ => activated), reply.Effects)
                                    .Copied(gesture, reply)
                                    .Handled
-                               select activated ? held.Closed(held.Laid.Openings.Picked(map, owner.Path)) : held,
+                               select activated && keys.Entering.IsNone ? held.Closed(held.Laid.Openings.Picked(map, owner.Path)) : held,
         };
 
     private Mount Copied(Gesture gesture, Reply reply)
         => gesture switch {
             Gesture.Perform { Act: var act } when act == Act.Copy || act == Act.Cut => reply.Track.Bind(static track => track.Lifted)
                 .Map(lifted => Lifting(lifted.Map(static PaneChange (transfer) => new PaneChange.Copied(transfer)))).IfNone(this),
-            Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing => this,
+            Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing or Gesture.EditText => this,
         };
 
     internal Option<Mount> Chained(HitMap map, Seq<(PartOwner Owner, Seq<Key> Hit)> chain,
@@ -155,13 +212,18 @@ public sealed partial record Mount {
             Target.Focused or Target.At or Target.Element or Target.Surface when perform.Act == Act.Cancel && Pointers.Help.IsSome =>
                 Pointers.Help.Map(help => (this with { Pointers = Pointers with { Help = None, HelpDismissed = help.Node } }).Handled),
             Target.Focused when perform.Act == Act.Cancel && Keys.Entering.IsSome =>
-                Bubbled(map, gesture).Map(next => (next with { Keys = next.Keys with { Focus = None, Entering = None } })
-                    .Closed(Laid.Openings.Layers(map).Filter(view => view.Opening.Trigger is Trigger.Typed && Keys.Focused.Exists(view.Holds)))),
+                Bubbled(map, gesture).Map(next => next.Keys.Entering.IsSome
+                    ? next
+                    : (next with { Keys = next.Keys with { Focus = None } })
+                        .Closed(Laid.Openings.Layers(map).Filter(view => view.Opening.Trigger is Trigger.Typed && Keys.Focused.Exists(view.Holds)))),
             Target.Focused => Bubbled(map, gesture),
             Target.At at => Pointed(at.Point),
             Target.Element element => (Semantic(pane, element.Id)
                 || Laid.Spoken.Values.ToSeq().Choose(tree => tree.Find(element.Id)).Find(static node => !node.Phase.Has(StyleState.Disabled)))
-                .Bind(node => Addressed(map, gesture, node.Path)),
+                .Bind(node => Addressed(map, gesture, node.Path))
+                || (perform.Act == Act.ScrollToVisible
+                    ? VirtualPath(pane, element.Id).Bind(path => map.Tree(path).Map(tree => Changed(tree.Reveal(path)).Handled))
+                    : None),
             Target.Surface => perform.Act.SwitchPartially(
                 this,
                 @default: static (_, _) => Option<Mount>.None,

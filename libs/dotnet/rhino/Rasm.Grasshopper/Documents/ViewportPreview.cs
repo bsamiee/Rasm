@@ -1,7 +1,6 @@
 using Grasshopper2.Components;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
-using NodaTime;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
@@ -43,7 +42,7 @@ public static class ViewportPreview {
            select view;
 
     public static IO<ViewportRef> Present(
-        Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, Duration timeout)
+        Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, NodaTime.Duration timeout)
         => Present(document, solution, model, target, timeout.ToTimeSpan());
 
     public static IO<ViewportRef> Present(
@@ -51,7 +50,7 @@ public static class ViewportPreview {
         => CameraPlayer.Show(model, target, camera, record) >> Present(document, solution, model, target, timeout);
 
     public static IO<ViewportRef> Present(
-        Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, CameraView camera, Duration timeout, bool record = false)
+        Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, CameraView camera, NodaTime.Duration timeout, bool record = false)
         => Present(document, solution, model, target, camera, timeout.ToTimeSpan(), record);
 
     public static IO<ViewportRef> Present(
@@ -59,7 +58,7 @@ public static class ViewportPreview {
         => IO.lift(() => frame.Camera(track)).Bind(camera => Present(document, solution, model, target, camera, timeout, record));
 
     public static IO<ViewportRef> Present(
-        Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, AnimationFrame frame, CameraTrack track, Duration timeout, bool record = false)
+        Document document, SolutionReport solution, RhinoDoc model, ViewportTarget target, AnimationFrame frame, CameraTrack track, NodaTime.Duration timeout, bool record = false)
         => Present(document, solution, model, target, frame, track, timeout.ToTimeSpan(), record);
 
     private static IO<Unit> Drawn(Document document, SolutionId solution, RhinoDoc model, ViewportRef view, TimeSpan timeout)

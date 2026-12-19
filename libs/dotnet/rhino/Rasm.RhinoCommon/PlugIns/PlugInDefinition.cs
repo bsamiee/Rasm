@@ -88,6 +88,7 @@ public sealed record PlugInDefinition {
     public Option<Func<RenderTexture, bool>> IsTextureSupported { get; init; }
     public Seq<ComputeEndpoint> Endpoints { get; init; }
     public Seq<DocumentFrame> Frames { get; init; }
+    public Seq<ChunkFrame> Chunks { get; init; }
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<nint, IO<Unit>>> HelpWindow { get; init; }
     public Option<object> Published { get; init; }
@@ -95,7 +96,8 @@ public sealed record PlugInDefinition {
     // --- [APPLICATION]
 
     public IO<Unit> Apply(Seq<Registration> registered)
-        => from plugIn in IO.lift(static () => Session.PlugIn)
+        => from valid in IO.lift(() => Fault.Unless(Frames.IsEmpty || Chunks.IsEmpty, RhinoReason.Invalid, nameof(Chunks)))
+           from plugIn in IO.lift(static () => Session.PlugIn)
            from body in IO.lift(static () => Session.Assembly)
            from dependencies in toSeq(Dependencies.Distinct()).MapM(static reference => InstalledPlugIns.Load(reference, new LoadOptions()))
            let root = HostLifecycle.PackageFolder().ToOption() || FilePath.From(body.Location).ToOption().Map(static file => file.Folder)

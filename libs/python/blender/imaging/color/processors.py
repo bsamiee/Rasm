@@ -58,7 +58,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Scene-linear formation through Blender 5.4 / OCIO viewing order: optional curve LUT, Bradford white balance, exposure, look, display view, and display gamma."""
+    """Scene-linear formation through Blender 5.4 / OCIO viewing order: Bradford white balance, exposure, optional curve LUT, look, display view, and display gamma."""
 
     display: Name
     view: Name
@@ -69,12 +69,8 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     curve_lut: NDArray[numpy.float32] | None = None
 
     def __post_init__(self) -> None:
-        """Validates `curve_lut` shape (`(N,)` or `(N, 3)` with `N >= 2`) and marks it read-only."""
+        """Marks an attached `curve_lut` array read-only."""
         if self.curve_lut is not None:
-            valid = (self.curve_lut.ndim == 1 and self.curve_lut.shape[0] >= 2) or (self.curve_lut.ndim == 2 and self.curve_lut.shape[0] >= 2 and self.curve_lut.shape[1] == 3)
-            if not valid:
-                message = f"curve_lut expects shape (N,) or (N, 3) with N >= 2, not {self.curve_lut.shape}"
-                raise ValueError(message)
             self.curve_lut.setflags(write=False)
 
     @override
@@ -171,7 +167,7 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         ).try_pick(lambda view: view.colorspace(config).filter(lambda space: space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY and not space.isData()))
 
     def processor(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PyOpenColorIO.Processor]:
-        """Returns the viewing pipeline processor from explicit `working` space, applying curve LUT, Bradford white balance, and exposure in `working` before look, view, and gamma."""
+        """Returns the viewing pipeline processor from explicit `working` space, applying Bradford white balance and exposure before curve LUT, look, view, and gamma."""
         scale = math.exp2(self.exposure)
 
         def linear_stage() -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
@@ -191,19 +187,23 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return Ok((PyOpenColorIO.MatrixTransform.Scale([scale, scale, scale, 1.0]),))
             return Ok(())
 
-        def assembled(space_name: str, linear: tuple[PyOpenColorIO.Transform, ...]) -> Outcome[PyOpenColorIO.Processor]:
+        curve_stage: Outcome[tuple[PyOpenColorIO.Transform, ...]] = curve_transform(self.curve_lut).map(lambda tx: (tx,)) if self.curve_lut is not None else Ok(())
+
+        def assembled(space_name: str, linear: tuple[PyOpenColorIO.Transform, ...], curve: tuple[PyOpenColorIO.Transform, ...]) -> Outcome[PyOpenColorIO.Processor]:
             built = PyOpenColorIO.LegacyViewingPipeline()
             built.setDisplayViewTransform(PyOpenColorIO.DisplayViewTransform(src=space_name, display=self.display, view=self.view))
             built.setLooksOverrideEnabled(self.looks_override is not None)
             built.setLooksOverride(self.looks_override or "")
             built.setDisplayCC(PyOpenColorIO.ExponentTransform([self.inverse_gamma] * 3 + [1.0]) if self.gamma != 1.0 else PyOpenColorIO.GroupTransform())
-            pre_stages: tuple[PyOpenColorIO.Transform, ...] = (*((curve_transform(self.curve_lut),) if self.curve_lut is not None else ()), *linear)
+            pre_stages: tuple[PyOpenColorIO.Transform, ...] = (*linear, *curve)
             viewing = called(built.getProcessor, self, config)
             if not pre_stages:
                 return viewing
             return viewing.bind(lambda proc: called(config.getProcessor, self, PyOpenColorIO.GroupTransform([*pre_stages, proc.createGroupTransform()])))
 
-        return paired(color_space(config, working).map(PyOpenColorIO.ColorSpace.getName), linear_stage()).bind(lambda parts: assembled(parts[0], parts[1]))
+        return combined(lambda name, linear, curve: (name, linear, curve), color_space(config, working).map(PyOpenColorIO.ColorSpace.getName), linear_stage(), curve_stage).bind(
+            lambda parts: assembled(*parts)
+        )
 
     def form(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float32]]:
         """Returns associated display colors of associated `values` in explicit `working` space."""
@@ -246,12 +246,30 @@ def lookup_by_interop(config: PyOpenColorIO.Config, identifier: str) -> Option[P
     )
 
 
-def curve_transform(lut: NDArray[numpy.float32]) -> PyOpenColorIO.Lut1DTransform:
-    """Builds a 1D OCIO LUT transform over `[0, 1]` from a `(N,)` master or `(N, 3)` RGB float32 table."""
-    table = PyOpenColorIO.Lut1DTransform(length=lut.shape[0])
-    rgb_lut = numpy.repeat(lut[:, None], 3, axis=1) if lut.ndim == 1 else lut
-    table.setData(numpy.ascontiguousarray(rgb_lut, dtype=numpy.float32).reshape(-1))
-    return table
+def curve_transform(lut: NDArray[numpy.float32]) -> Outcome[PyOpenColorIO.Lut1DTransform]:
+    """Builds a half-domain 1D OCIO LUT with linear tangent extrapolation outside `[0, 1]` from a finite `(N,)` master or `(N, 3)` RGB table (`N >= 2`)."""
+    valid_shape = (lut.ndim == 1 or (lut.ndim == 2 and lut.shape[1] == 3)) and lut.shape[0] >= 2
+    if not valid_shape or not bool(numpy.isfinite(lut).all()):
+        return Error(Fault.of(ImagingReason.SHAPE_MISMATCH, curve_transform, lut.shape, member="finite 1D (N,) or 2D (N, 3) curve_lut with N >= 2"))
+    y = (numpy.repeat(lut[:, None], 3, axis=1) if lut.ndim == 1 else lut).astype(numpy.float64, copy=False)
+    x_grid = numpy.linspace(0.0, 1.0, y.shape[0], dtype=numpy.float64)
+    step = 1.0 / (y.shape[0] - 1)
+    low_slope = (y[1] - y[0]) / step
+    high_slope = (y[-1] - y[-2]) / step
+    with numpy.errstate(invalid="ignore"):
+        raw = numpy.arange(65536, dtype=numpy.uint16).view(numpy.float16).astype(numpy.float64)
+        finite = numpy.isfinite(raw)
+        safe = numpy.where(finite, raw, 0.0)
+
+        def channel_curve(channel: int) -> NDArray[numpy.float32]:
+            interpolated = numpy.interp(safe, x_grid, y[:, channel])
+            extrapolated = numpy.where(safe < 0.0, y[0, channel] + low_slope[channel] * safe, numpy.where(safe > 1.0, y[-1, channel] + high_slope[channel] * (safe - 1.0), interpolated))
+            return numpy.where(finite, extrapolated, raw).astype(numpy.float32)
+
+        data = numpy.ascontiguousarray(numpy.stack(tuple(map(channel_curve, range(3))), axis=-1), dtype=numpy.float32)
+    table = PyOpenColorIO.Lut1DTransform(length=65536, inputHalfDomain=True, outputRawHalfs=False)
+    table.setData(data.reshape(-1))
+    return Ok(table)
 
 
 # --- [TRANSFORMS]

@@ -1,6 +1,7 @@
-"""Seeded draws, seamless noise tiles, and lens kernels."""
+"""Seeded draws, vectorized counter-hash uniforms, seamless noise tiles, OIIO blue-noise tiles, and 31-band spectral lens kernels."""
 
 from fractions import Fraction
+import functools
 import math
 from types import MemberDescriptorType
 from typing import Annotated, Final
@@ -19,8 +20,8 @@ from scipy.stats import rankdata
 
 from rasm.records import content_hash, ContentHash, NonNegative, Outcome
 
-from ..color.colorimetry import observer
-from ..color.processors import matching
+from ..color.colorimetry import spectral_samples
+from ..color.processors import matching, WorkingSpace
 from ..files.buffers import Depth, pixels
 from ..geometry.frames import Raster
 from ..geometry.lenses import Aperture
@@ -32,22 +33,29 @@ type Seed = Annotated[int, msgspec.Meta(ge=0, le=SEED_BOUND)]
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 SEED_BOUND: Final = 2 ** (numpy.finfo(numpy.float32).nmant + 1)
+SPECTRAL_BANDS: Final = 31
+SPLITMIX_GAMMA: Final = numpy.uint64(0x9E3779B97F4A7C15)
+SPLITMIX_MUL1: Final = numpy.uint64(0xBF58476D1CE4E5B9)
+SPLITMIX_MUL2: Final = numpy.uint64(0x94D049BB133111EB)
+UINT53_SCALE: Final = 1.0 / float(1 << 53)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Pupil(msgspec.Struct, frozen=True, kw_only=True):
-    """Bladed iris with spectral diffraction of every ray."""
+    """Bladed iris with 31-band CIE-weighted spectral diffraction accumulating in-place into one buffer."""
 
     iris: Aperture = Aperture(blades=6, rotation=math.pi / 6.0, roundness=0.0)
     squeeze: Annotated[float, msgspec.Meta(ge=1.0, le=2.0)] = 1.0
     core: NonNegative = 0.002
 
-    def kernel(self, config: PyOpenColorIO.Config, data: Raster, *, camera: Raster) -> Outcome[Option[NDArray[numpy.float32]]]:
-        """Returns spectral diffraction over `data` displacements in greater-camera-side shares, with aperture sampling from `camera`.
+    def kernel(
+        self, config: PyOpenColorIO.Config, data: Raster, *, camera: Raster, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR, bands: int = SPECTRAL_BANDS
+    ) -> Outcome[Option[NDArray[numpy.float32]]]:
+        """Returns spectral diffraction over `data` displacements in greater-camera-side shares, accumulated in-place over `bands` CIE-weighted wavelengths.
 
         Returns:
-            RGB weights of shape (2 * height - 1, 2 * width - 1, 3) with unit channel sums, absent at zero core or a closed iris, or `FAILED` and `INVALID` faults.
+            RGB weights of shape `(2 * height - 1, 2 * width - 1, 3)` with unit channel sums, absent at zero core or a closed iris, or `FAILED` and `INVALID` faults.
         """
         match self.core, self.iris.obstruction:
             case (0.0, _) | (_, 1.0):
@@ -56,13 +64,13 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
                 pass
         height, width = data.shape
         shape = (2 * height - 1, 2 * width - 1, 3)
-        rows = observer()
+        rows = spectral_samples(bands)
         side = 2 * next_fast_len(max(camera.shape))
-        bounds = camera.bounds
-        sampling = Fraction(1.22 * 550.0) / (Fraction(self.core) * max(Fraction(bounds.right) - Fraction(bounds.left), Fraction(bounds.top) - Fraction(bounds.bottom)) * side)
-        bounds = data.bounds
-        horizontal_sampling = sampling * (Fraction(bounds.right) - Fraction(bounds.left)) / width
-        vertical_sampling = sampling * (Fraction(bounds.top) - Fraction(bounds.bottom)) / height
+        cam_bounds = camera.bounds
+        sampling = Fraction(1.22 * 550.0) / (Fraction(self.core) * max(Fraction(cam_bounds.right) - Fraction(cam_bounds.left), Fraction(cam_bounds.top) - Fraction(cam_bounds.bottom)) * side)
+        data_bounds = data.bounds
+        horizontal_sampling = sampling * (Fraction(data_bounds.right) - Fraction(data_bounds.left)) / width
+        vertical_sampling = sampling * (Fraction(data_bounds.top) - Fraction(data_bounds.bottom)) / height
         edges = numpy.linspace(-1.0, 1.0, side + 1)
         pupil = self.iris.coverage(self.squeeze * edges, -edges)
 
@@ -80,19 +88,22 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
             )
             return ZoomFFT(side, (first, first + count * step), m=count, fs=1.0), footprint
 
-        def spread(wavelength: numpy.float64) -> NDArray[numpy.float64]:
-            horizontal, xfootprint = axis(width, horizontal_sampling / int(wavelength))
-            vertical, yfootprint = axis(height, vertical_sampling / int(wavelength))
+        def spread(wavelength: float) -> NDArray[numpy.float64]:
+            ratio = Fraction(wavelength).limit_denominator(1000)
+            horizontal, xfootprint = axis(width, horizontal_sampling / ratio)
+            vertical, yfootprint = axis(height, vertical_sampling / ratio)
             power = abs(vertical(horizontal(pupil, axis=1), axis=0) * yfootprint[:, None] * xfootprint[None, :]) ** 2
             return numpy.asarray(power / power.sum(), dtype=numpy.float64)
 
-        return matching(config, PyOpenColorIO.ROLE_SCENE_LINEAR, rows[:, 1:]).map(
-            lambda weights: Some(
-                numpy.asarray(
-                    sum((numpy.multiply.outer(spread(wavelength), weight) for wavelength, weight in zip(rows[:, 0].flat, weights)), start=numpy.zeros(shape, dtype=numpy.float64)), dtype=numpy.float32
-                )
-            )
-        )
+        def accumulated_kernel(weights: NDArray[numpy.float64]) -> Option[NDArray[numpy.float32]]:
+            def step(accumulator: NDArray[numpy.float64], pair: tuple[float, NDArray[numpy.float64]]) -> NDArray[numpy.float64]:
+                wavelength, weight = pair
+                return numpy.add(accumulator, spread(wavelength)[..., None] * weight, out=accumulator)
+
+            total = functools.reduce(step, zip(rows[:, 0].tolist(), weights, strict=True), numpy.zeros(shape, dtype=numpy.float64))
+            return Some(total.astype(numpy.float32))
+
+        return matching(config, working, rows[:, 1:]).map(accumulated_kernel)
 
 
 class Specks(msgspec.Struct, frozen=True, kw_only=True):
@@ -117,6 +128,14 @@ class Specks(msgspec.Struct, frozen=True, kw_only=True):
 # --- [DRAWS]
 
 
+def splitmix64(state: NDArray[numpy.uint64]) -> NDArray[numpy.uint64]:
+    """Applies one bijective SplitMix64 avalanche round in vectorized uint64 arithmetic."""
+    with numpy.errstate(over="ignore"):
+        mixed = (state ^ (state >> numpy.uint64(30))) * SPLITMIX_MUL1
+        mixed = (mixed ^ (mixed >> numpy.uint64(27))) * SPLITMIX_MUL2
+        return numpy.asarray(mixed ^ (mixed >> numpy.uint64(31)), dtype=numpy.uint64)
+
+
 def rng(content: ContentHash, *key: int) -> numpy.random.Generator:
     """Seeds independent generator from content hash and key."""
     return numpy.random.default_rng(numpy.random.SeedSequence(int.from_bytes(content, "little"), spawn_key=key))
@@ -138,20 +157,47 @@ def stream(*parts: object) -> int:
 
 
 def uniforms(keys: NDArray[numpy.int64], stream: int, count: int, *, seed: int = 0) -> NDArray[numpy.float64]:
-    """Returns `count` stable uniforms per integer key row and seed, each row seeding its own `SeedSequence` spawned from the draw stream."""
-    rows = numpy.ascontiguousarray(keys, dtype=numpy.int64).reshape(len(keys), math.prod(keys.shape[1:])).view(numpy.uint64)
-    return numpy.array([numpy.random.default_rng(numpy.random.SeedSequence((stream, seed), spawn_key=tuple(row))).random(count) for row in rows.tolist()], dtype=numpy.float64).reshape(
-        len(keys), count
-    )
+    """Returns `count` deterministic, tile-order-invariant `[0, 1)` uniforms per integer key row via vectorized uint64 counter hashing."""
+    row_count = len(keys)
+    if row_count == 0 or count == 0:
+        return numpy.empty((row_count, count), dtype=numpy.float64)
+    columns = math.prod(keys.shape[1:])
+    rows = numpy.ascontiguousarray(keys, dtype=numpy.int64).reshape(row_count, columns).view(numpy.uint64)
+    with numpy.errstate(over="ignore"):
+        base = numpy.full(row_count, numpy.uint64(stream & 0xFFFFFFFFFFFFFFFF), dtype=numpy.uint64)
+        base = splitmix64(base + SPLITMIX_GAMMA)
+        base = splitmix64((base ^ numpy.uint64(seed & 0xFFFFFFFFFFFFFFFF)) + SPLITMIX_GAMMA)
+        base = functools.reduce(lambda acc, col: splitmix64((acc ^ rows[:, col]) + SPLITMIX_GAMMA), range(columns), base)
+        counters = (numpy.arange(count, dtype=numpy.uint64) + numpy.uint64(1)) * SPLITMIX_GAMMA
+        hashed = splitmix64(base[:, None] + counters[None, :])
+    return numpy.asarray((hashed >> numpy.uint64(11)).astype(numpy.float64) * UINT53_SCALE, dtype=numpy.float64)
 
 
 # --- [TILES]
 
 
+@functools.lru_cache(maxsize=4)
+def cached_bluenoise() -> NDArray[numpy.float32]:
+    """Returns a cached read-only `(256, 256, 4)` float32 uniform blue-noise tile from OpenImageIO."""
+    tile = numpy.asarray(OpenImageIO.ImageBufAlgo.bluenoise_image().get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)
+    tile.setflags(write=False)
+    return tile
+
+
+def blue_noise_tile(channels: int = 4) -> NDArray[numpy.float32]:
+    """Returns a read-only `(256, 256, channels)` float32 uniform blue-noise tile backed by OpenImageIO."""
+    base = cached_bluenoise()
+    if channels == base.shape[2]:
+        return base
+    sliced = numpy.ascontiguousarray(base[..., :channels], dtype=numpy.float32)
+    sliced.setflags(write=False)
+    return sliced
+
+
 def gaussian_tile(generator: numpy.random.Generator, side: int, channels: int, deviation: float = 1.0) -> NDArray[numpy.float32]:
     """Returns a seamless `(side, side, channels)` tile of standardized normal draws low-pass filtered by a Gaussian of `deviation` pixels."""
     draw = generator.standard_normal((channels, side, side), dtype=numpy.float32)
-    return _standardized(numpy.moveaxis(numpy.fft.irfft2(ndimage.fourier_gaussian(numpy.fft.rfft2(draw), sigma=(0.0, deviation, deviation), n=side), s=(side, side)), 0, -1))
+    return standardized(numpy.moveaxis(numpy.fft.irfft2(ndimage.fourier_gaussian(numpy.fft.rfft2(draw), sigma=(0.0, deviation, deviation), n=side), s=(side, side)), 0, -1))
 
 
 def ranks(image: OpenImageIO.ImageBuf) -> Outcome[NDArray[numpy.float32]]:
@@ -162,7 +208,7 @@ def ranks(image: OpenImageIO.ImageBuf) -> Outcome[NDArray[numpy.float32]]:
 # --- [STATISTICS]
 
 
-def _standardized(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
+def standardized(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
     """Shifts and scales each channel to zero mean and unit second moment."""
     centered = numpy.asarray(plane, dtype=numpy.float64) - numpy.mean(plane, axis=(0, 1), dtype=numpy.float64)
     return numpy.ascontiguousarray(centered / numpy.sqrt(numpy.mean(centered**2, axis=(0, 1))), dtype=numpy.float32)
@@ -171,7 +217,7 @@ def _standardized(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[nump
 def normal_scores(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
     """Maps each channel to standardized normal scores, averaging tied ranks."""
     values = numpy.asarray(plane.reshape(-1, plane.shape[-1]), dtype=numpy.float64)
-    return _standardized(ndtri((rankdata(values, axis=0) - 0.5) / values.shape[0]).reshape(plane.shape))
+    return standardized(ndtri((rankdata(values, axis=0) - 0.5) / values.shape[0]).reshape(plane.shape))
 
 
 def correlated(plane: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
@@ -183,4 +229,4 @@ def correlated(plane: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SEED_BOUND", "Pupil", "Seed", "Specks", "correlated", "gaussian_tile", "normal_scores", "ranks", "rng", "stream", "uniforms"]
+__all__ = ["SEED_BOUND", "SPECTRAL_BANDS", "Pupil", "Seed", "Specks", "blue_noise_tile", "correlated", "gaussian_tile", "normal_scores", "ranks", "rng", "stream", "uniforms"]

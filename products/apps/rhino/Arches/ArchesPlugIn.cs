@@ -20,6 +20,7 @@ using Rasm.UI.Editing.Values;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.PlugIns;
 
 namespace Arches;
@@ -65,7 +66,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     private static Seq<ObjectLook> ReadLooks(RhinoDoc doc, HashSet<Guid> draft, HashSet<Guid> thrust) {
         Color ground = AppearanceSettings.ViewportBackgroundColor;
         return Styled(toSeq(draft), new LookEffect.Hidden()) + toSeq(thrust.Filter(id => !draft.Contains(id))
-            .Where(id => doc.Objects.FindId(id) is { } owner && owner.IsSelected(checkSubObjects: true) != 0)
+            .Where(id => doc.Objects.FindId(id) is { } owner && owner.IsSelected(checkSubObjects: true) is not 0)
             .GroupBy(ColorOf)).Bind(group => Styled(toSeq(group), new LookEffect.Wireframe(group.Key) {
                 FaceOpacity = Fraction.Create(0.10f),
                 Lines = WireframeLines.Edges | WireframeLines.Boundary | WireframeLines.NonManifold,
@@ -102,7 +103,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
-        Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + s_actions.Cons(ArchIncrements.Definition),
+        Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
         Load = [
             ArchIncrements.Load,
             DocumentEvents.Each(static doc => ArchState.Follow(doc) >> RetainLooks(doc)),
@@ -117,7 +118,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [
                 .. ArchFamily.Items.GroupBy(static family => family.Group).OrderBy(static group => group.Key).Select(static group => toSeq(group).Bind(Items).Strict()),
-                s_actions.Map<CommandItem<Macro>>(static action => action.Item).Cons(ArchIncrements.Item),
+                Seq<CommandItem<Macro>>(ArchIncrements.Item) + s_actions.Map<CommandItem<Macro>>(static action => action.Item),
             ])],
         },
     };

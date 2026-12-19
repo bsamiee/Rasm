@@ -76,8 +76,7 @@ internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string 
         => Kind switch {
             SqliteObjectKind.Table or SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger => Sql,
             SqliteObjectKind.Column or SqliteObjectKind.RowId => $"ALTER TABLE {Owner.Quoted()} ADD COLUMN {Sql}",
-            SqliteObjectKind.NotNull => $"ALTER TABLE {Owner.Quoted()} ALTER COLUMN {Name.Quoted()} SET NOT NULL",
-            SqliteObjectKind.Check => $"ALTER TABLE {Owner.Quoted()} ADD {Sql}",
+            SqliteObjectKind.NotNull or SqliteObjectKind.Check => Sql,
         };
 
     internal string Dropped
@@ -86,37 +85,44 @@ internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string 
             SqliteObjectKind.Index => $"DROP INDEX {Name.Quoted()}",
             SqliteObjectKind.Trigger => $"DROP TRIGGER {Name.Quoted()}",
             SqliteObjectKind.Column or SqliteObjectKind.RowId => $"ALTER TABLE {Owner.Quoted()} DROP COLUMN {Name.Quoted()}",
-            SqliteObjectKind.NotNull => $"ALTER TABLE {Owner.Quoted()} ALTER COLUMN {Name.Quoted()} DROP NOT NULL",
-            SqliteObjectKind.Check => $"ALTER TABLE {Owner.Quoted()} DROP CONSTRAINT {Name.Quoted()}",
+            SqliteObjectKind.NotNull or SqliteObjectKind.Check => "",
         };
 
-    internal SqliteObject TableRenamed(string former, string next)
+    internal SqliteObject Reowned(string former, string next)
         => this with {
-            Owner = Renamed(Owner, former, next),
-            Name = Kind is SqliteObjectKind.Table ? Renamed(Name, former, next) : Name,
-            Sql = Sql
-                .Replace($"REFERENCES {former.Quoted()}(", $"REFERENCES {next.Quoted()}(", StringComparison.Ordinal)
-                .Replace($" ON {former.Quoted()}(", $" ON {next.Quoted()}(", StringComparison.Ordinal),
+            Owner = string.Equals(Owner, former, StringComparison.Ordinal) ? next : Owner,
+            Name = Kind is SqliteObjectKind.Table && string.Equals(Name, former, StringComparison.Ordinal) ? next : Name,
         };
 
-    internal SqliteObject ColumnRenamed(string former, string next)
-        => Kind switch {
-            SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger or SqliteObjectKind.RowId => this,
-            SqliteObjectKind.Table or SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.Check or SqliteObjectKind.Index => this with {
-                Name = Kind is SqliteObjectKind.Column or SqliteObjectKind.NotNull ? Renamed(Name, former, next) : Name,
-                Sql = Sql.Replace(former.Quoted(), next.Quoted(), StringComparison.Ordinal),
-            },
-        };
-
-    private static string Renamed(string name, string former, string next) => string.Equals(name, former, StringComparison.Ordinal) ? next : name;
+    internal SqliteObject RekeyedColumn(string former, string next)
+        => Kind is SqliteObjectKind.Column or SqliteObjectKind.NotNull && string.Equals(Name, former, StringComparison.Ordinal)
+            ? this with { Name = next }
+            : this;
 }
 
-internal sealed record SqliteColumn(SqliteObject Declaration, Option<string> Source, Option<string> Former, SqliteChange Arrival, SqliteChange Modification) {
+internal sealed record SqliteForeignKey(string Name, Seq<string> LocalColumns, string TargetTable, Seq<string> RemoteColumns, string OnDelete) {
+    internal string Format(Func<string, string> tableName, Func<string, string, string> columnName, string ownerTable)
+        => $"CONSTRAINT {Name.Quoted()} FOREIGN KEY ({string.Join(", ", LocalColumns.Map(col => columnName(ownerTable, col).Quoted()))}) "
+            + $"REFERENCES {tableName(TargetTable).Quoted()}({string.Join(", ", RemoteColumns.Map(col => columnName(TargetTable, col).Quoted()))}) "
+            + $"ON DELETE {OnDelete}";
+}
+
+internal sealed record SqliteIndex(string Name, string CreateClause, Seq<(string Column, bool Descending)> Columns, Option<string> WhereSql) {
+    internal string Format(string tableName, Func<string, string> columnName)
+        => $"{CreateClause} {Name.Quoted()} ON {tableName.Quoted()}"
+            + $"({string.Join(", ", Columns.Map(col => col.Descending ? $"{columnName(col.Column).Quoted()} DESC" : columnName(col.Column).Quoted()))})"
+            + $"{string.Concat(WhereSql.Map(static text => $" WHERE {text}").ToSeq())}";
+}
+
+internal sealed record SqliteColumn(SqliteObject Declaration, string TypeKey, string PrimaryClause, string ExtraClauses, Option<string> Source, Option<string> Former,
+    SqliteChange Arrival, SqliteChange Modification) {
     internal string Name => Declaration.Name;
 
     internal Option<SqliteObject> Constraint { get; init; }
 
     internal string Definition => Constraint.Map(held => $"{Declaration.Sql} {held.Sql}").IfNone(Declaration.Sql);
+
+    internal string DeclarationFor(string columnName) => $"{columnName.Quoted()} {TypeKey}{PrimaryClause}{ExtraClauses}";
 }
 
 internal sealed record SqliteLexical(string Name, Seq<(ColumnDescriptor Column, double Weight)> Columns) {
@@ -155,36 +161,72 @@ internal sealed record SqliteVector(string Name, ColumnDescriptor Column, int Di
             """;
 }
 
-internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Seq<SqliteColumn> Columns, Seq<string> Constraints, Seq<SqliteObject> Parts,
-    Option<SqliteLexical> Lexical, Option<SqliteVector> Vector, Option<string> Former, HashSet<string> Dropped) {
+internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Seq<SqliteColumn> Columns, Option<(bool Unique, Seq<string> Columns)> KeyConstraint,
+    Seq<SqliteForeignKey> ForeignKeys, Seq<SqliteIndex> Indexes, Seq<SqliteObject> Parts, Option<SqliteLexical> Lexical, Option<SqliteVector> Vector, Option<string> Former,
+    HashSet<string> Dropped) {
+    private static readonly Func<string, string> s_identityTable = static name => name;
+    private static readonly Func<string, string, string> s_identityColumn = static (_, column) => column;
+
+    internal Seq<string> Constraints { get; } = FormatConstraints(Descriptor.Name.Name, KeyConstraint, ForeignKeys, s_identityTable, s_identityColumn);
+
     internal Seq<SqliteObject> Objects { get; } = [
-        new SqliteObject(SqliteObjectKind.Table, Descriptor.Name.Name, Descriptor.Name.Name, string.Join(", ", Constraints)),
+        new SqliteObject(SqliteObjectKind.Table, Descriptor.Name.Name, Descriptor.Name.Name,
+            string.Join(", ", FormatConstraints(Descriptor.Name.Name, KeyConstraint, ForeignKeys, s_identityTable, s_identityColumn))),
         .. Columns.Map(static column => column.Declaration),
         .. Columns.Choose(static column => column.Constraint),
         .. Parts,
     ];
 
-    internal Seq<(string Name, string Sql)> Refills
+    internal Seq<(string Name, string Sql)> Refills(bool hasVec0)
         => Lexical.Map(static lexical => (lexical.Name, Sql: lexical.Rebuild)).ToSeq()
-            + Vector.ToSeq().Bind(vector => vector.Refill(Descriptor.Name.Name, RowId).Map(sql => (vector.Name, Sql: sql)));
+            + (hasVec0 ? Vector.ToSeq().Bind(vector => vector.Refill(Descriptor.Name.Name, RowId).Map(sql => (vector.Name, Sql: sql))) : []);
 
     internal Option<SqliteColumn> Column(string name) => Columns.Find(column => string.Equals(column.Name, name, StringComparison.Ordinal));
 
+    internal Fin<ColumnDescriptor> BlobColumn<TRow>(ColumnRef<TRow> column, bool writable) where TRow : class
+        => from descriptor in Descriptor.Described(column.MemberName)
+           from type in SqliteStorage.Declared(descriptor)
+           from valid in Fault.Unless(
+               type == StrictType.Blob && (!writable || !descriptor.SkipOnUpdate),
+               DataReason.Invalid,
+               (Row: typeof(TRow), Column: descriptor.MemberName, Type: type, Writable: writable))
+           select descriptor;
+
+    internal string PreRenameSql(SqliteObject declared, Func<string, string> formerTable, Func<string, string, string> formerColumn) {
+        string table = Descriptor.Name.Name;
+        return declared.Kind switch {
+            SqliteObjectKind.Table => string.Join(", ", FormatConstraints(table, KeyConstraint, ForeignKeys, formerTable, formerColumn)),
+            SqliteObjectKind.Column => Column(declared.Name)
+                .Map(column => column.DeclarationFor(formerColumn(table, column.Name)))
+                .IfNone(declared.Sql),
+            SqliteObjectKind.Index => Indexes
+                .Find(index => string.Equals(index.Name, declared.Name, StringComparison.Ordinal))
+                .Map(index => index.Format(formerTable(table), col => formerColumn(table, col)))
+                .IfNone(declared.Sql),
+            SqliteObjectKind.RowId or SqliteObjectKind.NotNull or SqliteObjectKind.Check
+                or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger => declared.Sql,
+        };
+    }
+
     internal SqliteChange Change(SqliteObject row, Option<SqliteObject> previous)
         => row.Kind switch {
-            SqliteObjectKind.RowId when previous.Exists(static row => row.Kind is SqliteObjectKind.Column) => SqliteChange.Refused,
-            SqliteObjectKind.Table or SqliteObjectKind.RowId => SqliteChange.Rebuilt,
+            SqliteObjectKind.RowId when previous.Exists(static prior => prior.Kind is SqliteObjectKind.Column) => SqliteChange.Refused,
+            SqliteObjectKind.Table or SqliteObjectKind.RowId or SqliteObjectKind.NotNull or SqliteObjectKind.Check => SqliteChange.Rebuilt,
             SqliteObjectKind.Column => Column(row.Name).Match(
                 Some: column => previous.IsSome ? column.Modification : column.Arrival,
                 None: () => Dropped.Contains(row.Name) ? SqliteChange.Altered : SqliteChange.Refused),
-            SqliteObjectKind.NotNull or SqliteObjectKind.Check or SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger
-                => SqliteChange.Altered,
+            SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger => SqliteChange.Altered,
         };
 
     internal string Created(string name)
         => $"CREATE TABLE {name.Quoted()}({string.Join(", ", Columns.Map(static column => column.Definition)
             + Parts.Filter(static part => part.Kind is SqliteObjectKind.Check).Map(static part => part.Sql)
             + Constraints)}) STRICT";
+
+    private static Seq<string> FormatConstraints(string ownerTable, Option<(bool Unique, Seq<string> Columns)> keyConstraint, Seq<SqliteForeignKey> foreignKeys,
+        Func<string, string> tableName, Func<string, string, string> columnName)
+        => keyConstraint.Map(key => $"{(key.Unique ? "UNIQUE" : "PRIMARY KEY")} ({string.Join(", ", key.Columns.Map(col => columnName(ownerTable, col).Quoted()))})").ToSeq()
+            + foreignKeys.Map(fk => fk.Format(tableName, columnName, ownerTable));
 
     internal Seq<string> Rebuilt(HashSet<string> held) {
         string table = Descriptor.Name.Name;
@@ -282,14 +324,24 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
         Seq<(string Former, string Next)> renames = tables.Choose(table => table.Former
             .Filter(former => live.ContainsKey(former) && !live.ContainsKey(table.Descriptor.Name.Name))
             .Map(former => (Former: former, Next: table.Descriptor.Name.Name)));
-        Seq<SqliteObject> ledger = recorded.Map(row => renames.Fold(row, static (held, rename) => held.TableRenamed(rename.Former, rename.Next))).Strict();
+        HashMap<string, string> formerTables = toHashMap(renames.Map(static rename => (rename.Next, rename.Former)));
+        Seq<SqliteObject> ledger = recorded.Map(row => renames.Fold(row, static (held, rename) => held.Reowned(rename.Former, rename.Next))).Strict();
         ILookup<string, SqliteObject> owned = ledger.ToLookup(static row => row.Owner, StringComparer.Ordinal);
         HashMap<string, HashSet<string>> columns = renames.Fold(
             live,
             static (held, rename) => held.Find(rename.Former).Map(names => held.Remove(rename.Former).Add(rename.Next, names)).IfNone(held));
+        HashMap<(string Table, string Next), string> formerColumns = toHashMap(tables.Bind(table => {
+            string tableName = table.Descriptor.Name.Name;
+            Option<HashSet<string>> liveCols = columns.Find(tableName);
+            return table.Columns.Choose(column => column.Former
+                .Filter(former => liveCols.Exists(names => names.Contains(former) && !names.Contains(column.Name)))
+                .Map(former => ((tableName, column.Name), former)));
+        }));
+        string FormerTable(string next) => formerTables.Find(next).IfNone(next);
+        string FormerColumn(string tableName, string next) => formerColumns.Find((tableName, next)).IfNone(next);
         (Seq<SqliteObject> retired, Seq<SqliteObject> kept) = ledger.Filter(row => !declared.Contains(row.Owner)).Partition(row => Retired.Contains(row.Owner));
         Seq<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded)> changes = tables
-            .Map(table => Changed(table, toSeq(owned[table.Descriptor.Name.Name]), columns.Find(table.Descriptor.Name.Name)))
+            .Map(table => Changed(table, toSeq(owned[table.Descriptor.Name.Name]), columns.Find(table.Descriptor.Name.Name), FormerTable, FormerColumn))
             .Strict();
         return (
             toSeq((renames.Map(static rename => Altered(Phase.Rename, rename.Next, $"ALTER TABLE {rename.Former.Quoted()} RENAME TO {rename.Next.Quoted()}"))
@@ -304,14 +356,15 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
             changes.Bind(static change => change.Recorded) + kept + retired.Filter(row => row.Kind is SqliteObjectKind.Vector && Vec0.IsNone));
     }
 
-    private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Changed(SqliteTable table, Seq<SqliteObject> ledger, Option<HashSet<string>> live) {
+    private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Changed(SqliteTable table, Seq<SqliteObject> ledger, Option<HashSet<string>> live,
+        Func<string, string> formerTable, Func<string, string, string> formerColumn) {
         string name = table.Descriptor.Name.Name;
         Seq<(string Former, string Next)> renames = table.Columns.Choose(column => column.Former
             .Filter(former => live.Exists(names => names.Contains(former) && !names.Contains(column.Name)))
             .Map(former => (Former: former, Next: column.Name)));
         Option<HashSet<string>> columns = live.Map(names => renames.Fold(names, static (held, rename) => held.Remove(rename.Former).Add(rename.Next)));
         (Seq<SqliteObject> frozen, Seq<SqliteObject> recorded) = ledger
-            .Map(row => renames.Fold(row, static (held, rename) => held.ColumnRenamed(rename.Former, rename.Next)))
+            .Map(row => renames.Fold(row, static (held, rename) => held.RekeyedColumn(rename.Former, rename.Next)))
             .Partition(row => row.Kind is SqliteObjectKind.Vector && Vec0.IsNone);
         HashSet<string> expected = toHashSet(recorded.Filter(static row => row.Kind is SqliteObjectKind.Column or SqliteObjectKind.RowId).Map(static row => row.Name));
         return (
@@ -325,15 +378,17 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                         Phase.Rename,
                         $"{name}.{rename.Next}",
                         $"ALTER TABLE {name.Quoted()} RENAME COLUMN {rename.Former.Quoted()} TO {rename.Next.Quoted()}"))
-                    + Edited(table, recorded, columns.IfNone([])),
+                    + Edited(table, recorded, columns.IfNone([]), row => table.PreRenameSql(row, formerTable, formerColumn), Vec0.IsSome),
             },
             table.Objects + frozen);
     }
 
-    private static Seq<(Phase Phase, SchemaStep Step)> Edited(SqliteTable table, Seq<SqliteObject> recorded, HashSet<string> columns) {
+    private static Seq<(Phase Phase, SchemaStep Step)> Edited(SqliteTable table, Seq<SqliteObject> recorded, HashSet<string> columns,
+        Func<SqliteObject, string> preRenameSql, bool hasVec0) {
         Seq<(SqliteChange Change, SqliteObject Row, Option<SqliteObject> Was, Option<SqliteObject> Now)> edits = Edits(
                 recorded.Filter(row => row.Kind is not SqliteObjectKind.NotNull || table.Column(row.Name).IsSome),
-                table.Objects)
+                table.Objects,
+                preRenameSql)
             .Map(edit => (table.Change(edit.Row, edit.Was), edit.Row, edit.Was, edit.Now))
             .Strict();
         Seq<(Phase Phase, SchemaStep Step)> rebuild = edits.Exists(static edit => edit.Change is SqliteChange.Rebuilt)
@@ -350,14 +405,18 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
         }))
             + applied.Bind(static edit => Replaced(edit.Was, edit.Now))
             + rebuild
-            + (refill ? table.Refills.Map(static statement => Altered(Phase.Refill, statement.Name, statement.Sql)) : []);
+            + (refill ? table.Refills(hasVec0).Map(static statement => Altered(Phase.Refill, statement.Name, statement.Sql)) : []);
     }
 
-    private static Seq<(SqliteObject Row, Option<SqliteObject> Was, Option<SqliteObject> Now)> Edits(Seq<SqliteObject> recorded, Seq<SqliteObject> declared) {
+    private static Seq<(SqliteObject Row, Option<SqliteObject> Was, Option<SqliteObject> Now)> Edits(Seq<SqliteObject> recorded, Seq<SqliteObject> declared,
+        Func<SqliteObject, string>? preRenameSql = null) {
         HashMap<(SqliteObjectKind Space, string Owner, string Name), SqliteObject> prior = toHashMap(recorded.Map(static row => (row.Identity, row)));
         HashSet<(SqliteObjectKind Space, string Owner, string Name)> present = toHashSet(declared.Map(static row => row.Identity));
         return recorded.Filter(row => !present.Contains(row.Identity)).Map(static row => (Row: row, Was: Some(row), Now: Option<SqliteObject>.None))
-            + declared.Map(row => (Row: row, Was: prior.Find(row.Identity), Now: Some(row))).Filter(static edit => edit.Was != edit.Now);
+            + declared.Map(row => (Row: row, Was: prior.Find(row.Identity), Now: Some(row)))
+                .Filter(edit => edit.Was.Match(
+                    Some: was => was != edit.Row && (preRenameSql is null || !string.Equals(was.Sql, preRenameSql(edit.Row), StringComparison.Ordinal)),
+                    None: static () => true));
     }
 
     private static Seq<(Phase Phase, SchemaStep Step)> Replaced(Option<SqliteObject> was, Option<SqliteObject> now)
@@ -490,6 +549,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     }
 
     internal IO<Seq<MaintenanceStep>> Damaged(DataConnection db) {
+        bool hasVec0 = Vec0.IsSome;
         return from rows in IO.liftAsync(env => db.QueryToArrayAsync(
                static row => (Subject: row.GetString(0), Reason: row.GetString(1)),
                string.Join(
@@ -498,12 +558,14 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                    SELECT 'database' AS "Subject", integrity_check AS "Reason" FROM pragma_integrity_check WHERE integrity_check <> 'ok'
                    UNION ALL
                    SELECT "table", 'row ' || coalesce(rowid, '') || ' refers to no row of ' || parent FROM pragma_foreign_key_check
-                   """.Cons(toSeq(Tables.Values).Choose(static table => table.Vector.Map(vector => vector.MembershipFindings(table.Descriptor.Name.Name, table.RowId))))),
+                   """.Cons(hasVec0
+                       ? toSeq(Tables.Values).Choose(static table => table.Vector.Map(vector => vector.MembershipFindings(table.Descriptor.Name.Name, table.RowId)))
+                       : [])),
                env.Token))
                from lexical in toSeq(Tables.Values)
                    .Choose(static table => table.Lexical)
                    .MapM(Integrity)
-               let refills = toSeq(Tables.Values).Bind(static table => table.Refills)
+               let refills = toSeq(Tables.Values).Bind(table => table.Refills(hasVec0))
                select (toSeq(rows) + lexical.Somes()).Map<MaintenanceStep>(damage => new MaintenanceStep.Finding(
                    damage.Subject,
                    damage.Reason,
@@ -594,8 +656,8 @@ internal static class SqliteStorage {
     }
 }
 
-file sealed record Definition<T>(Seq<SqliteObject> Parts, Seq<(ColumnDescriptor Column, SchemaSpec<T> Spec, string Text)> Clauses = default, Seq<string> Constraints = default,
-    Option<SqliteLexical> Lexical = default, Option<SqliteVector> Vector = default) where T : class;
+file sealed record Definition<T>(Seq<SqliteObject> Parts, Seq<(ColumnDescriptor Column, SchemaSpec<T> Spec, string Text)> Clauses = default,
+    Seq<SqliteForeignKey> ForeignKeys = default, Seq<SqliteIndex> Indexes = default, Option<SqliteLexical> Lexical = default, Option<SqliteVector> Vector = default) where T : class;
 
 file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<string> vec0) : EntityReader<Fin<SqliteTable>> {
     private static readonly Seq<string> s_reserved = ["rowid", "_rowid_", "oid"];
@@ -645,6 +707,9 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                    (unique
                        ? Seq(new SqliteColumn(
                            new SqliteObject(SqliteObjectKind.RowId, table.Name.Name, rowId, $"{rowId.Quoted()} INTEGER PRIMARY KEY"),
+                           "INTEGER",
+                           " PRIMARY KEY",
+                           "",
                            rowId.Quoted(),
                            Former: None,
                            SqliteChange.Rebuilt,
@@ -658,10 +723,9 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                            toSeq(clauses[row.Column]),
                            renamed.Find(rename => rename.Column == row.Column).Map(static rename => rename.Former),
                            retyped.Exists(column => column == row.Column) ? SqliteChange.Rebuilt : SqliteChange.Refused)),
-                   (alias.IsSome || keys.IsEmpty
-                       ? []
-                       : Seq($"{(unique ? "UNIQUE" : "PRIMARY KEY")} ({string.Join(", ", keys.Map(static key => key.ColumnName.Quoted()))})"))
-                       + lowered.Bind(static part => part.Constraints),
+                   alias.IsSome || keys.IsEmpty ? None : Some((Unique: unique, Columns: keys.Map(static key => key.ColumnName).Strict())),
+                   lowered.Bind(static part => part.ForeignKeys),
+                   lowered.Bind(static part => part.Indexes),
                    lowered.Bind(static part => part.Parts),
                    lowered.Choose(static part => part.Lexical).Head,
                    lowered.Choose(static part => part.Vector).Head,
@@ -685,9 +749,13 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
             (true, false) => " PRIMARY KEY",
             (false, _) => "",
         };
-        string definition = $"{quoted} {type.Key}{primary}{string.Concat(clauses.Map(static clause => clause.Text))}";
+        string extra = string.Concat(clauses.Map(static clause => clause.Text));
+        string definition = $"{quoted} {type.Key}{primary}{extra}";
         return new SqliteColumn(
             new SqliteObject(SqliteObjectKind.Column, owner, column.ColumnName, definition),
+            type.Key,
+            primary,
+            extra,
             generated ? None : Some(modification is SqliteChange.Rebuilt ? $"CAST({quoted} AS {type.Key})" : quoted),
             former,
             (required, generated, filled) switch {
@@ -718,12 +786,12 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                     },
                     (members + included).Traverse(member => IndexedColumn(member, descending)).As(),
                     where.Traverse(filter => dialect.ToSql(table, filter)).As())
-                .Apply((_, create, columns, condition) => new Definition<T>([new SqliteObject(
-                    SqliteObjectKind.Index,
-                    table.Name.Name,
-                    index,
-                    $"{create} {index.Quoted()} ON {table.Name.Name.Quoted()}"
-                    + $"({string.Join(", ", columns)}){string.Concat(condition.Map(static text => $" WHERE {text}").ToSeq())}")]))
+                .Apply((_, create, columns, condition) => {
+                    SqliteIndex model = new(index, create, columns, condition);
+                    return new Definition<T>(
+                        [new SqliteObject(SqliteObjectKind.Index, table.Name.Name, index, model.Format(table.Name.Name, static col => col))],
+                        Indexes: [model]);
+                })
                 .As(),
             SchemaSpec<T>.Traffic => new Definition<T>([]),
             SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices or SchemaSpec<T>.Partitioned or SchemaSpec<T>.ForeignKey { Period.IsSome: true }
@@ -749,21 +817,24 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                     select column,
                     s_distances.Find(metric).ToFin(Fault.Of(DataReason.Unsupported, (table.ObjectType, metric))),
                     Indexed(kind, quantization, dimensions))
-                .Apply((column, distance, indexed) => vec0.IsSome
-                    ? new Definition<T>(
-                        new SqliteObject(SqliteObjectKind.Vector, table.Name.Name, index, string.Create(
-                                CultureInfo.InvariantCulture,
-                                $"CREATE VIRTUAL TABLE {index.Quoted()} USING vec0(embedding float[{dimensions}] distance_metric={distance}"
-                                + $"{string.Concat(indexed.Map(static method => $" INDEXED BY {method}").ToSeq())})"))
-                            .Cons(Triggers(
-                                table.Name.Name,
-                                index,
-                                Seq(column.ColumnName.Quoted(), rowId.Quoted()),
-                                $"INSERT INTO {index.Quoted()}(rowid, embedding) SELECT new.{rowId.Quoted()}, new.{column.ColumnName.Quoted()} "
-                                + $"WHERE new.{column.ColumnName.Quoted()} IS NOT NULL",
-                                $"DELETE FROM {index.Quoted()} WHERE rowid = old.{rowId.Quoted()}")),
-                        Vector: new SqliteVector(index, column, dimensions, metric, distance))
-                    : new Definition<T>([]))
+                .Apply((column, distance, indexed) => {
+                    SqliteVector vector = new(index, column, dimensions, metric, distance);
+                    return vec0.IsSome
+                        ? new Definition<T>(
+                            new SqliteObject(SqliteObjectKind.Vector, table.Name.Name, index, string.Create(
+                                    CultureInfo.InvariantCulture,
+                                    $"CREATE VIRTUAL TABLE {index.Quoted()} USING vec0(embedding float[{dimensions}] distance_metric={distance}"
+                                    + $"{string.Concat(indexed.Map(static method => $" INDEXED BY {method}").ToSeq())})"))
+                                .Cons(Triggers(
+                                    table.Name.Name,
+                                    index,
+                                    Seq(column.ColumnName.Quoted(), rowId.Quoted()),
+                                    $"INSERT INTO {index.Quoted()}(rowid, embedding) SELECT new.{rowId.Quoted()}, new.{column.ColumnName.Quoted()} "
+                                    + $"WHERE new.{column.ColumnName.Quoted()} IS NOT NULL",
+                                    $"DELETE FROM {index.Quoted()} WHERE rowid = old.{rowId.Quoted()}")),
+                            Vector: vector)
+                        : new Definition<T>([], Vector: vector);
+                })
                 .As(),
             SchemaSpec<T>.Check { Name: var check, Condition: var condition } => dialect.ToSql(table, condition)
                 .Map(text => new Definition<T>([new SqliteObject(SqliteObjectKind.Check, table.Name.Name, check, $"CONSTRAINT {check.Quoted()} CHECK ({text})")])),
@@ -773,21 +844,24 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
             SchemaSpec<T>.ForeignKey { Name: var constraint, Target: var target, Columns: var pairs, OnDelete: var action } => Fault
                 .Unless(!pairs.IsEmpty, DataReason.Invalid, (table.ObjectType, spec))
                 .Bind(_ => References(table, mapping.GetEntityDescriptor(target), pairs))
-                .Map(columns => new Definition<T>([], Constraints: [
-                    $"CONSTRAINT {constraint.Quoted()} FOREIGN KEY ({string.Join(", ", columns.Map(static column => column.Local))}) "
-                    + $"REFERENCES {mapping.GetEntityDescriptor(target).Name.Name.Quoted()}({string.Join(", ", columns.Map(static column => column.Remote))}) "
-                    + $"ON DELETE {action switch {
-                        DeleteAction.NoAction => "NO ACTION",
-                        DeleteAction.Restrict => "RESTRICT",
-                        DeleteAction.Cascade => "CASCADE",
-                        DeleteAction.SetNull => "SET NULL",
-                    }}",
+                .Map(columns => new Definition<T>([], ForeignKeys: [
+                    new SqliteForeignKey(
+                        constraint,
+                        columns.Map(static column => column.Local).Strict(),
+                        mapping.GetEntityDescriptor(target).Name.Name,
+                        columns.Map(static column => column.Remote).Strict(),
+                        action switch {
+                            DeleteAction.NoAction => "NO ACTION",
+                            DeleteAction.Restrict => "RESTRICT",
+                            DeleteAction.Cascade => "CASCADE",
+                            DeleteAction.SetNull => "SET NULL",
+                        }),
                 ])),
         };
 
-        Fin<string> IndexedColumn(ColumnRef<T> member, Seq<ColumnRef<T>> descending)
+        Fin<(string Column, bool Descending)> IndexedColumn(ColumnRef<T> member, Seq<ColumnRef<T>> descending)
             => table.Described(member.MemberName)
-                .Map(column => descending.Exists(held => held == member) ? $"{column.ColumnName.Quoted()} DESC" : column.ColumnName.Quoted());
+                .Map(column => (Column: column.ColumnName, Descending: descending.Exists(held => held == member)));
 
         Fin<(ColumnDescriptor Column, double Weight)> Weighted((ColumnRef<T> Column, double Weight) entry)
             => from column in table.Described(entry.Column.MemberName)
@@ -799,7 +873,7 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
     private static Fin<Seq<(string Local, string Remote)>> References<T>(EntityDescriptor table, EntityDescriptor target, Seq<(ColumnRef<T> From, string To)> pairs)
         where T : class
         => pairs.Traverse(pair => (table.Described(pair.From.MemberName), target.Described(pair.To))
-                .Apply(static (local, remote) => (Local: local.ColumnName.Quoted(), Remote: remote.ColumnName.Quoted()))
+                .Apply(static (local, remote) => (Local: local.ColumnName, Remote: remote.ColumnName))
                 .As())
             .As();
 

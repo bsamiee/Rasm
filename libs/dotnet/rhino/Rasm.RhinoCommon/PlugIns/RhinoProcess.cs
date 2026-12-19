@@ -109,6 +109,7 @@ public static class RhinoProcess {
 
     // --- [WINDOWS]
 
+    [SupportedOSPlatform("windows")]
     private static IO<int> Started(RhinoStart start)
         => (from arguments in IO.lift(Arguments(start, '/'))
             from executable in IO.lift(() => Path.Join(start.AppBundle.Map(static folder => folder.To()).IfNone(static () => RhinoApp.GetExecutableDirectory().FullName), "Rhino.exe"))

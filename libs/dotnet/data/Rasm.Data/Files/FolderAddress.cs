@@ -5,6 +5,7 @@ namespace Rasm.Data.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+/// <summary>Local filesystem store scoped to an owned root folder.</summary>
 public sealed record FolderAddress(FolderPath Root, Durability Durability = Durability.ContentAndDirectory) : StoreAddress {
     internal const string Meta = ".meta";
     internal const string Manifest = ".manifest";
@@ -14,9 +15,17 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
     private static readonly FrozenDictionary<string, CodecKind> s_formats
         = CodecKind.Items.ToFrozenDictionary(static kind => $"{FileExtension.Mark}{kind.Key}", StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Visit blobs in ordinal key order using bounded pages and return the number visited. Returning false stops scanning.</summary>
+    public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit, int batchSize = 256)
+        => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobs(page, visit, batchSize));
+
+    /// <summary>Stream blobs in filesystem enumeration order without global sorting and return the number visited. Returning false stops scanning.</summary>
+    public static Operation<long> ScanUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> visit, Option<int> limit = default)
+        => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobsUnordered(prefix, visit, limit));
+
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => FilePublication.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root)))
-            .Map(StoreInterpreter (_) => new FolderInterpreter(now, this, AtomHashMap<FilePath, FileStream>(), None));
+        => FilePublication.OffUi(FilePublication.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root))))
+            .Map(StoreInterpreter (_) => new FolderInterpreter(now, this, AtomHashMap<FilePath, StageLock>(), None));
 
     internal static bool Concealed(string relative) => toSeq(relative.Split('/')).Exists(static segment => Hidden(segment));
 
@@ -27,38 +36,46 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
             ? Some((Key: Path.ChangeExtension(name, extension: null), Kind: kind))
             : None;
 
-    internal static Fin<Seq<string>> Segments(string key) => toSeq(key.Split('/')).Traverse(segment => Segment(key, segment)).As();
+    internal static Fin<Seq<NamePart>> Parts(string key) => toSeq(key.Split('/')).Traverse(segment => Segment(key, segment)).As();
 
-    private static Fin<string> Segment(string key, string segment)
-        => from part in NamePart.From(segment)
-           from valid in Fault.Unless(string.Equals(part.To(), segment, StringComparison.Ordinal) && !Hidden(segment), DataReason.Invalid, (Key: key, Segment: segment))
-           select segment;
+    private static Fin<NamePart> Segment(string key, string segment)
+        => from part in NamePart.Exact(segment).MapFail(error => Fault.Of(DataReason.Invalid, (Key: key, Segment: segment), inner: error))
+           from visible in Fault.Unless(!Hidden(segment), DataReason.Invalid, (Key: key, Segment: segment))
+           select part;
 
-    internal Fin<T> Resolved<T>(string key) where T : DomainType<T, string> => Segments(key).Bind(segments => T.From(Path.Join([Root.To(), .. segments])));
+    internal Fin<FilePath> ResolvedFile(string key) => Parts(key).Bind(Root.File);
 
-    internal Fin<T> Staged<T>(string key) where T : DomainType<T, string> => Segments(key).Bind(segments => T.From(Path.Join([Root.To(), FilePublication.Temporary.To(), .. segments])));
+    internal Fin<FolderPath> ResolvedFolder(string key) => Parts(key).Bind(Root.Subfolder);
+
+    internal Fin<T> Staged<T>(string key) where T : DomainType<T, string>
+        => Parts(key).Bind(parts => T.From(Path.Join([Root.To(), FilePublication.Temporary.To(), .. parts.Map(static part => part.To())])));
 
     internal Fin<Seq<(CodecKind Kind, FilePath Path)>> Documents(string collection, string key)
-        => Resolved<FilePath>($"{collection}/{key}").Bind(static stem => toSeq(CodecKind.Items).Traverse(kind => Document(stem, kind)).As());
+        => ResolvedFile($"{collection}/{key}").Bind(static stem => toSeq(CodecKind.Items).Traverse(kind => Document(stem, kind)).As());
 
     private static Fin<(CodecKind Kind, FilePath Path)> Document(FilePath stem, CodecKind kind) => FilePath.From($"{stem.To()}{FileExtension.Mark}{kind.Key}").Map(path => (Kind: kind, Path: path));
 
+    internal static bool HasPrefixParent(string key, FrozenSet<string> all)
+        => key.LastIndexOf('/') is > 0 and var slash && (all.Contains(key[..slash]) || HasPrefixParent(key[..slash], all));
+
     internal Fin<Unit> Confined(string path)
-        => (Path.GetRelativePath(Root, path) is var relative && relative is "." ? Seq<string>() : toSeq(relative.Split(Path.DirectorySeparatorChar)))
-            .FoldM(
-                Root.To(),
-                (current, segment) => new FileInfo(Path.Join(current, segment)) switch {
-                    { LinkTarget: { } raw } link
-                        when (link.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? Path.GetFullPath(raw, current)) is var resolved
-                        && Path.GetRelativePath(Root, resolved) is var reach
-                        => Fault
-                            .Unless(
-                                !Path.IsPathRooted(reach) && reach is not ".." && !reach.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal),
-                                DataReason.AccessDenied,
-                                path)
-                            .Map(_ => resolved),
-                    var link => link.FullName,
-                })
-            .As()
-            .Map(static _ => unit);
+        => FolderPath.Canonical(Root.To()).Bind(canonicalRoot => {
+            string full = Path.GetFullPath(path);
+            Fin<string> baseRoot = FolderPath.IsWithin(Root.To(), full)
+                ? Root.To()
+                : FolderPath.IsWithin(canonicalRoot, full)
+                    ? canonicalRoot
+                    : Fault.Of(DataReason.AccessDenied, path);
+            return baseRoot.Bind(origin => {
+                string relative = Path.GetRelativePath(origin, full);
+                Seq<string> segments = relative is "." ? Seq<string>() : toSeq(relative.Split(Path.DirectorySeparatorChar));
+                return segments.FoldM(
+                    canonicalRoot,
+                    (current, segment) => new FileInfo(Path.Join(current, segment)) switch {
+                        { LinkTarget: { } raw } => FolderPath.Canonical(Path.GetFullPath(raw, current))
+                            .Bind(resolved => Fault.Unless(FolderPath.IsWithin(canonicalRoot, resolved), DataReason.AccessDenied, path).Map(_ => resolved)),
+                        var entry => entry.FullName,
+                    }).As().Map(static _ => unit);
+            });
+        });
 }

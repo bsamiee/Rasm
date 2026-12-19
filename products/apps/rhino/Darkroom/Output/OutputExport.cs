@@ -15,6 +15,7 @@ using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
@@ -110,7 +111,7 @@ internal closed record OutputExport {
                 select written,
             StMap =>
                 from view in camera.Match(Some: IO.pure, None: () => MapCamera(doc))
-                from shown in IO.lift(window.Map(view.Cropped).IfNone(() => Fin.Succ(view)))
+                from shown in IO.lift(window.Map(view.Cropped).IfNone(() => view))
                 from extent in IO.lift(PixelExtent.Validated(shown.Pixels.Width, shown.Pixels.Height))
                 from coordinates in Coordinates(view, stack, extent, window)
                 from metadata in OutputTarget.Metadata(doc, Some(shown))
@@ -140,13 +141,13 @@ internal closed record OutputExport {
 
     internal static bool HasLensMap(CameraView view, EffectChain stack)
         => view.Pose.Lens is CameraLens.Perspective or CameraLens.TwoPoint
-            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix == 1f);
+            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix is 1f);
 
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
         => from projection in IO.lift(view.Imaging.Bind(static camera =>
                camera.Rectilinear.ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear)))))
            let lenses = Lenses(stack)
-           from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix == 1f), RhinoReason.Unsupported, nameof(LensProfile)))
+           from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix is 1f), RhinoReason.Unsupported, nameof(LensProfile)))
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, view.Pixels))
            from inside in IO.lift(view.Cropped(region))
            from native in IO.lift(PixelExtent.Validated(region.Width, region.Height))

@@ -13,7 +13,7 @@ namespace Rasm.Data.S3;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class S3StageBackend(Bucket owner) : StageBackend {
+internal sealed class S3StageBackend(Bucket owner, IO<Instant> now) : StageBackend {
     private sealed record StageDecision(Option<StageManifest> Committed);
 
     private const string PreparedSuffix = ".prepared.json";
@@ -60,13 +60,13 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
 
     private IO<Option<StageLease>> Tracked(string key)
         => IO.lift(() => _leases.TryGetValue(key, out StageLease? lease) ? Some(lease) : Option<StageLease>.None)
-            .Bind(found => found.Exists(static lease => !lease.Active)
-                ? found.Traverse(Released).As().Map(static _ => Option<StageLease>.None)
-                : IO.pure(found));
+            .Bind(found => found.Match(
+                Some: lease => lease.IsActive.Bind(active => active ? IO.pure(Some(lease)) : Released(lease).Map(static _ => Option<StageLease>.None)),
+                None: static () => IO.pure(Option<StageLease>.None)));
 
     private IO<StageLease> Acquire(string key)
         => (from held in owner.Head(key, response => StageLease.Read(key, response))
-            let at = owner.UtcNow
+            from at in now
             from condition in IO.lift(held.Match(
                 Some: row => Fault.Unless(row.Expires <= at, DataReason.Contended, (Key: key, row.Expires))
                     .Map<Precondition>(_ => new Precondition.Matching(row.Revision)),
@@ -76,7 +76,7 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
                 .MapFail(error => DataReason.Taken.IsCauseOf(error) || DataReason.Conflict.IsCauseOf(error)
                     ? Fault.Of(DataReason.Contended, key, inner: error)
                     : error)
-            from lease in IO.lift(() => new StageLease(owner, key, revision, expires))
+            from lease in IO.lift(() => new StageLease(owner, now, key, revision, expires))
             from started in lease.Start()
             from tracked in IO.lift(() => _leases.TryAdd(key, lease))
             from registered in tracked ? IO.pure(unit) : lease.Release().Bind(_ => IO.fail<Unit>(Fault.Of(DataReason.Contended, key)))
@@ -94,8 +94,8 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
     protected override Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries) {
         string folder = Folder(prefix, stageId);
         return from supported in owner.StageConditions
-               from root in S3Interpreter.Key(prefix.TrimEnd('/'))
-               from marker in stageId == Guid.Empty && entries.IsEmpty ? root : S3Interpreter.Key(folder + DecisionSuffix)
+               from root in owner.ValidKey(prefix.TrimEnd('/'))
+               from marker in stageId == Guid.Empty && entries.IsEmpty ? root : owner.ValidKey(folder + DecisionSuffix)
                from staged in entries.Traverse(Entry).As()
                select staged;
 
@@ -105,8 +105,8 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
                         && !string.Equals(entry.DestinationKey, folder + LeaseSuffix, StringComparison.Ordinal),
                     DataReason.Invalid,
                     entry),
-                S3Interpreter.Key($"{folder}/{entry.RelativeName}"),
-                S3Interpreter.Key(entry.DestinationKey))
+                owner.ValidKey($"{folder}/{entry.RelativeName}"),
+                owner.ValidKey(entry.DestinationKey))
                 .Apply((_, staged, destination) => new StageEntry(entry.RelativeName, staged, destination))
                 .As();
     }
@@ -227,12 +227,12 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
 
     protected override IO<Seq<Guid>> DiscoverStale(string prefix, Option<Instant> cutoff) {
         string root = $"{prefix.TrimEnd('/')}/";
-        return owner.Pages(root, pages => pages.ListObjectsV2(new ListObjectsV2Request { BucketName = owner.Name, Prefix = root, Delimiter = "/" }).Responses)
-            .Map(responses => responses.Bind(Keys).Choose(Stage).Distinct().Strict());
-
-        static Seq<string> Keys(ListObjectsV2Response page) => toSeq(page.CommonPrefixes ?? []) + toSeq(page.S3Objects ?? []).Map(static item => item.Key);
+        return owner.DirectChildren(root).Map(entries => entries.Choose(Stage).Distinct().Strict());
 
         Option<Guid> Stage(string entry) {
+            if (!entry.StartsWith(root, StringComparison.Ordinal))
+                return None;
+
             ReadOnlySpan<char> rest = entry.AsSpan(root.Length);
             int stop = rest.IndexOfAny('/', '.');
             return stop > 0 && Guid.TryParseExact(rest[..stop], "N", out Guid id)
@@ -300,17 +300,19 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
         private const string Expiration = "lease-expires";
 
         private readonly Bucket _owner;
+        private readonly IO<Instant> _now;
         private readonly CancellationTokenSource _stop = new();
         private readonly CancellationToken _lifetime;
         private Option<ForkIO<Unit>> _renewing;
         private readonly Atom<(Revision Revision, Instant Expires)> _held;
         private int _busy;
 
-        internal StageLease(Bucket owner, string key, Revision revision, Instant expires) => (_owner, Key, _held, _lifetime) = (owner, key, Atom((Revision: revision, Expires: expires)), _stop.Token);
+        internal StageLease(Bucket owner, IO<Instant> now, string key, Revision revision, Instant expires)
+            => (_owner, _now, Key, _held, _lifetime) = (owner, now, key, Atom((Revision: revision, Expires: expires)), _stop.Token);
 
         internal string Key { get; }
 
-        internal bool Active => !_lifetime.IsCancellationRequested && _owner.UtcNow < _held.Value.Expires;
+        internal IO<bool> IsActive => _lifetime.IsCancellationRequested ? IO.pure(value: false) : _now.Map(at => at < _held.Value.Expires);
 
         internal static Fin<(Revision Revision, Instant Expires)> Read(string key, GetObjectMetadataResponse response)
             => (ObjectMetadata.Tag(key, response.ETag),
@@ -338,7 +340,8 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
         private async ValueTask<T> RunAsync<T>(IO<T> body, IO<Unit> completed, CancellationToken token) {
             try {
                 using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime);
-                await IO.lift(Fault.Unless(Active, DataReason.Contended, Key)).RunAsync(token).ConfigureAwait(false);
+                bool active = await IsActive.RunAsync(token).ConfigureAwait(false);
+                await IO.lift(Fault.Unless(active, DataReason.Contended, Key)).RunAsync(token).ConfigureAwait(false);
                 return await body.RunAsync(linked.Token).ConfigureAwait(false);
             } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested && !token.IsCancellationRequested) {
                 return await IO.fail<T>(Fault.Of(DataReason.Contended, Key)).RunAsync(token).ConfigureAwait(false);
@@ -380,7 +383,7 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
         }
 
         private IO<Unit> Renew((Revision Revision, Instant Expires) held)
-            => from at in IO.lift(() => _owner.UtcNow)
+            => from at in _now
                let remaining = (held.Expires - at).ToTimeSpan()
                from active in IO.lift(Fault.Unless(remaining > TimeSpan.Zero, DataReason.Contended, Key))
                let expires = at + NodaTime.Duration.FromTimeSpan(_owner.LeaseDuration)

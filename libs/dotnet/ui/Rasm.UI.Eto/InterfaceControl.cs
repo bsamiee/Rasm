@@ -1,5 +1,13 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
+using AppKit;
+using CoreFoundation;
 using Eto;
+using Eto.Drawing;
 using Eto.Forms;
+using Foundation;
+using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -21,11 +29,29 @@ internal interface IPaneHostHandler {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record PaneHost {
+    public static ActivitySource Activities { get; } = new(typeof(PaneHost).Namespace ?? nameof(PaneHost), typeof(PaneHost).Assembly.GetName().Version?.ToString());
+
     public sealed record AppKit(AppKitPaneHost Host) : PaneHost;
 
     public sealed record Raster(RasterPaneHost Host) : PaneHost;
 
     public IPaneHost Hosted => this switch { AppKit appKit => appKit.Host, Raster raster => raster.Host };
+
+    public IO<Unit> Cover(Window main, HashMap<Key, (Window Owner, RectangleF Frame)> regions)
+        => this switch {
+            Raster raster => raster.Host.Cover(main, regions),
+            AppKit appKit when OperatingSystem.IsMacOS() => CoverAppKit(appKit.Host, main, regions),
+            AppKit => IO.fail<Unit>(Fault.Of(UIReason.Refused, main)),
+        };
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> CoverAppKit(AppKitPaneHost host, Window main, HashMap<Key, (Window Owner, RectangleF Frame)> regions)
+        => IO.lift(() => (
+            Origin: Optional(main.ControlObject as NSWindow),
+            Views: toHashMap(regions.AsIterable().Choose(static entry =>
+                Optional(entry.Value.Owner.ControlObject as NSWindow)
+                    .Bind(static window => Optional(window.ContentView))
+                    .Map(view => (entry.Key, view)))))).Bind(bound => host.Cover(bound.Origin, bound.Views));
 
     internal static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect union, SKRect docked)
         => docked.IsEmpty || union.IsEmpty ? None : Some(Seq(
@@ -36,6 +62,59 @@ public closed record PaneHost {
             .MaxBy(static side => float.Min(side.Exposed, 1f)))
             .Filter(static side => side.Exposed > 0f)
             .Map(side => (side.Edge, SKRect.Create(docked.Left - union.Left, docked.Top - union.Top, docked.Width, docked.Height)));
+
+    internal static SKRect RegionUnion(Seq<RectangleF> frames, SKPoint origin)
+        => frames.Select(frame => SKRect.Create(frame.X - origin.X, frame.Y - origin.Y, frame.Width, frame.Height)).Aggregate(SKRect.Union);
+
+    internal static Unit Recorded(string operation, Error error, Option<Action<Error>> faulted) {
+        if (!error.IsCancellation) {
+            using Activity? span = Activities.StartActivity(operation);
+            _ = span.Failed(error);
+            faulted.Iter(log => log(error));
+        }
+
+        return unit;
+    }
+
+    internal static Fin<T> Observed<T>(Fin<T> result, string operation, Option<Action<Error>> faulted)
+        => result.MapFail(error => Recorded(operation, error, faulted).Return(error));
+
+    internal static Unit Observed(Fin<Unit> result, string operation, Option<Action<Error>> faulted)
+        => result.IfFail(error => Recorded(operation, error, faulted));
+
+    internal static T OnUi<T>(Func<T> action)
+        => Application.Instance is { IsUIThread: false } app ? app.Invoke(action) : action();
+
+    internal static Unit OnUi(Action action)
+        => Application.Instance is { IsUIThread: false } app ? fun(() => app.Invoke(action))() : fun(action)();
+
+    internal static Unit PostUi(Action action)
+        => Application.Instance is { } app ? fun(() => app.AsyncInvoke(action))() : fun(action)();
+
+    [SupportedOSPlatform("macos")]
+    internal static T OnMain<T>(Func<T> action) {
+        if (NSThread.IsMainThread) return action();
+        StrongBox<T?> result = new();
+        DispatchQueue.MainQueue.DispatchSync(() => result.Value = action());
+        return result.Value!;
+    }
+
+    [SupportedOSPlatform("macos")]
+    internal static Unit OnMain(Action action) {
+        if (NSThread.IsMainThread) {
+            action();
+            return unit;
+        }
+
+        DispatchQueue.MainQueue.DispatchSync(action);
+        return unit;
+    }
+
+    [SupportedOSPlatform("macos")]
+    internal static Unit PostMain(Action action) {
+        DispatchQueue.MainQueue.DispatchAsync(action);
+        return unit;
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -70,15 +149,15 @@ public sealed class InterfaceControl : Panel {
     public IO<InterfaceSession<TState>> Show<TState>(Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared) where TState : notnull
         => from closed in Closed
            from opened in declared.Open(Host.Hosted, store, layout, _clock)
-           from kept in IO.lift(() => ignore(_shown = Some<IDisposable>(opened)))
+           from kept in IO.lift(() => PaneHost.OnUi(() => ignore(_shown = Some<IDisposable>(opened))))
            select opened;
 
     private IO<Unit> Closed
-        => IO.lift(() => {
+        => IO.lift(() => PaneHost.OnUi(() => {
             Option<IDisposable> prior = _shown;
             _shown = None;
-            return prior.Iter(static held => held.Dispose());
-        });
+            prior.Iter(static held => held.Dispose());
+        }));
 
     // --- [RELEASE]
 

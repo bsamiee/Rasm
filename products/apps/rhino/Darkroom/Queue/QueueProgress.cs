@@ -339,7 +339,7 @@ internal static class KeptFrames {
     private static KeptGeneration Reference(Guid entry, SequenceNumber moment, long generation, FolderPath path)
         => new(entry, moment, generation, File.GetLastWriteTimeUtc(path[KeptSize.Print.File, s_layers].To()));
 
-    private static IEnumerable<(SequenceNumber Moment, long Generation, FolderPath Folder)> Rows(FolderPath folder, Guid entry, Option<int> moment = default)
+    private static System.Collections.Generic.IEnumerable<(SequenceNumber Moment, long Generation, FolderPath Folder)> Rows(FolderPath folder, Guid entry, Option<int> moment = default)
         => moment.Match(
             Some: at => Directories(MomentFolder(folder, entry, at)).Choose(directory => Generation(directory, at, Path.GetFileName(directory)))
                 .Concat(Directories(EntryFolder(folder, entry), string.Create(CultureInfo.InvariantCulture, $"{at}.*")).Choose(Legacy)),
@@ -380,7 +380,7 @@ internal static class KeptFrames {
             return (pin || newest.Head, newest.At(pin.IsSome ? 0 : 1));
         });
 
-    private static IEnumerable<KeptGeneration> Frames(FolderPath folder, Guid entry, int moment, Option<KeptGeneration> before = default)
+    private static System.Collections.Generic.IEnumerable<KeptGeneration> Frames(FolderPath folder, Guid entry, int moment, Option<KeptGeneration> before = default)
         => Rows(folder, entry, Some(moment)).Where(row => before.ForAll(kept => row.Generation < kept.Generation))
             .OrderByDescending(static row => row.Generation).Select(row => Reference(entry, row.Moment, row.Generation, row.Folder));
 

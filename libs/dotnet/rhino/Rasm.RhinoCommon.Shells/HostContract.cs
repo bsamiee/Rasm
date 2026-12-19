@@ -29,6 +29,20 @@ internal static class Spelling {
 
     internal static string Unique(Func<string, bool> taken, string preferred) => taken(preferred) ? Unique(taken, $"_{preferred}") : preferred;
 
+    internal static bool IsTypeRepresentable(ITypeSymbol type)
+        => type switch {
+            IPointerTypeSymbol or IFunctionPointerTypeSymbol => false,
+            { IsRefLikeType: true } => false,
+            IArrayTypeSymbol array => IsTypeRepresentable(array.ElementType),
+            INamedTypeSymbol named => named.TypeArguments.All(IsTypeRepresentable),
+            _ => true,
+        };
+
+    internal static bool DelegateRepresentable(IMethodSymbol method)
+        => method is { Arity: 0, Parameters.Length: <= 16, ReturnsByRef: false, ReturnsByRefReadonly: false }
+            && (method.ReturnsVoid || IsTypeRepresentable(method.ReturnType))
+            && method.Parameters.All(static parameter => parameter.RefKind is RefKind.None && IsTypeRepresentable(parameter.Type));
+
     internal static string Delegate(IMethodSymbol method)
         => (method.ReturnsVoid, Inputs: method.Parameters.Select(static parameter => Name(parameter.Type)).ToImmutableArray()) switch {
             (true, { IsEmpty: true }) => "System.Action",
@@ -74,9 +88,9 @@ internal sealed record Boundary(IAssemblySymbol Bind, ImmutableHashSet<string> C
         };
 
     internal bool Passable(IMethodSymbol invoke)
-        => !invoke.ReturnType.IsRefLikeType
+        => Spelling.DelegateRepresentable(invoke)
             && (invoke.ReturnsVoid || Shares(invoke.ReturnType))
-            && invoke.Parameters.All(parameter => parameter is { RefKind: RefKind.None, Type.IsRefLikeType: false } && Shares(parameter.Type));
+            && invoke.Parameters.All(parameter => Shares(parameter.Type));
 
     internal (string Declaration, string Value) Lowered(IParameterSymbol input) {
         string id = Spelling.Identifier(input.Name);
@@ -90,7 +104,16 @@ internal sealed record Boundary(IAssemblySymbol Bind, ImmutableHashSet<string> C
 
 // --- [CALLBACKS] -----------------------------------------------------------------------
 
-internal sealed record Callback(string Member, string Path, string TypeText, string Source, ImmutableArray<IParameterSymbol> Inputs, ITypeSymbol Result, bool Projected, bool Invoked) {
+internal sealed record Callback(
+    string Member,
+    string Path,
+    string TypeText,
+    string Source,
+    ImmutableArray<IParameterSymbol> Inputs,
+    ITypeSymbol Result,
+    bool Projected,
+    bool Invoked,
+    string? Unrepresentable = null) {
     internal static Callback Of(ITypeSymbol type, string member, string path, string source, bool projected)
         => type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
             ? new(member, path, Spelling.Name(type), source, invoke.Parameters, invoke.ReturnType, projected, Invoked: true)
@@ -133,11 +156,19 @@ internal sealed record Callback(string Member, string Path, string TypeText, str
     private static Callback Lifted(ISymbol symbol, INamedTypeSymbol owner, Boundary boundary, string path) {
         string source = $"{(symbol.IsStatic ? Spelling.Name(owner) : path)}.{Spelling.Identifier(symbol.Name)}";
         return symbol switch {
-            IMethodSymbol method => new(method.Name, source, Spelling.Delegate(method), Spelling.Described(method), method.Parameters, method.ReturnType, Projected: true, Invoked: true),
+            IMethodSymbol method when Spelling.DelegateRepresentable(method)
+                => new(method.Name, source, Spelling.Delegate(method), Spelling.Described(method), method.Parameters, method.ReturnType, Projected: true, Invoked: true),
+            IMethodSymbol method
+                => new(method.Name, source, "", Spelling.Described(method), method.Parameters, method.ReturnType, Projected: true, Invoked: true,
+                    Unrepresentable: $"Projected method {Spelling.Described(method)} cannot be represented by System.Func or System.Action"),
             IPropertySymbol { Type: INamedTypeSymbol { DelegateInvokeMethod: { } invoke } type } property when !boundary.Shares(type) && boundary.Passable(invoke)
                 => new(property.Name, $"{source}.Invoke", Spelling.Delegate(invoke), Spelling.Described(property), invoke.Parameters, invoke.ReturnType, Projected: true, Invoked: true),
             IPropertySymbol { Type: INamedTypeSymbol { DelegateInvokeMethod: not null } type } property => Of(type, property.Name, source, Spelling.Described(property), projected: true),
-            IPropertySymbol property => new(property.Name, $"() => {source}", $"System.Func<{Spelling.Name(property.Type)}>", Spelling.Described(property), [], property.Type, Projected: true, Invoked: true),
+            IPropertySymbol property when !property.ReturnsByRef && !property.ReturnsByRefReadonly && Spelling.IsTypeRepresentable(property.Type)
+                => new(property.Name, $"() => {source}", $"System.Func<{Spelling.Name(property.Type)}>", Spelling.Described(property), [], property.Type, Projected: true, Invoked: true),
+            IPropertySymbol property
+                => new(property.Name, source, "", Spelling.Described(property), [], property.Type, Projected: true, Invoked: true,
+                    Unrepresentable: $"Projected property {Spelling.Described(property)} cannot be represented by System.Func"),
             _ => Of(owner, symbol.Name, source, Spelling.Described(symbol), projected: true),
         };
     }
@@ -161,7 +192,9 @@ internal closed record OverrideMatch {
     internal sealed record Ambiguous(string Candidates) : OverrideMatch;
 }
 
-internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, ILookup<string, ISymbol> Members, ImmutableArray<ISymbol> Abstracts) {
+internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, ILookup<string, ISymbol> Members, ImmutableArray<ISymbol> Abstracts, bool IsSkinHost, bool HasEtoApplication) {
+    private const string SkinMetadataName = "Rhino.Runtime.Skin";
+    private const string EtoApplicationMetadataName = "Eto.Forms.Application";
     private sealed record Slot(ISymbol Member, ImmutableArray<IParameterSymbol> Parameters, ITypeSymbol Target, string Inherited) {
         internal bool IsVoid => Target.SpecialType is SpecialType.System_Void;
 
@@ -199,20 +232,29 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
         ImmutableArray<ISymbol> visible = [
             .. Spelling.Bases(host)
                 .SelectMany(static type => type.GetMembers())
-                .Where(member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol { IsIndexer: false } or IEventSymbol && Visible(compilation, member))
+                .Where(member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol or IEventSymbol && Visible(compilation, member))
                 .GroupBy(Root, SymbolEqualityComparer.Default)
-                .Select(static slot => slot.First())
+                .Select(static slot => slot.First()),
+        ];
+        ImmutableArray<ISymbol> unshadowed = [
+            .. visible
+                .Where(static member => member is IMethodSymbol or IPropertySymbol { IsIndexer: false })
                 .GroupBy(static member => member switch {
                     IMethodSymbol method => (method.Name, method.Arity, string.Join(",", method.Parameters.Select(static parameter => $"{parameter.RefKind}:{Spelling.Name(parameter.Type)}"))),
                     _ => (member.Name, Arity: -1, ""),
                 })
                 .Select(static shadowed => shadowed.First()),
         ];
+        bool isSkinHost = compilation.GetTypeByMetadataName(SkinMetadataName) is { } skinType
+            && Spelling.Bases(host).Any(type => SymbolEqualityComparer.Default.Equals(type, skinType));
+        bool hasEtoApplication = isSkinHost && compilation.GetTypeByMetadataName(EtoApplicationMetadataName) is not null;
         return new(
             compilation,
             host,
-            visible.Where(static member => member is not IEventSymbol).ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase),
-            [.. visible.Where(static member => member is { IsStatic: false, IsAbstract: true }).OrderBy(Spelling.Described, StringComparer.Ordinal)]);
+            unshadowed.ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase),
+            [.. visible.Where(static member => member is { IsStatic: false, IsAbstract: true }).OrderBy(Spelling.Described, StringComparer.Ordinal)],
+            isSkinHost,
+            hasEtoApplication);
     }
 
     internal bool Taken(string name) => Spelling.Bases(Host).Any(type => !type.GetMembers(name).IsEmpty);
@@ -333,7 +375,9 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
                 : null,
             (true, true, true) when outputs is [var single] && Spelling.Accepts(Compilation, result, single.Type) => $"{{ {Spelling.Identifier(single.Name)} = {call}; }}",
             (true, true, _) when fields.Length == outputs.Length && Fit(fields, outputs) => $"{{ ({names}) = {call}; }}",
-            (true, false, false) => $"=> {call};",
+            (true, false, false) => IsSkinHost && HasEtoApplication && string.Equals(slot.Member.Name, "ShowSplash", StringComparison.Ordinal)
+                ? $"{{ if ({EtoApplicationMetadataName}.Instance is not null) {call}; }}"
+                : $"=> {call};",
             (true, _, _) or (false, true, _) or (false, false, false) => null,
             (false, false, true) => Valued(slot, result, call),
         };
@@ -341,13 +385,18 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
 
     private string? Valued(Slot slot, ITypeSymbol result, string call) {
         ITypeSymbol? innerType = result is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
-        return (innerType, result.NullableAnnotation is NullableAnnotation.Annotated, slot.Member.IsAbstract) switch {
-            (_, true, true) when slot.Target.NullableAnnotation is NullableAnnotation.NotAnnotated => null,
-            (ITypeSymbol inner, _, false) when Spelling.Accepts(Compilation, result, slot.Target) || Spelling.Accepts(Compilation, inner, slot.Target) => $"=> {call} ?? {slot.Inherited};",
-            (_, true, false) when Spelling.Accepts(Compilation, result, slot.Target) => $"=> {call} ?? {slot.Inherited};",
-            _ when Spelling.Accepts(Compilation, result, slot.Target) => $"=> {call};",
+        string? expression = (innerType, result.NullableAnnotation is NullableAnnotation.Annotated, slot.Member.IsAbstract) switch {
+            (_, true, true) when slot.Target.NullableAnnotation is not NullableAnnotation.Annotated => null,
+            (ITypeSymbol inner, _, false) when Spelling.Accepts(Compilation, result, slot.Target) || Spelling.Accepts(Compilation, inner, slot.Target) => $"{call} ?? {slot.Inherited}",
+            (_, true, false) when Spelling.Accepts(Compilation, result, slot.Target) => $"{call} ?? {slot.Inherited}",
+            _ when Spelling.Accepts(Compilation, result, slot.Target) => call,
             _ => null,
         };
+        return expression is null
+            ? null
+            : IsSkinHost && string.Equals(slot.Member.Name, "MainRhinoIcon", StringComparison.Ordinal)
+                ? $"=> System.OperatingSystem.IsWindows() ? ({expression}) : {slot.Inherited};"
+                : $"=> {expression};";
     }
 
     private bool Fit(IEnumerable<IFieldSymbol> fields, ImmutableArray<IParameterSymbol> outputs)

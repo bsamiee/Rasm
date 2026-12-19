@@ -21,7 +21,7 @@ _HOOK_PATH = Path(__file__).resolve().parents[5] / "libs/python/blender/opencolo
 
 
 def _parser(hook_module: types.ModuleType, /) -> RewritePybind11EnumValueRepr:
-    parser = vars(hook_module)["_Parser"]()
+    parser = vars(hook_module)["StubParser"]()
     assert isinstance(parser, RewritePybind11EnumValueRepr)
     parser.set_pybind11_enum_locations({re.compile(r".*"): "PyOpenColorIO.PyOpenColorIO"})
     return parser
@@ -31,6 +31,7 @@ def _parser(hook_module: types.ModuleType, /) -> RewritePybind11EnumValueRepr:
     "raw, expected",
     [
         ("x: int = 1, y: str = 'a'", "x: int = 1, y: str = 'a'"),
+        ("text: str = 'a = <tag>', cfg: Config = <Obj at 0x1>", "text: str = 'a = <tag>', cfg: Config = ..."),
         ("cfg: Config = <PyOpenColorIO.Config at 0x104a>", "cfg: Config = ..."),
         ("nested: Box = <Outer <Inner at 0x1> at 0x2>, n: int = 3", "nested: Box = ..., n: int = 3"),
         ("mode: Mode = <Mode.LINEAR: 0>, cfg: Config = <Obj at 0x1>", "mode: Mode = <Mode.LINEAR: 0>, cfg: Config = ..."),
@@ -39,10 +40,10 @@ def _parser(hook_module: types.ModuleType, /) -> RewritePybind11EnumValueRepr:
     ],
 )
 def test_opaque_replaces_object_repr_defaults_and_keeps_enums_or_unclosed(hook_module: types.ModuleType, raw: str, expected: str) -> None:
-    """Object repr defaults (including nested brackets and commas) become `...` while enum reprs and unclosed `<` stay intact."""
+    """Object repr defaults (including nested brackets and commas) become `...` while enum reprs, string literals, and unclosed `<` stay intact."""
     enum_pattern = re.compile(r"<Mode\.\w+: \d+>")
-    opaque = vars(hook_module)["_opaque"]
-    assert opaque(enum_pattern, raw) == expected
+    scrub = vars(hook_module)["scrub_opaque_defaults"]
+    assert scrub(enum_pattern, raw) == expected
 
 
 def test_parser_rewrites_object_repr_defaults_containing_commas_before_argument_splitting(hook_module: types.ModuleType) -> None:
@@ -98,7 +99,7 @@ def test_fix_module_names_resolves_cxx_annotations_and_qualifies_shadowed_builti
 )
 def test_printer_repairs_positional_defaults(hook_module: types.ModuleType, arguments: str, expected: str) -> None:
     """Required positional arguments remove preceding defaults while keyword-only arguments preserve them."""
-    printer = vars(hook_module)["_Printer"](invalid_expr_as_ellipses=True)
+    printer = vars(hook_module)["StubPrinter"](invalid_expr_as_ellipses=True)
     function = Function(name=Identifier("probe"), args=_parser(hook_module).parse_args_str(arguments))
     (printed,) = ast.parse("\n".join(printer.print_function(function))).body
     assert isinstance(printed, ast.FunctionDef)
@@ -124,7 +125,7 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
         sources = tuple((stub, stub.read_text(encoding="utf-8")) for stub in stubs)
         assert all("from __future__ import annotations" not in text for _, text in sources)
         names = {node.name for stub, text in sources for node in ast.parse(text, filename=str(stub)).body if isinstance(node, ast.ClassDef)}
-        assert {"Config", "ColorSpace", "GradingToneTransform", "Lut3DTransform"} <= names
+        assert {"Config", "ColorSpace", "ConfigMergingParameters", "GradingToneTransform", "Lut3DTransform"} <= names
     assert not root.exists()
 
 

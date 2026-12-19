@@ -68,31 +68,34 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
         ON_4iRect client = ON_4iRect::Zero;
         view.GetClientRect(client);
         const auto in_client = [&](const rhino_screen_point& point) { return point.x >= client.left && point.x < client.right && point.y >= client.top && point.y < client.bottom; };
-        if (client.IsRectEmpty() || !std::ranges::any_of(locations, in_client)) {
+        const auto clear = [&] -> std::expected<void, values::Rhino_error> {
             std::ranges::fill(output, missed);
             return {};
-        }
-        return values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
-            .and_then([&] { return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
-            .and_then([&](const CRhinoDib& map) {
-                const auto width = map.Width();
-                const auto height = map.Height();
-                return values::require(width > 0 && height > 0 && std::in_range<int>(width) && std::in_range<int>(height), values::Rhino_error::declined).transform([&] {
-                    const double scale_x = static_cast<double>(width) / client.Width();
-                    const double scale_y = static_cast<double>(height) / client.Height();
-                    std::ranges::transform(locations, output.begin(), [&](const rhino_screen_point& point) {
-                        ON_COMPONENT_INDEX component = ON_COMPONENT_INDEX::UnsetComponentIndex;
-                        const auto found =
-                            in_client(point)
-                                ? values::borrowed(pipeline.GetObjectAt(static_cast<int>((point.x - client.left + 0.5) * scale_x), static_cast<int>((point.y - client.top + 0.5) * scale_y), component))
-                                : std::nullopt;
-                        return found
-                            .transform(
-                                [&](const CRhinoObject& object) { return rhino_object_component{.object = values::identity_of(object), .component = std::bit_cast<rhino_component_index>(component)}; })
-                            .value_or(missed);
-                    });
-                });
-            });
+        };
+        return client.IsRectEmpty() || std::ranges::none_of(locations, in_client)
+                   ? clear()
+                   : values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
+                         .and_then([&] { return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
+                         .and_then([&](const CRhinoDib& map) {
+                             const auto width = map.Width();
+                             const auto height = map.Height();
+                             return values::require(width > 0 && height > 0 && std::in_range<int>(width) && std::in_range<int>(height), values::Rhino_error::declined).transform([&] {
+                                 const double scale_x = static_cast<double>(width) / client.Width();
+                                 const double scale_y = static_cast<double>(height) / client.Height();
+                                 std::ranges::transform(locations, output.begin(), [&](const rhino_screen_point& point) {
+                                     ON_COMPONENT_INDEX component = ON_COMPONENT_INDEX::UnsetComponentIndex;
+                                     const auto found = in_client(point)
+                                                            ? values::borrowed(pipeline.GetObjectAt(
+                                                                  static_cast<int>((point.x - client.left + 0.5) * scale_x), static_cast<int>((point.y - client.top + 0.5) * scale_y), component))
+                                                            : std::nullopt;
+                                     return found
+                                         .transform([&](const CRhinoObject& object) {
+                                             return rhino_object_component{.object = values::identity_of(object), .component = std::bit_cast<rhino_component_index>(component)};
+                                         })
+                                         .value_or(missed);
+                                 });
+                             });
+                         });
     };
     return values::require(view.RhinoViewType() == CRhinoView::rhino_view_type, values::Rhino_error::unsupported)
         .and_then([&] { return values::present(view.DisplayPipeline(), values::Rhino_error::missing); })

@@ -69,12 +69,16 @@ INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
     "srgb_rec709_display": (1, 13, 0, 1),
     "srgb_rec709_scene": (1, 13, 0, 1),
     "srgb_p3d65_display": (12, 13, 0, 1),
+    "srgbe_p3d65_display": (12, 13, 0, 1),
     "srgb_p3d65_scene": (12, 13, 0, 1),
     "pq_rec2020_display": (9, 16, 0, 1),
     "pq_p3d65_display": (12, 16, 0, 1),
     "hlg_rec2020_display": (9, 18, 0, 1),
     "g22_rec709_display": (1, 4, 0, 1),
+    "g22_rec709_scene": (1, 4, 0, 1),
     "g24_rec709_display": (1, 1, 0, 1),
+    "g1961_rec709_display": (1, 1, 0, 1),
+    "g24_rec2020_display": (9, 14, 0, 1),
     "g26_p3d65_display": (12, 17, 0, 1),
     "lin_rec709_scene": (1, 8, 0, 1),
     "lin_rec2020_scene": (9, 8, 0, 1),
@@ -487,24 +491,16 @@ def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsamp
 # --- [COLOR_TAGS]
 
 
-@functools.lru_cache(maxsize=1)
-def default_color_config() -> OpenImageIO.ColorConfig:
-    """Returns a cached default OpenImageIO color configuration."""
-    return OpenImageIO.ColorConfig("ocio://default")
-
-
 def cicp_code(interop_id: str, color_config: OpenImageIO.ColorConfig | None) -> Option[CicpCode]:
-    """Resolves a Color Interop Forum identifier to its ISO/IEC 23091-2 CICP quadruple using the caller's color config or canonical table."""
+    """Resolves a Color Interop Forum identifier (stripping any namespace prefix) to its ISO/IEC 23091-2 CICP quadruple using the caller's color config or canonical table."""
+    bare = interop_id.rpartition(":")[2]
+    candidates = tuple(dict.fromkeys((interop_id, bare)))
 
     def from_config(held: OpenImageIO.ColorConfig) -> Option[CicpCode]:
-        match held.get_cicp(interop_id):
-            case [primaries, transfer, *_]:
-                return Some((int(primaries), int(transfer), 0, 1))
-            case _:
-                return NOTHING
+        return next((Some((int(code[0]), int(code[1]), 0, 1)) for candidate in candidates if (code := held.get_cicp(candidate)) is not None and len(code) >= 2), NOTHING)
 
-    mapped = option.of_optional(INTEROP_TO_CICP.get(interop_id))
-    return from_config(color_config).or_else(mapped) if color_config is not None else mapped.or_else_with(lambda: from_config(default_color_config()))
+    mapped = option.of_optional(INTEROP_TO_CICP.get(interop_id) or INTEROP_TO_CICP.get(bare))
+    return from_config(color_config).or_else(mapped) if color_config is not None else mapped
 
 
 def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[bytes]]:

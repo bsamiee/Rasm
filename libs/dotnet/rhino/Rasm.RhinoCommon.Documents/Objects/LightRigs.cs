@@ -111,43 +111,74 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             select (target, basis)).OnMainThread;
 
     private IO<RowChanges> Reconciled(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located)
-        => (from result in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
-            from grouped in unless(result.Changes.Created.IsEmpty,
-                (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
-                 from lights in use(static () => new LightArray())
-                 from members in IO.lift(() => Calls.Each(result.Members, (id, index) => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
-                     .Map(at => doc.Lights[at].LightGeometry).ToFin(Fault.Of(RhinoReason.Missing, id, index))))
-                 from appended in IO.lift(() => members.Iter(lights.Append))
-                 from joined in IO.lift(() => client.GroupLights(lights))
-                 select unit).Bracket()).As()
-            select result.Changes).OnMainThread;
+        => Commits.Commit(doc, nameof(Reconcile),
+            from result in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
+            from grouped in when(result.Members.Count > 1 && (!result.Changes.Created.IsEmpty || !result.Changes.Removed.IsEmpty || !SameGroup(doc, result.Members)),
+                SyncGroup(doc, result.Members)).As()
+            select result.Changes,
+            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+
+    private static bool SameGroup(RhinoDoc doc, Seq<Guid> members) {
+        Seq<HashSet<int>> groups = members.Choose(id => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
+            .Bind(index => Optional(doc.Lights.FindIndex(index)))
+            .Map(static light => toHashSet(Conversions.Rows(light.Attributes.GetGroupList())))).Strict();
+        return groups.Count == members.Count
+            && !groups.IsEmpty
+            && groups.Tail.Fold(groups[0], static (shared, next) => shared.Intersect(next)).Count > 0;
+    }
+
+    private static IO<Unit> SyncGroup(RhinoDoc doc, Seq<Guid> members)
+        => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+            from lights in use(static () => new LightArray())
+            from resolved in IO.lift(() => Calls.Each(members, (id, index) => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
+                .Bind(at => Optional(doc.Lights.FindIndex(at)))
+                .Map(static light => light.LightGeometry)
+                .ToFin(Fault.Of(RhinoReason.Missing, id, index))))
+            from appended in IO.lift(() => resolved.Iter(lights.Append))
+            from joined in IO.lift(() => client.GroupLights(lights))
+            select unit).Bracket();
 
     // --- [FOLLOWING]
 
-    public IO<Unit> Follow(RhinoDoc doc, string name, Option<Redraw> redraw = default)
-        => toHashSet(Target switch {
+    public IO<Unit> Follow(RhinoDoc doc, string name, Option<Redraw> redraw = default) {
+        HashSet<Guid> followed = toHashSet(Target switch {
             RigTarget.Subjects subjects => toSeq(subjects.Ids),
             RigTarget.Fixed => Seq<Guid>(),
         } + Basis switch {
             RigBasis.Frame frame => Seq(frame.Object),
             RigBasis.World or RigBasis.View => Seq<Guid>(),
-        }) switch {
-            { IsEmpty: true } => IO.pure(unit),
-            var followed =>
+        });
+        Option<HostEvent<Unit>> trigger = (followed.IsEmpty, Basis) switch {
+            (true, RigBasis.World or RigBasis.Frame) => None,
+            (true, RigBasis.View view) => Some(ViewMoved(doc, view.Viewport)),
+            (false, RigBasis.View view) => Some(Touched(doc, followed) + ViewMoved(doc, view.Viewport)),
+            (false, RigBasis.World or RigBasis.Frame) => Some(Touched(doc, followed)),
+        };
+        return trigger.Match(
+            None: static () => IO.pure(unit),
+            Some: watch =>
                 from initial in Located(doc)
                 from held in atomIO(initial)
-                from watched in Touched(doc, followed).PerTurn().Within(_ =>
+                from watched in watch.PerTurn().Within(_ =>
                     from located in Located(doc)
                     from prior in held.ValueIO
                     from committed in unless(prior == located, Commits.Commit(doc, name, Reconciled(doc, located), redraw)
                         .Bind(_ => held.SwapIO(_ => located)).Map(unit)).As()
                     select unit)
-                select unit,
-        };
+                select unit);
+    }
 
     private static HostEvent<Unit> Touched(RhinoDoc doc, HashSet<Guid> ids)
         => DocumentEvents.ObjectReplacing.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectDeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectUndeleted.In(doc).Choose(args => Conversions.Present(ids.Contains(args.ObjectId), unit))
             + DocumentEvents.ObjectsTransformed.In(doc).Choose(args => Conversions.Present(args.ObjectIds.Exists(ids.Contains) || args.GripOwnerIds.Exists(ids.Contains), unit));
+
+    private static HostEvent<Unit> ViewMoved(RhinoDoc doc, Guid viewport)
+        => HostEvent.Of<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h)
+            .Choose(args => Conversions.Present(
+                args.View is { } view
+                && view.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
+                && (view.MainViewport.Id == viewport || (view is RhinoPageView page && Conversions.Rows(page.GetDetailViews()).Exists(detail => detail.Viewport.Id == viewport))),
+                unit));
 }

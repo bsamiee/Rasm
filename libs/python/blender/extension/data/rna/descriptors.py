@@ -31,7 +31,8 @@ from .paths import defined, definition_at, is_collection, Native, rna, rna_defin
 
 type Scalar = bool | int | float | str
 type Value = Scalar | tuple[Scalar, ...] | IdName | None
-_P_co = TypeVar("_P_co", bound=bpy.types.Property, covariant=True, default=bpy.types.Property)
+type MessageKey = bpy.types.Property | bpy.types.Struct | type[Struct] | tuple[bpy.types.Struct | type[Struct], str]
+P_co = TypeVar("P_co", bound=bpy.types.Property, covariant=True, default=bpy.types.Property)
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -61,8 +62,8 @@ GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, object], 
     for properties in (kind.bl_rna.properties,)
     for member in members
 )
-_PATHS: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME"})
-_SCRIPTS: Final = tuple(map(Path, bpy.utils.script_paths(use_user=False, user_pref=False, use_system_environment=False)))
+PATHS: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME"})
+SCRIPTS: Final = tuple(map(Path, bpy.utils.script_paths(use_user=False, user_pref=False, use_system_environment=False)))
 DTYPES: Final[Mapping[type[bpy.types.Property], type[numpy.bool | numpy.int32 | numpy.float32]]] = MappingProxyType({
     bpy.types.BoolProperty: numpy.bool,
     bpy.types.IntProperty: numpy.int32,
@@ -73,14 +74,14 @@ DTYPES: Final[Mapping[type[bpy.types.Property], type[numpy.bool | numpy.int32 | 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
+class Descriptor(msgspec.Struct, Generic[P_co], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
     """Property definition from root type, no live data."""
 
     # --- [STATE]
 
     root: type[Native]
     owner: RnaPath = ()
-    prop: _P_co
+    prop: P_co
     coordinates: tuple[int, ...] = ()
 
     # --- [RESOLUTION]
@@ -121,10 +122,10 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         Returns:
             Descriptor, absent fault for a path naming no member or element.
         """
-        stated = root if _is_definition(root) else type(root)
+        stated = root if is_definition(root) else type(root)
 
         def owned(owner: RnaPath) -> Option[bpy.types.Struct]:
-            return definition_at(rna_definition(root), owner) if _is_definition(root) else struct_at(root, owner).bind(defined)
+            return definition_at(rna_definition(root), owner) if is_definition(root) else struct_at(root, owner).bind(defined)
 
         def within(prop: bpy.types.Property, coordinates: tuple[int, ...]) -> bool:
             return not coordinates or (len(coordinates) == len(dimensions := Descriptor.dimensions(prop)) and all(0 <= coordinate < size for coordinate, size in zip(coordinates, dimensions)))
@@ -177,14 +178,14 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         Returns:
             Descriptors of root's own members in declaration order.
         """
-        held, kind = rna_definition(root), root if _is_definition(root) else type(root)
-        live = None if _is_definition(root) or is_collection(root) else root
+        held, kind = rna_definition(root), root if is_definition(root) else type(root)
+        live = None if is_definition(root) or is_collection(root) else root
         base = frozenset(bpy.types.ID.bl_rna.properties.values())
 
         def declared(prop: bpy.types.Property) -> bool:
             match getattr(kind, prop.identifier, None):
                 case bpy.props._PropertyDeferred(keywords={"type": type() as group}):
-                    return owned(prop.identifier) or catch(inspect.getfile, exception=TypeError)(group).map(lambda file: any(map(Path(file).is_relative_to, _SCRIPTS))).default_value(value=False)
+                    return owned(prop.identifier) or catch(inspect.getfile, exception=TypeError)(group).map(lambda file: any(map(Path(file).is_relative_to, SCRIPTS))).default_value(value=False)
                 case bpy.props._PropertyDeferred():
                     return owned(prop.identifier)
                 case _:
@@ -295,7 +296,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
             case bpy.types.PointerProperty():
                 return struct_at(owner, (name,)).map(lambda held: IdName.of(held) if isinstance(held, bpy.types.ID) else rna_definition(held).identifier).to_optional()
             case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) if struct is not None and self.coordinates:
-                return _scalar(struct.path_resolve(rna((name, *self.coordinates))))
+                return scalar_value(struct.path_resolve(rna((name, *self.coordinates))))
             case bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop if struct is not None:
                 buffer: numpy.ndarray[tuple[int], numpy.dtype[numpy.bool | numpy.int32 | numpy.float32]] = numpy.empty(math.prod(self.shape(struct)), DTYPES[type(prop)])
                 self.array(struct).foreach_get(buffer)
@@ -306,7 +307,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
             case bpy.types.StringProperty(subtype="BYTE_STRING"):
                 return msgspec.convert(msgspec.to_builtins(getattr(owner, name)), str)
             case _:
-                return _scalar(getattr(owner, name))
+                return scalar_value(getattr(owner, name))
 
     def live(self, owner: Native) -> Value | Struct:
         """Returns the member's value as `read` holds it, a pointer's struct itself in place of its `IdName` or identifier."""
@@ -351,10 +352,13 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
                 case bpy.types.FloatProperty() as real, _:
                     match owner, name:
                         case bpy.types.NodeTreeInterfaceSocket() as socket, "default_value":
-                            bounds = (getattr(socket, "min_value", None), getattr(socket, "max_value", None))
+                            match getattr(socket, "min_value", None), getattr(socket, "max_value", None):
+                                case float(low), float(high):
+                                    limits = (low, high)
+                                case _:
+                                    limits = (real.hard_min, real.hard_max)
                         case _:
-                            bounds = (None, None)
-                    limits = bounds if all(isinstance(bound, float) for bound in bounds) else (real.hard_min, real.hard_max)
+                            limits = (real.hard_min, real.hard_max)
                     return converted_value(value, float | tuple[float, ...], real).bind(partial(self.quantized, real, limits=limits)).map(lambda target: target if target.ndim else float(target))
                 case bpy.types.IntProperty() as integer, _:
                     bounded = Annotated[int, self.meta]
@@ -402,8 +406,8 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
     @staticmethod
     def validated[T: str | bytes](prop: bpy.types.StringProperty, value: T) -> Outcome[T]:
         """Returns storable value, outside fault for NUL or text past the host's length."""
-        encoded = (os.fsencode(value) if prop.subtype in _PATHS else value.encode("utf-8")) if isinstance(value, str) else value
-        text = Ok(value) if prop.subtype == "BYTE_STRING" else converted_value(os.fsdecode(value) if prop.subtype in _PATHS else value, Annotated[str, msgspec.Meta(pattern=r"^[^\x00]*$")], prop)
+        encoded = (os.fsencode(value) if prop.subtype in PATHS else value.encode("utf-8")) if isinstance(value, str) else value
+        text = Ok(value) if prop.subtype == "BYTE_STRING" else converted_value(os.fsdecode(value) if prop.subtype in PATHS else value, Annotated[str, msgspec.Meta(pattern=r"^[^\x00]*$")], prop)
         return text.bind(lambda _: converted_value(encoded, Annotated[bytes, msgspec.Meta(max_length=prop.length_max - 1)], prop) if prop.length_max else Ok(encoded)).map(lambda _: value)
 
     def shown(self, value: Value) -> str:
@@ -498,12 +502,12 @@ def differing[K: RnaPath | Descriptor](root: Native, members: Mapping[K, Value])
     }
 
 
-def _is_definition(root: type[Struct] | Native, /) -> TypeIs[type[Struct]]:
+def is_definition(root: type[Struct] | Native, /) -> TypeIs[type[Struct]]:
     """Distinguishes a static RNA class from a live struct or collection."""
     return isinstance(root, type)
 
 
-def _scalar(value: object, /) -> Scalar:
+def scalar_value(value: object, /) -> Scalar:
     """Narrows a host member read to its scalar, raising `TypeError` for non-scalar host values."""
     match value:
         case bool() | int() | float() | str() as scalar:
@@ -513,6 +517,24 @@ def _scalar(value: object, /) -> Scalar:
 
 
 # --- [WRITES]
+
+
+def publish_rna(key: MessageKey | Descriptor, /) -> None:
+    """Publishes a Blender 5.4 RNA message-bus notification for a descriptor or typed RNA key."""
+    target: bpy.types.Property | bpy.types.Struct | tuple[bpy.types.Struct, str]
+    match key:
+        case Descriptor():
+            owner = definition_at(rna_definition(key.root), key.owner).default_with(lambda: rna_definition(key.root))
+            target = (owner, key.prop.identifier)
+        case (bpy.types.Struct() as owner_struct, str(name)):
+            target = (owner_struct, name)
+        case (type() as owner_type, str(name)):
+            target = (rna_definition(owner_type), name)
+        case type() as struct_type:
+            target = rna_definition(struct_type)
+        case bpy.types.Property() | bpy.types.Struct() as struct_or_prop:
+            target = struct_or_prop
+    bpy.msgbus.publish_rna(key=target)
 
 
 def assign(owner: object, name: str, value: object) -> Result[None, AttributeError | TypeError | ValueError | ReferenceError]:
@@ -567,4 +589,21 @@ def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Out
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DTYPES", "GATED", "LEADING", "Descriptor", "Scalar", "Value", "assign", "converted_value", "custom_read", "differing", "effective", "sequenced", "stored", "written"]
+__all__ = [
+    "DTYPES",
+    "GATED",
+    "LEADING",
+    "Descriptor",
+    "MessageKey",
+    "Scalar",
+    "Value",
+    "assign",
+    "converted_value",
+    "custom_read",
+    "differing",
+    "effective",
+    "publish_rna",
+    "sequenced",
+    "stored",
+    "written",
+]

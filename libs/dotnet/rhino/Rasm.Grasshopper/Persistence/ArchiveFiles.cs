@@ -30,7 +30,7 @@ public sealed record IoIdDiagnostic(Guid Id, Type Candidate, Option<Type> Regist
 
 public sealed record OpaqueNode(string Name, ReadOnlyMemory<byte> Serialised) {
     public static Fin<OpaqueNode> Capture(Node node, Option<string> pathHint = default)
-        => Try.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint.AsEnumerable().FirstOrDefault())).Run()
+        => Try.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint.ValueUnsafe())).Run()
             .MapFail(error => Fault.Of(RhinoReason.Unwritable, node.Name, inner: error))
             .Map(bytes => new OpaqueNode(node.Name.ToString(), bytes));
 
@@ -44,7 +44,7 @@ public sealed record OpaqueNode(string Name, ReadOnlyMemory<byte> Serialised) {
 
     public Fin<Node> Materialise(Option<string> pathHint = default)
         => Fault.Unless(!Serialised.IsEmpty, RhinoReason.Invalid, Name)
-            .Bind(_ => Try.lift(() => GrasshopperIO.IO.ReadNodeFromByteArray(Serialised.ToArray(), pathHint.AsEnumerable().FirstOrDefault())).Run()
+            .Bind(_ => Try.lift(() => GrasshopperIO.IO.ReadNodeFromByteArray(Serialised.ToArray(), pathHint.ValueUnsafe())).Run()
                 .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error)));
 }
 
@@ -73,38 +73,34 @@ public sealed record StorableCodec<T>(
         };
 
     public Fin<Rasm.Data.Envelope<T, OpaqueNode>> Read(IReader reader)
-        => from valid in Validated()
-           from envelope in Optional(reader.FindReader(Name)).Match(
-               None: static () => Fin.Succ<Rasm.Data.Envelope<T, OpaqueNode>>(new Rasm.Data.Envelope<T, OpaqueNode>.Absent()),
-               Some: child =>
-                   from raw in Try.lift(() => (
-                           Version: child.Integer32(StorableCodec.VersionItem),
-                           Kind: child.String(StorableCodec.KindItem),
-                           Bytes: child.Integer8Array(StorableCodec.BytesItem)))
-                       .Run()
-                       .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error))
-                   from result in raw.Version switch {
-                       var stored when stored > Version => child is Node childNode
-                           ? OpaqueNode.Capture(childNode).Map<Rasm.Data.Envelope<T, OpaqueNode>>(static opaque => new Rasm.Data.Envelope<T, OpaqueNode>.Newer(opaque))
-                           : Fault.Of(RhinoReason.Unsupported, (Name, Stored: stored, Current: Version)),
-                       var stored when stored < MinimumVersion => Fin.Succ<Rasm.Data.Envelope<T, OpaqueNode>>(new Rasm.Data.Envelope<T, OpaqueNode>.Absent()),
-                       var stored => (Rasm.Data.CodecKind.TryGet(raw.Kind, out Rasm.Data.CodecKind? kind)
-                               ? Fin.Succ(kind)
-                               : Fault.Of(RhinoReason.Unreadable, (Name, Kind: raw.Kind)))
-                           .Bind(resolved => stored == Version
-                               ? Codec.Decode(new Rasm.Data.EncodedBytes(resolved, raw.Bytes))
-                               : resolved == Rasm.Data.CodecKind.Json
-                                   ? from root in DictionaryCodec.Decoded(Name, () => JsonNode.Parse(raw.Bytes))
-                                     from migrated in StorableCodec.Migrate(Name, root, stored, Version, Migrations)
-                                     from decoded in Codec.Decode(new Rasm.Data.EncodedBytes(
-                                         Rasm.Data.CodecKind.Json,
-                                         JsonSerializer.SerializeToUtf8Bytes(migrated, DictionaryCodec.Options)))
-                                     select decoded
-                                   : Fault.Of(RhinoReason.Unsupported, (Name, Stored: stored, Current: Version, Kind: raw.Kind)))
-                           .Map<Rasm.Data.Envelope<T, OpaqueNode>>(static value => new Rasm.Data.Envelope<T, OpaqueNode>.Decoded(value)),
-                   }
-                   select result)
-           select envelope;
+        => Validated().Bind(_ => Optional(reader.FindReader(Name)).Match(
+            None: static () => new Rasm.Data.Envelope<T, OpaqueNode>.Absent(),
+            Some: child => Try.lift(() => (
+                    Version: child.Integer32(StorableCodec.VersionItem),
+                    Kind: child.String(StorableCodec.KindItem),
+                    Bytes: child.Integer8Array(StorableCodec.BytesItem)))
+                .Run()
+                .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error))
+                .Bind(raw => raw.Version switch {
+                    var stored when stored > Version => child is Node childNode
+                        ? OpaqueNode.Capture(childNode).Map<Rasm.Data.Envelope<T, OpaqueNode>>(static opaque => new Rasm.Data.Envelope<T, OpaqueNode>.Newer(opaque))
+                        : Fault.Of(RhinoReason.Unsupported, (Name, Stored: stored, Current: Version)),
+                    var stored when stored < MinimumVersion => new Rasm.Data.Envelope<T, OpaqueNode>.Absent(),
+                    var stored => (Rasm.Data.CodecKind.TryGet(raw.Kind, out Rasm.Data.CodecKind? kind)
+                            ? Fin.Succ(kind)
+                            : Fault.Of(RhinoReason.Unreadable, (Name, Kind: raw.Kind)))
+                        .Bind(resolved => stored == Version
+                            ? Codec.Decode(new Rasm.Data.EncodedBytes(resolved, raw.Bytes))
+                            : resolved == Rasm.Data.CodecKind.Json
+                                ? from root in DictionaryCodec.Decoded(Name, () => JsonNode.Parse(raw.Bytes))
+                                  from migrated in StorableCodec.Migrate(Name, root, stored, Version, Migrations)
+                                  from decoded in Codec.Decode(new Rasm.Data.EncodedBytes(
+                                      Rasm.Data.CodecKind.Json,
+                                      JsonSerializer.SerializeToUtf8Bytes(migrated, DictionaryCodec.Options)))
+                                  select decoded
+                                : Fault.Of(RhinoReason.Unsupported, (Name, Stored: stored, Current: Version, Kind: raw.Kind)))
+                        .Map<Rasm.Data.Envelope<T, OpaqueNode>>(static value => new Rasm.Data.Envelope<T, OpaqueNode>.Decoded(value)),
+                })));
 
     private Fin<Unit> Validated()
         => Fault.Unless(
@@ -195,7 +191,7 @@ public static class ArchiveFiles {
                 ? Fault.Of(RhinoReason.Missing, path, inner: error)
                 : Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
-    public static IO<int> Write(Archive archive, FilePath path, Option<Compression> compression = default)
+    public static IO<int> Write(Archive archive, FilePath path, Option<GrasshopperIO.DataBase.Compression> compression = default)
         => Staged(path.Folder, s_archiveExtension, staged =>
             IO.lift(() => Try.lift(() => {
                 archive.Compression = compression.IfNone(archive.Compression);
@@ -209,14 +205,14 @@ public static class ArchiveFiles {
         FilePath path,
         FileContents contents,
         Action<Archive> populate,
-        Option<Compression> compression = default,
+        Option<GrasshopperIO.DataBase.Compression> compression = default,
         BackupMethod backup = BackupMethod.Default,
         Option<string> stamp = default)
         => Staged(path.Folder, s_archiveExtension, staged =>
                from saved in IO.lift(() => {
                    DocumentIO io = new(document, trackFiles: false, reportErrors: false);
                    io.Compression = compression.IfNone(io.Compression);
-                   return Fault.Unless(io.SaveCopy(staged.To(), contents, backup, stamp.AsEnumerable().FirstOrDefault()), RhinoReason.Unwritable, path);
+                   return Fault.Unless(io.SaveCopy(staged.To(), contents, backup, stamp.ValueUnsafe()), RhinoReason.Unwritable, path);
                }).OnMainThread
                from archive in Read(staged)
                from populated in IO.lift(() => Try.lift(() => populate(archive)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error)))
@@ -253,7 +249,7 @@ public static class ArchiveFiles {
 
     public static Seq<string> Paths(Archive archive) => toSeq(archive.Paths).Strict();
 
-    public static Archive WithCompression(Archive archive, Compression compression) {
+    public static Archive WithCompression(Archive archive, GrasshopperIO.DataBase.Compression compression) {
         archive.Compression = compression;
         return archive;
     }
@@ -364,7 +360,7 @@ public static class ArchiveFiles {
         => candidates.FoldM((Seen: seen, Added: Seq<EmbeddedAsset>()), (state, item) => read(item).Bind(bytes => {
             ContentDigest digest = ContentDigest.Compute(kind, bytes);
             return state.Seen.Contains(digest)
-                ? Fin.Succ(state)
+                ? state
                 : write(item, digest, bytes).Map(entry => (state.Seen.Add(digest), state.Added.Add(new EmbeddedAsset(entry, digest, bytes.Length))));
         })).As().Map(static result => result.Added);
 

@@ -10,6 +10,7 @@ using Rasm.Data.Files;
 using Rasm.Data.Records;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -17,6 +18,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 
@@ -86,7 +88,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
             Parent = None,
             Author = (OwnedSnapshot ? Origin : Model).IsNone ? Author : None,
         })
-            .Map(static encoded => ContentKeys.Of(nameof(QueueJob), hash => hash.Bytes(encoded.Bytes.Span)).Id.ToString("N"));
+            .Map(static encoded => ContentKeys.Of(nameof(QueueJob), hash => ContentKeys.Bytes(hash, encoded.Bytes.Span)).Id.ToString("N"));
 
     public static IO<QueueJob> Of(RhinoDoc doc, RenderQueue queue)
         => IO.lift(() => {
@@ -107,9 +109,11 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
 
     internal Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack, Option<QueueProgress> checkpoint = default)
         => (checkpoint.Bind(progress => progress.Grades.Find(entry.Id)) || Grades.Find(entry.Id))
-            .Match(Some: s_grade.Decode, None: () => looks.Resolve(entry.Look, stack));
+            .Match(Some: Decoded, None: () => looks.Resolve(entry.Look, stack));
 
     internal static Fin<EncodedBytes> Encoded(EffectChain grade) => s_grade.Encode(grade);
+
+    internal static Fin<EffectChain> Decoded(EncodedBytes grade) => s_grade.Decode(grade);
 
     internal int Remaining(int index)
         => Continuation.Bind(progress => progress.Batch.Takes.At(index))
@@ -123,7 +127,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         => from author in WorkerId.Current
            from folder in Snapshots
            let copy = folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), s_model]
-           from written in Copy(doc, copy)
+           from written in FilePublication.WritePath(copy, path => Copy(doc, path).Map(unit), FileWriteMode.CreateNew, suffix: Some(s_model))
            select this with { Model = Some(copy), Origin = Origin || Model, OwnedSnapshot = true, Author = Some(author) };
 
     public IO<Unit> ReleaseSnapshot
@@ -158,12 +162,19 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
                var other => Fault.Of(DarkroomReason.Missing, other),
            })
            let packed = this with { Model = Some(paths.Model), Origin = Origin || Model, Output = delivery, Author = Some(author) }
+           from keys in IO.lift((
+               DeliveryPlan.RelativeKey(paths.Job.Folder, paths.Model),
+               DeliveryPlan.RelativeKey(paths.Job.Folder, paths.Schema),
+               DeliveryPlan.RelativeKey(paths.Job.Folder, paths.Job))
+               .Apply(static (model, schema, job) => (Model: model, Schema: schema, Job: job)).As())
+           from schemaBytes in IO.lift(StoreCodec.Json<JsonNode>(DictionaryCodec.Options).Encode(DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode()))
+           from jobBytes in IO.lift(Codec.Encode(packed))
            from staged in new FolderAddress(paths.Job.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
-               StagedSet.PublishFiles(store, paths.Job.Folder, Guid.CreateVersion7(), nameof(QueueJob), [
-                   (paths.Model, path => Copy(doc, path).Map(unit)),
-                   (paths.Schema, path => FilePublication.Write(path, DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode(), DictionaryCodec.Info<JsonNode>(), FileWriteMode.CreateNew)),
-                   (paths.Job, path => FilePublication.Write(path, packed, Codec, FileWriteMode.CreateNew)),
-               ], static _ => unitIO, Some<Precondition>(new Precondition.Absent())))
+               StagedSet.Publish(store, Guid.CreateVersion7(), nameof(QueueJob), [
+                   new StagedItem(keys.Model, keys.Model, new StagedSource.PathWriter(path => Copy(doc, path).Map(unit), Some(s_model))),
+                   new StagedItem(keys.Schema, keys.Schema, new StagedSource.Bytes(schemaBytes.Bytes)),
+                   new StagedItem(keys.Job, keys.Job, new StagedSource.Bytes(jobBytes.Bytes)),
+               ], DigestKind.Xxh128, condition: Some<Precondition>(new Precondition.Absent())))
            select (packed, paths.Job);
 
     private static IO<FileWritten> Copy(RhinoDoc doc, FilePath path) => Exchange.Write(doc, new WriteTarget.Copy(path), ModelFormat.Default with { Bitmaps = true, RenderMeshes = true });
@@ -228,13 +239,14 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
                                     select (Grade: resolved, Frozen: frozen)).Map(result => (key, result)))
            let graded = toHashMap(grades)
            from planned in pending.MapM(row =>
-               Capture(from plannedGrade in IO.lift(graded[(row.Entry.Look, job.Grades.Find(row.Entry.Id))])
+               Capture(from plannedGrade in graded[(row.Entry.Look, job.Grades.Find(row.Entry.Id))]
+                           .Match(Right: IO.pure, Left: static refused => IO.fail<(EffectChain Grade, EncodedBytes Frozen)>(refused.Cause))
                        from take in Taken(doc, settings.KeptSide, row.Entry, plannedGrade.Grade, naming, parts, recorded)
                        select new PlannedTake(row.Index, row.Entry, plannedGrade.Grade, plannedGrade.Frozen, take))
                    .Map(result => (row.Entry, row.Index, Result: result)))
            let ready = planned.Choose(static row => row.Result.ToOption()).Strict()
-           let refused = planned.Choose(row => row.Result.Match(Succ: static _ => Option<RenderFinding>.None,
-               Fail: error => Some(QueueChecks.Refusal(doc, row.Entry, row.Index, error)))).Strict()
+           let refused = planned.Choose(row => row.Result.Match(Right: static _ => Option<RenderFinding>.None,
+               Left: refusal => Some(QueueChecks.Refusal(doc, row.Entry, row.Index, refusal.Cause)))).Strict()
            select new QueuePlan(doc, ready, Conversions.Present(job.DeliverOnComplete, job.Output.Output).ToSeq(),
                job.Failure.IfNone(settings.Failure), parts, refused);
 
@@ -243,16 +255,18 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
             .Map(moments => row with { Take = row.Take with { Moments = moments } }))
             .Map(result => (Row: row, Result: result)))
             .Map(planned => With(planned.Choose(static row => row.Result.ToOption()).Strict(), Refusals + planned.Choose(row => row.Result.Match(
-                Succ: static _ => Option<RenderFinding>.None,
-                Fail: error => Some(QueueChecks.Refusal(Checked.Document, row.Row.Entry, row.Row.Index, error))))));
+                Right: static _ => Option<RenderFinding>.None,
+                Left: refusal => Some(QueueChecks.Refusal(Checked.Document, row.Row.Entry, row.Row.Index, refusal.Cause))))));
 
-    internal static IO<Fin<T>> Capture<T>(IO<T> work)
-        => work.Map(Fin.Succ) | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || DataReason.Fenced.IsCauseOf(error)
+    internal sealed record Refused(Error Cause);
+
+    internal static IO<Either<Refused, T>> Capture<T>(IO<T> work)
+        => work.Map(static value => Right<Refused, T>(value)) | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || DataReason.Fenced.IsCauseOf(error)
             || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
-            static error => IO.pure(Fin.Fail<T>(error)));
+            static error => IO.pure(Left<Refused, T>(new(error))));
 
     private static IO<EffectChain> Resolved(RhinoDoc doc, LookLibrary looks, EffectChain stack, Option<Guid> look, Option<EncodedBytes> frozen)
-        => IO.lift(frozen.Match(Some: EffectCatalog.Standard.Info.Decode, None: () => looks.Resolve(look, stack)))
+        => IO.lift(frozen.Match(Some: QueueJob.Decoded, None: () => looks.Resolve(look, stack)))
             .Bind(grade => LookLibrary.Ready(doc, grade).Map(_ => grade));
 
     private static IO<RenderTake> Taken(
@@ -262,19 +276,15 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
            from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
            from job in entry.JobFor(doc)
            select new RenderTake(job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, scope,
-               frame => Kept(entry, stack, side, frame, recorded)
+               frame => (from stamp in DocumentEvents.Stamp(frame.Document)
+                         from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
+                         from graded in use(GradedFrame.Open(run with { PreviousCamera = frame.PreviousCamera, Time = frame.Moment.Time }, frame.Session, frame.Camera))
+                         from kept in KeptFrames.Save(entry.Id, frame.Moment.Number.IfNone(SequenceNumber.MinValue), graded, side, Some(stamp))
+                         from saved in recorded is null ? unitIO : recorded(kept)
+                         select unit).Bracket()
                >> (scope.IsSome
                    ? IO.lift(parts.Traverse(part => part.Target.Staged(FramePrint.Of(frame), stack, part.Parts, entry.PrintDensity)).As())
                    : IO.pure(Seq<StagedFile>())));
-
-    private static IO<Unit> Kept(QueuedRender entry, EffectChain stack, int side, TakeFrame frame, Func<KeptGeneration, IO<Unit>>? recorded)
-        => (from stamp in DocumentEvents.Stamp(frame.Document)
-            from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
-            from graded in use(GradedFrame.Open(run with { PreviousCamera = frame.PreviousCamera, Time = frame.Moment.Time }, frame.Session, frame.Camera))
-            from kept in KeptFrames.Save(entry.Id, frame.Moment.Number.IfNone(SequenceNumber.MinValue),
-                graded, side, Some(stamp))
-            from saved in recorded is null ? unitIO : recorded(kept)
-            select unit).Bracket();
 
     // --- [STORAGE]
 
@@ -286,18 +296,18 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
            let doc = Checked.Document
            from measured in toSeq(Entries.GroupBy(static row => (row.Entry.View, row.Entry.SourceId, row.Entry.Framing, row.Entry.Size, row.Entry.Overscan)))
                .MapM(views => Capture(Extent(doc, views.First().Entry)).Map(extent => (Extent: extent, Rows: toSeq(views).Strict())))
-           let sizes = measured.Choose(group => group.Extent.ToOption().Map(extent => (Extent: extent, group.Rows))).Strict()
-           let refused = measured.Bind(group => group.Extent.Match(Succ: static _ => Seq<RenderFinding>(),
-               Fail: error => group.Rows.Map(row => QueueChecks.Refusal(doc, row.Entry, row.Index, error))))
-           let delivery = !job.DeliverOnComplete ? (Int128)0 : sizes.Map(group => group.Rows.Map(row =>
+           let sizes = measured.Choose(set => set.Extent.ToOption().Map(extent => (Extent: extent, set.Rows))).Strict()
+           let refused = measured.Bind(set => set.Extent.Match(Right: static _ => Seq<RenderFinding>(),
+               Left: refusal => set.Rows.Map(row => QueueChecks.Refusal(doc, row.Entry, row.Index, refusal.Cause))))
+           let delivery = !job.DeliverOnComplete ? (Int128)0 : sizes.Map(set => set.Rows.Map(row =>
                (Int128)job.Remaining(row.Index) * job.Output.Targets.Map(target =>
-                   (Int128)target.EstimatedBytes(group.Extent, row.Grade, Some(GradedFrame.CaptureChannels))).Sum()).Sum()).Sum()
-           let kept = sizes.Map(group => {
-               PixelExtent proxy = group.Extent.Fitted(bound);
-               return ((Int128)Pixels(group.Extent) + (proxy == group.Extent ? 0L : Pixels(proxy)))
-                   * group.Rows.Sum(row => (long)job.Remaining(row.Index)) * GradedFrame.KeptPixelBytes;
+                   (Int128)target.EstimatedBytes(set.Extent, row.Grade, Some(GradedFrame.CaptureChannels))).Sum()).Sum()).Sum()
+           let kept = sizes.Map(set => {
+               PixelExtent proxy = set.Extent.Fitted(bound);
+               return ((Int128)Pixels(set.Extent) + (proxy == set.Extent ? 0L : Pixels(proxy)))
+                   * set.Rows.Sum(row => (long)job.Remaining(row.Index)) * GradedFrame.KeptPixelBytes;
            }).Sum()
-           select(Kept: long.CreateSaturating(kept), Delivery: long.CreateSaturating(delivery), Refusals: refused);
+           select (Kept: long.CreateSaturating(kept), Delivery: long.CreateSaturating(delivery), Refusals: refused);
 
     private static long Pixels(PixelExtent extent) => (long)extent.Width * extent.Height;
 

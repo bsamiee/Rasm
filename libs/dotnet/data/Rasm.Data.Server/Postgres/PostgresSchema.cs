@@ -279,11 +279,20 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                 .As(),
             SchemaSpec<T>.Traffic or SchemaSpec<T>.Partitioned => Seq<SqlCheck>(),
             SchemaSpec<T>.Notices { Channel: var channel, Of: var watched } => (
-                    channel.Match(static name => SqlCheck.Literal(name), field => Column(field).Map(static column => $"changed.{Quoted(column)}")),
+                    channel.Match(
+                        static name => (Expression: SqlCheck.Literal(name), Column: Option<ColumnDescriptor>.None),
+                        field => Column(field).Map(static column => (Expression: $"changed.{Quoted(column)}", Column: Some(column)))),
                     watched.Traverse(Column).As(),
-                    _keys.Last.ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, Spec: spec.Name))))
-                .Apply((raised, held, key) => {
-                    string rows = $"SELECT {raised}::text, changed.{Quoted(key)}::text FROM changed";
+                    Fault.Unless(!_keys.IsEmpty, DataReason.Invalid, (entity.TableName, Spec: spec.Name)))
+                .Apply((raised, held, _) => {
+                    Seq<ColumnDescriptor> remaining = raised.Column.Match(
+                        Some: channelCol => _keys.Filter(pk => !ReferenceEquals(pk, channelCol)).Strict(),
+                        None: () => _keys);
+                    Seq<ColumnDescriptor> keyColumns = remaining.IsEmpty ? _keys : remaining;
+                    string keySql = keyColumns.Count is 1
+                        ? $"changed.{Quoted(keyColumns[0])}::text"
+                        : $"json_build_array({string.Join(", ", keyColumns.Map(static pk => $"changed.{Quoted(pk)}::text"))})::text";
+                    string rows = $"SELECT {raised.Expression}::text, {keySql} FROM changed";
                     string updated = held.IsEmpty
                         ? rows
                         : $"{rows} WHERE NOT EXISTS (SELECT 1 FROM former WHERE {string.Join(" AND ",
@@ -595,7 +604,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
             DECLARE scope text; body text;
             BEGIN
                 FOR scope, body IN EXECUTE format($query$
-                    SELECT to_json(channel)::text || E'\n', CASE count(*) WHEN 1 THEN json_build_object('k', min(key), 'o', %L)::text ELSE '' END
+                    SELECT COALESCE(to_json(channel)::text, '""') || E'\n', CASE count(*) WHEN 1 THEN json_build_object('k', min(key), 'o', %L)::text ELSE '' END
                     FROM (%s) AS changed(channel, key) GROUP BY channel
                     $query$, CASE TG_OP WHEN 'DELETE' THEN '{{nameof(ChangeKind.Deleted)}}' ELSE '{{nameof(ChangeKind.Upserted)}}' END, TG_ARGV[0])
                 LOOP

@@ -31,6 +31,8 @@ public abstract class Table<T> where T : ModelComponent {
 
     protected virtual string Key(T row) => row.Name;
 
+    public virtual IO<Option<T>> TryFind(RhinoDoc doc, ComponentRef<T> address) => IO.lift(() => Host(doc)).Bind(table => address.TryFind(table)).OnMainThread;
+
     public virtual IO<T> Find(RhinoDoc doc, ComponentRef<T> address) => IO.lift(() => Host(doc)).Bind(table => address.Find(table)).OnMainThread;
 
     // --- [WRITES]
@@ -49,7 +51,7 @@ public abstract class Table<T> where T : ModelComponent {
 
     protected virtual Option<Action<RhinoDoc, Seq<int>>> Sort => None;
 
-    protected virtual bool Unchanged(T live, T staged) => EditStage.Archived<T>(Copy)(live, staged);
+    protected virtual bool Unchanged(T live, T staged) => EditStage.Same(live, staged);
 
     protected virtual Fin<Seq<RowSpec<T>>> Arranged(Seq<RowSpec<T>> rows)
         => Calls.Each(rows, static (row, index) => Fault.Unless(ModelComponent.IsValidComponentName(row.Key), RhinoReason.Unqualified, row.Key, index).Map(_ => row));
@@ -63,7 +65,11 @@ public abstract class Table<T> where T : ModelComponent {
                 local: Fin.Succ(Insert),
                 reference: Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T))))))
             .Bind(insert => address.Match(
-                Some: held => held.Put(Find(doc, held), row => Edited(doc, row, edits).Map(_ => row), name => Added(doc, insert, Some(name), edits)),
+                Some: held => held.Put(
+                    Find(doc, held),
+                    TryFind(doc, held),
+                    row => Edited(doc, row, edits).Bind(changed => changed ? Find(doc, new ComponentRef<T>.ById(row.Id)) : IO.pure(row)),
+                    name => Added(doc, insert, Some(name), edits)),
                 None: () => Added(doc, insert, None, edits))).Bracket().OnMainThread;
 
     private IO<bool> Edited(RhinoDoc doc, T live, Seq<Step<T>> edits)
@@ -139,12 +145,21 @@ public abstract class Table<T> where T : ModelComponent {
             select (writes + (removed.IsEmpty ? [] : Nested(live).Choose(row => removed.Find(row.Id)))
                 + ordered.ToSeq()).Strict()).OnMainThread;
 
-    public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan)
-        => IO.lift(() => new Lazy<Func<T, bool>>(() => InUse(doc)))
-            .Bind(used => plan.MapM(step => Applied(doc, used, step)))
-            .Map(RowChanges.All).Bracket().OnMainThread;
+    public IO<TablePlan<T, RowSpec<T>>> Plan(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune, PrunePolicy policy)
+        => Plan(doc, rows, prune).Map(steps => new TablePlan<T, RowSpec<T>>(steps, policy));
 
-    private IO<RowChanges> Applied(RhinoDoc doc, Lazy<Func<T, bool>> used, RowPlan<T, RowSpec<T>> step)
+    public IO<RowChanges> Apply(RhinoDoc doc, TablePlan<T, RowSpec<T>> plan) => Apply(doc, plan.Steps, plan.Policy);
+
+    public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan) => Apply(doc, plan, new PrunePolicy.SkipInUse());
+
+    public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan, PrunePolicy policy)
+        => plan.IsEmpty
+            ? IO.pure(new RowChanges()).OnMainThread
+            : Commits.Commit(doc, nameof(Apply), plan.MapM(step => Applied(doc, policy, step)).Map(RowChanges.All).Bracket(), new Redraw.Silent())
+                .Map(static committed => committed.Value)
+                .OnMainThread;
+
+    private IO<RowChanges> Applied(RhinoDoc doc, PrunePolicy policy, RowPlan<T, RowSpec<T>> step)
         => step switch {
             RowPlan<T, RowSpec<T>>.Create create => Added(doc, Insert, Some(create.Spec.Key), create.Spec.Edits)
                 .Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] }),
@@ -154,8 +169,11 @@ public abstract class Table<T> where T : ModelComponent {
                 from edited in Edited(doc, live, placed + change.Spec.Edits)
                 select edited ? new RowChanges { Changed = [ComponentIdentity.Of(live)] } : new RowChanges(),
             RowPlan<T, RowSpec<T>>.Remove remove => Find(doc, new ComponentRef<T>.ById(remove.Row.Id))
-                .Bind(row => IO.lift(() => used.Value(row)
-                    ? new RowChanges()
+                .Bind(row => IO.lift(Fin<RowChanges> () => InUse(doc)(row)
+                    ? policy switch {
+                        PrunePolicy.SkipInUse => new RowChanges(),
+                        PrunePolicy.FailInUse => Fault.Of(RhinoReason.Taken, Key(row)),
+                    }
                     : Removed(doc, row, remove.Prune).Map(static identity => new RowChanges { Removed = [identity] }))),
             RowPlan<T, RowSpec<T>>.Order order => IO.lift(() => Sort.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Sort), typeof(T)))).Map(sort => {
                 Seq<T> rows = Live(doc);
@@ -165,7 +183,11 @@ public abstract class Table<T> where T : ModelComponent {
             })),
         };
 
-    public IO<RowChanges> Reconcile(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune = default) => Plan(doc, rows, prune).Bind(plan => Apply(doc, plan));
+    public IO<RowChanges> Reconcile(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune = default)
+        => Reconcile(doc, rows, prune, new PrunePolicy.SkipInUse());
+
+    public IO<RowChanges> Reconcile(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune, PrunePolicy policy)
+        => Plan(doc, rows, prune).Bind(plan => Apply(doc, plan, policy));
 
     private Seq<T> Nested(Seq<T> rows) {
         FrozenSet<Guid> ids = rows.Map(static row => row.Id).ToFrozenSet();

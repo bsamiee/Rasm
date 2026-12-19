@@ -41,8 +41,8 @@ public static class DocumentValues {
             from valid in Validated(key)
             let address = key.FullKey
             let values = document.CustomValues
-            from envelope in !values.IsDefined(address) || values.Get(address, string.Empty) is not { Length: > 0 } raw
-                ? Fin.Succ<Rasm.Data.Envelope<T, JsonNode>>(new Rasm.Data.Envelope<T, JsonNode>.Absent())
+            from envelope in !values.IsDefined(address) || values.Get(address, "") is not { Length: > 0 } raw
+                ? new Rasm.Data.Envelope<T, JsonNode>.Absent()
                 : from parsed in ParseEnvelope(address, raw)
                   from payload in Optional(parsed.Object[DataField]).ToFin(Fault.Of(RhinoReason.Unreadable, (address, Field: DataField)))
                   from decoded in Rasm.Data.Document.Decode(
@@ -52,7 +52,7 @@ public static class DocumentValues {
                           return Fault.Unless(needed <= key.Migrations.Count, RhinoReason.Unreadable,
                                   (address, Stored: parsed.Version, Current: key.Version, Migrations: key.Migrations.Count))
                               .Bind(_ => needed is 0
-                                  ? Fin.Succ(node)
+                                  ? node
                                   : key.Migrations.Skip(key.Migrations.Count - needed).FoldM(node, static (current, step) => step(current)).As())
                               .Bind(migrated => DictionaryCodec.Decoded(address, () => JsonSerializer.Deserialize(migrated, DictionaryCodec.Info<T>())));
                       },
@@ -105,8 +105,8 @@ public static class DocumentValues {
             from valid in Validated(key)
             let address = key.FullKey
             let values = document.CustomValues
-            from result in !values.IsDefined(address) || values.Get(address, string.Empty) is not { Length: > 0 } raw
-                ? Fin.Succ(Option<ReadOnlyMemory<byte>>.None)
+            from result in !values.IsDefined(address) || values.Get(address, "") is not { Length: > 0 } raw
+                ? Option<ReadOnlyMemory<byte>>.None
                 : from parsed in ParseEnvelope(address, raw)
                   from payload in Optional(parsed.Object[BytesField])
                       .Bind(static node => node is JsonValue value && value.TryGetValue(out string? text) ? Some(text) : None)
@@ -153,7 +153,7 @@ public static class DocumentValues {
                 : Fault.Of(RhinoReason.Unreadable, address));
 
     private static Fin<Unit> Writable(KeyedValues values, string address, int version)
-        => !values.IsDefined(address) || values.Get(address, string.Empty) is not { Length: > 0 } raw
+        => !values.IsDefined(address) || values.Get(address, "") is not { Length: > 0 } raw
             ? unit
             : ParseEnvelope(address, raw).Bind(parsed => Fault.Unless(
                 parsed.Version <= version,
@@ -167,7 +167,7 @@ public static class DocumentMetadata {
 
     public static IO<Guid> Hash(Document document) => IO.lift(() => document.Hash).OnMainThread;
 
-    public static IO<string> Notes(Document document) => IO.lift(() => document.Notes ?? string.Empty).OnMainThread;
+    public static IO<string> Notes(Document document) => IO.lift(() => document.Notes ?? "").OnMainThread;
 
     public static IO<Unit> SetNotes(Document document, string notes)
         => IO.lift(() => {

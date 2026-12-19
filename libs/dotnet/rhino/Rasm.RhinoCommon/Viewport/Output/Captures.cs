@@ -101,9 +101,13 @@ public static class Captures {
             CaptureDestination.Files { Output: var files } =>
                 from names in IO.lift(files.Names(planned.Extension, planned.Items.Count))
                 from rows in files.Resolve(doc, names)
-                from staged in rows.Zip(planned.Items).MapM(pair => Staged(pair.Second, planned.Extension, pair.First.Path.Folder)
-                    .Map(path => (Staged: path, Target: pair.First.Path)))
-                from published in FilePublication.Together(staged, files.Mode)
+                from published in (rows, planned.Items) switch {
+                    ([var single], [var item]) => Publish(item, single.Path, planned.Extension, files.Mode, Durability.ContentAndDirectory),
+                    _ => rows.Zip(planned.Items)
+                        .MapM(pair => Staged(pair.Second, planned.Extension, pair.First.Path.Folder, Durability.Content)
+                            .Map(path => (Staged: path, Target: pair.First.Path)))
+                        .Bind(staged => FilePublication.Together(staged, files.Mode)),
+                }
                 select rows,
             CaptureDestination.Streams { Open: var open } => planned.Items.Map((item, index) =>
                 open(index).Using(stream => Streamed(item, planned.Extension, stream)))
@@ -140,15 +144,25 @@ public static class Captures {
     private static IO<Unit> Streamed(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, Stream stream)
         => item.Match(
             Left: encode => encode(stream),
-            Right: _ => Staged(item, extension, FolderPath.Create(Path.GetTempPath()))
-                .Bind(path => IO.lift(() => File.OpenRead(path.To())).Using(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))));
+            Right: _ => IO.lift(static () => FolderPath.From(Path.GetTempPath()))
+                .Bind(temp => Staged(item, extension, temp, Durability.Atomic)
+                    .Bind(path => IO.lift(() => File.OpenRead(path.To()))
+                        .Using(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))))
+                .Bracket());
 
-    private static IO<FilePath> Staged(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, FolderPath folder)
-        => from path in use(() => folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), extension], static path => IO.lift(() => File.Delete(path.To())))
-           from written in item.Match(
-               Left: encode => FilePublication.Write(path, encode, FileWriteMode.CreateNew, Durability.Content),
-               Right: write => write(path)).Bracket()
+    private static IO<FilePath> Staged(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, FolderPath folder,
+        Durability durability)
+        => from path in use(() => folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), extension],
+               static path => IO.lift(() => File.Delete(path.To()))
+                   | @catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => unitIO))
+           from written in Publish(item, path, extension, FileWriteMode.CreateNew, durability).Bracket()
            select path;
+
+    private static IO<Unit> Publish(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FilePath path, FileExtension extension,
+        FileWriteMode mode, Durability durability)
+        => item.Match(
+            Left: encode => FilePublication.Write(path, encode, mode, durability),
+            Right: write => FilePublication.WritePath(path, write, mode, durability, Some(extension)));
 
     private static IO<Seq<PrintedPage>> Paged(RhinoDoc doc, IterableNE<PageSource> pages) => toSeq(pages).MapM(page => page.Pages(doc)).Map(static planned => planned.Flatten());
 

@@ -4,7 +4,7 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Styling;
+using Rasm.UI.Media;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -107,7 +107,7 @@ internal static class StandardLooks {
 
     public static Seq<Look.Single> Singles { get; } = toSeq(EffectCatalog.Standard.Kinds.DistinctBy(static kind => (kind.StateType, kind.Stage)))
         .Bind(static kind => kind.Looks.Map(look => new Look.Single(
-            ContentKeys.Of("StandardLooks", hash => hash.Id(kind.Id).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
+            ContentKeys.Of(nameof(StandardLooks), hash => ContentKeys.Id(hash, kind.Id).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
 
     public static Seq<Look> All { get; } = [.. Stacks, .. Singles];
 
@@ -133,7 +133,7 @@ internal static class StandardLooks {
         => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Shadows = 0.55f, Midtones = 0.9f, Highlights = 0.22f });
 
     private static ColorRamp PrintRamp(params Seq<(float At, string Ink)> stops)
-        => new ColorRamp.Smooth(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Create(stop.At))));
+        => new ColorRamp.Smooth(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Clamped(stop.At))));
 
     private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null) where T : class, IEffect<T> {
         EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => stage is null || kind.Stage == stage);

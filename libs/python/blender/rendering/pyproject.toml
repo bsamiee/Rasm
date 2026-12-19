@@ -11,8 +11,8 @@ import-namespaces = ["rasm"]
 dependencies = [
     # --- [CORE]
 
-    "expression",                          # Results, options, and collections of every module
-    "msgspec",                             # Records, tagged unions, and field bounds
+    "expression>=7.0",                     # Results, options, and collections of every module
+    "msgspec>=0.23.0",                     # Records, tagged unions, and field bounds
     "opentelemetry-api",                   # Span around each program a run starts, and trace context written into its environment
     "opentelemetry-instrumentation-httpx", # Client span and trace context of each notice request
     "opentelemetry-semantic-conventions",  # `error.type` of a failed program span

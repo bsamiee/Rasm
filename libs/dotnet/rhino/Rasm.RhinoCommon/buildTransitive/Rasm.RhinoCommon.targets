@@ -143,6 +143,11 @@
         <ItemGroup>
             <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.Filename)' == 'RhinoCommon' or '%(RuntimeCopyLocalItems.Filename)' == 'Rhino.UI' or '%(RuntimeCopyLocalItems.Filename)' == 'Eto'" />
             <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.Filename)' == 'RhinoCommon' or '%(RuntimeTargetsCopyLocalItems.Filename)' == 'Rhino.UI' or '%(RuntimeTargetsCopyLocalItems.Filename)' == 'Eto'" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ExcludeRhinoHostReferenceCopies" AfterTargets="ResolveAssemblyReferences" Condition="'$(_IsRhinoShellOutput)' == 'true'">
+        <ItemGroup>
             <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'RhinoCommon' or '%(ReferenceCopyLocalPaths.Filename)' == 'Rhino.UI' or '%(ReferenceCopyLocalPaths.Filename)' == 'Eto'" />
         </ItemGroup>
     </Target>

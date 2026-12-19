@@ -27,6 +27,7 @@ from .images import profile, written
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type DocumentLayers = tuple[PixelLayer | LayerGroup, ...]
+type LayerStack = tuple[tuple[PixelLayer | LayerGroup, ...], ...]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -275,14 +276,16 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | None:
-    """Narrows a decoded TIFF array to a supported `Coded` dtype or returns None."""
-    if array.dtype == numpy.uint8:
-        return numpy.asarray(array, dtype=numpy.uint8)
-    if array.dtype == numpy.uint16:
-        return numpy.asarray(array, dtype=numpy.uint16)
-    if array.dtype == numpy.float32:
-        return numpy.asarray(array, dtype=numpy.float32)
-    return None
+    """Narrows a decoded TIFF or big-endian PSD channel array to a native-endian `Coded` dtype or returns None."""
+    match (array.dtype.kind, array.dtype.itemsize):
+        case ("u", 1):
+            return numpy.asarray(array, dtype=numpy.uint8)
+        case ("u", 2):
+            return numpy.asarray(array, dtype=numpy.uint16)
+        case ("f", 4):
+            return numpy.asarray(array, dtype=numpy.float32)
+        case _:
+            return None
 
 
 def page_density(page: tifffile.TiffPage) -> float:
@@ -328,7 +331,10 @@ def read_layer_headers(data: bytes) -> tuple[psdtags.PsdLayer, ...]:
             return ()
         psdformat = psdtags.PsdFormat(marker)
         stream.seek(-4, io.SEEK_CUR)
-        while stream.read(4) == psdformat:
+
+        def scan() -> tuple[psdtags.PsdLayer, ...]:
+            if stream.read(4) != psdformat:
+                return ()
             key = psdtags.PsdKey(psdformat.read_signature(stream))
             size = psdformat.read_size(stream, key)
             start = stream.tell()
@@ -337,7 +343,9 @@ def read_layer_headers(data: bytes) -> tuple[psdtags.PsdLayer, ...]:
                 return tuple(psdtags.PsdLayer.read(stream, psdformat) for _ in range(count))
             padded = size + (4 - size % 4) % 4
             stream.seek(start + padded)
-        return ()
+            return scan()
+
+        return scan()
 
 
 def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle, canvas: tuple[int, int], dtype: numpy.dtype[Coded], *, fill: float = 0.0) -> NDArray[Coded]:
@@ -359,34 +367,34 @@ def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle,
 def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, int], dtype: numpy.dtype[Coded]) -> DocumentLayers:
     """Reconstructs bottom-first `PixelLayer` and nested `LayerGroup` nodes from flat Photoshop layer records."""
     opaque = 1.0 if dtype.type is numpy.float32 else float(numpy.iinfo(numpy.uint8 if dtype.type is numpy.uint8 else numpy.uint16).max)
-    stack: list[list[PixelLayer | LayerGroup]] = [[]]
-    for layer in records:
+
+    def step(stack: LayerStack, layer: psdtags.PsdLayer) -> LayerStack:
         setting = next((item for item in layer.info if isinstance(item, psdtags.PsdSectionDividerSetting)), None)
         kind = None if setting is None else setting.kind
         if kind is psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER:
-            stack.append([])
-        elif kind in {psdtags.PsdSectionDividerType.OPEN_FOLDER, psdtags.PsdSectionDividerType.CLOSED_FOLDER}:
+            return (*stack, ())
+        if kind in {psdtags.PsdSectionDividerType.OPEN_FOLDER, psdtags.PsdSectionDividerType.CLOSED_FOLDER}:
             if len(stack) == 1:
                 message = f"unmatched layer group section divider for {unicode_name(layer)!r}"
                 raise ValueError(message)
-            children = tuple(stack.pop())
             mode = setting.blendmode if setting is not None and setting.blendmode is not None else layer.blendmode
-            stack[-1].append(LayerGroup(name=unicode_name(layer), layers=children, mode=mode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)))
-        else:
-            by_id = {channel.channelid: typed_plane(numpy.asarray(channel.data)) for channel in layer.channels if channel.data is not None}
-            rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), layer.rectangle, canvas, dtype) for index in range(3)), axis=-1)
-            alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), layer.rectangle, canvas, dtype, fill=opaque)
-            mask_plane = by_id.get(psdtags.PsdChannelId.USER_LAYER_MASK)
-            mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, rectangle, canvas, dtype)) if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None else NOTHING
-            stack[-1].append(
-                PixelLayer(
-                    name=unicode_name(layer), color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)
-                )
-            )
-    if len(stack) != 1:
+            group = LayerGroup(name=unicode_name(layer), layers=stack[-1], mode=mode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE))
+            return (*stack[:-2], (*stack[-2], group))
+        by_id = {channel.channelid: typed_plane(numpy.asarray(channel.data)) for channel in layer.channels if channel.data is not None}
+        rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), layer.rectangle, canvas, dtype) for index in range(3)), axis=-1)
+        alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), layer.rectangle, canvas, dtype, fill=opaque)
+        mask_plane = by_id.get(psdtags.PsdChannelId.USER_LAYER_MASK)
+        mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, rectangle, canvas, dtype)) if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None else NOTHING
+        pixel_layer = PixelLayer(
+            name=unicode_name(layer), color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)
+        )
+        return (*stack[:-1], (*stack[-1], pixel_layer))
+
+    final = functools.reduce(step, records, ((),))
+    if len(final) != 1:
         message = "unclosed layer group in ImageSourceData"
         raise ValueError(message)
-    return tuple(stack[0])
+    return final[0]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

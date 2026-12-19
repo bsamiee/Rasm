@@ -27,7 +27,6 @@ from ..data.rna.snapshots import Applied, assigned
 from ..errors import rendered
 
 if TYPE_CHECKING:
-    import _bpy_types
     from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -176,7 +175,7 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 class PopupTarget(msgspec.Struct, frozen=True):
     """Registered menu, panel, or asset shelf by class or extension key, opened as its kind."""
 
-    target: "type[bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf | _bpy_types.Menu | _bpy_types.Panel | _bpy_types.AssetShelf] | Key"
+    target: type[bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf] | Key
     kind: PopupKind
 
 
@@ -201,7 +200,7 @@ class Placement(msgspec.Struct, frozen=True):
         values = tuple(self.values.items())
         match self.operator:
             case PopupTarget(kind=kind) as opened:
-                return _dotted(kind.operator), (("name", idname(identity, opened)), *values)
+                return dotted(kind.operator), (("name", idname(identity, opened)), *values)
             case operator:
                 return idname(identity, operator), values
 
@@ -272,13 +271,13 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
     @override
     def key(self) -> Key:
         """Stated key, else the body function name."""
-        return self.named.default_with(lambda: _documented(self.run)[0])
+        return self.named.default_with(lambda: documented(self.run)[0])
 
     @property
     @override
     def description(self) -> str:
         """First paragraph of the body docstring."""
-        return " ".join(_documented(self.run)[1].split("\n\n")[0].split()).removesuffix(".")
+        return " ".join(documented(self.run)[1].split("\n\n")[0].split()).removesuffix(".")
 
     @property
     @override
@@ -304,7 +303,7 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
         """Builds scoped nested property groups and the operator class with hosted annotations without mutating `form`."""
         name, body = identity.name(bpy.types.Operator, self.key), Body(command=self, identity=identity)
         form = self.callbacks.map(lambda callbacks: rebound(self.form, **callbacks(identity))).default_value(self.form)
-        nested_groups, derived_form = declaring(identity, form, MappingProxyType({}), NOTHING, scope=self.key)
+        nested_groups, derived_form = declaring(identity, form, MappingProxyType({}), NOTHING, scope=f"op_{self.key}")
         nested_only = nested_groups[:-1]
         base: type[bpy.types.Operator] = type(
             name,
@@ -473,7 +472,7 @@ def idname(identity: Identity, target: Command | Operation | PopupTarget, /) -> 
         case Command() as command:
             return identity.name(bpy.types.Operator, command.key)
         case _:
-            return _dotted(target)
+            return dotted(target)
 
 
 def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
@@ -498,7 +497,7 @@ def called(
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Calls a `bpy.ops` operator handle or `category.name` `bl_idname`, leaving Nothing-valued properties unset."""
     keywords = {key: value for key, held in properties.items() for value in (held.to_list() if isinstance(held, Some | Nothing) else (held,))}
-    match _resolved_operator(operator):
+    match resolved_operator(operator):
         case Error(faults):
             return Error(faults)
         case Ok((identifier, target)):
@@ -514,7 +513,7 @@ def called(
     return Ok(answered_set).filter_with(lambda answer: not answer.isdisjoint(("FINISHED", "RUNNING_MODAL", "INTERFACE")), lambda answer: Fault.of(Reason.FAILED, request, ", ".join(sorted(answer))))
 
 
-def _resolved_operator(operator: Operation | str, /) -> Outcome[tuple[str, Operation]]:
+def resolved_operator(operator: Operation | str, /) -> Outcome[tuple[str, Operation]]:
     """Resolves either a `category.name` `bl_idname` string or a live `bpy.ops` callable handle."""
     match operator:
         case str(bl_idname):
@@ -528,10 +527,10 @@ def _resolved_operator(operator: Operation | str, /) -> Outcome[tuple[str, Opera
                 case _:
                     return Error(Fault.of(Reason.INVALID, bl_idname, "expected 'category.name' bl_idname"))
         case handle:
-            return Ok((_dotted(handle), handle))
+            return Ok((dotted(handle), handle))
 
 
-def _dotted(operator: Operation, /) -> str:
+def dotted(operator: Operation, /) -> str:
     """Returns the `category.name` Python identifier of a `bpy.ops` operator handle."""
     method = getattr(operator, "idname_py", None)
     if callable(method):
@@ -581,12 +580,12 @@ def confirmed[S, T: bpy.types.PropertyGroup](
 # --- [BODIES]
 
 
-def _documented[**P, R](run: Callable[P, R], /) -> tuple[str, str]:
+def documented[**P, R](run: Callable[P, R], /) -> tuple[str, str]:
     """Returns callable metadata through wrappers, partials, and bound bodies."""
     unwrapped: object = inspect.unwrap(run)
     match unwrapped:
         case partial(func=func) | BoundBody(step=func):
-            return _documented(func)
+            return documented(func)
         case FunctionType() | MethodType() as found:
             return found.__name__, inspect.getdoc(found) or ""
         case _:

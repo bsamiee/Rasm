@@ -11,7 +11,6 @@ import-namespaces = ["rasm"]
 dependencies = [
     # --- [CORE]
 
-    "coloraide",                              # Color-aware UI theme
     "expression>=7.0",                        # Results, options, and collections of every module
     "msgspec>=0.23.0",                        # Records, tagged unions, field bounds, and JSON, TOML, and MessagePack codecs
     "numpy",                                  # Arrays for image planes, geometry, and RNA buffers
@@ -30,8 +29,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-render   = ["blender-asset-tracer", "colour-science", "rasm-imaging", "rasm-rendering", "opencolorio", "openimageio", "psdtags", "portalocker", "networkx", "tzdata"]
+render   = ["rasm-imaging", "rasm-rendering", "opencolorio", "openimageio", "psdtags", "portalocker", "networkx", "tzdata"]
 lighting = ["rasm-rendering", "rasm-imaging"]
+pack     = ["blender-asset-tracer"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

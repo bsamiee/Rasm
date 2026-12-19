@@ -53,11 +53,33 @@ public closed record BlobSource {
 public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
     Option<Revision> Revision = default) {
     public Operation<bool> Confirm()
-        => Blob.Read(Key, (metadata, content) => metadata.ByteCount == ByteCount
-            ? metadata.Digest.Filter(digest => digest.Kind == Digest.Kind).Match(
-                Some: held => IO.pure(held == Digest),
-                None: () => ContentDigest.Compute(Digest.Kind, content).Map(held => held == Digest))
-            : IO.pure(value: false)).Map(static found => found.Exists(identity));
+        => new(Replay.Idempotent, (target, scope, _) => target switch {
+            FolderInterpreter folder => folder.ConfirmBlob(this),
+            _ => from supported in Blob.Streaming(target, scope, None)
+                 from head in target.HeadBlob(Key)
+                 from read in target.ReadBlob(Key, new BlobRead.Full())
+                 select head.Flatten().Bind(found => found.Match(
+                     None: static () => IO.pure(value: false),
+                     Some: meta => meta.ByteCount != ByteCount
+                         ? IO.pure(value: false)
+                         : Revision.Exists(expected => meta.Revision == expected) && meta.Digest == Some(Digest)
+                             ? IO.pure(value: true)
+                             : read.Flatten().Using(
+                                 opened => opened.Match(
+                                     None: static () => IO.pure(value: false),
+                                     Some: held => held.Meta.ByteCount != ByteCount ? IO.pure(value: false) : VerifyBytes(held.Content)),
+                                 static opened => opened.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit)))).Map(IO.pure),
+        });
+
+    internal IO<bool> VerifyBytes(Stream content)
+        => IO.lift(() => new DigestStream(content, Digest.Kind,
+                limit: ByteCount < long.MaxValue ? Some(ByteCount + 1) : None,
+                expectedLength: ByteCount,
+                leaveOpen: true))
+            .Using(hashing => IO.liftAsync(env => hashing.CopyToAsync(Stream.Null, env.Token).ToUnit())
+                .Bind(_ => IO.lift(hashing.Complete()))
+                .Map(actual => actual == Digest)
+                | @catch(static error => DataReason.Corrupt.IsCauseOf(error) || DataReason.Invalid.IsCauseOf(error), static _ => IO.pure(value: false)));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -127,7 +149,9 @@ public static class Blob {
             select IO.pure(plan.Flatten().Using(
                 found => found.Traverse(held =>
                     from value in consume(held.Meta, held.Content)
-                    from verified in when(chosen is BlobRead.Verified, IO.liftAsync(env => held.Content.CopyToAsync(Stream.Null, env.Token).ToUnit()))
+                    from verified in when(chosen is BlobRead.Verified,
+                        IO.liftAsync(env => held.Content.CopyToAsync(Stream.Null, env.Token).ToUnit())
+                            .Bind(_ => held.Content is DigestStream digest ? IO.lift(digest.Complete()).Map(static _ => unit) : unitIO)).As()
                     select value).As(),
                 static found => found.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit))));
 
@@ -154,7 +178,7 @@ public static class Blob {
     public static Operation<Uri> Presign(string key, PresignMethod method, NodaTime.Duration expiry)
         => Fault.Unless(expiry > NodaTime.Duration.Zero, DataReason.Invalid, (Key: key, Expiry: expiry)).Reading((target, _) => target.PresignBlob(key, method, expiry));
 
-    private static Fin<Unit> Streaming(StoreInterpreter target, Option<Scope> scope, Option<BlobSource> source)
+    internal static Fin<Unit> Streaming(StoreInterpreter target, Option<Scope> scope, Option<BlobSource> source)
         => Fault.Unless(
             scope.IsNone || source.Exists(static held => held is BlobSource.Bytes or BlobSource.Stored)
                 || (scope.Exists(static held => held is Scope.Batch) && target.Capabilities.HasFlag(StoreCapabilities.BatchStreams)),

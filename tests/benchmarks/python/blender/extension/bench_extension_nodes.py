@@ -7,8 +7,10 @@ from expression import Some
 from expression.collections import seq
 import pytest
 
-from rasm.blender.data import Identity
-from rasm.blender.nodes import End, Graph, group_tree, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, Node, NodeGroup, OwnedNodes, Socket
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
+from rasm.blender.nodes.interface import Interface, InterfaceKeys, InterfacePanel, OwnedNodes, Socket
+from rasm.blender.nodes.reconcile import group_tree, made, NodeGroup
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import datablock_counts
 from rasm.records import content_hash

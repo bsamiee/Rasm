@@ -22,11 +22,40 @@ public sealed record GeoCoordinate {
             .Apply((_, _) => new GeoCoordinate(latitude, longitude))
             .As();
 
-    public static Fin<GeoCoordinate> From(double latitude, double longitude) => Validated(Angle.FromDegrees(Quantities.Exact(latitude)), Angle.FromDegrees(Quantities.Exact(longitude)));
+    public static Fin<GeoCoordinate> From(double latitude, double longitude)
+        => (Quantities.TryExact(latitude).Map(Angle.FromDegrees), Quantities.TryExact(longitude).Map(Angle.FromDegrees))
+            .Apply(Validated).As().Flatten();
+}
+
+public sealed record KmlOrientation(Angle Heading, Angle Tilt, Angle Roll);
+
+public sealed record EarthAnchorPlane(Plane Frame, Vector3d AnchorNorth);
+
+public sealed record EarthAnchorStatus(bool EarthLocationSet, bool ModelLocationSet) {
+    public bool Placed => EarthLocationSet && ModelLocationSet;
 }
 
 public sealed record EarthLocation(GeoCoordinate Place, UnitsNet.Length Elevation) {
+    public UnitsNet.Length Elevation {
+        get;
+        init => field = Finite(value);
+    } = Finite(Elevation);
+
     internal Point3d Point => new(Place.Longitude.Degrees.ToDouble(), Place.Latitude.Degrees.ToDouble(), Elevation.Meters.ToDouble());
+
+    public static Fin<EarthLocation> Validated(GeoCoordinate place, UnitsNet.Length elevation)
+        => Fault.Unless(QuantityValue.IsFinite(elevation.Meters), RhinoReason.Invalid, elevation)
+            .Map(_ => new EarthLocation(place, elevation));
+
+    public static Fin<EarthLocation> From(double latitude, double longitude, double elevationMeters)
+        => (GeoCoordinate.From(latitude, longitude),
+            Quantities.TryExact(elevationMeters).Map(UnitsNet.Length.FromMeters))
+            .Apply(static (place, elevation) => new EarthLocation(place, elevation)).As();
+
+    private static UnitsNet.Length Finite(UnitsNet.Length elevation)
+        => QuantityValue.IsFinite(elevation.Meters)
+            ? elevation
+            : throw new ArgumentOutOfRangeException(nameof(elevation), elevation, "Elevation must be finite.");
 }
 
 public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem Datum, Plane Compass) {
@@ -37,17 +66,46 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
 
     public string Description { get; init; } = "";
 
-    public static Plane Toward(Angle north, Point3d modelPoint) {
-        (double sin, double cos) = Math.SinCos(north.Radians.ToDouble());
+    public static Plane CompassBearing(Angle clockwiseFromNorth, Point3d modelPoint) {
+        (double sin, double cos) = Math.SinCos(clockwiseFromNorth.Radians.ToDouble());
+        return new(modelPoint, new Vector3d(cos, -sin, 0d), new Vector3d(sin, cos, 0d));
+    }
+
+    public static Plane ModelEastAngle(Angle counterClockwiseFromX, Point3d modelPoint) {
+        (double sin, double cos) = Math.SinCos(counterClockwiseFromX.Radians.ToDouble());
         return new(modelPoint, new Vector3d(cos, sin, 0d), new Vector3d(-sin, cos, 0d));
     }
 
     // --- [DOCUMENT]
 
+    public static IO<EarthAnchorStatus> Status(RhinoDoc doc)
+        => use(() => doc.EarthAnchorPoint)
+            .Map(static anchor => new EarthAnchorStatus(anchor.EarthLocationIsSet(), anchor.ModelLocationIsSet()))
+            .Bracket().OnMainThread;
+
     public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(anchor.Placed.Traverse(Of).As())).Bracket().OnMainThread;
+
+    public static IO<Option<EarthAnchorPlane>> ReadPlane(RhinoDoc doc)
+        => use(() => doc.EarthAnchorPoint)
+            .Bind(static anchor => IO.lift(anchor.Placed.Traverse(static placed => {
+                Plane frame = placed.GetEarthAnchorPlane(out Vector3d north);
+                return Fault.Unless(frame.IsValid && north.IsValid, RhinoReason.Invalid, (frame, north))
+                    .Map(_ => new EarthAnchorPlane(frame, north));
+            }).As()))
+            .Bracket().OnMainThread;
+
+    public static IO<Option<KmlOrientation>> ReadKmlOrientation(RhinoDoc doc)
+        => use(() => doc.EarthAnchorPoint)
+            .Bind(static anchor => IO.lift(anchor.Placed.Traverse(static placed => (
+                Quantities.TryExact(placed.KMLOrientationHeadingAngleRadians).Map(Angle.FromRadians),
+                Quantities.TryExact(placed.KMLOrientationTiltAngleRadians).Map(Angle.FromRadians),
+                Quantities.TryExact(placed.KMLOrientationRollAngleRadians).Map(Angle.FromRadians))
+                .Apply(static (heading, tilt, roll) => new KmlOrientation(heading, tilt, roll)).As()).As()))
+            .Bracket().OnMainThread;
 
     public IO<Unit> Write(RhinoDoc doc)
         => (from anchor in use(() => doc.EarthAnchorPoint)
+            from elevation in IO.lift(Fault.Unless(QuantityValue.IsFinite(Location.Elevation.Meters), RhinoReason.Invalid, Location.Elevation))
             let point = Location.Point
             from valid in IO.lift(Fault.Unless(Compass.IsValid && point.IsValid, RhinoReason.Invalid, this))
             from datum in IO.lift(Conversions.Known(Datum))
@@ -59,10 +117,10 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
             select written).Bracket().OnMainThread;
 
     internal static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
-        => GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
-            new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(anchor.EarthBasepointElevation))), anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
-            Name = anchor.Name, Description = anchor.Description,
-        });
+        => EarthLocation.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude, anchor.EarthBasepointElevation)
+            .Map(location => new EarthAnchor(location, anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
+                Name = anchor.Name, Description = anchor.Description,
+            });
 }
 
 file sealed record HostAnchor(
@@ -103,7 +161,8 @@ public sealed record Georeference {
     public Fin<EarthLocation> ToEarth(Point3d point) {
         Point3d earth = ModelToEarth * point;
         return Fault.Unless(earth.IsValid, RhinoReason.Invalid, point)
-            .Bind(_ => GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(earth.Z)))));
+            .Bind(_ => EarthLocation.From(earth.Y, earth.X, earth.Z)
+                .MapFail(error => Fault.Of(RhinoReason.Invalid, point, inner: error)));
     }
 
     public Point3d ToModel(EarthLocation location) => EarthToModel * location.Point;

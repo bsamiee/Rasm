@@ -33,7 +33,7 @@ internal sealed partial class ArchFamily {
     private bool Joined { get; init; }
 
     private static readonly Lazy<FrozenDictionary<ArchFamily, (Seq<ArchType> Types, Option<Scale> Range)>> s_catalog =
-        new(() => ArchType.Items.GroupBy(static type => type.Family).ToFrozenDictionary(
+        new(static () => ArchType.Items.GroupBy(static type => type.Family).ToFrozenDictionary(
             static family => family.Key,
             static family => {
                 Seq<ArchType> types = toSeq(family).Strict();
@@ -336,7 +336,7 @@ internal sealed partial class ArchType {
     public ArchFamily Family { get; }
     public string Help { get; }
     [IgnoreMember]
-    public string Form { get => field ?? Title.ToLowerInvariant(); private init; }
+    public string Form { get => field ?? System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToLower(Title); private init; }
     [IgnoreMember]
     public Option<Scale> Rises { get; private init; }
     [IgnoreMember]

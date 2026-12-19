@@ -197,8 +197,17 @@ def reconciled(collection: bpy.types.Collection, exporters: Mapping[str, Exporte
 
 
 def reconciled_importer(collection: bpy.types.Collection, importer: CollectionImporter, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.CollectionImport]:
-    """Configures a Blender 5.4 `Collection.importer` over `handler` and writes its `filepath` and `import_properties`."""
+    """Configures a Blender 5.4 `Collection.importer` over `handler`, replacing any mismatched importer before writing `filepath` and `import_properties`."""
     override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
+    wanted = subclass(bpy.types.FileHandler, importer.handler).to_option().map(lambda handler: handler.bl_import_operator)
+
+    def matches(item: bpy.types.CollectionImport) -> bool:
+        return option.of_optional(item.import_properties).map(lambda properties: rna_definition(properties).identifier.replace("_OT_", ".").lower()) == wanted
+
+    def added() -> Outcome[bpy.types.CollectionImport]:
+        return called(bpy.ops.collection.importer_add, {"name": importer.handler, "filepath": importer.path}, override=override).bind(
+            lambda _: option.of_optional(collection.importer).to_result_with(lambda: Fault.of(Reason.ABSENT, collection, member="importer"))
+        )
 
     def configured_item(item: bpy.types.CollectionImport) -> Outcome[bpy.types.CollectionImport]:
         writes = assigned(item, {("filepath",): importer.path})
@@ -209,13 +218,13 @@ def reconciled_importer(collection: bpy.types.Collection, importer: CollectionIm
         )
         return paired(writes, props).map(lambda _: item)
 
-    ensured = (
-        Ok(collection.importer)
-        if collection.importer is not None
-        else called(bpy.ops.collection.importer_add, {"name": importer.handler, "filepath": importer.path}, override=override).bind(
-            lambda _: option.of_optional(collection.importer).to_result_with(lambda: Fault.of(Reason.ABSENT, collection, member="importer"))
-        )
-    )
+    match collection.importer:
+        case bpy.types.CollectionImport() as existing if matches(existing):
+            ensured: Outcome[bpy.types.CollectionImport] = Ok(existing)
+        case bpy.types.CollectionImport():
+            ensured = called(bpy.ops.collection.importer_remove, {}, override=override).bind(lambda _: added())
+        case None:
+            ensured = added()
     return ensured.bind(configured_item)
 
 

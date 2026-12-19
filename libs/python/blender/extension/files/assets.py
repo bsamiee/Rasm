@@ -19,8 +19,8 @@ from rasm.records import accumulated, committed, Fault, joined, Outcome, Reason
 from ..data.ids.ownership import tracked
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions, Tier
-from ..data.rna.descriptors import Descriptor
-from ..data.rna.paths import root_in, rooted
+from ..data.rna.descriptors import Descriptor, Value
+from ..data.rna.paths import RnaPath, root_in, rooted
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
 from .libraries import blocks_loaded, library_listing, LoadOptions, sourced
@@ -31,13 +31,13 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _CatalogPath = Annotated[str, msgspec.Meta(pattern=r"\A(?!(?:.*/)?\.(?:/|\Z))[^:/\\\s]+(?:[ /][^:/\\\s]+)*\Z")]
+type CatalogPath = Annotated[str, msgspec.Meta(pattern=r"\A(?!(?:.*/)?\.(?:/|\Z))[^:/\\\s]+(?:[ /][^:/\\\s]+)*\Z")]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_CATALOG_VERSION: Final = "VERSION 1"
-_ESSENTIALS: Final = frozenset({"ESSENTIALS", "ONLINE_ESSENTIALS"})
-_LOADS: Final[Mapping[str, LoadOptions]] = MappingProxyType({
+CATALOG_VERSION: Final = "VERSION 1"
+ESSENTIALS: Final = frozenset({"ESSENTIALS", "ONLINE_ESSENTIALS"})
+LOADS: Final[Mapping[str, LoadOptions]] = MappingProxyType({
     "LINK": {"link": True},
     "PACK": {"link": True, "pack": True},
     "APPEND": {"link": False, "relative": False, "recursive": True, "clear_asset_data": True},
@@ -88,7 +88,7 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
     """Asset metadata under extension key, omitted text fields leaving existing host metadata in place."""
 
     key: Key
-    catalog: _CatalogPath
+    catalog: CatalogPath
     description: str | None = None
     author: str | None = None
     copyright: str | None = None
@@ -98,7 +98,7 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates catalog path syntax on direct construction."""
-        msgspec.convert(self.catalog, _CatalogPath)
+        msgspec.convert(self.catalog, CatalogPath)
 
     @staticmethod
     def key_of(identity: Identity, asset: bpy.types.AssetRepresentation) -> Option[Key]:
@@ -117,17 +117,12 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
 
             seq.iter(added)(sorted(self.tags.difference(name for name, _ in existing_tags)))
             data[identity.manifest.id] = self.key
+            text_fields: dict[RnaPath, Value] = {
+                (field,): text for field, text in (("description", self.description), ("author", self.author), ("copyright", self.copyright), ("license", self.license)) if text is not None
+            }
             return assigned(
                 data,
-                {
-                    ("description",): self.description,
-                    ("author",): self.author,
-                    ("copyright",): self.copyright,
-                    ("license",): self.license,
-                    ("catalog_id",): uid,
-                    ("use_preferred_import_method",): self.method.is_some(),
-                    ("preferred_import_method",): self.method.default_value(data.preferred_import_method),
-                },
+                {**text_fields, ("catalog_id",): uid, ("use_preferred_import_method",): self.method.is_some(), ("preferred_import_method",): self.method.default_value(data.preferred_import_method)},
             ).map(lambda _: block)
 
         block.asset_mark()
@@ -191,7 +186,7 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
             )
 
 
-class _Publishing(msgspec.Struct, frozen=True, kw_only=True):
+class Publishing(msgspec.Struct, frozen=True, kw_only=True):
     """Scheduled asset library write waiting on `RENDER_PREVIEW` with GUI backoff and background deadlock protection."""
 
     target: Path
@@ -227,39 +222,39 @@ class _Publishing(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def parse_catalogs(text: str, /, *, subject: object = "blender_assets.cats.txt") -> Outcome[tuple[CatalogEntry, ...]]:
-    """Parses Blender `VERSION 1` `blender_assets.cats.txt` text using pure stdlib rules."""
-    entries: list[CatalogEntry] = []
-    version_seen = False
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("VERSION "):
-            if line != _CATALOG_VERSION:
-                return Error(Fault.of(Reason.UNREADABLE, subject, f"unsupported catalog header {line!r}"))
-            version_seen = True
-            continue
-        if not version_seen:
+    """Parses Blender `VERSION 1` `blender_assets.cats.txt` text using pure stdlib rules, accumulating line faults."""
+    lines = tuple(stripped for raw in text.splitlines() if (stripped := raw.strip()) and not stripped.startswith("#"))
+
+    def parse_line(line: str) -> Outcome[CatalogEntry]:
+        match line.split(":", 2):
+            case [raw_uuid, raw_path, *rest]:
+                normalized_path = raw_path.strip().strip("/")
+                simple = rest[0].strip() if rest else normalized_path.replace("/", "-")
+                if not normalized_path:
+                    return Error(Fault.of(Reason.UNREADABLE, subject, f"empty catalog path in {line!r}"))
+                return (
+                    catch(UUID, exception=ValueError)(raw_uuid.strip())
+                    .map_error(partial(Fault.of, Reason.UNREADABLE, subject))
+                    .map(lambda uid: CatalogEntry(uuid=str(uid), path=normalized_path, simple_name=simple))
+                )
+            case _:
+                return Error(Fault.of(Reason.UNREADABLE, subject, f"malformed catalog line {line!r}"))
+
+    match lines:
+        case ():
+            return Ok(())
+        case (header, *rest) if header == CATALOG_VERSION:
+            return accumulated(map(parse_line, rest))
+        case (header, *_) if header.startswith("VERSION "):
+            return Error(Fault.of(Reason.UNREADABLE, subject, f"unsupported catalog header {header!r}"))
+        case _:
             return Error(Fault.of(Reason.UNREADABLE, subject, "missing VERSION 1 header"))
-        parts = line.split(":", 2)
-        if len(parts) < 2:
-            return Error(Fault.of(Reason.UNREADABLE, subject, f"malformed catalog line {line!r}"))
-        raw_uuid, raw_path = parts[0].strip(), parts[1].strip().strip("/")
-        raw_simple = parts[2].strip() if len(parts) == 3 else raw_path.replace("/", "-")
-        try:
-            normalized_uuid = str(UUID(raw_uuid))
-        except ValueError as error:
-            return Error(Fault.of(Reason.UNREADABLE, subject, error))
-        if not raw_path:
-            return Error(Fault.of(Reason.UNREADABLE, subject, f"empty catalog path for {normalized_uuid}"))
-        entries.append(CatalogEntry(uuid=normalized_uuid, path=raw_path, simple_name=raw_simple))
-    return Ok(tuple(entries))
 
 
 def format_catalogs(entries: Iterable[CatalogEntry], /) -> str:
     """Formats catalog entries as a Blender `VERSION 1` `blender_assets.cats.txt` document."""
     rows = "\n".join(f"{entry.uuid}:{entry.path}:{entry.simple_name}" for entry in entries)
-    return f"# Blender Asset Catalog Definition File\n\n{_CATALOG_VERSION}\n\n{rows}\n" if rows else f"# Blender Asset Catalog Definition File\n\n{_CATALOG_VERSION}\n"
+    return f"# Blender Asset Catalog Definition File\n\n{CATALOG_VERSION}\n\n{rows}\n" if rows else f"# Blender Asset Catalog Definition File\n\n{CATALOG_VERSION}\n"
 
 
 # --- [LIBRARIES]
@@ -280,7 +275,7 @@ def asset_libraries() -> tuple[AssetLibraryInfo, ...]:
 # --- [PUBLICATION]
 
 
-def _read_text(path: Path, /) -> Result[Option[str], OSError | UnicodeError]:
+def read_text(path: Path, /) -> Result[Option[str], OSError | UnicodeError]:
     """Reads UTF-8 file text, returning `Ok(NOTHING)` when the file does not yet exist."""
     try:
         return Ok(Some(path.read_text(encoding="utf-8")))
@@ -290,7 +285,7 @@ def _read_text(path: Path, /) -> Result[Option[str], OSError | UnicodeError]:
         return Error(error)
 
 
-def _write_text(path: Path, content: str, /) -> Result[Path, OSError]:
+def write_text(path: Path, content: str, /) -> Result[Path, OSError]:
     """Writes UTF-8 file text cleanly."""
     try:
         path.write_text(content, encoding="utf-8")
@@ -319,20 +314,20 @@ def published(identity: Identity, folder: Path, stem: str, entries: tuple[tuple[
         rendered_text = format_catalogs(merged)
 
         def staged(stage: Path) -> Outcome[object]:
-            return _write_text(stage, rendered_text).map_error(partial(Fault.of, Reason.UNWRITABLE, catalogs)).bind(lambda _: parse_catalogs(rendered_text, subject=catalogs))
+            return write_text(stage, rendered_text).map_error(partial(Fault.of, Reason.UNWRITABLE, catalogs)).bind(lambda _: parse_catalogs(rendered_text, subject=catalogs))
 
         return committed(catalogs, staged).map(lambda _: held | added)
 
     def marked(uids: Mapping[str, str]) -> Outcome[Path]:
         return (
             accumulated(mark.marked(identity, block, uids[mark.catalog]) for block, mark in entries)
-            .bind(lambda blocks: identity.scheduler.queued(_Publishing(target=target, blocks=frozenset(blocks), fresh=fresh)))
+            .bind(lambda blocks: identity.scheduler.queued(Publishing(target=target, blocks=frozenset(blocks), fresh=fresh)))
             .map(lambda _: target)
         )
 
     existing_catalogs = (
         folder_made(folder)
-        .bind(lambda _: _read_text(catalogs).map_error(partial(Fault.of, Reason.UNREADABLE, catalogs)))
+        .bind(lambda _: read_text(catalogs).map_error(partial(Fault.of, Reason.UNREADABLE, catalogs)))
         .bind(lambda text: text.map(partial(parse_catalogs, subject=catalogs)).default_value(Ok(())))
     )
     return existing_catalogs.bind(catalogued).bind(marked)
@@ -341,13 +336,13 @@ def published(identity: Identity, folder: Path, stem: str, entries: tuple[tuple[
 # --- [IMPORTS]
 
 
-def _loading(method: "rna_enums.AssetImportMethodItems", *, relative: bool) -> LoadOptions:
+def loading(method: "rna_enums.AssetImportMethodItems", *, relative: bool) -> LoadOptions:
     """Returns the `BlendDataLibraries.load` flags for an asset import method."""
-    options: LoadOptions = {"relative": relative, **_LOADS[method]}
+    options: LoadOptions = {"relative": relative, **LOADS[method]}
     return options
 
 
-def _essential() -> Outcome["rna_enums.AssetImportMethodItems"]:
+def essential() -> Outcome["rna_enums.AssetImportMethodItems"]:
     """Returns Essentials import method for packing preference."""
     return rooted(bpy.types.Preferences, bpy.context).map(lambda preferences: "APPEND_REUSE" if preferences.experimental.no_data_block_packing else "PACK")
 
@@ -358,13 +353,13 @@ def imported[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T
 
     def keywords(library: bpy.types.AssetLibrary) -> Outcome[LoadOptions]:
         match library.type:
-            case lib_kind if lib_kind in _ESSENTIALS:
-                return preferred.map(Ok).default_with(_essential).map(lambda method: _loading(method, relative=True))
+            case lib_kind if lib_kind in ESSENTIALS:
+                return preferred.map(Ok).default_with(essential).map(lambda method: loading(method, relative=True))
             case _:
                 return (
                     option
                     .of_optional(library.user_library)
-                    .map(lambda row: _loading(preferred.default_value(row.import_method), relative=row.use_relative_path))
+                    .map(lambda row: loading(preferred.default_value(row.import_method), relative=row.use_relative_path))
                     .to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
                 )
 
@@ -383,7 +378,7 @@ def imported[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T
 
 
 @catch(exception=OSError)
-def _blends(root: Path) -> tuple[Path, ...]:
+def blends(root: Path) -> tuple[Path, ...]:
     """Lists every `.blend` file under `root` in path order."""
     return tuple(sorted(root.rglob("*.blend")))
 
@@ -392,7 +387,7 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
     """Imports named asset from Blender's bundled asset libraries located via `bpy.utils.resource_path('LOCAL')`."""
     root = Path(bpy.utils.resource_path("LOCAL")) / "datafiles" / "assets"
     found = (
-        _blends(root)
+        blends(root)
         .map_error(partial(Fault.of, Reason.UNREADABLE, root))
         .bind(
             lambda paths: accumulated(
@@ -404,7 +399,7 @@ def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
             )
         )
     )
-    return joined(lambda found, method: blocks_loaded(found, kind, (name,), **_loading(method, relative=True)), found, _essential()).map(lambda blocks: blocks[0])
+    return joined(lambda found, method: blocks_loaded(found, kind, (name,), **loading(method, relative=True)), found, essential()).map(lambda blocks: blocks[0])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

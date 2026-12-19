@@ -46,11 +46,11 @@ internal static class DarkroomModel {
                         bool lighting = !session.Hidden && !room.Value.View.CornerHeld && session.Tool == DarkroomInterface.Render
                             && !room.Value.RenderingPreview && SceneLighting.InModel(room.Document) && SceneLighting.Focused(room.Value).IsSome;
                         Widget active = room.Value.Picture.Frame
-                            .Filter(_ => room.Value.View.CornerHeld || room.Value.View.CameraPlayback.IsNone &&
+                            .Filter(_ => room.Value.View.CornerHeld || (room.Value.View.CameraPlayback.IsNone &&
                                 !lighting &&
                                 (session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport)
                                 && (session.Tool != DarkroomInterface.Picture || !room.Value.ShowingModel
-                                    || room.Value.View.Tool.IsSome || room.Value.View.Proof.IsSome))
+                                    || room.Value.View.Tool.IsSome || room.Value.View.Proof.IsSome)))
                             .Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
                         return session.Hidden || room.Value.View.CornerHeld
                             ? active
@@ -83,7 +83,8 @@ internal static class DarkroomModel {
         Widget picture = kind switch {
             PictureKind.Keyed { Key: FrameKey.Line line } keyed when editing => Compared(keyed, Some(line.Across)),
             PictureKind.Keyed { Against: CompareSide.Model } keyed when editing => Compared(keyed, None),
-            _ => new WidgetPart(active),
+            PictureKind.Graded or PictureKind.Plain or PictureKind.Stops or PictureKind.Keyed or PictureKind.Isolated or PictureKind.Film
+                or PictureKind.Channel or PictureKind.ModelCapture => new WidgetPart(active),
         };
 
         Widget Compared(PictureKind.Keyed keyed, Option<UnitLine> seam) {
@@ -91,7 +92,7 @@ internal static class DarkroomModel {
             object reference = keyed.Against switch {
                 CompareSide.Model => (keyed.Against, state.Picture.SceneStamp),
                 CompareSide.Prior => (keyed.Against, state.Picture.RegisteredPrevious),
-                _ => (keyed.Against, state.Picture.Revision),
+                CompareSide.Plain or CompareSide.Channel => (keyed.Against, state.Picture.Revision),
             };
             CameraPicture backdrop = new(frame.Camera, typeof(CompareSide), reference, RenderPicture.Compared(cache, state, frame, keyed.Against)) {
                 Projection = active.Projection,
@@ -187,8 +188,8 @@ internal static class DarkroomModel {
 
     private static Option<UnitPoint> OnSheet(Rectangle3d sheet, Point3d at)
         => sheet.Plane.ClosestParameter(at, out double x, out double y) && sheet.Width > 0d && sheet.Height > 0d
-            ? (Fraction.Validated((float)sheet.X.NormalizedParameterAt(x)), Fraction.Validated((float)(1d - sheet.Y.NormalizedParameterAt(y))))
-                .Apply(static (across, down) => new UnitPoint(across, down)).As().ToOption()
+            ? (Fraction.Validated((float)sheet.X.NormalizedParameterAt(x)), Fraction.Validated((float)sheet.Y.NormalizedParameterAt(y)))
+                .Apply(static (across, up) => new UnitPoint(across, up.Complement)).As().ToOption()
             : None;
 
     private static Widget Hue(WidgetState<DarkroomState> room, GradedFrame frame, PictureTool.HuePick pick) {

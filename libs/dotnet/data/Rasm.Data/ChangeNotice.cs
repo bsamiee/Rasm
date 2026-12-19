@@ -314,7 +314,7 @@ public sealed class LiveView<T> : IAsyncDisposable {
         => from ticket in _issued.SwapIO(static issued => checked(issued + 1))
            from rows in _store.Run(_read)
            from held in _view.SwapIO(current => current.Ticket >= ticket || current.State is LiveState.Disposed ? current : (ticket, rows, new LiveState.Live()))
-           from raised in when(held.Ticket == ticket && held.State is not LiveState.Disposed, IO.lift(() => fun(_raise)(unit))).As()
+           from raised in when(held.Ticket == ticket && held.State is not LiveState.Disposed, IO.lift(() => _raise(unit))).As()
            select raised;
 
     private IO<Unit> Failed(Error error)
@@ -357,9 +357,17 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
 
     public IO<KeyedSnapshot<T>> Refresh()
         => IO.liftVAsync(async env => {
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(env.Token, ClosingToken());
-            using EnvIO scope = EnvIO.New(token: linked.Token, syncContext: env.SyncContext);
-            return await Load.RunAsync(scope).ConfigureAwait(false);
+            CancellationTokenSource linked;
+            lock (_lifecycle) {
+                if (_stopping is not null)
+                    return Errors.Closed.Throw<KeyedSnapshot<T>>();
+
+                linked = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _closing.Token);
+            }
+
+            using (linked)
+            using (EnvIO scope = EnvIO.New(token: linked.Token, syncContext: env.SyncContext))
+                return await Load.RunAsync(scope).ConfigureAwait(false);
         });
 
     public ValueTask DisposeAsync() {
@@ -376,21 +384,33 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
             }
         });
 
-    private CancellationToken ClosingToken() {
-        lock (_lifecycle) {
-            ObjectDisposedException.ThrowIf(_stopping is not null, this);
-            return _closing.Token;
-        }
-    }
-
     private async Task RunAsync(WatchSubscription initial, EnvIO env) {
-        IO<Unit> watch = IO.pure(initial).Using(Drain)
-            .IfFail(Reconnect)
+        IO<Unit> watch = Monad.recur<IO, bool, Unit>(
+                value: true,
+                first => first
+                    ? IO.pure(initial).Using(Drain)
+                        .IfFail(error => Recoverable(error)
+                            ? IO.lift(() => Feed(new LiveState.Reconnecting(error))) >> IO.pure(Next.Loop<bool, Unit>(value: false))
+                            : IO.fail<Next<bool, Unit>>(error))
+                    : _store.Run(_subscribe)
+                        .IfFail(error => Recoverable(error)
+                            ? IO.lift(() => Feed(new LiveState.Reconnecting(error))) >> IO.fail<WatchSubscription>(error)
+                            : IO.fail<WatchSubscription>(error))
+                        .RetryWhile(_reconnect, Recoverable)
+                        .Using(subscription => (IO.lift(Available) >> Drain(subscription))
+                            .IfFail(error => Recoverable(error)
+                                ? IO.lift(() => Feed(new LiveState.Reconnecting(error))) >> IO.pure(Next.Loop<bool, Unit>(value: false))
+                                : IO.fail<Next<bool, Unit>>(error))))
+            .As()
             .IfFail(error => DataReason.IsCancelled(error) ? unitIO : IO.lift(() => Feed(new LiveState.Failed(error))));
         IO<Unit> refresh = Source.lift(_signals).ReduceIO(unit, (_, _) => Load.RetryWhile(_reconnect, Recoverable)
             .Map(static _ => Reduced.Continue(unit))
             .IfFail(static error => DataReason.IsCancelled(error) ? IO.fail<Reduced<Unit>>(error) : IO.pure(Reduced.Continue(unit))));
-        await Task.WhenAll(RunPumpAsync(watch), RunPumpAsync(refresh)).ConfigureAwait(false);
+        try {
+            await Task.WhenAll(RunPumpAsync(watch), RunPumpAsync(refresh)).ConfigureAwait(false);
+        } finally {
+            await initial.DisposeAsync().ConfigureAwait(false);
+        }
 
         async Task RunPumpAsync(IO<Unit> pump) {
             using EnvIO scope = EnvIO.New(token: _closing.Token, syncContext: env.SyncContext);
@@ -401,21 +421,11 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
         }
     }
 
-    private IO<Unit> Reconnect(Error cause)
-        => Recoverable(cause)
-            ? IO.lift(() => Feed(new LiveState.Reconnecting(cause))) >> _store.Run(_subscribe)
-                .Using(subscription => IO.lift(() => Available()) >> Drain(subscription))
-                .IfFail(error => Recoverable(error)
-                    ? IO.lift(() => Feed(new LiveState.Reconnecting(error))) >> IO.fail<Unit>(error)
-                    : IO.fail<Unit>(error))
-                .RetryWhile(_reconnect, Recoverable)
-            : IO.fail<Unit>(cause);
-
-    private IO<Unit> Drain(WatchSubscription subscription)
+    private IO<Next<bool, Unit>> Drain(WatchSubscription subscription)
         => subscription.Notices.ReduceIO(unit, (_, _) => IO.lift(() => {
             _ = _signals.Writer.TryWrite(unit);
             return Reduced.Continue(unit);
-        })).Bind(_ => IO.fail<Unit>(_watchEnded));
+        })).Bind(_ => IO.fail<Next<bool, Unit>>(_watchEnded));
 
     private IO<KeyedSnapshot<T>> Load
         => _issued.SwapIO(static issued => checked(issued + 1)).Bind(ticket => _store.Run(_list)
@@ -448,7 +458,9 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
     }
 
     private Unit Available() {
-        _ = _snapshot.Swap(static held => held.Feed is LiveState.Disposed ? held : (held.Applied, new LiveState.Live(), held.View));
+        lock (_lifecycle)
+            _ = _snapshot.Swap(static held => held.Feed is LiveState.Disposed ? held : (held.Applied, new LiveState.Live(), held.View));
+
         return ignore(_signals.Writer.TryWrite(unit));
     }
 
@@ -463,5 +475,5 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
     private static bool Recoverable(Error error) => !DataReason.IsCancelled(error) && !DataReason.IsPermanentError(error);
 
     private static HashMap<string, DocumentEntry<T>> Indexed(Seq<DocumentEntry<T>> entries)
-        => LanguageExt.HashMap.createRange(entries.Map(static entry => (entry.Key, entry)));
+        => entries.Fold(HashMap<string, DocumentEntry<T>>(), static (map, entry) => map.AddOrUpdate(entry.Key, entry));
 }

@@ -148,9 +148,9 @@ internal static class ArchMotion {
                     ? Sized(moved, Graduation.Linear(widget.Units))
                     : Turned(before.Span.Frame, moved.Span.Frame).Match(
                         Some: turn => Sweep(before, moved, turn.Axis, turn.Angle, viewport, Graduation.Angular(widget.Document))
-                            + Travel(here - (shift * turn.Axis) * turn.Axis, here, Graduation.Linear(widget.Units)),
+                            + Travel(here - shift * turn.Axis * turn.Axis, here, Graduation.Linear(widget.Units)),
                         None: () => Travel(origin, here, Graduation.Linear(widget.Units)) + Clearance(state, moved, widget.Units.Tolerances));
-                return ground + motion + new ArchDetail(state.With(moved), viewport).Moved(before, widget);
+                return ground + motion + new ArchDetail(state.With(moved), viewport, []).Moved(before, widget);
             }).IfNone(Widget.Empty);
     }
 
@@ -172,7 +172,7 @@ internal static class ArchMotion {
     private static Widget Sized(Arch arch, Seq<Graduation> graduation)
         => Ruler(arch.Span.Start, arch.Span.End, arch.Length, graduation)
             + Note(arch.Top, Readout.Length(arch.Length).Sized(20d) + "  Span\n" + Readout.Of($"Rise  {Readout.Length(arch.Rise)}")
-                + arch.Ring.Map(ring => Readout.Of($"   Depth  {Readout.Length(ring.Depth)}")).IfNone(() => new Readout()));
+                + arch.Ring.Map(static ring => Readout.Of($"   Depth  {Readout.Length(ring.Depth)}")).IfNone(static () => new Readout()));
 
     private static Option<(Vector3d Axis, double Angle)> Turned(Plane original, Plane moved)
         => Quaternion.Rotation(original, moved).GetRotation(out double angle, out Vector3d axis)
@@ -182,11 +182,11 @@ internal static class ArchMotion {
     private static Widget Sweep(Arch before, Arch moved, Vector3d axis, double turn, RhinoViewport viewport, Seq<Graduation> graduation) {
         Point3d original = before.Span.Frame.Origin;
         Vector3d shift = moved.Span.Frame.Origin - original;
-        Vector3d planar = shift - (shift * axis) * axis;
+        Vector3d planar = shift - shift * axis * axis;
         Point3d pivot = original + (planar + Vector3d.CrossProduct(axis, planar) / double.Tan(turn / 2d)) / 2d;
         Plane originalFrame = before.Span.Frame;
         Vector3d radial = Seq(original - pivot, originalFrame.XAxis, originalFrame.YAxis, originalFrame.ZAxis)
-            .Map(direction => direction - (direction * axis) * axis).Find(direction => direction.Length > RhinoMath.SqrtEpsilon).IfNone(Vector3d.Zero);
+            .Map(direction => direction - direction * axis * axis).Find(direction => direction.Length > RhinoMath.SqrtEpsilon).IfNone(Vector3d.Zero);
         Plane plane = new(pivot, radial, Vector3d.CrossProduct(axis, radial));
         double radius = double.Max(before.Length / 2d, before.Top.DistanceTo(original)) + original.DistanceTo(pivot);
         double low = double.Min(0d, turn);

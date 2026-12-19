@@ -1,7 +1,5 @@
 using System.Drawing;
-using System.Globalization;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI.Styling;
@@ -10,11 +8,11 @@ using Rasm.UI.Accessibility;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using UnitsNet;
-using UnitsNet.Units;
 using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
@@ -25,11 +23,10 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
     ];
     private static readonly Scale s_length = Scale.Length.Above(0d);
     private static readonly Scale s_cone = Scale.Angle.Within(double.BitIncrement(0d), double.Pi);
-    private static readonly Scale s_temperature = new Scale(new Notation.Physical(TemperatureUnit.Kelvin)).Within(1000d, 20000d);
-    private static readonly Scale s_watts = new Scale(new Notation.Physical(PowerUnit.Watt)).Above(0d);
+    private static readonly Scale s_temperature = new Scale(new Notation.Physical(UnitsNet.Units.TemperatureUnit.Kelvin)).Within(1000d, 20000d);
+    private static readonly Scale s_watts = new Scale(new Notation.Physical(UnitsNet.Units.PowerUnit.Watt)).Above(0d);
 
-    private CultureInfo Culture => State.Format.Culture;
-    private string Word(string key) => SceneLighting.Word(Culture, key);
+    private string Word(string key) => SceneLighting.Word(State.Format.Culture, key);
     private bool Writable => SceneLighting.CanEdit(Room);
 
     internal View Drawn() {
@@ -54,24 +51,24 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
         ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
     }
 
-    private View Selector(Option<LightState> selected)
+    private View.Flex Selector(Option<LightState> selected)
         => new View.Flex(PhysicalAxis.Horizontal, [
-            (new View.Opening(new View.Text(selected.Map(Title).IfNone(() => Word("Choose"))),
+            new View.Opening(new View.Text(selected.Map(Title).IfNone(() => Word("Choose"))),
                 new Lazy<View>(() => new Menu<DarkroomState>(Room.SceneLights.Map(lamp =>
                     (Row<DarkroomState>)Row.Run<DarkroomState>(Title(lamp), room => SceneLighting.Focus(room.Document, Some(lamp.Id))) with {
                         Key = DarkroomInterface.KeyOf(lamp.Id),
                     }), State))) {
                 Key = new Key.Named(nameof(Selector)),
                 Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = Word("Title") },
-            }).Stretched(PhysicalAxis.Horizontal),
+            }.Stretched(PhysicalAxis.Horizontal),
             .. selected.Map(_ => Button("Close", static room => SceneLighting.Focus(room.Document, None))).ToSeq(),
         ]) { Gap = Gap.Inner };
 
     private string Title(LightState lamp) {
         string kind = Word(lamp.Spec.Shape.Style.ToString());
-        string title = lamp.Spec.Name.Filter(name => !string.Equals(kind, name, StringComparison.CurrentCultureIgnoreCase))
-            .Map(name => DarkroomWords.Write(Culture, "SceneLight.Entry", ("name", name), ("type", kind))).IfNone(kind);
-        return lamp.Spec.Enabled ? title : DarkroomWords.Write(Culture, "SceneLight.EntryOff", ("name", title));
+        string title = lamp.Spec.Name.Filter(name => !string.Equals(kind, name, StringComparison.OrdinalIgnoreCase))
+            .Map(name => DarkroomWords.Write(State.Format.Culture, "SceneLight.Entry", ("name", name), ("type", kind))).IfNone(kind);
+        return lamp.Spec.Enabled ? title : DarkroomWords.Write(State.Format.Culture, "SceneLight.EntryOff", ("name", title));
     }
 
     private View Details(LightState lamp) {
@@ -87,7 +84,7 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
             .. SceneLighting.ShowsLighting(Room.Document) ? [] : Seq(Button("RenderedPreview", SceneLighting.Preview)),
             new View.Flex(PhysicalAxis.Horizontal, [
                 Button(spec.Enabled ? "Disable" : "Enable", room => SceneLighting.Change(room, lamp, spec.Enabled ? "Disable" : "Enable",
-                    Step.Set(static light => light.IsEnabled, static (light, enabled) => light.IsEnabled = enabled, !spec.Enabled))),
+                    Rasm.RhinoCommon.Documents.Editing.Step.Set(static (Light light) => light.IsEnabled, static (light, enabled) => light.IsEnabled = enabled, !spec.Enabled))),
                 .. spec.Shape.Center.IsSome ? Seq(
                     Button("Move", room => SceneLighting.Edit(room, lamp, "Move", SceneLighting.Move)),
                     Button("Duplicate", room => SceneLighting.Duplicate(room, lamp))) : [],
@@ -117,7 +114,7 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
     private static double ColorTemperature(Color color) {
         Wacton.Unicolour.Temperature current = new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B).Temperature;
         return current.IsValid && current.Cct >= s_temperature.Low.At && current.Cct <= s_temperature.High.At
-            ? current.Cct : Configuration.Default.Xyz.WhitePoint.Temperature.Cct;
+            ? current.Cct : new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d).Temperature.Cct;
     }
 
     private Seq<View> FalloffRows(LightState lamp) => lamp.Spec.Shape switch {
@@ -128,11 +125,11 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
                 Falloff(lamp, "InverseSquare", Light.InverseSquaredAttenuationVector),
             ]),
         ],
-        _ => [],
+        LightShape.DirectionalLight or LightShape.AmbientLight => [],
     };
 
     private Row<DarkroomState> Falloff(LightState lamp, string key, Vector3d attenuation)
-        => Action(key, room => SceneLighting.Change(room, lamp, key, Step.Set(static light => light.AttenuationVector,
+        => Action(key, room => SceneLighting.Change(room, lamp, key, Rasm.RhinoCommon.Documents.Editing.Step.Set(static (Light light) => light.AttenuationVector,
             static (light, value) => light.AttenuationVector = value, attenuation)));
 
     private Seq<View> PowerRows(LightState lamp) => lamp.Spec.Shape switch {
@@ -140,15 +137,15 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
             Measure("Power", s_watts, lamp.Watts, room => SceneLighting.Number(room, lamp, "Power", s_watts, lamp.Watts,
                 watts => LightPower.Written(watts > 0d ? Some<LightPower>(Power.FromWatts(Quantities.Exact(watts))) : None))),
         ],
-        _ => [],
+        LightShape.DirectionalLight or LightShape.AmbientLight => [],
     };
 
     private Seq<View> ShapeRows(LightState lamp) => lamp.Spec.Shape switch {
         LightShape.PointLight point => [Radius(lamp, point.Radius)],
         LightShape.SpotLight spot => [
             Measure("Cone", s_cone, 2d * spot.Angle.Radians.ToDouble(), room => SceneLighting.Number(room, lamp, "Cone",
-                s_cone, 2d * spot.Angle.Radians.ToDouble(), static angle => Step.Write<Light>(light =>
-                    from valid in IO.lift(Fault.Unless(angle > 0d && angle <= double.Pi, RhinoReason.OutOfRange, angle))
+                s_cone, 2d * spot.Angle.Radians.ToDouble(), static angle => Rasm.RhinoCommon.Documents.Editing.Step.Write<Light>(light =>
+                    from valid in IO.lift(Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle))
                     from set in IO.lift(() => light.SpotAngleRadians = angle / 2d)
                     select unit))),
             Number(lamp, "HotSpot", Scale.Percent, spot.HotSpot, static light => light.HotSpot, static (light, value) => light.HotSpot = value),
@@ -156,7 +153,7 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
         ],
         LightShape.RectangularLight rect => [Dimension(lamp, "Length", rect.Length, length: true), Dimension(lamp, "Width", rect.Width, length: false)],
         LightShape.LinearLight line => [Dimension(lamp, "Length", line.Length, length: true), Dimension(lamp, "Width", line.Width, length: false)],
-        _ => [],
+        LightShape.DirectionalLight or LightShape.AmbientLight => [],
     };
 
     private View Radius(LightState lamp, double amount)
@@ -166,7 +163,7 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
         double metersPerUnit = LengthUnit.Scale(Room.Document.ModelUnits, in LengthUnit.Meters);
         Scale range = s_length.Above(Room.Document.ModelAbsoluteTolerance * metersPerUnit);
         return Measure(key, range, axis.Length * metersPerUnit, room => SceneLighting.Number(room, lamp, key, range, axis.Length * metersPerUnit,
-            value => Step.Then<Light>(light =>
+            value => Rasm.RhinoCommon.Documents.Editing.Step.Then<Light>(light =>
                 from shape in IO.lift(() => LightShape.Of(light).Bind(found => found.ToFin(Fault.Of(RhinoReason.Invalid, lamp.Id))))
                 from sized in IO.lift(SceneLightHandles.Sized(shape, length, value / metersPerUnit, room.Document.ModelAbsoluteTolerance))
                 from applied in sized.Written().Run(light)
@@ -176,7 +173,7 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
     private View Number(LightState lamp, string key, Scale scale, double amount, Func<Light, double> read, Action<Light, double> write, bool spatial = false) {
         double factor = spatial ? LengthUnit.Scale(Room.Document.ModelUnits, in LengthUnit.Meters) : 1d;
         return Measure(key, scale, amount * factor, room => SceneLighting.Number(room, lamp, key, scale, amount * factor,
-            value => Step.Set(read, write, value / factor)), spatial);
+            value => Rasm.RhinoCommon.Documents.Editing.Step.Set(read, write, value / factor)), spatial);
     }
 
     private View Measure(string key, Scale scale, double amount, Func<DarkroomState, IO<Unit>> set, bool spatial = false)
@@ -184,7 +181,7 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
 
     private View Value(string key, string value, Func<DarkroomState, IO<Unit>> set)
         => Form.Button(Action(key, set) with {
-            Name = DarkroomWords.Write(Culture, "SceneLight.Value", ("name", Word(key)), ("value", value)),
+            Name = DarkroomWords.Write(State.Format.Culture, "SceneLight.Value", ("name", Word(key)), ("value", value)),
         }, State).Stretched(PhysicalAxis.Horizontal);
 
     private View Button(string key, Func<DarkroomState, IO<Unit>> run) => Form.Button(Action(key, run), State);
@@ -192,7 +189,7 @@ internal sealed record SceneLightPanel(DarkroomState Room, Snapshot<DarkroomStat
     private Operation<DarkroomState> Action(string key, Func<DarkroomState, IO<Unit>> run)
         => Row.Run<DarkroomState>(Word(key), room => run(room)) with { Key = new Key.Named(key) };
 
-    private View Menu(string key, Seq<Row<DarkroomState>> rows)
+    private View.Opening Menu(string key, Seq<Row<DarkroomState>> rows)
         => new View.Opening(new View.Text(Word(key)) { Role = TypeRole.Label },
             new Lazy<View>(() => new Menu<DarkroomState>(rows, State))) {
             Key = new Key.Named(key),

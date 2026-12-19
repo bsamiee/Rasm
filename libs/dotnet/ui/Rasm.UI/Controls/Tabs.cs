@@ -28,9 +28,17 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
 
     // --- [DRAWING]
 
+    private Key PanelKey => new Key.Named("Panel").Under(Chosen.Key);
+
     public override View Drawn(Context context)
-        => (from content in Content from key in Chosen.Value select content(key)).Match(
-            Some: page => new Flex(Axis.Cross, Tablist, page.Grown()) { Gap = Gap.Row }.Grown(),
+        => (from content in Content from key in Chosen.Value select (Key: key, Page: content(key))).Match(
+            Some: held => new Flex(Axis.Cross, Tablist, new Layers(held.Page.Grown()) {
+                Key = PanelKey,
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.Group,
+                    LabelledBy = Some(held.Key),
+                },
+            }.Grown()) { Gap = Gap.Row }.Grown(),
             None: () => Tablist);
 
     private View Tablist {
@@ -44,9 +52,13 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
     }
 
     private View Tabbed(Func<Key, View> face, Func<Seq<View>, View> container)
-        => Choosing.Drawn(member => container(Keys.Map(key => member(Tab(key, face(key)), key)))) with {
+        => Choosing.Drawn(member => container(Keys.Map((key, index) => member(Tab(key, index, face(key)), key)))) with {
             Style = new(StyleRole.TabList),
-            Spoken = Accessible.Derived with { Role = AccessRole.TabList, Orientation = Axis },
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.TabList,
+                Orientation = Axis,
+                Relations = Chosen.Value.Map(static active => new AccessRelations { ActiveDescendant = Some(active) }),
+            },
         };
 
     private View Stacked(Seq<View> tabs) => new Flex(Axis, tabs) { Gap = Gap.Row };
@@ -56,12 +68,22 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             Kept = toHashSet((Chosen.Value.Filter(key => Keys.Exists(held => held == key)) || Keys.Head).ToSeq()),
         };
 
-    private Flex Tab(Key key, View face)
-        => new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(order => Removable && order.Settable && !Face(key).Pinned)
-            .Map(order => Form.Dismiss(order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = Keys }))).ToSeq())) {
-            Style = new(StyleRole.Tab) { States = Enabled(key) ? [] : [StyleState.Disabled] },
-            Spoken = Accessible.Derived with { Role = AccessRole.Tab, Label = Face(key).Name },
+    private Flex Tab(Key key, int index, View face) {
+        bool enabled = Enabled(key);
+        bool isChosen = Chosen.Value == Some(key);
+        return new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(order => Removable && order.Settable && enabled && !Face(key).Pinned)
+            .Map(order => Form.Dismiss(order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = Keys })) with {
+                Key = new Key.Named("Close").Under(key),
+            }).ToSeq())) {
+            Style = new(StyleRole.Tab) { States = enabled ? [] : [StyleState.Disabled] },
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.Tab,
+                Label = Face(key).Name,
+                Collection = new AccessCollection { PositionInSet = index + 1, SetSize = Keys.Count, Selected = isChosen },
+                Relations = Content.IsSome && isChosen ? Some(new AccessRelations { Controls = Some(PanelKey) }) : None,
+            },
         };
+    }
 
     private Part.Choose Choosing
         => new(Keys.Filter(Enabled), Chosen.Focused(static key => Some<Selection>(new Selection.One(Some(key))),
@@ -95,7 +117,10 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
     private static Seq<View> Marked(Item<Key> face) => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq();
 
     internal static View Overflow(Seq<Key> hidden, Part.Choose choose, Func<Key, View> row)
-        => new Opening(new Layers(new Layers { Style = new(StyleRole.Overflow) }) { Style = new(StyleRole.Button) }, new Lazy<View>(() => choose.Drawn(member =>
+        => new Opening(new Layers(new Layers { Style = new(StyleRole.Overflow) }) {
+            Style = new(StyleRole.Button),
+            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton },
+        }, new Lazy<View>(() => choose.Drawn(member =>
             new Flex(PhysicalAxis.Vertical, hidden.Map(key => member(row(key) with { Spoken = Accessible.Derived with { Role = AccessRole.MenuItem } }, key))) {
                 Style = new(StyleRole.Menu),
                 Spoken = Accessible.Derived with { Role = AccessRole.Menu },
@@ -134,26 +159,38 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
                 (false, var page, var index) => new Item<Key>(page.Title) { Section = (index + 1).ToString(context.Format.Culture) },
             }).IfNone(() => new Item<Key>(key.Identifier));
 
-    private Flex Footer(int at, Context context)
-        => new(PhysicalAxis.Horizontal, [
-            .. Cancelled.Map(cancel => Button("Cancel", cancel, [], context)).ToSeq(),
-            .. Pages.Take(at).Last.Map(prior => Button("Back", Current.Write(EditPhase.Commit, prior.Key), [], context)).ToSeq(),
+    private Flex Footer(int at, Context context) {
+        Option<Error> stepRefusal = Pages.At(at).Map(static page => page.Valid).IfNone(unit).Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error));
+        Option<Error> finishRefusal = Pages.Traverse(static page => page.Valid).As().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error));
+        return new(PhysicalAxis.Horizontal, [
+            .. Cancelled.Map(cancel => Button("Cancel", cancel, [], None, context)).ToSeq(),
+            .. Pages.Take(at).Last.Map(prior => Button("Back", Current.Write(EditPhase.Commit, prior.Key), [], None, context)).ToSeq(),
             Pages.At(at + 1).Match(
-                Some: next => Button("Next", Current.Write(EditPhase.Commit, next.Key), Pages.At(at).Map(static page => page.Valid)
-                    .IfNone(unit).IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context),
-                None: () => Button("Done", Finished, Pages.Traverse(static page => page.Valid).As()
-                    .IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context)),
+                Some: next => Button("Next", Current.Write(EditPhase.Commit, next.Key), [StyleState.Primary], stepRefusal, context),
+                None: () => Button("Done", Finished, [StyleState.Primary], finishRefusal, context)),
         ]) {
             Align = UnitPoint.Trailing,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
+    }
 
-    private static Layers Button(string word, IO<Unit> run, HashSet<StyleState> states, Context context)
-        => new(new Text(Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }) {
-            Style = new(StyleRole.Button) { States = states },
-            Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+    private Layers Button(string word, IO<Unit> run, HashSet<StyleState> states, Option<Error> refusal, Context context) {
+        bool disabled = refusal.IsSome || states.Contains(StyleState.Disabled);
+        HashSet<StyleState> finalStates = disabled ? states.Union([StyleState.Disabled]) : states;
+        return new(new Text(Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }) {
+            Key = new Key.Named(word).Under(Current.Key),
+            Style = new(StyleRole.Button) { States = finalStates },
+            Behavior = Behavior.None with {
+                Part = disabled ? None : new Part.Press(_ => run),
+                Help = refusal.Map(static reason => (View)new Text(reason.Message) { Role = TypeRole.Note }),
+            },
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.Button,
+                Help = refusal.Map(static reason => reason.Message),
+                Validation = refusal.Map(static reason => new AccessValidation(true) { Message = reason.Message }),
+            },
         };
+    }
 }
 
 public sealed record Breadcrumbs(Seq<Key> Path, Func<Key, Item<Key>> Face, Func<Key, IO<Unit>> Pressed) : View.Component {
@@ -169,20 +206,30 @@ public sealed record Breadcrumbs(Seq<Key> Path, Func<Key, Item<Key>> Face, Func<
             From = CollapseEnd.Start,
             Kept = toHashSet(Seq(Path.Head, Path.Last).Somes()),
             Style = Look.None with { States = [StyleState.Borderless] },
+            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
         };
 
-    private View Segment(Key key)
-        => new Flex(PhysicalAxis.Horizontal,
+    private View Segment(Key key, int index) {
+        bool current = Path.Last == Some(key);
+        return new Flex(PhysicalAxis.Horizontal,
             Seq(Tabs.Faced(Face(key)) with {
-                Style = new(StyleRole.Button) { States = Path.Last == Some(key) ? [StyleState.Chosen] : [] },
+                Key = new Key.Named("Crumb").Under(key),
+                Style = new(StyleRole.Button) { States = current ? [StyleState.Chosen] : [] },
                 Behavior = Behavior.None with { Part = new Part.Press(_ => Pressed(key)) },
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.Button,
+                    Label = Face(key).Name,
+                    Collection = new AccessCollection { PositionInSet = index + 1, SetSize = Path.Count, Selected = current },
+                },
             })
-            + (Path.Last == Some(key) ? [] : Seq(s_separator))) {
+            + (current ? [] : Seq(s_separator))) {
             Key = key,
         };
+    }
 }
 
 public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor>> Weights) : View.Component {
+    public float MinShare { get; init; } = 0.05f;
 
     // --- [DRAWING]
 
@@ -190,9 +237,12 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
 
     private View Divided(View panes)
         => Panes.Count switch {
-            > 1 => new Part.Drag<Seq<Factor>>(Weights with { Value = Weighed }, Grips.Divisions(Along)) {
-                Ground = CursorShape.Default,
-                Face = (_, _) => new Layers { Style = new(StyleRole.Grip) }.Stretched(Along.Cross),
+            > 1 => new Part.Drag<Seq<Factor>>(Weights with { Value = Weighed }, Grips.Divisions(Along, MinShare)) {
+                Ground = None,
+                Face = (_, _) => new Layers {
+                    Style = new(StyleRole.Grip),
+                    Spoken = Accessible.Derived with { Role = AccessRole.Separator, Orientation = Along.Cross },
+                }.Stretched(Along.Cross),
             }.Drawn(new PlotPlane.Track(Along, new Axis.Linear(Along.Map(horizontal: AxisRange.Unit, vertical: new AxisRange(1f, 0f)))), panes),
             _ => panes,
         };

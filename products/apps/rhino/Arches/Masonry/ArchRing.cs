@@ -245,7 +245,7 @@ internal sealed class RingSection {
             ? (half.Offset(Thickness(station, raised), corner).ToOption() ||
                 half.Offset(Thickness(station, raised), ArcCorner.ByCurvature).ToOption()).Map<(Func<double, Complex>, Seq<double>)>(chain => {
                     double atTurn = Thickness(station, raised);
-                    double blend = chain.Arcs.Count == 3 ? chain.Arcs[1].Length / (2d * chain.Length) : 0d;
+                    double blend = chain.Arcs.Count is 3 ? chain.Arcs[1].Length / (2d * chain.Length) : 0d;
                     double low = station * (1d - blend);
                     double high = station + (1d - station) * blend;
                     Complex Shift(CircularArc arc, double t, double along) => arc.Center + (arc.At(t) - arc.Center)
@@ -361,7 +361,7 @@ internal sealed class RingSection {
             arcs.Map(chain => double.Abs(end - start) * chain.Length / 2d)
                 .IfNone(() => {
                     Seq<double> stops = start.Cons(breaks.Filter(knot => start < knot && knot < end)).Add(end).Strict();
-                    return stops.Zip(stops.Tail, LengthOfPanel).Sum();
+                    return Enumerable.Sum(stops.Zip(stops.Tail, LengthOfPanel));
                 });
         return (inside, outside);
 
@@ -405,8 +405,8 @@ internal sealed class RingSection {
 
     // --- [LOADS]
 
-    public Fin<MasonryRing> Masonry(Option<double> top)
-        => Masonry(top.Map<WallFill>(static height => new WallFill.Uniform(height, 1d)), new Complex(0d, Shape.Rise < 0d ? 1d : -1d));
+    public Fin<MasonryRing> Masonry(Option<double> top, CancellationToken token = default)
+        => Masonry(top.Map<WallFill>(static height => new WallFill.Uniform(height, 1d)), new Complex(0d, Shape.Rise < 0d ? 1d : -1d), token);
 
     public Fin<MasonryRing> Masonry(Option<WallFill> wall, Complex gravity, CancellationToken token = default)
         => from projected in Fault.Unless(Complex.Abs(gravity) > ArchProfile.Tolerance && Complex.IsFinite(gravity), ArchReason.GravityOutsideSection, gravity)

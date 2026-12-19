@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from copy import replace
 from enum import IntEnum
 from functools import partial
+import io
 import itertools
 import pathlib
 import re
@@ -400,178 +401,111 @@ def frozen_metadata_value(value: object) -> object:
     return value
 
 
-def read_varint(data: bytes, offset: int) -> tuple[int, int]:
-    """Reads an unsigned 64-bit OpenEXR variable-length integer starting at `offset`."""
-    shift = 0
-    value = 0
-    while True:
-        if offset >= len(data):
-            message = "IDManifest truncated inside variable-length integer"
-            raise ValueError(message)
-        if shift >= 64:
-            message = "IDManifest variable-length integer exceeds 64 bits"
-            raise ValueError(message)
-        byte = data[offset]
-        offset += 1
-        value |= (byte & 0x7F) << shift
-        shift += 7
-        if not (byte & 0x80):
-            return value, offset
-
-
-def read_string_list(data: bytes, offset: int) -> tuple[list[bytes], int]:
-    """Reads an OpenEXR IDManifest raw byte-string list starting at `offset`."""
-    if offset + 4 > len(data):
-        message = "IDManifest truncated before string list count"
+def read_exact(stream: io.BytesIO, size: int, label: str) -> bytes:
+    """Reads `size` exact bytes from `stream`, raising `ValueError` on premature EOF."""
+    chunk = stream.read(size)
+    if len(chunk) != size:
+        message = f"IDManifest truncated while reading {label}"
         raise ValueError(message)
-    (count,) = struct.unpack_from("<i", data, offset)
-    offset += 4
-    if count < 0 or offset + count > len(data):
+    return chunk
+
+
+def read_varint(stream: io.BytesIO, shift: int = 0, value: int = 0) -> int:
+    """Reads an unsigned 64-bit OpenEXR variable-length integer from `stream`."""
+    if shift >= 64:
+        message = "IDManifest variable-length integer exceeds 64 bits"
+        raise ValueError(message)
+    byte = read_exact(stream, 1, "variable-length integer")[0]
+    combined_value = value | ((byte & 0x7F) << shift)
+    return read_varint(stream, shift + 7, combined_value) if byte & 0x80 else combined_value
+
+
+def read_string_list(stream: io.BytesIO) -> tuple[bytes, ...]:
+    """Reads an OpenEXR IDManifest raw byte-string list from `stream`."""
+    (count,) = struct.unpack("<i", read_exact(stream, 4, "string list count"))
+    remaining = len(stream.getbuffer()) - stream.tell()
+    if count < 0 or count > remaining:
         message = f"invalid IDManifest string list count {count}"
         raise ValueError(message)
-    lengths: list[int] = []
-    for _ in range(count):
-        length, offset = read_varint(data, offset)
-        lengths.append(length)
-    items: list[bytes] = []
-    for length in lengths:
-        if offset + length > len(data):
-            message = "IDManifest truncated inside string table"
-            raise ValueError(message)
-        items.append(data[offset : offset + length])
-        offset += length
-    return items, offset
+    lengths = tuple(read_varint(stream) for _ in range(count))
+    return tuple(read_exact(stream, length, "string table") for length in lengths)
 
 
-def read_pascal_string(data: bytes, offset: int) -> tuple[str, int]:
-    """Reads a 32-bit length-prefixed UTF-8 string from an OpenEXR IDManifest stream."""
-    if offset + 4 > len(data):
-        message = "IDManifest truncated before string length"
-        raise ValueError(message)
-    (length,) = struct.unpack_from("<I", data, offset)
-    offset += 4
-    if offset + length > len(data):
-        message = "IDManifest truncated inside string"
-        raise ValueError(message)
-    return data[offset : offset + length].decode("utf-8"), offset + length
+def read_pascal_string(stream: io.BytesIO) -> str:
+    """Reads a 32-bit length-prefixed UTF-8 string from `stream`."""
+    (length,) = struct.unpack("<I", read_exact(stream, 4, "string length"))
+    return read_exact(stream, length, "string").decode("utf-8")
 
 
 def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
     """Parses uncompressed OpenEXR IDManifest version-0 binary payload into immutable channel-group manifests."""
-    if len(data) < 4:
-        message = "IDManifest payload shorter than version header"
-        raise ValueError(message)
-    (version,) = struct.unpack_from("<I", data, 0)
-    if version != 0:
-        message = f"unsupported IDManifest version {version}"
-        raise ValueError(message)
 
-    raw_strings, offset = read_string_list(data, 4)
-    expanded: list[bytes] = []
-    for index, raw in enumerate(raw_strings):
-        if index == 0:
-            expanded.append(raw)
-        else:
-            previous = expanded[-1]
-            prefix_bytes = 2 if len(previous) > 255 else 1
-            if len(raw) < prefix_bytes:
-                message = "IDManifest prefix-compressed string too short"
+    def expand_string(previous: bytes, raw: bytes) -> bytes:
+        prefix_bytes = 2 if len(previous) > 255 else 1
+        if len(raw) < prefix_bytes:
+            message = "IDManifest prefix-compressed string too short"
+            raise ValueError(message)
+        common = (raw[0] << 8) + raw[1] if prefix_bytes == 2 else raw[0]
+        if common > len(previous):
+            message = "IDManifest common prefix length exceeds previous string"
+            raise ValueError(message)
+        return previous[:common] + raw[prefix_bytes:]
+
+    def read_group(stream: io.BytesIO, mapping: tuple[int, ...], strings: tuple[str, ...]) -> ChannelGroupManifest:
+        channels = frozenset(item.decode("utf-8") for item in read_string_list(stream))
+        components = tuple(item.decode("utf-8") for item in read_string_list(stream))
+        lifetime = IdLifetime(read_exact(stream, 1, "lifetime byte")[0])
+        hash_scheme = read_pascal_string(stream)
+        encoding_scheme = read_pascal_string(stream)
+        storage_scheme, table_size = struct.unpack("<Bi", read_exact(stream, 5, "storage scheme and table size"))
+        if table_size < 0 or table_size > len(stream.getbuffer()) - stream.tell():
+            message = f"invalid IDManifest table size {table_size}"
+            raise ValueError(message)
+
+        def read_delta() -> int:
+            match storage_scheme:
+                case 0:
+                    return int(struct.unpack("<Q", read_exact(stream, 8, "64-bit ID"))[0])
+                case 1:
+                    return int(struct.unpack("<I", read_exact(stream, 4, "32-bit ID"))[0])
+                case _:
+                    return read_varint(stream)
+
+        def lookup_string(index: int) -> str:
+            if index >= len(mapping):
+                message = f"out-of-range IDManifest string index {index}"
                 raise ValueError(message)
-            common = (raw[0] << 8) + raw[1] if prefix_bytes == 2 else raw[0]
-            if common > len(previous):
-                message = "IDManifest common prefix length exceeds previous string"
-                raise ValueError(message)
-            expanded.append(previous[:common] + raw[prefix_bytes:])
-    strings = tuple(item.decode("utf-8") for item in expanded)
+            return strings[mapping[index]]
 
-    if offset + 4 > len(data):
-        message = "IDManifest truncated before mapping table count"
-        raise ValueError(message)
-    (rle_length,) = struct.unpack_from("<i", data, offset)
-    offset += 4
-    if rle_length < 0:
-        message = f"negative IDManifest mapping table count {rle_length}"
-        raise ValueError(message)
+        raw_rows = tuple((read_delta(), tuple(lookup_string(read_varint(stream)) for _ in range(len(components)))) for _ in range(table_size))
+        ids = tuple(itertools.accumulate(delta for delta, _ in raw_rows))
+        entries = dict(zip(ids, (values for _, values in raw_rows), strict=True))
+        if len(entries) != len(ids):
+            message = "duplicate ID in IDManifest"
+            raise ValueError(message)
+        return ChannelGroupManifest(channels=channels, components=components, lifetime=lifetime, hash_scheme=hash_scheme, encoding_scheme=encoding_scheme, entries=MappingProxyType(entries))
 
-    mapping: list[int] = []
-    seen = bytearray(len(strings))
-    for _ in range(rle_length):
-        if offset + 8 > len(data):
-            message = "IDManifest truncated inside mapping table"
+    with io.BytesIO(data) as stream:
+        (version,) = struct.unpack("<I", read_exact(stream, 4, "version header"))
+        if version != 0:
+            message = f"unsupported IDManifest version {version}"
             raise ValueError(message)
-        first, last = struct.unpack_from("<ii", data, offset)
-        offset += 8
-        if first < 0 or last < first or last >= len(strings):
-            message = f"invalid IDManifest mapping range ({first}, {last})"
+        strings = tuple(item.decode("utf-8") for item in itertools.accumulate(read_string_list(stream), expand_string))
+        (rle_length,) = struct.unpack("<i", read_exact(stream, 4, "mapping table count"))
+        if rle_length < 0 or rle_length * 8 > len(stream.getbuffer()) - stream.tell():
+            message = f"invalid IDManifest mapping table count {rle_length}"
             raise ValueError(message)
-        for entry in range(first, last + 1):
-            if not seen[entry]:
-                seen[entry] = 1
-                mapping.append(entry)
-
-    if offset + 4 > len(data):
-        message = "IDManifest truncated before group count"
-        raise ValueError(message)
-    (group_count,) = struct.unpack_from("<i", data, offset)
-    offset += 4
-    if group_count < 0:
-        message = f"negative IDManifest group count {group_count}"
-        raise ValueError(message)
-
-    groups: list[ChannelGroupManifest] = []
-    for _ in range(group_count):
-        raw_channels, offset = read_string_list(data, offset)
-        raw_components, offset = read_string_list(data, offset)
-        channels = frozenset(item.decode("utf-8") for item in raw_channels)
-        components = tuple(item.decode("utf-8") for item in raw_components)
-        if offset + 1 > len(data):
-            message = "IDManifest truncated before lifetime byte"
+        ranges = tuple(struct.unpack("<ii", read_exact(stream, 8, "mapping table")) for _ in range(rle_length))
+        invalid = next((pair for pair in ranges if pair[0] < 0 or pair[1] < pair[0] or pair[1] >= len(strings)), None)
+        if invalid is not None:
+            message = f"invalid IDManifest mapping range {invalid}"
             raise ValueError(message)
-        lifetime = IdLifetime(data[offset])
-        offset += 1
-        hash_scheme, offset = read_pascal_string(data, offset)
-        encoding_scheme, offset = read_pascal_string(data, offset)
-        if offset + 5 > len(data):
-            message = "IDManifest truncated before storage scheme and table size"
+        mapping = tuple(dict.fromkeys(entry for first, last in ranges for entry in range(first, last + 1)))
+        (group_count,) = struct.unpack("<i", read_exact(stream, 4, "group count"))
+        if group_count < 0 or group_count > len(stream.getbuffer()) - stream.tell():
+            message = f"invalid IDManifest group count {group_count}"
             raise ValueError(message)
-        storage_scheme = data[offset]
-        (table_size,) = struct.unpack_from("<i", data, offset + 1)
-        offset += 5
-        if table_size < 0:
-            message = f"negative IDManifest table size {table_size}"
-            raise ValueError(message)
-        entries: dict[int, tuple[str, ...]] = {}
-        previous_id = 0
-        for _ in range(table_size):
-            if storage_scheme == 0:
-                if offset + 8 > len(data):
-                    message = "IDManifest truncated inside 64-bit ID"
-                    raise ValueError(message)
-                (delta,) = struct.unpack_from("<Q", data, offset)
-                offset += 8
-            elif storage_scheme == 1:
-                if offset + 4 > len(data):
-                    message = "IDManifest truncated inside 32-bit ID"
-                    raise ValueError(message)
-                (delta,) = struct.unpack_from("<I", data, offset)
-                offset += 4
-            else:
-                delta, offset = read_varint(data, offset)
-            identifier = previous_id + delta
-            previous_id = identifier
-            if identifier in entries:
-                message = f"duplicate ID {identifier} in IDManifest"
-                raise ValueError(message)
-            values: list[str] = []
-            for _ in range(len(components)):
-                string_index, offset = read_varint(data, offset)
-                if string_index >= len(mapping):
-                    message = f"out-of-range IDManifest string index {string_index}"
-                    raise ValueError(message)
-                values.append(strings[mapping[string_index]])
-            entries[identifier] = tuple(values)
-        groups.append(ChannelGroupManifest(channels=channels, components=components, lifetime=lifetime, hash_scheme=hash_scheme, encoding_scheme=encoding_scheme, entries=MappingProxyType(entries)))
-    return tuple(groups)
+        return tuple(read_group(stream, mapping, strings) for _ in range(group_count))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

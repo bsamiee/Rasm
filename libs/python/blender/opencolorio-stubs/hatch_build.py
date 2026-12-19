@@ -1,5 +1,6 @@
 """Wheel build hook generating the PyOpenColorIO stubs with pybind11-stubgen from the OpenColorIO the build environment holds."""
 
+import ast
 from contextlib import ExitStack
 from dataclasses import replace
 import inspect
@@ -9,7 +10,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 import types
-from typing import override
+from typing import Final, override
 
 from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -53,39 +54,54 @@ from pybind11_stubgen.writer import Writer
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_MODULE = "PyOpenColorIO"
-_SUFFIX = "-stubs"
-_CXX_NAME = re.compile(r"\w+(?:::\w+)+")
-_OBJECT_DEFAULT = re.compile(r"=\s*<")
+MODULE: Final = "PyOpenColorIO"
+SUFFIX: Final = "-stubs"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _opaque(enum: re.Pattern[str], args: str, /) -> str:
-    """Replaces each default pybind11 printed as an object repr with `...`, keeping the enum member reprs pybind11-stubgen resolves."""
-    match _OBJECT_DEFAULT.search(args):
-        case None:
-            return args
-        case opened:
-            start = opened.end() - 1
+def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
+    """Replaces top-level object-repr defaults (`= <...>`) outside string literals and brackets with `...`, keeping enum member reprs and unclosed `<`."""
+
+    def advance(state: tuple[str | None, bool, int], ch: str) -> tuple[str | None, bool, int]:
+        quote, escaped, depth = state
+        if quote is not None:
+            return (quote, False, depth) if escaped else (quote, True, depth) if ch == "\\" else (None, False, depth) if ch == quote else state
+        if ch in {"'", '"'}:
+            return (ch, False, depth)
+        return (None, False, depth + 1) if ch in "([{" else (None, False, max(0, depth - 1)) if ch in ")]}" else state
+
+    states = accumulate(args, advance, initial=(None, False, 0))
+    equals = (
+        index
+        for index, (ch, (quote, _, depth)) in enumerate(zip(args, states, strict=False))
+        if quote is None and depth == 0 and ch == "=" and args[index : index + 2] != "==" and (index == 0 or args[index - 1] not in {"!", "<", ">", "="})
+    )
+    start = next((len(args) - len(stripped) for eq in equals if (stripped := args[eq + 1 :].lstrip()) and stripped[0] == "<"), None)
+    if start is None:
+        return args
     depths = accumulate(1 if char == "<" else -1 if char == ">" else 0 for char in args[start:])
     end = next((index for index, depth in enumerate(depths, start + 1) if depth == 0), None)
-    return args if end is None else f"{args[:start]}{args[start:end] if enum.fullmatch(args[start:end]) else '...'}{_opaque(enum, args[end:])}"
+    if end is None:
+        return args
+    token = args[start:end]
+    return f"{args[:start]}{token if enum.fullmatch(token) else '...'}{scrub_opaque_defaults(enum, args[end:])}"
 
 
 # --- [PARSERS] --------------------------------------------------------------------------
 
 
-class _FixObjectReprDefaults(RewritePybind11EnumValueRepr, ExtractSignaturesFromPybind11Docstrings):
-    """Prints `...` for each default pybind11 rendered as an object repr, the form no Python expression states, before the arguments split on its commas."""
+class FixObjectReprDefaults(RewritePybind11EnumValueRepr, ExtractSignaturesFromPybind11Docstrings):
+    """Prints `...` for each top-level default pybind11 rendered as an object repr before argument splitting breaks on embedded commas or `=`."""
 
     @override
     def parse_args_str(self, args_str: str) -> list[Argument]:
-        return super().parse_args_str(_opaque(self._pybind11_enum_pattern, args_str))
+        """Replaces opaque `<...>` object defaults outside string literals before delegating to pybind11-stubgen's argument parser."""
+        return super().parse_args_str(scrub_opaque_defaults(self._pybind11_enum_pattern, args_str))
 
 
-class _FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMixin, BaseParser):
-    """Resolves the C++ names pybind11 printed before their type registered, and qualifies each builtin a name of the module shadows."""
+class FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMixin, BaseParser):
+    """Resolves C++ namespace-qualified type names (`ns::Type`) printed before registration and qualifies builtins shadowed by module attributes."""
 
     _scopes: tuple[types.ModuleType, ...] = ()
 
@@ -93,6 +109,7 @@ class _FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMix
 
     @override
     def handle_module(self, path: QualifiedName, module: types.ModuleType) -> Module | None:
+        """Tracks the active module scope while parsing its members."""
         outer = self._scopes
 
         def restore() -> None:
@@ -107,6 +124,7 @@ class _FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMix
 
     @override
     def handle_type(self, type_: type) -> QualifiedName:
+        """Qualifies builtins as `builtins.<name>` whenever the current module defines an attribute with the same name."""
         name = super().handle_type(type_)
         shadowed = type_.__module__ == "builtins" and len(name) == 1 and any(getattr(scope, name[0], type_) is not type_ for scope in self._scopes[-1:])
         match self.parse_annotation_str(f"builtins.{name}") if shadowed else None:
@@ -117,15 +135,12 @@ class _FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMix
 
     @override
     def parse_annotation_str(self, annotation_str: str) -> ResolvedType | InvalidExpression | Value:
+        """Resolves unambiguous C++ `ns::Class` annotations against classes registered on the current module."""
         named = annotation_str.strip()
+        parts = named.split("::")
         registered = (
-            tuple(
-                member
-                for scope in self._scopes[-1:]
-                for member in vars(scope).values()
-                if inspect.isclass(member) and member.__module__ == scope.__name__ and member.__name__.endswith(named.rpartition("::")[2])
-            )
-            if _CXX_NAME.fullmatch(named)
+            tuple(member for scope in self._scopes[-1:] for member in vars(scope).values() if inspect.isclass(member) and member.__module__ == scope.__name__ and member.__name__.endswith(parts[-1]))
+            if len(parts) > 1 and all(part.isidentifier() for part in parts)
             else ()
         )
         match registered:
@@ -135,9 +150,9 @@ class _FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMix
                 return super().parse_annotation_str(annotation_str)
 
 
-class _Parser(
-    _FixObjectReprDefaults,
-    _FixModuleNames,
+class StubParser(
+    FixObjectReprDefaults,
+    FixModuleNames,
     LoggerData,
     FixMissing__all__Attribute,
     FixMissingNoneHashFieldAnnotation,
@@ -172,13 +187,15 @@ class _Parser(
     LogErrors,
     SuggestCxxSignatureFix,
 ):
-    """Default stubgen mixins with fixes for OpenColorIO's names and opaque defaults."""
+    """Default stubgen mixins with structured fixes for OpenColorIO's C++ names and opaque defaults."""
 
 
 # --- [PRINTER] --------------------------------------------------------------------------
 
 
-class _Printer(Printer):
+class StubPrinter(Printer):
+    """Stub printer dropping invalid defaults before required positional arguments while keeping keyword-only defaults."""
+
     @override
     def print_function(self, func: Function) -> list[str]:
         """Drops defaults before a required positional argument, preserving keyword-only defaults."""
@@ -192,26 +209,31 @@ class _Printer(Printer):
 
 
 class StubsHook(BuildHookInterface[BuilderConfig]):
-    """Generates the stubs into a folder the build holds, then places it as the wheel's `PyOpenColorIO-stubs` package, editable installs included."""
+    """Generates and AST-verifies the `PyOpenColorIO-stubs` package in a temporary folder, including editable installs."""
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
+        """Runs pybind11-stubgen on installed `PyOpenColorIO`, parses every emitted `.pyi` with `ast.parse`, and registers wheel inclusion."""
         self.generated = TemporaryDirectory()
-        parser = _Parser()  # type: ignore[no-untyped-call]
-        parser.set_pybind11_enum_locations({re.compile(r".*"): f"{_MODULE}.{_MODULE}"})
+        parser = StubParser()  # type: ignore[no-untyped-call]
+        parser.set_pybind11_enum_locations({re.compile(r".*"): f"{MODULE}.{MODULE}"})
         records = logging.StreamHandler()
         records.setFormatter(logging.Formatter("%(name)s - [%(levelname)7s] %(message)s"))
         logger.addHandler(records)
         try:
-            run(parser, _Printer(invalid_expr_as_ellipses=True), [_MODULE], self.generated.name, root_suffix=_SUFFIX, dry_run=False, writer=Writer())
+            run(parser, StubPrinter(invalid_expr_as_ellipses=True), [MODULE], self.generated.name, root_suffix=SUFFIX, dry_run=False, writer=Writer())
         finally:
             logger.removeHandler(records)
-        root = Path(self.generated.name, f"{_MODULE}{_SUFFIX}")
+        root = Path(self.generated.name, f"{MODULE}{SUFFIX}")
+        if not tuple(ast.parse(stub.read_text(encoding="utf-8"), filename=str(stub)) for stub in sorted(root.rglob("*.pyi"))):
+            message = f"pybind11-stubgen emitted no .pyi files under {root}"
+            raise RuntimeError(message)
         placed = {str(root): root.name}
         build_data.update(force_include=placed, force_include_editable=placed)
 
     @override
     def finalize(self, version: str, build_data: dict[str, object], artifact_path: str) -> None:
+        """Removes the temporary directory holding generated stubs once the wheel build completes."""
         self.generated.cleanup()
 
 

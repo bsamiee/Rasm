@@ -167,9 +167,7 @@ struct MetalPipelineUnitTests {
         let texture = try #require(device.makeTexture(descriptor: descriptor))
         let mip = MTLRegionMake2D(0, 0, 4, 3)
         let pixels = (1...12).map { SIMD4<UInt8>(UInt8($0), 17, 29, 255) }
-        pixels.withUnsafeBytes { bytes in
-            unsafe texture.replace(region: mip, mipmapLevel: 1, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: 16)
-        }
+        pixels.withUnsafeBytes { bytes in unsafe texture.replace(region: mip, mipmapLevel: 1, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: 16) }
 
         expectNoDifference(try texture.texels(mipmapLevel: 1), pixels)
         let crop = MTLRegionMake2D(1, 1, 2, 2)
@@ -192,9 +190,7 @@ struct MetalPipelineUnitTests {
         let device = try MetalDevice.current
         let texture = try device.makeTexture(width: 1, height: 1) { _, _ in SIMD4<UInt8>(7, 132, 240, 255) }
         #expect(throws: TextureFixtureError.self) { try texture.texels(as: SIMD2<UInt16>.self) }
-        #expect(throws: TextureFixtureError.self) {
-            try device.makeTexture(width: 1, height: 1, pixelFormat: .r32Float) { _, _ in UInt32(0x3F80_0000) }
-        }
+        #expect(throws: TextureFixtureError.self) { try device.makeTexture(width: 1, height: 1, pixelFormat: .r32Float) { _, _ in UInt32(0x3F80_0000) } }
     }
 
     @Test func roundTripsSingleChannelIntegerTexels() throws {
@@ -546,9 +542,7 @@ struct MetalPipelineUnitTests {
             let readback: Comment = "\(pass) readback"
             try #require(fullImage, readback)
             let mismatch = pixels.indices.first { pixels[$0].maximumDifference(from: expected[$0]) > 2 }
-            if let mismatch {
-                #expect(pixels[mismatch] == expected[mismatch], "\(pass) first out-of-tolerance texel at (\(mismatch % width), \(mismatch / width))")
-            }
+            if let mismatch { #expect(pixels[mismatch] == expected[mismatch], "\(pass) first out-of-tolerance texel at (\(mismatch % width), \(mismatch / width))") }
         }
     }
 
@@ -642,8 +636,7 @@ struct MetalPipelineUnitTests {
         acquired.forEach(pool.release)
     }
 
-    @Test(.metal4("MetalFX spatial scaling", supporting: { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) }))
-    func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
+    @Test(.metal4("MetalFX spatial scaling", supporting: { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) })) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device)
         let descriptor = MTLFXSpatialScalerDescriptor()
@@ -679,10 +672,11 @@ struct MetalPipelineUnitTests {
         let completed = completion.error == nil
         try #require(completed)
         let pixels = try readback.texels()
-        let mismatch = pixels.enumerated().first { $0.element.maximumDifference(from: uniform) > 3 }
-        if let (index, actual) = mismatch {
-            #expect(actual == uniform, "First out-of-tolerance scaled texel at (\(index % readback.width), \(index / readback.width))")
+        let mismatch = pixels.firstIndex { $0.maximumDifference(from: uniform) > 3 }.map { index in
+            "First out-of-tolerance scaled texel at (\(index % readback.width), \(index / readback.width)) was \(pixels[index]), expected \(uniform)"
         }
+        let matched = mismatch == nil
+        #expect(matched)
     }
 }
 

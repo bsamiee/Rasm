@@ -29,6 +29,7 @@ def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evalua
     stage = tmp_path / "stage"
     stage.mkdir()
     merged = settled(build.staged(copy.deepcopy(ocio_config), stage))
+    assert (merged.getMajorVersion(), merged.getMinorVersion()) == (2, 5)
 
     clf_files = tuple(stage.glob("*.clf"))
     assert len(clf_files) == 1

@@ -1,7 +1,6 @@
 using System.Globalization;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
@@ -70,18 +69,18 @@ internal static class PicturePart {
         => Id(mode, sample).Fold(current, (held, id) => held.Edited(layer => Matches(mode, layer.Source), prior => prior.Match(
             Some: layer => {
                 Seq<Guid> ids = OwnerIds(layer.Source);
-                Seq<Guid> changed = ids.Contains(id) ? ids.Filter(owner => owner != id).Strict() : ids.Add(id);
+                Seq<Guid> changed = ids.Exists(owner => owner == id) ? ids.Filter(owner => owner != id).Strict() : ids.Add(id);
                 return Some(changed).Filter(static owners => !owners.IsEmpty).Map(owners => layer with { Source = OwnerSource(mode, owners) });
             },
             None: () => Some(new CoverageLayer(OwnerSource(mode, [id]))))));
 
     private static Option<Guid> Id(PartBy mode, FrameSample sample)
-        => mode.Map(material: sample.Material, @object: sample.Object, hue: None, light: None, distance: None, gradient: None);
+        => mode.Map(material: sample.Material, @object: sample.Object, light: None, distance: None, hue: None, gradient: None);
 
     private static bool Matches(PartBy mode, CoverageSource source)
         => mode.Map(material: source is CoverageSource.Materials, @object: source is CoverageSource.Objects,
-            hue: source is CoverageSource.Color, light: source is CoverageSource.Light light && light.Channel == EdgeChannel.Luma,
-            distance: source is CoverageSource.Distance, gradient: source is CoverageSource.Ramp);
+            light: source is CoverageSource.Light light && light.Channel == EdgeChannel.Luma,
+            distance: source is CoverageSource.Distance, hue: source is CoverageSource.Color, gradient: source is CoverageSource.Ramp);
 
     private static Seq<Guid> OwnerIds(CoverageSource source)
         => source switch {
@@ -106,19 +105,19 @@ internal static class PicturePart {
         QuantityFormat quantities = RhinoQuantities.Of(room.Document);
         (Widget, Option<PictureKind>) Isolated(Widget handles, bool dim = true)
             => (handles, Preview(room.Value, frame, effect.Id, effect.Where, dim));
-        return tool.By switch {
-            _ when !Available(room.Value, tool.By) => Isolated(Widget.Empty),
-            var mode when mode == PartBy.Hue => Coloring(room, frame, effect),
-            var mode when mode == PartBy.Gradient => Isolated(PartGradient(room, frame.Camera.Sheet, effect)),
-            var mode when mode == PartBy.Light => Isolated(LightBar(frame.Camera.Sheet, Seq(true, false)
+        return Available(room.Value, tool.By) ? tool.By.Switch<(Widget, Option<PictureKind>)>(
+            material: () => Picking(room, frame, tool.By, effect),
+            @object: () => Picking(room, frame, tool.By, effect),
+            light: () => Isolated(LightBar(frame.Camera.Sheet, Seq(true, false)
                 .Map(first => room.Of(PartLight(quantities.Culture, effect.Id, first))).Filter(static bound => bound.Value.IsSome))),
-            var mode when mode == PartBy.Distance => (from range in frame.DepthRange
-                                                      let start = (range.Near + range.Far) / 2d
-                                                      let layer = DistanceLayer(effect.Where, start)
-                                                      select Isolated(FloorLines(frame, room.Of(PartDistance(quantities.Culture, effect.Id, start)),
-                                                          (at, _) => PartDistanceText(quantities, layer, at)), dim: false)).IfNone(() => Isolated(Widget.Empty)),
-            _ => Picking(room, frame, tool.By, effect),
-        };
+            distance: () => (from range in frame.DepthRange
+                             let start = (range.Near + range.Far) / 2d
+                             let layer = DistanceLayer(effect.Where, start)
+                             select Isolated(FloorLines(frame, room.Of(PartDistance(quantities.Culture, effect.Id, start)),
+                                 (at, _) => PartDistanceText(quantities, layer, at)), dim: false)).IfNone(() => Isolated(Widget.Empty)),
+            hue: () => Coloring(room, frame, effect),
+            gradient: () => Isolated(PartGradient(room, frame.Camera.Sheet, effect)))
+            : Isolated(Widget.Empty);
     }
 
     private static (Widget Handles, Option<PictureKind> Picture) Coloring(WidgetState<DarkroomState> room, GradedFrame frame, Effect effect) {
@@ -139,14 +138,14 @@ internal static class PicturePart {
         => coverage.Layers.Find(static layer => layer.Source is CoverageSource.Color)
             .Bind(static layer => layer.Source is CoverageSource.Color color ? Some(color.Range) : None).Match(
                 Some: range => range.Around(rgb).Map(static next => new CoverageSource.Color(next)),
-                None: () => CoverageSource.Color.Hue(rgb, 1f / 8f, 1f / 24f)).ToOption()
+                None: () => CoverageSource.Color.Hue(rgb, width: 1f / 8f, feather: 1f / 24f)).ToOption()
             .Map(color => coverage.Edited(static layer => layer.Source is CoverageSource.Color, prior =>
                 Some(prior.IfNone(() => new CoverageLayer(color)) with { Source = color with { FromSource = true } })));
 
     private static Option<PictureKind> Preview(DarkroomState room, GradedFrame frame, Guid effect, Coverage coverage, bool dim = true)
         => Some<PictureKind>(coverage switch {
             { Layers.IsEmpty: true } => new PictureKind.Graded(room.EffectiveStack),
-            var supported when supported.Needs.Guides.ForAll(guide => frame.Channels.Contains(guide.Channel))
+            var supported when supported.Needs.Guides.ForAll(guide => frame.Channels.Exists(channel => channel == guide.Channel))
                 => new PictureKind.Isolated(room.EffectiveStack, supported, DimOutside: dim, s_outline) { Effect = Some(effect) },
             _ => new PictureKind.Graded(room.EffectiveStack),
         });
@@ -158,17 +157,17 @@ internal static class PicturePart {
         Widget press = DarkroomModel.PickSurface(room, frame, PartKey(effect.Id, mode), edit, (state, point) => frame.At(point)
             .Filter(sample => Id(mode, sample).IsSome)
             .Map(sample => state.Edited(effect.Id, live => live with { Where = Toggled(live.Where, mode, sample) })).IfNone(state));
-        return At(room).Match(
+        return At(room).Match<(Widget, Option<PictureKind>)>(
             Some: hit => {
                 DarkroomState current = room.Value;
                 Point3d at = frame.Camera.Sheet.PointAt((float)hit.Point.X, 1d - (float)hit.Point.Y);
                 Option<Guid> owner = Id(mode, hit.Sample);
                 bool shared = mode == PartBy.Material ? hit.Sample.SharedMaterialId : hit.Sample.SharedObjectId;
-                return owner.Match(
+                return owner.Match<(Widget, Option<PictureKind>)>(
                     Some: id => {
                         Coverage after = Toggled(mask, mode, hit.Sample);
                         Option<CoverageLayer> picking = mask.Layers.Find(layer => Matches(mode, layer.Source));
-                        bool selected = picking.Exists(layer => OwnerIds(layer.Source).Contains(id));
+                        bool selected = picking.Exists(layer => OwnerIds(layer.Source).Exists(ownerId => ownerId == id));
                         bool inverted = picking.Exists(static layer => layer.Inverted);
                         string action = DarkroomWords.Write(culture, (selected, inverted) switch {
                             (false, false) => "Part.AddOwner",
@@ -187,14 +186,12 @@ internal static class PicturePart {
             None: () => (press, Preview(room.Value, frame, effect.Id, mask)));
     }
 
-    private static Key PartKey(Guid effect, PartBy mode) => new Key.Named(mode.Name)
+    private static Key PartKey(Guid effect, PartBy mode) => new Key.Named(mode.ToString())
         .Under(new Key.Named(nameof(PictureTool.Part))).Under(DarkroomInterface.KeyOf(effect));
 
     internal static Widget PickCaption(string action, string detail, Point3d at) {
         Readout heading = ((Readout)action).Weighted(Rhino.DocObjects.Font.FontWeight.Semibold);
-        Readout plate = detail.Length is 0 ? heading : heading + (Readout)$"
-{ detail}
-        ";
+        Readout plate = detail.Length is 0 ? heading : heading + (Readout)$"\n{detail}";
         return new WidgetPart(new Primitive.Grip(at) { Marker = GripUserInterfaceObjectShape.Circle }) { Role = WidgetRole.Handle }
             + new WidgetPart(new Primitive.Label(plate, at) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
     }
@@ -215,8 +212,8 @@ internal static class PicturePart {
         CoverageLayer light = LightLayer(effect.Where);
         Seq<Row<DarkroomState>> modes = toSeq(PartBy.Items).Filter(mode => Available(room, mode))
             .Map(Row<DarkroomState> (mode) => Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture,
-                mode.Map(material: "Part.Material", @object: "Part.Object", hue: "Part.Hue", light: "Pill.Light",
-                    distance: "Pill.Distance", gradient: "Part.Gradient")), state => DarkroomState.Write(state.Document, view =>
+                mode.Map(material: "Part.Material", @object: "Part.Object", light: "Pill.Light",
+                    distance: "Pill.Distance", hue: "Part.Hue", gradient: "Part.Gradient")), state => DarkroomState.Write(state.Document, view =>
                         view.Held<PictureTool.Part>().Exists(active => active.Effect == tool.Effect)
                             ? view with { Preview = None, Tool = Some<PictureTool>(tool with { By = mode }) } : view)) with {
                 Emphasis = mode == tool.By ? Emphasis.Primary : Emphasis.Standard,
@@ -325,7 +322,7 @@ internal static class PicturePart {
         => room.Picture.Frame.Exists(frame => mode.Map(
             material: frame.CanIdentify(GuideRole.MaterialId),
             @object: frame.CanIdentify(GuideRole.ObjectId),
-            hue: true, light: true, distance: frame.DepthRange.IsSome, gradient: true));
+            light: true, distance: frame.DepthRange.IsSome, hue: true, gradient: true));
 
     private static bool IsBand(LevelRange range) => float.IsFinite(range.Low) && float.IsFinite(range.High);
 
@@ -627,6 +624,7 @@ internal static class PicturePart {
             Fraction response = layer.Response.At(value);
             return layer.Inverted ? Fraction.Clamped(1f - (float)response) : response;
         }
+
         Fraction first = Kept(Fraction.MinValue);
         Fraction last = Kept(Fraction.MaxValue);
         QuantityFormat format = RhinoQuantities.Of(room.Document);
@@ -863,11 +861,11 @@ internal static class PicturePart {
         CameraView camera = frame.Camera;
         LengthUnit unit = camera.Unit;
         double unitsPerMeter = Quantities.As(UnitsNet.Length.FromMeters(1d), unit);
-        double minimum = 0d;
-        double farthest = span.Value.Map(pair => Quantities.As(pair.Far, unit)).Filter(double.IsFinite).IfNone(minimum);
+        const double Minimum = 0d;
+        double farthest = span.Value.Map(pair => Quantities.As(pair.Far, unit)).Filter(double.IsFinite).IfNone(Minimum);
         double maximum = double.Max(farthest + unitsPerMeter, frame.DepthRange.Map(pair => Quantities.As(pair.Far, unit)).IfNone(camera.Window.Far));
         Seq<bool> ends = span.Value.Exists(static pair => pair.Near != pair.Far) ? [true, false] : [true];
-        return Monoid.combine(ends.Map(first => (Widget)FloorLine(camera, span, label, first, (minimum, maximum))));
+        return Monoid.combine(ends.Map(first => (Widget)FloorLine(camera, span, label, first, (Minimum, maximum))));
     }
 
     private static Handle FloorLine(CameraView camera, Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, Func<UnitsNet.Length, bool, string> label, bool first,
@@ -937,15 +935,16 @@ internal static class PicturePart {
             .IfNone(() => new CoverageLayer(DistanceEdge(start)));
 
     private static Property<DarkroomState, (UnitsNet.Length Near, UnitsNet.Length Far)> PartDistance(CultureInfo culture, Guid id, UnitsNet.Length start)
-        => EffectValue(id, new Key.Named(nameof(CoverageSource.Distance)).Under(new Key.Named(nameof(PictureTool.Part))), DarkroomWords.Write(culture, "Pill.Distance"), s_distance,
+        => EffectValue<(UnitsNet.Length Near, UnitsNet.Length Far)>(id, new Key.Named(nameof(CoverageSource.Distance)).Under(new Key.Named(nameof(PictureTool.Part))),
+            DarkroomWords.Write(culture, "Pill.Distance"), s_distance,
             effect => {
-                var ends = DistanceEnds(DistanceLayer(effect.Where, start));
-                return Some(IsDistanceEdge(ends.Near, ends.Far) ? (ends.Near, ends.Near) : ends);
+                (UnitsNet.Length near, UnitsNet.Length far) = DistanceEnds(DistanceLayer(effect.Where, start));
+                return Some((Near: near, Far: IsDistanceEdge(near, far) ? near : far));
             },
             (effect, pair) => {
                 CoverageLayer layer = DistanceLayer(effect.Where, start);
-                var ends = DistanceEnds(layer);
-                bool edge = IsDistanceEdge(ends.Near, ends.Far);
+                (UnitsNet.Length near, UnitsNet.Length far) = DistanceEnds(layer);
+                bool edge = IsDistanceEdge(near, far);
                 return effect with { Where = SetMaskLayer(effect.Where, edge ? layer with { Source = DistanceEdge(pair.Near) } : DistanceEnded(layer, pair)) };
             });
 

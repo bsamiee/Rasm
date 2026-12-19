@@ -71,13 +71,18 @@ public sealed partial class DataReason : IFaultReason {
         };
 
     internal static bool IsPermanentError(Error error)
-        => Any(error, static _ => true) ? !Any(error, static reason => reason.IsRetryable) : HasPermanentException(error);
+        => Any(error, static _ => true)
+            ? !Any(error, static reason => reason.IsRetryable)
+            : IsPermanentNonFault(error);
 
-    private static bool HasPermanentException(Error error)
+    private static bool IsPermanentNonFault(Error error)
         => error switch {
-            ManyErrors group => group.Errors.Exists(HasPermanentException),
-            _ => error.Exception.Exists(static ex => ex is ArgumentException or NotSupportedException or UnauthorizedAccessException or FormatException
-                or InvalidDataException or ObjectDisposedException),
+            ManyErrors group => !group.Errors.IsEmpty && group.Errors.Exists(IsPermanentNonFault),
+            Fault<DataReason> => false,
+            _ => error.Is(Errors.Closed)
+                || (error.IsExpected && !error.Is(Errors.TimedOut) && !error.Is(Errors.Cancelled))
+                || error.Exception.Exists(static ex => ex is ArgumentException or NotSupportedException or UnauthorizedAccessException or FormatException
+                    or InvalidDataException or ObjectDisposedException),
         };
 
     internal static string TelemetryReason(Error error)

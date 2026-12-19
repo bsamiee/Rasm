@@ -156,8 +156,8 @@ internal sealed partial class ArchRail {
                    select toSeq(Enumerable.Range(0, _count)).Map(bay => Stride(_pier) * bay)
                        .Map(foot => new Line(curve.PointAt(stations[foot]), curve.PointAt(stations[foot + 1]))).Strict();
 
-            return from valid in Fault.Unless(span is > RhinoMath.ZeroTolerance and < double.PositiveInfinity, ArchReason.Degenerate, span)
-                   from bays in _count is 1
+            return Fault.Unless(span is > RhinoMath.ZeroTolerance and < double.PositiveInfinity, ArchReason.Degenerate, span)
+                .Bind(_ => _count is 1
                        ? Fault.Unless(double.Abs(span - _ends.Length) <= span * RhinoMath.SqrtEpsilon, ArchReason.CurveShort, span).Map(_ => Seq(_ends))
                        : _circle.Match(
                            Some: circle => from width in Angle(span, circle)
@@ -166,8 +166,7 @@ internal sealed partial class ArchRail {
                                            select row,
                            None: () => _straight
                                ? Distributed(span, _pier, _ends.Length, distance => _ends.PointAt(distance / _ends.Length))
-                               : _rail.Read(Walk))
-                   select bays;
+                               : _rail.Read(Walk)));
         }
 
         private Fin<Seq<Line>> Distributed(double width, double gap, double reach, Func<double, Point3d> point)
@@ -323,7 +322,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                 Seq<System.Numerics.Complex> line = key.Shape.Profile.Line.Sampled();
                 System.Numerics.Complex floor = new(0d, key.Floor);
                 return key.Floor < 0d ? (Strokes.Foot + floor).Cons(line).Add(floor - Strokes.Foot) : line;
-            })))).Value;
+            }))))).Value;
 
     public Point3d At(System.Numerics.Complex at) => Facing.PointAt(at.Real * Length, at.Imaginary * Length);
 
@@ -383,7 +382,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                    ArchReason.KeystoneWide, (ring.KeyWidth, ring.KeyProjection))
                from slope in Fault.Unless(Shape.Type.Focus.IsNone || ring.Slope is > 0d and < double.Pi / 2d, ArchReason.AbutmentFlat, ring.Slope)
                from gap in Fault.Unless(ring.Joint is >= 0d and < double.PositiveInfinity, ArchReason.JointsWide, ring.Joint)
-               from pier in Fault.Unless(Row.Bays == 1 || Pier >= 2d * ring.Foot, ArchReason.RingsOverlap, Pier)
+               from pier in Fault.Unless(Row.Bays is 1 || Pier >= 2d * ring.Foot, ArchReason.RingsOverlap, Pier)
                let section = SectionOf(ring)
                from beds in Fault.Unless(section.Stones.ForAll(stone => stone.To > stone.From), ArchReason.JointsWide, ring.Joint)
                select section.Ring.Projection == ring.Projection ? ring : ring with { Projection = section.Ring.Projection };
@@ -392,30 +391,30 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     // --- [CHANGES]
 
     public Fin<Arch> Deepened(double depth)
-        => from valid in Fault.Unless(double.IsFinite(depth) && double.Abs(depth) > RhinoMath.ZeroTolerance, ArchReason.DepthClosed, depth)
-           from accepted in (this with {
+        => Fault.Unless(double.IsFinite(depth) && double.Abs(depth) > RhinoMath.ZeroTolerance, ArchReason.DepthClosed, depth)
+           .Bind(_ => (this with {
                OutwardDepth = OutwardDepth != (depth < 0d),
                Ring = Ring.Map(ring => ring with { Depth = double.Abs(depth) }),
-           }).Accepted()
-           select accepted;
+           }).Accepted());
 
     public Fin<Arch> Rowed(ArchRow row) {
         Arch next = this with { Row = row };
         return Fault.Unless(row.Bays > 0, ArchReason.NoArch, row.Bays)
-            .Bind(_ => Fault.Unless(row.Bays <= next.RowCapacity, ArchReason.TooManyBays, row.Bays)).Bind(valid => row.Rail.Match(
+            .Bind(_ => Fault.Unless(row.Bays <= next.RowCapacity, ArchReason.TooManyBays, row.Bays)).Bind(valid => row.Rail.Match<Fin<Arch>>(
             Some: rail => from division in ArchRail.Division.On(rail, next.Pier, row.Bays)
                           from bays in division.Span().Bind(division.Bays)
                           from placed in Span.Along(bays[0])
                           select next with { Span = placed, Wall = placed.Frame.Equals(Span.Frame) ? Wall : None },
-            None: () => Fin.Succ(next))).Bind(static held => held.Accepted());
+            None: () => next)).Bind(static held => held.Accepted());
     }
 
     public Fin<Arch> Moved(Transform motion) => motion.IsIdentity ? this :
         from frame in FrameChange.Of(Span.Frame, motion).MapFail(inner => Fault.Of(
-            inner is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Unsupported ? ArchReason.ShapeChanged : ArchReason.Degenerate, motion, inner: inner))
+            inner.FoldM(static leaf => Seq(leaf is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Unsupported)).As().Exists(static unsupported => unsupported)
+                ? ArchReason.ShapeChanged : ArchReason.Degenerate, motion, inner: inner))
         let scale = frame.Scale
         let through = double.Abs(scale.Z)
-        from arcade in Fault.Unless(Row.Rail.IsNone || Row.Bays == 1 || (SameScale(scale.X, scale.Y) && SameScale(scale.X, through)),
+        from arcade in Fault.Unless(Row.Rail.IsNone || Row.Bays is 1 || (SameScale(scale.X, scale.Y) && SameScale(scale.X, through)),
             ArchReason.ShapeChanged, motion)
         from shape in Stretched(scale.Y / scale.X)
         from span in ArchSpan.Validated(motion * Span.Start, motion * Span.End, frame.Frame.ZAxis)
@@ -434,14 +433,14 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         }).Accepted()
         select accepted;
 
-    private Fin<ArchShape> Stretched(double ratio)
-        => (SameScale(ratio, 1d), Ring.IsSome, Shape.Type) switch {
-            (true, _, _) => Shape,
-            (_, false, var type) when type == ArchType.Flat || (type == ArchType.CamberedJack && Shape.Rise == 0d) => Shape,
-            (_, false, var type) when type == ArchType.Elliptical || type == ArchType.Parabolic || type == ArchType.Semicircular =>
-                Conic(type == ArchType.Semicircular ? ArchType.Elliptical : type, Shape.Rise * ratio),
-            _ => Fault.Of(ArchReason.ShapeChanged, ratio),
-        };
+    private Fin<ArchShape> Stretched(double ratio) {
+        ArchType type = Shape.Type;
+        bool level = type == ArchType.Flat || (type == ArchType.CamberedJack && Shape.Rise is 0d);
+        return SameScale(ratio, 1d) || (Ring.IsNone && level) ? Shape
+            : Ring.IsNone && (type == ArchType.Elliptical || type == ArchType.Parabolic || type == ArchType.Semicircular)
+                ? Conic(type == ArchType.Semicircular ? ArchType.Elliptical : type, Shape.Rise * ratio)
+                : Fault.Of(ArchReason.ShapeChanged, ratio);
+    }
 
     private Fin<ArchShape> Conic(ArchType type, double rise)
         => Fault.Unless(double.IsFinite(rise), ArchReason.ShapeChanged, rise)
@@ -535,7 +534,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
     public ArchState With(Arch arch) => this with { Arch = arch, Menu = None };
 
     public Fin<ArchState> Fitted(Arch arch)
-        => (arch.Row.Rail.IsSome && (arch.Length, arch.Pier) != (Span, Pier) ? arch.Rowed(arch.Row) : Fin.Succ(arch))
+        => (arch.Row.Rail.IsSome && (arch.Length, arch.Pier) != (Span, Pier) ? arch.Rowed(arch.Row) : arch)
             .Bind(held => (Draft.IsNone && (!held.Span.Frame.Equals(Arch.Span.Frame) || held.Up != Arch.Up || held.Inward != Arch.Inward)
                 ? held with { Wall = None } : held).Accepted()).Map(With);
 
@@ -606,6 +605,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
             Line baseline = new(other.Span.Start, other.Span.End);
             return baseline.ClosestPoint(at, limitToFiniteSegment: true).DistanceToSquared(at);
         }
+
         return toSeq(all.Choose(other => Optional(other.Stood.MinBy(Distance))).OrderBy(Distance).Take(4)).Strict();
     }
 

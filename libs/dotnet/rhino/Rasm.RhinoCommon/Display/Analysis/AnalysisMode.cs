@@ -137,7 +137,7 @@ public record AnalysisMode(Guid Id) {
         => (target switch {
             ObjectTarget.Ids { Values: var ids } => IO.lift(() => ids.Distinct().Fold(
                 (Found: Seq<RhinoObject>(), Missing: Seq<Guid>()),
-                (state, id) => doc.Objects.FindId(id) is { } found
+                (state, id) => doc.Objects.FindId(id) is { IsDeleted: false } found
                     ? (state.Found.Add(found), state.Missing)
                     : (state.Found, state.Missing.Add(id)))),
             _ => target.In(doc).Map(static found => (Found: found, Missing: Seq<Guid>())),
@@ -160,7 +160,7 @@ public record AnalysisMode(Guid Id) {
         IO<Unit> Disable(RhinoDoc open, Activation held)
             => from mode in Calls.Of(() => VisualAnalysisMode.Find(Id))
                from changed in IO.lift(() => held.Result.Changed.Aggregate(seed: false, (any, item) =>
-                   (open.Objects.FindId(item.ObjectId) is { } current
+                   (open.Objects.FindId(item.ObjectId) is { IsDeleted: false } current
                    && current.Document?.RuntimeSerialNumber == serial
                    && current.InVisualAnalysisMode(mode)
                    && current.EnableVisualAnalysisMode(mode, enable: false)) || any))
@@ -192,9 +192,11 @@ public record AnalysisMode(Guid Id) {
         return Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode =>
             IO.lift(() => toSeq(objects.DistinctBy(static obj => obj.Id)).Fold(
                 (Changed: Seq<AnalysisObjectId>(), Unchanged: Seq<AnalysisObjectId>(), Unsupported: Seq<AnalysisObjectId>(), Missing: missingIds),
-                (state, obj) => obj.Document?.RuntimeSerialNumber != serial
+                (state, obj) => obj.IsDeleted || obj.Document?.RuntimeSerialNumber != serial
                     ? state with { Missing = state.Missing.Add(obj.Id) }
-                    : (Identity: AnalysisObjectId.Of(doc, obj), Supported: supportedKinds.ForAll(kinds => (obj.ObjectType & kinds) is not ObjectType.None) && mode.ObjectSupportsAnalysisMode(obj)) switch {
+                    : (
+                        Identity: AnalysisObjectId.Of(doc, obj),
+                        Supported: supportedKinds.ForAll(kinds => (obj.ObjectType & kinds) is not ObjectType.None) && mode.ObjectSupportsAnalysisMode(obj)) switch {
                         (var identity, false) => state with { Unsupported = state.Unsupported.Add(identity) },
                         (var identity, true) => enabled(obj) switch {
                             var wanted when obj.InVisualAnalysisMode(mode) == wanted => state with { Unchanged = state.Unchanged.Add(identity) },
@@ -259,11 +261,15 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
                     ? Settings.Read.Map(live => _leases.Value.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied)))
                     : IO.pure(value: false)).OnMainThread,
                 next => IO.lift(() => handle.Alive.Value).Bind(alive => alive
-                    ? Settings.Read.Bind(live => {
-                        bool owns = _leases.Value.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied));
-                        return when(owns, WriteAndRead(live, next).Bind(applied =>
-                            _leases.Exchange(held => held.Map(entry => ReferenceEquals(entry.Owner, handle) ? entry with { Applied = applied } : entry).Strict()).Map(unit))).As().Map(_ => owns);
-                    })
+                    ? Settings.Read.Bind(live =>
+                        _leases.ValueIO.Map(held => held.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied)))
+                            .Bind(owns => !owns
+                                ? IO.pure(value: false)
+                                : WriteAndRead(live, next).Bind(applied =>
+                                    _leases.Exchange(held => held.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied))
+                                        ? held.Map(entry => ReferenceEquals(entry.Owner, handle) ? entry with { Applied = applied } : entry).Strict()
+                                        : held)
+                                        .Map(prior => prior.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied))))))
                     : IO.pure(value: false)).OnMainThread,
                 next => IO.lift(() => Fault.Unless(handle.Alive.Value, RhinoReason.Unavailable, Id)).Bind(_ =>
                     from live in Settings.Read

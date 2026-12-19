@@ -63,10 +63,17 @@ public closed record InputEvent {
         public Composed(string marked, int caret) : this(new TextSelection(marked, caret, caret)) { }
 
         public Option<(int Start, int End)> Replaced { get; init; }
+        public Option<Key> Field { get; init; }
+        public Option<int> Revision { get; init; }
+        public Seq<ImeClause> Clauses { get; init; }
+        public Option<CaretAffinity> Affinity { get; init; }
     }
 
     public sealed record Inserted(string Text) : InputEvent {
         public Option<(int Start, int End)> Replaced { get; init; }
+        public Option<Key> Field { get; init; }
+        public Option<int> Revision { get; init; }
+        public bool Unmark { get; init; }
     }
 
     public sealed record Unfocused : InputEvent;
@@ -75,7 +82,11 @@ public closed record InputEvent {
 
     public sealed record ScrollPosition(Key Element, Fraction Position) : InputEvent;
 
-    public sealed record Assign(Key Element, double Value) : InputEvent;
+    public sealed record Assign(Key Element, double Value) : InputEvent {
+        public Assign(Key element, string text) : this(element, double.NaN) => Text = Some(text);
+
+        public Option<string> Text { get; init; }
+    }
 
     public sealed record Drop(EditPhase Phase, SKPoint At, Transfer Transfer) : InputEvent;
 
@@ -86,9 +97,32 @@ public closed record InputEvent {
     public sealed record Picked(Key Field, Option<string> Path) : InputEvent;
 }
 
+public sealed record TextCaret(SKRect Primary, Option<SKRect> Secondary, int Line, bool IsRtl, float Baseline);
+
+public sealed record TextPointHit(int Offset, bool Trailing, CaretAffinity Affinity, int Line, bool IsInside);
+
+public sealed record TextGeometry {
+    public required Func<int, int, Seq<SKRect>> SelectionRects { get; init; }
+    public required Func<int, int, SKRect> FirstVisualLine { get; init; }
+    public required Func<int, CaretAffinity, TextCaret> CaretAt { get; init; }
+    public required Func<SKPoint, TextPointHit> HitTest { get; init; }
+    public required Func<SKPoint, Option<int>> CharacterIndexAt { get; init; }
+    public required Func<int, (int Start, int End)> LineRange { get; init; }
+    public required Func<int, (int Start, int End)> WordRange { get; init; }
+}
+
 public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, TextRules Rules) {
     public required Func<int, int, SKRect> Bounds { get; init; }
+    public int Revision { get; init; }
+    public Option<TextGeometry> Geometry { get; init; }
+    public bool ReadOnly { get; init; }
+    public bool CanUndo { get; init; }
+    public bool CanRedo { get; init; }
+    public Option<Error> Refused { get; init; }
+    internal Option<TextEditorState> Editor { get; init; }
     internal IO<Unit> Cancelled { get; init; } = unitIO;
+    internal IO<Unit> Settled { get; init; } = unitIO;
+    internal bool PreserveOnBlur { get; init; }
 }
 
 [SmartEnum]

@@ -12,7 +12,7 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.comparison import Comparison, Metric, Severity, Threshold
+from rasm.imaging.analysis.comparison import box_ssim, Comparison, DifferencePlate, Metric, Severity, Threshold
 from rasm.imaging.color.processors import DisplayView
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -113,6 +113,30 @@ def test_tiny_plane_omits_ssim_and_thresholds_grade_error_and_similarity_metrics
     assert ssim_bar.graded({}) is Severity.UNMEASURED
     assert compared.severity(()) is Severity.PASS
     assert compared.severity((ssim_bar, rms_bar)) is Severity.REFUSE
+
+
+def test_difference_plate_centers_around_half_gray_with_fixed_and_auto_gain() -> None:
+    """DifferencePlate maps equal pixels to 0.5 gray and scales signed deltas symmetrically under fixed or quantile auto-gain."""
+    before = numpy.full((4, 4, 4), (0.3, 0.3, 0.3, 1.0), dtype=numpy.float32)
+    after = before.copy()
+    after[1, 2, 0] = 0.55
+    after[2, 1, 2] = 0.05
+
+    fixed = settled(DifferencePlate.of(before, after, gain=2.0))
+    assert fixed.gain == pytest.approx(2.0)
+    assert fixed.plane[0, 0, 0] == pytest.approx(0.5, abs=1e-6)
+    assert fixed.plane[1, 2, 0] == pytest.approx(1.0, abs=1e-6)
+    assert fixed.plane[2, 1, 2] == pytest.approx(0.0, abs=1e-6)
+    numpy.testing.assert_array_equal(fixed.plane[..., 3], before[..., 3])
+
+    auto = settled(DifferencePlate.of(before, after))
+    (reach,) = auto.reach.to_list()
+    assert reach.peak == pytest.approx(0.25, abs=1e-6)
+    assert auto.gain == pytest.approx(reach.gain)
+
+    gray_score, gray_map = box_ssim(before[..., 0], after[..., 0], data_range=1.0, win_size=3)
+    assert gray_map.shape == (4, 4)
+    assert 0.0 < gray_score < 1.0
 
 
 # --- [MEMORY]

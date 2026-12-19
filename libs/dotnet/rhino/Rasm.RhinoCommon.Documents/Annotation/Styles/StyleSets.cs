@@ -2,6 +2,7 @@ using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.Data.Files;
 using Rasm.Drafting;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -17,26 +18,7 @@ namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 public sealed record StyleSpec {
     private static readonly HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>> s_readers
         = HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>>(
-        (".3dm", static (doc, path) =>
-            from read in Scopes.Acquired(new ArchiveSource.Located(path) {
-                Filter = Some((Tables: File3dm.TableTypeFilter.SectionStyle | File3dm.TableTypeFilter.Hatchpattern | File3dm.TableTypeFilter.Linetype, Objects: File3dm.ObjectTypeFilter.None)),
-            }.Opened, static read => IO.lift(read.Model.Dispose))
-            let styles = Conversions.Rows(read.Model.AllSectionStyles)
-            let hatches = toHashSet(styles.Choose(static style => Conversions.Present(style.HatchIndex)))
-            let boundaries = toHashSet(styles.Choose(static style => Conversions.Present(style.BoundaryLinetypeIndex)))
-            let patterns = Conversions.Rows(read.Model.AllHatchPatterns).Filter(row => hatches.Contains(row.Index)).Strict()
-            let lines = Conversions.Rows(read.Model.AllLinetypes).Filter(row => boundaries.Contains(row.Index)).Strict()
-            let fills = toHashMap(patterns.Map(static row => (row.Index, row.Name)))
-            let strokes = toHashMap(lines.Map(static row => (row.Index, row.Name)))
-            from sections in IO.lift(styles.Traverse(style =>
-                (Reference<HatchPattern>(style, style.HatchIndex, fills).Map(found => found.Map(pattern => Styles.SectionStyles.SetHatch(doc, pattern))),
-                 Reference<Linetype>(style, style.BoundaryLinetypeIndex, strokes).Map(found => found.Map(line => Styles.SectionStyles.SetBoundary(doc, new LinetypeRef.Row(line)))))
-                .Apply((hatch, boundary) => new RowSpec<SectionStyle>(style.Name, Styles.SectionStyles.Table.Copied(style).Edits + hatch.ToSeq() + boundary.ToSeq())).As()).As())
-            select new StyleSpec {
-                HatchPatterns = patterns.Map(Styles.HatchPatterns.Table.Copied).Strict(),
-                Linetypes = lines.Map(Styles.Linetypes.Table.Copied).Strict(),
-                SectionStyles = sections,
-            }),
+        (".3dm", ReadArchive),
         (".pat", static (_, path) =>
             Scopes.Acquired(Calls.Many(() => HatchPattern.ReadFromFile(path.To(), quiet: true)))
                 .Map(static rows => new StyleSpec { HatchPatterns = rows.Map(Styles.HatchPatterns.Table.Copied).Strict() })),
@@ -79,6 +61,60 @@ public sealed record StyleSpec {
         => IO.lift(file.Extension.Bind(static extension => s_readers.Find(extension.To())).ToFin(Fault.Of(RhinoReason.Unsupported, file)))
             .Bind(read => read(doc, file)).OnMainThread;
 
+    private static IO<StyleSpec> ReadArchive(RhinoDoc doc, FilePath path)
+        => Scopes.Acquired(
+            Archives.Use(new ArchiveSource.Located(path) {
+                Filter = Some((
+                    Tables: File3dm.TableTypeFilter.SectionStyle | File3dm.TableTypeFilter.Hatchpattern | File3dm.TableTypeFilter.Linetype | File3dm.TableTypeFilter.Dimstyle,
+                    Objects: File3dm.ObjectTypeFilter.None)),
+            }, read => IO.lift(() => Materialize(doc, read.Model))),
+            static bundle => IO.lift(() => Calls.Disposed(bundle.Owned)))
+            .Map(static bundle => bundle.Spec);
+
+    private static Fin<(StyleSpec Spec, Seq<ModelComponent> Owned)> Materialize(RhinoDoc doc, File3dm model) {
+        Seq<HatchPattern> sourcePatterns = Conversions.Rows(model.AllHatchPatterns).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
+        Seq<Linetype> sourceLines = Conversions.Rows(model.AllLinetypes).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
+        Seq<SectionStyle> sourceSections = Conversions.Rows(model.AllSectionStyles).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
+        Seq<DimensionStyle> sourceDims = Conversions.Rows(model.AllDimStyles).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
+        HashMap<int, string> fills = toHashMap(sourcePatterns.Filter(static row => row.Index >= 0).Map(static row => (row.Index, row.Name)));
+        HashMap<int, string> strokes = toHashMap(sourceLines.Filter(static row => row.Index >= 0).Map(static row => (row.Index, row.Name)));
+        HashMap<Guid, string> dimNames = toHashMap(sourceDims.Map(static row => (row.Id, row.Name)));
+        Seq<HatchPattern> patterns = sourcePatterns.Map(static row => new HatchPattern(row)).Strict();
+        Seq<Linetype> lines = sourceLines.Map(static row => new Linetype(row)).Strict();
+        Seq<SectionStyle> sections = sourceSections.Map(static row => new SectionStyle(row)).Strict();
+        Seq<DimensionStyle> dims = sourceDims.Map(static row => row.Duplicate()).Strict();
+        Seq<ModelComponent> owned = [.. patterns, .. lines, .. sections, .. dims];
+        return sections.Traverse(style =>
+            (Reference<HatchPattern>(style, style.HatchIndex, fills).Map(found => found.Map(pattern => Styles.SectionStyles.SetHatch(doc, pattern))),
+             BoundaryReference(doc, style, strokes))
+            .Apply((hatch, boundary) => new RowSpec<SectionStyle>(style.Name, Styles.SectionStyles.Table.Copied(style).Edits + hatch.ToSeq() + boundary.ToSeq())).As()).As()
+            .Map(sectionSpecs => (new StyleSpec {
+                HatchPatterns = patterns.Map(Styles.HatchPatterns.Table.Copied).Strict(),
+                Linetypes = lines.Map(Styles.Linetypes.Table.Copied).Strict(),
+                SectionStyles = sectionSpecs,
+                DimensionStyles = dims.Map(dim => {
+                    Option<string> parentName = Conversions.Present(dim.ParentId).Bind(dimNames.Find);
+                    Step<DimensionStyle> parentLink = parentName.Match(
+                        Some: name => Step.Write<DimensionStyle>(staged => Styles.DimensionStyles.Table.Find(doc, new ComponentRef<DimensionStyle>.ByName(name))
+                            .Bind(parent => IO.lift(() => { staged.ParentId = parent.Id; }))),
+                        None: static () => Step.Set<DimensionStyle, Guid>(static staged => staged.ParentId, static (staged, id) => staged.ParentId = id, Guid.Empty));
+                    return new DimensionStyleSpec(dim.Name, Styles.DimensionStyles.Table.Copied(dim).Edits.Add(parentLink)) {
+                        Source = parentName.Map<ComponentRef<DimensionStyle>>(static name => new ComponentRef<DimensionStyle>.ByName(name)),
+                    };
+                }).Strict(),
+            }, owned))
+            .MapFail(error => Calls.Disposed(owned).Return(error));
+    }
+
+    private static Fin<Option<Step<SectionStyle>>> BoundaryReference(RhinoDoc doc, SectionStyle style, HashMap<int, string> strokes) {
+        using Linetype? custom = style.GetBoundaryLinetype();
+        return custom is not null
+            ? Option<Step<SectionStyle>>.None
+            : style.BoundaryLinetypeIndex < 0 && style.BoundaryLinetypeIndex != RhinoMath.UnsetIntIndex
+                ? LinetypeRef.FromHost(style.BoundaryLinetypeIndex).Map(builtIn => Styles.SectionStyles.SetBoundary(doc, builtIn))
+                : Reference<Linetype>(style, style.BoundaryLinetypeIndex, strokes).Map(found => found.Map(line => Styles.SectionStyles.SetBoundary(doc, new LinetypeRef.Row(line))));
+    }
+
     private static Fin<Option<ComponentRef<T>>> Reference<T>(SectionStyle style, int index, HashMap<int, string> names) where T : ModelComponent
         => Conversions.Present(index).Traverse(key => names.Find(key).Map<ComponentRef<T>>(static name => new ComponentRef<T>.ByName(name))
             .ToFin(Fault.Of(RhinoReason.Missing, (style.Name, typeof(T), key)))).As();
@@ -107,7 +143,8 @@ public static class StyleSets {
            select new StylePlan(hatchPatterns, linetypes, sectionStyles, dimensionStyles);
 
     public static IO<RowChanges> Reconcile(RhinoDoc doc, StyleSpec spec, Option<IO<Unit>> reassign = default)
-        => (from plan in Plan(doc, spec)
+        => Commits.Commit(doc, nameof(Reconcile),
+            from plan in Plan(doc, spec)
             let tables = Seq(
                 Steps(doc, HatchPatterns.Table, plan.HatchPatterns),
                 Steps(doc, Linetypes.Table, plan.Linetypes),
@@ -121,7 +158,8 @@ public static class StyleSets {
                     reassign)
                 .Somes().MapM(static step => step)
             from removed in tables.Rev().MapM(static table => table.Removals)
-            select RowChanges.All(written + removed)).OnMainThread;
+            select RowChanges.All(written + removed),
+            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     private static (IO<RowChanges> Writes, IO<RowChanges> Removals) Steps<T>(RhinoDoc doc, Table<T> table, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent {
         (Seq<RowPlan<T, RowSpec<T>>> removals, Seq<RowPlan<T, RowSpec<T>>> writes) = plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove);

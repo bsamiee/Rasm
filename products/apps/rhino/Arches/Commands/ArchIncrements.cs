@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rhino;
 

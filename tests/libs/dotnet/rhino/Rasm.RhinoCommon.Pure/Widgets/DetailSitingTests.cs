@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Widgets;
+using Rhino.Geometry;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Widgets;

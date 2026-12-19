@@ -237,12 +237,20 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                     return report ? Mapped() : new SubDEditResult(staged, [], new SubDCorrespondence.Exact([]));
 
                     SubDEditResult Mapped() {
-                        Seq<ComponentIndex> added = bridges.Filter(edge => !existingEdges.Contains(edge.Id))
-                            .Map(static edge => edge.ComponentIndex()) + rungs.Map(static rung => rung.Face.ComponentIndex());
-                        Seq<(ComponentIndex Source, ComponentIndex Target)> pairs = rungs
-                            .Bind(static rung => Seq((rung.From.ComponentIndex(), rung.Face.ComponentIndex()), (rung.To.ComponentIndex(), rung.Face.ComponentIndex())))
-                            .Strict();
-                        return new SubDEditResult(staged, added.Strict(), new SubDCorrespondence.Exact(pairs));
+                        Seq<SubDEdge> addedBridges = bridges.Filter(edge => !existingEdges.Contains(edge.Id)).Strict();
+                        HashSet<uint> addedBridgeIds = toHashSet(addedBridges.Map(static edge => edge.Id));
+                        Seq<ComponentIndex> added = (addedBridges.Map(static edge => edge.ComponentIndex()) + rungs.Map(static rung => rung.Face.ComponentIndex())).Strict();
+                        Seq<(ComponentIndex Source, ComponentIndex Target)> facePairs = rungs
+                            .Bind(static rung => Seq((rung.From.ComponentIndex(), rung.Face.ComponentIndex()), (rung.To.ComponentIndex(), rung.Face.ComponentIndex())));
+                        Seq<(ComponentIndex Source, ComponentIndex Target)> edgePairs = toSeq(rungs
+                            .Bind(rung => (addedBridgeIds.Contains(rung.Up.Id)
+                                    ? Seq((rung.From.RelativeVertexTo.ComponentIndex(), rung.Up.ComponentIndex()), (rung.To.RelativeVertexFrom.ComponentIndex(), rung.Up.ComponentIndex()))
+                                    : Seq<(ComponentIndex, ComponentIndex)>())
+                                + (addedBridgeIds.Contains(rung.Down.Id)
+                                    ? Seq((rung.To.RelativeVertexTo.ComponentIndex(), rung.Down.ComponentIndex()), (rung.From.RelativeVertexFrom.ComponentIndex(), rung.Down.ComponentIndex()))
+                                    : Seq<(ComponentIndex, ComponentIndex)>()))
+                            .Distinct());
+                        return new SubDEditResult(staged, added, new SubDCorrespondence.Exact((facePairs + edgePairs).Strict()));
                     }
                 });
             })),

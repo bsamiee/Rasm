@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 type Host = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer
 type Holder = Host | bpy.types.PropertyGroup
-_G_co = TypeVar("_G_co", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
+G_co = TypeVar("G_co", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -76,10 +76,10 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
     def read(self, host: Holder) -> Outcome[Option[T]]:
         """Returns decoded value, `Nothing` when absent, hitting the session-UID + raw-bytes cache for pure immutable records."""
         request = f"{host!r}[{self.name!r}]"
-        owner_uid = _owner_uid(host)
+        uid = owner_uid(host)
 
         def decoded(kind: type, value: object) -> object:
-            return value if isinstance(value, kind) else option.of_optional(self.decoder.dec_hook).map(lambda hook: hook(kind, value)).default_with(lambda: _refused(kind))
+            return value if isinstance(value, kind) else option.of_optional(self.decoder.dec_hook).map(lambda hook: hook(kind, value)).default_with(lambda: refused_type(kind))
 
         def extended(references: IDPropertyGroup, code: int, data: memoryview) -> object:
             hook = self.decoder.ext_hook
@@ -87,7 +87,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
 
         def unpacked(references: IDPropertyGroup, data: bytes) -> Outcome[T]:
             if next(iter(references.keys()), None) is None:
-                return catch(_decode_cached, exception=msgspec.DecodeError)(self.decoder, owner_uid, data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
+                return catch(decode_cached, exception=msgspec.DecodeError)(self.decoder, uid, data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
             reading = msgspec.msgpack.Decoder(self.decoder.type, strict=self.decoder.strict, dec_hook=decoded, ext_hook=partial(extended, references))
             return catch(reading.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
 
@@ -111,18 +111,18 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
                     references[key := str(len(references))] = value
                     return msgspec.msgpack.Ext(self.reference_code, key.encode())
                 case _:
-                    return self.enc_hook.map(lambda hook: hook(value)).default_with(lambda: _refused(type(value)))
+                    return self.enc_hook.map(lambda hook: hook(value)).default_with(lambda: refused_type(type(value)))
 
         return (
             catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded, order="deterministic")
             .map_error(refused)
-            .bind(lambda data: _property(host, self.name, Some({self.data_key: data, self.references_key: references})).map_error(refused))
+            .bind(lambda data: id_property(host, self.name, Some({self.data_key: data, self.references_key: references})).map_error(refused))
             .map(lambda _: None)
         )
 
     def removed(self, host: Holder) -> Outcome[bool]:
         """Removes stored record, returning whether host held one."""
-        return _property(host, self.name, NOTHING).map_error(partial(Fault.of, HostReason.REFUSED, f"{host!r}[{self.name!r}]")).map(lambda found: found is not None)
+        return id_property(host, self.name, NOTHING).map_error(partial(Fault.of, HostReason.REFUSED, f"{host!r}[{self.name!r}]")).map(lambda found: found is not None)
 
 
 class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
@@ -215,7 +215,7 @@ class RetentionSettings(bpy.types.PropertyGroup):
         return Retention(capacity=self.capacity, interval=datetime.timedelta(seconds=self.interval))
 
 
-class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
+class Attached(msgspec.Struct, Generic[G_co], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
     """Registered pointer property over its target class and the form group it holds, with locks and snapshot history."""
 
     # --- [STATE]
@@ -224,11 +224,11 @@ class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ru
     history_store: ClassVar[Stored[History[Snapshot]]] = Stored(name=".history", decoder=msgspec.msgpack.Decoder(History[Snapshot]))
     name: str
     owner: type[Host]
-    form: type[_G_co]
+    form: type[G_co]
 
     # --- [VALUES]
 
-    def struct(self, host: Host) -> _G_co:
+    def struct(self, host: Host) -> G_co:
         """Returns attached form group of host, raising `TypeError` for any other class."""
         match getattr(host, self.name):
             case self.form() as group:
@@ -251,13 +251,15 @@ class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ru
     def preset(self, host: Host) -> Outcome[Snapshot]:
         """Captures the held group as a preset, omitting preset-skipped members."""
         group = self.struct(host)
-        return Snapshot.capture(group).bind(lambda current: current.projected(group, current, _skipped(group)).map(lambda pair: pair[0]))
+        return Snapshot.capture(group).bind(lambda current: current.projected(group, current, skipped_paths(group)).map(lambda pair: pair[0]))
 
     def projected(self, host: Host, preset: Snapshot) -> Outcome[tuple[Snapshot, Snapshot, Snapshot]]:
         """Returns the held group, the preset's unlocked members, and the resulting group state."""
         group = self.struct(host)
         return joined(
-            lambda capture, locks: preset.projected(group, capture, frozenset((key,) for key in locks) | _skipped(group)).map(lambda ends: (capture, *ends)), Snapshot.capture(group), self.locks(host)
+            lambda capture, locks: preset.projected(group, capture, frozenset((key,) for key in locks) | skipped_paths(group)).map(lambda ends: (capture, *ends)),
+            Snapshot.capture(group),
+            self.locks(host),
         )
 
     def applied(self, host: Host, preset: Snapshot) -> Outcome[bool]:
@@ -342,13 +344,13 @@ class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ru
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, init=False)
-class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
+class Attachment(Generic[G_co]):  # ruff: ignore[non-pep695-generic-class]
     """Pointer property to a form group on its owner class, with startup seed, change callback, and property callbacks."""
 
     # --- [STATE]
 
     key: Key
-    form: type[_G_co]
+    form: type[G_co]
     owner: type[Host]
     seed: Option[Callable[[Identity], Outcome[Snapshot]]] = NOTHING
     changed: Option[Callable[[Identity], AbstractContextManager[Changed]]] = NOTHING
@@ -358,11 +360,11 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
         self,
         *,
         key: Key,
-        form: type[_G_co],
+        form: type[G_co],
         owner: type[Host],
         seed: Option[Callable[[Identity], Outcome[Snapshot]]] = NOTHING,
         changed: Option[Callable[[Identity], AbstractContextManager[Changed]]] = NOTHING,
-        callbacks: Option[Callable[[Identity], AbstractContextManager[Mapping[str, Callbacks[_G_co]]]]] = NOTHING,
+        callbacks: Option[Callable[[Identity], AbstractContextManager[Mapping[str, Callbacks[G_co]]]]] = NOTHING,
     ) -> None:
         """Binds callback owners to form and retains each supplied acquisition scope."""
         object.__setattr__(self, "key", key)
@@ -374,11 +376,11 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
 
     # --- [BINDING]
 
-    def bound(self, identity: Identity) -> Outcome[Attached[_G_co]]:
+    def bound(self, identity: Identity) -> Outcome[Attached[G_co]]:
         """Binds to registered pointer target."""
         name = identity.identifier(self.key)
 
-        def registered(target: bpy.types.Struct) -> Outcome[Attached[_G_co]]:
+        def registered(target: bpy.types.Struct) -> Outcome[Attached[G_co]]:
             form: object = bpy.types.PropertyGroup.bl_rna_get_subclass_py(target.identifier)
             match form:
                 case type() if issubclass(form, self.form):
@@ -386,12 +388,12 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
                 case _:
                     return Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
 
-        def attached(member: Descriptor[bpy.types.PointerProperty]) -> Outcome[Attached[_G_co]]:
+        def attached(member: Descriptor[bpy.types.PointerProperty]) -> Outcome[Attached[G_co]]:
             return option.of_optional(member.prop.fixed_type).to_result_with(lambda: Fault.of(Reason.ABSENT, member.prop, member="fixed type")).bind(registered)
 
         return Descriptor.resolve(self.owner, (name,), bpy.types.PointerProperty).bind(attached)
 
-    def read(self, identity: Identity, host: Host) -> Outcome[_G_co]:
+    def read(self, identity: Identity, host: Host) -> Outcome[G_co]:
         """Returns host form group through the registered binding."""
         return self.bound(identity).map(lambda attached: attached.struct(host))
 
@@ -411,7 +413,7 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
         with ExitStack() as stack:
             callbacks = self._callbacks.map(lambda build: stack.enter_context(build(identity))).default_value(MappingProxyType({}))
             change = self.changed.map(lambda build: stack.enter_context(build(identity)))
-            groups, derived_form = declaring(identity, self.form, callbacks, change, scope=self.key)
+            groups, derived_form = declaring(identity, self.form, callbacks, change, scope=f"{self.owner.__name__}_{self.key}")
             overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
             pointing = partial(bpy.props.PointerProperty, type=derived_form, override=overridable)
             pointer = option.of_optional(inspect.getdoc(self.form)).map(lambda doc: pointing(description=doc)).default_with(pointing)
@@ -481,7 +483,7 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _owner_uid(host: Holder, /) -> int:
+def owner_uid(host: Holder, /) -> int:
     """Returns the owning data-block's `session_uid` for cache keying without `as_pointer()`."""
     match host:
         case bpy.types.ID():
@@ -493,17 +495,17 @@ def _owner_uid(host: Holder, /) -> int:
 
 
 @lru_cache(maxsize=512)
-def _decode_cached[T](decoder: msgspec.msgpack.Decoder[T], _owner_uid_key: int, data: bytes) -> T:
+def decode_cached[T](decoder: msgspec.msgpack.Decoder[T], _owner_uid_key: int, data: bytes) -> T:
     """Decodes an immutable reference-free MessagePack record once per `(decoder, owner_uid, raw_bytes)`."""
     return decoder.decode(data)
 
 
-def _refused(kind: type) -> object:
+def refused_type(kind: type) -> object:
     """Raises the type error msgspec reports as a validation error at decode and an unsupported type at encode."""
     raise TypeError(kind)
 
 
-def _property(host: Holder, name: str, value: Option[Mapping[str, object]]) -> Result[object, TypeError | ReferenceError]:
+def id_property(host: Holder, name: str, value: Option[Mapping[str, object]]) -> Result[object, TypeError | ReferenceError]:
     """Sets or pops one ID property under a single `try/except (TypeError, ReferenceError)` boundary."""
     try:
         match value:
@@ -516,7 +518,7 @@ def _property(host: Holder, name: str, value: Option[Mapping[str, object]]) -> R
         return Error(error)
 
 
-def _skipped(struct: Struct) -> frozenset[RnaPath]:
+def skipped_paths(struct: Struct) -> frozenset[RnaPath]:
     """Paths of members the host skips in presets, through nested property groups."""
 
     def paths(owner: Struct, path: RnaPath) -> Generator[RnaPath]:

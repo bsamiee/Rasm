@@ -31,7 +31,7 @@ class Pack(msgspec.Struct, frozen=True, kw_only=True):
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class _PackReport(BATPackReporter):
+class PackReport(BATPackReporter):
     """Reporter collecting copied paths and faults from a `BATPacker` transfer."""
 
     __slots__ = ("_copied", "_faults")
@@ -88,14 +88,14 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Active `WorkStep` packing a saved `.blend` session and its linked dependencies into an isolated directory."""
 
     packer: BATPacker
-    report: _PackReport
+    report: PackReport
     release: ExitStack
     finished: Callable[[Outcome[Pack]], Outcome[object]]
 
     @classmethod
     def started(cls, target: Path, project: Path, finished: Callable[[Outcome[Pack]], Outcome[object]], /) -> Outcome[Self]:
         """Starts copying a clean saved session into `target`, holding abort until completion."""
-        report = _PackReport()
+        report = PackReport()
         packer = BATPacker(project, Options(), report, pack_target_dir=target)
         release = ExitStack()
         release.callback(packer.abort)
@@ -104,7 +104,7 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             .of_optional(bpy.data.filepath or None)
             .filter(lambda _: not bpy.data.is_dirty)
             .to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file"))
-            .bind(lambda _: _bat_called(packer.start).map_error(partial(Fault.of, Reason.UNREADABLE, project)).or_else_with(partial(_released, release)))
+            .bind(lambda _: bat_called(packer.start).map_error(partial(Fault.of, Reason.UNREADABLE, project)).or_else_with(partial(aborted, release)))
             .map(lambda _: cls(packer=packer, report=report, release=release, finished=finished))
         )
 
@@ -115,7 +115,7 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def advanced(self) -> Outcome[Option[Self]]:
         """Advances one transfer step, finalizing with the pack on completion or aborting on failure."""
-        stepped = _bat_called(self.packer.step)
+        stepped = bat_called(self.packer.step)
         match stepped.map_error(partial(Fault.of, Reason.UNREADABLE, self.packer.project_root)):
             case Ok(pending) if pending:
                 return Ok(Some(self))
@@ -130,13 +130,13 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _released[T](release: ExitStack, faults: Faults) -> Outcome[T]:
+def aborted[T](release: ExitStack, faults: Faults) -> Outcome[T]:
     """Aborts the held packer while preserving its refusal faults."""
     release.close()
     return Error(faults)
 
 
-def _bat_called[T](step: Callable[[], T]) -> Result[T, OSError | BlendFileError | BackgroundProcessNotRunningError]:
+def bat_called[T](step: Callable[[], T]) -> Result[T, OSError | BlendFileError | BackgroundProcessNotRunningError]:
     """Executes a `BATPacker` operation, capturing expected IO, blend-format, and rewrite-process failures."""
     try:
         return Ok(step())

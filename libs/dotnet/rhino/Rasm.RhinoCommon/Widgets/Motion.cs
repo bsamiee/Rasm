@@ -117,8 +117,10 @@ public sealed record Rail {
             RailShape.Geometry { Curve: { Disposed: false } curve } => curve,
             RailShape.Path { Value: var path } => path.Through.Map(place => place.Value(scope)).Strict() switch {
                 { Count: < 2 } points => Fault.Of(RhinoReason.Missing, points.Count),
-                var points when path.Degree > 1 => Optional(Curve.CreateInterpolatedCurve(points, path.Degree)).ToFin(Fault.Of(RhinoReason.Missing, path.Degree)),
-                var points => new PolylineCurve(points),
+                var points => path.CurveThrough(path.Closed ? points + points.Head.ToSeq() : points) switch {
+                    Curve curve => curve,
+                    null => Fault.Of(RhinoReason.Missing, path.Degree),
+                },
             },
             RailShape.Circular or RailShape.Stationed => Fixed(),
             RailShape.Geometry => Fault.Of(RhinoReason.Unavailable, Shape),

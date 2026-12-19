@@ -22,7 +22,7 @@ from .snapshots import Applied, applied_tree, Capture, is_compound, referenced
 
 type NativeValue = tuple[NativeOwner, Value | Struct | Tree[NativeValue, RnaPath, RnaPath]]
 type NativeTree = Tree[NativeValue, RnaPath, RnaPath]
-type _StoredTree = Tree[tuple[tuple[object, RnaPath], object], RnaPath, RnaPath]
+type StoredTree = Tree[tuple[tuple[object, RnaPath], object], RnaPath, RnaPath]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -30,12 +30,12 @@ type _StoredTree = Tree[tuple[tuple[object, RnaPath], object], RnaPath, RnaPath]
 class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
     """Stored before and after values of one operation, after unset until write finishes."""
 
-    before: _StoredTree
-    after: _StoredTree | None = None
+    before: StoredTree
+    after: StoredTree | None = None
 
     def decoded(self, owner: object, key: str) -> Outcome[tuple[NativeTree, NativeTree]]:
         """Decodes before and after trees, accumulating faults of both, absent fault before write finishes."""
-        return paired(_decoded(self.before), option.of_optional(self.after).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=f"{key}.after")).bind(_decoded))
+        return paired(decoded_tree(self.before), option.of_optional(self.after).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=f"{key}.after")).bind(decoded_tree))
 
     def restored(self) -> Outcome[None]:
         """Restores members still at their after values, every before value of an operation that never finished."""
@@ -86,7 +86,7 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
             seq.iter(lambda curve: curve.update())(dict.fromkeys(struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
             return accumulated((*missing, *(capture.map(lambda _: None) for _, _, capture in captures), *(outcome for _, outcome in writes))).map(lambda _: None)
 
-        return _decoded(self.before).bind(lambda before: option.of_optional(self.after).map(_decoded).default_with(lambda: live(before)).bind(partial(reverted, before)))
+        return decoded_tree(self.before).bind(lambda before: option.of_optional(self.after).map(decoded_tree).default_with(lambda: live(before)).bind(partial(reverted, before)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -96,12 +96,12 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
 
 def native(owner: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING, prior: Option[NativeTree] = NOTHING) -> Outcome[NativeTree]:
     """Captures live values for restoration, owners keyed by ID session and path, collections and curves held whole."""
-    return catch(Capture[NativeValue](owner, partial(_native_read, owner), selection, prior=prior, native=True, inactive=True).tree, exception=ReferenceError)().map_error(
+    return catch(Capture[NativeValue](owner, partial(native_read, owner), selection, prior=prior, native=True, inactive=True).tree, exception=ReferenceError)().map_error(
         partial(Fault.of, HostReason.REFUSED, owner)
     )
 
 
-def _native_read(owner: Native, descriptor: Descriptor, struct: Native, compound: Option[NativeTree]) -> Option[NativeValue]:
+def native_read(owner: Native, descriptor: Descriptor, struct: Native, compound: Option[NativeTree]) -> Option[NativeValue]:
     """Reads one member for restoration under owner: compounds walked whole, pointers held, values as read."""
     match descriptor.prop, compound.default_with(lambda: descriptor.live(struct)):
         case bpy.types.EnumProperty(is_enum_flag=False), "":
@@ -113,7 +113,7 @@ def _native_read(owner: Native, descriptor: Descriptor, struct: Native, compound
 # --- [STORAGE]
 
 
-def persisted(tree: NativeTree) -> Outcome[_StoredTree]:
+def persisted(tree: NativeTree) -> Outcome[StoredTree]:
     """Converts native restoration tree to ID-keyed stored form."""
 
     def member(row: NativeValue) -> Outcome[tuple[tuple[object, RnaPath], object]]:
@@ -133,14 +133,14 @@ def persisted(tree: NativeTree) -> Outcome[_StoredTree]:
     ).map(lambda rows: Tree(roots=tree.roots, rows=rows))
 
 
-def _decoded(tree: _StoredTree) -> Outcome[NativeTree]:
+def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
     """Validates stored ID references and rebuilds keys from current IDs, members of removed IDs left out."""
 
     def value_of(descriptor: Descriptor, value: object) -> Outcome[Value | Struct | NativeTree]:
         subject = rna(descriptor.path)
         match descriptor.prop, value:
             case _ if descriptor.compound:
-                return converted_value(value, _StoredTree, subject).bind(compound)
+                return converted_value(value, StoredTree, subject).bind(compound)
             case bpy.types.PointerProperty(), bpy.types.ID() | None:
                 return Ok(value)
             case bpy.types.PointerProperty(), _:
@@ -160,7 +160,7 @@ def _decoded(tree: _StoredTree) -> Outcome[NativeTree]:
             case _:
                 return (Error(Fault.of(Reason.OUTSIDE, rna(path), type(block).__name__, member=bpy.types.ID)),)
 
-    def compound(source: _StoredTree) -> Outcome[NativeTree]:
+    def compound(source: StoredTree) -> Outcome[NativeTree]:
         return accumulated(
             accumulated(answer for name, row in held.rows for answer in member(lambda block, path, at: Descriptor.resolve(type(block), (*path, *at), bpy.types.Property).to_option(), name, row)).map(
                 lambda rows: (key, Owner[NativeValue, RnaPath, RnaPath](rows=rows, children=held.children))

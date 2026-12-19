@@ -538,11 +538,11 @@ extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool facto
     return values::boundary(
         [mode, factory](const rhino_rows& receiver) {
             return mode_of(mode).and_then([&](const DisplayAttrsMgrListDesc& live) {
-                if (!factory) {
-                    return mode_rows(live, receiver);
-                }
-                DisplayAttrsMgrListDesc held{live};
-                return values::require(held.GetBuiltInDefaults(held), values::Rhino_error::missing).and_then([&] { return mode_rows(held, receiver); });
+                const auto defaults = [&] {
+                    DisplayAttrsMgrListDesc held{live};
+                    return values::require(held.GetBuiltInDefaults(held), values::Rhino_error::missing).and_then([&] { return mode_rows(held, receiver); });
+                };
+                return factory ? defaults() : mode_rows(live, receiver);
             });
         },
         values::receiver_of(rows));

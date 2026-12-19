@@ -27,15 +27,17 @@ public sealed record DocumentStatistics {
 
     public ulong MemoryEstimate { get; init; }
 
+    public int OrphanedLayerCount { get; init; }
+
     public required HashMap<Guid, int> LayerDepths { get; init; }
 
     public required DefinitionGraph DefinitionGraph { get; init; }
 
     public Option<long> FileLength { get; init; }
 
-    public required LocalDateTime Created { get; init; }
+    public required Instant Created { get; init; }
 
-    public required LocalDateTime Edited { get; init; }
+    public required Instant Edited { get; init; }
 
     public required int FileVersion { get; init; }
 
@@ -52,35 +54,41 @@ public sealed record DocumentStatistics {
     // --- [READS]
 
     public static IO<DocumentStatistics> Read(RhinoDoc doc)
-        => (from layers in IO.lift(() => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted)
-                .Map(static layer => (layer.Index, layer.Id, layer.ParentLayerId)).Strict())
-            from depths in IO.lift(Depths(layers))
-            let indices = layers.ToFrozenDictionary(static layer => layer.Index, static layer => layer.Id)
-            from graph in DefinitionGraph.Read(doc)
-            let facts = new DocumentStatistics {
-                LayerDepths = depths,
-                DefinitionGraph = graph,
-                FileLength = Conversions.Present(doc.Path).Map(static path => new FileInfo(path)).Filter(static file => file.Exists).Map(static file => file.Length),
-                Created = LocalDateTime.FromDateTime(doc.DateCreated),
-                Edited = LocalDateTime.FromDateTime(doc.DateLastEdited),
-                FileVersion = doc.ReadFileVersion(),
-                Template = Conversions.Present(doc.TemplateFileUsed).Bind(static path => FilePath.From(path).ToOption()),
-            }
-            from objects in ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
-            from counted in IO.lift(() => toSeq(objects.AggregateBy(
-                    static found => {
-                        ObjectAttributes attributes = found.Attributes;
-                        return (Kind: found.ObjectType, attributes.Space, attributes.Mode, attributes.LayerIndex, attributes.MaterialSource,
-                            Material: Optional(found.GetMaterial(frontMaterial: true)).Bind(static material => Conversions.Present(material.RenderMaterialInstanceId)));
-                    },
-                    (Count: 0, Memory: 0UL),
-                    static (total, found) => (Count: total.Count + 1, Memory: total.Memory + found.MemoryEstimate())))
-                .FoldM(facts, (current, tally) => indices.TryGetValue(tally.Key.LayerIndex, out Guid layer)
-                    ? Fin.Succ(current.Add(tally.Key.Kind, tally.Key.Space, tally.Key.Mode, layer, tally.Key.MaterialSource, tally.Key.Material, tally.Value))
-                    : Fault.Of(RhinoReason.Missing, tally.Key.LayerIndex)).As())
-            select counted).OnMainThread;
+        => from snapshot in (
+               from layers in IO.lift(() => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted)
+                   .Map(static layer => (layer.Index, layer.Id, layer.ParentLayerId)).Strict())
+               from depths in IO.lift(Depths(layers))
+               let indices = layers.ToFrozenDictionary(static layer => layer.Index, static layer => layer.Id)
+               from graph in DefinitionGraph.Read(doc)
+               let facts = new DocumentStatistics {
+                   LayerDepths = depths,
+                   DefinitionGraph = graph,
+                   Created = Conversions.PresentUtc(doc.DateCreated).IfNone(Instant.MinValue),
+                   Edited = Conversions.PresentUtc(doc.DateLastEdited).IfNone(Instant.MinValue),
+                   FileVersion = doc.ReadFileVersion(),
+                   Template = Conversions.Present(doc.TemplateFileUsed).Bind(static used => FilePath.From(used).ToOption()),
+               }
+               let path = Conversions.Present(doc.Path)
+               from objects in ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
+               let counted = objects.AggregateBy(
+                       static found => {
+                           ObjectAttributes attributes = found.Attributes;
+                           using Material? material = found.GetMaterial(frontMaterial: true);
+                           return (Kind: found.ObjectType, attributes.Space, attributes.Mode, attributes.LayerIndex, attributes.MaterialSource,
+                               Material: Optional(material).Bind(static held => Conversions.Present(held.RenderMaterialInstanceId)));
+                       },
+                       (Count: 0, Memory: 0UL),
+                       static (total, found) => (Count: total.Count + 1, Memory: total.Memory + found.MemoryEstimate()))
+                   .Aggregate(facts, (current, tally) => current.Add(
+                       tally.Key.Kind, tally.Key.Space, tally.Key.Mode,
+                       indices.TryGetValue(tally.Key.LayerIndex, out Guid layer) ? Some(layer) : None,
+                       tally.Key.MaterialSource, tally.Key.Material, tally.Value))
+               select (Statistics: counted, Path: path)).OnMainThread
+           from fileLength in snapshot.Path.Traverse(static path => IO.liftAsync(env => Task.Run(() => DocumentAudit.FileSize(path), env.Token))).As().Map(static size => size.Flatten())
+           select snapshot.Statistics with { FileLength = fileLength };
 
-    private DocumentStatistics Add(ObjectType kind, ActiveSpace space, ObjectMode mode, Guid layer, ObjectMaterialSource source, Option<Guid> material,
+    private DocumentStatistics Add(
+        ObjectType kind, ActiveSpace space, ObjectMode mode, Option<Guid> layer, ObjectMaterialSource source, Option<Guid> material,
         (int Count, ulong Memory) total) {
         HashMap<TKey, int> Count<TKey>(HashMap<TKey, int> counts, TKey key) where TKey : notnull => counts.AddOrUpdate(key, previous => previous + total.Count, total.Count);
 
@@ -88,10 +96,11 @@ public sealed record DocumentStatistics {
             Kinds = Count(Kinds, kind),
             Spaces = Count(Spaces, space),
             Modes = Count(Modes, mode),
-            LayerUsage = Count(LayerUsage, layer),
+            LayerUsage = layer.Match(Some: id => Count(LayerUsage, id), None: () => LayerUsage),
             MaterialUsage = Count(MaterialUsage, material),
             MaterialSources = Count(MaterialSources, source),
             MemoryEstimate = MemoryEstimate + total.Memory,
+            OrphanedLayerCount = OrphanedLayerCount + (layer.IsNone ? total.Count : 0),
         };
     }
 

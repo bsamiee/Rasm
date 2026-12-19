@@ -16,9 +16,10 @@ namespace Rasm.UI.Parts;
 public readonly record struct Grip(Key Key, Vector2 At);
 
 public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyModifiers, (T Value, HashMap<Key, Option<Key>> Renames)> Moved) where T : notnull {
+    internal static readonly Func<T, Vector2, Option<Key>, Option<(T Value, Key Key)>> s_fixedPlacement = static (_, _, _) => None;
     internal static readonly Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>> s_fixedRemoval = static (_, _) => None;
 
-    public Func<T, Vector2, Option<Key>, Option<(T Value, Key Key)>> Placed { get; init; } = static (_, _, _) => None;
+    public Func<T, Vector2, Option<Key>, Option<(T Value, Key Key)>> Placed { get; init; } = s_fixedPlacement;
     public Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>> Removed { get; init; } = s_fixedRemoval;
     public bool DraggedOut { get; init; }
     public Func<T, Key, float, Option<T>> Spread { get; init; } = static (_, _, _) => None;
@@ -26,6 +27,7 @@ public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyMod
     public Option<Func<T, Key, int, Option<T>>> Endpoint { get; init; }
     public Option<Func<T, Key, double, Option<T>>> Assigned { get; init; }
 
+    internal bool Placeable => Placed != s_fixedPlacement;
     internal bool Removable => Removed != s_fixedRemoval;
 }
 
@@ -105,7 +107,7 @@ public static class Grips {
         Lens<UnitLine, Vector2>.New(static line => line.To.Vector, static to => line => line with { To = Unit(to) }),
         Lens<UnitLine, Vector2>.New(static line => Vector2.Lerp(line.From.Vector, line.To.Vector, 0.5f),
             static to => line => Slid(line, to - Vector2.Lerp(line.From.Vector, line.To.Vector, 0.5f)))) with {
-        Placed = static (_, _, _) => None,
+        Placed = Grips<UnitLine>.s_fixedPlacement,
     };
 
     public static Grips<UnitRect> Rect(Option<Factor> aspect)
@@ -113,7 +115,7 @@ public static class Grips {
             rect => Vector2.Lerp(rect.Low.Vector, rect.High.Vector, anchor),
             to => rect => Bounded(Locked(Resized(new SKRect(rect.Low.X, rect.Low.Y, rect.High.X, rect.High.Y),
                 anchor, Vector2.Clamp(to, Vector2.Zero, Vector2.One)), anchor, aspect).Standardized).IfNone(rect)))) with {
-            Placed = static (_, _, _) => None,
+            Placed = Grips<UnitRect>.s_fixedPlacement,
         };
 
     public static Grips<ColorRamp> Ramp { get; } = Listed(
@@ -135,16 +137,45 @@ public static class Grips {
         static (curve, at) => Fraction.Validated(at.X).ToOption().Map(input => new UnitPoint(input, curve.At(input))),
         Some<Comparison<UnitPoint>>(static (left, right) => left.X.CompareTo(right.X)));
 
-    public static Grips<Seq<Factor>> Divisions(PhysicalAxis along)
-        => Listed(
-            static (Seq<Factor> weights) => TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init,
-            edge => along.With(s_middle, edge),
-            (_, to) => Some(along.Of(to)),
-            static (weights, edges) => Weighed(edges, weights.Sum(static weight => (double)(float)weight)),
-            static (_, _) => Option<float>.None) with {
+    public static Grips<Seq<Factor>> Divisions(PhysicalAxis along) => Divisions(along, 0.02f);
+
+    public static Grips<Seq<Factor>> Divisions(PhysicalAxis along, float minShare) {
+        float floor = float.Clamp(minShare, 0.001f, 0.45f);
+        return new Grips<Seq<Factor>>(
+            weights => Numbered(TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Map(edge => along.With(s_middle, edge))),
+            (weights, targets, _) => {
+                Seq<float> edges = TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Strict();
+                if (edges.IsEmpty) return (weights, []);
+                float bound = float.Min(floor, 1f / (weights.Count + 1));
+                HashMap<Key, float> moved = toHashMap(targets.Map(target => (target.Key, float.Clamp(along.Of(target.At), bound, 1f - bound))));
+                Seq<float> updated = edges.Map((edge, index) => moved.Find(Keyed(index)).Match(
+                    Some: wanted => {
+                        float low = index > 0 ? edges[index - 1] + bound : bound;
+                        float high = index + 1 < edges.Count ? edges[index + 1] - bound : 1f - bound;
+                        return low <= high ? float.Clamp(wanted, low, high) : edge;
+                    },
+                    None: () => edge)).Strict();
+                return (Weighed(updated, weights.Sum(static weight => (double)(float)weight)).IfNone(weights), []);
+            }) {
+            Placed = Grips<Seq<Factor>>.s_fixedPlacement,
             Removed = Grips<Seq<Factor>>.s_fixedRemoval,
             DraggedOut = false,
+            Incremented = Some<Func<Seq<Factor>, Key, int, Gear, Option<Seq<Factor>>>>((weights, key, steps, gear) => {
+                Seq<float> edges = TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Strict();
+                float bound = float.Min(floor, 1f / float.Max(2f, weights.Count + 1));
+                float delta = steps * (float)gear.Factor * 0.02f;
+                return key switch {
+                    Key.Ordinal { Index: var raw } when (int)raw < edges.Count => ((int)raw) is var index
+                        ? Weighed(edges.Map((edge, at) => at == index
+                            ? float.Clamp(edge + delta, index > 0 ? edges[index - 1] + bound : bound,
+                                index + 1 < edges.Count ? edges[index + 1] - bound : 1f - bound)
+                            : edge), weights.Sum(static weight => (double)(float)weight))
+                        : None,
+                    Key.Ordinal or Key.Named or Key.Position or Key.Slot or Key.Path => None,
+                };
+            }),
         };
+    }
 
     // --- [KEYS]
 

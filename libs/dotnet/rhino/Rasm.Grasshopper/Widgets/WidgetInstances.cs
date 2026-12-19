@@ -5,7 +5,6 @@ using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Undo;
-using NodaTime;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
@@ -37,7 +36,7 @@ internal sealed record Instance<TState>(WidgetInstances<TState> Source, WidgetAd
     internal required Coverage Ordinal { get; init; }
     internal required SolutionId Revision { get; init; }
     internal HashMap<Key, WidgetBinding> Bindings { get; init; }
-    public Option<Duration> Playback { get; init; }
+    public Option<NodaTime.Duration> Playback { get; init; }
     public Option<(WidgetPreview Preview, WidgetMarks Default, HashMap<Key, WidgetMarks> Links)> Drawing { get; init; }
     public WidgetPresence Presence { get; init; } = WidgetPresence.Shown;
 }

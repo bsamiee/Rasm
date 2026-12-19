@@ -43,14 +43,13 @@ public static class StandaloneShell {
                 Succ: static id => id,
                 Fail: error => Conversions.Present(host.Id).ToFin(error));
         return identity.Bind(id => {
+            Atom<Option<Fin<Unit>>> settled = Atom(Option<Fin<Unit>>.None);
             TaskCompletionSource<Fin<Unit>> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            ignore(RunSessionAsync(id, body, ready, closing));
-            Fin<Unit> bound = ready.Task.IsCompleted
-                ? ready.Task.GetAwaiter().GetResult()
-                : RhinoApp.IsOnMainThread
-                    ? Session.Product.Map(unit)
-                    : ready.Task.GetAwaiter().GetResult();
+            ignore(RunSessionAsync(id, body, settled, ready, closing));
+            Fin<Unit> bound = settled.Value.IfNone(() => RhinoApp.IsOnMainThread
+                ? Session.Product.Map(unit)
+                : Session.Run(IO.liftAsync(_ => ready.Task)).Flatten());
             return bound.IsSucc || Session.Product.IsSucc ? unit : bound;
         });
     }
@@ -58,15 +57,20 @@ public static class StandaloneShell {
     private static async Task RunSessionAsync(
         Guid id,
         Assembly body,
+        Atom<Option<Fin<Unit>>> settled,
         TaskCompletionSource<Fin<Unit>> ready,
         TaskCompletionSource closing) {
         IO<Unit> awaitShutdown = (
             from watched in HostLifecycle.Closing.Subscribe(_ => ignore(closing.TrySetResult()))
             from guarded in HostLifecycle.RegisterShutdownGuard(new ShutdownGuard(closing))
-            from signaled in IO.lift(() => ignore(ready.TrySetResult(unit)))
+            from signaled in IO.lift(() => {
+                ignore(settled.Swap(static held => held.IsSome ? held : Some<Fin<Unit>>(unit)));
+                ignore(ready.TrySetResult(unit));
+            })
             from closed in IO.liftAsync(environment => closing.Task.WaitAsync(environment.Token).ToUnit())
             select unit).Bracket();
         Fin<Unit> outcome = await Session.Use(id, body, NullLogger.Instance, awaitShutdown).RunSafeAsync().ConfigureAwait(false);
+        ignore(settled.Swap(held => held.IsSome ? held : Some(outcome)));
         ignore(ready.TrySetResult(outcome));
     }
 }

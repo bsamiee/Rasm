@@ -1,6 +1,8 @@
 using Rasm.UI.Editing;
 using Rasm.UI.Input;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Styling;
 using SkiaSharp;
 
 namespace Rasm.UI.Parts;
@@ -31,6 +33,29 @@ public closed partial record Part {
             Press or Drag or Navigate or Trace or Select or Enter or Chord or Browse => [],
         };
 
+    internal Option<CursorShape> Cursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
+        => this switch {
+            Press => Some(aim.Owner.Layout.Style.Role == StyleRole.Link ? CursorShape.Pointer : CursorShape.Default),
+            Choose choose => choose.HoverCursor(aim, at, modifiers),
+            Drag drag => drag.HoverCursor(aim, at, modifiers),
+            Navigate navigate => navigate.HoverCursor(aim, at, modifiers),
+            Trace => aim.Frame.Map(static _ => CursorShape.Crosshair),
+            Select => Some(CursorShape.Text),
+            Enter enter => enter.Text.Settable ? Some(CursorShape.Text) : None,
+            Chord or Browse => Some(CursorShape.Default),
+        };
+
+    internal bool CanPerform(Act act, HitTarget aim)
+        => this switch {
+            Drag drag => drag.CanPerform(act, aim),
+            Enter enter => enter.CanPerform(act),
+            Select select => select.CanPerform(act),
+            Press press => press.CanPerform(act),
+            Browse => act.Activates,
+            Chord => act == Act.Cancel,
+            Choose or Navigate or Trace => aim.Performed(this, new Gesture.Perform(act)).IsSome,
+        };
+
     // --- [CASES]
 
     public sealed record Press(Func<SKRect, IO<Unit>> Run) : Part {
@@ -48,6 +73,14 @@ public closed partial record Part {
             => new([], Some(new Track(_ => Holding(bounds, hit),
                 gesture => gesture is Gesture.Press press && (hit ?? bounds.Contains)(press.Pointer) ? [Run(bounds)] : Cancelled.ToSeq(),
                 Cancelled.ToSeq)));
+
+        internal bool CanPerform(Act act)
+            => act.SwitchPartially(
+                this,
+                @default: static (_, action) => action.Activates,
+                showMenu: static held => held.Secondary.IsSome,
+                reset: static held => held.Reset.IsSome,
+                delete: static held => held.Delete.IsSome);
 
         internal Option<IO<Unit>> Acted(Act act, SKRect bounds)
             => act.SwitchPartially(

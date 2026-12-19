@@ -6,6 +6,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.SpecialObjects;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
+using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Snap;
 using Grasshopper2.Undo.Actions;
 using Nanoray.Kiwi;

@@ -8,7 +8,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.imaging.color import processors
-from rasm.imaging.color.luts import corrections, cube_split, Lattice, Logarithmic, LutFormat, LutOutput, Rational, Shaper, Uniform
+from rasm.imaging.color.luts import corrections, cube_split, Lattice, Logarithmic, LutFormat, LutOutput, pack_lattice, Rational, Shaper, tetrahedral_eval, Uniform, unpack_lattice, write_clf
 from rasm.imaging.color.processors import converted
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -55,14 +55,21 @@ def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Sh
     finite = numpy.isfinite(nodes).all(axis=-1) & (nodes >= -10.0).all(axis=-1) & (nodes <= 100.0).all(axis=-1)
     numpy.testing.assert_allclose(evaluated[finite], targets[finite], atol=2e-4)
 
+    if isinstance(spacing, Uniform) and spacing.low == 0.0 and spacing.high == 1.0:
+        unpacked = unpack_lattice(targets, lattice.size)
+        numpy.testing.assert_array_equal(pack_lattice(unpacked), targets)
+        probes = numpy.array([[0.2, 0.4, 0.7], [0.8, 0.1, 0.3]], dtype=numpy.float32)
+        numpy.testing.assert_allclose(tetrahedral_eval(targets, probes), probes @ mix.T, atol=1e-5)
+
 
 # --- [FILES_AND_SPLITTING]
 
 
 def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path) -> None:
     """LutOutput writes exact CLF and baked cube files readable back through FileTransform."""
-    clf_fmt = next(row for row in LutFormat.writable() if row.extension == "clf")
+    clf_fmt = LutFormat.clf()
     cube_fmt = next(row for row in LutFormat.bakeable() if row.extension == "cube")
+    assert clf_fmt.extension == "clf"
 
     mat = numpy.array([[0.8, 0.15, 0.05], [0.1, 0.85, 0.05], [0.05, 0.1, 0.85]], dtype=numpy.float64)
     source = PyOpenColorIO.GroupTransform([processors.matrix(mat)])
@@ -71,7 +78,8 @@ def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path) -> None:
 
     clf_path = tmp_path / "exact.clf"
     cube_path = tmp_path / "baked.cube"
-    assert settled(LutOutput(format=clf_fmt).written({clf_path: source})) == (clf_path,)
+    assert settled(write_clf(tmp_path / "direct.clf", source)) == tmp_path / "direct.clf"
+    assert settled(LutOutput.clf().written({clf_path: source})) == (clf_path,)
     assert settled(LutOutput(format=cube_fmt, lattice=Some(Lattice(size=17))).written({cube_path: source})) == (cube_path,)
 
     config = PyOpenColorIO.Config.CreateRaw()

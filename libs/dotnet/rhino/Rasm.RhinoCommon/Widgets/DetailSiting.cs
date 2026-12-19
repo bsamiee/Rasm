@@ -289,11 +289,11 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
 
     private Standing Scored(Vector2d site) {
         Seq<Box2d> placed = Footprint.Boxes.Map(own => own.Shifted(site)).Strict();
-        double Overlap(Box2d reserved) => placed.Fold(0d, (sum, own) => sum + own.Overlap(reserved));
+        double Overlap(Box2d reserved) => placed.Sum(own => own.Overlap(reserved));
         double encroached = Clear.Map(point => double.Max(0d, Margin + Footprint.Depth(point - site))).Max(0d);
-        double overlapped = Reserved.Fold(0d, (sum, reserved) => sum + Overlap(reserved));
+        double overlapped = Reserved.Sum(Overlap);
         double crowded = Margin > 0d
-            ? double.Max(0d, Reserved.Fold(0d, (sum, reserved) => sum + Overlap(reserved.Inflated(Margin))) - overlapped)
+            ? double.Max(0d, Reserved.Sum(reserved => Overlap(reserved.Inflated(Margin))) - overlapped)
             : 0d;
         double crossed = Obstacles.Map(segment => Footprint.Crossing(segment.From - site, segment.To - site)).Max(0d);
         double turned = Toward.Map(axis => (1d - (site.Length > 0d ? site / site.Length * axis : 0d)) * (Footprint.Support(axis) + Footprint.Support(-axis)) / 2d)

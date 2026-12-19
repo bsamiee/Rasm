@@ -25,5 +25,5 @@ public sealed class MotionTimingTests {
 
     [Fact]
     public void AnInstantCurveStaysInstantAtEveryMotionLevel()
-        => Assert.All(Seq(true, false), less => Assert.Equal(new rhino_transition(), Motion.Timed(new TimingCurve.Instant(), less).ThrowIfFail()));
+        => Assert.All<bool>([true, false], static less => Assert.Equal(new rhino_transition(), Motion.Timed(new TimingCurve.Instant(), less).ThrowIfFail()));
 }

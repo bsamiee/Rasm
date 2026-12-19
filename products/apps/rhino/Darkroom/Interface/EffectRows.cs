@@ -31,7 +31,6 @@ using Rasm.UI.Styling;
 using Rhino;
 using SkiaSharp;
 using UnitsNet.Units;
-using static Rasm.Data.ContentKeys;
 
 namespace Darkroom.Interface;
 
@@ -74,14 +73,10 @@ internal static class EffectRows {
                     Align = UnitPoint.Center,
                     Gap = Gap.Inset,
                 }.Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
-        View Tool<TTool>(string icon, string label, TTool tool) where TTool : PictureTool {
+        View Tool<TTool>(string icon, string label, string empty, TTool tool) where TTool : PictureTool {
             View button = Form.Button(Row.Change<DarkroomState>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
                 _ when state.View.Held<TTool>().IsSome => state.Tooled(None),
-                (false, _) => Error.New(DarkroomWords.Write(culture, tool switch {
-                    PictureTool.Layers => "Layers.NoPicture",
-                    PictureTool.Light => "Picture.EmptyHint",
-                    _ => "Levels.NoPicture",
-                })),
+                (false, _) => Error.New(DarkroomWords.Write(culture, empty)),
                 (true, true) => Error.New(DarkroomWords.Write(culture, "Picture.ReturnToCamera")),
                 (true, false) => state with { View = DarkroomPanes.OpenTool(state, tool) },
             }) with {
@@ -91,6 +86,12 @@ internal static class EffectRows {
             }, form.State);
             return room.View.Held<TTool>().IsSome ? button.WithState(StyleState.Chosen) : button;
         }
+
+        static Scale KelvinScale(Domain<double> domain)
+            => Measured(domain, Measured(Property.Of(static (WhiteBalance balance) => balance.White.Cct).Domain(WhiteBalance.Default), Scale.Free)) with {
+                Notation = new Notation.Physical(TemperatureUnit.Kelvin),
+                Step = 1d,
+            };
 
         Bound<float> light = LightPoint.Light.In(form.State);
         Option<string> unmeasured = room.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
@@ -129,8 +130,8 @@ internal static class EffectRows {
                     },
                 },
                 space,
-                Tool("Levels", DarkroomWords.Write(culture, "Rail.Stops"), new PictureTool.Stops()),
-                Tool("Aim", DarkroomWords.Write(culture, "Rail.Light"), new PictureTool.Light()),
+                Tool("Levels", DarkroomWords.Write(culture, "Rail.Stops"), "Levels.NoPicture", new PictureTool.Stops()),
+                Tool("Aim", DarkroomWords.Write(culture, "Rail.Light"), "Picture.EmptyHint", new PictureTool.Light()),
             ]),
             histogram,
             .. room.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.Clipping(room.Picture, culture, compact: true) : [],
@@ -148,7 +149,7 @@ internal static class EffectRows {
                 new View.Text(listed.Count.ToString(culture)) { Role = TypeRole.Note },
                 space,
                 .. Some(room).Filter(_ => !listed.IsEmpty)
-                    .Map(_ => Tool("Layers", DarkroomWords.Write(culture, "Picture.Layers"), new PictureTool.Layers())).ToSeq(),
+                    .Map(_ => Tool("Layers", DarkroomWords.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())).ToSeq(),
                 Form.Button(DarkroomInterface.Find with { Name = None, Help = add, Icon = DarkroomPanes.IconFor("Add") }, form.State),
             ]),
             .. listed.IsEmpty ? [] : Seq(Form.Button(Films(form.State, new Arrangement.List(), Some<Func<Effect, View>>(Detail)),
@@ -264,12 +265,6 @@ internal static class EffectRows {
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;
-
-    private static Scale KelvinScale(Domain<double> domain)
-        => Measured(domain, Measured(Property.Of(static (WhiteBalance balance) => balance.White.Cct).Domain(WhiteBalance.Default), Scale.Free)) with {
-            Notation = new Notation.Physical(TemperatureUnit.Kelvin),
-            Step = 1d,
-        };
 
     private static readonly Limits s_graph = new(new Metric.Controls(2f), new Metric.Controls(3f));
 
@@ -671,7 +666,7 @@ internal static class EffectRows {
             EffectChain stack = Room.Stack;
             Seq<Effect> effects = Visible(stack).Strict();
             Seq<GuideRole> guides = Room.Picture.Frame.Map(frame => toSeq(GuideRole.Items)
-                .Filter(role => frame.Channels.Contains(role.Channel))).IfNone([]);
+                .Filter(role => frame.Channels.Exists(channel => channel == role.Channel))).IfNone([]);
             Key key = new Key.Named(nameof(Exploded));
             Seq<Layer> layers = [.. effects.Map<Layer>(static effect => new Layer.Film(effect)), new Layer.Render(),
                 .. guides.Map<Layer>(static guide => new Layer.Channel(guide))];
@@ -716,14 +711,14 @@ internal static class EffectRows {
                     Layer.Film { Effect: var effect } => EffectProof(effect),
                     Layer.Channel { Guide: var guide } => Plate(layer, GuideName(guide, culture), None, Room.Picture.Frame.Map<ItemPicture>(frame =>
                         new ItemPicture.Live((frame, Room.Picture.Revision, guide), size => RenderPicture.Channel(frame, guide.Channel, size))),
-                        visible, true, near, channelHeld == Some((RenderChannel)guide.Channel), Some(InspectChannel(guide.Channel))) with {
+                        visible, enabled: true, near, channelHeld == Some((RenderChannel)guide.Channel), Some(InspectChannel(guide.Channel))) with {
                         Section = DarkroomWords.Write(culture, "Layers.CapturedChannels"),
                     },
                     Layer.Render => Plate(layer, DarkroomWords.Write(culture, "Files.Layer.Render"),
                         Room.Chosen.Filter(entry => entry.Id == Room.Picture.SourceId).Bind(_ => RenderTiming(Room, culture))
                             || Some(DarkroomWords.Write(culture, "Layers.Base")),
                         Room.Picture.Frame.Map<ItemPicture>(_ => new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, sourceProof),
-                            size => RenderPicture.Frame(cache, Room, baseline, None, size))), visible, true, near,
+                            size => RenderPicture.Frame(cache, Room, baseline, None, size))), visible, enabled: true, near,
                         sourceProof.IsSome && Room.View.Preview == sourceProof, sourceProof.Map(_ => InspectProof(sourceProof))),
                 };
 
@@ -830,10 +825,10 @@ internal static class EffectRows {
         }
     }
 
-    private static View Comparison(DarkroomState room, Effect effect, CultureInfo culture) {
+    private static View.Fitted Comparison(DarkroomState room, Effect effect, CultureInfo culture) {
         Seq<View> choices = Seq((Mode: LayerProof.Enabled, Message: "Picture.With"), (Mode: LayerProof.Bypassed, Message: "Picture.Without"),
             (Mode: LayerProof.Difference, Message: "Picture.Difference"))
-            .Filter(row => row.Mode != LayerProof.Difference || effect is not Effect<ImageFormation>)
+            .Filter(row => row.Mode is not LayerProof.Difference || effect is not Effect<ImageFormation>)
             .Map<View>(row => ProofControl(room, effect, row.Mode, DarkroomWords.Write(culture, row.Message))).Strict();
         return new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, choices) { Gap = Gap.Inset },
             new View.Flex(PhysicalAxis.Vertical, choices) { Gap = Gap.Inner });
@@ -871,8 +866,8 @@ internal static class EffectRows {
                     => StateShape.Worded(formation.State.View.GetType().Name),
             }), ("device", formation.State.Shown(DisplayDevice.Srgb) switch {
                 var device when device == DisplayDevice.Srgb => "sRGB",
-                var device when device.Encoding.Transfer is Transfer.Pq => "Rec. 2100 PQ",
-                var device when device.Encoding.Transfer is Transfer.Hlg => "Rec. 2100 HLG",
+                var device when device.Encoding.Transfer is Rasm.Imaging.Color.Transfer.Pq => "Rec. 2100 PQ",
+                var device when device.Encoding.Transfer is Rasm.Imaging.Color.Transfer.Hlg => "Rec. 2100 HLG",
                 var device => device.Encoding.Gamut.Configuration.Rgb.Name,
             }))) : None;
 
@@ -1048,7 +1043,7 @@ internal static class EffectRows {
                 }).IfNone(field);
         }
 
-        private static View EffectLooks(DarkroomState room, Effect target) {
+        private static View.Opening EffectLooks(DarkroomState room, Effect target) {
             CultureInfo culture = LocalText.Culture;
             string label = DarkroomWords.Write(culture, "Picture.ApplyEffectLook");
             return new View.Opening(new View.Text(label) { Role = TypeRole.Label },
@@ -1143,7 +1138,7 @@ internal static class EffectRows {
     private static EffectEdit.Insert Insertion(EffectChain stack, Effect effect) {
         HashSet<Guid> used = toHashSet(stack.Effects.Map(static effect => effect.Id) + stack.Unread.Map(static effect => effect.Id));
         Guid id = Enumerable.InfiniteSequence(0, 1)
-            .Select(at => Of(nameof(EffectEdit.Insert), hash => hash.Id(effect.Kind.Id).Integer(at)).Id)
+            .Select(at => Rasm.Data.ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(effect.Kind.Id).Integer(at)).Id)
             .First(candidate => candidate != Guid.Empty && !used.Contains(candidate));
         return new(effect with { Id = id });
     }
@@ -1173,8 +1168,11 @@ internal static class EffectRows {
             (Seq<Looks.Look.Stack> looks, Seq<Looks.Look.Single> presets, Seq<(EffectFamily Family, Seq<EffectKind> Members)> families) = Searched(room, phrase, culture);
             return looks.Head.Map(look => ApplyLook(room, look, culture))
                 || families.Head.Bind(static family => family.Members.Head).Map(kind => Add(room, kind.First))
-                || presets.Head.Map(look => ApplyPreset(room, look, culture));
+                || presets.Head.Map(look => ApplyPreset(room, look));
         }).Map(run => run >> CloseSearch(room, query)).IfNone(unitIO);
+
+    private static IO<Unit> ApplyPreset(DarkroomState room, Looks.Look.Single look)
+        => LookLibrary.Ready(room.Document, look) >> Add(room, look.Effect);
 
     private static IO<Unit> ApplyLook(DarkroomState room, Looks.Look.Stack look, CultureInfo culture)
         => LookLibrary.Apply(room.Document, look, DarkroomWords.AppliedLook(look.DisplayName(culture), culture))
@@ -1216,10 +1214,10 @@ internal static class EffectRows {
                                 select image);
                         }),
                     }),
-                .. families.Bind(group => Cards(new Key.Named(group.Family.Caption), group.Family.Caption, group.Members,
+                .. families.Bind(group => Cards<EffectKind>(new Key.Named(group.Family.Caption), group.Family.Caption, group.Members,
                     static kind => kind.Id, static (state, kind) => TrialPreview(state, kind.First),
                     (state, kind) => Add(state, kind.First),
-                    (state, kind) => Face(state, kind.Id, kind.Name, kind.First, present.Find(kind)
+                    (state, kind) => Face(state, kind, kind.Name, kind.First, present.Find(kind)
                         .Map(count => DarkroomWords.Write(culture, "Picture.ExistingEffects", ("count", count)))),
                     [Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.FamilyLay", ("family", group.Family.Caption)), state =>
                         DarkroomState.Write(state.Document, view => (state with { View = view })
@@ -1228,8 +1226,8 @@ internal static class EffectRows {
                     }])),
                 .. Cards(new Key.Named(nameof(Looks.Look.Single)), DarkroomWords.Write(culture, "Picture.EffectPresets"), presets, static look => look.Id,
                     static (state, look) => TrialPreview(state, look.Effect),
-                    static (state, look) => LookLibrary.Ready(state.Document, look) >> Add(state, look.Effect),
-                    (state, look) => Face(state, look, look.Name, look.Effect, Some(look.Effect.Kind.Name).Filter(name => name != look.Name))),
+                    ApplyPreset,
+                    (state, look) => Face(state, look, look.Name, look.Effect, Some(look.Effect.Kind.Name).Filter(name => !string.Equals(name, look.Name, StringComparison.Ordinal)))),
             ];
 
         Seq<Row<DarkroomState>> Cards<T>(Key key, string name, Seq<T> rows, Func<T, Guid> identity, Func<DarkroomState, T, Option<PicturePreview>> preview,

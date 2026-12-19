@@ -5,7 +5,6 @@ name    = "rasm-extension-tests"
 version = "0.1.0"
 
 dependencies = [
-    "coloraide",                 # Independent color space conversions of settings and UI logic
     "colour-science",            # ST 2084 transfer functions the compositor grades answer against
     "expression",                # Results and options the extension operations answer in
     "msgspec",                   # Records the extension stores and encodes

@@ -12,7 +12,7 @@ from rasm.imaging.geometry.frames import Raster, Region
 from rasm.imaging.geometry.lenses import Aperture
 from rasm.imaging.sampling import tiles
 from rasm.imaging.sampling.integration import Estimate, footprint, integrated, Population, Precision, transmitted
-from rasm.imaging.sampling.tiles import Pupil, ranks, rng, SEED_BOUND, Specks, stream, uniforms
+from rasm.imaging.sampling.tiles import blue_noise_tile, Pupil, ranks, rng, SEED_BOUND, Specks, stream, uniforms
 from rasm.records import content_hash
 from rasm.testing import settled
 
@@ -31,6 +31,7 @@ def test_precision_estimate_integrated_and_footprint_match_analytic_integrals() 
     assert not numpy.array_equal(p0, precision.points(2, 1))
 
     est_const = settled(integrated(precision, lambda pts: Ok(numpy.full((len(pts), 1), 3.5)), ((1.0, -2.0), (4.0, 3.0)), precision=precision))
+    assert est_const.replicates is None
     assert float(est_const.value[0]) == pytest.approx(52.5, abs=1e-12)
     assert float(est_const.standard_error[0]) == pytest.approx(0.0, abs=1e-12)
     est_linear = settled(integrated(precision, lambda pts: Ok((2.0 * pts[:, 0] + 3.0 * pts[:, 1])[:, None]), ((0.0, 0.0), (2.0, 3.0)), precision=precision))
@@ -120,4 +121,10 @@ def test_specks_gaussian_tile_normal_scores_correlated_ranks_and_streams() -> No
     assert u1.shape == (3, 4)
     assert numpy.all((u1 >= 0.0) & (u1 < 1.0))
     numpy.testing.assert_array_equal(u1, uniforms(keys, s1, 4, seed=9))
+    numpy.testing.assert_array_equal(u1[::-1], uniforms(keys[::-1], s1, 4, seed=9))
     assert not numpy.array_equal(u1[0], u1[1])
+
+    bn = blue_noise_tile(3)
+    assert bn.shape == (256, 256, 3)
+    assert bn.dtype == numpy.float32
+    assert not bn.flags.writeable

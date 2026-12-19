@@ -18,6 +18,10 @@ internal enum WireFeatures {
     None = 0,
     UploadTerminator = 1 << 0,
     ListDocumentValues = 1 << 1,
+    RecordQueries = 1 << 2,
+    WorkControls = 1 << 3,
+    CacheControl = 1 << 4,
+    DocumentBatchMatching = 1 << 5,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -25,7 +29,8 @@ internal enum WireFeatures {
 [GenerateShape(InferClosedTypePolymorphism = true)]
 internal closed partial record Frame {
     internal const int Protocol = 6;
-    internal const WireFeatures SupportedFeatures = WireFeatures.UploadTerminator | WireFeatures.ListDocumentValues;
+    internal const WireFeatures SupportedFeatures = WireFeatures.UploadTerminator | WireFeatures.ListDocumentValues
+        | WireFeatures.RecordQueries | WireFeatures.WorkControls | WireFeatures.CacheControl | WireFeatures.DocumentBatchMatching;
 
     internal static MessagePackSerializer Serializer { get; } = new() {
         MaxAsyncBuffer = 0,
@@ -64,9 +69,13 @@ internal closed partial record Frame {
 
     internal Fin<T> Acknowledged<T>() where T : Reply => Replies(1).Bind(static values => Reply.At<T>(values, 0));
 
-    internal static IO<(bool Open, long ByteCount)> Pump(Stream content, PipeWriter output, RemoteLimits limits)
+    internal static IO<(bool Open, long ByteCount)> Pump(Stream content, PipeWriter output, RemoteLimits limits, Action<Error>? onSourceError = null)
         => use(() => MemoryOwner<byte>.Allocate(limits.ChunkBytes)).Bind(buffer => IO.lift(() =>
             Monad.recur(0L, total => IO.liftVAsync(env => content.ReadAsync(buffer.Memory, env.Token))
+                .IfFail(error => {
+                    onSourceError?.Invoke(error);
+                    return IO.fail<int>(error);
+                })
                 .Bind(count => count is 0
                     ? IO.pure(Next.Done<long, (bool Open, long ByteCount)>((true, total)))
                     : new Chunk(buffer.Memory[..count]).Written(output, limits).Map(open => open
@@ -124,13 +133,12 @@ internal closed partial record Frame {
                 _ => SourceT.liftIO<IO, T>(IO.lift(frame.Expect<T>())),
             }));
 
-    internal static IO<Unit> ReceiveUpload(PipeReader input, Stream destination, bool requireTerminator, RemoteLimits limits)
+    internal static IO<Unit> ReceiveUpload(PipeReader input, Stream destination, RemoteLimits limits)
         => IO.lift(() => Monad.recur(0L, count => Read(input, limits).Bind(frame => frame switch {
             Chunk { Bytes: var bytes } => IO.liftVAsync(env => destination.WriteAsync(bytes, env.Token).ToUnit())
                 .Map(_ => Next.Loop<long, Unit>(checked(count + bytes.Length))),
-            UploadCommitted { ByteCount: var sent } when requireTerminator && sent == count
+            UploadCommitted { ByteCount: var sent } when sent == count
                 => Ended(input).Map(static _ => Next.Done<long, Unit>(unit)),
-            Closed { Refusals.IsEmpty: true } when !requireTerminator => Ended(input).Map(static _ => Next.Done<long, Unit>(unit)),
             UploadCommitted or Closed { Refusals.IsEmpty: true }
                 => IO.fail<Next<long, Unit>>(Fault.Of(DataReason.Corrupt, (Expected: count, Terminator: frame))),
             Closed { Refusals: var refusals } => IO.fail<Next<long, Unit>>(Refusal.Raised(refusals)),
@@ -434,6 +442,33 @@ internal closed record Command {
     internal sealed record Publish(string Channel, string Message) : Command;
 
     internal sealed record ListDocumentValues(string Collection, Page Page) : Command;
+
+    internal sealed record SelectRowsSeek(
+        string Type,
+        Option<FilterExpression> Where,
+        Seq<(string Column, SortOrder Order, NullOrder Nulls)> Order,
+        Option<Seq<(string Column, Option<FilterValue> Value)>> After,
+        Option<int> Limit) : Command {
+        protected override Option<FilterExpression> Predicate() => Where;
+    }
+
+    internal sealed record CountRows(string Type, Option<FilterExpression> Where) : Command {
+        protected override Option<FilterExpression> Predicate() => Where;
+    }
+
+    internal sealed record ExistsRows(string Type, Option<FilterExpression> Where) : Command {
+        protected override Option<FilterExpression> Predicate() => Where;
+    }
+
+    internal sealed record LeaseBounded(string Queue, WorkerId Worker, NodaTime.Duration Duration, int Count, Option<string> Partition, Option<int> MaxActive) : Command;
+
+    internal sealed record ApplyLease(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action) : Command;
+
+    internal sealed record InspectSummary(string Queue, WorkFilter Where) : Command;
+
+    internal sealed record RemoveCacheKey(string Region, string Key, CacheRemoval Mode) : Command;
+
+    internal sealed record EvictTags(string Region, Seq<string> Tags) : Command;
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
@@ -494,4 +529,8 @@ internal closed record Reply {
     internal sealed record Hits(Seq<Hit<EncodedBytes>> Value) : Reply;
 
     internal sealed record DocumentValues(Seq<Stored<EncodedBytes>> Value) : Reply;
+
+    internal sealed record LeaseResult(LeaseTransition Value) : Reply;
+
+    internal sealed record WorkSummaries(Seq<WorkSummary> Value) : Reply;
 }

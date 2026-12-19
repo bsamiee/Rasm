@@ -59,19 +59,22 @@ public closed partial record Part {
 
         // --- [GESTURES]
 
+        internal Option<CursorShape> HoverCursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
+            => aim.Frame.Map(_ => Boxed ? CursorShape.Crosshair : CursorShape.Grab);
+
         internal Option<Reply> Grasped(Gesture gesture, HitTarget aim)
             => (gesture switch {
                 Gesture.Press { Clicks: >= 2 } => aim.Frame.Map(frame => Tracking(frame, (start, next) => next is Gesture.Press ? Cycled(frame, start) : None)),
                 Gesture.Press when Boxed => aim.Frame.Map(Boxing),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform
-                    or Gesture.Typed or Gesture.Composing => aim.Frame.Map(frame => Panning(frame, Extent(aim))),
+                    or Gesture.Typed or Gesture.Composing or Gesture.EditText => aim.Frame.Map(frame => Panning(frame, Extent(aim))),
             }).Bind(tracking => tracking.Began(gesture));
 
         internal Option<Reply> Acted(Gesture gesture, HitTarget aim)
             => aim.Frame.Bind(frame => Tracking(frame, (start, next) => next switch {
                 Gesture.Scroll wheel => Wheeled(frame, start, wheel, Extent(aim), EditPhase.Step),
                 Gesture.Perform perform => Commanded(frame, start, perform, new SKPoint(aim.Owner.Bounds.MidX, aim.Owner.Bounds.MidY), Extent(aim)),
-                Gesture.Press or Gesture.Magnify or Gesture.Rotate or Gesture.Typed or Gesture.Composing => None,
+                Gesture.Press or Gesture.Magnify or Gesture.Rotate or Gesture.Typed or Gesture.Composing or Gesture.EditText => None,
             }).Stepped(gesture));
 
         private Option<PlotPlane> Commanded(PlotFrame frame, PlotPlane start, Gesture.Perform perform, SKPoint center, float extent)
@@ -117,7 +120,7 @@ public closed partial record Part {
                 Gesture.Press press => Panned(frame, start, press.From, press.At),
                 Gesture.Scroll slid => Wheeled(frame, start, slid, extent, EditPhase.Preview),
                 Gesture.Magnify pinched => frame.At(pinched.About).Bind(about => Zoomed(start, about, 1f / (1f + pinched.Magnification))),
-                Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing => None,
+                Gesture.Rotate or Gesture.Perform or Gesture.Typed or Gesture.Composing or Gesture.EditText => None,
             });
 
         // --- [MOVES]

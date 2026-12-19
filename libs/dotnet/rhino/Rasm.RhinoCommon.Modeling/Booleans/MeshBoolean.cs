@@ -71,32 +71,37 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             from second in Pointed(meshes.Second)
             from made in use(static () => new SimpleArrayMeshPointer())
             from token in cancelToken
-            from facts in IO.lift(() => Native.Cancelable(cancellation => Native.Rows<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(
-                Operation,
-                static fact => fact,
-                rows => {
-                    rhino_mesh_boolean request = new() {
-                        kind = Operation.Map(
-                            union: rhino_mesh_boolean_kind.union,
-                            intersection: rhino_mesh_boolean_kind.intersection,
-                            difference: rhino_mesh_boolean_kind.difference,
-                            split: rhino_mesh_boolean_kind.split),
-                        completes_open_cuts = true,
-                        resolves_self_intersections = ResolveSelfIntersections,
-                        tolerance = conditions.Tolerances.MeshIntersection,
-                        overlap_tolerance = conditions.Tolerances.MeshIntersection,
-                        cancellation = cancellation,
-                    };
-                    return ModelingNative.rhino_mesh_boolean_create(
-                        (void*)first.ConstPointer(), meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(), &request, (void*)made.NonConstPointer(), *rows);
-                },
-                meshes.First,
-                meshes.Second), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))
-            let report = facts.ToLookup(static fact => fact.kind)
+            from facts in IO.lift(() => {
+                Fin<Seq<rhino_mesh_boolean_fact>> outcome = Native.Cancelable(cancellation => Native.Rows<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(
+                    Operation,
+                    static fact => fact,
+                    rows => {
+                        rhino_mesh_boolean request = new() {
+                            kind = Operation.Map(
+                                union: rhino_mesh_boolean_kind.union,
+                                intersection: rhino_mesh_boolean_kind.intersection,
+                                difference: rhino_mesh_boolean_kind.difference,
+                                split: rhino_mesh_boolean_kind.split),
+                            completes_open_cuts = true,
+                            resolves_self_intersections = ResolveSelfIntersections,
+                            tolerance = conditions.Tolerances.MeshIntersection,
+                            overlap_tolerance = conditions.Tolerances.MeshIntersection,
+                            cancellation = cancellation,
+                        };
+                        return ModelingNative.rhino_mesh_boolean_create(
+                            (void*)first.ConstPointer(), meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(), &request, (void*)made.NonConstPointer(), *rows);
+                    },
+                    meshes.First,
+                    meshes.Second), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
+                Mesh[] created = made.ToNonConstArray();
+                return outcome.Map(rows => (Rows: rows, Meshes: created))
+                    .MapFail(error => Conversions.Rows(created).Iter(static mesh => mesh.Dispose()).Return(error));
+            })
+            let report = facts.Rows.ToLookup(static fact => fact.kind)
             let openCutEnds = toSeq(report[rhino_mesh_boolean_fact_kind.open_cut_end]).Map(static fact => fact.point).Strict()
             let diagnostics = Diagnostics(openCutEnds, None)
             let sources = report[rhino_mesh_boolean_fact_kind.contributor].ToLookup(static fact => fact.first, static fact => fact.second)
-            from shapes in (from held in Scopes.Acquired(Calls.Many(made.ToNonConstArray, minimum: 0))
+            from shapes in (from held in Scopes.Acquired(Calls.Many(() => facts.Meshes, minimum: 0))
                             from accepted in IO.lift(Fault.Unless(!report.Contains(rhino_mesh_boolean_fact_kind.declined), RhinoReason.Declined, Operation)
                                 .MapFail(error => WithFindings(error, diagnostics)))
                             from changed in IO.lift(Fault.Unless(!report.Contains(rhino_mesh_boolean_fact_kind.unchanged), RhinoReason.Nothing, Operation)

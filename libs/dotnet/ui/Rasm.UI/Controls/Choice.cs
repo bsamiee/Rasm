@@ -42,12 +42,14 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
         Seq<Key> keys = offered.Map(static entry => entry.Key).Strict();
         Bound<Selection> selection = Selected(keyed, toHashMap(offered));
         Part.Choose choose = new(keys, selection) {
-            Hovered = Some<Func<Option<Key>, IO<Unit>>>(hovered => hovered.Match(
-                Some: key => selection.Edited(new Edit<Selection>(EditPhase.Preview, chosen => chosen.Pressed(keys, key, Value switch {
-                    Chosen<T>.One => KeyModifiers.None,
-                    Chosen<T>.Many => KeyModifiers.Primary,
-                }, clicked: true))),
-                None: () => selection.Edited(new Edit<Selection>(EditPhase.Cancel, static chosen => chosen)))),
+            Hovered = held.Settable
+                ? Some<Func<Option<Key>, IO<Unit>>>(hovered => hovered.Match(
+                    Some: key => selection.Edited(new Edit<Selection>(EditPhase.Preview, chosen => chosen.Pressed(keys, key, Value switch {
+                        Chosen<T>.One => KeyModifiers.None,
+                        Chosen<T>.Many => KeyModifiers.Primary,
+                    }, clicked: true))),
+                    None: () => selection.Edited(new Edit<Selection>(EditPhase.Cancel, static chosen => chosen))))
+                : None,
         };
         (Choice<T> Choice, Part.Choose Choose, Seq<(Key Key, T Item)> Offered, HashMap<T, Key> Keyed, Context Context) shown = (this, choose, offered, keyed, context);
         View drawn = Value switch {
@@ -87,34 +89,43 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
             Style = new(StyleRole.Segment),
         });
 
-    private Opening Menu(Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Context context)
-        => new(
-            new Flex(PhysicalAxis.Horizontal,
-                choose.Chosen.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key))
+    private View Menu(Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Context context) {
+        Bound held = Held;
+        View trigger = new Flex(PhysicalAxis.Horizontal,
+            (held.Mixed
+                ? Bound.Blank
+                : choose.Chosen.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key))
                     .Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
                     Some: chosen => chosen.Count switch {
                         1 => chosen.Head.Map(Faced).IfNone(Bound.Blank),
                         _ => new Text(context.Format.Culture.TextInfo.Listed(chosen.Map(value => Face(value).Name))) { Role = TypeRole.Body, MaxLines = 1 },
                     },
-                    None: static () => Bound.Blank) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
-                new Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) {
-                Align = UnitPoint.Leading,
-                Style = new(StyleRole.Button),
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            },
-            new Lazy<View>(() => Query.Match<View>(
-                Some: query => new Fitted(
-                    Listed(new Arrangement.List(), choose, offered, keyed, Search.Everything),
-                    new Flex(PhysicalAxis.Vertical,
-                        new TextField(query) { Form = ControlForm.Search, Clears = true },
-                        Listed(new Arrangement.List(), choose, offered, keyed, query.Value.Map(Search.Of).IfNone(Search.Everything))) {
-                        Gap = Gap.Row,
-                    }) {
-                    Along = PhysicalAxis.Vertical,
-                },
-                None: () => Listed(new Arrangement.List(), choose, offered, keyed, Search.Everything)))) {
-            Trigger = new Trigger.Press(),
+                    None: static () => Bound.Blank)) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+            new Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) {
+            Key = new Key.Named("Menu").Under(held.Key),
+            Align = UnitPoint.Leading,
+            Style = new(StyleRole.Button) { States = held.Settable ? [] : [StyleState.Disabled] },
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = held.Name, Help = held.Help },
         };
+        return !held.Settable
+            ? trigger
+            : new Opening(
+                trigger,
+                new Lazy<View>(() => Query.Match<View>(
+                    Some: query => new Fitted(
+                        Listed(new Arrangement.List(), choose, offered, keyed, Search.Everything),
+                        new Flex(PhysicalAxis.Vertical,
+                            new TextField(query) { Form = ControlForm.Search, Clears = true },
+                            Listed(new Arrangement.List(), choose, offered, keyed, query.Value.Map(Search.Of).IfNone(Search.Everything))) {
+                            Gap = Gap.Row,
+                        }) {
+                        Along = PhysicalAxis.Vertical,
+                    },
+                    None: () => Listed(new Arrangement.List(), choose, offered, keyed, Search.Everything)))) {
+                Trigger = new Trigger.Press(),
+            };
+    }
 
     private View Radio(Part.Choose choose, Seq<(Key Key, T Item)> offered)
         => choose.Drawn(member => new Flex(PhysicalAxis.Vertical, offered.Map(entry => member(

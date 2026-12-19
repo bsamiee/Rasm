@@ -99,7 +99,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             && Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
                 .Exists(property => Active(widget, property));
         Option<(int Bay, int Bed)> plotBed = widget.Inspecting ? ThrustDrawing.SelectedBed(widget.Hovered, State.Owner)
-            | (State.Thrust && !widget.Held ? ArchParts.HoveredBed(widget).Map(static bed => (0, bed)) : None) : None;
+            | (State.Thrust && !widget.Held ? ArchParts.HoveredBed(widget).Map(static bed => (Bay: 0, Bed: bed)) : None) : None;
         return (Plan: left || depth || Active(widget, ArchParts.Right.Value), Full: widget.Inspecting || foreshortened) switch {
             (true, _) when widget.Held || widget.Inspecting => JambPlan(),
             (true, _) => Widget.Empty,
@@ -184,7 +184,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         Seq<Point2d> corners = plans.Bind(plan => Seq(plan.Front.From, plan.Front.To, plan.Back.From, plan.Back.To).Map(Project));
         return DetailProjection.Fit(corners, Radius - 23d).Map(fit => {
             Point2d At(Point3d point) => fit.Project(Project(point));
-            var nearest = plans.Map((plan, index) => (Distance: cursor.DistanceTo(Viewport.WorldToClient(plan.Front.PointAt(0.5d))), Index: index))
+            (double Distance, int Index) nearest = plans.Map((plan, index) => (Distance: cursor.DistanceTo(Viewport.WorldToClient(plan.Front.PointAt(0.5d))), Index: index))
                 .MinBy(static candidate => candidate.Distance);
             int selected = nearest.Index;
             bool pier = Active(widget, ArchGuides.Pier);
@@ -270,7 +270,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         return (joint, Active(widget, ArchGuides.KeyProjection) || Active(widget, ArchGuides.KeyWidth), Active(widget, ArchGuides.Foot)) switch {
             (true, _, _) => bed.Filter(index => index > 0 && index < count).IfNone(() => Range(1, count - 1).MinBy(index => Distance(section.Beds[index]))),
             (_, true, _) => section.Middle.IfNone(count / 2),
-            (_, _, true) => face.IfNone(() => bed.Map(index => index == 0 ? 0 : count - 1).IfNone(() => Distance(0d) <= Distance(2d) ? 0 : count - 1)),
+            (_, _, true) => face.IfNone(() => bed.Map(index => index is 0 ? 0 : count - 1).IfNone(() => Distance(0d) <= Distance(2d) ? 0 : count - 1)),
             _ => (face | bed.Map(index => index <= count / 2 ? int.Max(0, index - 1) : int.Min(index, count - 1)))
                 .IfNone(() => Range(0, count).MinBy(index => Distance((section.Beds[index] + section.Beds[index + 1]) / 2d))),
         };
@@ -299,14 +299,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
         Widget Enlarged() {
             double radius = double.Min(Radius, 104d);
-            bool whole = block || key && Complex.Abs(first - second) <= ArchProfile.Tolerance;
+            bool whole = block || (key && Complex.Abs(first - second) <= ArchProfile.Tolerance);
             Seq<Complex> subject = (whole, joint && k > 0) switch {
                 (true, false) => inner + outer.Rev(),
                 (_, true) => [first, second, section.StoneEnds(k - 1).End.Extrados, outer[0]],
                 _ => [first, second],
             };
             Point3d focus = State.Arch.At((whole ? Load.Region(subject, 1d).ToOption().Map(static load => load.At) : None)
-                .IfNone(() => new Complex(subject.Average(static at => at.Real), subject.Average(static at => at.Imaginary))));
+                .IfNone(() => new Complex(Enumerable.Average(subject, static at => at.Real), Enumerable.Average(subject, static at => at.Imaginary))));
             Seq<Point3d> fit = State.Arch.At(subject);
             double reach = radius * (whole ? 0.76d : 0.55d);
             return (orthographic ? DetailProjection.Fit(State.Arch.Facing, focus, fit, reach)
@@ -344,7 +344,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
     private static double NearestStation(RingSection section, Func<Complex, Point2d> project, Point2d cursor) {
         static Point3d Screen(Point2d at) => new(at.X, at.Y, 0d);
-        Polyline lip = new(section.Sections.Map(joint => Screen(project(joint.Extrados))));
+        Polyline lip = [.. section.Sections.Map(joint => Screen(project(joint.Extrados)))];
         double parameter = lip.ClosestParameter(Screen(cursor));
         int start = int.Clamp((int)parameter, 0, lip.Count - 1);
         return double.Lerp(section.Stations[start], section.Stations[int.Min(start + 1, lip.Count - 1)], parameter - start);
@@ -498,10 +498,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                 BedPressure.Departure => [new DetailMark.Path([hit + new Vector2d(-3d, -3d), hit + new Vector2d(3d, 3d)], ink, 1.9d),
                     new DetailMark.Path([hit + new Vector2d(-3d, 3d), hit + new Vector2d(3d, -3d)], ink, 1.9d)],
                 BedPressure.Central => [new DetailMark.Dot(hit, 4.35d, s_paper), new DetailMark.Dot(hit, 2.95d, ink)],
-                _ => [new DetailMark.Dot(hit, 4.35d, s_paper), new DetailMark.Dot(hit, 3.4d, ink), new DetailMark.Dot(hit, 1.9d, s_paper)],
+                BedPressure.Eccentric or BedPressure.Edge => [new DetailMark.Dot(hit, 4.35d, s_paper), new DetailMark.Dot(hit, 3.4d, ink), new DetailMark.Dot(hit, 1.9d, s_paper)],
             };
             Point2d note = new(0d, -margin);
-            return (showDeparture ? marker.Cons(new DetailMark.Path([edge, hit], ink, 1.15d) { Dash = (2d, 2d) }) : marker)
+            return (showDeparture ? [new DetailMark.Path([edge, hit], ink, 1.15d) { Dash = (2d, 2d) }, .. marker] : marker)
                 .Add(new DetailMark.Label(note, words, ink, 11d))
                 + exact.Map(joint => (DetailMark)Lettered(new Point2d(0d, margin), Readout.Of($"Normal {Readout.Of(joint.Normal / weight, Scale.Percent.Notation)}   Shear {Readout.Of(joint.Shear / weight, Scale.Percent.Notation)}"), 10.5d)).ToSeq();
         }

@@ -96,7 +96,7 @@ def folder_made(path: Path, /) -> Outcome[Path]:
     return catch(Path.mkdir, exception=OSError)(path, parents=True, exist_ok=True).map(lambda _: path).map_error(partial(Fault.of, Reason.UNWRITABLE, path))
 
 
-def _flushed(*paths: Path) -> None:
+def flushed(*paths: Path) -> None:
     """Flushes files and POSIX directories durably, using `F_FULLFSYNC` on macOS."""
     posix = os.name == "posix"
 
@@ -112,7 +112,7 @@ def _flushed(*paths: Path) -> None:
     seq.iter(synced)(path for path in paths if path.is_file() or (posix and path.is_dir()))
 
 
-def _move_directory_no_clobber(source: Path, target: Path, /) -> None:
+def move_directory_no_clobber(source: Path, target: Path, /) -> None:
     """Moves a directory without clobbering an existing target, handling case-only renames and cross-device `EXDEV`."""
     if target.exists() or target.is_symlink():
         if target.exists() and source.samefile(target):
@@ -127,14 +127,14 @@ def _move_directory_no_clobber(source: Path, target: Path, /) -> None:
         with tempfile.TemporaryDirectory(dir=target.parent) as staging:
             staged = Path(staging) / target.name
             shutil.copytree(source, staged, symlinks=True)
-            _flushed(staged, *staged.rglob("*"))
+            flushed(staged, *staged.rglob("*"))
             if target.exists() or target.is_symlink():
                 raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target)) from error
             staged.rename(target)
         shutil.rmtree(source)
 
 
-def _move_file_no_clobber(source: Path, target: Path, /) -> None:
+def move_file_no_clobber(source: Path, target: Path, /) -> None:
     """Moves a file without overwriting `target`, supporting case-only renames and cross-device `EXDEV` staging."""
     try:
         target.hardlink_to(source)
@@ -149,7 +149,7 @@ def _move_file_no_clobber(source: Path, target: Path, /) -> None:
         with tempfile.TemporaryDirectory(dir=target.parent) as staging:
             staged = Path(staging) / target.name
             shutil.copy2(source, staged)
-            _flushed(staged)
+            flushed(staged)
             target.hardlink_to(staged)
             staged.unlink()
         source.unlink()
@@ -160,10 +160,10 @@ def _move_file_no_clobber(source: Path, target: Path, /) -> None:
 def no_clobber_move(source: Path, target: Path, /) -> None:
     """Moves file or directory `source` onto free `target`, refusing overwrites and supporting cross-device `EXDEV`."""
     if source.is_dir() and not source.is_symlink():
-        _move_directory_no_clobber(source, target)
+        move_directory_no_clobber(source, target)
     else:
-        _move_file_no_clobber(source, target)
-    _flushed(*{source.parent, target.parent})
+        move_file_no_clobber(source, target)
+    flushed(*{source.parent, target.parent})
 
 
 # --- [SAVES]
@@ -247,7 +247,7 @@ def project_reconciled(project: Project) -> Outcome[None]:
                     .filter(lambda item: item.type == kind)
                     .map(Ok)
                     .default_with(replaced)
-                    .bind(lambda item: assigned(item, {**values, ("description",): variable.description}))
+                    .bind(lambda item: assigned(item, {**values, **({("description",): variable.description} if variable.description is not None else {})}))
                 )
 
             def library(name: str, path: str) -> Outcome[None]:

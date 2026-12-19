@@ -9,6 +9,7 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
+using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -68,7 +69,7 @@ internal static class ArchParts {
             && HoveredStone(widget.Hovered).IsNone ? widget.Value.Arch.Ring.Bind(ring => Bed(key, (int)index, ring.Count)) : None);
 
         Option<int> Bed(Key key, int selected, int count) => key switch {
-            _ when key.Within(widget.Of(ArchGuides.Foot).Key) => Some(selected == 0 ? 0 : count),
+            _ when key.Within(widget.Of(ArchGuides.Foot).Key) => Some(selected is 0 ? 0 : count),
             _ when key.Within(widget.Of(ArchGuides.KeyWidth).Key) => selected > 0 && selected < count ? Some(selected) : None,
             _ when count > 1 && key.Within(widget.Of(ArchGuides.Count).Key) => Moved(selected, count),
             _ => None,
@@ -88,8 +89,6 @@ internal static class ArchParts {
         };
 
     private static Scalar Fits(WidgetPart grip, Arch arch, double share, double points) => share * arch.Length >= points * new Scalar.PointAt(grip);
-
-    private static Option<Bound> Counted(WidgetState<ArchState> state) => state.Value.Arch.Ring.Map(_ => (Bound)state.Of(ArchGuides.Count));
 
     private static ReadoutRun.Field StoneCount(Bound<int> count)
         => new(count, new Notation.Number(0) { Suffix = " stones" }) { Accelerator = Some('N') };
@@ -212,7 +211,7 @@ internal static class ArchParts {
             handle.Gripped(grip => grip with {
                 Rank = 6, Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY with { Origin = gripOrigin }), Motions = [], Primitives = [edge],
                 Style = grip.Style with { PickboxRadius = section.IsSome ? 7d : 8d, Reveal = WidgetReveal.Near(18d) },
-                Scroll = Counted(state), Tooltip = section.IsSome ? "Drag to size the ring · Scroll for stones · N types count" : "Pull outward to add stones",
+                Scroll = state.Value.Arch.Ring.Map<Bound>(_ => state.Of(ArchGuides.Count)), Tooltip = section.IsSome ? "Drag to size the ring · Scroll for stones · N types count" : "Pull outward to add stones",
                 Readout = grip.Readout.Map(readout => section.IsSome
                     ? readout + new Readout(new ReadoutRun.Text("   "), StoneCount(state.Of(ArchGuides.Count))) : readout),
                 Shown = Some(section.Map(held => Fits(grip, arch, held.Ring.Crown, 6d)).IfNone(() => Fits(grip, arch, 1d, 30d))),

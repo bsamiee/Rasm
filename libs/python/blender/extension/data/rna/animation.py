@@ -26,11 +26,11 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Curves = bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers
+type Curves = bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_CO: Final = Descriptor.of(bpy.types.Keyframe, ("co",), bpy.types.FloatProperty).prop
+CO: Final = Descriptor.of(bpy.types.Keyframe, ("co",), bpy.types.FloatProperty).prop
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ class Keys(Case, frozen=True, kw_only=True):
     points: tuple[tuple[float, float], ...]
 
     @staticmethod
-    def curves(data: bpy.types.AnimData) -> Option[_Curves]:
+    def curves(data: bpy.types.AnimData) -> Option[Curves]:
         """Returns F-curves of the slot data animates, Nothing before an action and slot hold one."""
         return option.of_optional(anim_utils.animdata_get_channelbag_for_assigned_slot(data)).map(lambda bag: bag.fcurves)
 
@@ -53,7 +53,7 @@ class Driven(Case, frozen=True, kw_only=True):
     variables: tuple[Mapping[RnaPath, Value], ...] = ()
 
     @staticmethod
-    def curves(data: bpy.types.AnimData) -> Option[_Curves]:
+    def curves(data: bpy.types.AnimData) -> Option[Curves]:
         """Returns driver F-curves of data."""
         return Some(data.drivers)
 
@@ -102,14 +102,14 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
 
         def keyed(points: NDArray[numpy.float32], curve: bpy.types.FCurve) -> Outcome[bool]:
             held = numpy.empty(len(curve.keyframe_points) * 2, numpy.float32)
-            curve.keyframe_points.foreach_get(_CO.identifier, held)
+            curve.keyframe_points.foreach_get(CO.identifier, held)
             match numpy.array_equal(held.reshape(-1, 2), points):
                 case True:
                     return Ok(False)
                 case False:
                     curve.keyframe_points.clear()
                     curve.keyframe_points.add(len(points))
-                    curve.keyframe_points.foreach_set(_CO.identifier, points.ravel())
+                    curve.keyframe_points.foreach_set(CO.identifier, points.ravel())
                     curve.update_autoflags(block)
                     curve.update()
                     return Ok(True)
@@ -177,7 +177,7 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
         curve_of: Callable[[bpy.types.AnimData, Struct, Descriptor], Outcome[bpy.types.FCurve]]
         match self.source:
             case Keys(points=points):
-                content, curve_of = Descriptor.quantized(_CO, numpy.asarray(points, dtype=numpy.float64).reshape(-1, 2)).map(lambda held: partial(keyed, held)), keyframed
+                content, curve_of = Descriptor.quantized(CO, numpy.asarray(points, dtype=numpy.float64).reshape(-1, 2)).map(lambda held: partial(keyed, held)), keyframed
             case Driven() as source:
                 content, curve_of = Ok(partial(driven, source)), driver
 

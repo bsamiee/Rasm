@@ -249,7 +249,7 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Widget
 
     public Func<WidgetPart, WidgetPart, double> Taken { get; init; } = static (_, _) => 0d;
 
-    internal static ScalarScope Still { get; } = Resting(static (_, _) => false, KeyModifiers.None, 1d);
+    public static ScalarScope Still { get; } = Resting(static (_, _) => false, KeyModifiers.None, 1d);
 
     internal static ScalarScope Resting(Func<WidgetPart, WidgetStyleState, bool> states, KeyModifiers held, double pointSize)
         => new(

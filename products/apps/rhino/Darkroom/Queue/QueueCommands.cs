@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
@@ -57,13 +58,11 @@ internal static class QueueCommands {
     private static IO<StageStep<Menu, RunAct>> Changed(RhinoDoc doc, Menu menu, Commit<Menu> commit)
         => IO.lift(commit.Change(menu)).Bind(next => next.Act.Match(
                Some: static act => IO.pure<StageStep<Menu, RunAct>>(new StageStep<Menu, RunAct>.Done(act)),
-               None: () =>
-                   from written in when(next.Queue.Entries != menu.Queue.Entries,
+               None: () => when(next.Queue.Entries != menu.Queue.Entries,
                        RenderQueue.Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Undo(menu.Queue, next.Queue, None, nameof(RenderQueue)), queue =>
                            Fault.Unless(queue.Entries == menu.Queue.Entries, RhinoReason.Mismatched, nameof(RenderQueue))
                                .Map(_ => queue with { Entries = next.Queue.Entries })))).As()
-                   from refreshed in Refreshed(doc, next.Draft)
-                   select refreshed));
+                   >> Refreshed(doc, next.Draft)));
 
     private static IO<Menu> Reload(RhinoDoc doc, QueuedRender draft)
         => from queue in RenderQueue.Read(doc)
@@ -108,10 +107,10 @@ internal static class QueueCommands {
             Row.Choose<Menu, QueuedRender>("Duplicate", static menu => menu.Queue.Entries,
                 static (menu, entry) => menu with { Queue = menu.Queue.Duplicated(entry.Id) }) with { Face = Entry },
             .. Enum.GetValues<AnimationProperties.CaptureTypes>().Where(static kind => kind is not AnimationProperties.CaptureTypes.None)
-                .Select(kind => Row.Run<Menu>(kind.ToString(), menu => RenderQueue.AddedAnimation(doc, kind, menu.Draft))),
+                .Select(kind => Row.Run<Menu>(kind.ToString(), menu => RenderQueue.AddedAnimation(doc, kind, menu.Draft).Map(unit))),
             Row.Run<Menu>("Preflight", menu => QueueRun.Preflight(doc, menu.Queue).Bind(found =>
-                found.Found.IsEmpty ? CommandRun.Tell(DarkroomWords.Write("Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
-                    : found.Found.IterM(finding => CommandRun.Tell(finding.Reason.Message)))),
+                found.Found.IsEmpty ? CommandRun.Tell(DarkroomWords.Write(LocalText.Culture, "Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
+                    : found.Found.IterM(static finding => CommandRun.Tell(finding.Reason.Message)))),
             Row.Change<Menu>(nameof(RunAct.Now), static menu => menu with { Act = Some<RunAct>(new RunAct.Now(menu.Draft)) }),
             Row.Choose<Menu, QueueTarget>(nameof(RunAct.Start), static menu => QueueTarget.All(menu.Queue.Output),
                 static (menu, target) => menu with { Act = Some<RunAct>(new RunAct.Start(target)) }) with {

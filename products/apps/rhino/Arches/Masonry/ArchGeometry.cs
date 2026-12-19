@@ -68,7 +68,7 @@ internal static class ArchGeometry {
         FrozenDictionary<Joint, int> indices = joints.Map(static (at, index) => (At: at, Index: index)).ToFrozenDictionary(static row => row.At, static row => row.Index);
         Seq<(int From, int To)> spans = ends.Map(pair => (From: indices[pair.Start], To: indices[pair.End])).Strict();
         return (from extrados in Scopes.Acquired(Extrados(conditions, arch, section, raised, span))
-                from cuts in IO.lift(() => Calls.Each(joints, (joint, index) =>
+                from cuts in IO.lift(() => Calls.Each<Joint, (double Inner, double Outer)>(joints, (joint, index) =>
                     from inner in Parameter(conditions, intrados, arch.At(joint.Intrados), index)
                     from outer in Parameter(conditions, extrados, arch.At(joint.Extrados), index)
                     select (Inner: inner, Outer: outer)))
@@ -94,13 +94,13 @@ internal static class ArchGeometry {
             double outerTop = double.Max(floor, section.Haunch.Imaginary);
             double gap = double.Min(section.Ring.Joint / 2d, double.Min(-floor, outerTop - floor) / (3d * rows));
             return from row in toSeq(Range(0, rows))
-                   let from = row / (double)rows
-                   let to = (row + 1d) / rows
+                   let baseShare = row / (double)rows
+                   let topShare = (row + 1d) / rows
                    let bottom = row is 0 ? 0d : gap
-                   let innerFrom = double.Lerp(floor, 0d, from) + bottom
-                   let outerFrom = double.Lerp(floor, outerTop, from) + bottom
-                   let innerTo = double.Lerp(floor, 0d, to) - gap
-                   let outerTo = double.Lerp(floor, outerTop, to) - gap
+                   let innerFrom = double.Lerp(floor, 0d, baseShare) + bottom
+                   let outerFrom = double.Lerp(floor, outerTop, baseShare) + bottom
+                   let innerTo = double.Lerp(floor, 0d, topShare) - gap
+                   let outerTo = double.Lerp(floor, outerTop, topShare) - gap
                    from side in Seq(1d, -1d)
                    let start = new Complex(side * Strokes.Foot.Real, innerFrom)
                    let peak = Conversions.Present(outerTo > outerFrom, new Complex(side * toe, outerTo))
@@ -116,7 +116,7 @@ internal static class ArchGeometry {
         return (section.Aim.IsSome
             ? new CurveFit.Polygonal().Run(conditions, [arch.At(at(start)), arch.At(at(stop))])
             : arcs.Match(
-                Some: chain => IO.lift(start is 0d && stop == end ? Fin.Succ(chain) : chain.SubChain(start / end, stop / end))
+                Some: chain => IO.lift(start is 0d && stop == end ? chain : chain.SubChain(start / end, stop / end))
                     .Bind(trimmed => new CurveForm.Arcs(trimmed) { Scale = arch.Length }.Run(conditions, arch.Facing)),
                 None: () => new CurveForm.Function(along => arch.At(at(along)), new Interval(start, stop)) {
                     Breaks = breaks.Filter(station => station > start && station < stop).Strict(),
@@ -159,11 +159,10 @@ internal static class ArchGeometry {
             select new Shapes<Brep>(voids)).Bracket();
 
     private static IO<Brep> Void(Conditions conditions, Arch arch, Interval through)
-        => (from outline in Scopes.Acquired(arch.Section.Match(
+        => Scopes.Acquired(arch.Section.Match(
                 Some: section => Roof(conditions, arch, section),
                 None: () => arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length)))
-            from bay in Solid(conditions, arch, depth => OpeningFace(conditions, arch, outline, depth), through.T0, through.T1)
-            select bay).Bracket();
+            .Bind(outline => Solid(conditions, arch, depth => OpeningFace(conditions, arch, outline, depth), through.T0, through.T1)).Bracket();
 
     private static IO<Curve> OpeningFace(Conditions conditions, Arch arch, Curve roof, double depth)
         => Joined(conditions, Placed(roof.DuplicateCurve, arch.Deep(depth)), curve => {

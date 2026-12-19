@@ -327,16 +327,24 @@ private:
         auto erase_document(std::uint32_t document) -> void {
             gate.run([&] { std::erase_if(entries, [document](const auto& entry) { return entry.first.document == document; }); });
         }
+
+        auto clear() -> void {
+            gate.run([this] { entries.clear(); });
+        }
     };
+
+    auto enable(bool on) -> void override {
+        Enable(on);
+        const auto idle = on ? std::nullopt : std::optional{std::ref(*prior_texts_)};
+        std::ranges::for_each(idle, [](Prior_texts& held) static { held.clear(); });
+    }
 
     auto attach() -> std::expected<void, values::Rhino_error> override {
         return render::require_rdk(values::Rhino_error::declined)
             .and_then([this] {
                 return on_close_document([texts = std::weak_ptr<Prior_texts>{prior_texts_}](CRhinoDoc& doc) {
                     const auto held = texts.lock();
-                    const auto evict = [&] { held->erase_document(doc.RuntimeSerialNumber()); };
-                    constexpr auto skip = [] static noexcept {};
-                    held != nullptr ? evict() : skip();
+                    std::ranges::for_each(values::borrowed(held.get()), [&doc](Prior_texts& prior) { prior.erase_document(doc.RuntimeSerialNumber()); });
                 });
             })
             .and_then([this](Close_listener listener) {
@@ -348,9 +356,8 @@ private:
     auto remember_text(const CRhRdkContent& content, rhino_content_text field, ON_wString (CRhRdkContent::*read)() const) -> void {
         const values::Protected_region region;
         values::contain([&] {
-            const auto record = [&] { prior_texts_->remember(Text_key{content, field}, std::invoke(read, content)); };
-            constexpr auto skip = [] static noexcept {};
-            interested(rhino_event_kind_content_text_changed) ? record() : skip();
+            auto text = interested(rhino_event_kind_content_text_changed) ? std::optional{std::invoke(read, content)} : std::nullopt;
+            std::ranges::for_each(text, [&](ON_wString& value) { prior_texts_->remember(Text_key{content, field}, std::move(value)); });
         });
     }
 

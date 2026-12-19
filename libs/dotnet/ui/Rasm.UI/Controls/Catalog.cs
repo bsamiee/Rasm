@@ -102,6 +102,20 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
                 new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
             .Map(arrangement => (View)new CollectionView<string>(Items, s_face, s_named) { Arrangement = arrangement, Chosen = chosen, Numbered = true }))
             + [
+                new CollectionView<string>(Items, s_face, s_named) {
+                    Arrangement = new Arrangement.Frames(),
+                    Composition = new FrameComposition.Slices(),
+                    Chosen = chosen,
+                    Numbered = true,
+                },
+                new Disclosure(nameof(Disclosure), Shown(nameof(Disclosure), Some(true)), new Text(nameof(Disclosure))),
+                new Accordion(items.Take(3).Map(static item => new AccordionSection(new Key.Named(item), item, new Text(item))),
+                    Shown<HashSet<Key>>(nameof(Accordion), Some(keys.Head.Map(static key => toHashSet([key])).IfNone(HashSet<Key>.Empty)))) { Exclusive = true },
+                new PickerField<string>(Shown<Option<string>>(nameof(PickerField<>), Some(items.Head)), _ => IO.pure(items.Head)) {
+                    EmptyText = nameof(PickerField<>),
+                },
+                new SegmentTrack(items.Take(4).Map(static (item, index) => new TrackSegment(new Key.Named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
+                new ActionRow<Specimen>(Group.Derived<Specimen>().Bind(static group => group.Rows), Specimen),
                 new Form<Specimen>(Specimen, new Group<Specimen>(
                     new Field<Specimen, string>(Property.Of<Specimen, string>(static value => value.Text)),
                     new Field<Specimen, double>(Property.Of<Specimen, double>(static value => value.Amount))) {

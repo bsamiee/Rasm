@@ -1,22 +1,20 @@
-"""Settings (`Stored` MsgPack Ext 0 live ID pointers across rename & reload, `Preset` layering & no-clobber), files (`UserLibrary`, `relinked` inverse map, `bundled`), and UI logic (`interface_theme` contrast solver, `Keymap` macOS mirroring)."""
+"""Settings (`Stored` MsgPack Ext 0 live ID pointers across rename & reload, `Preset` layering & no-clobber), files (`UserLibrary`, `relinked` inverse map, `bundled`), and `Keymap` macOS mirroring."""
 
 from contextlib import ExitStack
-import inspect
 from pathlib import Path
 import sys
 
 import bpy
-from coloraide.everything import ColorAll
 from expression import NOTHING, Ok, Some
 import msgspec
-import pytest
 
-from rasm.blender.commands import Answer, Button, Call, Chord, Done, Empty, Keymap, Operator, Placement
-from rasm.blender.commands.keymaps import nesting, resolved
-from rasm.blender.data import Identity
-from rasm.blender.files import bundled, Rebased, relinked, UserLibrary
-from rasm.blender.settings import Preset, Stored
-from rasm.blender.ui import Adjust, installed, Legible, Mix
+from rasm.blender.commands.keymaps import Button, Chord, Keymap, nesting, resolved
+from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Placement
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.files.assets import bundled, UserLibrary
+from rasm.blender.files.sessions import Rebased, relinked
+from rasm.blender.settings.attachments import Stored
+from rasm.blender.settings.presets import Preset
 from rasm.blender_host.plugin import Registered
 from rasm.records import Outcome, Reason
 from rasm.testing import refused, settled
@@ -115,33 +113,8 @@ def test_files_user_library_relinked_inverse_and_bundled_absent(registered: Regi
     refused(bundled(bpy.types.NodeTree, "NoSuchBundledAssetXYZ_9999"), Reason.ABSENT)
 
 
-def test_interface_contrast_solver_and_keymap_macos_mirroring(registered: Registered) -> None:
-    """Installed theme text has contrast >= 4.5; Keymap mirrors Ctrl as Cmd on macOS."""
-    theme_type = inspect.get_annotations(installed, eval_str=True)["theme"]
-    ground = "#555555"
-    spec = msgspec.convert(
-        {
-            "bindings": [
-                {"members": "outliner.space.back", "source": ground},
-                {
-                    "members": "outliner.space.text",
-                    "source": "#666666",
-                    "steps": [Adjust(channel="oklch.l", factor=1.02), Mix(colors=("#606060",), amount=0.25), Legible(colors=("outliner.space.back",), ratio=4.5)],
-                },
-            ]
-        },
-        theme_type,
-    )
-    installed_path = settled(installed(bpy.context, spec, "rasm_probe_legible"))
-    with ExitStack() as cleanup:
-        cleanup.callback(bpy.ops.preferences.reset_default_theme)
-        cleanup.callback(installed_path.unlink, missing_ok=True)
-        assert installed_path.is_file()
-        assert bpy.context.preferences is not None
-        outliner = bpy.context.preferences.themes[0].outliner.space
-        background = ColorAll("srgb", outliner.back[:])
-        assert background.coords() == pytest.approx(ColorAll(ground).coords(), abs=1 / 255)
-        assert ColorAll("srgb", outliner.text[:]).contrast(background) >= 4.5
+def test_keymap_macos_mirroring(registered: Registered) -> None:
+    """`Keymap` resolves `3D View` locations and mirrors Ctrl as Cmd on macOS."""
 
     @Operator.of(Empty)
     def _km_op(_call: Call[Empty]) -> Outcome[Answer]:

@@ -8,8 +8,10 @@ from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
+from rasm.imaging.analysis.temporal import reconstruct, rgb_to_hsv, TemporalDenoise, TemporalFrame
+from rasm.imaging.errors import ImagingReason
 from rasm.imaging.geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
-from rasm.testing import settled
+from rasm.testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -146,3 +148,20 @@ def test_slope_tapped_softened_and_displaced_match_analytic_fields() -> None:
     rgb = numpy.stack((x, y, x + y), axis=-1).astype(numpy.float32)
     identity = settled(displaced(rgb, raster, centers, numpy.ones(raster.shape, dtype=numpy.float64), (OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Clamp)))
     numpy.testing.assert_allclose(identity, rgb, atol=1e-5)
+
+
+def test_temporal_denoise_averages_static_frames_and_rejects_occlusions() -> None:
+    """Pure float32 numpy HSV and OIIO st_warp temporal reconstruction reduces zero-mean noise while preserving alpha."""
+    hsv = rgb_to_hsv(numpy.array([[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.5, 0.5, 0.5]]], dtype=numpy.float32))
+    numpy.testing.assert_allclose(hsv[0, :, 0], [0.0, 1.0 / 3.0, 2.0 / 3.0, 0.0], atol=1e-6)
+    numpy.testing.assert_allclose(hsv[0, :, 1], [1.0, 1.0, 1.0, 0.0], atol=1e-6)
+
+    base = numpy.full((8, 8, 4), (0.4, 0.3, 0.2, 1.0), dtype=numpy.float32)
+    zeros_vec = numpy.zeros((8, 8, 4), dtype=numpy.float32)
+    frames = tuple(TemporalFrame(color=base + numpy.array([delta, -delta, 0.0, 0.0], dtype=numpy.float32), motion=zeros_vec) for delta in (-0.01, 0.0, 0.01))
+    denoised = settled(reconstruct(TemporalDenoise(), frames[1], previous=frames[0], following=frames[2]))
+    numpy.testing.assert_allclose(denoised[..., :3], base[..., :3], atol=1e-4)
+    numpy.testing.assert_array_equal(denoised[..., 3], base[..., 3])
+
+    empty_frame = TemporalFrame(color=numpy.empty((0, 4, 4), dtype=numpy.float32), motion=numpy.empty((0, 4, 4), dtype=numpy.float32))
+    assert len(refused(reconstruct(TemporalDenoise(), empty_frame), ImagingReason.SHAPE_MISMATCH)) == 1

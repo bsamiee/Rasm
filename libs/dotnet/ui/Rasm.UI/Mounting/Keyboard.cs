@@ -44,10 +44,30 @@ internal sealed record Keyboard {
                 Text = entry.Text with { Value = Some(session.Selection.Text) },
                 Selection = Some(new Bound<TextSelection>(entry.Text.Key, entry.Text.Name, Some(session.Selection),
                     edit => entry.Selection.Map(selection => selection.Edited(edit)).IfNone(unitIO))),
+                Editor = session.Editor,
             })).IfNone(owner.Part)
             : owner.Part;
 
-    internal Keyboard Entered(Option<Track> track) => this with { Entering = track.Bind(static held => held.Entering) | Entering };
+    internal Keyboard Entered(Option<Track> track)
+        => this with {
+            Entering = track.Bind(static held => held.Entering).Map(next => Entering
+                .Filter(prior => prior.Field == next.Field && next.Revision is 0 && prior.Editor.IsSome)
+                .Bind(prior => prior.Editor.Map(was => {
+                    TextEditorState merged = was.Settle(commit: true, next.Rules) with {
+                        Selection = next.Selection,
+                        Revision = was.Revision + 1,
+                        PreferredX = None,
+                        LastKind = TextEditKind.Navigation,
+                    };
+                    return next with {
+                        Revision = merged.Revision,
+                        CanUndo = merged.CanUndo,
+                        CanRedo = merged.CanRedo,
+                        Editor = Some(merged),
+                    };
+                }))
+                .IfNone(next)) | Entering,
+        };
 
     internal (Keyboard Next, Seq<IO<Unit>> Effects) Committed
         => Recording.Filter(recording => !Focused.Exists(focus => focus.StartsWith(recording.Field)))
@@ -127,7 +147,7 @@ public sealed partial record Mount {
     private Mount Pasted(Transfer transfer) {
         HitMap map = Laid.Map;
         return Keys.Focused.Bind(focus =>
-            (transfer is Transfer.Text text ? Edited(map, focus, new Gesture.Typed(text.Value, None)) : Option<Mount>.None)
+            (transfer is Transfer.Text text ? Edited(map, focus, new Gesture.Typed(text.Value, None) { Pasted = true }) : Option<Mount>.None)
             || Pointers.Accepted(focus.Inits.Rev().Choose(prefix => map.Node(prefix).Bind(static layout => layout.View.Behavior.Drop)
                    .Map(drop => (prefix, drop, Option<Key>.None, Placement.Inside))), transfer)
                .Map(target => target.Answer.Match(
@@ -144,6 +164,7 @@ public sealed partial record Mount {
         Mount held = Remodified(pressed.Modifiers);
         Mount resting = held with { Keys = held.Keys with { Pending = None } };
         return (held.Keys.Recorded(map, pressed, key).Map(recorded => (held with { Keys = recorded.Next }).WithEffects(recorded.Effects).Handled)
+            || resting.TextKeyed(map, pane, key, pressed.Modifiers)
             || (key is ConsoleKey.Escape
                 ? resting.Pointers.Capture.IsSome && resting.Keys.Entering.IsNone ? Some(resting.Cancel().Handled) : Acted()
                 : Followed() || Chorded() || Acted())
@@ -167,6 +188,54 @@ public sealed partial record Mount {
                     .Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
             });
     }
+
+    private Option<Mount> TextKeyed(HitMap map, Key pane, KeyName key, KeyModifiers modifiers)
+        => Keys.Focused.Bind(focus => map.Owner(focus).Bind(owner => owner.Part switch {
+            Part.Enter when Keys.Entering.Exists(session => session.Field == new Key.Path(owner.Path)) => EnteringKey(map, pane, focus, key, modifiers),
+            Part.Select => SelectingKey(map, focus, key, modifiers),
+            _ => Option<Mount>.None,
+        }));
+
+    private Option<Mount> EnteringKey(HitMap map, Key pane, Seq<Key> focus, KeyName key, KeyModifiers modifiers) {
+        bool word = OperatingSystem.IsMacOS() ? modifiers.HasFlag(KeyModifiers.Option) : modifiers.HasFlag(KeyModifiers.Control);
+        bool primary = modifiers.HasFlag(KeyModifiers.Primary);
+        bool shift = modifiers.HasFlag(KeyModifiers.Shift);
+        bool altOrCtrl = modifiers.HasFlag(KeyModifiers.Option) || modifiers.HasFlag(KeyModifiers.Control);
+
+        return (key, primary, shift, altOrCtrl) switch {
+            (ConsoleKey.Backspace, _, _, _) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Delete(Forward: false, ByWord: word, ToLineEnd: OperatingSystem.IsMacOS() && primary)) { Modifiers = modifiers }),
+            (ConsoleKey.Delete, _, _, _) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Delete(Forward: true, ByWord: word, ToLineEnd: false)) { Modifiers = modifiers }),
+            ('z', true, false, false) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Undo()) { Modifiers = modifiers }),
+            ('z', true, true, false) or ('y', true, false, false) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Redo()) { Modifiers = modifiers }),
+            ('a', true, false, false) => Edited(map, focus, new Gesture.Perform(Act.SelectAll) { Modifiers = modifiers }),
+            ('c', true, false, false) => Edited(map, focus, new Gesture.Perform(Act.Copy) { Modifiers = modifiers }),
+            ('x', true, false, false) => Edited(map, focus, new Gesture.Perform(Act.Cut) { Modifiers = modifiers }),
+            ('v', true, false, false) => Targeted(pane, new InputEvent.Perform(Act.Paste, new Target.Focused()) { Modifiers = modifiers }),
+            (ConsoleKey.Enter, false, _, false) => Targeted(pane, new InputEvent.Perform(Act.Confirm, new Target.Focused()) { Modifiers = modifiers }),
+            (ConsoleKey.Escape, _, _, _) => Targeted(pane, new InputEvent.Perform(Act.Cancel, new Target.Focused()) { Modifiers = modifiers }),
+            (ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.UpArrow or ConsoleKey.DownArrow
+                or ConsoleKey.Home or ConsoleKey.End or ConsoleKey.PageUp or ConsoleKey.PageDown, _, _, _)
+                => Act.Of(key, KeyModifiers.None).Bind(act => Part.Select.MoveFor(act, modifiers))
+                    .Bind(move => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Move(move.Direction, move.Extend)) { Modifiers = modifiers })),
+            (char glyph, false, _, _) when !char.IsControl(glyph) && (!modifiers.HasFlag(KeyModifiers.Control) || OperatingSystem.IsMacOS())
+                => Keys.Entering.Exists(session => session.Selection.Marked.IsNone && Laid.Openings.Layers(map).Exists(view =>
+                    view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane))
+                    ? Option<Mount>.None
+                    : Some(this),
+            _ => None,
+        };
+    }
+
+    private Option<Mount> SelectingKey(HitMap map, Seq<Key> focus, KeyName key, KeyModifiers modifiers)
+        => (key, modifiers.HasFlag(KeyModifiers.Primary), modifiers.HasFlag(KeyModifiers.Shift)) switch {
+            ('c', true, false) => Edited(map, focus, new Gesture.Perform(Act.Copy) { Modifiers = modifiers }),
+            ('a', true, false) => Edited(map, focus, new Gesture.Perform(Act.SelectAll) { Modifiers = modifiers }),
+            (ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.UpArrow or ConsoleKey.DownArrow
+                or ConsoleKey.Home or ConsoleKey.End or ConsoleKey.PageUp or ConsoleKey.PageDown, _, true)
+                => Act.Of(key, KeyModifiers.None).Bind(act => Part.Select.MoveFor(act, modifiers))
+                    .Bind(move => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Move(move.Direction, move.Extend)) { Modifiers = modifiers })),
+            _ => None,
+        };
 
     private Mount Unpressed(InputEvent.Released released) {
         Mount held = Remodified(released.Modifiers);

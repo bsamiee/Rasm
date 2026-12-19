@@ -115,7 +115,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             => from view in DarkroomState.ViewOf(doc).Read
                let current = view.Head.Bind(static held => held.ViewportComparison)
                let same = OwnsPage(current) && (Session.IsNone || current.Exists(held => held.Current.Id == Current.Id
-                   && held.Choices.Contains(choice) && held.Appearance(choice) == Appearance(choice)))
+                   && held.Choices.Exists(item => item == choice) && held.Appearance(choice) == Appearance(choice)))
                from active in IO.lift(() => guard<Error>(same && doc.Views.ActiveView?.ActiveViewportID == ViewportId, () => Errors.Cancelled).ToFin())
                select unit;
 

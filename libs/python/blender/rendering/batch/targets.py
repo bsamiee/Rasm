@@ -18,12 +18,12 @@ type Target = LocalMachine | Renderon | JobFile
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_LINES: Final = msgspec.json.Encoder()
+LINES: Final = msgspec.json.Encoder()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _QueueItem(msgspec.Struct, frozen=True, kw_only=True):
+class QueueItem(msgspec.Struct, frozen=True, kw_only=True):
     """Job as B-Renderon queue line."""
 
     folder: str = msgspec.field(name="ruta_blend")
@@ -51,8 +51,8 @@ class Renderon(Case, frozen=True, kw_only=True):
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes one queue line per frame range, then starts a detached supervisor running B-Renderon on the lines when executable is set, returning the queue path."""
         path = host.path(queue.stem, RunFile.RENDERON)
-        lines = _LINES.encode_lines(
-            _QueueItem(folder=str(file.parent), file=file.name, blender=self.blender, scene=job.scene, start=str(start), end=str(end))
+        lines = LINES.encode_lines(
+            QueueItem(folder=str(file.parent), file=file.name, blender=self.blender, scene=job.scene, start=str(start), end=str(end))
             for job in queue.jobs
             for file in (PurePath(job.file),)
             for start, end in (((job.frames.start, job.frames.end),) if job.frames.step == 1 else tuple((frame, frame) for frame in job.frames.numbers))

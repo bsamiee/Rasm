@@ -1,12 +1,11 @@
-using System.Text;
 using Rasm.Data;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using Rhino.FileIO;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Events;
@@ -77,8 +76,6 @@ public sealed class DocumentMark(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe partial class DocumentEvents {
-
-    private static readonly SerializationOptions s_attributesArchive = new();
 
     private static readonly FrozenSet<rhino_rendering_info> s_sceneSettings = [
         rhino_rendering_info.dithering,
@@ -307,8 +304,10 @@ public static unsafe partial class DocumentEvents {
             }
     : static (_, attributes, seed) => ArchivedAttributes(attributes, seed);
 
-    private static uint ArchivedAttributes(ObjectAttributes attributes, uint seed)
-        => RhinoMath.CRC32(seed, Encoding.UTF8.GetBytes(attributes.ToJSON(s_attributesArchive)));
+    private static uint ArchivedAttributes(ObjectAttributes attributes, uint seed) {
+        UInt128 digest = EditStage.Hash(attributes);
+        return RhinoMath.CRC32(RhinoMath.CRC32(seed, unchecked((int)(ulong)(digest >> 64))), unchecked((int)(ulong)digest));
+    }
 
     private static HashMap<SceneInvalidation, uint> Scene(RhinoDoc doc) {
         Func<RhinoObject, ObjectAttributes, uint, uint> attributes = AttributeReader(doc);
@@ -351,7 +350,7 @@ public static unsafe partial class DocumentEvents {
         uint drafting = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Drafting), hash => hash
             .Number(doc.Linetypes.LinetypeScale)
             .Rows(toSeq(doc.Linetypes.Concat<ModelComponent>(doc.DimStyles).Concat(doc.HatchPatterns).Concat(doc.SectionStyles)
-                .Where(static row => !row.IsDeleted).OrderBy(static row => row.Id)), static (held, row) => held.Id(row.Id).Text(row.ToJSON(options: null)))));
+                .Where(static row => !row.IsDeleted).OrderBy(static row => row.Id)), static (held, row) => held.Id(row.Id).Integer(EditStage.Hash(row)))));
         return toHashMap(Seq((SceneInvalidation.Light, lighting), (SceneInvalidation.Environment, environment),
             (SceneInvalidation.Sun, uint.CreateTruncating(sun.Hash)), (SceneInvalidation.Skylight, sky), (SceneInvalidation.Ground, Ground(doc, ground)),
             (SceneInvalidation.RenderSettings, rendering), (SceneInvalidation.Clipping, clipping), (SceneInvalidation.Drafting, drafting)));

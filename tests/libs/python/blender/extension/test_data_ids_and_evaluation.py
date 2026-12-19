@@ -67,14 +67,52 @@ def test_scene_geometry_digest_tracks_parent_and_placement(scene: bpy.types.Scen
 
 
 def test_scene_geometry_digest_tracks_loose_edges(scene: bpy.types.Scene) -> None:
-    """A wire endpoint change registers even with unchanged vertices and no polygons."""
+    """Changing either ordered endpoint of a wire registers without faces."""
     mesh = bpy.data.meshes.new("Wire")
     mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [(0, 1)], [])
     scene.collection.objects.link(bpy.data.objects.new("Wire", mesh))
     original = digest_scene_geometry(scene)
 
+    mesh.edges[0].vertices = (1, 0)
+    assert digest_scene_geometry(scene) != original
+
     mesh.edges[0].vertices = (0, 2)
     assert digest_scene_geometry(scene) != original
+
+    mesh.edges[0].vertices = (0, 1)
+    assert digest_scene_geometry(scene) == original
+
+
+def test_scene_geometry_digest_tracks_face_winding(scene: bpy.types.Scene) -> None:
+    """Flipping face winding changes the scene geometry digest and flipping back restores it."""
+    cube = _cube_object(scene)
+    mesh = cube.data
+    assert isinstance(mesh, bpy.types.Mesh)
+    original = digest_scene_geometry(scene)
+
+    mesh.polygons[0].flip()
+    assert digest_scene_geometry(scene) != original
+
+    mesh.polygons[0].flip()
+    assert digest_scene_geometry(scene) == original
+
+
+def test_scene_geometry_digest_tracks_object_visibility(scene: bpy.types.Scene) -> None:
+    """Render and viewport visibility each change the digest while viewport selection lock does not."""
+    cube = _cube_object(scene)
+    visible = digest_scene_geometry(scene)
+
+    cube.hide_render = True
+    render_hidden = digest_scene_geometry(scene)
+    cube.hide_render = False
+
+    cube.hide_viewport = True
+    viewport_hidden = digest_scene_geometry(scene)
+    assert len({visible, render_hidden, viewport_hidden}) == 3
+
+    cube.hide_viewport = False
+    cube.hide_select = True
+    assert digest_scene_geometry(scene) == visible
 
 
 def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.Scene) -> None:

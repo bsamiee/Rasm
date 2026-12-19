@@ -1,4 +1,4 @@
-"""Local queue runs: host commands and run files with their retention, process launches, another program run to its exit with its output relayed into the bounded log of its run, supervision of background Blender renders, sleep hold, and shutdown."""
+"""Local queue runs: host commands, process supervision with guaranteed SIGTERM-to-SIGKILL cleanup, public W3C trace injection, sleep hold, and shutdown."""
 
 import base64
 from collections import deque
@@ -14,6 +14,7 @@ from itertools import groupby, repeat, takewhile
 import logging
 import os
 from pathlib import Path
+import re
 import shlex
 from shutil import rmtree
 import signal
@@ -27,7 +28,6 @@ from expression.collections import Seq, seq
 from expression.extra.result import catch
 import msgspec
 from opentelemetry import propagate, trace
-from opentelemetry.propagators._envcarrier import EnvironmentSetter
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
 import portalocker
@@ -65,7 +65,9 @@ class RunFile(StrEnum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_TRACER: Final = trace.get_tracer(__name__)
+TRACER: Final = trace.get_tracer(__name__)
+ENV_KEY: Final = re.compile(r"[^A-Za-z0-9_]")
+TERMINATION_GRACE: Final = 0.25
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -85,9 +87,14 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
     commands: Mapping[RunCommand, str]
     logs: Callable[[Path], logging.Handler]
 
+    @staticmethod
+    def encoded(record: msgspec.Struct, /) -> str:
+        """Encodes `record` as a base64 JSON command argument matching host `CliCommand` decoding."""
+        return base64.b64encode(msgspec.json.encode(record)).decode("ascii")
+
     def argv(self, command: RunCommand, record: msgspec.Struct, file: Option[str] = NOTHING, /) -> tuple[str, ...]:
         """Returns background command line opening `file` and passing `record` as its command argument."""
-        return (self.binary, "--background", *file.to_list(), "--command", self.commands[command], argument(record))
+        return (self.binary, "--background", *file.to_list(), "--command", self.commands[command], self.encoded(record))
 
     def path(self, key: str, file: RunFile) -> Path:
         """Returns path of the run file of a plan or queue key."""
@@ -107,11 +114,9 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
     def _idle[T](self, key: str, operation: Callable[[], Outcome[T]], *, busy: T) -> Outcome[T]:
         lease = self.lease(key)
-
         try:
             with locked(lease) as supervisor, locked(self.lease(key, worker=True)) as worker:
                 return operation() if supervisor and worker else Ok(busy)
-
         except (portalocker.LockException, OSError) as error:
             return Error(Fault.of(Reason.UNWRITABLE, lease, error))
 
@@ -173,7 +178,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
             for file in (Path(job.file),)
             for plan in (file.parent,)
             for root in (Path(job.output_root),)
-            if file.suffix == ".blend" and file.name.startswith(f"{part}_") and plan.parent == root / "snapshots" and _saved_key(plan.name).is_some()
+            if file.suffix == ".blend" and file.name.startswith(f"{part}_") and plan.parent == root / "snapshots" and saved_key(plan.name).is_some()
         )
         folder = Path(self.folder)
 
@@ -202,7 +207,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
             accumulated(
                 RecordFile(path=path, decoder=RENDER_QUEUE_DECODER).found()
                 for path in sorted(folder.glob(f"*{RunFile.QUEUE}"))
-                if path.stem != key and _saved_key(path.stem).is_some() and unfinished(path)
+                if path.stem != key and saved_key(path.stem).is_some() and unfinished(path)
             )
             .bind(protected)
             .bind(retired)
@@ -224,16 +229,9 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
             relay = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relayed(child.stdout or (), log, Path(argv[0]).stem)))
 
             def released() -> None:
-                match child.poll():
-                    case None if not (owned and _terminate_group(child.pid)):
-                        child.kill()
-                    case _:
-                        pass
-                match relay.ident:
-                    case int():
-                        relay.join()
-                    case None:
-                        pass
+                terminate_child(child, owned=owned)
+                if relay.ident is not None:
+                    relay.join(timeout=5.0)
 
             with child, ExitStack() as scope:
                 scope.callback(released)
@@ -249,7 +247,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
             with closing(log):
                 return spawned(argv, owned=owned).bind(partial(attended, log))
 
-        with _TRACER.start_as_current_span(type(self).run.__qualname__) as span:
+        with TRACER.start_as_current_span(type(self).run.__qualname__) as span:
             answer = catch(self.logs, exception=OSError)(self.path(key, RunFile.LOG)).map_error(partial(Fault.of, Reason.UNWRITABLE, key)).bind(logged)
             match answer:
                 case Error(error=(fault, *_)):
@@ -321,7 +319,7 @@ class Run(Case, frozen=True, kw_only=True):
 
     def key_for(self, queue: RenderQueue, host: HostCommands) -> ContentHash:
         """Retains a generated queue's saved key and hashes queues opened from job files."""
-        return _saved_key(self.stem).default_with(lambda: queue.key) if Path(self.queue) == host.path(self.stem, RunFile.QUEUE) else queue.key
+        return saved_key(self.stem).default_with(lambda: queue.key) if Path(self.queue) == host.path(self.stem, RunFile.QUEUE) else queue.key
 
 
 class Program(Case, frozen=True, kw_only=True):
@@ -336,38 +334,56 @@ class Program(Case, frozen=True, kw_only=True):
 # --- [RETENTION]
 
 
-def _saved_key(stem: str) -> Option[ContentHash]:
+def saved_key(stem: str) -> Option[ContentHash]:
+    """Parses a hex queue stem as a `ContentHash` when round-tripping losslessly."""
     return catch(lambda: msgspec.convert(bytes.fromhex(stem), type=ContentHash), exception=ValueError)().to_option().filter(lambda key: key.hex() == stem)
-
-
-# --- [ARGUMENTS]
-
-
-def argument(record: msgspec.Struct) -> str:
-    """Returns the record as a base64-encoded JSON command argument."""
-    return base64.b64encode(msgspec.json.encode(record)).decode("ascii")
-
-
-def argued[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:
-    """Returns the record a command argument holds, `UNREADABLE` fault over subject for text no `argument` wrote."""
-    unreadable = partial(Fault.of, Reason.UNREADABLE, subject)
-    return catch(base64.b64decode, exception=ValueError)(text, validate=True).map_error(unreadable).bind(lambda data: catch(decoder.decode, exception=msgspec.DecodeError)(data).map_error(unreadable))
 
 
 # --- [PROCESSES]
 
 
-def _terminate_group(pid: int) -> bool:
-    @catch(exception=ProcessLookupError)
-    def terminated() -> bool:
-        match os:
-            case _ if hasattr(os, "getsid") and hasattr(os, "killpg") and hasattr(signal, "SIGKILL") and os.getsid(pid) == pid:
-                os.killpg(pid, signal.SIGKILL)
-                return True
-            case _:
-                return False
+def env_key(key: str) -> str:
+    """Normalizes a W3C propagation header name to an uppercase POSIX environment variable name."""
+    normalized = ENV_KEY.sub("_", key).upper()
+    return f"_{normalized}" if not normalized or normalized[0].isdigit() else normalized
 
-    return terminated().default_value(value=True)
+
+def traced_environment() -> dict[str, str]:
+    """Returns a copy of `os.environ` carrying W3C trace context injected via public `opentelemetry.propagate.inject`."""
+    carrier: dict[str, str] = {}
+    propagate.inject(carrier)
+    return {**os.environ, **{env_key(key): value for key, value in carrier.items()}}
+
+
+def signal_group(pid: int, sig: int) -> bool:
+    """Sends `sig` to POSIX process group `pid` when `pid` leads its session, returning True if signalled or already gone."""
+    if not (hasattr(os, "getsid") and hasattr(os, "killpg")):
+        return False
+    try:
+        leader = os.getsid(pid) == pid
+        if leader:
+            os.killpg(pid, sig)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    else:
+        return leader
+
+
+def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float = TERMINATION_GRACE) -> None:
+    """Guarantees subprocess and owned process-group cleanup via stdin close, SIGTERM, grace wait, and SIGKILL."""
+    if child.stdin is not None and not child.stdin.closed:
+        catch(child.stdin.close, exception=OSError)()
+    if child.poll() is None:
+        if not (owned and hasattr(signal, "SIGTERM") and signal_group(child.pid, signal.SIGTERM)):
+            catch(child.terminate, exception=OSError)()
+        catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace)
+    if owned and hasattr(signal, "SIGKILL"):
+        signal_group(child.pid, signal.SIGKILL)
+    if child.poll() is None:
+        catch(child.kill, exception=OSError)()
+        catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace)
 
 
 def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:
@@ -385,8 +401,7 @@ def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = Fals
         Ok(process handle for `poll`), `FAILED` fault for a refused launch.
     """
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if detached and sys.platform == "win32" else 0
-    environment = os.environ.copy()
-    propagate.inject(environment, setter=EnvironmentSetter())
+    environment = traced_environment()
 
     @catch(exception=OSError)
     def started() -> subprocess.Popen[bytes]:
@@ -519,7 +534,8 @@ def worked[T](run: Run, key: ContentHash, host: HostCommands, operation: Callabl
     def parent_exited() -> None:
         with ExitStack() as scope:
             scope.callback(os._exit, 1)
-            scope.callback(lambda: _terminate_group(os.getpid()))
+            if hasattr(signal, "SIGKILL"):
+                scope.callback(signal_group, os.getpid(), signal.SIGKILL)
             os.read(0, 1)
 
     def watched() -> Outcome[T]:
@@ -537,10 +553,11 @@ def worked[T](run: Run, key: ContentHash, host: HostCommands, operation: Callabl
 
 def stop(progress: Progress) -> Outcome[None]:
     """Requests cancellation from the live supervisor which wrote progress."""
-    return _requested(progress, Request.STOP)
+    return requested(progress, Request.STOP)
 
 
-def _requested(progress: Progress, request: Request) -> Outcome[None]:
+def requested(progress: Progress, request: Request) -> Outcome[None]:
+    """Dispatches `request` to the live control address held by `progress`."""
     return progress.control.send(request) if progress.control is not None else Error(Fault.of(Reason.ABSENT, request, member="live queue supervisor"))
 
 
@@ -574,7 +591,7 @@ def shutdown() -> Outcome[None]:
 
 def shutdown_cancelled(progress: Progress) -> Outcome[None]:
     """Requests cancellation during the live owner's power delay."""
-    return _requested(progress, Request.CANCEL_SHUTDOWN)
+    return requested(progress, Request.CANCEL_SHUTDOWN)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -587,8 +604,6 @@ __all__ = [
     "Run",
     "RunCommand",
     "RunFile",
-    "argued",
-    "argument",
     "awake",
     "cleared",
     "reaped",
@@ -597,5 +612,6 @@ __all__ = [
     "spawned",
     "stop",
     "supervise",
+    "terminate_child",
     "worked",
 ]

@@ -144,12 +144,12 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
             .Map(static row => (row.Stem, row.Name.Scope)).Distinct().Strict();
         OutputConvention rules = convention.IfNone(OutputConvention.Default);
         return from entries in !scopes.IsEmpty || mode is FileWriteMode.CreateNew
-                   ? FilePublication.Answered(
+                   ? FilePublication.OffUi(FilePublication.Answered(
                        folder,
                        IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder)).Map(static entry => Path.GetFileName(entry)).Strict())
-                           | @catch(FilePublication.Missing, static _ => IO.pure(Seq<string>())))
+                           | @catch(FilePublication.Missing, static _ => IO.pure(Seq<string>()))))
                    : IO.pure(Seq<string>())
-               from limit in FilePublication.MaxNameBytes(folder)
+               from limit in FilePublication.OffUi(FilePublication.MaxNameBytes(folder))
                from versions in IO.lift(rules.Versions(scopes, entries))
                from placed in IO.lift(names.Traverse(row => rules.Placed(folder, row.Stem, row.Name, row.Name.Resolved(versions.Find((row.Stem, row.Name.Scope))))).As())
                from valid in IO.lift(Validate(

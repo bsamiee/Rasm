@@ -1,4 +1,4 @@
-"""Rectangles, pixel rasters, and quads from the bottom left, projective maps from the unit plane onto convex quads, ST maps, filtered warps, and displacement through smoothed, sloped, and tapped fields."""
+"""Rectangles, pixel rasters, and quads from the bottom left, exact 8x8 DLT projective homographies, ST maps, filtered warps, and displacement through smoothed, sloped, and tapped fields."""
 
 from collections.abc import Callable
 import math
@@ -10,11 +10,10 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 from scipy.ndimage import gaussian_filter, map_coordinates, sobel
-from skimage.transform import ProjectiveTransform
 
-from rasm.records import Count, Fault, Finite, Frozen, joined, Outcome, Reason
+from rasm.records import Count, Fault, Finite, joined, Outcome, Reason
 
-from ..files.buffers import checked, pixels
+from ..files.buffers import checked, Frozen, pixels
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -124,23 +123,24 @@ class Homography(Frozen, frozen=True, kw_only=True, eq=False):
 
     @classmethod
     def of(cls, quad: Quad) -> Outcome[Option[Self]]:
-        """Returns map of `quad`, absent for a quad that is not strictly convex, `OUTSIDE` fault when its corners allow no projective map."""
-        estimate: Callable[[NDArray[numpy.float64], NDArray[numpy.float64]], object] = ProjectiveTransform.from_estimate
-        match estimate(Quad().samples[:, :2], quad.samples[:, :2]) if quad.convex else None:
-            case None:
-                return Ok(NOTHING)
-            case ProjectiveTransform() as found:
-                return Ok(Some(cls(quad=quad, matrix=numpy.asarray(found.params, dtype=numpy.float64))))
-            case failed:
-                return Error(Fault.of(Reason.OUTSIDE, cls, (quad.corners, failed), member="corners of a projective quad"))
+        """Returns exact 8x8 DLT projective map of `quad`, absent for a nonconvex quad, `OUTSIDE` fault when singular."""
+        if not quad.convex:
+            return Ok(NOTHING)
+        try:
+            solved = solve_projective_dlt(Quad().samples[:, :2], quad.samples[:, :2])
+        except numpy.linalg.LinAlgError as error:
+            return Error(Fault.of(Reason.OUTSIDE, cls, (quad.corners, error), member="corners of a projective quad"))
+        if not numpy.isfinite(solved).all():
+            return Error(Fault.of(Reason.OUTSIDE, cls, (quad.corners, solved), member="corners of a projective quad"))
+        return Ok(Some(cls(quad=quad, matrix=solved)))
 
     def to_image(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps plane samples to image, zero coverage beyond vanishing line."""
-        return _projected(self.matrix, samples)
+        return projected(self.matrix, samples)
 
     def to_plane(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps image samples to plane, zero coverage beyond vanishing line."""
-        return _projected(numpy.asarray(numpy.linalg.inv(self.matrix), dtype=numpy.float64), samples)
+        return projected(numpy.asarray(numpy.linalg.inv(self.matrix), dtype=numpy.float64), samples)
 
 
 class StMap(Frozen, frozen=True, kw_only=True, eq=False):
@@ -206,8 +206,25 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def solve_projective_dlt(source: NDArray[numpy.float64], target: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+    """Solves exact 3x3 projective homography `H` (`H[2, 2] == 1`) mapping four `(x, y)` `source` corners to `target` via 8x8 linear solve."""
+    xs, ys = source[:, 0], source[:, 1]
+    xd, yd = target[:, 0], target[:, 1]
+    zeros = numpy.zeros(4, dtype=numpy.float64)
+    ones = numpy.ones(4, dtype=numpy.float64)
+    a = numpy.empty((8, 8), dtype=numpy.float64)
+    a[0::2] = numpy.column_stack((xs, ys, ones, zeros, zeros, zeros, -xd * xs, -xd * ys))
+    a[1::2] = numpy.column_stack((zeros, zeros, zeros, xs, ys, ones, -yd * xs, -yd * ys))
+    b = numpy.empty(8, dtype=numpy.float64)
+    b[0::2] = xd
+    b[1::2] = yd
+    solution = numpy.linalg.solve(a, b)
+    return numpy.append(solution, 1.0).reshape(3, 3)
+
+
 @numpy.errstate(over="ignore")
-def _projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+def projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+    """Projects homogeneous `(..., 3)` samples through `matrix`, dropping points beyond the vanishing line."""
     finite = numpy.isfinite(samples[..., :2]).all(axis=-1, keepdims=True)
     homogeneous = numpy.where(finite, samples[..., :2], 0.0) @ matrix[:, :2].T + matrix[:, 2]
     near = finite & (homogeneous[..., 2:] > 0.0)

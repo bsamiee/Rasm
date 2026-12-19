@@ -21,6 +21,22 @@ public sealed record LogEntry(Key Key, Instant At, EventLevel Level, string Mess
     public Map<string, string> Fields { get; init; }
 }
 
+internal sealed record LogProjection(
+    Seq<(LogEntry Entry, int Count)> Runs,
+    HashMap<Key, (LogEntry Entry, int Count)> ByKey,
+    Seq<Key> Keys) {
+    internal static LogProjection Build(Seq<LogEntry> entries, Option<HashSet<EventLevel>> levels, Search found, bool grouped, CultureInfo culture) {
+        Seq<LogEntry> filtered = entries.Filter(entry => levels.ForAll(shown => shown.Contains(entry.Level))
+            && (found.Terms.IsEmpty || found.Matches(entry.Message, culture) || entry.Source.Exists(source => found.Matches(source, culture))
+                || entry.Fields.ToSeq().Exists(field => found.Matches(field.Key, culture) || found.Matches(field.Value, culture)))).Strict();
+        Seq<(LogEntry Entry, int Count)> runs = (grouped
+            ? toSeq(filtered.AsEnumerable().GroupAdjacent(static entry => (entry.Level, entry.Source, entry.Message, entry.Fields))
+                .Select(static run => (Entry: run.First(), Count: run.Count())))
+            : filtered.Map(static entry => (Entry: entry, Count: 1))).Strict();
+        return new(runs, toHashMap(runs.Map(static run => (run.Entry.Key, run))), runs.Map(static run => run.Entry.Key).Strict());
+    }
+}
+
 public sealed record Log(Seq<LogEntry> Entries) : View.Component {
 
     // --- [STATE]
@@ -40,31 +56,30 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         CultureInfo culture = context.Format.Culture;
         Search found = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
         Option<LocalTimePattern> stamp = Stamp.Map(pattern => pattern.WithCulture(culture));
-        Seq<(LogEntry Entry, int Count)> runs = Runs(found, culture);
-        HashMap<Key, (LogEntry Entry, int Count)> keyed = toHashMap(runs.Map(static run => (run.Entry.Key, run)));
-        Seq<Key> keys = runs.Map(static run => run.Entry.Key).Strict();
-        Func<Key, View> lined = key => Line(culture, found, stamp, keyed[key]);
-        Part.Choose choose = new(keys, Chosen);
-        View listed = Wrap ? choose.Drawn(member => new Flex(PhysicalAxis.Vertical, keys.Map(key => member(lined(key), key)))) : choose.Listed(PhysicalAxis.Vertical, lined);
+        LogProjection projection = LogProjection.Build(Entries, Levels.Bind(static levels => levels.Value), found, Grouped, culture);
+        float lineHeight = float.Max(16f, context.Theme.Control);
+        int charsPerLine = int.Max(20, (int)(float.Max(160f, context.Width) / float.Max(6f, lineHeight * 0.35f)));
+        Option<Key> anchor = Chosen.Bind(static chosen => chosen.Value).Bind(static value => value.Lead);
+        Part.Choose choose = new(projection.Keys, Chosen);
+        List listed = choose.Listed(PhysicalAxis.Vertical, key =>
+            projection.ByKey.Find(key).Map(run => (View)Line(culture, found, stamp, run)).IfNone(static () => new Layers())) with {
+            VariableExtent = Wrap,
+            Estimate = Wrap
+                ? Some<Func<Key, float>>(key => projection.ByKey.Find(key)
+                    .Map(run => float.Max(1, (run.Entry.Message.Length + charsPerLine - 1) / charsPerLine) * lineHeight)
+                    .IfNone(lineHeight))
+                : None,
+            Anchor = anchor,
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Behavior = Behavior.None with {
+                Part = choose,
+                Lift = Lift.Text(key => projection.ByKey.Find(key).Map(run => string.Join(' ', Stamped(stamp, run.Entry).ToSeq() + run.Entry.Source.ToSeq() + Seq(run.Entry.Message)))),
+            },
+        };
         return new Flex(PhysicalAxis.Vertical,
-            Bar(culture).ToSeq().Add(new Scroll(PhysicalAxis.Vertical, listed with {
-                Behavior = listed.Behavior with {
-                    Lift = Lift.Text(key => keyed.Find(key).Map(run => string.Join(' ', Stamped(stamp, run.Entry).ToSeq() + run.Entry.Source.ToSeq() + Seq(run.Entry.Message)))),
-                },
-            }) {
+            Bar(culture).ToSeq().Add(new Scroll(PhysicalAxis.Vertical, listed) {
                 KeepsEnd = Follows,
             }.Grown())).Grown();
-    }
-
-    private Seq<(LogEntry Entry, int Count)> Runs(Search found, CultureInfo culture) {
-        Option<HashSet<EventLevel>> levels = Levels.Bind(static levels => levels.Value);
-        Seq<LogEntry> entries = Entries.Filter(entry => levels.ForAll(shown => shown.Contains(entry.Level))
-            && (found.Terms.IsEmpty || found.Matches(entry.Message, culture) || entry.Source.Exists(source => found.Matches(source, culture))
-                || entry.Fields.ToSeq().Exists(field => found.Matches(field.Key, culture) || found.Matches(field.Value, culture))));
-        return Grouped
-            ? toSeq(entries.AsEnumerable().GroupAdjacent(static entry => (entry.Level, entry.Source, entry.Message, entry.Fields))
-                .Select(static run => (Entry: run.First(), Count: run.Count())))
-            : entries.Map(static entry => (Entry: entry, Count: 1));
     }
 
     private Option<string> Stamped(Option<LocalTimePattern> stamp, LogEntry entry) => stamp.Map(pattern => pattern.Format(entry.At.InZone(Zone).TimeOfDay));
@@ -84,11 +99,12 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
     private Option<View> Bar(CultureInfo culture)
         => (Levels.Map(levels => toSeq(Entries.CountBy(static entry => entry.Level).OrderBy(static group => group.Key))
                     .Map(static group => (Level: group.Key, Name: group.Key.ToString(), Count: group.Value))
-                    .Map(group => (View)new Toggle(new Bound<bool>(new Key.Named(group.Name), group.Name, levels.Value.Map(shown => shown.Contains(group.Level)), edit => levels.Edited(edit.In<HashSet<EventLevel>>(
+                    .Map(group => (View)new Toggle(new Bound<bool>(new Key.Named(group.Name), Messages.Of(typeof(View).Assembly).Write(culture, group.Name), levels.Value.Map(shown => shown.Contains(group.Level)), edit => levels.Edited(edit.In<HashSet<EventLevel>>(
                         shown => Some(shown.Contains(group.Level)),
                         (shown, on) => on ? shown.TryAdd(group.Level) : shown.Remove(group.Level)))) {
                         Settable = levels.Settable,
                     }) {
+                        Key = new Key.Named($"Level:{group.Name}"),
                         Form = ControlForm.Button,
                         Content = [
                             new Layers { Style = new(StyleRole.Status) { States = Signal(group.Level) } },
@@ -97,7 +113,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                         ],
                     }))
                 .IfNone([])
-            + Query.Map(static query => (View)new TextField(query) { Form = ControlForm.Search }).ToSeq()) switch {
+            + Query.Map(static query => (View)new TextField(query) { Key = new Key.Named("Search").Under(query.Key), Form = ControlForm.Search, Clears = true }).ToSeq()) switch {
             { IsEmpty: true } => None,
                 var bar => Some<View>(new Flex(PhysicalAxis.Horizontal, bar) {
                     Style = new(StyleRole.Toolbar),

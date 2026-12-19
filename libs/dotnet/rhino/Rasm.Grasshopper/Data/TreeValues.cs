@@ -34,7 +34,7 @@ public static class TreeValues {
     extension<T>(Tree<T> tree) where T : notnull {
         public Fin<Tree<T>> Matching(Sites sites) => sites.Rule.Map(rule => Selected(tree, rule, RemovalMethod.RemoveWhenFalse));
 
-        public Fin<(Tree<T> Matched, Tree<T> Rest)> Partitioned(Sites sites)
+        public Fin<(Tree<T> Matched, Tree<T> Remaining)> Partitioned(Sites sites)
             => sites.Rule.Map(rule => (Selected(tree, rule, RemovalMethod.RemoveWhenFalse), Selected(tree, rule, RemovalMethod.RemoveWhenTrue)));
 
         public IO<Tree<TOut>> Each<TOut>(Func<T, IO<TOut>> body) where TOut : notnull
@@ -68,10 +68,10 @@ public static class TreeValues {
             => from rows in Conversions.Unique(toSeq(changes).Strict(), static row => row.Site)
                from valid in rows.Traverse(static row => Fault.Unless(row.Site.Item < Array.MaxLength, RhinoReason.OutOfRange, row.Site)).As()
                let edits = rows.ToLookup(static row => row.Site.Path)
-               let growth = edits.Select(group => (Last: group.Max(static row => row.Site.Item), Branch: tree.Paths.Index(group.Key)))
-               from capacity in Fault.Unless(growth.Sum(row => long.Max(0, 1L + row.Last - (row.Branch< 0 ? 0 : tree.Twigs[row.Branch].LeafCount))) <= int.MaxValue - (long) tree.LeafCount,
+               let growth = edits.Select(branch => (Last: branch.Max(static row => row.Site.Item), Branch: tree.Paths.Index(branch.Key)))
+               from capacity in Fault.Unless(growth.Sum(row => long.Max(0, 1L + row.Last - (row.Branch < 0 ? 0 : tree.Twigs[row.Branch].LeafCount))) <= int.MaxValue - (long)tree.LeafCount,
                    RhinoReason.OutOfRange, tree.LeafCount)
-               let added = edits.Select(static group => group.Key).Where(path => !tree.Paths.Exists(path)).ToArray()
+               let added = edits.Select(static branch => branch.Key).Where(path => !tree.Paths.Exists(path)).ToArray()
                select Replaced(tree, added.Length == 0 ? tree.Paths : Paths.FromUnsorted(tree.Paths.Forwards.Concat(added)), edits);
 
         public IO<Tree<T>> Modified(Func<Modifiers, Modifiers> modifiers) => IO.lift(environment => modifiers(Modifiers.Empty).Apply(tree, environment.Token));

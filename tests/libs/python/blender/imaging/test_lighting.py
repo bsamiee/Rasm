@@ -7,6 +7,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.imaging.analysis.lighting import Lighting, LightingMood, LightingReading, PaletteEntry
+from rasm.imaging.color.processors import WorkingSpace
 from rasm.imaging.geometry.frames import Region
 from rasm.testing import settled
 
@@ -163,3 +164,7 @@ def test_tiny_planes_succeed_when_subject_covers_full_frame(ocio_config: PyOpenC
     (reading,) = settled(Lighting(subject=Region()).read(ocio_config, plane)).to_list()
     assert reading.metered_exposure == pytest.approx(0.0, abs=1e-5)
     assert reading.hardness == 0.0
+    aces = WorkingSpace(name="ACEScg", interop_id="lin_ap1_scene")
+    red = numpy.full((size, size, 3), (1.0, 0.0, 0.0), dtype=numpy.float32)
+    (aces_reading,) = settled(Lighting(subject=Region()).read(ocio_config, red, working=aces)).to_list()
+    assert aces_reading.mean_luminance == pytest.approx(0.26767218, abs=5e-4)

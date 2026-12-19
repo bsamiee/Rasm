@@ -29,7 +29,7 @@ type Key = Annotated[str, msgspec.Meta(pattern=r"\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_FORMS: Final[Mapping[type[Struct], str]] = MappingProxyType({
+FORMS: Final[Mapping[type[Struct], str]] = MappingProxyType({
     **{
         base: f"{{ID}}_{infix}_{{key}}"
         for base, infix in (
@@ -94,7 +94,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     else f"_{b32encode(uuid5(NAMESPACE_URL, f'{self.manifest.id}/{key}').bytes).decode().rstrip('=')}"
                 )
             case _:
-                return _FORMS[base].format(ID=self.manifest.id.upper(), id=self.manifest.id.lower(), key=key, BASE=base.__name__)
+                return FORMS[base].format(ID=self.manifest.id.upper(), id=self.manifest.id.lower(), key=key, BASE=base.__name__)
 
     def identifier(self, key: Key, /) -> str:
         """Returns the property, record, or command identifier under the manifest ID."""

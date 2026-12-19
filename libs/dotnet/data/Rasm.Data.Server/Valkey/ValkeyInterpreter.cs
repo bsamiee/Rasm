@@ -17,43 +17,138 @@ internal closed record Keyspace {
     internal static readonly StoreCodec<(EncodedBytes Value, Revision Revision)> s_value =
         new StoreCodec<(EncodedBytes Value, Revision Revision)>.MsgPack(Shapes: Some<ITypeShapeProvider>(ValkeyValueShapes.GeneratedTypeShapeProvider));
 
-    private const string Mutation = """
+    internal const string MutationSource = """
+        if #KEYS ~= 2 or #ARGV < 9 then
+            return redis.error_reply('ERR invalid mutation script arguments')
+        end
         local stored, index = KEYS[1], KEYS[2]
-        local member, channel, notice, condition, form, expiry = unpack(ARGV, 1, 6)
-        if condition ~= '' then
-            local present = redis.call('EXISTS', stored) == 1
-            if present ~= (condition == 'XX') then return 0 end
+        local member, channel, notice, pubCmd, condition, expectedRev, form, expectedType, expiry = unpack(ARGV, 1, 9)
+
+        if pubCmd ~= 'PUBLISH' and pubCmd ~= 'SPUBLISH' then
+            return redis.error_reply('ERR invalid mutation publish command')
+        end
+        if condition ~= '' and condition ~= 'NX' and condition ~= 'XX' and condition ~= 'REV' then
+            return redis.error_reply('ERR invalid mutation condition')
+        end
+        if form ~= 'SET' and form ~= 'HSET' and form ~= 'DEL' then
+            return redis.error_reply('ERR invalid mutation form')
+        end
+        if expectedType ~= 'string' and expectedType ~= 'hash' then
+            return redis.error_reply('ERR invalid mutation expected type')
+        end
+        if condition == 'REV' and (expectedType ~= 'hash' or expectedRev == '') then
+            return redis.error_reply('ERR invalid mutation revision condition')
+        end
+        if form == 'SET' and #ARGV ~= 10 then
+            return redis.error_reply('ERR invalid mutation value arguments')
+        end
+        if form == 'HSET' and (#ARGV < 11 or (#ARGV - 9) % 2 ~= 0) then
+            return redis.error_reply('ERR invalid mutation hash arguments')
+        end
+        if expiry ~= '' then
+            local ttl = tonumber(expiry)
+            if ttl == nil or ttl < 1 then
+                return redis.error_reply('ERR invalid mutation expiry')
+            end
         end
 
+        local storedType = redis.call('TYPE', stored).ok
+        if storedType ~= 'none' and storedType ~= expectedType then
+            return redis.error_reply('WRONGTYPE storage entry has unexpected type ' .. storedType)
+        end
         local indexType = redis.call('TYPE', index).ok
         if indexType ~= 'none' and indexType ~= 'zset' then
             return redis.error_reply('WRONGTYPE storage index must be a sorted set')
         end
-        if not redis.acl_check_cmd('PUBLISH', channel, notice) then
+
+        local present = storedType ~= 'none'
+        if condition == 'NX' then
+            if present then return -1 end
+        elseif condition == 'XX' then
+            if not present then return -2 end
+        elseif condition == 'REV' then
+            if not present then return -2 end
+            local currentRev = redis.call('HGET', stored, 'revision')
+            if not currentRev or currentRev == '' then return -4 end
+            if currentRev ~= expectedRev then return -3 end
+        elseif form == 'DEL' and not present then
+            return 0
+        end
+
+        if not redis.acl_check_cmd(pubCmd, channel, notice) then
             return redis.error_reply('NOPERM storage notification channel')
         end
 
         if form == 'DEL' then
+            if not redis.acl_check_cmd('DEL', stored) then
+                return redis.error_reply('NOPERM storage entry deletion')
+            end
             if not redis.acl_check_cmd('ZREM', index, member) then
                 return redis.error_reply('NOPERM storage index removal')
             end
             if redis.call('DEL', stored) == 0 then return 0 end
-            redis.call('ZREM', index, member)
+            local removed = redis.pcall('ZREM', index, member)
+            if type(removed) == 'table' and removed.err then
+                return redis.error_reply('ERR partial mutation after DEL at ZREM: ' .. removed.err)
+            end
         else
+            if form == 'HSET' then
+                if not redis.acl_check_cmd('HSET', stored, unpack(ARGV, 10)) then
+                    return redis.error_reply('NOPERM storage document write')
+                end
+            elseif expiry == '' then
+                if not redis.acl_check_cmd('SET', stored, ARGV[10]) then
+                    return redis.error_reply('NOPERM storage value write')
+                end
+            else
+                if not redis.acl_check_cmd('SET', stored, ARGV[10], 'PX', expiry) then
+                    return redis.error_reply('NOPERM storage value write')
+                end
+            end
             if not redis.acl_check_cmd('ZADD', index, 0, member) then
                 return redis.error_reply('NOPERM storage index insertion')
             end
             if form == 'HSET' then
-                redis.call('HSET', stored, unpack(ARGV, 7))
+                redis.call('HSET', stored, unpack(ARGV, 10))
             elseif expiry == '' then
-                redis.call('SET', stored, ARGV[7])
+                redis.call('SET', stored, ARGV[10])
             else
-                redis.call('SET', stored, ARGV[7], 'PX', expiry)
+                redis.call('SET', stored, ARGV[10], 'PX', expiry)
             end
-            redis.call('ZADD', index, 0, member)
+            local indexed = redis.pcall('ZADD', index, 0, member)
+            if type(indexed) == 'table' and indexed.err then
+                return redis.error_reply('ERR partial mutation after ' .. form .. ' at ZADD: ' .. indexed.err)
+            end
         end
-        redis.call('PUBLISH', channel, notice)
+
+        local published = redis.pcall(pubCmd, channel, notice)
+        if type(published) == 'table' and published.err then
+            return redis.error_reply('ERR partial mutation after index at ' .. pubCmd .. ': ' .. published.err)
+        end
         return 1
+        """;
+
+    internal const string PruneSource = """
+        if #KEYS ~= #ARGV + 1 or #ARGV == 0 then
+            return redis.error_reply('ERR invalid prune script arguments')
+        end
+        local index = KEYS[1]
+        local indexType = redis.call('TYPE', index).ok
+        if indexType == 'none' then return 0 end
+        if indexType ~= 'zset' then
+            return redis.error_reply('WRONGTYPE storage index must be a sorted set')
+        end
+        local stale = {}
+        for i = 1, #ARGV do
+            if redis.call('EXISTS', KEYS[i + 1]) == 0 then
+                stale[#stale + 1] = ARGV[i]
+            end
+        end
+        if #stale == 0 then return 0 end
+        if not redis.acl_check_cmd('ZREM', index, unpack(stale)) then
+            return redis.error_reply('NOPERM storage index removal')
+        end
+        return redis.call('ZREM', index, unpack(stale))
         """;
 
     private Keyspace(string name, string family) {
@@ -69,6 +164,8 @@ internal closed record Keyspace {
     internal string Index { get; }
 
     internal string Stored(string key) => $"{Prefix}:{key}";
+
+    internal static string StreamKey(string channel) => $"stream:{{{Uri.EscapeDataString(channel)}}}";
 
     internal sealed record Values : Keyspace {
         internal Values(string name) : base(name, "kv") { }
@@ -88,20 +185,52 @@ internal closed record Keyspace {
             },
             None: Task () => target.Keys.DeleteAsync(Stored(key), cancellationToken: CancellationToken.None).AsTask());
 
-    internal async Task<bool> MutateAsync(IBatch target, string channel, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content,
+    internal RedisValue[] MutationArgs(
+        string channel,
+        string publishCommand,
+        string key,
+        Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content,
         Option<Precondition> when) {
-        RedisValue condition = when.Map(RedisValue (guard) => guard is Precondition.Absent ? "NX" : "XX").IfNone(RedisValue.EmptyString);
-        string notice = NoticePayload.Encoded(key, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted);
-        RedisValue[] arguments = content.Match<RedisValue[]>(
-            Some: put => this switch {
-                Values => [key, channel, notice, condition, "SET", put.Lifetime is { } ttl ? (RedisValue)(ttl.Ticks / TimeSpan.TicksPerMillisecond) : RedisValue.EmptyString, put.Fields[0]],
-                Documents => [key, channel, notice, condition, "HSET", RedisValue.EmptyString,
-                    .. Enumerable.Range(0, s_document.Length * 2).Select(index => index % 2 is 0 ? s_document[index / 2] : put.Fields[index / 2])],
+        (RedisValue condition, RedisValue expectedRev) = when.Match<(RedisValue, RedisValue)>(
+            Some: static guard => guard switch {
+                Precondition.Absent => ("NX", RedisValue.EmptyString),
+                Precondition.Exists => ("XX", RedisValue.EmptyString),
+                Precondition.Matching { Revision: var revision } => ("REV", revision.To()),
+                Precondition.AtVersion => ("INVALID", RedisValue.EmptyString),
             },
-            None: () => [key, channel, notice, condition, "DEL", RedisValue.EmptyString]);
-        using RespResult reply = await target.Scripts.EvaluateAsync(Mutation, [Stored(key), Index], arguments, cancellationToken: CancellationToken.None).ConfigureAwait(false);
-        return reply.ReadScalar().ReadBoolean();
+            None: static () => (RedisValue.EmptyString, RedisValue.EmptyString));
+        RedisValue expectedType = this is Values ? "string" : "hash";
+        string notice = NoticePayload.Encoded(key, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted);
+        return content.Match<RedisValue[]>(
+            Some: put => this switch {
+                Values => [
+                    key, channel, notice, publishCommand, condition, expectedRev, "SET", expectedType,
+                    put.Lifetime is { } ttl ? (RedisValue)(ttl.Ticks / TimeSpan.TicksPerMillisecond) : RedisValue.EmptyString,
+                    put.Fields[0],
+                ],
+                Documents => [
+                    key, channel, notice, publishCommand, condition, expectedRev, "HSET", expectedType, RedisValue.EmptyString,
+                    .. Enumerable.Range(0, s_document.Length * 2).Select(index => index % 2 is 0 ? s_document[index / 2] : put.Fields[index / 2]),
+                ],
+            },
+            None: () => [key, channel, notice, publishCommand, condition, expectedRev, "DEL", expectedType, RedisValue.EmptyString]);
     }
+
+    internal static long ReadMutationCode(RespResult reply) {
+        using (reply)
+            return reply.ReadScalar().ReadInt64();
+    }
+
+    internal Fin<bool> InterpretMutation(long code, string key)
+        => code switch {
+            1L => true,
+            0L => false,
+            -1L => Fault.Of(DataReason.Taken, (Space: Name, Key: key)),
+            -2L => Fault.Of(DataReason.NotFound, (Space: Name, Key: key)),
+            -3L => Fault.Of(DataReason.Conflict, (Space: Name, Key: key)),
+            -4L => Fault.Of(DataReason.Corrupt, (Space: Name, Key: key)),
+            _ => Fault.Of(DataReason.Corrupt, (Space: Name, Key: key, Code: code)),
+        };
 
     internal Condition Unchanged(string key, RedisValue[] held)
         => held[0].IsNull
@@ -111,13 +240,12 @@ internal closed record Keyspace {
                 Documents => Condition.HashEqual(Stored(key), s_stamp[0], held[0]),
             };
 
-    private Fin<Option<Revision>> Revised(RedisValue[] held)
-        => this switch {
-            Values => Decoded(held[0]).Map(static found => found.Map(static row => row.Revision)),
-            Documents => Optional((string?)held[0]).Traverse(ParsedRevision).As(),
-        };
-
-    internal Fin<Unit> Met(Precondition when, RedisValue[] held, string key) => Revised(held).Bind(revision => when.Met(revision, (Space: Name, Key: key)));
+    internal Fin<Unit> Met(Precondition when, RedisValue[] held, string key)
+        => (this switch {
+                Values => Decoded(held[0]).Map(static found => found.Map(static row => row.Revision)),
+                Documents => Optional((string?)held[0]).Traverse(ParsedRevision).As(),
+            })
+            .Bind(revision => when.Met(revision, (Space: Name, Key: key)));
 
     internal static Fin<Revision> ParsedRevision(string text) => Revision.From(text).MapFail(error => Fault.Of(DataReason.Corrupt, (Stored: typeof(Revision), text), inner: error));
 
@@ -157,11 +285,6 @@ internal closed record CommandScope(IDatabaseAsync Target) {
 
         internal Atom<Seq<Task>> Queued { get; } = Atom(Seq<Task>());
 
-        internal IO<Unit> Guard(Condition condition, Error moved)
-            => from held in IO.lift(() => Pending.AddCondition(condition))
-               from added in Guards.SwapIO(guards => guards.Add((held, moved)))
-               select unit;
-
         internal Error Refusal
             => (Pending.WasWatchConflict ? Option<(ConditionResult Held, Error Moved)>.None : Guards.Value.Find(static guard => !guard.Held.WasSatisfied))
                 .Map(static guard => guard.Moved)
@@ -175,11 +298,15 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     // --- [LIFECYCLE]
 
+    private const int PruneBatchLimit = 512;
+
     internal const StoreCapabilities Supported = StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
         | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument
         | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Publish;
 
     protected override StoreCapabilities Capabilities => Supported;
+
+    protected override bool AcceptsDocumentBatchMatching => true;
 
     public override async ValueTask DisposeAsync() {
         await (commands is CommandScope.Direct ? connection.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));
@@ -187,6 +314,16 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     }
 
     // --- [SCOPES]
+
+    protected override Fin<Unit> Accepts(Scope scope)
+        => Fault.Unless(
+            scope switch {
+                Scope.Batch => true,
+                Scope.WriteTransaction { Isolation: IsolationLevel.ReadCommitted } => true,
+                Scope.WriteTransaction or Scope.ReadTransaction => false,
+            },
+            DataReason.Unsupported,
+            (Engine: typeof(ValkeyInterpreter), Scope: scope));
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
         => commands is not CommandScope.Direct
@@ -217,15 +354,18 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     private IO<RedisValue[]> Held(CommandScope.Transaction open, Keyspace space, string key, DataReason moved)
         => open.Cells.ValueIO.Bind(cells => cells.Find((space, key)).Match(Some: IO.pure, None: () => Snapshot(open, space, key, moved)));
 
-    private IO<RedisValue[]> Snapshot(CommandScope.Transaction open, Keyspace space, string key, DataReason moved)
-        => from held in (space switch {
+    private IO<RedisValue[]> Snapshot(CommandScope.Transaction open, Keyspace space, string key, DataReason moved) {
+        IO<RedisValue[]> read = (space switch {
             Keyspace.Values => IO.liftVAsync(env => connection.Database.Strings.GetAsync(space.Stored(key), cancellationToken: env.Token))
                 .Map(static value => (RedisValue[])[value]),
             Keyspace.Documents => IO.liftAsync(env => space.ReadAsync(connection.Database, key, Keyspace.s_document, env.Token)),
-        }).MapFail(ValkeyConnection.Faulted)
-           from guarded in open.Guard(space.Unchanged(key, held), Fault.Of(moved, (Space: space.Name, Key: key)))
-           from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate((space, key), held))
-           select held;
+        }).MapFail(ValkeyConnection.Faulted);
+        return from held in read
+               from condition in IO.lift(() => open.Pending.AddCondition(space.Unchanged(key, held)))
+               from guarded in open.Guards.SwapIO(guards => guards.Add((condition, Fault.Of(moved, (Space: space.Name, Key: key)))))
+               from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate((space, key), held))
+               select held;
+    }
 
     // --- [WRITES]
 
@@ -240,57 +380,66 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         => commands switch {
             CommandScope.Transaction open => Queued(open, space, key, content, when).Map(IO.pure),
             CommandScope.Batch batch => Batched(batch, space, key, content, when),
-            CommandScope.Direct => Transacted<bool>(open => (content.IsSome && when.ForAll(static stated => stated is Precondition.Absent or Precondition.Exists)
-                    ? Inserted(open, space, key, content, when)
-                    : Queued(open, space, key, content, when))
-                .Map(IO.pure)).Map(IO.pure),
+            CommandScope.Direct => space is Keyspace.Documents || when.ForAll(static stated => stated is Precondition.Absent or Precondition.Exists)
+                ? MutateDirect(space, key, content, when).Map(IO.pure)
+                : Transacted<bool>(open => Queued(open, space, key, content, when).Map(IO.pure)).Map(IO.pure),
         };
 
-    private static IO<bool> Inserted(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content,
-        Option<Precondition> when)
-        => from guarded in when.Traverse(stated => stated is Precondition.Absent
-                   ? open.Guard(Condition.KeyNotExists(space.Stored(key)), Fault.Of(DataReason.Taken, (Space: space.Name, Key: key)))
-                   : open.Guard(Condition.KeyExists(space.Stored(key)), Fault.Of(DataReason.NotFound, (Space: space.Name, Key: key))))
-               .As()
-           from sent in Enqueued(open, space, key, content)
-           select true;
+    private IO<bool> MutateDirect(Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when) {
+        (string channel, string publishCommand) = connection.ScriptNotice(space.Name);
+        RedisKey[] keys = [space.Stored(key), space.Index];
+        RedisValue[] args = space.MutationArgs(channel, publishCommand, key, content, when);
+        return IO.liftAsync(async env => Keyspace.ReadMutationCode(
+                await connection.MutationScript.EvaluateDirectAsync(connection, keys, args, env.Token).ConfigureAwait(false)))
+            .MapFail(ValkeyConnection.Faulted)
+            .Bind(code => IO.lift(space.InterpretMutation(code, key)));
+    }
 
-    private IO<bool> Queued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when)
-        => from held in when.IsNone && content.IsSome
-               ? IO.pure<RedisValue[]>([RedisValue.Null])
-               : Held(open, space, key, when.Map(static stated => stated switch {
-                   Precondition.Absent => DataReason.Taken,
-                   Precondition.Matching => DataReason.Conflict,
-                   Precondition.Exists or Precondition.AtVersion => DataReason.Contended,
-               }).IfNone(DataReason.Contended))
-           from met in IO.lift(when.Traverse(stated => space.Met(stated, held, key)).As())
-           let wrote = content.IsSome || !held[0].IsNull
-           from sent in iff(wrote, Enqueued(open, space, key, content), IO.pure(unit))
-           from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate((space, key), content.Map(static put => put.Fields).IfNone([RedisValue.Null])))
-           select wrote;
+    private IO<IO<bool>> Batched(CommandScope.Batch batch, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when) {
+        if (space is Keyspace.Values && when.Exists(static guard => guard is Precondition.Matching))
+            return IO.fail<IO<bool>>(Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Space: space.Name, When: when)));
 
-    private static IO<Unit> Enqueued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content)
-        => from data in IO.lift(() => space.WriteAsync(open.Pending, key, content))
-           from indexed in Indexed(open.Pending, space, key, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted)
-           from queued in open.Queued.SwapIO(tasks => tasks.Add(data).Add(indexed))
-           select unit;
+        (string channel, string publishCommand) = connection.ScriptNotice(space.Name);
+        RedisKey[] keys = [space.Stored(key), space.Index];
+        RedisValue[] args = space.MutationArgs(channel, publishCommand, key, content, when);
+        return from resolved in IO.liftAsync(async env => {
+                   Task<RespResult> raw = await connection.MutationScript.QueueBatchAsync(connection, batch.Pending, keys, args, env.Token).ConfigureAwait(false);
+                   return ResolveAsync(raw);
+               }).MapFail(ValkeyConnection.Faulted)
+               from kept in batch.Writes.SwapIO(writes => writes.Add(resolved))
+               select IO.liftAsync(env => resolved.WaitAsync(env.Token))
+                   .MapFail(ValkeyConnection.Faulted)
+                   .Bind(code => IO.lift(space.InterpretMutation(code, key)));
 
-    private static IO<Task> Indexed(ITransaction pending, Keyspace space, string key, ChangeKind kind)
-        => from index in IO.lift(() => kind is ChangeKind.Upserted
-               ? pending.SortedSets.AddAsync(space.Index, key, 0d, cancellationToken: CancellationToken.None).AsTask()
-               : pending.SortedSets.RemoveAsync(space.Index, key, cancellationToken: CancellationToken.None).AsTask())
-           from notice in IO.lift(() => pending.PubSub.PublishAsync(
-               RedisChannel.Literal(space.Name), NoticePayload.Encoded(key, kind), cancellationToken: CancellationToken.None).AsTask())
-           select Task.WhenAll(index, notice);
+        async Task<long> ResolveAsync(Task<RespResult> raw)
+            => Keyspace.ReadMutationCode(await connection.MutationScript.ResolveBatchAsync(connection, raw, keys, args, CancellationToken.None).ConfigureAwait(false));
+    }
 
-    private IO<IO<bool>> Batched(CommandScope.Batch batch, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content,
-        Option<Precondition> when) {
-        Option<Error> refusal = when.Map(Error (stated) => Fault.Of(stated is Precondition.Absent ? DataReason.Taken : DataReason.NotFound, (Space: space.Name, Key: key)));
-        return from sent in IO.lift(() => space.MutateAsync(batch.Pending, connection.WireChannel(space.Name), key, content, when))
-               from kept in batch.Writes.SwapIO(writes => writes.Add(sent))
-               select from wrote in IO.liftAsync(env => sent.WaitAsync(env.Token)).MapFail(ValkeyConnection.Faulted)
-                      from met in refusal.Filter(_ => !wrote).Traverse(static moved => IO.fail<Unit>(moved)).As()
-                      select wrote;
+    private IO<bool> Queued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when) {
+        ChangeKind kind = content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted;
+        IO<Unit> enqueue =
+            from data in IO.lift(() => space.WriteAsync(open.Pending, key, content))
+            from index in IO.lift(() => kind is ChangeKind.Upserted
+                ? open.Pending.SortedSets.AddAsync(space.Index, key, 0d, cancellationToken: CancellationToken.None).AsTask()
+                : open.Pending.SortedSets.RemoveAsync(space.Index, key, cancellationToken: CancellationToken.None).AsTask())
+            from notice in IO.lift(() => open.Pending.PubSub.PublishAsync(
+                connection.NoticeChannel(space.Name, prefixed: false),
+                NoticePayload.Encoded(key, kind),
+                cancellationToken: CancellationToken.None).AsTask())
+            from queued in open.Queued.SwapIO(tasks => tasks.Add(data).Add(index).Add(notice))
+            select unit;
+        return from held in when.IsNone && content.IsSome
+                   ? IO.pure<RedisValue[]>([RedisValue.Null])
+                   : Held(open, space, key, when.Map(static stated => stated switch {
+                       Precondition.Absent => DataReason.Taken,
+                       Precondition.Matching => DataReason.Conflict,
+                       Precondition.Exists or Precondition.AtVersion => DataReason.Contended,
+                   }).IfNone(DataReason.Contended))
+               from met in IO.lift(when.Traverse(stated => space.Met(stated, held, key)).As())
+               let wrote = content.IsSome || !held[0].IsNull
+               from sent in iff(wrote, enqueue, IO.pure(unit))
+               from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate((space, key), content.Map(static put => put.Fields).IfNone([RedisValue.Null])))
+               select wrote;
     }
 
     // --- [PAGES]
@@ -307,7 +456,9 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         Option<byte[]> bound = page.After.Map(static key => Encoding.UTF8.GetBytes(key));
         Option<byte[]> after = bound.Filter(held => encoded.ForAll(bytes => held.AsSpan().SequenceCompareTo(bytes) >= 0));
         RedisValue start = (after || encoded).Map(static bytes => (RedisValue)bytes).IfNone(RedisValue.Null);
-        int chunk = page.Limit.Map(limit => Math.Min(limit, pageSize)).IfNone(pageSize);
+        int initialChunk = commands is CommandScope.Transaction
+            ? page.Limit.Map(limit => Math.Min(limit, pageSize)).IfNone(pageSize)
+            : page.Limit.Map(limit => Math.Min(Math.Max(limit, 16), pageSize)).IfNone(pageSize);
         IO<Seq<TRow>> read =
             from cells in IO.lift(() => commands is CommandScope.Transaction open ? open.Cells.Value : HashMap<(Keyspace Space, string Key), RedisValue[]>())
             from pending in IO.lift(toSeq(cells.AsIterable())
@@ -315,7 +466,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 .Traverse(entry => pendingOf(entry.Key.Key, entry.Value))
                 .As())
             from live in +Monad.recur(
-                (Cursor: start, Exclude: after.IsSome ? Exclude.Start | stop : stop, Found: Seq<TRow>()),
+                (Cursor: start, Exclude: after.IsSome ? Exclude.Start | stop : stop, Found: Seq<TRow>(), Chunk: initialChunk),
                 state => NextPage(state, cells))
             let rows = (live + pending.Somes())
                 .Map(row => (Row: row, Key: Encoding.UTF8.GetBytes(keyOf(row))))
@@ -326,13 +477,13 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         IO<Seq<TRow>> result = read.MapFail(ValkeyConnection.Faulted);
         return commands is CommandScope.Batch ? IO.pure(result) : result.Map(IO.pure);
 
-        IO<Next<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found), Seq<TRow>>> NextPage(
-            (RedisValue Cursor, Exclude Exclude, Seq<TRow> Found) state,
+        IO<Next<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>> NextPage(
+            (RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk) state,
             HashMap<(Keyspace Space, string Key), RedisValue[]> cells)
             => from keys in use(IO.liftVAsync(env => connection.Database.SortedSets.RangeAsync(
                        space.Index,
                        SortedSetRange.ByValue(state.Cursor, upper, state.Exclude),
-                       take: chunk,
+                       take: state.Chunk,
                        cancellationToken: env.Token)))
                    .Map(static lease => Enumerable.Range(0, lease.Length).Select(i => lease.Span[i].AsRedisValue().ToString()).ToArray())
                    .Bracket()
@@ -340,18 +491,34 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                from rows in candidates.IsEmpty ? IO.pure((Live: Seq<TRow>(), Ghosts: Seq<RedisValue>())) : verify(candidates)
                from pruned in iff(!rows.Ghosts.IsEmpty, Pruned(space, rows.Ghosts), IO.pure(unit))
                let found = state.Found + rows.Live
-               select keys.Length < chunk || page.Limit.Exists(limit => found.Count >= limit)
-                   ? Next.Done<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found), Seq<TRow>>(found)
-                   : Next.Loop<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found), Seq<TRow>>((keys[^1], Exclude.Start | stop, found));
+               let nextChunk = commands is CommandScope.Transaction
+                   ? page.Limit.Map(limit => Math.Min(Math.Max(limit - found.Count, 1), pageSize)).IfNone(pageSize)
+                   : rows.Live.Count < candidates.Count
+                       ? Math.Min(pageSize, Math.Max(state.Chunk * 2, 16))
+                       : state.Chunk
+               select keys.Length < state.Chunk || page.Limit.Exists(limit => found.Count >= limit)
+                   ? Next.Done<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>(found)
+                   : Next.Loop<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>((keys[^1], Exclude.Start | stop, found, nextChunk));
     }
 
     private IO<Unit> Pruned(Keyspace space, Seq<RedisValue> ghosts)
-        => from pending in IO.lift(() => connection.Database.CreateTransaction())
-           from guards in IO.lift(() => ghosts.Iter(key => ignore(pending.AddCondition(Condition.KeyNotExists(space.Stored(key.ToString()))))))
-           from removed in IO.lift(() => pending.SortedSets.RemoveAsync(space.Index, [.. ghosts], cancellationToken: CancellationToken.None).AsTask())
-           from committed in IO.liftAsync(() => pending.ExecuteAsync())
-           from observed in iff(committed, IO.liftAsync(removed.ToUnit), IO.pure(unit))
-           select unit;
+        => IO.liftAsync(async env => {
+            for (int offset = 0; offset < ghosts.Count; offset += PruneBatchLimit) {
+                int count = Math.Min(PruneBatchLimit, ghosts.Count - offset);
+                RedisKey[] keys = new RedisKey[count + 1];
+                RedisValue[] args = new RedisValue[count];
+                keys[0] = space.Index;
+                for (int i = 0; i < count; i++) {
+                    RedisValue ghost = ghosts[offset + i];
+                    args[i] = ghost;
+                    keys[i + 1] = space.Stored(ghost.ToString());
+                }
+
+                using RespResult _ = await connection.PruneScript.EvaluateDirectAsync(connection, keys, args, env.Token).ConfigureAwait(false);
+            }
+
+            return unit;
+        });
 
     // --- [VALUES]
 
@@ -488,19 +655,149 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             _ => Fault.Of(DataReason.Corrupt, (Key: key, Fields: fields.Length)),
         };
 
-    // --- [NOTICES]
+    // --- [NOTICES & STREAMS]
 
     protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix) => connection.OpenWatch(Now, channel, prefix);
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => commands switch {
             CommandScope.Transaction open => IO.lift(() => open.Pending.PubSub.PublishAsync(
-                    RedisChannel.Literal(channel), NoticePayload.Encoded(message, ChangeKind.Channel), cancellationToken: CancellationToken.None).AsTask())
+                    connection.NoticeChannel(channel, prefixed: false), NoticePayload.Encoded(message, ChangeKind.Channel), cancellationToken: CancellationToken.None).AsTask())
                 .MapFail(ValkeyConnection.Faulted)
                 .Bind(sent => open.Queued.SwapIO(tasks => tasks.Add(sent)))
                 .Map(static _ => IO.pure(Option<long>.None)),
-            CommandScope.Direct or CommandScope.Batch => ValkeyConnection.Publish(commands.Target, channel, message),
+            CommandScope.Direct or CommandScope.Batch => connection.Publish(commands.Target, channel, message),
         };
+
+    internal Fin<IO<IO<StreamCursor>>> AppendStream(
+        string channel,
+        string key,
+        ChangeKind kind,
+        Option<string> data,
+        Option<long> maxLength,
+        bool approximate) {
+        if (commands is not CommandScope.Direct)
+            return Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Channel: channel));
+
+        string streamKey = Keyspace.StreamKey(channel);
+        return (
+                from supported in connection.RequireStreams()
+                from at in Now
+                from id in IO.liftVAsync(env => {
+                    NameValueEntry[] fields = data.Match<NameValueEntry[]>(
+                        Some: payload => [
+                            new("key", key),
+                            new("kind", (int)kind),
+                            new("at", at.ToUnixTimeTicks()),
+                            new("data", payload),
+                        ],
+                        None: () => [
+                            new("key", key),
+                            new("kind", (int)kind),
+                            new("at", at.ToUnixTimeTicks()),
+                        ]);
+                    StreamAddOptions options = new() {
+                        MaxLength = maxLength.ToNullable(),
+                        Approximate = approximate,
+                    };
+                    return connection.Database.Streams.AddAsync(streamKey, fields, in options, cancellationToken: env.Token);
+                }).MapFail(ValkeyConnection.Faulted)
+                select new StreamCursor(id.ToString(), Some(connection.ConnectionEpoch)))
+            .Map(IO.pure);
+    }
+
+    internal Fin<IO<IO<StreamNoticeBatch>>> ReadStream(string channel, Option<StreamCursor> after, int limit) {
+        if (commands is not CommandScope.Direct)
+            return Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Channel: channel));
+
+        string streamKey = Keyspace.StreamKey(channel);
+        return (
+                from supported in connection.RequireStreams()
+                from batch in IO.liftAsync<Fin<StreamNoticeBatch>>(async env => {
+                    long epoch = connection.ConnectionEpoch;
+                    StreamInfo? info;
+                    try {
+                        info = await connection.Database.Streams.InfoAsync(streamKey, cancellationToken: env.Token).ConfigureAwait(false);
+                    } catch (RedisServerException thrown) when (thrown.Message.Contains("no such key", StringComparison.OrdinalIgnoreCase)) {
+                        info = null;
+                    }
+
+                    if (info is not { } heldInfo) {
+                        Option<StreamGapKind> missingGap = after.Filter(static cursor => !IsOrigin(cursor.Id)).Map(static _ => StreamGapKind.Trimmed);
+                        return new StreamNoticeBatch(Seq<StreamNotice>(), after, missingGap);
+                    }
+
+                    Option<StreamGapKind> gap = DetectStreamGap(after, heldInfo, epoch);
+                    RedisValue position = after.Map(static cursor => (RedisValue)cursor.Id).IfNone((RedisValue)"0-0");
+                    using Streams.RespReadReply reply = await connection.Database.Streams.ReadAsync(streamKey, position, count: limit, cancellationToken: env.Token).ConfigureAwait(false);
+                    StreamEntry[] entries = reply.ToArray();
+                    return toSeq(entries)
+                        .Traverse(entry => DecodeStreamNotice(channel, entry, epoch))
+                        .As()
+                        .Map(notices => {
+                            Option<StreamCursor> next = notices.IsEmpty
+                                ? (gap.IsSome && !heldInfo.LastGeneratedId.IsNullOrEmpty
+                                    ? Some(new StreamCursor(heldInfo.LastGeneratedId.ToString(), Some(epoch)))
+                                    : after)
+                                : Some(notices[^1].Cursor);
+                            return new StreamNoticeBatch(notices, next, gap);
+                        });
+                }).MapFail(ValkeyConnection.Faulted).Bind(IO.lift)
+                select batch)
+            .Map(IO.pure);
+    }
+
+    private static bool IsOrigin(string id) => StreamCursor.TryParseId(id, out long ms, out long seq) && ms is 0L && seq is 0L;
+
+    private static Option<StreamGapKind> DetectStreamGap(Option<StreamCursor> after, StreamInfo info, long currentEpoch) {
+        if (after.IsNone)
+            return None;
+        return after.Bind(cursor => {
+            if (IsOrigin(cursor.Id))
+                return cursor.ConnectionEpoch.Exists(epoch => epoch != currentEpoch) ? Some(StreamGapKind.Disconnected) : None;
+
+            bool trimmed = false;
+            if (!info.RecordedFirstEntryId.IsNullOrEmpty && CompareStreamId(cursor.Id, info.RecordedFirstEntryId.ToString()) < 0 && info.EntriesAdded > info.Length)
+                trimmed = true;
+            else if (!info.FirstEntry.IsNull && CompareStreamId(cursor.Id, info.FirstEntry.Id.ToString()) < 0 && info.EntriesAdded > info.Length)
+                trimmed = true;
+            else if (info.Length is 0 && !info.MaxDeletedEntryId.IsNullOrEmpty && CompareStreamId(cursor.Id, info.MaxDeletedEntryId.ToString()) < 0)
+                trimmed = true;
+
+            if (trimmed)
+                return Some(StreamGapKind.Trimmed);
+            return cursor.ConnectionEpoch.Exists(epoch => epoch != currentEpoch) ? Some(StreamGapKind.Disconnected) : None;
+        });
+    }
+
+    private static int CompareStreamId(string left, string right) {
+        if (!StreamCursor.TryParseId(left, out long leftMs, out long leftSeq) || !StreamCursor.TryParseId(right, out long rightMs, out long rightSeq))
+            return string.CompareOrdinal(left, right);
+        int cmp = leftMs.CompareTo(rightMs);
+        return cmp is not 0 ? cmp : leftSeq.CompareTo(rightSeq);
+    }
+
+    private static Fin<StreamNotice> DecodeStreamNotice(string channel, StreamEntry entry, long epoch) {
+        if (entry.IsNull || entry.Id.IsNullOrEmpty)
+            return Fault.Of(DataReason.Corrupt, (Channel: channel, Entry: entry.Id.ToString()));
+        RedisValue key = entry["key"];
+        RedisValue kindValue = entry["kind"];
+        RedisValue atValue = entry["at"];
+        RedisValue dataValue = entry["data"];
+        if (key.IsNull
+            || !kindValue.TryParse(out int kindNumber)
+            || !Enum.IsDefined((ChangeKind)kindNumber)
+            || !atValue.TryParse(out long ticks)
+            || ticks < Instant.MinValue.ToUnixTimeTicks()
+            || ticks > Instant.MaxValue.ToUnixTimeTicks())
+            return Fault.Of(DataReason.Corrupt, (Channel: channel, Entry: entry.Id.ToString()));
+        return new StreamNotice(
+            new StreamCursor(entry.Id.ToString(), Some(epoch)),
+            key.ToString(),
+            (ChangeKind)kindNumber,
+            dataValue.IsNull ? None : Some(dataValue.ToString()),
+            Instant.FromUnixTimeTicks(ticks));
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

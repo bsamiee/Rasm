@@ -160,6 +160,15 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
     protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
         Option<Scope> scope) => SqlTables.Select(Mapping, where, order, limit).Bind(run => Session(SqlAccess.Read, run, scope: scope));
 
+    protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after, Option<int> limit,
+        Option<Scope> scope) => SqlTables.Select(Mapping, where, order, after, limit).Bind(run => Session(SqlAccess.Read, run, scope: scope));
+
+    protected internal override Fin<IO<IO<long>>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
+        => SqlTables.Count(Mapping, where).Bind(run => Session(SqlAccess.Read, run, scope: scope));
+
+    protected internal override Fin<IO<IO<bool>>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
+        => SqlTables.Exists(Mapping, where).Bind(run => Session(SqlAccess.Read, run, scope: scope));
+
     protected internal override Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope)
         => Session(SqlAccess.Read, SqlTables.Query(build), scope: scope);
 
@@ -171,7 +180,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
         => Session(SqlAccess.Write, db => SqlTables.Copy(db, rows), Some(IsolationLevel.ReadCommitted), scope);
 
     protected internal override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
-        => SqlTables.Write(Mapping, mode, rows, Dialect.Provider.SqlProviderFlags)
+        => SqlTables.Write(Mapping, mode, rows, Dialect)
             .Bind(run => Session(SqlAccess.Write, run, Some(IsolationLevel.ReadCommitted), scope));
 
     protected internal override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
@@ -203,7 +212,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
             MaintenanceMode.Apply => +Monad.recur(0L, removed => IO
                 .liftAsync(env => {
                     IQueryable<TId> taken = Dialect.Unlocked(spent(db.GetTable<TRow>()).Take(batch)).Select(rowId).AsCte();
-                    return db.GetTable<TRow>().TagQuery(nameof(Maintain)).Where(row => taken.Contains(rowId.Compile()(row))).DeleteAsync(env.Token);
+                    return db.GetTable<TRow>().TagQuery(nameof(Maintain)).Where(StoreMapping.Compose(rowId, value => taken.Contains(value))).DeleteAsync(env.Token);
                 })
                 .Map(count => count < batch ? Next.Done<long, long>(removed + count) : Next.Loop<long, long>(removed + count))),
         })
@@ -215,24 +224,62 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
     // --- [SEARCH]
 
     protected Fin<IO<IO<Seq<Hit<TRow>>>>> Searched<TRow, TId>(SearchMode mode, int limit, string rowId, Seq<ColumnDescriptor> fields,
+        Option<Expression<Func<TRow, bool>>> predicate,
         Func<Expression<Func<TRow, TId>>, Seq<(string Text, bool IsPhrase, bool IsExcluded)>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> lexical,
-        Func<Expression<Func<TRow, TId>>, ReadOnlyMemory<float>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> nearest)
+        Func<Expression<Func<TRow, TId>>, ReadOnlyMemory<float>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> nearest,
+        Option<VectorMetric> vectorMetric = default,
+        IComparer<TId>? tieBreaker = null)
         where TRow : class where TId : notnull {
-        int depth = mode is SearchMode.Hybrid ? int.CreateSaturating(limit * 4L) : limit;
+        EntityDescriptor entity = Mapping.GetEntityDescriptor(typeof(TRow));
+        Expression<Func<TRow, TId>> id = entity.Column<TRow, TId>(rowId);
         Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> words = mode.Words.Map(static query => query.Lexemes.Strict());
-        Option<Func<string, Seq<System.Range>>> highlight = words.Map(SearchQuery.Highlighter);
-        Expression<Func<TRow, TId>> id = Mapping.GetEntityDescriptor(typeof(TRow)).Column<TRow, TId>(rowId);
+        bool fieldOnly = words.Exists(static lexemes => lexemes.IsEmpty);
+        if (mode is SearchMode.Lexical && fieldOnly)
+            return (
+                    Fault.Unless(!fields.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical))),
+                    predicate.ToFin(Fault.Of(DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical)))))
+                .Apply(static (_, filter) => filter)
+                .As()
+                .Bind(filter => Session(
+                    SqlAccess.Read,
+                    (db, _) => IO
+                        .liftAsync(env => Ordered(
+                                db.GetTable<TRow>().TagQuery(nameof(QueryIndex)).Where(filter),
+                                entity,
+                                id)
+                            .Take(limit)
+                            .ToArrayAsync(env.Token))
+                        .Map(static rows => toSeq(rows).Map(static row => new Hit<TRow>(row, 0d, [])).Strict()),
+                    Some(IsolationLevel.RepeatableRead)));
+
+        int depth = mode.CandidateDepth(limit);
+        Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> activeWords = words.Filter(static lexemes => !lexemes.IsEmpty);
+        Option<Func<string, Seq<System.Range>>> highlight = activeWords.Map(SearchQuery.Highlighter);
         Func<DataConnection, IO<Seq<(TId Row, double Score)>>> unasked = static _ => IO.pure(Seq<(TId Row, double Score)>());
-        return (words.Traverse(terms => lexical(id, terms, depth)).As(), mode.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
-            .Apply((worded, embedded) => (Worded: worded.IfNone(unasked), Embedded: embedded.IfNone(unasked)))
+        return (
+                SearchIndex.ValidateFusion(mode, vectorMetric),
+                fieldOnly ? Fault.Unless(!fields.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical))) : unit,
+                activeWords.Traverse(terms => lexical(id, terms, depth)).As(),
+                mode.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
+            .Apply((_, _, worded, embedded) => (Worded: worded.IfNone(unasked), Embedded: embedded.IfNone(unasked)))
             .As()
             .Bind(sides => Session(
                 SqlAccess.Read,
                 (db, _) => from matches in sides.Worded(db)
                            from vectors in sides.Embedded(db)
-                           from hits in Read(db, highlight, id, fields, mode.Ranked(matches, vectors, limit))
+                           from ranked in IO.lift(SearchIndex.Fuse(mode, matches, vectors, limit, vectorMetric, tieBreaker))
+                           from hits in Read(db, highlight, id, fields, ranked)
                            select hits,
                 Some(IsolationLevel.RepeatableRead)));
+
+        static IQueryable<TRow> Ordered(IQueryable<TRow> rows, EntityDescriptor descriptor, Expression<Func<TRow, TId>> fallback)
+            => descriptor.PrimaryKey.IsEmpty
+                ? rows.OrderBy(fallback)
+                : descriptor.PrimaryKey.Fold(rows, static (ordered, column) => {
+                    ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
+                    Expression<Func<TRow, object?>> key = Expression.Lambda<Func<TRow, object?>>(Expression.Convert(Expression.MakeMemberAccess(row, column.MemberInfo), typeof(object)), row);
+                    return ordered.ThenOrBy(key);
+                });
     }
 
     private static IO<Seq<Hit<TRow>>> Read<TRow, TId>(DataConnection db, Option<Func<string, Seq<System.Range>>> highlight, Expression<Func<TRow, TId>> rowId,
@@ -244,8 +291,8 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
                     IEnumerable<TId> ids = ranked.Map(static hit => hit.Row).AsEnumerable();
                     return db.GetTable<TRow>()
                         .TagQuery(nameof(QueryIndex))
-                        .Where(row => ids.Contains(rowId.Compile()(row)))
-                        .Select(row => new { Id = rowId.Compile()(row), Row = row })
+                        .Where(StoreMapping.Compose(rowId, value => ids.Contains(value)))
+                        .Select(StoreMapping.Project(rowId, static (row, id) => new { Id = id, Row = row }))
                         .ToArrayAsync(env.Token);
                 })
                 .Map(found => toSeq(ranked.Join(

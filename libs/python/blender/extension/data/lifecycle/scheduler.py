@@ -30,14 +30,14 @@ class WorkStep(Protocol):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_DEFAULT_MIN_INTERVAL: Final = 1.0 / 60.0
-_DEFAULT_BACKOFF: Final = 0.05
+DEFAULT_MIN_INTERVAL: Final = 1.0 / 60.0
+DEFAULT_BACKOFF: Final = 0.05
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class _Write:
+class DeferredWrite:
     """One deferred write call, equal to another call of the same write and scope with equal arguments, applying nothing once its scope closed."""
 
     applied: functools.partial[Outcome[Option[str]]] = field(compare=False)
@@ -72,15 +72,15 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         on_fault: Callable[[Faults], None],
         /,
         *,
-        min_interval: float = _DEFAULT_MIN_INTERVAL,
-        backoff: float = _DEFAULT_BACKOFF,
+        min_interval: float = DEFAULT_MIN_INTERVAL,
+        backoff: float = DEFAULT_BACKOFF,
         max_background_steps: int = 256,
         max_background_seconds: float = 30.0,
     ) -> None:
         """Initializes an empty request queue with configurable pacing and background bounds."""
         self._on_fault = on_fault
-        self._min_interval = max(min_interval, _DEFAULT_MIN_INTERVAL)
-        self._backoff = max(backoff, _DEFAULT_BACKOFF)
+        self._min_interval = max(min_interval, DEFAULT_MIN_INTERVAL)
+        self._backoff = max(backoff, DEFAULT_BACKOFF)
         self._max_background_steps = max(1, max_background_steps)
         self._max_background_seconds = max(0.0, max_background_seconds)
         self._scope = ExitStack()
@@ -89,7 +89,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
         def ticked() -> float | None:
             """Advances queued work outside locked interfaces or running jobs, backing off cleanly while blocked."""
-            if _host_blocked():
+            if host_blocked():
                 return self._backoff
             with self._lock:
                 requests, self._pending[:] = tuple(self._pending), []
@@ -148,13 +148,15 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         def advanced(state: tuple[WorkStep, int]) -> Option[tuple[Outcome[None], Option[tuple[WorkStep, int]]]]:
             work, steps = state
             remaining = deadline - monotonic()
-            match (remaining <= 0.0 or steps >= self._max_background_steps, _host_blocked()):
-                case (True, _):
+            match (remaining <= 0.0, steps >= self._max_background_steps, host_blocked()):
+                case (True, _, _):
+                    return stopped(Fault.of(HostReason.LOCKED, work, f"background queue exceeded {self._max_background_seconds:g}s wall-time bound after {steps} steps"))
+                case (_, True, _):
                     return stopped(Fault.of(HostReason.LOCKED, work, f"background queue exceeded {steps} steps"))
-                case (False, True):
+                case (False, False, True):
                     pause(min(self._backoff, remaining))
-                    return Some((Ok(None), Some((work, steps))))
-                case (False, False):
+                    return Some((Ok(None), Some((work, steps + 1))))
+                case (False, False, False):
                     match work.advanced():
                         case Ok(next_step):
                             return Some((Ok(None), next_step.map(lambda held: (held, steps + 1))))
@@ -175,7 +177,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         def called(*args: P.args, **kwargs: P.kwargs) -> None:
             """Queues the write while the scope is open."""
             if scope.is_set():
-                result = self.waiting(_Write(applied=functools.partial(write, *args, **kwargs), scope=scope, call=(write, args, MappingProxyType(kwargs))))
+                result = self.waiting(DeferredWrite(applied=functools.partial(write, *args, **kwargs), scope=scope, call=(write, args, MappingProxyType(kwargs))))
                 match result:
                     case Error(faults):
                         self._on_fault(faults)
@@ -190,7 +192,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _host_blocked() -> bool:
+def host_blocked() -> bool:
     """Whether the window manager interface is locked or a blocking host job is active."""
     locked = root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: manager.is_interface_locked).default_value(value=False)
     return locked or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")

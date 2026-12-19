@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import string
 from types import MappingProxyType
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 
 from expression import Error, NOTHING, Ok, Option, option
 from expression.collections import Block
@@ -20,8 +20,8 @@ from rasm.records import accumulated, Case, combined, Fault, Outcome, Reason
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Field = TextField | NumberField
-type _Part = Text | Field
-type _Width = Annotated[int, msgspec.Meta(ge=1, le=9)]
+type Part = Text | Field
+type Width = Annotated[int, msgspec.Meta(ge=1, le=9)]
 
 
 class TextKey(StrEnum):
@@ -57,9 +57,9 @@ class Output(StrEnum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_BRACES = re.compile(r"[{}\x00]")
-_SEPARATOR = re.compile(r"[\W_]")
-_VERSION = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
+BRACES: Final = re.compile(r"[{}\x00]")
+SEPARATOR: Final = re.compile(r"[\W_]")
+VERSION: Final = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -80,7 +80,7 @@ class NumberField(Case, frozen=True, kw_only=True):
     """Number field zero-padded to width."""
 
     key: NumberKey
-    width: _Width
+    width: Width
 
 
 class Fields(msgspec.Struct, frozen=True, kw_only=True):
@@ -93,16 +93,16 @@ class Fields(msgspec.Struct, frozen=True, kw_only=True):
 class OutputName(msgspec.Struct, frozen=True, kw_only=True):
     """Literal text and fields in path order."""
 
-    parts: tuple[_Part, ...]
+    parts: tuple[Part, ...]
 
     @classmethod
     def of(cls, template: str) -> Outcome[Self]:
         """Parses `{word}` and `{count:width}` fields, refusing braces in text, unknown fields, unseparated fields, and one count at two widths."""
 
-        def parted(text: str, name: str | None, spec: str | None, conversion: str | None) -> Outcome[tuple[_Part, ...]]:
-            literal: tuple[_Part, ...] = (Text(text=text),) if text else ()
+        def parted(text: str, name: str | None, spec: str | None, conversion: str | None) -> Outcome[tuple[Part, ...]]:
+            literal: tuple[Part, ...] = (Text(text=text),) if text else ()
             match name, spec, conversion:
-                case _ if _BRACES.search(text):
+                case _ if BRACES.search(text):
                     return Error(Fault.of(Reason.OUTSIDE, template, text, member="literal text without braces or NUL"))
                 case None, _, _:
                     return Ok(literal)
@@ -124,7 +124,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
                 lambda parts, *_: cls(parts=tuple(chain.from_iterable(parts))),
                 accumulated(starmap(parted, pieces)),
                 Ok(pieces[1:]).filter_with(
-                    lambda later: all(_SEPARATOR.search(text) for text, name, _, _ in later if name is not None),
+                    lambda later: all(SEPARATOR.search(text) for text, name, _, _ in later if name is not None),
                     functools.partial(Fault.of, Reason.OUTSIDE, template, member="fields separated by a non-word character or underscore"),
                 ),
                 Ok(tuple(dict.fromkeys((name, spec) for _, name, spec, _ in pieces if name is not None and name in NumberKey))).filter_with(
@@ -166,7 +166,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
         """Composes name, accumulating field refusals."""
         patterns = self.patterns()
 
-        def spelled(part: _Part) -> Outcome[str]:
+        def spelled(part: Part) -> Outcome[str]:
             raw: str | int | None
             match part:
                 case Text(text=text):
@@ -186,7 +186,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
         patterns = self.patterns()
         first = {part: index for index, part in reversed(tuple(enumerate(self.parts))) if not isinstance(part, Text)}
 
-        def named(index: int, part: _Part) -> str:
+        def named(index: int, part: Part) -> str:
             match part:
                 case Text(text=literal):
                     return re.escape(literal)
@@ -247,11 +247,11 @@ def stepped(text: str, offset: int) -> Option[str]:
     """Steps version tokens matching last version, keeping token widths."""
     return (
         Block
-        .of_seq(reversed(_VERSION.findall(text)))
+        .of_seq(reversed(VERSION.findall(text)))
         .try_head()
         .map(int)
         .filter(lambda last: last + offset >= 0)
-        .map(lambda last: _VERSION.sub(lambda found: found[0].removesuffix(found[1]) + f"{last + offset:0{len(found[1])}d}" if int(found[1]) == last else found[0], text))
+        .map(lambda last: VERSION.sub(lambda found: found[0].removesuffix(found[1]) + f"{last + offset:0{len(found[1])}d}" if int(found[1]) == last else found[0], text))
     )
 
 

@@ -23,8 +23,9 @@ public closed record PreferenceSource {
                 settings.HideSettingFromUserInterface(name);
         }
 
-        internal Preference<Option<T>> Open<T>(string name, Option<T> fallback, Option<Func<T, bool>> rule) where T : notnull {
-            SettingAccess<T> access = SettingAccess.Of(text => Preference.Decoded(name, fallback, text));
+        internal Preference<Option<T>> Open<T>(
+            string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
+            SettingAccess<T> access = SettingAccess.Of(text => Preference.Decoded(name, fallback, text, migrations));
             ConditionalWeakTable<PersistentSettings, PersistentSettings> registered = [];
             IO<PersistentSettings> opened = Settings.Created.Bind(settings => IO.lift(() => registered.GetValue(settings, target => {
                 fallback.Iter(value => access.Register(target, name, value, rule, this));
@@ -57,10 +58,16 @@ public sealed class Preference<T> where T : notnull {
 
     internal Func<T, IO<Unit>> Store { get; }
     private readonly Atom<Seq<(object Holder, T Value)>> _layers = Atom(Seq<(object Holder, T Value)>());
+    private readonly Option<IO<Unit>> _reset;
 
-    internal Preference(IO<T> read, Func<T, IO<Unit>> write, HostEvent<Unit> signal) => (Read, Store, Signal) = (read, write, signal);
+    internal Preference(IO<T> read, Func<T, IO<Unit>> write, HostEvent<Unit> signal, Option<T> fallback = default, Option<IO<Unit>> reset = default) {
+        (Read, Store, Signal) = (read, write, signal);
+        _reset = reset || fallback.Map(value => Write(value));
+    }
 
     public IO<T> Read { get; }
+
+    public IO<Unit> Reset => _reset.IfNone(static () => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, typeof(Preference<T>))));
 
     internal HostEvent<Unit> Signal { get; }
 
@@ -68,7 +75,8 @@ public sealed class Preference<T> where T : notnull {
         => new(Read.Map(static value => Seq(value)), Signal.Feed,
             commit => Read.Bind(held => IO.lift(commit.Change(held)).Bind(next => Swap(held, next))).Map(unit));
 
-    public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull => new(Read.Map(to), value => Write(from(value)), Signal);
+    public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull
+        => new(Read.Map(to), value => Write(from(value)), Signal, reset: _reset);
 
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Within(_ => Read.Bind(react));
 
@@ -103,14 +111,25 @@ public static class Preference {
 
     // --- [SOURCES]
 
-    public static Preference<T> Of<T>(PreferenceSource source, Key key, T fallback, Option<Func<T, bool>> rule = default) where T : notnull {
+    private static readonly AtomHashMap<(SettingsNode Node, string Key, Type ValueType), object> s_current = AtomHashMap<(SettingsNode, string, Type), object>();
+
+    public static Fin<Preference<T>> Current<T>(
+        Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
+        => SettingsNode.Current.Bind(node => {
+            object held = s_current.FindOrAdd((node, key.Identifier, typeof(T)), () => Of(node, key, fallback, rule, migrations));
+            return Conversions.Cast<Preference<T>>(held, key);
+        });
+
+    public static Preference<T> Of<T>(
+        PreferenceSource source, Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
         string name = key.Identifier;
         Fin<Unit> Valid(T value) => Fault.Unless(rule.ForAll(accept => accept(value)), RhinoReason.Invalid, (key, value));
-        Preference<Option<T>> stored = Open(source, name, Some(fallback), rule);
+        Preference<Option<T>> stored = Open(source, name, Some(fallback), rule, migrations);
         return new(
             IO.lift(() => Valid(fallback)).Bind(_ => stored.Read).Map(found => found.Filter(value => rule.ForAll(accept => accept(value))).IfNone(fallback)),
             value => IO.lift(() => Valid(value)).Bind(_ => stored.Store(Some(value))),
-            stored.Signal);
+            stored.Signal,
+            fallback: Some(fallback));
     }
 
     public static Preference<Option<T>> Stored<T>(PreferenceSource source, Key key) where T : notnull => Open<T>(source, key.Identifier, None, None);
@@ -121,7 +140,8 @@ public static class Preference {
         return new(
             members.FoldM(fallback, static (state, member) => member.Recall(state)),
             state => Swap(members.Map(member => member.Keep(state))).Map(unit),
-            Monoid.combine(members.Map(static member => member.Changed)));
+            Monoid.combine(members.Map(static member => member.Changed)),
+            fallback: Some(fallback));
     }
 
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default) where T : notnull
@@ -157,26 +177,33 @@ public static class Preference {
             _ => Conversions.Same(prior, value),
         };
 
-    internal static Fin<T> Decoded<T>(string name, Option<T> fallback, string text) where T : notnull
+    internal static Fin<T> Decoded<T>(string name, Option<T> fallback, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => fallback.Match(
-            Some: rest => DictionaryCodec.Decoded(name, () => JsonNode.Parse(text)).Bind(node => ValueSet.Recalled(name, rest, node)),
-            None: () => DictionaryCodec.Decoded(name, () => JsonSerializer.Deserialize<T>(text, DictionaryCodec.Options)));
+            Some: rest => DictionaryCodec.Decoded(name, () => JsonNode.Parse(text))
+                .Bind(node => migrations.FoldM(node, static (current, step) => step(current)).As())
+                .Bind(node => ValueSet.Recalled(name, rest, node)),
+            None: () => migrations.IsEmpty
+                ? DictionaryCodec.Decoded(name, () => JsonSerializer.Deserialize<T>(text, DictionaryCodec.Options))
+                : DictionaryCodec.Decoded(name, () => JsonNode.Parse(text))
+                    .Bind(node => migrations.FoldM(node, static (current, step) => step(current)).As())
+                    .Bind(node => DictionaryCodec.Decoded(name, () => node.Deserialize<T>(DictionaryCodec.Options))));
 
     // --- [STORES]
 
-    private static Preference<Option<T>> Open<T>(PreferenceSource source, string name, Option<T> fallback, Option<Func<T, bool>> rule) where T : notnull {
+    private static Preference<Option<T>> Open<T>(
+        PreferenceSource source, string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
         IO<Option<string>> Read(TextOwner owner, Option<KeyName> section = default) => UserText.Read(owner, section).Map(rows => rows.Find(name));
         IO<Unit> Write(TextOwner owner, Option<string> value, Option<KeyName> section = default)
             => UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((name, value)), section);
 
         Preference<Option<T>> Text(Preference<Option<string>> text)
             => new(
-                text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored)).As())),
+                text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored, migrations)).As())),
                 value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, DictionaryCodec.Options))),
                 text.Signal);
 
         return source switch {
-            PreferenceSource.Node node => node.Open(name, fallback, rule),
+            PreferenceSource.Node node => node.Open(name, fallback, rule, migrations),
             PreferenceSource.Attached { Owner: var owner, Changed: var changed } => Of(
                 owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(name))),
                 value => owner.Edit(dictionary => value.Match(

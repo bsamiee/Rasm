@@ -21,7 +21,7 @@ public sealed partial class CurvatureQuantity {
     public static readonly CurvatureQuantity SignedMean = new(
         orientationDependent: true,
         static (curvature, flip) => flip ? -curvature.Mean : curvature.Mean,
-        static (mesh, flip, destination) => ApproximateSingle(mesh, CurvatureStyle.MeanCurvature, destination, value => flip ? value : -value));
+        static (mesh, _, _) => Fault.Of(RhinoReason.Unsupported, (nameof(SignedMean), mesh.Vertices.Count)));
 
     public static readonly CurvatureQuantity UnsignedMean = new(
         orientationDependent: false,
@@ -31,12 +31,12 @@ public sealed partial class CurvatureQuantity {
     public static readonly CurvatureQuantity MinimumPrincipal = new(
         orientationDependent: true,
         static (curvature, flip) => flip ? -curvature.MaximumPrincipalCurvature : curvature.MinimumPrincipalCurvature,
-        static (mesh, flip, destination) => ApproximatePrincipal(mesh, flip, minimum: true, destination));
+        static (mesh, _, _) => Fault.Of(RhinoReason.Unsupported, (nameof(MinimumPrincipal), mesh.Vertices.Count)));
 
     public static readonly CurvatureQuantity MaximumPrincipal = new(
         orientationDependent: true,
         static (curvature, flip) => flip ? -curvature.MinimumPrincipalCurvature : curvature.MaximumPrincipalCurvature,
-        static (mesh, flip, destination) => ApproximatePrincipal(mesh, flip, minimum: false, destination));
+        static (mesh, _, _) => Fault.Of(RhinoReason.Unsupported, (nameof(MaximumPrincipal), mesh.Vertices.Count)));
 
     public static readonly CurvatureQuantity MinimumRadius = new(
         orientationDependent: false,
@@ -102,25 +102,6 @@ public sealed partial class CurvatureQuantity {
         for (int index = 0; index < count; index++) {
             double value = raw[index];
             destination[index] = RhinoMath.IsValidDouble(value) ? map(value) : double.NaN;
-        }
-
-        return unit;
-    }
-
-    private static Fin<Unit> ApproximatePrincipal(Mesh mesh, bool flipOrientation, bool minimum, Span<double> destination) {
-        int count = destination.Length;
-        if (!mesh.ComputeCurvatureApproximation((int)CurvatureStyle.GaussianCurvature, out double[] gaussian)
-            || !mesh.ComputeCurvatureApproximation((int)CurvatureStyle.MeanCurvature, out double[] mean)
-            || gaussian.Length != count || mean.Length != count)
-            return Fault.Of(RhinoReason.Declined, (CurvatureStyle.GaussianCurvature, count));
-        for (int index = 0; index < count; index++) {
-            double k = gaussian[index];
-            double rawMean = mean[index];
-            if (!RhinoMath.IsValidDouble(k) || !RhinoMath.IsValidDouble(rawMean))
-                continue;
-            double h = flipOrientation ? rawMean : -rawMean;
-            double discriminant = double.Sqrt(double.Max(0d, h * h - k));
-            destination[index] = minimum ? h - discriminant : h + discriminant;
         }
 
         return unit;
@@ -544,6 +525,15 @@ public sealed class AnalysisPrepared {
     internal bool HasTopology => !_topology.IsDefaultOrEmpty;
     internal ImmutableArray<double[]> Scalars { get; }
 
+    internal bool MatchesMeshes(ReadOnlySpan<Mesh> targetMeshes) {
+        if (targetMeshes.Length != Scalars.Length)
+            return false;
+        for (int index = 0; index < targetMeshes.Length; index++)
+            if (targetMeshes[index] is not { } mesh || mesh.Vertices.Count != Scalars[index].Length)
+                return false;
+        return true;
+    }
+
     public Fin<Unit> PaintOnto(ReadOnlySpan<Mesh> targetMeshes, ColorLookup lookup) {
         if (targetMeshes.Length != Scalars.Length)
             return Fault.Of(RhinoReason.Mismatched, (targetMeshes.Length, Scalars.Length));
@@ -674,31 +664,36 @@ public sealed class AnalysisMeshCache : IDisposable {
     public Fin<AnalysisPrepared> Prepare(
         RhinoObject obj, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, Option<MeshingParameters> meshing = default) {
         LengthUnit units = obj.Document?.ModelUnits ?? LengthUnit.None;
-        AnalysisMeshKey key = new(GeometryRevision.Of(obj, units), MeshingSignature.Of(meshing), request);
-        return PrepareCore(key, () => {
-            if (meshing.IsNone) {
-                Mesh[] existing = obj.GetMeshes(MeshType.Analysis);
-                if (existing is { Length: > 0 }) {
-                    Mesh[] copies = new Mesh[existing.Length];
-                    for (int index = 0; index < existing.Length; index++) {
-                        Mesh? copy = existing[index]?.DuplicateMesh();
-                        if (copy is null) {
-                            AnalysisMeshOps.DisposeRange(copies, index);
-                            return Fault.Of(RhinoReason.Declined, (obj.Id, index));
-                        }
+        if (meshing.IsSome) {
+            AnalysisMeshKey explicitKey = new(GeometryRevision.Of(obj, units), MeshingSignature.Of(meshing), request);
+            return PrepareCore(explicitKey, () => AnalysisMeshOps.Tessellate(obj.Geometry, meshing), sample, units, retainTopology: true);
+        }
 
-                        copies[index] = copy;
+        using MeshingParameters? documentDefault = obj.Document?.GetAnalysisMeshingParameters();
+        Option<MeshingParameters> effectiveMeshing = Optional(documentDefault);
+        Mesh[] existing = obj.GetMeshes(MeshType.Analysis);
+        GeometryRevision revision = existing is { Length: > 0 }
+            ? RevisionFor(obj, existing, units)
+            : GeometryRevision.Of(obj, units);
+        AnalysisMeshKey key = new(revision, MeshingSignature.Of(effectiveMeshing), request);
+        return PrepareCore(key, () => {
+            if (existing is { Length: > 0 }) {
+                Mesh[] copies = new Mesh[existing.Length];
+                for (int index = 0; index < existing.Length; index++) {
+                    Mesh? copy = existing[index]?.DuplicateMesh();
+                    if (copy is null) {
+                        AnalysisMeshOps.DisposeRange(copies, index);
+                        return Fault.Of(RhinoReason.Declined, (obj.Id, index));
                     }
 
-                    return copies;
+                    copies[index] = copy;
                 }
 
-                using MeshingParameters? documentDefault = obj.Document?.GetAnalysisMeshingParameters();
-                return AnalysisMeshOps.Tessellate(obj.Geometry, Optional(documentDefault));
+                return copies;
             }
 
-            return AnalysisMeshOps.Tessellate(obj.Geometry, meshing);
-        }, sample, units, retainTopology: true);
+            return AnalysisMeshOps.Tessellate(obj.Geometry, effectiveMeshing);
+        }, sample, units, retainTopology: true, existing is { Length: > 0 } ? existing : null);
     }
 
     public Fin<AnalysisDrawLease> Acquire(
@@ -753,8 +748,10 @@ public sealed class AnalysisMeshCache : IDisposable {
     public Fin<Unit> PaintExisting(
         RhinoObject obj, Mesh[] targetMeshes, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, ColorLookup lookup, Option<MeshingParameters> meshing = default) {
         LengthUnit units = obj.Document?.ModelUnits ?? LengthUnit.None;
-        AnalysisMeshKey key = new(GeometryRevision.Of(obj, units), MeshingSignature.Of(meshing), request);
-        return PrepareCore(key, () => targetMeshes, sample, units, retainTopology: false)
+        using MeshingParameters? documentDefault = meshing.IsNone ? obj.Document?.GetAnalysisMeshingParameters() : null;
+        Option<MeshingParameters> effectiveMeshing = meshing.IsSome ? meshing : Optional(documentDefault);
+        AnalysisMeshKey key = new(RevisionFor(obj, targetMeshes, units), MeshingSignature.Of(effectiveMeshing), request);
+        return PrepareCore(key, () => targetMeshes, sample, units, retainTopology: false, targetMeshes)
             .Bind(prepared => prepared.PaintOnto(targetMeshes, lookup));
     }
 
@@ -780,12 +777,29 @@ public sealed class AnalysisMeshCache : IDisposable {
         }
     }
 
+    private static GeometryRevision RevisionFor(RhinoObject obj, Mesh[] meshes, LengthUnit units) {
+        GeometryRevision baseRevision = GeometryRevision.Of(obj, units);
+        int vertices = 0;
+        int faces = 0;
+        uint meshCrc = baseRevision.DataCrc;
+        for (int index = 0; index < meshes.Length; index++)
+            if (meshes[index] is { } mesh) {
+                vertices += mesh.Vertices.Count;
+                faces += mesh.Faces.Count;
+                meshCrc = mesh.DataCRC(meshCrc);
+            }
+
+        return baseRevision with { DataCrc = meshCrc, PartCount = meshes.Length, VertexCount = vertices, FaceCount = faces };
+    }
+
     private Fin<AnalysisPrepared> PrepareCore(
-        AnalysisMeshKey key, Func<Fin<Mesh[]>> buildMeshes, Func<Mesh, int, Fin<AnalysisSamples>> sample, LengthUnit units, bool retainTopology) {
+        AnalysisMeshKey key, Func<Fin<Mesh[]>> buildMeshes, Func<Mesh, int, Fin<AnalysisSamples>> sample, LengthUnit units, bool retainTopology, Mesh[]? expectedMeshes = null) {
         lock (_gate) {
             if (_disposed)
                 return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
-            if (_entries.TryGetValue(key, out CachedEntry? existing) && (!retainTopology || existing.Prepared.HasTopology)) {
+            if (_entries.TryGetValue(key, out CachedEntry? existing)
+                && (!retainTopology || existing.Prepared.HasTopology)
+                && (expectedMeshes is null || existing.Prepared.MatchesMeshes(expectedMeshes))) {
                 existing.Touch(++_clock);
                 return existing.Prepared;
             }
@@ -846,7 +860,9 @@ public sealed class AnalysisMeshCache : IDisposable {
                     return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
                 }
 
-                if (_entries.TryGetValue(key, out CachedEntry? existing) && (!created.HasTopology || existing.Prepared.HasTopology)) {
+                if (_entries.TryGetValue(key, out CachedEntry? existing)
+                    && (!created.HasTopology || existing.Prepared.HasTopology)
+                    && (expectedMeshes is null || existing.Prepared.MatchesMeshes(expectedMeshes))) {
                     existing.Touch(++_clock);
                     returned = existing.Prepared;
                     created.Retire();
@@ -884,7 +900,8 @@ public sealed class AnalysisMeshCache : IDisposable {
     private void RemoveWhere(Func<AnalysisMeshKey, bool> predicate) {
         List<CachedEntry> removed = [];
         lock (_gate) {
-            foreach (AnalysisMeshKey key in _entries.Keys.Where(predicate).ToArray()) {
+            AnalysisMeshKey[] keys = [.. _entries.Keys.Where(predicate)];
+            foreach (AnalysisMeshKey key in keys) {
                 removed.Add(_entries[key]);
                 _entries.Remove(key);
             }

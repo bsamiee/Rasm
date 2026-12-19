@@ -54,7 +54,8 @@ public sealed record Flow {
 
     [MethodShape]
     public static Fin<Flow> Validated(Key key, Key source, Key target, float weight)
-        => Fault.Unless(float.IsFinite(weight) && weight >= 0f && source != target, UIReason.Range, (source, target, weight)).Map(_ => new Flow(key, source, target, weight));
+        => Fault.Unless(float.IsFinite(weight) && weight >= 0f && source != target, UIReason.Range, (source, target, weight))
+            .Map(_ => new Flow(key, source, target, Samples.Canonical(weight)));
 }
 
 public sealed record Hierarchy {
@@ -64,7 +65,8 @@ public sealed record Hierarchy {
     public float Weight { get; }
     public Seq<Hierarchy> Members { get; }
 
-    public static Fin<Hierarchy> Leaf(Key key, float weight) => Fault.Unless(float.IsFinite(weight) && weight >= 0f, UIReason.Range, weight).Map(_ => new Hierarchy(key, weight, []));
+    public static Fin<Hierarchy> Leaf(Key key, float weight)
+        => Fault.Unless(float.IsFinite(weight) && weight >= 0f, UIReason.Range, weight).Map(_ => new Hierarchy(key, Samples.Canonical(weight), []));
 
     public static Hierarchy Group(Key key, Seq<Hierarchy> members) => new(key, members.Sum(static member => member.Weight), members);
 }

@@ -79,6 +79,16 @@ def test_aperture_closed_obstruction_and_zero_radius_kernel_boundaries() -> None
     numpy.testing.assert_allclose(kernel, kernel[:, ::-1], atol=1e-12)
     numpy.testing.assert_allclose(kernel, kernel.T, atol=1e-12)
 
+    assert closed.psf_kernel(3.0) is NOTHING
+    (psf_achromatic,) = open_iris.psf_kernel(3.5).to_list()
+    assert psf_achromatic.shape == (9, 9, 3)
+    assert psf_achromatic.dtype == numpy.float32
+    numpy.testing.assert_allclose(psf_achromatic.sum(axis=(0, 1)), [1.0, 1.0, 1.0], atol=1e-5)
+    (psf_chroma,) = open_iris.psf_kernel(3.5, chromatic_shift=0.3).to_list()
+    assert psf_chroma.dtype == numpy.float32
+    numpy.testing.assert_allclose(psf_chroma.sum(axis=(0, 1)), [1.0, 1.0, 1.0], atol=1e-5)
+    assert not numpy.allclose(psf_chroma[..., 0], psf_chroma[..., 2])
+
 
 # --- [RADIAL_DISTORTION]
 

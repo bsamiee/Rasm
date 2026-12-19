@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+
 class Gesture(Enum):
     """Pointer movement with the modal cursor it shows and the cursor grab flag it declares."""
 
@@ -42,16 +43,16 @@ class Gesture(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_STANDARD: Final = "Standard Modal Map"
-_TRANSFORM: Final = "Transform Modal Map"
-_MODIFIERS: Final[tuple[tuple[tuple[str, ...], Callable[[bpy.types.Event | bpy.types.KeyMapItem], int]], ...]] = (
+STANDARD: Final = "Standard Modal Map"
+TRANSFORM: Final = "Transform Modal Map"
+MODIFIERS: Final[tuple[tuple[tuple[str, ...], Callable[[bpy.types.Event | bpy.types.KeyMapItem], int]], ...]] = (
     (("LEFT_SHIFT", "RIGHT_SHIFT"), lambda held: held.shift),
     (("LEFT_CTRL", "RIGHT_CTRL"), lambda held: held.ctrl),
     (("LEFT_ALT", "RIGHT_ALT"), lambda held: held.alt),
     (("OSKEY",), lambda held: held.oskey),
     (("HYPER",), lambda held: held.hyper),
 )
-_BUTTONS: Final = frozenset({"LEFTMOUSE", "MIDDLEMOUSE", "RIGHTMOUSE", "BUTTON4MOUSE", "BUTTON5MOUSE", "BUTTON6MOUSE", "BUTTON7MOUSE"})
+BUTTONS: Final = frozenset({"LEFTMOUSE", "MIDDLEMOUSE", "RIGHTMOUSE", "BUTTON4MOUSE", "BUTTON5MOUSE", "BUTTON6MOUSE", "BUTTON7MOUSE"})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -101,7 +102,7 @@ class Tick[S](msgspec.Struct, frozen=True, kw_only=True):
     progress: Option[Callable[[S], float]] = NOTHING
 
 
-class _Run[S](msgspec.Struct, frozen=True, kw_only=True):
+class ModalRun[S](msgspec.Struct, frozen=True, kw_only=True):
     """Live modal run with rollback snapshot, held resources, and active pressed event types."""
 
     initial: S
@@ -137,7 +138,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
 
     def classed[T: bpy.types.PropertyGroup](self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Derives native callbacks and disposes live runs before class unregistration."""
-        runs: dict[bpy.types.Operator, _Run[S]] = {}
+        runs: dict[bpy.types.Operator, ModalRun[S]] = {}
         active_cursor = self.cursor.or_else(self.gesture.cursor)
 
         def proposed(item: bpy.types.KeyMapItem, /) -> str:
@@ -150,19 +151,19 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
             return Block.of_seq(item for keymap in modal_map(context, name).to_list() for item in keymap.keymap_items if bool(item.active))
 
         def precision(context: bpy.types.Context, event: bpy.types.Event, pressed: frozenset["rna_enums.EventTypeItems"], /) -> bool:
-            return any(proposed(item) == "PRECISION" and (item.type in pressed or any(item.type in keys and read(event) for keys, read in _MODIFIERS)) for item in active(context, _TRANSFORM))
+            return any(proposed(item) == "PRECISION" and (item.type in pressed or any(item.type in keys and read(event) for keys, read in MODIFIERS)) for item in active(context, TRANSFORM))
 
         def hinted(operator: bpy.types.Operator, header: bpy.types.Header, context: bpy.types.Context) -> None:
             run = runs[operator]
             items = (
                 *(
                     first[action.identifier]
-                    for keymap in modal_map(context, _STANDARD).to_list()
+                    for keymap in modal_map(context, STANDARD).to_list()
                     for first in ({proposed(item): item for item in reversed(keymap.keymap_items) if bool(item.active)},)
                     for action in keymap.modal_event_values
                     if action.identifier in first and (action.identifier == "CANCEL" if self.gesture is Gesture.TIMED else action.identifier != "SNAP_OFF")
                 ),
-                *self.gesture.grab.bind(lambda _: active(context, _TRANSFORM).filter(lambda item: proposed(item) == "PRECISION").try_head()).to_list(),
+                *self.gesture.grab.bind(lambda _: active(context, TRANSFORM).filter(lambda item: proposed(item) == "PRECISION").try_head()).to_list(),
             )
             match header.layout:
                 case None:
@@ -178,7 +179,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 case bpy.types.Context(
                     window_manager=bpy.types.WindowManager() as manager, window=bpy.types.Window(workspace=workspace) as window, preferences=bpy.types.Preferences(inputs=inputs, system=system)
                 ):
-                    threshold = inputs.drag_threshold if event.type not in _BUTTONS else inputs.drag_threshold_tablet if event.is_tablet else inputs.drag_threshold_mouse
+                    threshold = inputs.drag_threshold if event.type not in BUTTONS else inputs.drag_threshold_tablet if event.is_tablet else inputs.drag_threshold_mouse
                     x, y = (event.mouse_prev_press_x, event.mouse_prev_press_y) if event.value == "CLICK_DRAG" else (event.mouse_x, event.mouse_y)
                     press = Press(x=x, y=y, threshold=int(threshold * system.ui_scale))
                 case _:
@@ -192,7 +193,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     undone = accumulated((self.restore(context, state), *(release(state) for release in self.release.to_list())))
                     return Error((*Fault.of(Reason.FAILED, "WindowManager.modal_handler_add"), *undone.swap().default_value(())))
                 case Ok(state):
-                    run = runs[operator] = _Run(
+                    run = runs[operator] = ModalRun(
                         initial=state,
                         state=state,
                         manager=manager,
@@ -217,7 +218,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
         def ended(operator: bpy.types.Operator, rollback: Option[bpy.types.Context] = NOTHING) -> Outcome[None]:
             """Disposes the run, clearing status text and restoring cursor/timer/progress once."""
 
-            def released(run: _Run[S], action: Callable[[_Run[S]], None]) -> Outcome[None]:
+            def released(run: ModalRun[S], action: Callable[[ModalRun[S]], None]) -> Outcome[None]:
                 return catch(action, exception=ReferenceError)(run).map_error(partial(Fault.of, HostReason.REFUSED, operator.bl_idname))
 
             match runs.pop(operator, None):
@@ -246,14 +247,20 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
             held = prior.pressed - {event.type} if event.value == "RELEASE" else prior.pressed
             run = runs[operator] = msgspec.structs.replace(prior, pressed=held | {event.type} if event.value == "PRESS" else held)
 
-            def stored(current: _Run[S], outcome: "rna_enums.OperatorReturnItems") -> "rna_enums.OperatorReturnItems":
+            def stored(current: ModalRun[S], outcome: "rna_enums.OperatorReturnItems") -> "rna_enums.OperatorReturnItems":
                 runs[operator] = current
                 return outcome
 
-            def previewed(current: _Run[S], outcome: "rna_enums.OperatorReturnItems") -> Outcome["rna_enums.OperatorReturnItems"]:
+            def previewed(current: ModalRun[S], outcome: "rna_enums.OperatorReturnItems") -> Outcome["rna_enums.OperatorReturnItems"]:
                 runs[operator] = current
                 travel = current.press.travel(event, snapped=current.snapped, precise=precision(context, event, current.pressed))
-                return self.preview(context, current.state, travel).map(lambda text: stored(msgspec.structs.replace(current, text=text), outcome))
+
+                def updated(text: Option[str]) -> "rna_enums.OperatorReturnItems":
+                    if text != current.text:
+                        seq.iter(lambda area: area.tag_redraw())(area for area in current.window.screen.areas if area.type == "STATUSBAR")
+                    return stored(msgspec.structs.replace(current, text=text), outcome)
+
+                return self.preview(context, current.state, travel).map(updated)
 
             def ticked(tick: Tick[S], elapsed: float) -> Outcome["rna_enums.OperatorReturnItems"]:
                 match tick.body(context, run.state, elapsed):
@@ -269,7 +276,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 case Some(handle):
                     return handle(context, run.state, event).map(lambda result: stored(msgspec.structs.replace(run, state=result[0]), result[1]))
                 case Nothing():
-                    action = modal_map(context, _STANDARD).bind(lambda keymap: option.of_optional(keymap.keymap_items.match_event(event))).filter(lambda item: bool(item.active)).map(proposed)
+                    action = modal_map(context, STANDARD).bind(lambda keymap: option.of_optional(keymap.keymap_items.match_event(event))).filter(lambda item: bool(item.active)).map(proposed)
             match action, event.type, run.ticking:
                 case Some("CANCEL"), _, _:
                     return Ok("CANCELLED")

@@ -160,12 +160,14 @@ internal static class Construction {
                 Spacing = 56d, TickSpacing = 12d, Labeled = false, Ends = false, SnapTo = lattice.IsNone ? Some(snap) : None,
             };
         }
+
         Primitive.Ruler Across(double from, double to, double zero, double pace) {
             bool reverse = from > to;
             Point3d start = plane.PointAt(from, 0d);
             return Lines(new Primitive.Path(start, plane.PointAt(to, 0d)), start, plane.PointAt(zero, 0d), plane.XAxis * (reverse ? -1d : 1d),
                 double.Abs(pace), double.Abs(to - from), reverse ? new Interval(-top, arch.Stilt) : new Interval(-arch.Stilt, top), width);
         }
+
         Seq<Primitive> spanGrid = anchor switch {
             0d => [Across(-extent, extent, -span / 2d, 1d)],
             1d => [Across(extent, -extent, span / 2d, -1d)],

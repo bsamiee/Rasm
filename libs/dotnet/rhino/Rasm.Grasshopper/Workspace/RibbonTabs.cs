@@ -1,4 +1,3 @@
-using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.UI;
 using Grasshopper2.UI.TabbedPanel;
@@ -10,7 +9,7 @@ namespace Rasm.Grasshopper.Workspace;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MenuShortcut(string Menu, Option<string> SubMenu, string Text, Keys Shortcut, MenuItem Item) {
+public sealed record MenuShortcut(string Menu, Option<string> SubMenu, string Text, Eto.Forms.Keys Shortcut, Eto.Forms.MenuItem Item) {
     public string Key => SubMenu.Match(Some: sub => $"{Menu}/{sub}/{Text}", None: () => $"{Menu}/{Text}");
 }
 
@@ -42,42 +41,39 @@ public static class RibbonTabs {
                 .MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error)))).OnMainThread;
 
     public static IO<Unit> SaveRuleSet(TabControl tabs, NamedRules rules)
-        => IO.lift(() =>
-            from valid in Fault.Unless(!string.IsNullOrWhiteSpace(rules.Name) && !rules.Predefined, RhinoReason.Invalid, rules.Name)
-            from stored in Settings.SandBox
-                ? Fin.Succ(unit)
-                : Fault.Unless(rules.WithName(RuleFileName(rules.Name)).Store(ResolveFolder(tabs)), RhinoReason.Declined, rules.Name)
-            select stored).OnMainThread;
+        => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(rules.Name) && !rules.Predefined, RhinoReason.Invalid, rules.Name)
+            .Bind(_ => Settings.SandBox
+                ? unit
+                : Fault.Unless(rules.WithName(RuleFileName(rules.Name)).Store(ResolveFolder(tabs)), RhinoReason.Declined, rules.Name))).OnMainThread;
 
     public static IO<bool> DeleteRuleSet(TabControl tabs, string name)
-        => IO.lift(() =>
-            from valid in Fault.Unless(
+        => IO.lift(() => Fault.Unless(
                 !string.IsNullOrWhiteSpace(name)
                 && !StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.DefaultRules)
                 && !StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.NothingRules),
                 RhinoReason.Invalid,
                 name)
-            let filePath = Path.Join(ResolveFolder(tabs).Folder, RuleFileName(name))
-            from deleted in Settings.SandBox || !File.Exists(filePath)
-                ? Fin.Succ(value: false)
-                : Try.lift(() => {
-                    File.Delete(filePath);
-                    return true;
-                }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, name, inner: error))
-            select deleted).OnMainThread;
+            .Bind(_ => {
+                string filePath = Path.Join(ResolveFolder(tabs).Folder, RuleFileName(name));
+                return Settings.SandBox || !File.Exists(filePath)
+                    ? false
+                    : Try.lift(() => {
+                        File.Delete(filePath);
+                        return true;
+                    }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, name, inner: error));
+            })).OnMainThread;
 
     public static IO<Unit> ApplyRules(TabControl tabs, Rules rules)
-        => IO.lift(() =>
-            from organisation in Optional(tabs.Organisation).ToFin(Fault.Of(RhinoReason.Missing, nameof(TabControl.Organisation)))
-            let folder = ResolveFolder(tabs)
-            let fallback = Optional(tabs.DefaultRules).IfNone(static () => Rules.Empty)
-            from applied in Try.lift(() => {
-                organisation.Apply(rules, cited => StringComparer.OrdinalIgnoreCase.Equals(cited, NamedRules.DefaultRules)
-                    ? fallback
-                    : Try.lift(() => NamedRules.Load(folder, RuleFileName(cited)).Rules).Run().IfFail(Rules.Empty));
-                tabs.Organisation = organisation;
-            }).Run().MapFail(error => Fault.Of(RhinoReason.Declined, nameof(TabControl.Organisation), inner: error))
-            select applied).OnMainThread;
+        => IO.lift(() => Optional(tabs.Organisation).ToFin(Fault.Of(RhinoReason.Missing, nameof(TabControl.Organisation)))
+            .Bind(organisation => {
+                SettingsFolder folder = ResolveFolder(tabs);
+                Rules fallback = Optional(tabs.DefaultRules).IfNone(static () => Rules.Empty);
+                return Try.lift(() => {
+                    tabs.Organisation = organisation.Apply(rules, cited => StringComparer.OrdinalIgnoreCase.Equals(cited, NamedRules.DefaultRules)
+                        ? fallback
+                        : Try.lift(() => NamedRules.Load(folder, RuleFileName(cited)).Rules).Run().IfFail(Rules.Empty));
+                }).Run().MapFail(error => Fault.Of(RhinoReason.Declined, nameof(TabControl.Organisation), inner: error));
+            })).OnMainThread;
 
     public static IO<Unit> ReloadRules(TabControl tabs, Option<string> ruleSetName = default)
         => IO.lift(() => {
@@ -139,34 +135,34 @@ public static class RibbonTabs {
 
     public static IO<Seq<MenuShortcut>> ShortcutItems(EditorMainMenu menu)
         => IO.lift(() => {
-            static Seq<MenuShortcut> Walk(string topMenu, Option<string> subMenu, MenuItemCollection items)
+            static Seq<MenuShortcut> Walk(string topMenu, Option<string> subMenu, Eto.Forms.MenuItemCollection items)
                 => toSeq(items).Bind(item => item switch {
-                    ISubmenu { Items.Count: > 0 } branch => Walk(
+                    Eto.Forms.ISubmenu { Items.Count: > 0 } branch => Walk(
                         topMenu,
-                        subMenu.Match(Some: parent => Some($"{parent}/{item.Text}"), None: () => Some(item.Text ?? string.Empty)),
+                        subMenu.Match(Some: parent => Some($"{parent}/{item.Text}"), None: () => Some(item.Text ?? "")),
                         branch.Items),
-                    SeparatorMenuItem => Seq<MenuShortcut>(),
-                    _ => Seq(new MenuShortcut(topMenu, subMenu, item.Text ?? string.Empty, item.Shortcut, item)),
+                    Eto.Forms.SeparatorMenuItem => Seq<MenuShortcut>(),
+                    _ => Seq(new MenuShortcut(topMenu, subMenu, item.Text ?? "", item.Shortcut, item)),
                 }).Strict();
 
-            return toSeq(menu.Items).Bind(top => top is ISubmenu branch
-                ? Walk(top.Text ?? string.Empty, None, branch.Items)
+            return toSeq(menu.Items).Bind(top => top is Eto.Forms.ISubmenu branch
+                ? Walk(top.Text ?? "", None, branch.Items)
                 : Seq<MenuShortcut>()).Strict();
         }).OnMainThread;
 
-    public static IO<int> SetMenuShortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
+    public static IO<int> SetMenuShortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides)
         => ShortcutItems(menu).Bind(items => IO.lift(() => {
-            Seq<(MenuItem Item, Keys Shortcut)> targets = items
+            Seq<(Eto.Forms.MenuItem Item, Eto.Forms.Keys Shortcut)> targets = items
                 .Choose(entry => (overrides.Find(entry.Key) || overrides.Find(entry.Text)).Map(shortcut => (entry.Item, shortcut)))
                 .Strict();
             _ = targets.Iter(static pair => { pair.Item.Shortcut = pair.Shortcut; });
             return targets.Count;
         }).OnMainThread);
 
-    public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
+    public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides)
         => Scopes.Acquired(
                 ShortcutItems(menu).Bind(items => IO.lift(() => {
-                    Seq<(MenuItem Item, Keys Prior, Keys Next)> changes = items
+                    Seq<(Eto.Forms.MenuItem Item, Eto.Forms.Keys Prior, Eto.Forms.Keys Next)> changes = items
                         .Choose(entry => (overrides.Find(entry.Key) || overrides.Find(entry.Text))
                             .Map(shortcut => (entry.Item, entry.Shortcut, shortcut)))
                         .Strict();

@@ -105,18 +105,18 @@ public static class ComponentIcons {
         return treatment is { } apply ? apply.Apply(drawing) : drawing;
     }
 
-    public static IO<Unit> Transition(DocumentObject owner, string state, double value, Duration? duration = null, Motion? motion = null)
+    public static IO<Unit> Transition(DocumentObject owner, string state, double value, Grasshopper2.UI.Animation.Duration? duration = null, Motion? motion = null)
         => (from icon in IO.lift(() => Conversions.Required(owner.Icon, subject: (owner.InstanceId, state)))
             from moved in Transition(icon, state, value, duration, motion)
             from refreshed in IO.lift(owner.OnDisplayChanged)
             select unit).OnMainThread;
 
-    public static IO<Unit> Transition(IIcon icon, string state, double value, Duration? duration = null, Motion? motion = null)
+    public static IO<Unit> Transition(IIcon icon, string state, double value, Grasshopper2.UI.Animation.Duration? duration = null, Motion? motion = null)
         => (from valid in IO.lift(() => Fault.Unless(double.IsFinite(value), RhinoReason.Invalid, (state, value)))
             from channel in IO.lift(() => Conversions.Required(icon.FindState(state), subject: state))
             from changed in iff(
                 IO.lift(static () => Settings.Animations.Value),
-                IO.lift(() => channel.Move(value, duration ?? Duration.Normal, motion ?? channel.ValueUx.Motion)),
+                IO.lift(() => channel.Move(value, duration ?? Grasshopper2.UI.Animation.Duration.Normal, motion ?? channel.ValueUx.Motion)),
                 IO.lift(() => channel.Set(value))).As()
             select unit).OnMainThread;
 

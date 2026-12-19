@@ -11,7 +11,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -135,7 +134,7 @@ internal sealed record DarkroomState(
 
     public Fin<EffectChain> ViewStack => Chosen.Match(
         Some: entry => entry.Stack(Looks, Stack),
-        None: () => Fin.Succ(Stack));
+        None: () => Stack);
 
     public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
 
@@ -339,7 +338,7 @@ internal sealed record DarkroomState(
         StateSource<DarkroomState> state = StateSource.Join(Of(doc), SceneLighting.Reading(doc),
             static (room, lights) => room with { SceneLights = lights }, static room => room);
         return state with {
-            Read = state.Read.Bind(rooms => rooms.MapM(DeliveryReading.Displayed)),
+            Read = state.Read.Bind(static rooms => rooms.MapM(DeliveryReading.Displayed)),
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),
         };
     }

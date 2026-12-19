@@ -109,8 +109,9 @@ public static class RecentDocuments {
                 .Find(entry => StringComparer.OrdinalIgnoreCase.Equals(entry.Path, target))
                 .Map(static entry => entry.Path)
                 .IfNone(target);
-            RecentFiles.GetRelevantDate(lookup, out DateTime time, out RecentFiles.State state);
-            return time == default ? Option<RecentDocumentRecord>.None : Some(new RecentDocumentRecord(lookup, time, state));
+            return RecentFiles.GetRelevantDate(lookup, out DateTime time, out RecentFiles.State state)
+                ? Some(new RecentDocumentRecord(lookup, time, state))
+                : None;
         });
 
     public static IO<Seq<RecentPeriodGroup>> GetFilesByPeriod(TimeProvider time)

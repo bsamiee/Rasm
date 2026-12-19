@@ -165,6 +165,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 from measured in current.Traverse(graded => Scopes.Forked(exposure.Measure(graded, arrived.Post(unit)))).As()
                 select exposure).Scoped(Some(cache.Lifetime));
 
+        IO<Option<GradedFrame>> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
+            => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread
+               from stamp in source.Equals(doc) ? mark.Stamp : DocumentEvents.Stamp(source)
+               from run in DarkroomEffect.Definition.Run(Some(source), stack)
+               from camera in session.Camera
+               from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
+                   session, camera, Some(stamp))
+               select Some(opened);
+
         IO<Option<GradedFrame>> Compare(Option<KeptGeneration> previous)
             => previous.Match(
                 Some: kept => atomicIO(() => comparison.Value.Map(static owned => owned.Value))
@@ -198,7 +207,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 || stopped.Exists(item => shown.DismissedStop != Some(item.Id) && held.Exists(opened => opened.Id == item.Id))
             let browsing = shown.Entry.Filter(_ => !inProgress)
             from saved in browsing.Traverse(entry => {
-                var empty = IO.pure((Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None));
+                IO<(Option<KeptGeneration> Current, Option<KeptGeneration> Previous)> empty = IO.pure(
+                    (Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None));
                 return shown.PinnedPrints.Values.Take(1).Any(kept => kept.Entry == entry)
                     ? shown.PinnedPrints.Find(shown.Moment).Match(
                         Some: kept => KeptFrames.Pair(entry, shown.Moment, Some(kept)),
@@ -214,14 +224,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 None: () => session.Filter(found => shown.DismissedStop != Some(found.Id)
                         && state.Exists(static item => item.State.Valuable || item.State.Status is RenderStatus.Rendering or RenderStatus.Completed))
                     .Match(Some: found => held.Filter(prior => prior.SessionId == Some(found.Id) && prior.Final == final)
-                        .Map(static value => IO.pure(value)).IfNone(() => Open(found.Id, None, mark =>
-                            from source in IO.lift(() => found.Document.IfNone(doc)).OnMainThread
-                            from stamp in source == doc ? mark.Stamp : DocumentEvents.Stamp(source)
-                            from run in DarkroomEffect.Definition.Run(Some(source), stack)
-                            from camera in found.Camera
-                            from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
-                                found, camera, Some(stamp))
-                            select Some(opened), Some(found), final)).Map(Some),
+                        .Map(static value => IO.pure(value)).IfNone(() => Open(found.Id, None,
+                            mark => OpenLive(mark, found, stack, final, completed), Some(found), final)).Map(Some),
                         None: () => IO.pure(held.Filter(static prior => prior.SessionId.IsSome))))
             from previous in Compare(saved.Filter(_ => shown.Held<PictureTool.Compare>().IsSome).Bind(static pair => pair.Previous))
             from revision in revisions.ValueIO
@@ -431,7 +435,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Map(static ran => ran.Value(ran.Measured)).Bracket();
     }
 
-    private static PixelPass Unassociated(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
+    private static PixelPass.Positional Unassociated(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
 
     private static readonly Samples s_empty = new(ReadOnlyMemory<float>.Empty);
 
@@ -445,7 +449,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         int high = int.CreateChecked(ScopeKind.Stops.High) / ScopeKind.ContourInterval;
         Vector2 margin = new(1.5f / grid.Columns, 1.5f / grid.Rows);
         UnitRect area = new(UnitPoint.Clamped(margin), UnitPoint.Clamped(Vector2.One - margin));
-        Seq<(int Stops, float Level, UnitPoint Near)> targets = toSeq(Enumerable.Range(low + 1, high - low - 1)).Map(tick => {
+        Seq<(int Stops, float Level, UnitPoint Near)> targets = toSeq(Enumerable.Range(low + 1, high - low - 1)).Map(static tick => {
             int stops = tick * ScopeKind.ContourInterval;
             float light = Metering.MiddleGray * float.Exp2(stops - s_labelHeadroom);
             return (stops, light, UnitPoint.Clamped(new Vector2(float.Lerp(0.12f, 0.88f, (stops - ScopeKind.Stops.Low) / ScopeKind.Stops.Span), 0.54f)));

@@ -1,11 +1,10 @@
 """CIE 1931 2° observer, Planckian blackbody emission, Robertson white points, Bradford adaptation, Oklab, SMPTE ST.2084, sRGB, YCbCr, and ColorChecker Classic 24 reference colorimetry."""
 
 from functools import cache
-import math
+from importlib import resources
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Literal, Self
 
-import colour
 from expression import Option, Some
 from expression.extra.result import catch
 import msgspec
@@ -224,8 +223,8 @@ def signed_power(values: NDArray[numpy.float64], exponent: float) -> NDArray[num
 @cache
 def observer() -> NDArray[numpy.float64]:
     """Returns read-only float64 rows `(λ, x̄, ȳ, z̄)` at every nanometer from 360 to 830 nm (ISO/CIE 1931 2°)."""
-    cmfs = colour.MSDS_CMFS["CIE 1931 2 Degree Standard Observer"]
-    rows = numpy.column_stack((cmfs.wavelengths, cmfs.values))
+    with resources.files(__package__).joinpath("cie_1931_2deg.tsv").open("r", encoding="utf-8") as stream:
+        rows = numpy.loadtxt(stream, dtype=numpy.float64, delimiter="\t", skiprows=1)
     rows.setflags(write=False)
     return rows
 
@@ -243,7 +242,7 @@ def planck_law(wavelengths: NDArray[numpy.float64] | float, temperatures: NDArra
     temp = numpy.asarray(temperatures, dtype=numpy.float64)
     exponent = PLANCK_C2 / (lam * temp)
     safe = numpy.where(exponent < 709.0, exponent, 709.0)
-    radiance = (PLANCK_C1 / (math.pi * numpy.power(lam, 5))) / numpy.expm1(safe)
+    radiance = (PLANCK_C1 / numpy.power(lam, 5)) / numpy.expm1(safe)
     return numpy.asarray(numpy.where(exponent < 709.0, radiance, 0.0), dtype=numpy.float64)
 
 

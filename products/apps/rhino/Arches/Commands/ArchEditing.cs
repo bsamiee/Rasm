@@ -20,6 +20,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rhino;
+using Rhino.Commands;
 using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
@@ -51,13 +52,12 @@ internal static class ArchEditing {
 
     private static readonly Domain<ArchType>.Offered s_profiles = new(toSeq(ArchType.Items));
 
-    private static readonly Seq<Handle<ArchState>> s_editable = ArchParts.All.Map(static handle =>
-        handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict();
-
     public static CommandDefinition Edit { get; } = new("ArchEdit", CommandInput.Editing(
-        "Value to change", s_editable, static run => from ids in s_arches.Ask(run.Document)
-                                                     from selected in Selected(run.Document, ids)
-                                                     select ArchState.Selected(run.Document, ids.Head),
+        "Value to change", ArchParts.All.Map(static handle =>
+            handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict(),
+        static run => from ids in s_arches.Ask(run.Document)
+                      from selected in Selected(run.Document, ids)
+                      select ArchState.Selected(run.Document, ids.Head),
         static (run, source) => RowOptions(run.Document, commit => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name)))) {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
@@ -140,7 +140,7 @@ internal static class ArchEditing {
         => from held in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
            from arch in IO.lift(() => Arch.Definition.State(held)).OnMainThread
            from linked in IO.lift(() => Fault.Unless(keep || !WallOpening.CutExists(doc, id, arch), ArchReason.OpeningHeld, id)).OnMainThread
-           from members in IO.lift(() => keep ? Fin.Succ(Seq<RhinoObject>()) : Arch.Definition.ObjectIds(held).Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece)
+           from members in IO.lift(() => keep ? Seq<RhinoObject>() : Arch.Definition.ObjectIds(held).Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece)
                .Bind(member => Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
                    .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
            from stones in Scopes.Acquired(ArchGeometry.Stones(tolerances, arch))
@@ -172,10 +172,10 @@ internal static class ArchEditing {
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, EditTransaction transaction, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
         => from placed in transaction.Apply(ObjectEdits.Add(doc, pieces), ids =>
                Calls.Each(ids.Map(id => Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)))).Map(unit))
-           from unique in IO.lift(() => Enumerable.Range(1, doc.Groups.Count + 1).Select(index => index is 1 ? name : $"{name} {index}")
+           from unique in IO.lift(() => Enumerable.Range(1, doc.Groups.Count + 1).Select(index => index is 1 ? name : string.Create(CultureInfo.CurrentCulture, $"{name} {index}"))
                .First(candidate => doc.Groups.FindName(candidate) is null))
            from grouped in transaction.Apply(Groups.Put(doc, None, new GroupSpec(unique, new ObjectTarget.Ids(placed))),
-               group => Groups.Remove(doc, new ComponentRef<Group>.ById(group.Id)).Map(unit))
+               made => Groups.Remove(doc, new ComponentRef<Rhino.DocObjects.Group>.ById(made.Id)).Map(unit))
            from removed in source.MapM(original => transaction.Apply(Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)),
                _ => Calls.Accepted(() => doc.Objects.Undelete(original))))
            select placed;

@@ -2,6 +2,7 @@ using System.Globalization;
 using Darkroom.Looks;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Frames;
@@ -95,6 +96,7 @@ internal static class LightPoint {
                     Id = room.Stack.Find(basis.Id).IsSome || room.Stack.Unread.Exists(stored => stored.Id == basis.Id) ? Guid.CreateVersion7() : basis.Id,
                 }))).Map(stack => room with { Stack = stack });
         }
+
         return setting.Under<DarkroomState>(Read, Apply) with {
             Default = Some<Func<DarkroomState, Option<TValue>>>(_ => setting.Read(basis)),
         };

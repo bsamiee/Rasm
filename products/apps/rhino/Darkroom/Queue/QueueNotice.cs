@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Telemetry;
 using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Runtime.Notifications;
@@ -104,7 +105,7 @@ internal sealed partial class NoticeSender(HttpClient client) {
            from active in IO.lift(() => document.Bind(doc => Optional(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber)))).OnMainThread
            from told in active.Traverse(doc => iff(
                IO.lift(() => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber).OnMainThread
-                   .Bind(current => current ? DarkroomPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(false)),
+                   .Bind(static current => current ? DarkroomPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(value: false)),
                DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
                new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
            select unit;

@@ -9,7 +9,9 @@ import PyOpenColorIO
 import pytest
 
 from rasm.imaging.color import processors
-from rasm.imaging.color.processors import basis, bracketed, captured_scene_source, converted, converted_image, DisplayView, GRAY, hdr, lin_to_log, luma, pq, REC709_SCENE, rendering_basis
+from rasm.imaging.color.colorimetry import WhitePoint
+from rasm.imaging.color.processors import basis, bracketed, captured_scene_source, converted, converted_image, DisplayView, GRAY, hdr, lin_to_log, luma, pq, REC709_SCENE, rendering_basis, WorkingSpace
+from rasm.imaging.errors import ImagingReason
 from rasm.imaging.files.images import ImageFile
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -137,3 +139,43 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
 
     spaces = tuple(ocio_config.getColorSpace(name) for name in ("sRGB - Display", "Rec.2100-PQ - Display"))
     assert [(hdr(space), pq(space)) for space in spaces] == [(False, False), (True, True)]
+
+
+def test_working_space_interop_id_and_display_view_white_balance_and_curve_lut(ocio_config: PyOpenColorIO.Config) -> None:
+    """WorkingSpace resolves by OCIO 2.5 interop_id first; DisplayView applies curve_lut and Bradford white balance before exposure."""
+    aces = WorkingSpace(name="NonExistentAlias", interop_id="lin_ap1_scene")
+    assert settled(aces.resolved(ocio_config)).getName() == "ACEScg"
+    numpy.testing.assert_allclose(settled(luma(ocio_config, aces)), [0.26767218, 0.67433999, 0.05798783], atol=5e-4)
+
+    rec2020 = WorkingSpace(name="NonExistentAlias", interop_id="lin_rec2020_scene")
+    numpy.testing.assert_allclose(settled(luma(ocio_config, rec2020)), [0.26270021, 0.67799807, 0.05930172], atol=5e-4)
+
+    plane = numpy.full((2, 2, 3), (0.18, 0.18, 0.18), dtype=numpy.float32)
+    base = DisplayView(display="sRGB - Display", view="Un-tone-mapped")
+    warm = DisplayView(display="sRGB - Display", view="Un-tone-mapped", white_balance=WhitePoint(temperature=3200.0))
+    lut = numpy.linspace(0.0, 0.5, 65, dtype=numpy.float32)
+    curved = DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=lut)
+    assert curved == DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=lut.copy())
+    assert hash(curved) == hash(DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=lut.copy()))
+
+    out_base = settled(base.form(ocio_config, plane, working=aces))
+    out_warm = settled(warm.form(ocio_config, plane, working=aces))
+    out_curved = settled(curved.form(ocio_config, plane, working=aces))
+    assert float(out_warm[0, 0, 2]) > float(out_warm[0, 0, 0])
+    assert float(out_curved.mean()) < float(out_base.mean())
+
+    # Identity half-domain curve_lut preserves HDR highlights above 1.0 without clipping
+    identity_lut = numpy.linspace(0.0, 1.0, 65, dtype=numpy.float32)
+    hdr_ramp = numpy.array([[[0.18, 0.18, 0.18], [1.0, 1.0, 1.0], [4.0, 4.0, 4.0], [16.0, 16.0, 16.0]]], dtype=numpy.float32)
+    view_agx = DisplayView(display="sRGB - Display", view="ACES 2.0 - SDR 100 nits (Rec.709)")
+    view_agx_ident = DisplayView(display="sRGB - Display", view="ACES 2.0 - SDR 100 nits (Rec.709)", curve_lut=identity_lut)
+    numpy.testing.assert_allclose(settled(view_agx_ident.form(ocio_config, hdr_ramp, working=aces)), settled(view_agx.form(ocio_config, hdr_ramp, working=aces)), atol=1e-5)
+
+    # Exposure applies BEFORE curve_lut (matching Blender 5.4 order)
+    quad_lut = numpy.linspace(0.0, 1.0, 257, dtype=numpy.float32) ** numpy.float32(2.0)
+    exposed_then_curved = DisplayView(display="sRGB - Display", view="Un-tone-mapped", exposure=1.0, curve_lut=quad_lut)
+    just_curved = DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=quad_lut)
+    numpy.testing.assert_allclose(settled(exposed_then_curved.form(ocio_config, plane, working=aces)), settled(just_curved.form(ocio_config, plane * 2.0, working=aces)), atol=1e-4)
+
+    bad_lut = DisplayView(display="sRGB - Display", view="Un-tone-mapped", curve_lut=numpy.array([0.0], dtype=numpy.float32))
+    assert len(refused(bad_lut.processor(ocio_config, working=aces), ImagingReason.SHAPE_MISMATCH)) == 1

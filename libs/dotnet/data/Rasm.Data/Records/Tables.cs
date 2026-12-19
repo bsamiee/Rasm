@@ -14,6 +14,11 @@ public enum SortOrder {
     Descending,
 }
 
+public enum NullOrder {
+    First,
+    Last,
+}
+
 public enum WriteMode {
     Insert,
     Update,
@@ -24,6 +29,20 @@ public enum WriteMode {
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record RowSort<T>(ColumnRef<T> Column, SortOrder Order, NullOrder Nulls = NullOrder.Last) where T : class;
+
+public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> Value)> Values) where T : class {
+    public static Fin<RowCursor<T>> From(T row, Seq<RowSort<T>> order) => From(row, order.Map(static sort => sort.Column));
+
+    public static Fin<RowCursor<T>> From(T row, Seq<ColumnRef<T>> columns)
+        => row is null
+            ? Fault.Of(DataReason.Invalid, (Row: typeof(T), Columns: columns.Map(static column => column.MemberName)))
+            : columns
+                .Traverse(column => column.ReadValue(row).Map(value => (Column: column, Value: value)))
+                .As()
+                .Map(static values => new RowCursor<T>(values.Strict()));
+}
 
 public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Value) where T : class {
     private static readonly MethodInfo s_assign = StoreCodec.Family(Assign<object>);
@@ -46,6 +65,14 @@ public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Val
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+public static class RowSort {
+    public static RowSort<T> Asc<T, TValue>(Expression<Func<T, TValue>> member, NullOrder nulls = NullOrder.Last) where T : class
+        => new(ColumnRef.Of(member), SortOrder.Ascending, nulls);
+
+    public static RowSort<T> Desc<T, TValue>(Expression<Func<T, TValue>> member, NullOrder nulls = NullOrder.Last) where T : class
+        => new(ColumnRef.Of(member), SortOrder.Descending, nulls);
+}
+
 public static class FieldUpdate {
     public static FieldUpdate<T> Set<T, TValue>(Expression<Func<T, TValue>> member, TValue value) where T : class where TValue : notnull => new(ColumnRef.Of(member), FilterValue.Optioned(value));
 
@@ -55,6 +82,15 @@ public static class FieldUpdate {
 public static class Tables {
     public static Operation<Seq<T>> Select<T>(Option<Filter<T>> where = default, Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default)
         where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, order, limit, scope));
+
+    public static Operation<Seq<T>> Select<T>(Seq<RowSort<T>> sortBy, Option<Filter<T>> where = default, Option<RowCursor<T>> after = default, Option<int> limit = default)
+        where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, sortBy, after, limit, scope));
+
+    public static Operation<long> Count<T>(Option<Filter<T>> where = default) where T : class
+        => new(Replay.Idempotent, (target, scope, _) => target.CountRows(where, scope));
+
+    public static Operation<bool> Exists<T>(Option<Filter<T>> where = default) where T : class
+        => new(Replay.Idempotent, (target, scope, _) => target.ExistsRows(where, scope));
 
     public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build) => new(Replay.Idempotent, (target, scope, _) => target.QueryRows(build, scope));
 

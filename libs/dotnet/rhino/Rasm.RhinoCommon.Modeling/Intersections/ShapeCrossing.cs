@@ -29,7 +29,8 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
                  (Brep brep, Brep other) => Crossed(() => (Intersection.BrepBrep(brep, other, conditions.Tolerances.Absolute, Join, out Curve[] curves, out Point3d[] points), (curves, points))),
                  (Brep brep, Surface surface) => Mixed(brep, surface, conditions.Tolerances.Absolute),
                  (Surface surface, Brep brep) => Mixed(brep, surface, conditions.Tolerances.Absolute),
-                 (Surface surface, Surface other) => Crossed(() => (Intersection.SurfaceSurface(surface, other, conditions.Tolerances.Absolute, out Curve[] curves, out Point3d[] points), (curves, points))),
+                 (Surface surface, Surface other) => Crossed(() => (
+                     Intersection.SurfaceSurface(surface, other, conditions.Tolerances.Absolute, out Curve[] curves, out Point3d[] points), (curves, points))),
                  (Brep or Surface, var unmatched) => IO.fail<CrossingShapes>(Fault.Of(RhinoReason.Mismatched, unmatched.ObjectType)),
                  (var unmatched, _) => IO.fail<CrossingShapes>(Fault.Of(RhinoReason.Mismatched, unmatched.ObjectType)),
              }
@@ -98,14 +99,16 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
     private unsafe Fin<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject) {
         using SimpleArrayCurvePointer curves = new();
         Fin<Seq<rhino_surface_crossing>> rows = Native.Rows<rhino_surface_crossing, rhino_surface_crossing>((subject.First.ObjectType, subject.Second.ObjectType), static row => row, crossings => {
-            rhino_surface_intersection options = new() { tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered };
+            rhino_surface_intersection options = new() {
+                tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
+            };
             return ModelingNative.rhino_surface_crossings_read(
                 (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, *crossings, (void*)curves.NonConstPointer());
         }, subject.First, subject.Second, curves);
         Curve[] made = curves.ToNonConstArray();
         return rows.Bind(found => Calls.Each(found, (row, index) => Contact(row, made, index)))
             .Map(static contacts => new SurfaceContacts(contacts))
-            .MapFail(error => toSeq(made).Iter(static curve => curve.Dispose()).Return(error));
+            .MapFail(error => Conversions.Rows(made).Iter(static curve => curve.Dispose()).Return(error));
     }
 
     private static Fin<Option<Curve>> CurveAt(int curveIndex, Curve[] curves, int rowIndex)

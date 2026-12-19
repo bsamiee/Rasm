@@ -22,7 +22,7 @@ internal static class ArchGuides {
     public static Handle Incremented(WidgetState<ArchState> state, Handle handle) {
         return handle.Grip.Input switch {
             PartInput.Hold { Drag.Motions: [.., { By: Bound<double> { Domain: Domain<double>.Measured { Scale: var scale } } }] } hold => Ruled(hold, scale),
-            _ => handle,
+            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Hold or PartInput.Enclose or PartInput.Carry => handle,
         };
 
         Handle Ruled(PartInput.Hold hold, Scale scale) {
@@ -31,7 +31,7 @@ internal static class ArchGuides {
             Seq<Graduation> divisions = scale.Notation switch {
                 Notation.Spatial => choice.Lengths(state.Units, state.Value.Span),
                 Notation.Angle => Graduation.Angular(state.Document),
-                _ => handle.Graduations.IsEmpty && scale.Step is > 0d and var step
+                Notation.Number or Notation.Time or Notation.Physical => handle.Graduations.IsEmpty && scale.Step is > 0d and var step
                     ? [new Graduation(step, scale.Notation)] : handle.Graduations,
             };
             return handle with {
@@ -224,7 +224,7 @@ internal static class ArchGuides {
 
     public static Property<ArchState, double> Ring { get; } = Length(
         Property.Of(static (ArchState state) => state.Ring, static (state, ring) => state.Fitted(state.Arch with {
-            Ring = ring == 0d ? None : Some(state.Stone with { Crown = ring }),
+            Ring = ring is 0d ? None : Some(state.Stone with { Crown = ring }),
         })),
         static state => Scale.Length.Within(Limit.Of(0d, ArchReason.NoStones), Widest(state, state.Stone.Taper))
             with { Landmarks = new Landmark(0d, "A line").Cons(Standing.KnownPlaces(state)) });
@@ -279,7 +279,7 @@ internal static class ArchGuides {
     public static Property<ArchState, double> KeyProjection { get; } = Length(
         Stone(static ring => ring.KeyProjection) with {
             Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, height) =>
-                (state.Stone.Keystone ? Fin.Succ(state) : Keystone.Written(state, true)).Bind(keyed => keyed.Fitted(keyed.Arch with {
+                (state.Stone.Keystone ? state : Keystone.Written(state, value: true)).Bind(keyed => keyed.Fitted(keyed.Arch with {
                     Ring = keyed.Arch.Ring.Map(ring => ring with { KeyProjection = height }),
                 }))),
         },
@@ -340,7 +340,8 @@ internal static class ArchGuides {
         return (span, heading, new Plane(plan.Origin, side * plan.XAxis, side * plan.YAxis), new Ray3d(plan.Origin, side * springings.Frame.XAxis), side > 0d ? 1d - still : still);
     }
 
-    public static (Ray3d Ray, Line Bar) StiltGuide(Arch arch) => (new Ray3d(arch.Span.Frame.Origin, arch.Up), new Line(arch.At(new(-0.44, 0d)), arch.At(new(0.44, 0d))));
+    public static (Ray3d Ray, Line Bar) StiltGuide(Arch arch) => (new Ray3d(arch.Span.Frame.Origin, arch.Up),
+        new Line(arch.At(new System.Numerics.Complex(-0.44d, 0d)), arch.At(new System.Numerics.Complex(0.44d, 0d))));
 
     public static Option<(Plane Turning, double Radius)> TurnGuide(Arch arch)
         => arch.Span.Turning.Map(turning => (turning, double.Max(arch.Stilt + arch.Shape.Profile.Rise * arch.Length, arch.Length / 4d)));
@@ -370,11 +371,11 @@ internal static class ArchGuides {
     public static Seq<(Point3d Corner, Ray3d Ray, double Scale)> DepthGuides(Arch arch, RingSection section) {
         Func<Point3d, Point3d> back = arch.AtDepth(1d);
         return Seq(
-            arch.At(new(section.Outer(0d).Real, -arch.Stilt / arch.Length)),
-            arch.At(new(section.Outer(2d).Real, -arch.Stilt / arch.Length)),
+            arch.At(new System.Numerics.Complex(section.Outer(0d).Real, -arch.Stilt / arch.Length)),
+            arch.At(new System.Numerics.Complex(section.Outer(2d).Real, -arch.Stilt / arch.Length)),
             arch.At(section.Outer(1d)),
-            arch.At(new(section.Inner(2d).Real, -arch.Stilt / arch.Length)),
-            arch.At(new(section.Inner(0d).Real, -arch.Stilt / arch.Length)))
+            arch.At(new System.Numerics.Complex(section.Inner(2d).Real, -arch.Stilt / arch.Length)),
+            arch.At(new System.Numerics.Complex(section.Inner(0d).Real, -arch.Stilt / arch.Length)))
             .Map(corner => {
                 Vector3d through = back(corner) - corner;
                 return (corner, new Ray3d(corner, through / through.Length), through.Length);
@@ -408,8 +409,8 @@ internal static class ArchGuides {
         Seq<(double Value, Point3d At)> interior = section.Stations.Zip(section.Sections)
             .Filter(row => row.First > low + ArchProfile.Tolerance && row.First < high - ArchProfile.Tolerance)
             .Map(row => (count / (left ? row.First : 2d - row.First) - adjustment, arch.At(row.Second.Middle))).Strict();
-        return Rail.Through(Seq((from, arch.At(section.Across(start).Middle)))
-            + (start < end ? interior : interior.Rev()) + (to, arch.At(section.Across(end).Middle)));
+        return Rail.Through([(At: from, Point: arch.At(section.Across(start).Middle)),
+            .. (start < end ? interior : interior.Rev()), (At: to, Point: arch.At(section.Across(end).Middle))]);
     }
 
     private static Line BedLine(Arch arch, RingSection section, double station)

@@ -67,13 +67,11 @@ describe('build', () => {
         await configured(files, { folder, presets });
         const before = await hashed('core', 'build', {});
         const graph = await workspace.write(unread).graph(cpp);
-        const build = { graph, project: 'core', target: 'build' };
-        const ignored = await workspace.hashed(build);
-        const ignoredInputs = await workspace.planned(build);
+        const ignored = await workspace.hashed({ graph, project: 'core', target: 'build' });
 
         const edited = await globalThis.Array.fromAsync(Record.toEntries<string, string>(read), ([file, text]) => hashed('core', 'build', { [file]: text }));
 
-        expect(ignored, Formatter.formatJson({ files: ignoredInputs.files, configured: graph.nodes['core']?.data.targets?.['build']?.inputs })).toBe(before);
+        expect(ignored).toBe(before);
         expect(new Set([before, ...edited]).size).toBe(edited.length + 1);
     });
 
@@ -123,13 +121,11 @@ describe('check', () => {
         await configured(CORE, { presets: { default: { CMAKE_CXX_CLANG_TIDY: launcher } } });
         const before = await hashed('core', 'check', {});
         const graph = await workspace.write(Record.fromIterableWith(unread, (file) => [file, CHECKS])).graph(cpp);
-        const check = { graph, project: 'core', target: 'check' };
-        const ignored = await workspace.hashed(check);
-        const ignoredInputs = await workspace.planned(check);
+        const ignored = await workspace.hashed({ graph, project: 'core', target: 'check' });
 
         const edited = await globalThis.Array.fromAsync(read, (file) => hashed('core', 'check', { [file]: CHECKS }));
 
-        expect(ignored, Formatter.formatJson({ files: ignoredInputs.files, configured: graph.nodes['core']?.data.targets?.['check']?.inputs })).toBe(before);
+        expect(ignored).toBe(before);
         expect(new Set([before, ...edited]).size).toBe(read.length + 1);
     });
 });

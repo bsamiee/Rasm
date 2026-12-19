@@ -19,6 +19,15 @@ public sealed partial class NamePart : DomainType<NamePart, string> {
 
     public static Fin<NamePart> From(string value) => TryCreate(value, out NamePart? part, out Fault<DataReason>? fault) ? part : fault;
 
+    public static Fin<NamePart> Exact(string value)
+        => value.Length > 0
+            && !char.IsWhiteSpace(value[0])
+            && !char.IsWhiteSpace(value[^1])
+            && !value.AsSpan().Trim('.').IsEmpty
+            && !value.AsSpan().ContainsAny(s_reserved)
+            ? new NamePart(value)
+            : Fault.Of(DataReason.Invalid, (Type: typeof(NamePart), Value: value));
+
     public string To() => _value;
 
     static partial void ValidateFactoryArguments(ref Fault<DataReason>? validationError, ref string value)
@@ -56,7 +65,16 @@ public sealed partial class FileExtension : DomainType<FileExtension, string> {
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 [TypeShape(Marshaler = typeof(KeyMarshaler<FilePath, string, Fault<DataReason>>))]
 public sealed partial class FilePath : DomainType<FilePath, string> {
-    private static readonly FileStreamOptions s_sequential = new() { Options = FileOptions.Asynchronous | FileOptions.SequentialScan };
+    private static readonly FileStreamOptions s_sequential = new() {
+        Share = FileShare.ReadWrite | FileShare.Delete,
+        Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+    };
+
+    private static readonly FileStreamOptions s_flushable = new() {
+        Access = OperatingSystem.IsWindows() ? FileAccess.ReadWrite : FileAccess.Read,
+        Share = FileShare.ReadWrite | FileShare.Delete,
+        Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+    };
 
     public Option<FileExtension> Extension => FileExtension.From(Path.GetExtension(_value)).ToOption();
 
@@ -65,6 +83,8 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
     public FilePath With(FileExtension extension) => new(Path.ChangeExtension(_value, extension.To()));
 
     internal FileStream OpenRead(long offset = 0) => offset > 0 ? new(_value, s_sequential) { Position = offset } : new(_value, s_sequential);
+
+    internal FileStream OpenFlushable() => new(_value, s_flushable);
 
     internal IO<FileStream> Opened() => FilePublication.Answered(this, use(() => OpenRead()));
 
@@ -97,6 +117,18 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 public sealed partial class FolderPath : DomainType<FolderPath, string> {
     public FilePath this[NamePart name, FileExtension extension] => FilePath.Joined(this, name, extension);
 
+    public Fin<FilePath> File(Seq<NamePart> segments)
+        => segments.IsEmpty
+            ? Fault.Of(DataReason.Invalid, (Folder: this, Segments: segments))
+            : FilePath.From(Path.Join([_value, .. segments.Map(static part => part.To())]));
+
+    public Fin<FolderPath> Subfolder(Seq<NamePart> segments)
+        => segments.IsEmpty
+            ? this
+            : From(Path.Join([_value, .. segments.Map(static part => part.To())]));
+
+    public static Fin<Seq<NamePart>> RelativeSegments(string relative) => toSeq(relative.Split('/')).Traverse(NamePart.Exact).As();
+
     public IO<Seq<FilePath>> Files(Seq<FileExtension> extensions, SearchOption scope = SearchOption.TopDirectoryOnly) {
         FrozenSet<string> suffixes = extensions.Map(static extension => extension.To()).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         return FilePublication.Answered(this, IO.lift(() => toSeq(Directory.EnumerateFiles(_value, "*", scope)
@@ -104,12 +136,43 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
                     .Order(StringComparer.Ordinal))
                 .Traverse(FilePath.From)
                 .As())
-            .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FilePath>())));
+            | @catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FilePath>())));
     }
 
     public static Fin<FolderPath> From(string value) => TryCreate(value, out FolderPath? folder, out Fault<DataReason>? fault) ? folder : fault;
 
     internal static FolderPath Of(string path) => new(Path.TrimEndingDirectorySeparator(path));
+
+    internal static Fin<string> Canonical(string path) => Canonical(Path.GetFullPath(path), depth: 0);
+
+    internal static bool IsWithin(string root, string path) {
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string normalizedRoot = Path.TrimEndingDirectorySeparator(root);
+        string normalizedPath = Path.TrimEndingDirectorySeparator(path);
+        return string.Equals(normalizedPath, normalizedRoot, comparison)
+            || (normalizedPath.StartsWith(normalizedRoot, comparison)
+                && normalizedPath.Length > normalizedRoot.Length
+                && (normalizedRoot.EndsWith(Path.DirectorySeparatorChar) || normalizedPath[normalizedRoot.Length] == Path.DirectorySeparatorChar));
+    }
+
+    private static Fin<string> Canonical(string full, int depth) {
+        if (depth > 40)
+            return Fault.Of(DataReason.AccessDenied, full);
+
+        string normalized = Path.GetPathRoot(full) is { } root && string.Equals(full, root, StringComparison.Ordinal)
+            ? full
+            : Path.TrimEndingDirectorySeparator(full);
+        if (Path.GetDirectoryName(normalized) is not { Length: > 0 } parent || string.Equals(parent, normalized, StringComparison.Ordinal))
+            return normalized;
+
+        return Canonical(parent, depth).Bind(resolvedParent => {
+            string candidate = Path.Join(resolvedParent, Path.GetFileName(normalized));
+            FileInfo info = new(candidate);
+            return info.LinkTarget is { } raw
+                ? Canonical(Path.GetFullPath(raw, resolvedParent), depth + 1)
+                : candidate;
+        });
+    }
 
     public string To() => _value;
 

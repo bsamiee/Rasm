@@ -371,10 +371,10 @@ internal sealed class ComponentHost {
                 _ => None,
             }));
 
-    private IO<Unit> Choose(ModularComponent owner, Option<ActionList> group)
+    private IO<Unit> Choose(ModularComponent owner, Option<ActionList> actions)
         => from choices in IO.lift(() => Selections(owner))
            from previous in _selections.Exchange(_ => choices)
-           from revealed in when(!choices.Equals(previous), IO.lift(() => Revealed(owner, previous, choices, group))).As()
+           from revealed in when(!choices.Equals(previous), IO.lift(() => Revealed(owner, previous, choices, actions))).As()
            select unit;
 
     private Unit Revealed(ModularComponent owner, HashMap<Name, int> previous, HashMap<Name, int> choices, Option<ActionList> group) {

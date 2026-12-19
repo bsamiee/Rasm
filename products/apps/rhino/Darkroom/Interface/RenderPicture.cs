@@ -14,7 +14,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
-using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -179,7 +178,7 @@ internal sealed class PictureCache : IDisposable {
     private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable
         => IO.liftVAsync(async caller => {
             caller.Token.ThrowIfCancellationRequested();
-            var owner = page.Bind(requested => _active.Value.Filter(held => held.Value.Page == requested));
+            Option<Owned<(ComparisonPage Page, CancellationToken Token)>> owner = page.Bind(requested => _active.Value.Filter(held => held.Value.Page == requested));
             CancellationToken token = page.IsNone ? Lifetime.Token : owner.Map(static held => held.Value.Token).IfNone(static () => new CancellationToken(canceled: true));
             Ready();
             Lifetime<T> held = await cache.ScopedGetOrAddAsync(key, async _ => {
@@ -289,12 +288,10 @@ internal static class RenderPicture {
             output: Some(ColorEncoding.Srgb))).Map(static ran => ran.Picture);
 
     internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size)
-        => from extent in IO.lift(
-               (PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
-                   .Apply(static (source, bound) => source.Fitted(bound)).As())
-           from picture in Captured(room, new ViewportCapture(comparison.Target, camera, choice.Id), extent,
-               choice.Style.Map(style => (comparison.Owner, style)), comparison.Comparison, comparison.Appearance(choice))
-           select picture;
+        => IO.lift((PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
+                .Apply(static (source, bound) => source.Fitted(bound)).As())
+            .Bind(extent => Captured(room, new ViewportCapture(comparison.Target, camera, choice.Id), extent,
+                choice.Style.Map(style => (comparison.Owner, style)), comparison.Comparison, comparison.Appearance(choice)));
 
     private static IO<CameraFrame> Captured(DarkroomState room, ViewportCapture request, PixelExtent extent,
         Option<(Guid Owner, DisplayModeDefinition Style)> draft = default, Option<ComparisonPage> page = default, long appearance = default)
@@ -418,7 +415,7 @@ internal static class RenderPicture {
 
     private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
         PixelPass original = graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root);
-        var previous = isolated.Effect.Bind(id => {
+        Option<EffectStep> previous = isolated.Effect.Bind(id => {
             HashSet<Guid> earlier = toHashSet(isolated.Stack.Effects.TakeWhile(effect => effect.Id != id).Map(static effect => effect.Id));
             return graph.Steps.TakeWhile(step => earlier.Contains(step.Effect.Id)).Last;
         });

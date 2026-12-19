@@ -44,6 +44,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
                     _held = made;
                     return (made, whole);
                 });
+            if (stale.IsEmpty) return unit;
             return Rastered(target, format, stale, scale, paint).Map(_ => {
                 graphics.ImageInterpolation = ImageInterpolation.None;
                 graphics.DrawImage(target, new RectangleF(PointF.Empty, logical));
@@ -57,10 +58,15 @@ public sealed partial class RasterPaneHost : IPaneHost {
         }
     }
 
+    private sealed record FrameHold(Painting Painting, ResourceLease Lease) : IDisposable {
+        public void Dispose() => Lease.Dispose();
+    }
+
     private sealed record Placed(Panel Clip, PixelLayout Inner, Control Control);
 
-    private sealed record Owned(FloatingForm Form, Drawable Surface, PixelLayout Layout, Backing Backing) : IDisposable {
+    private sealed record Owned(FloatingForm Form, Drawable Surface, PixelLayout Layout, Backing Backing, Option<IDisposable> TextInput) : IDisposable {
         public void Dispose() {
+            TextInput.Iter(static input => input.Dispose());
             Form.Close();
             Layout.Dispose();
             Surface.Dispose();
@@ -69,16 +75,16 @@ public sealed partial class RasterPaneHost : IPaneHost {
         }
     }
 
-    private sealed record Pane(int Order, PlacedControls<Placed> Controls) {
+    private sealed record Pane(int Order, long Generation, PlacedControls<Placed> Controls) {
         internal Option<Key> Region { get; init; }
         internal SKRect Frame { get; init; }
         internal SKRect Clip { get; init; }
         internal float Opacity { get; init; } = 1f;
-        internal Option<Painting> Painting { get; init; }
+        internal Option<FrameHold> Held { get; init; }
         internal Seq<TouchShape> Touches { get; init; }
         internal bool Live { get; init; }
         internal Option<AccessibilityTree> Spoken { get; init; }
-        internal Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)> Provider { get; init; }
+        internal Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashMap<Key, Control>, Unit> Spoke, Action Released)> Provider { get; init; }
         internal Option<Owned> Window { get; init; }
     }
 
@@ -91,6 +97,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private readonly TimeProvider _clock;
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
+    private readonly CancellationTokenSource _prefetching = new();
     private readonly SKImageInfo _format;
     private readonly Backing _backing;
     private readonly Painter _painter;
@@ -98,6 +105,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
     private readonly EventHandler _rendered;
     private readonly string _kind = Guid.NewGuid().ToString();
     private readonly float _line = SystemFonts.Default().LineHeight;
+    private readonly Option<IDisposable> _dockedTextInput;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private HashMap<Key, Pane> _panes;
     private Option<(Window Main, HashMap<Key, (Window Owner, RectangleF Frame)> Regions, SKRect Bounds)> _covered;
@@ -110,8 +118,14 @@ public sealed partial class RasterPaneHost : IPaneHost {
     private Option<Key> _hovered;
     private Option<Key> _pressed;
     private Option<(Option<Key> Window, PointF At)> _pointed;
+    private Option<Stage> _lastStage;
     private int _next;
+    private long _nextGeneration;
+    private int _applyingDepth;
+    private bool _deferredStage;
     private bool _frames;
+    private bool _renderingSubscribed;
+    private bool _nonWpfTickQueued;
     private bool _disposed;
 
     public RasterPaneHost(TimeProvider clock) {
@@ -124,59 +138,101 @@ public sealed partial class RasterPaneHost : IPaneHost {
         _painter = new Painter(new PaintDevice.Raster(), _format, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         _rendered = (_, _) => Ticked();
         Docked = Wired(new Drawable { Content = _layout, CanFocus = true }, None, _backing);
+        _dockedTextInput = AttachTextInput(Docked);
         EventHandler<EventArgs> staged = (_, _) => Staged();
         Docked.LoadComplete += (_, _) => {
             _window = Optional(Docked.ParentWindow);
             _window.Iter(window => window.LogicalPixelSizeChanged += staged);
-            Staged();
+            _ = SyncRendering();
+            _ = Staged();
         };
         Docked.UnLoad += (_, _) => {
             _window.Iter(window => window.LogicalPixelSizeChanged -= staged);
             _window = None;
-            Staged();
+            _ = SyncRendering();
+            _ = Staged();
         };
-        Docked.Shown += staged;
+        Docked.Shown += (_, _) => {
+            _ = SyncRendering();
+            _ = Staged();
+        };
         ignore(use(
                 () => {
                     Application.Instance.IsActiveChanged += staged;
                     return staged;
                 },
                 static held => Application.Instance.IsActiveChanged -= held)
-            .Bind(_ => use(EtoAppearance.Watch(Docked, EtoAppearance.Read(Docked, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))))))
+            .Bind(_ => use(EtoAppearance.Watch(
+                Docked,
+                EtoAppearance.Read(Docked, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))),
+                Some<Action<Error>>(ReportFailure))))
             .Run(_scope));
     }
 
     public Func<Key, Option<AccessibilityNode>, IO<Control>> Native { get; init; } = static (_, _) => IO.pure<Control>(new Panel());
 
+    public Option<Action<Error>> Faulted { get; init; }
+
     public Drawable Docked { get; }
 
     public Shaping Shaping { get; } = new();
 
+    private bool ShownForFrames => !_disposed && ((Docked.Loaded && Docked.Visible) || Floated.Exists(static held => held.Window.Form.Visible));
+
+    private void ReportFailure(Error error) => Faulted.Iter(log => log(error));
+
+    private Option<IDisposable> AttachTextInput(Drawable surface)
+        => EtoAppearance.Wpf(surface) ? AttachWpfTextInput(surface) : None;
+
+    [SupportedOSPlatform("windows")]
+    private Option<IDisposable> AttachWpfTextInput(Drawable surface)
+        => WpfTextInput.Attached(surface, () => _session, (pane, input) => Sent(new HostSignal.Received(pane, input))).Map(static IDisposable (held) => held);
+
+    [SupportedOSPlatform("windows")]
+    private Unit SyncWpfTextInputs(Option<TextSession> session) {
+        _ = SyncWpfTextInput(_dockedTextInput, session);
+        Floated.Iter(held => ignore(SyncWpfTextInput(held.Window.TextInput, session)));
+        return unit;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static Unit SyncWpfTextInput(Option<IDisposable> holder, Option<TextSession> session)
+        => holder.Iter(input => {
+            if (input is WpfTextInput wpf) ignore(wpf.Synced(session));
+        });
+
+    [SupportedOSPlatform("windows")]
+    private static Unit CancelWpfTextInput(Option<IDisposable> holder)
+        => holder.Iter(input => {
+            if (input is WpfTextInput wpf) ignore(wpf.Cancelled());
+        });
+
+    private Unit SyncTextInputs(Option<TextSession> session)
+        => EtoAppearance.Wpf(Docked) ? SyncWpfTextInputs(session) : unit;
+
     // --- [STAGE]
 
-    public IO<Stage> Stage => IO.lift(Measured);
+    public IO<Stage> Stage => IO.lift(() => PaneHost.OnUi(Measured));
 
     public IO<HostAppearance> Appearance => EtoAppearance.Read(Docked, Shaping);
 
     public IO<Unit> Cover(Window main, HashMap<Key, (Window Owner, RectangleF Frame)> regions)
-        => IO.lift(() => {
+        => IO.lift(() => PaneHost.OnUi(() => {
+            if (_disposed) return unit;
             _covered = regions switch {
                 { IsEmpty: true } => None,
-                _ => Some((main, regions, Spanned(toSeq(regions.Values).Filter(region => region.Owner.NativeHandle == main.NativeHandle).Map(static region => region.Frame) switch {
+                _ => Some((main, regions, PaneHost.RegionUnion(toSeq(regions.Values).Filter(region => region.Owner.NativeHandle == main.NativeHandle).Map(static region => region.Frame) switch {
                     { IsEmpty: true } => toSeq(regions.Values).Map(static region => region.Frame),
                     var owned => owned,
                 }, SKPoint.Empty))),
             };
             Floated.Iter(held => ignore(Framed(held.Pane, held.Window)));
             return Staged();
-        });
+        }));
 
     private Option<Window> Owner(Option<Key> region)
         => region.Bind(key => _covered.Bind(held => held.Regions.Find(key))).Map(static held => held.Owner)
             || _covered.Map(static held => held.Main) || Optional(Docked.ParentWindow);
-
-    private static SKRect Spanned(Seq<RectangleF> frames, SKPoint origin)
-        => frames.Select(frame => SKRect.Create(frame.X - origin.X, frame.Y - origin.Y, frame.Width, frame.Height)).Aggregate(SKRect.Union);
 
     private Seq<(Pane Pane, Owned Window)> Floated => toSeq(_panes.Values).Choose(static pane => pane.Window.Map(window => (pane, window)));
 
@@ -186,22 +242,24 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private SKPoint Shift => Origin - Screened;
 
+    private float CurrentScale => Owner(None).Map(static window => window.LogicalPixelSize).IfNone(static () => Screen.PrimaryScreen.LogicalPixelSize);
+
     private Stage Measured() {
         SKRect docked = SKRect.Create(Screened, new SKSize(Docked.Width, Docked.Height));
         Option<Window> owner = Owner(None);
         HashMap<nint, SKRect> bounds = _covered.Map(static covered =>
             toHashMap(covered.Regions.Values.Where(region => region.Owner.NativeHandle != covered.Main.NativeHandle)
                 .GroupBy(static region => region.Owner.NativeHandle)
-                .Select(group => (group.Key, Spanned(toSeq(group.Select(static region => region.Frame)), covered.Bounds.Location))))).IfNone([]);
+                .Select(group => (group.Key, PaneHost.RegionUnion(toSeq(group.Select(static region => region.Frame)), covered.Bounds.Location))))).IfNone([]);
         return new Stage(
             _covered.Map(static held => SKRect.Create(held.Bounds.Size)).IfNone(SKRect.Create(docked.Size)),
-            owner.Map(static window => window.LogicalPixelSize).IfNone(static () => Screen.PrimaryScreen.LogicalPixelSize)) {
+            CurrentScale) {
             Panel = Some(docked).Filter(frame => Docked.Loaded && Docked.Visible && !frame.IsEmpty)
                 .Bind(frame => _covered.Match(
                     Some: held => PaneHost.Edged(held.Bounds, frame),
                     None: () => Some((UnitPoint.Center, SKRect.Create(frame.Size))))),
             Regions = _covered.ToSeq().Bind(held => toSeq(held.Regions.AsIterable()).Map(region =>
-                new StageRegion(region.Key, Spanned([region.Value.Frame], held.Bounds.Location)) {
+                new StageRegion(region.Key, PaneHost.RegionUnion([region.Value.Frame], held.Bounds.Location)) {
                     Window = bounds.Find(region.Value.Owner.NativeHandle),
                 })).Strict(),
             Window = Docked.Parent is Window,
@@ -243,29 +301,75 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     // --- [SIGNALS]
 
-    public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => ignore(_answer = answer));
+    public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => PaneHost.OnUi(() => ignore(_answer = answer)));
 
     public IO<Unit> Run(bool frames)
-        => IO.lift(() => frames != _frames).Bind(changed => when(changed, IO.lift(() => ignore(_frames = frames))
-            .Bind(_ => EtoAppearance.Wpf(Docked) ? Rendered(frames) : when(frames, IO.lift(Kicked)).As())).As());
+        => IO.lift(() => PaneHost.OnUi(() => {
+            if (_disposed) return unit;
+            _frames = frames;
+            return SyncRendering();
+        }));
+
+    private Unit SyncRendering() {
+        if (EtoAppearance.Wpf(Docked)) return Rendered(_frames && ShownForFrames);
+        if (_frames && ShownForFrames) Kicked();
+        return unit;
+    }
 
     [SupportedOSPlatform("windows")]
-    private IO<Unit> Rendered(bool frames)
-        => frames
-            ? IO.lift(() => { System.Windows.Media.CompositionTarget.Rendering += _rendered; })
-            : IO.lift(() => { System.Windows.Media.CompositionTarget.Rendering -= _rendered; });
+    private Unit Rendered(bool active) {
+        if (active && !_renderingSubscribed) {
+            System.Windows.Media.CompositionTarget.Rendering += _rendered;
+            _renderingSubscribed = true;
+        } else if (!active && _renderingSubscribed) {
+            System.Windows.Media.CompositionTarget.Rendering -= _rendered;
+            _renderingSubscribed = false;
+        }
+
+        return unit;
+    }
 
     private void Kicked() => Docked.Invalidate(new Rectangle(Point.Empty, new Size(1, 1)), invalidateChildren: false);
 
-    private bool Sent(HostSignal signal) => _answer(signal).RunSafe().IfFail(alternative: false);
+    private bool Sent(HostSignal signal) {
+        if (_disposed) return false;
+        return PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some<Action<Error>>(ReportFailure)).IfFail(alternative: false);
+    }
 
-    private Unit Staged() => ignore(Sent(new HostSignal.Staged(Measured())));
+    private Unit Staged() {
+        if (_disposed) return unit;
+        if (_applyingDepth > 0) {
+            _deferredStage = true;
+            return unit;
+        }
 
-    private Unit Ticked() => ignore(Sent(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L)))));
+        Stage next = Measured();
+        if (_lastStage == Some(next)) return unit;
+        _lastStage = Some(next);
+        return ignore(Sent(new HostSignal.Staged(next)));
+    }
+
+    private Unit Ticked() {
+        if (_disposed || !_frames || !ShownForFrames) return SyncRendering();
+        return ignore(Sent(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L)))));
+    }
 
     // --- [CHANGES]
 
-    public IO<Unit> Apply(Seq<PaneChange> changes) => changes.FoldM(unit, (_, change) => Applied(change));
+    public IO<Unit> Apply(Seq<PaneChange> changes)
+        => IO.lift(() => PaneHost.OnUi(() => {
+            if (_disposed) return FinSucc(unit);
+            _applyingDepth++;
+            try {
+                return changes.FoldM(unit, (_, change) => Applied(change)).RunSafe();
+            } finally {
+                _applyingDepth--;
+                if (_applyingDepth is 0 && _deferredStage) {
+                    _deferredStage = false;
+                    _ = Staged();
+                }
+            }
+        }));
 
     private Fin<Pane> Found(Key key) => _panes.Find(key).ToFin(Fault.Of(UIReason.Missing, key));
 
@@ -281,10 +385,17 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 Some: window => Framed(next, window),
                 None: () => Seq(prior, next).Iter(pane => ignore(Invalidated(pane, [SKRect.Create(pane.Frame.Size)])))))
                 .Bind(_ => Spoke(moved.Pane, [])),
-            PaneChange.Painted painted => Changed(painted.Pane, pane => pane with { Painting = painted.Painting }, (_, next) => Invalidated(next, painted.Damage switch {
-                { IsEmpty: true } => [painted.Painting.Bounds],
-                var damage => damage,
-            })),
+            PaneChange.Painted painted => Changed(painted.Pane, pane => {
+                FrameHold nextHold = new(painted.Painting, painted.Painting.Retain());
+                pane.Held.Iter(static old => old.Dispose());
+                return pane with { Held = Some(nextHold) };
+            }, (_, next) => {
+                StartPrefetch(painted.Pane, next.Generation, painted.Painting);
+                return Invalidated(next, painted.Damage switch {
+                    { IsEmpty: true } => [painted.Painting.Bounds],
+                    var damage => damage,
+                });
+            }),
             PaneChange.Backed backed => Changed(
                 backed.Pane,
                 pane => pane with { Live = pane.Window.Exists(window => EtoAppearance.Wpf(window.Form) && Backdropped(window.Form, backed.Shapes)) },
@@ -296,23 +407,34 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 .Bind(controls => Changed(placed.Pane, pane => pane with { Controls = controls }, static (_, _) => unit))
                 .Bind(_ => Spoke(placed.Pane, [])),
             PaneChange.Pointing pointing => IO.lift(() => Floated.Map(static held => held.Window.Surface).Add(Docked).Iter(surface => surface.Cursor = Pointer(pointing.Cursor))),
-            PaneChange.Entering entering => Directed(entering.Session.Map(static session => session.Pane), () => _session = entering.Session),
+            PaneChange.Entering entering => Directed(entering.Session.Map(static session => session.Pane), () => {
+                _session = entering.Session;
+                _ = SyncTextInputs(entering.Session);
+            }),
             PaneChange.Lifted lifted => IO.lift(() => Found(lifted.Pane).Bind(pane => Lifted(pane, lifted))),
             PaneChange.Focused focused => Directed(focused.Pane, () => _focused = focused.Pane),
             PaneChange.Closed closed => IO.lift(() => Found(closed.Pane).Map(pane => {
                 _pressed.Filter(key => key == closed.Pane).Iter(_ => Released(Seated(pane).Surface));
-                _session = _session.Filter(session => session.Pane != closed.Pane);
+                Option<TextSession> nextSession = _session.Filter(session => session.Pane != closed.Pane);
+                if (nextSession != _session) {
+                    _session = nextSession;
+                    _ = SyncTextInputs(_session);
+                }
+
                 _down = _down.Filter((_, key) => key.Pane != closed.Pane);
                 _panes = _panes.Remove(closed.Pane);
                 (_hovered, _pressed, _focused) = (_hovered.Filter(key => key != closed.Pane),
                     _pressed.Filter(key => key != closed.Pane), _focused.Filter(key => key != closed.Pane));
                 return pane;
-            })).Bind(pane => pane.Controls.Released.Ensuring(IO.lift(() => pane.Provider.Iter(static provider => provider.Released()))).Ensuring(IO.lift(() => pane.Window.Match(
-                Some: static window => {
-                    window.Dispose();
-                    return unit;
-                },
-                None: () => Invalidated(pane, [SKRect.Create(pane.Frame.Size)]))))),
+            })).Bind(pane => pane.Controls.Released
+                .Ensuring(IO.lift(() => pane.Held.Iter(static hold => hold.Dispose())))
+                .Ensuring(IO.lift(() => pane.Provider.Iter(static provider => provider.Released())))
+                .Ensuring(IO.lift(() => pane.Window.Match(
+                    Some: window => {
+                        window.Dispose();
+                        return SyncRendering();
+                    },
+                    None: () => Invalidated(pane, [SKRect.Create(pane.Frame.Size)]))))),
             PaneChange.Copied copied => IO.lift(() => {
                 Clipboard.Instance.Clear();
                 string id = Guid.NewGuid().ToString();
@@ -325,9 +447,14 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private IO<Unit> Requested(Key key, Func<Option<InputEvent>> read)
         => IO.lift(() => Found(key).Map(pane => {
-            Application.Instance.AsyncInvoke(() => _panes.Find(key).Filter(held => held.Order == pane.Order)
-                .Bind(_ => read()).Iter(input => ignore(Sent(new HostSignal.Received(key, input)))));
-            return unit;
+            long generation = pane.Generation;
+            return PaneHost.PostUi(() => {
+                if (_disposed) return;
+                Option<InputEvent> produced = _panes.Find(key).Filter(held => held.Generation == generation).Bind(_ => read());
+                if (_disposed) return;
+                produced.Filter(_ => _panes.Find(key).Exists(held => held.Generation == generation))
+                    .Iter(input => ignore(Sent(new HostSignal.Received(key, input))));
+            });
         }));
 
     private IO<Unit> Directed(Option<Key> pane, Action update)
@@ -340,7 +467,8 @@ public sealed partial class RasterPaneHost : IPaneHost {
         => IO.lift(() => (from pane in _panes.Find(key)
                           from provider in pane.Provider
                           from tree in pane.Spoken
-                          select provider.Spoke(SKRect.Create(Seated(pane).Local, pane.Frame.Size), tree, notices, _session, toHashSet(pane.Controls.Controls.Keys))).IfNone(unit));
+                          let placed = toHashMap(pane.Controls.Controls.AsIterable().Select(static entry => (entry.Key, entry.Value.Control.Control)))
+                          select provider.Spoke(SKRect.Create(Seated(pane).Local, pane.Frame.Size), tree, notices, _session, placed)).IfNone(unit));
 
     private IO<Unit> Changed(Key key, Func<Pane, Pane> change, Func<Pane, Pane, Unit> shown)
         => IO.lift(() => Found(key).Map(prior => {
@@ -352,20 +480,21 @@ public sealed partial class RasterPaneHost : IPaneHost {
     private Fin<Unit> Opened(PaneChange.Opened opened)
         => Fault.Unless(!_panes.ContainsKey(opened.Pane), UIReason.Repeated, opened.Pane).Bind(_ => opened.Plane.Switch(
             (Host: this, Opened: opened),
-            docked: static state => state.Host.Kept(state.Opened, None),
+            docked: static state => state.Host.Kept(state.Opened, None).Map(static _ => unit),
             above: static state => state.Host.Windowed(state.Opened),
             window: static state => state.Host.Windowed(state.Opened),
             framed: static Fin<Unit> (state) => Fault.Of(UIReason.Refused, state.Opened.Plane)));
 
-    private Fin<Unit> Kept(PaneChange.Opened opened, Option<Owned> window) {
-        _panes = _panes.Add(opened.Pane, new Pane(_next++, Placing(opened.Pane)) {
+    private Fin<long> Kept(PaneChange.Opened opened, Option<Owned> window) {
+        long generation = ++_nextGeneration;
+        _panes = _panes.Add(opened.Pane, new Pane(_next++, generation, Placing(opened.Pane)) {
             Window = window,
             Provider = EtoAppearance.Wpf(Docked)
                 ? WpfAccessibility.Provided(window.Map(static held => held.Layout).IfNone(_layout),
                     input => Sent(new HostSignal.Received(opened.Pane, input)), () => Focusing(Some(opened.Pane)))
                 : None,
         });
-        return unit;
+        return generation;
     }
 
     private Fin<Unit> Windowed(PaneChange.Opened opened)
@@ -373,10 +502,26 @@ public sealed partial class RasterPaneHost : IPaneHost {
             Backing backing = new(_format);
             PixelLayout layout = new();
             Drawable surface = Wired(new Drawable { Content = layout, CanFocus = true }, opened.Pane, backing);
+            Option<IDisposable> textInput = AttachTextInput(surface);
             FloatingForm form = new() { Owner = owner, WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false, Content = surface };
-            form.Closed += (_, _) => _panes.Find(opened.Pane).Iter(_ => ignore(Sent(new HostSignal.Closed(opened.Pane))));
-            form.Show();
-            return Kept(opened, new Owned(form, surface, layout, backing));
+            Owned owned = new(form, surface, layout, backing, textInput);
+            return Kept(opened, Some(owned)).Bind(generation => {
+                form.Closed += (_, _) => {
+                    if (_disposed) return;
+                    _panes.Find(opened.Pane).Filter(held => held.Generation == generation)
+                        .Iter(_ => ignore(Sent(new HostSignal.Closed(opened.Pane))));
+                };
+                return Try.lift(() => {
+                    form.Show();
+                    _ = SyncRendering();
+                    return unit;
+                }).Run().MapFail(error => {
+                    _panes.Find(opened.Pane).Iter(static held => held.Provider.Iter(static provider => provider.Released()));
+                    _panes = _panes.Remove(opened.Pane);
+                    owned.Dispose();
+                    return error;
+                });
+            });
         });
 
     private Unit Focusing(Option<Key> pane)
@@ -387,6 +532,27 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 return unit;
             },
             None: () => Floated.Find(static held => held.Window.Form.HasFocus).Bind(held => Owner(held.Pane.Region)).Iter(static owner => owner.Focus()));
+
+    private void StartPrefetch(Key paneKey, long generation, Painting painting) {
+        if (_disposed) return;
+        float scale = CurrentScale;
+        Action invalidate = () => ignore(PaneHost.PostUi(() => {
+            if (_disposed) return;
+            _panes.Find(paneKey).Filter(held => held.Generation == generation)
+                .Iter(held => ignore(Invalidated(held, [SKRect.Create(held.Frame.Size)])));
+        }));
+        EnvIO scope = EnvIO.New(token: _prefetching.Token);
+        Fin<ForkIO<Unit>> forked = _painter.Prefetch(painting, scale, Some(invalidate))
+            .Try().Run().As()
+            .Map(result => PaneHost.Observed(result, nameof(Painter.Prefetch), Some<Action<Error>>(ReportFailure)))
+            .Ensuring(IO.lift(scope.Dispose))
+            .Fork()
+            .RunSafe(scope);
+        forked.IfFail(error => {
+            scope.Dispose();
+            _ = PaneHost.Recorded(nameof(Painter.Prefetch), error, Some<Action<Error>>(ReportFailure));
+        });
+    }
 
     // --- [WINDOWS]
 
@@ -483,11 +649,14 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private void Painted(SKCanvas canvas, Seq<(Pane Pane, SKPoint Local)> panes) {
         canvas.Clear(SKColors.Transparent);
-        panes.Iter(held => held.Pane.Painting.Iter(painting => {
+        panes.Iter(held => held.Pane.Held.Iter(frame => {
             using SKAutoCanvasRestore restored = new(canvas);
             canvas.Translate(held.Local);
             canvas.ClipRect(SKRect.Create(held.Pane.Clip.Left - held.Pane.Frame.Left, held.Pane.Clip.Top - held.Pane.Frame.Top, held.Pane.Clip.Width, held.Pane.Clip.Height));
-            _painter.Composite(canvas, painting, held.Pane.Opacity, held.Pane.Live).Run();
+            _ = PaneHost.Observed(
+                _painter.Composite(canvas, frame.Painting, held.Pane.Opacity, held.Pane.Live).RunSafe(),
+                nameof(Painted),
+                Some<Action<Error>>(ReportFailure));
         }));
     }
 
@@ -524,26 +693,33 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private Fin<Unit> Lifted(Pane pane, PaneChange.Lifted lifted) {
         Drawable surface = Seated(pane).Surface;
+        long generation = pane.Generation;
         return lifted.Preview.Traverse(preview => {
+            using ResourceLease snapshotLease = preview.Retain();
             Size size = Size.Ceiling(new SizeF(preview.Bounds.Width, preview.Bounds.Height));
             Bitmap made = new(Size.Max(new Size(1, 1), size), PixelFormat.Format32bppRgba);
             return Rastered(made, _format, SKRectI.Create(made.Width, made.Height), 1f, canvas => {
                 canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
-                _painter.Draw(canvas, preview, []).Run();
+                _ = PaneHost.Observed(
+                    _painter.Draw(canvas, preview, []).RunSafe(),
+                    nameof(Lifted),
+                    Some<Action<Error>>(ReportFailure));
             }).MapFail(error => fun(made.Dispose)().Return(error)).Map(_ => made);
         }).As().Map(image => {
             Ended();
             string id = Guid.NewGuid().ToString();
             _dragged = (id, lifted.Transfer, image);
-            Application.Instance.AsyncInvoke(() => _dragged.Filter(held => string.Equals(held.Id, id, StringComparison.Ordinal)).Iter(held => {
-                using DataObject data = new();
-                Written(data, id, held.Value);
-                held.Preview.Match(
-                    Some: bitmap => surface.DoDragDrop(data, DragEffects.All, bitmap, lifted.Preview.Map(preview =>
-                        new PointF(lifted.At.X - preview.Bounds.Left, lifted.At.Y - preview.Bounds.Top)).IfNone(PointF.Empty)),
-                    None: () => surface.DoDragDrop(data, DragEffects.All));
-            }));
-            return unit;
+            return PaneHost.PostUi(() => {
+                if (_disposed || !_panes.Find(lifted.Pane).Exists(held => held.Generation == generation)) return;
+                _dragged.Filter(held => string.Equals(held.Id, id, StringComparison.Ordinal)).Iter(held => {
+                    using DataObject data = new();
+                    Written(data, id, held.Value);
+                    held.Preview.Match(
+                        Some: bitmap => surface.DoDragDrop(data, DragEffects.All, bitmap, lifted.Preview.Map(preview =>
+                            new PointF(lifted.At.X - preview.Bounds.Left, lifted.At.Y - preview.Bounds.Top)).IfNone(PointF.Empty)),
+                        None: () => surface.DoDragDrop(data, DragEffects.All));
+                });
+            });
         });
     }
 
@@ -642,6 +818,15 @@ public sealed partial class RasterPaneHost : IPaneHost {
             @default: CursorType.Default, pointer: CursorType.Pointer, text: CursorType.IBeam, crosshair: CursorType.Crosshair, move: CursorType.SizeAll,
             grab: CursorType.Move, grabbing: CursorType.Move, columnResize: CursorType.VerticalSplit, rowResize: CursorType.HorizontalSplit, notAllowed: CursorType.NotAllowed));
 
+    private Option<Stylus> StylusOf(MouseEventArgs args)
+        => EtoAppearance.Wpf(Docked) ? WpfStylus(args) : None;
+
+    [SupportedOSPlatform("windows")]
+    private static Option<Stylus> WpfStylus(MouseEventArgs args)
+        => System.Windows.Input.Stylus.CurrentStylusDevice is { } stylus
+            ? Some(new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, stylus.Inverted))
+            : None;
+
     private Option<Key> Keyboard(Option<Key> window) => window || _session.Map(static session => session.Pane) || _focused || _hovered;
 
     private bool Keyed(Option<Key> window, KeyEventArgs args) {
@@ -687,7 +872,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
         => Button(args.Buttons).Match(
             Some: button => Aimed(window, args.Location, button.Takes)
                 .Filter(aim => Sent(new HostSignal.Received(aim.Pane, new InputEvent.Pointer(phase, aim.At, button, clicks) {
-                    Stylus = new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, Eraser: false),
+                    Stylus = StylusOf(args),
                     Modifiers = Modifiers(args.Modifiers),
                 })))
                 .Map(static aim => aim.Pane),
@@ -713,23 +898,35 @@ public sealed partial class RasterPaneHost : IPaneHost {
         surface.Gestures.Add(magnified);
         surface.Gestures.Add(rotated);
         surface.Paint += (_, args) => {
+            if (_disposed) return;
             Seq<(Pane Pane, SKPoint Local)> panes = Surfaced(window).Strict();
-            Optional(surface.ParentWindow).Iter(parent => backing.Drawn(args.Graphics, canvas => Painted(canvas, panes),
-                args.ClipRectangle, surface.Size, parent.LogicalPixelSize).ThrowIfFail());
-            if (_frames && window.IsNone && !EtoAppearance.Wpf(surface)) Application.Instance.AsyncInvoke(() => {
-                Ticked();
-                Kicked();
-            });
+            Optional(surface.ParentWindow).Iter(parent => ignore(PaneHost.Observed(
+                backing.Drawn(args.Graphics, canvas => Painted(canvas, panes), args.ClipRectangle, surface.Size, parent.LogicalPixelSize),
+                nameof(Backing.Drawn),
+                Some<Action<Error>>(ReportFailure))));
+            if (_frames && window.IsNone && !EtoAppearance.Wpf(surface) && !_nonWpfTickQueued) {
+                _nonWpfTickQueued = true;
+                _ = PaneHost.PostUi(() => {
+                    _nonWpfTickQueued = false;
+                    if (_disposed || !_frames || !ShownForFrames) return;
+                    _ = Ticked();
+                    if (_frames && ShownForFrames) Kicked();
+                });
+            }
         };
-        surface.SizeChanged += (_, _) => Staged();
-        surface.GotFocus += (_, _) => Staged();
+        surface.SizeChanged += (_, _) => ignore(Staged());
+        surface.GotFocus += (_, _) => ignore(Staged());
         surface.LostFocus += (_, _) => {
+            if (EtoAppearance.Wpf(surface)) {
+                _ = CancelWpfTextInput(window.Bind(key => _panes.Find(key).Bind(static pane => pane.Window).Bind(static owned => owned.TextInput)) || _dockedTextInput);
+            }
+
             HashMap<Keys, (Key Pane, KeyName Name)> down = _down;
             _down = [];
             down.Iter((_, held) => ignore(Sent(new HostSignal.Received(held.Pane, new InputEvent.Released(held.Name)))));
             Cancelled(surface);
             Keyboard(window).Iter(pane => ignore(Sent(new HostSignal.Received(pane, new InputEvent.Unfocused()))));
-            Staged();
+            _ = Staged();
         };
         void Pressed(MouseEventArgs args, int clicks) {
             _pointed = (window, args.Location);
@@ -761,14 +958,32 @@ public sealed partial class RasterPaneHost : IPaneHost {
             .Iter(aim => ignore(Sent(new HostSignal.Received(aim.Pane, new InputEvent.Rotate(EditPhase.Step, aim.At, float.DegreesToRadians(rotated.Rotation))))));
         surface.KeyDown += (_, args) => args.Handled = Keyed(window, args);
         surface.KeyUp += (_, args) => args.Handled = Released(window, args);
-        surface.TextInput += (_, args) => args.Cancel = Keyboard(window).Exists(pane => Sent(new HostSignal.Received(pane, new InputEvent.Inserted(args.Text))));
-        surface.TextComposition += (_, args) => args.Handled = Keyboard(window)
-            .Exists(pane => Sent(new HostSignal.Received(pane, new InputEvent.Composed(args.Text, args.Text.Length))));
+        surface.TextInput += (_, args) => {
+            if (EtoAppearance.Wpf(surface) && _session.IsSome) return;
+            args.Cancel = Keyboard(window).Exists(pane => Sent(new HostSignal.Received(pane, new InputEvent.Inserted(args.Text) {
+                Field = _session.Map(static session => session.Field),
+                Revision = _session.Map(static session => session.Revision),
+            })));
+        };
+        surface.TextComposition += (_, args) => {
+            if (EtoAppearance.Wpf(surface)) return;
+            InputEvent input = args.IsActive
+                ? new InputEvent.Composed(args.Text, args.Text.Length) {
+                    Field = _session.Map(static session => session.Field),
+                    Revision = _session.Map(static session => session.Revision),
+                }
+                : new InputEvent.Inserted(args.Text) {
+                    Field = _session.Map(static session => session.Field),
+                    Revision = _session.Map(static session => session.Revision),
+                    Unmark = true,
+                };
+            args.Handled = Keyboard(window).Exists(pane => Sent(new HostSignal.Received(pane, input)));
+        };
         surface.TextInsertionBoundsRequested += (_, args) => args.Bounds = (
             from session in _session
             from pane in _panes.Find(session.Pane)
             let range = session.Selection.Marked.IfNone(session.Selection.Range)
-            let at = session.Bounds(range.Start, range.End)
+            let at = session.Geometry.Map(geo => geo.FirstVisualLine(range.Start, range.End)).IfNone(() => session.Bounds(range.Start, range.End))
             let local = Seated(pane).Local
             select new RectangleF(at.Left + local.X, at.Top + local.Y, at.Width, at.Height)).ToNullable();
         surface.DragEnd += (_, _) => {
@@ -785,17 +1000,25 @@ public sealed partial class RasterPaneHost : IPaneHost {
     // --- [RELEASE]
 
     public void Dispose()
-        => ignore(when(!_disposed, IO.lift(() => {
+        => ignore(PaneHost.OnUi(() => when(!_disposed, IO.lift(() => {
             _disposed = true;
+            _frames = false;
             _answer = static _ => IO.pure(value: false);
-        }).Bind(_ => Run(frames: false))
+            _prefetching.Cancel();
+            _prefetching.Dispose();
+            if (EtoAppearance.Wpf(Docked)) _ = Rendered(active: false);
+        })
             .Bind(_ => toSeq(_panes.Values).Traverse(static pane => pane.Controls.Released).As().Map(static _ => unit))
             .Ensuring(IO.lift(() => {
-                _panes.Iter(static (_, pane) => pane.Provider.Iter(static provider => provider.Released()));
+                _dockedTextInput.Iter(static input => input.Dispose());
+                _panes.Iter(static (_, pane) => {
+                    pane.Held.Iter(static hold => hold.Dispose());
+                    pane.Provider.Iter(static provider => provider.Released());
+                });
                 Floated.Iter(static held => held.Window.Dispose());
                 _panes = [];
                 _down = [];
-                _copied = None;
+                (_copied, _session, _lastStage) = (None, None, None);
                 Ended();
                 _scope.Dispose();
                 _backing.Dispose();
@@ -803,5 +1026,5 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 Shaping.Dispose();
                 _layout.Dispose();
                 Docked.Dispose();
-            }))).As().RunSafe());
+            }))).As().RunSafe()));
 }

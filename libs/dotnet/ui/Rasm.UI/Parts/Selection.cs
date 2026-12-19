@@ -205,6 +205,13 @@ public closed partial record Part {
 
         // --- [GESTURES]
 
+        internal Option<CursorShape> HoverCursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
+            => Under(aim.Owner.Layout, aim.Hit).Match(
+                Some: hit => Binding.IsSome || Reordering.IsSome || Lifted.IsSome
+                    ? Some(Reordering.IsSome && !Pinned.Contains(hit.Key) ? CursorShape.Grab : CursorShape.Default)
+                    : Activated.IsSome ? Some(CursorShape.Default) : Option<CursorShape>.None,
+                None: () => !Toggles && Binding.IsSome && Current is Selection.Many ? Some(CursorShape.Default) : None);
+
         internal Option<Reply> Grasped(Gesture.Press press, HitTarget aim)
             => Under(aim.Owner.Layout, aim.Hit).Match(
                 Some: hit => Binding.IsSome || Reordering.IsSome || Lifted.IsSome
@@ -229,6 +236,15 @@ public closed partial record Part {
                     from removing in held.Choose.Removing
                     from key in held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static hit => hit.Key) || held.Choose.Current.Lead
                     select new Reply([held.Choose.Removed(removing, held.Choose.Moving(held.Choose.Current, key))], None),
+                copy: static held =>
+                    from lift in held.Choose.Lifted
+                    let keys = held.Choose.Current.Ordered.IsEmpty
+                        ? held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static hit => Seq(hit.Key)).IfNone([])
+                        : held.Choose.Keys.Filter(held.Choose.Current.Holds)
+                    where !keys.IsEmpty
+                    select new Reply([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) {
+                        Lifted = Some(lift(keys)),
+                    })),
                 selectAll: static held => held.Choose.Stepping(start => start.All(held.Choose.Keys)));
 
         internal Seq<IO<Unit>> Reported(Option<HoverState> before, HoverState after)
@@ -296,14 +312,20 @@ public closed partial record Part {
 
         private Option<Reply> Toward(HitTarget aim, Bearing toward, KeyModifiers modifiers)
             => Toggles ? None : toward.Granularity.Switch(
-                    (Choose: this, Tiles: Framed(aim), Toward: toward),
+                    (Choose: this, Aim: aim, Tiles: Framed(aim), Toward: toward),
                     step: static held => held.Choose.Current.Lead.Match(
                         Some: lead => held.Tiles.Find(tile => tile.Key == lead)
-                            .Bind(origin => FocusOrder.Toward(origin.Frame, held.Tiles.Filter(tile => tile.Key != lead), held.Toward)),
-                        None: () => held.Choose.Keys.Head),
-                    page: static _ => Option<Key>.None,
+                            .Bind(origin => FocusOrder.Toward(origin.Frame, held.Tiles.Filter(tile => tile.Key != lead), held.Toward))
+                            || held.Choose.SteppedIndex(lead, held.Toward.Sign),
+                        None: () => held.Toward.Sign < 0 ? held.Choose.Keys.Last : held.Choose.Keys.Head),
+                    page: static held => held.Choose.Current.Lead.Match(
+                        Some: lead => held.Choose.SteppedIndex(lead, held.Toward.Sign * int.Max(1, held.Tiles.Count)),
+                        None: () => held.Toward.Sign < 0 ? held.Choose.Keys.Last : held.Choose.Keys.Head),
                     end: static held => held.Toward.Sign < 0 ? held.Choose.Keys.Head : held.Choose.Keys.Last)
                 .Bind(key => Stepping(start => start.Navigated(Keys, key, modifiers.HasFlag(KeyModifiers.Shift))));
+
+        private Option<Key> SteppedIndex(Key lead, int delta)
+            => Keys.Position(lead).Bind(index => Keys.At(int.Clamp(index + delta, 0, Keys.Count - 1))).Filter(next => next != lead);
 
         private static Option<Reply> Picked((Choose Choose, HitTarget Aim, KeyModifiers Modifiers) held)
             => held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Bind(hit => held.Choose.Binding.IsNone

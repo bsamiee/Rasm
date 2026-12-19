@@ -36,24 +36,40 @@ file sealed record SystemColumn(
     [property: Column("default_kind")] string DefaultKind,
     [property: Column("default_expression")] string DefaultExpression,
     [property: Column("compression_codec")] string Codec) {
-    internal Seq<SchemaStep> Changes(string catalog, string table, SystemColumn live) {
+    internal ColumnShape Shape
+        => new(
+            Name,
+            Type,
+            DefaultKind.Length > 0 ? Some((DefaultKind, DefaultExpression)) : None,
+            Codec.Length > 0 ? Some(Codec) : None);
+}
+
+file sealed record ColumnShape(string Name, string Type, Option<(string Kind, string Expression)> Default, Option<string> Codec) {
+    internal string Definition => string.Join(' ', Seq(
+        Some(Type),
+        Default.Map(static clause => $"{clause.Kind} {clause.Expression}"),
+        Codec).Somes());
+
+    internal Seq<SchemaStep> Changes(string catalog, string table, ColumnShape live) {
         string modify = $"ALTER TABLE {ClickHouseTypes.Qualified(catalog, table)} MODIFY COLUMN {ClickHouseTypes.Quoted(Name)}";
         return Seq<(bool Differs, SchemaStep Step)>(
                 (
                     Differs: !string.Equals(Type, live.Type, StringComparison.Ordinal),
                     Step: new SchemaStep.Rebuild(table, [$"{modify} {Type}"])),
                 (
-                    Differs: (DefaultKind, DefaultExpression) != (live.DefaultKind, live.DefaultExpression),
-                    Step: new SchemaStep.Alter(table, DefaultKind.Length is 0 ? $"{modify} REMOVE {live.DefaultKind}" : $"{modify} {DefaultKind} {DefaultExpression}")),
+                    Differs: Default != live.Default,
+                    Step: new SchemaStep.Alter(table, Default.Match(
+                        Some: clause => $"{modify} {clause.Kind} {clause.Expression}",
+                        None: () => live.Default.Match(Some: clause => $"{modify} REMOVE {clause.Kind}", None: () => modify)))),
                 (
-                    Differs: !string.Equals(Codec, live.Codec, StringComparison.Ordinal),
-                    Step: new SchemaStep.Alter(table, Codec.Length is 0 ? $"{modify} REMOVE CODEC" : $"{modify} {Codec}")))
+                    Differs: Codec != live.Codec,
+                    Step: new SchemaStep.Alter(table, Codec.Match(Some: codec => $"{modify} {codec}", None: () => $"{modify} REMOVE CODEC"))))
             .Filter(static change => change.Differs)
             .Map(static change => change.Step);
     }
 }
 
-file sealed class DeclaredTable(string catalog, string name, Seq<(string Name, string Definition)> columns, TableLayout layout, Option<string> renamedFrom,
+file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> columns, TableLayout layout, Option<string> renamedFrom,
     Seq<(string From, string To)> renamedColumns, HashSet<string> dropped, HashSet<string> retyped, HashSet<string> generated) {
 
     // --- [STATEMENTS]
@@ -62,52 +78,70 @@ file sealed class DeclaredTable(string catalog, string name, Seq<(string Name, s
 
     internal Seq<(string Database, string Name)> Names => name.Cons(renamedFrom.ToSeq()).Map(table => (catalog, table));
 
-    internal IO<(string Temporary, string Structure, string Clauses)> Prepare(DataConnection session)
+    internal Option<SystemTable> LiveTarget(HashMap<(string Database, string Name), SystemTable> tables, out Option<SchemaStep> conflict) {
+        Option<SystemTable> named = tables.Find((catalog, name));
+        Option<SystemTable> former = renamedFrom.Filter(previous => !string.Equals(previous, name, StringComparison.Ordinal))
+            .Bind(previous => tables.Find((catalog, previous)));
+        conflict = named.Bind(_ => former.Map<SchemaStep>(previous => new SchemaStep.Hazard(name, $"both {previous.Name} and {name} exist")));
+        return conflict.IsSome ? None : named || former;
+    }
+
+    internal bool NeedsNormalization(Seq<ColumnShape> liveColumns) {
+        HashSet<string> existing = toHashSet(liveColumns.Map(static column => column.Name));
+        Seq<(string From, string To)> renames = renamedColumns.Filter(pair => existing.Contains(pair.From) && !existing.Contains(pair.To)).Strict();
+        ILookup<string, string> targets = renames.ToLookup(static pair => pair.From, static pair => pair.To, StringComparer.Ordinal);
+        ILookup<string, ColumnShape> present = liveColumns.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal);
+        return columns.Exists(declared => toSeq(present[declared.Name]).Exists(live => declared != live));
+    }
+
+    internal IO<(string Structure, string Clauses)> CanonicalClauses(DataConnection connection) {
+        IO<string> Canonical(string clauses) {
+            const string Marker = " ENGINE = ";
+            return IO.liftAsync(env => connection.ExecuteAsync<string>(
+                    "SELECT formatQuerySingleLine(@q)",
+                    DataParameter.VarChar("q", $"CREATE TABLE t (c UInt8){Marker}{clauses}"),
+                    env.Token))
+                .Bind(static text => text.IndexOf(Marker, StringComparison.Ordinal) is var at and >= 0
+                    ? IO.pure(text[(at + Marker.Length)..])
+                    : IO.fail<string>(Fault.Of(DataReason.Corrupt, (Engine: typeof(ClickHouseSchema), Formatted: text))));
+        }
+
+        return from structure in Canonical(layout.Structure)
+               from clauses in layout.Ttl.Traverse(_ => Canonical(layout.Clauses)).As()
+               select (Structure: structure, Clauses: clauses.IfNone(structure));
+    }
+
+    internal IO<string> CreateTemporary(DataConnection session)
         => from id in IO.lift(static () => Guid.CreateVersion7())
            let temporary = $"_{id:N}"
            let create = $"CREATE TEMPORARY TABLE {ClickHouseTypes.Quoted(temporary)} ({_listed})"
            from created in IO.liftAsync(env => session.ExecuteAsync(create, env.Token))
-           from structure in Canonical(session, layout.Structure)
-           from clauses in layout.Ttl.Traverse(_ => Canonical(session, layout.Clauses)).As()
-           select (Temporary: temporary, Structure: structure, Clauses: clauses.IfNone(structure));
-
-    private static IO<string> Canonical(DataConnection session, string clauses) {
-        const string Marker = " ENGINE = ";
-        return IO.liftAsync(env => session.ExecuteAsync<string>(
-                "SELECT formatQuerySingleLine(@q)",
-                DataParameter.VarChar("q", $"CREATE TABLE t (c UInt8){Marker}{clauses}"),
-                env.Token))
-            .Bind(static text => text.IndexOf(Marker, StringComparison.Ordinal) is var at and >= 0
-                ? IO.pure(text[(at + Marker.Length)..])
-                : IO.fail<string>(Fault.Of(DataReason.Corrupt, (Engine: typeof(ClickHouseSchema), Formatted: text))));
-    }
+           select temporary;
 
     // --- [STEPS]
 
-    internal Seq<SchemaStep> Steps(HashMap<(string Database, string Name), SystemTable> tables, ILookup<(string Database, string Table), SystemColumn> columnsByTable,
-        (string Temporary, string Structure, string Clauses) target) {
-        Option<SystemTable> named = tables.Find((catalog, name));
-        Option<SystemTable> former = renamedFrom.Filter(previous => !string.Equals(previous, name, StringComparison.Ordinal))
-            .Bind(previous => tables.Find((catalog, previous)));
-        return named.Bind(_ => former.Map<Seq<SchemaStep>>(previous => [new SchemaStep.Hazard(name, $"both {previous.Name} and {name} exist")]))
-            .IfNone(() => (named || former).Match(
-                Some: live => Altered(live, toSeq(columnsByTable[(catalog, live.Name)]), toSeq(columnsByTable[("", target.Temporary)]), target),
-                None: () => [new SchemaStep.Create(name, $"CREATE TABLE {ClickHouseTypes.Qualified(catalog, name)} ({_listed}) ENGINE = {layout.Clauses}")]));
-    }
+    internal Seq<SchemaStep> Steps(Option<SystemTable> liveTarget, Option<SchemaStep> conflict, Seq<ColumnShape> current, Option<Seq<ColumnShape>> normalized,
+        Option<(string Structure, string Clauses)> target, string rebuildToken)
+        => conflict.Match(
+            Some: static hazard => Seq(hazard),
+            None: () => (from live in liveTarget
+                         from clauses in target
+                         select Altered(live, current, normalized.IfNone(columns), clauses, rebuildToken))
+                .IfNone(() => [new SchemaStep.Create(name, $"CREATE TABLE {ClickHouseTypes.Qualified(catalog, name)} ({_listed}) ENGINE = {layout.Clauses}")]));
 
-    private Seq<SchemaStep> Altered(SystemTable live, Seq<SystemColumn> current, Seq<SystemColumn> wanted, (string Temporary, string Structure, string Clauses) target) {
+    private Seq<SchemaStep> Altered(SystemTable live, Seq<ColumnShape> current, Seq<ColumnShape> wanted, (string Structure, string Clauses) target, string rebuildToken) {
         string table = ClickHouseTypes.Qualified(catalog, name);
         SchemaStep Alter(string change) => new SchemaStep.Alter(name, $"ALTER TABLE {table} {change}");
 
         HashSet<string> existing = toHashSet(current.Map(static column => column.Name));
         Seq<(string From, string To)> renames = renamedColumns.Filter(pair => existing.Contains(pair.From) && !existing.Contains(pair.To)).Strict();
         ILookup<string, string> targets = renames.ToLookup(static pair => pair.From, static pair => pair.To, StringComparer.Ordinal);
-        ILookup<string, SystemColumn> present = current.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal);
+        ILookup<string, ColumnShape> present = current.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal);
         HashSet<string> declared = toHashSet(wanted.Map(static column => column.Name));
-        Seq<(SystemColumn Declared, SystemColumn Live)> shared = wanted
+        Seq<(ColumnShape Declared, ColumnShape Live)> shared = wanted
             .Bind(column => toSeq(present[column.Name]).Map(held => (Declared: column, Live: held)))
             .Strict();
-        (Seq<SystemColumn> removed, Seq<SystemColumn> unknown) = current
+        (Seq<ColumnShape> removed, Seq<ColumnShape> unknown) = current
             .Filter(column => !declared.Contains(column.Name) && !targets.Contains(column.Name))
             .Partition(column => dropped.Contains(column.Name));
 
@@ -117,13 +151,13 @@ file sealed class DeclaredTable(string catalog, string name, Seq<(string Name, s
                 + toSeq(present.Where(static matches => matches.Skip(1).Any()).Select(static matches => matches.Key))
                 + shared.Filter(pair => !string.Equals(pair.Declared.Type, pair.Live.Type, StringComparison.Ordinal) && !retyped.Contains(pair.Declared.Name))
                     .Map(static pair => pair.Declared.Name))
-            .Distinct()
+            .Distinct(StringComparer.Ordinal)
             .Map(SchemaStep (reason) => new SchemaStep.Hazard(name, reason));
         Seq<SchemaStep> rename = string.Equals(live.Name, name, StringComparison.Ordinal)
             ? []
             : [new SchemaStep.Alter(name, $"RENAME TABLE {ClickHouseTypes.Qualified(catalog, live.Name)} TO {table}")];
         return hazards + rename + (live.Declares(target.Clauses, "SETTINGS"), live.Declares(target.Structure, "TTL", "SETTINGS")) switch {
-            (false, false) => Seq(Rebuilt(table, target.Temporary, shared)),
+            (false, false) => Seq(Rebuilt(table, rebuildToken, shared)),
             (var same, _) => renames.Map(pair => Alter($"RENAME COLUMN {ClickHouseTypes.Quoted(pair.From)} TO {ClickHouseTypes.Quoted(pair.To)}"))
                 + columns.Filter(column => !present.Contains(column.Name)).Map(column => Alter($"ADD COLUMN {ClickHouseTypes.Quoted(column.Name)} {column.Definition}"))
                 + shared.Filter(pair => retyped.Contains(pair.Declared.Name) || string.Equals(pair.Declared.Type, pair.Live.Type, StringComparison.Ordinal))
@@ -133,8 +167,8 @@ file sealed class DeclaredTable(string catalog, string name, Seq<(string Name, s
         };
     }
 
-    private SchemaStep Rebuilt(string table, string temporary, Seq<(SystemColumn Declared, SystemColumn Live)> shared) {
-        string rebuilt = ClickHouseTypes.Qualified(catalog, $"{temporary}_rebuild");
+    private SchemaStep Rebuilt(string table, string rebuildToken, Seq<(ColumnShape Declared, ColumnShape Live)> shared) {
+        string rebuilt = ClickHouseTypes.Qualified(catalog, $"_{rebuildToken}_rebuild");
         Seq<(string To, string From)> carried = shared.Filter(pair => !generated.Contains(pair.Declared.Name))
             .Map(static pair => (To: ClickHouseTypes.Quoted(pair.Declared.Name), From: ClickHouseTypes.Quoted(pair.Live.Name)))
             .Strict();
@@ -145,7 +179,7 @@ file sealed class DeclaredTable(string catalog, string name, Seq<(string Name, s
                 $"INSERT INTO {rebuilt} ({string.Join(", ", carried.Map(static pair => pair.To))}) "
                 + $"SELECT {string.Join(", ", carried.Map(static pair => pair.From))} FROM {table}",
                 $"EXCHANGE TABLES {rebuilt} AND {table}",
-                $"DROP TABLE {rebuilt}",
+                $"DROP TABLE IF EXISTS {rebuilt}",
             ]);
     }
 }
@@ -167,34 +201,37 @@ file sealed class TableReader(ClickHouseDatabase database, string catalog, ISqlB
     public override Either<Seq<SchemaStep>, DeclaredTable> Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements) {
         EntityDescriptor entity = database.Mapping.GetEntityDescriptor(typeof(T));
         Option<TableLayout> layout = database.Layouts.Find(typeof(T));
-        Seq<(SchemaSpec<T> Spec, Option<(ColumnRef<T> Column, string Sql)> Clause)> stated = specs
+        Seq<(SchemaSpec<T> Spec, Option<(ColumnRef<T> Column, string Kind, string Expression)> Clause)> stated = specs
             .Filter(static spec => spec is not SchemaSpec<T>.Traffic { Workload: Workload.AppendOnly })
             .Map(static spec => (Spec: spec, Clause: spec switch {
-                SchemaSpec<T>.Default { Column: var column, Expression: var expression } => Some((Column: column, Sql: $"DEFAULT {expression}")),
-                SchemaSpec<T>.Computed { Column: var column, Expression: var expression } => Some((Column: column, Sql: $"ALIAS {expression}")),
-                SchemaSpec<T>.Stored { Column: var column, Expression: var expression } => Some((Column: column, Sql: $"MATERIALIZED {expression}")),
+                SchemaSpec<T>.Default { Column: var column, Expression: var expression } => Some((Column: column, Kind: "DEFAULT", Expression: expression)),
+                SchemaSpec<T>.Computed { Column: var column, Expression: var expression } => Some((Column: column, Kind: "ALIAS", Expression: expression)),
+                SchemaSpec<T>.Stored { Column: var column, Expression: var expression } => Some((Column: column, Kind: "MATERIALIZED", Expression: expression)),
                 SchemaSpec<T>.Traffic or SchemaSpec<T>.Index or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices or SchemaSpec<T>.Partitioned
                     or SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Bm25 or SchemaSpec<T>.Vector or SchemaSpec<T>.Check or SchemaSpec<T>.ForeignKey => None,
             })).Strict();
-        ILookup<string, string> clauses = stated
+        ILookup<string, (string Kind, string Expression)> clauses = stated
             .Choose(static row => row.Clause)
-            .ToLookup(static item => item.Column.MemberName, static item => item.Sql, StringComparer.Ordinal);
-        HashMap<string, ColumnCodec> codecs = layout.Map(static held => held.Codecs).IfNone(HashMap<string, ColumnCodec>());
-        Seq<(string Name, Fin<string> Definition)> columns = toSeq(entity.Columns).Map(column => (
-            Name: column.ColumnName,
-            Definition: ClickHouseTypes.Named(types, column).Map(type => string.Join(' ', Seq(
-                Some(type),
-                Optional(clauses[column.MemberName].FirstOrDefault()),
-                codecs.Find(column.ColumnName).Map(static codec => codec switch {
-                    ColumnCodec.DoubleDelta => "CODEC(DoubleDelta, ZSTD)",
-                    ColumnCodec.Gorilla => "CODEC(Gorilla)",
-                    ColumnCodec.Delta => "CODEC(Delta, ZSTD)",
-                    ColumnCodec.Zstd => "CODEC(ZSTD)",
-                    ColumnCodec.Lz4 => "CODEC(LZ4)",
-                })).Somes())))).Strict();
-        Seq<SchemaStep> hazards = (stated.Filter(static row => row.Clause.IsNone).Map(static row => row.Spec.Name)
+            .ToLookup(static item => item.Column.MemberName, static item => (item.Kind, item.Expression), StringComparer.Ordinal);
+        HashMap<string, string> codecs = layout.Map(static held => held.Codecs).IfNone(HashMap<string, string>());
+        Seq<(string Name, Fin<ColumnShape> Column)> columns = toSeq(entity.Columns).Map(column => {
+            Option<(string Kind, string Expression)> clause = toSeq(clauses[column.MemberName]).Head;
+            return (
+                Name: column.ColumnName,
+                Column: from validName in ClickHouseTypes.ValidateIdentifier(column.ColumnName)
+                        from type in ClickHouseTypes.Named(types, column)
+                        select new ColumnShape(validName, type, clause, codecs.Find(validName)));
+        }).Strict();
+        string targetCatalog = entity.DatabaseName ?? catalog;
+        Seq<string> identifierIssues = Seq(
+                ClickHouseTypes.ValidateIdentifier(targetCatalog).IsFail ? Some(targetCatalog) : None,
+                ClickHouseTypes.ValidateIdentifier(entity.TableName).IsFail ? Some(entity.TableName) : None)
+            .Somes();
+        Seq<SchemaStep> hazards = (identifierIssues
+                + stated.Filter(static row => row.Clause.IsNone).Map(static row => row.Spec.Name)
                 + toSeq(clauses.Where(held => entity[held.Key] is null || held.Skip(1).Any()).Select(static held => held.Key))
-                + columns.Filter(static column => column.Definition.IsFail).Map(static column => column.Name))
+                + columns.Filter(static column => column.Column.IsFail).Map(static column => column.Name))
+            .Distinct(StringComparer.Ordinal)
             .Map(SchemaStep (reason) => new SchemaStep.Hazard(entity.TableName, reason));
         Option<string> Named(ColumnRef<T> column) => Optional(entity[column.MemberName]).Map(static held => held.ColumnName);
 
@@ -215,9 +252,9 @@ file sealed class TableReader(ClickHouseDatabase database, string catalog, ISqlB
         return layout.Match<Either<Seq<SchemaStep>, DeclaredTable>>(
             Some: held => hazards.IsEmpty
                 ? new DeclaredTable(
-                    entity.DatabaseName ?? catalog,
+                    targetCatalog,
                     entity.TableName,
-                    columns.Choose(static column => column.Definition.ToOption().Map(definition => (column.Name, Definition: definition))).Strict(),
+                    columns.Choose(static column => column.Column.ToOption()).Strict(),
                     held,
                     renamedTable,
                     renames,
@@ -276,6 +313,104 @@ internal static class ClickHouseTypes {
 
     internal static string Qualified(string database, string name) => $"{Quoted(database)}.{Quoted(name)}";
 
+    internal static string StringLiteral(string value)
+        => $"'{value
+            .Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace("'", @"\'", StringComparison.Ordinal)
+            .Replace("\0", @"\0", StringComparison.Ordinal)
+            .Replace("\r", @"\r", StringComparison.Ordinal)
+            .Replace("\n", @"\n", StringComparison.Ordinal)}'";
+
+    internal static Fin<string> ValidateIdentifier(string? identifier)
+        => !string.IsNullOrWhiteSpace(identifier) && identifier.All(static c => c >= ' ' && c is not '\x7F')
+            ? identifier
+            : Fault.Of(DataReason.Invalid, (Identifier: Optional(identifier)));
+
+    internal static Fin<string> ValidateFormat(string? format)
+        => !string.IsNullOrEmpty(format) && char.IsAsciiLetter(format[0]) && format.All(static c => char.IsAsciiLetterOrDigit(c) || c is '_')
+            ? format
+            : Fault.Of(DataReason.Invalid, (Format: Optional(format)));
+
+    internal static Fin<string> FormatColumnReference(string? column) {
+        if (string.IsNullOrWhiteSpace(column))
+            return Fault.Of(DataReason.Invalid, (Column: Optional(column)));
+        string trimmed = column.Trim();
+        int index = 0;
+        return ReadSegment(trimmed, ref index, out string parsed) && index == trimmed.Length
+            ? ValidateIdentifier(parsed).Map(Quoted)
+            : Fault.Of(DataReason.Invalid, (Column: column));
+    }
+
+    internal static Fin<string> FormatTableReference(string? table) {
+        if (string.IsNullOrWhiteSpace(table))
+            return Fault.Of(DataReason.Invalid, (Table: Optional(table)));
+        string trimmed = table.Trim();
+        int index = 0;
+        if (!ReadSegment(trimmed, ref index, out string first))
+            return Fault.Of(DataReason.Invalid, (Table: table));
+        if (index == trimmed.Length)
+            return ValidateIdentifier(first).Map(Quoted);
+        if (trimmed[index] is not '.')
+            return Fault.Of(DataReason.Invalid, (Table: table));
+        index++;
+        if (!ReadSegment(trimmed, ref index, out string second) || index != trimmed.Length)
+            return Fault.Of(DataReason.Invalid, (Table: table));
+        return (ValidateIdentifier(first), ValidateIdentifier(second)).Apply(Qualified).As();
+    }
+
+    internal static Fin<string> TableName(EntityDescriptor entity)
+        => string.IsNullOrEmpty(entity.DatabaseName)
+            ? ValidateIdentifier(entity.TableName).Map(Quoted)
+            : (ValidateIdentifier(entity.DatabaseName), ValidateIdentifier(entity.TableName)).Apply(Qualified).As();
+
+    private static bool ReadSegment(string input, ref int index, out string segment) {
+        segment = "";
+        if (index >= input.Length)
+            return false;
+
+        char opener = input[index];
+        if (opener is '`' or '"') {
+            index++;
+            StringBuilder buffer = new();
+            while (index < input.Length) {
+                char current = input[index++];
+                if (current is '\\') {
+                    if (index >= input.Length)
+                        return false;
+                    char escaped = input[index++];
+                    if (escaped != opener && escaped is not '\\')
+                        return false;
+                    _ = buffer.Append(escaped);
+                } else if (current == opener) {
+                    if (index < input.Length && input[index] == opener) {
+                        index++;
+                        _ = buffer.Append(opener);
+                    } else {
+                        segment = buffer.ToString();
+                        return segment.Length > 0;
+                    }
+                } else {
+                    _ = buffer.Append(current);
+                }
+            }
+
+            return false;
+        }
+
+        int start = index;
+        while (index < input.Length && input[index] is not '.') {
+            char current = input[index];
+            if (!(char.IsAsciiLetterOrDigit(current) || current is '_' or '$'))
+                return false;
+            index++;
+        }
+
+        if (index == start)
+            return false;
+        segment = input[start..index];
+        return true;
+    }
+
     internal static Fin<string> Named(ISqlBuilder builder, ColumnDescriptor column) {
         DbDataType dataType = column.GetDbDataType(completeDataType: true);
         return Try.lift(() => builder.BuildDataType(new StringBuilder(), dataType).ToString())
@@ -284,6 +419,54 @@ internal static class ClickHouseTypes {
                 ? $"Nullable({type})"
                 : type);
     }
+
+    internal static Fin<string> FilterSql<T>(EntityDescriptor entity, MappingSchema mapping, Filter<T> filter) where T : class
+        => filter.Predicate(mapping).Bind(_ => filter.Fold(
+            static bodies => bodies.Traverse(identity).As().Map(static held => held.IsEmpty ? "1 = 1" : $"({string.Join(" AND ", held)})"),
+            static bodies => bodies.Traverse(identity).As().Map(static held => held.IsEmpty ? "1 = 0" : $"({string.Join(" OR ", held)})"),
+            static body => body.Map(static rendered => $"(NOT ({rendered}))"),
+            comparison => from descriptor in entity.Described(comparison.Column.MemberName)
+                          from validName in ValidateIdentifier(descriptor.ColumnName)
+                          from value in FilterLiteral(descriptor, comparison.Value)
+                          let column = Quoted(validName)
+                          select comparison.Op switch {
+                              CompareOp.Eq => $"({column} = {value})",
+                              CompareOp.Lt => $"({column} < {value})",
+                              CompareOp.Le => $"({column} <= {value})",
+                              CompareOp.Gt => $"({column} > {value})",
+                              CompareOp.Ge => $"({column} >= {value})",
+                              CompareOp.Contains => $"(positionUTF8({column}, {value}) > 0)",
+                              CompareOp.StartsWith => $"(startsWithUTF8({column}, {value}))",
+                              CompareOp.EndsWith => $"(endsWithUTF8({column}, {value}))",
+                          },
+            members => members.Values.IsEmpty
+                ? "1 = 0"
+                : from descriptor in entity.Described(members.Column.MemberName)
+                  from validName in ValidateIdentifier(descriptor.ColumnName)
+                  from values in members.Values.Traverse(value => FilterLiteral(descriptor, value)).As()
+                  select $"({Quoted(validName)} IN ({string.Join(", ", values)}))",
+            absent => from descriptor in entity.Described(absent.Column.MemberName)
+                      from validName in ValidateIdentifier(descriptor.ColumnName)
+                      select $"({Quoted(validName)} IS NULL)"));
+
+    private static Fin<string> FilterLiteral(ColumnDescriptor column, FilterValue value)
+        => value switch {
+            FilterValue.Flag { Value: var flag } => flag ? "true" : "false",
+            FilterValue.Integer { Value: var number } => number.ToString(CultureInfo.InvariantCulture),
+            FilterValue.Real { Value: var real } => double.IsFinite(real)
+                ? real.ToString("R", CultureInfo.InvariantCulture)
+                : Fault.Of(DataReason.Invalid, (Column: column.MemberName, Value: real)),
+            FilterValue.Exact { Value: var exact } => exact.ToString(CultureInfo.InvariantCulture),
+            FilterValue.Text { Value: var text } => StringLiteral(text),
+            FilterValue.Uuid { Value: var id } => $"toUUID('{id:D}')",
+            FilterValue.Timestamp { Value: var at } => string.Create(CultureInfo.InvariantCulture, $"CAST('{at.ToDateTimeUtc():yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})"),
+            FilterValue.CalendarDate { Value: var date } => string.Create(CultureInfo.InvariantCulture, $"toDate32('{date.ToDateOnly():yyyy-MM-dd}')"),
+            FilterValue.Binary { Value: var bytes } => $"unhex('{Convert.ToHexStringLower(bytes.IsDefault ? [] : bytes.AsSpan())}')",
+            FilterValue.Choice { Name: var name, Ordinal: var ordinal } => column.GetDbDataType(completeDataType: true).DataType is DataType.VarChar or DataType.NVarChar or DataType.Text
+                ? StringLiteral(name)
+                : ordinal.ToString(CultureInfo.InvariantCulture),
+            FilterValue.Span { Value: var span } => string.Create(CultureInfo.InvariantCulture, $"toInt128('{span.ToBigIntegerNanoseconds()}')"),
+        };
 
     private static void Timestamp(StringBuilder sql, DateTime utc) => sql.Append(CultureInfo.InvariantCulture, $"CAST('{utc:yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})");
 
@@ -313,49 +496,76 @@ internal static class ClickHouseSchema {
         return mapping;
     }
 
-    internal static IO<Seq<SchemaStep>> Reconcile(ClickHouseDatabase database, DataConnection session, SchemaMode mode) {
-        IO<Unit> Execute(string statement) => IO.liftAsync(env => session.ExecuteAsync(statement, env.Token)).Map(static _ => unit);
+    internal static IO<Seq<SchemaStep>> Reconcile(ClickHouseDatabase database, SchemaMode mode) {
+        static IO<Unit> Execute(DataConnection connection, string statement) => IO.liftAsync(env => connection.ExecuteAsync(statement, env.Token)).Map(static _ => unit);
 
-        IO<Unit> Apply(SchemaStep step)
+        static IO<Unit> Apply(DataConnection connection, SchemaStep step)
             => step switch {
-                SchemaStep.Create create => Execute(create.Sql),
-                SchemaStep.Alter alter => Execute(alter.Sql),
+                SchemaStep.Create create => Execute(connection, create.Sql),
+                SchemaStep.Alter alter => Execute(connection, alter.Sql),
                 SchemaStep.Rebuild { Sql: [var create, .., var drop] } rebuild =>
-                    Execute(create).Using(_ => rebuild.Sql.Tail.Init.IterM(Execute), _ => Execute(drop)),
-                SchemaStep.Rebuild rebuild => rebuild.Sql.IterM(Execute),
+                    Execute(connection, create).Using(_ => rebuild.Sql.Tail.Init.IterM(sql => Execute(connection, sql)), _ => Execute(connection, drop)),
+                SchemaStep.Rebuild rebuild => rebuild.Sql.IterM(sql => Execute(connection, sql)),
                 SchemaStep.Hazard => IO.fail<Unit>(Fault.Of(DataReason.SchemaBlocked, step)),
             };
 
-        return from current in IO.liftAsync(env => session.ExecuteAsync<string>("SELECT currentDatabase()", env.Token))
-               from steps in Planned(database, session, current)
-               from gated in IO.lift(StoreSchema.Gate(mode, steps))
-               from applied in when(mode is not SchemaMode.PlanOnly, gated.IterM(Apply)).As()
-               select gated;
+        return database.Rows.Using(connection =>
+            from current in IO.liftAsync(env => connection.ExecuteAsync<string>("SELECT currentDatabase()", env.Token))
+            from steps in Planned(database, connection, current)
+            from gated in IO.lift(StoreSchema.Gate(mode, steps))
+            from applied in when(mode is not SchemaMode.PlanOnly, gated.IterM(step => Apply(connection, step))).As()
+            select gated);
     }
 
-    private static IO<Seq<SchemaStep>> Planned(ClickHouseDatabase database, DataConnection session, string current) {
-        ISqlBuilder types = session.DataProvider.CreateSqlBuilder(session.MappingSchema, session.Options);
+    private static IO<Seq<SchemaStep>> Planned(ClickHouseDatabase database, DataConnection connection, string current) {
+        ISqlBuilder types = connection.DataProvider.CreateSqlBuilder(connection.MappingSchema, connection.Options);
         Seq<Either<Seq<SchemaStep>, DeclaredTable>> entities = database.Schema.Entities(new TableReader(database, current, types)).Strict();
         Seq<DeclaredTable> declared = entities.Choose(static entity => entity.ToOption()).Strict();
         Seq<string> retired = database.Schema.RetiredTables;
         Seq<(string Database, string Name)> targets = (declared.Bind(static table => table.Names) + retired.Map(name => (Database: current, Name: name))).Strict();
-        string[] databases = [.. targets.Map(static table => table.Database).Distinct()];
-        string[] names = [.. targets.Map(static table => table.Name).Distinct()];
-        return from prepared in declared.MapM(table => table.Prepare(session))
-               let temporary = prepared.Map(static target => target.Temporary).ToArray()
-               from tables in IO.liftAsync(env => session.GetTable<SystemTable>()
+        string[] databases = [.. targets.Map(static table => table.Database).Distinct(StringComparer.Ordinal)];
+        string[] names = [.. targets.Map(static table => table.Name).Distinct(StringComparer.Ordinal)];
+        if (targets.IsEmpty)
+            return IO.pure(entities.Bind(static entity => entity.Swap().ToOption().IfNone(Seq<SchemaStep>())));
+
+        return from tables in IO.liftAsync(env => connection.GetTable<SystemTable>()
                    .Where(table => Enumerable.Contains(databases, table.Database) && Enumerable.Contains(names, table.Name))
                    .ToArrayAsync(env.Token))
-               from columns in IO.liftAsync(env => session.GetTable<SystemColumn>()
-                   .Where(column => column.Database == ""
-                       ? Enumerable.Contains(temporary, column.Table)
-                       : Enumerable.Contains(databases, column.Database) && Enumerable.Contains(names, column.Table))
+               from liveColumns in IO.liftAsync(env => connection.GetTable<SystemColumn>()
+                   .Where(column => Enumerable.Contains(databases, column.Database) && Enumerable.Contains(names, column.Table))
                    .ToArrayAsync(env.Token))
-               let live = toHashMap(tables.Select(static table => (Key: (table.Database, table.Name), Value: table)))
-               let columnsByTable = columns.ToLookup(static column => (column.Database, column.Table))
+               let liveByKey = toHashMap(tables.Select(static table => (Key: (table.Database, table.Name), Value: table)))
+               let columnsByTable = liveColumns.ToLookup(static column => (column.Database, column.Table), static column => column.Shape)
+               let classified = declared.Map(table => {
+                   Option<SystemTable> live = table.LiveTarget(liveByKey, out Option<SchemaStep> conflict);
+                   Seq<ColumnShape> existing = live.Match(Some: held => toSeq(columnsByTable[(held.Database, held.Name)]), None: static () => Seq<ColumnShape>());
+                   bool normalize = live.IsSome && table.NeedsNormalization(existing);
+                   return (Table: table, Live: live, Conflict: conflict, Existing: existing, Normalize: normalize);
+               }).Strict()
+               from canonical in classified
+                   .Filter(static item => item.Live.IsSome)
+                   .MapM(item => item.Table.CanonicalClauses(connection).Map(target => (item.Table, Target: target)))
+               let canonicalByTable = toHashMap(canonical)
+               let unresolved = classified.Filter(static item => item.Normalize).Map(static item => item.Table).Strict()
+               from normalized in !unresolved.IsEmpty && database.Writable
+                   ? database.Reconciliation.Using(session => {
+                       Atom<Seq<string>> created = Atom(Seq<string>());
+                       return (from pairs in unresolved.MapM(table => table.CreateTemporary(session).Bind(temp => created.SwapIO(held => held.Add(temp)).Map(_ => (Table: table, Temp: temp))))
+                               let tempNames = pairs.Map(static pair => pair.Temp).ToArray()
+                               from columns in IO.liftAsync(env => session.GetTable<SystemColumn>()
+                                   .Where(column => column.Database == "" && Enumerable.Contains(tempNames, column.Table))
+                                   .ToArrayAsync(env.Token))
+                               let byTemp = columns.ToLookup(static column => column.Table, static column => column.Shape, StringComparer.Ordinal)
+                               select toHashMap(pairs.Map(pair => (pair.Table, toSeq(byTemp[pair.Temp])))))
+                           .Ensuring(created.ValueIO.Bind(temps => temps.IterM(temp =>
+                               IO.liftAsync(env => session.ExecuteAsync($"DROP TEMPORARY TABLE IF EXISTS {ClickHouseTypes.Quoted(temp)}", env.Token)).Map(static _ => unit))));
+                   })
+                   : IO.pure(HashMap<DeclaredTable, Seq<ColumnShape>>())
+               from tableSteps in classified.MapM(item => IO.lift(static () => Guid.CreateVersion7().ToString("N")).Map(token =>
+                   item.Table.Steps(item.Live, item.Conflict, item.Existing, normalized.Find(item.Table), canonicalByTable.Find(item.Table), token)))
                select entities.Bind(static entity => entity.Swap().ToOption().IfNone(Seq<SchemaStep>()))
-                   + declared.Zip(prepared, (table, target) => table.Steps(live, columnsByTable, target)).Flatten()
-                   + retired.Filter(name => live.ContainsKey((current, name)))
+                   + tableSteps.Flatten()
+                   + retired.Filter(name => liveByKey.ContainsKey((current, name)))
                        .Map(SchemaStep (name) => new SchemaStep.Alter(name, $"DROP TABLE {ClickHouseTypes.Qualified(current, name)}"));
     }
 }

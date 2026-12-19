@@ -49,7 +49,7 @@ public sealed class PlugInBody {
 
     // --- [IDENTITY]
 
-    public string? LocalPlugInName => _definition.Presentation.Map(static presentation => presentation.Text).AsEnumerable().FirstOrDefault();
+    public string? LocalPlugInName => _definition.Presentation.Map(static presentation => presentation.Text).ValueUnsafe();
 
     public object? GetPlugInObject() => _definition.Published.ValueUnsafe();
 
@@ -88,15 +88,27 @@ public sealed class PlugInBody {
 
     public bool ShouldCallWriteDocument(FileWriteOptions options)
         => Session.Run(options.RhinoDoc is { } doc
-                ? AttachedData.ShouldWrite(doc, options, _definition.Frames)
+                ? _definition.Chunks.IsEmpty
+                    ? AttachedData.ShouldWrite(doc, options, _definition.Frames)
+                    : IO.lift(static () => Session.Product).Bind(plugInId => DocumentArchive.ShouldWrite(plugInId, doc, options, _definition.Chunks))
                 : IO.pure(value: false),
             nameof(ShouldCallWriteDocument)).IfFail(alternative: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
-        => ignore(Session.Run(AttachedData.Write(doc, archive, options, _definition.Frames), nameof(WriteDocument)));
+        => ignore(Session.Run(
+            _definition.Chunks.IsEmpty
+                ? AttachedData.Write(doc, archive, options, _definition.Frames)
+                : IO.lift(static () => Session.Product).Bind(plugInId => DocumentArchive.Write(plugInId, doc, archive, options, _definition.Chunks)),
+            nameof(WriteDocument)));
 
     public void ReadDocument(RhinoDoc doc, BinaryArchiveReader archive, FileReadOptions options)
-        => ignore(Session.Run(AttachedData.Read(doc, archive, options, _definition.Frames), nameof(ReadDocument)));
+        => ignore(Session.Run(
+            _definition.Chunks.IsEmpty
+                ? AttachedData.Read(doc, archive, options, _definition.Frames)
+                : IO.lift(static () => Session.Product)
+                    .Bind(plugInId => DocumentArchive.Read(plugInId, doc, archive, options, _definition.Chunks))
+                    .Bind(static diagnostics => diagnostics.IsEmpty ? unitIO : IO.fail<Unit>(Error.Many(diagnostics.Map(static diagnostic => diagnostic.Cause)))),
+            nameof(ReadDocument)));
 
     // --- [LIFECYCLE]
 

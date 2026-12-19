@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Poll = classmethod[type, [bpy.types.Context], bool]
+type Poll = classmethod[type, [bpy.types.Context], bool]
 type Scope = Scenes | ViewLayers | Selection | Objects
 
 
@@ -321,7 +321,7 @@ def satisfied(condition: Option[Condition], context: bpy.types.Context, item: Op
     return condition.map(lambda required: required.holds(context, item)).default_value(value=True)
 
 
-def polled(condition: Option[Condition]) -> Mapping[str, _Poll]:
+def polled(condition: Option[Condition]) -> Mapping[str, Poll]:
     """Returns the `poll` class member testing condition, empty when absent.
 
     Operator states every unmet requirement through `poll_message_set`, the reason its disabled button shows.
@@ -336,7 +336,7 @@ def polled(condition: Option[Condition]) -> Mapping[str, _Poll]:
                 pass
         return faults.is_none()
 
-    return condition.map(lambda _: {"poll": classmethod(poll)}).default_with(dict[str, _Poll])
+    return condition.map(lambda _: {"poll": classmethod(poll)}).default_with(dict[str, Poll])
 
 
 # --- [SCOPES]

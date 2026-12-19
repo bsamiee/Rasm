@@ -103,7 +103,6 @@ def test_refused_fails_with_diagnostic_on_mismatch(outcome: Outcome[object], rea
 
 def test_hosted_captures_chunked_request_body_and_repeated_headers(hosted: Hosted) -> None:
     """Chunked bodies assemble completely and repeated field lines keep their order in both directions."""
-
     url, received = hosted(lambda request: Answer(status=HTTPStatus.CREATED, headers=tuple(("X-Echo", value) for name, value in request.header_items if name == "x-trace"), body=request.body.upper()))
     with httpx2.Client(base_url=url, trust_env=False) as client:
         response = client.post("/jobs%2Fsubmit?frame=7&frame=8&label=caf%C3%A9+noir", headers=((b"X-Trace", b"first"), (b"x-trace", b"caf\xe9")), content=iter((b"fra", b"me-7")))
@@ -133,6 +132,7 @@ def test_hosted_omits_an_incomplete_request_after_disconnect(hosted: Hosted) -> 
 def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted, portal: BlockingPortal) -> None:
     """A gated response waits for release while the same server answers another request."""
     arrived = Event()
+    headers_received = Event()
     release = portal.call(anyio.Event)
 
     def respond(request: Received) -> Answer:
@@ -146,17 +146,17 @@ def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted,
     url, received = hosted(respond)
 
     async def gated_response() -> httpx2.Response:
-        async with httpx2.AsyncClient(base_url=url, trust_env=False) as client:
-            async with client.stream("GET", "/gated") as response:
-                await response.aread()
-                return response
+        async with httpx2.AsyncClient(base_url=url, trust_env=False) as client, client.stream("GET", "/gated") as response:
+            headers_received.set()
+            await response.aread()
+            return response
 
     gated = portal.start_task_soon(gated_response)
     assert arrived.wait(5)
     response = httpx2.get(f"{url}/independent", trust_env=False)
     assert (response.status_code, response.content) == (HTTPStatus.OK, b"independent")
     assert tuple(request.path for request in received) == ("/gated", "/independent")
-    assert not gated.done()
+    assert not headers_received.is_set()
 
     portal.call(release.set)
     response = gated.result(timeout=5)

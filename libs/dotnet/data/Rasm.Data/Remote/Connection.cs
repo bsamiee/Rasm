@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http.Headers;
@@ -27,9 +28,14 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
                 welcome.Features & Frame.SupportedFeatures,
                 Receiving.SendingTo(peer))));
 
-    private IO<HttpResponseMessage> Sent(Func<PipeWriter, IO<bool>> send)
+    internal IO<HttpResponseMessage> Upload(Frame.Open frame, RemoteLimits sending, Func<PipeWriter, IO<bool>> write, TaskCompletionSource? completed = null)
+        => Sent(new FramesContent(
+            writer => frame.Written(writer, sending).Bind(open => iff(open, write(writer), IO.pure(value: false)).As()),
+            completed));
+
+    private IO<HttpResponseMessage> Sent(FramesContent content)
         => (from request in use(() => new HttpRequestMessage(HttpMethod.Post, Endpoint) {
-            Content = new FramesContent(send) { Headers = { ContentType = Frame.Media } },
+            Content = content,
             Version = HttpVersion.Version20,
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         })
@@ -66,10 +72,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
         };
 
     internal IO<HttpResponseMessage> Sent(Frame frame, RemoteLimits? sending = null)
-        => Sent(writer => frame.Written(writer, sending ?? Receiving));
-
-    internal IO<HttpResponseMessage> Upload(Frame.Open frame, RemoteLimits sending, Func<PipeWriter, IO<bool>> write)
-        => Sent(writer => frame.Written(writer, sending).Bind(open => iff(open, write(writer), IO.pure(value: false)).As()));
+        => Sent(new FramesContent(writer => frame.Written(writer, sending ?? Receiving)));
 
     internal IO<(HttpResponseMessage Response, T Reply, PipeReader Body)> Opened<T>(IO<HttpResponseMessage> sent, Func<Frame, Fin<T>> decode)
         => Timed(Exchange(sent, decode));
@@ -111,26 +114,53 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
         }).As());
 }
 
-internal sealed class FramesContent(Func<PipeWriter, IO<bool>> send) : HttpContent {
+internal sealed class FramesContent : HttpContent {
     private static readonly StreamPipeWriterOptions s_writer = new(leaveOpen: true);
+
+    private readonly Func<PipeWriter, IO<bool>> _send;
+    private readonly TaskCompletionSource? _completed;
+    private int _state;
+
+    internal FramesContent(Func<PipeWriter, IO<bool>> send, TaskCompletionSource? completed = null) {
+        (_send, _completed) = (send, completed);
+        Headers.ContentType = Frame.Media;
+    }
 
     protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => SerializeToStreamAsync(stream, context, CancellationToken.None);
 
-    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
-        => IO.lift(() => PipeWriter.Create(stream, s_writer))
-            .Bind(writer => Frame.Completed(writer, IO.lift(() => send(writer)).Flatten()))
-            .RunAsync(cancellationToken)
-            .AsTask();
+    protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) {
+        if (Interlocked.CompareExchange(ref _state, 1, 0) is not 0)
+            return;
+
+        try {
+            _ = await IO.lift(() => PipeWriter.Create(stream, s_writer))
+                .Bind(writer => Frame.Completed(writer, IO.lift(() => _send(writer)).Flatten()))
+                .RunAsync(cancellationToken)
+                .ConfigureAwait(false);
+        } finally {
+            _ = _completed?.TrySetResult();
+        }
+    }
 
     protected override bool TryComputeLength(out long length) {
         length = 0;
         return false;
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (disposing && Interlocked.CompareExchange(ref _state, 2, 0) is 0)
+            _ = _completed?.TrySetResult();
+
+        base.Dispose(disposing);
     }
 }
 
 internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits) : Stream {
     private long _position;
     private bool _disposed;
+    private bool _sinkClosed;
+
+    internal bool SinkClosed => Volatile.Read(ref _sinkClosed);
 
     public override bool CanRead => false;
 
@@ -155,6 +185,20 @@ internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits) : Str
 
     public override void Write(byte[] buffer, int offset, int count) => Written(buffer.AsMemory(offset, count)).Run();
 
+    public override void Write(ReadOnlySpan<byte> buffer) {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (buffer.IsEmpty)
+            return;
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(buffer.Length);
+        try {
+            buffer.CopyTo(rented);
+            Written(rented.AsMemory(0, buffer.Length)).Run();
+        } finally {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
@@ -168,8 +212,16 @@ internal sealed class UploadStream(PipeWriter writer, RemoteLimits limits) : Str
 
     private IO<Unit> Written(ReadOnlyMemory<byte> buffer)
         => IO.lift(() => ObjectDisposedException.ThrowIf(_disposed, this))
-            .Bind(_ => Frame.WriteChunks(buffer, writer, limits))
+            .Bind(_ => Frame.WriteChunks(buffer, writer, limits)
+                .IfFail(error => {
+                    if (!DataReason.IsCancelled(error) && (error.HasException<IOException>() || error.HasException<HttpRequestException>()))
+                        Volatile.Write(ref _sinkClosed, true);
+                    return IO.fail<bool>(error);
+                }))
             .Bind(open => IO.lift(() => {
+                if (!open)
+                    Volatile.Write(ref _sinkClosed, true);
+
                 _position = open ? checked(_position + buffer.Length) : Fault.Of(DataReason.Unavailable, typeof(UploadStream)).Throw<long>();
             }));
 }
@@ -199,6 +251,22 @@ internal sealed class DownloadStream(Connection connection, HttpResponseMessage 
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     public override int Read(byte[] buffer, int offset, int count) => ReadInto(buffer.AsMemory(offset, count)).Run();
+
+    public override int Read(Span<byte> buffer) {
+        if (buffer.IsEmpty) {
+            ObjectDisposedException.ThrowIf(!CanRead, this);
+            return 0;
+        }
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(buffer.Length);
+        try {
+            int read = ReadInto(rented.AsMemory(0, buffer.Length)).Run();
+            rented.AsSpan(0, read).CopyTo(buffer);
+            return read;
+        } finally {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();

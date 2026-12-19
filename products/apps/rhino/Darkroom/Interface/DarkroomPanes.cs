@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
@@ -301,7 +302,7 @@ internal static class DarkroomPanes {
     private static bool ModelReference(DarkroomState room, SessionView session)
         => session.Tool == DarkroomInterface.Picture && room.ShowingModel && room.View.Tool.IsNone;
 
-    private static View GradeRefusal(DarkroomState room, Error error, CultureInfo culture)
+    private static View.Text GradeRefusal(DarkroomState room, Error error, CultureInfo culture)
         => new View.Text(DarkroomWords.Refusal(error, RhinoQuantities.Of(room.Document), culture)) {
             Role = TypeRole.Note,
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
@@ -335,7 +336,7 @@ internal static class DarkroomPanes {
 
     private static View Lens(DarkroomState room, SessionView session, GradedFrame frame, PictureKind kind, UnitPoint center, CultureInfo culture)
         => room.View.ViewportComparison.IsSome || room.View.CornerHeld || (session.Tool == DarkroomInterface.Views && room.View.ShowViewport)
-            || (session.Tool == DarkroomInterface.Picture && !room.View.Plain && (room.ShowingModel && room.View.Tool.IsNone
+            || (session.Tool == DarkroomInterface.Picture && !room.View.Plain && ((room.ShowingModel && room.View.Tool.IsNone)
                 || room.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
                 || room.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
             || kind is PictureKind.Keyed { Against: CompareSide.Model } or PictureKind.Film or PictureKind.ModelCapture
@@ -570,8 +571,7 @@ internal static class DarkroomPanes {
         RenderSize chosen = room.Now.Size;
         Option<(double Density, UnitSystem Unit)> print = chosen is RenderSize.Fixed fixedSize ? fixedSize.Print : None;
         bool metric = FrameRatio.RegionOf(culture).IsMetric;
-        Seq<FrameRatio.Paper> papers = toSeq(SheetSize.Standard.Items)
-            .OrderBy(paper => (paper.Convention == DraftingConvention.Iso) != metric)
+        Seq<FrameRatio.Paper> papers = toSeq(SheetSize.Standard.Items.OrderBy(paper => paper.Convention == DraftingConvention.Iso != metric))
             .Bind(paper => toSeq(SheetOrientation.Items).Map(orientation => print.Match(
                 Some: held => new FrameRatio.Paper(paper, orientation, held.Density),
                 None: () => new FrameRatio.Paper(paper, orientation))));
@@ -635,7 +635,7 @@ internal static class DarkroomPanes {
                 MenuFor(new Key.Named(nameof(UnitSystem)), print.Map(value => UnitName(value.Unit)).IfNone(() => DarkroomWords.Write(culture, "Frame.PrintUnits")),
                     Seq(UnitSystem.Inches, UnitSystem.Centimeters).Map<Row<DarkroomState>>(unit =>
                         Row.Run<DarkroomState>(UnitName(unit), held =>
-                            from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(settings.ImageDpi))
+                            from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => settings.ImageDpi))
                             from saved in Sized(held, fixedOutput with { Print = Some((print.Map(static value => value.Density).IfNone(defaults), unit)) }, culture)
                             select saved) with {
                             Emphasis = print.Exists(value => value.Unit == unit) ? Emphasis.Primary : Emphasis.Standard,

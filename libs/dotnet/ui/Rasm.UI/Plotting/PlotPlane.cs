@@ -6,6 +6,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Enumerables;
 using ProjNet.CoordinateSystems.Transformations;
 using ProjNet.Geometries;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
@@ -16,6 +17,16 @@ using SkiaSharp;
 namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record PlotChannel(Key Id, PhysicalAxis Along) {
+    public Option<string> Unit { get; init; }
+
+    public bool Compatible(PlotChannel other)
+        => Id == other.Id && Along == other.Along
+            && Unit.Match(
+                Some: left => other.Unit.Exists(right => string.Equals(left, right, StringComparison.OrdinalIgnoreCase)),
+                None: () => other.Unit.IsNone);
+}
 
 public closed record PlotPlane : IInterpolated<PlotPlane> {
     public Option<Axis> Dimension(PhysicalAxis along)
@@ -69,13 +80,35 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     public float Distance(PlotPlane to) => toSeq(PhysicalAxis.Items).Choose(along => from axis in Dimension(along) from other in to.Dimension(along) select axis.Distance(other)).Fold(0f, float.Hypot);
 
+    public Option<string> Unit(PhysicalAxis along) => Dimension(along).Bind(static axis => axis.Unit);
+
+    public bool Compatible(PlotPlane other, PhysicalAxis along)
+        => (from left in Dimension(along) from right in other.Dimension(along) select left.Compatible(right)).IfNone(false);
+
+    public Vector2 Constrained(Vector2 value) => Dimensions.Fold(value, static (at, held) => held.Along.With(at, held.Axis.Constrained(held.Along.Of(at))));
+
+    public UnitPoint ReadoutAlign(Vector2 data)
+        => this switch {
+            Track track => track.Along.Switch(
+                track.Axis.Fraction(track.Along.Of(data)),
+                horizontal: static fraction => fraction < 0.5f ? UnitPoint.Trailing : UnitPoint.Leading,
+                vertical: static fraction => fraction < 0.5f ? UnitPoint.Top : UnitPoint.Bottom),
+            Polar => ProjectedUnit(data).X < 0.5f ? UnitPoint.TopTrailing : UnitPoint.Start,
+            Cartesian or Mapped => Ruler(PhysicalAxis.Horizontal).Fraction(data.X) < 0.5f ? UnitPoint.TopTrailing : UnitPoint.Start,
+        };
+
+    public Vector2 ProjectedUnit(Vector2 data) {
+        Span<Vector2> point = [data];
+        Wrapped(point);
+        Projected(point);
+        return point[0];
+    }
+
     internal float Bandwidth => Ruler(PhysicalAxis.Horizontal).Bandwidth;
 
     internal bool Separable => this is Cartesian or Track;
 
     internal Axis Ruler(PhysicalAxis along) => Dimension(along).IfNone(Cartesian.Unit.X);
-
-    internal Vector2 Constrained(Vector2 value) => Dimensions.Fold(value, static (at, held) => held.Along.With(at, held.Axis.Constrained(held.Along.Of(at))));
 
     internal Option<Vector2> Rotated(Vector2 value, float radians)
         => this switch {

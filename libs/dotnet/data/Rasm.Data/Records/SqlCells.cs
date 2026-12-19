@@ -11,7 +11,9 @@ namespace Rasm.Data.Records;
 
 internal sealed record CellRow<TCell>(string Scope, string Key, Revision Revision, int? SchemaVersion, CodecKind Codec, string? Json, byte[]? Bytes, Instant UpdatedAt,
     Instant? ExpiresAt) {
-    internal EncodedBytes Content => new(Codec, Json is { } json ? Encoding.UTF8.GetBytes(json) : Bytes ?? []);
+    internal EncodedBytes Content => Decode(Codec, Json, Bytes);
+
+    internal static EncodedBytes Decode(CodecKind codec, string? json, byte[]? bytes) => new(codec, json is { } text ? Encoding.UTF8.GetBytes(text) : bytes ?? []);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -22,7 +24,8 @@ public abstract partial class SqlInterpreter {
     // --- [DOCUMENTS]
 
     protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => Got<Stored<EncodedBytes>, Stored<EncodedBytes>>(collection, key, Envelope);
+        => Got<Stored<EncodedBytes>, Stored<EncodedBytes>>(collection, key, static (row, content) =>
+            new(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion)));
 
     protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Put<Stored<EncodedBytes>>(collection, key, content, version, None, when);
@@ -37,11 +40,14 @@ public abstract partial class SqlInterpreter {
             .Map(static rows => toSeq(rows).Map(static row => new Stored<Unit>(row.Key, unit, row.Revision, row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion)))));
 
     protected internal override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
-        => Session(SqlAccess.Read, (db, at) => IO.liftAsync(env => Paged<Stored<EncodedBytes>>(db, collection, at, page).ToArrayAsync(env.Token))
-            .Map(static rows => toSeq(rows).Map(static row => Envelope(row, row.Content)).Strict()));
-
-    private static Stored<EncodedBytes> Envelope(CellRow<Stored<EncodedBytes>> row, EncodedBytes content)
-        => new(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion));
+        => Session(SqlAccess.Read, (db, at) => IO
+            .liftAsync(env => Paged<Stored<EncodedBytes>>(db, collection, at, page)
+                .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, row.Codec, row.Json, row.Bytes })
+                .ToArrayAsync(env.Token))
+            .Map(static rows => toSeq(rows).Map(static row => {
+                EncodedBytes content = CellRow<Stored<EncodedBytes>>.Decode(row.Codec, row.Json, row.Bytes);
+                return new Stored<EncodedBytes>(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion));
+            }).Strict()));
 
     // --- [VALUES]
 

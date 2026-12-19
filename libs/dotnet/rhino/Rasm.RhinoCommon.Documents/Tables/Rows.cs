@@ -19,6 +19,12 @@ public sealed partial class Prune {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public closed record PrunePolicy {
+    public sealed record SkipInUse : PrunePolicy;
+
+    public sealed record FailInUse : PrunePolicy;
+}
+
 public closed record ComponentRef<T> where T : ModelComponent {
     public sealed record ById(Guid Id) : ComponentRef<T>;
 
@@ -28,22 +34,22 @@ public closed record ComponentRef<T> where T : ModelComponent {
 
     private static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
 
-    public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false)
+    public IO<Option<T>> TryFind(RhinoDocCommonTable<T> table, bool deleted = false)
         => IO.lift(() => (this switch {
             ById { Id: var id } => Optional(table.Document.Manifest.FindId<T>(id)),
             ByIndex { Index: var index } => Optional(table.Document.Manifest.FindIndex<T>(index)),
             ByName { Name: var name } => Fault.Unless(
                     ModelComponent.ModelComponentTypeRequiresUniqueName(Kind) && !ModelComponent.ModelComponentTypeIncludesParent(Kind), RhinoReason.Unsupported, Kind)
                 .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty))),
-        }).Bind(found => found.Filter(row => deleted || !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, (Address: this, Kind)))));
+        }).Map(found => found.Filter(row => deleted || !row.IsDeleted)));
 
-    internal IO<T> Put(IO<T> lookup, Func<T, IO<T>> change, Func<string, IO<T>> create)
+    public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false)
+        => TryFind(table, deleted).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (Address: this, Kind)))));
+
+    internal IO<T> Put(IO<T> lookup, IO<Option<T>> tryLookup, Func<T, IO<T>> change, Func<string, IO<T>> create)
         => this switch {
             ById or ByIndex => lookup.Bind(change),
-            ByName name => (lookup.Map(static row => Some(row))
-                | @catch(static error => error.Count is 1 && error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == Some(RhinoReason.Missing),
-                    static _ => IO.pure(Option<T>.None)))
-                .Bind(found => found.Match(Some: change, None: () => create(name.Name))),
+            ByName name => tryLookup.Bind(found => found.Match(Some: change, None: () => create(name.Name))),
         };
 }
 
@@ -62,6 +68,8 @@ public closed record RowPlan<TRow, TSpec> {
 
     public sealed record Order(Seq<string> Keys) : RowPlan<TRow, TSpec>;
 }
+
+public sealed record TablePlan<TRow, TSpec>(Seq<RowPlan<TRow, TSpec>> Steps, PrunePolicy Policy);
 
 public sealed record RowChanges {
     public Seq<ComponentIdentity> Created { get; init; }

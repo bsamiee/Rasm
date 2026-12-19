@@ -1,7 +1,6 @@
 using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
-using Grasshopper2.Maths;
 using Grasshopper2.Types.Functions;
 using Grasshopper2.Undo;
 using Rasm.Data.Files;
@@ -18,18 +17,12 @@ public static class SnippetCatalog {
 
     // --- [EVENTS]
 
-    public static HostEvent<Unit> SnippetsChanged { get; } = new(nameof(SnippetServer.SnippetsChanged), static deliver => Scopes.Acquired(IO.lift(() => {
-        Atom<bool> live = Atom(value: true);
-        void Handle(object? _, EventArgs __)
-            => ignore(Try.lift(() => Conversions.Present(live.Value, unit).Iter(deliver))
-                .Run().IfFail(static error => Session.Failed(error, nameof(SnippetServer.SnippetsChanged))));
-        SnippetServer.SnippetsChanged += Handle;
-        Action release = () => SnippetServer.SnippetsChanged -= Handle;
-        return (Live: live, Release: release);
-    }), static held => IO.lift(() => {
-        held.Live.Swap(static _ => false);
-        held.Release();
-    })).Map(unit));
+    public static HostEvent<Unit> SnippetsChanged { get; } = HostEvent
+        .Of<EventHandler, EventArgs>(
+            static handler => SnippetServer.SnippetsChanged += handler,
+            static handler => SnippetServer.SnippetsChanged -= handler,
+            static deliver => (_, args) => deliver(args))
+        .Signal();
 
     // --- [QUERIES]
 
@@ -49,7 +42,7 @@ public static class SnippetCatalog {
             if (terms.Length == 0)
                 return Seq<Snippet>();
 
-            MaximumSearchMultiple<object> results = new(maxResults);
+            Grasshopper2.Maths.MaximumSearchMultiple<object> results = new(maxResults);
             SnippetServer.Search(terms, results);
             return toSeq(results.Values.OfType<Snippet>()).Strict();
         })).OnMainThread;

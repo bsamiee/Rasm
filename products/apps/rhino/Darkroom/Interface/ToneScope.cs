@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI;
 using Rasm.UI;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -68,7 +70,7 @@ internal static class ToneScope {
         }).Strict()) { Closed = true })).IfFail([]));
     private static readonly StyleSheet s_styles = new([
         (s_plot, ViewStyle.Unpainted with {
-            Clip = Clipping.Content,
+            Clip = Rasm.UI.Styling.Clipping.Content,
             Within = [
                 (StyleRole.Grid, Line(0.16f, 0.75f)),
                 (StyleRole.GridFine, Line(0.08f, 0.65f)),
@@ -94,7 +96,7 @@ internal static class ToneScope {
     ]);
 
     private static ViewStyle Line(float opacity, float width) => ViewStyle.Unpainted with {
-        Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(opacity))) { Cap = SKStrokeCap.Butt }),
+        Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Clamped(opacity))) { Cap = SKStrokeCap.Butt }),
         Lengths = [(StyleLength.Stroke, new Metric.Stems(width))],
     };
 
@@ -121,10 +123,10 @@ internal static class ToneScope {
     internal static Seq<View> Clipping(PictureReading picture, CultureInfo culture, bool compact = false)
         => picture.LevelsPending ? [Status(picture, culture)]
             : picture.Levels.Bind(static levels => levels.Clipping).Map(clipped =>
-                compact ? Seq(Clipped("Levels.Highlights", clipped.Highlights, culture))
-                    : Seq(Clipped("Levels.Shadows", clipped.Shadows, culture), Clipped("Levels.Highlights", clipped.Highlights, culture))).IfNone([]);
+                compact ? Seq<View>(Clipped("Levels.Highlights", clipped.Highlights, culture))
+                    : Seq<View>(Clipped("Levels.Shadows", clipped.Shadows, culture), Clipped("Levels.Highlights", clipped.Highlights, culture))).IfNone([]);
 
-    private static View Clipped(string key, Fraction share, CultureInfo culture) {
+    private static View.Text Clipped(string key, Fraction share, CultureInfo culture) {
         double percent = 100d * (float)share;
         return new View.Text(DarkroomWords.Write(culture, key, ("percent", percent is > 0d and < 0.1d
             ? DarkroomWords.Write(culture, "Levels.LessThan", ("limit", 0.1d))
@@ -145,8 +147,8 @@ internal static class ToneScope {
         CultureInfo culture = exposure.Format.Culture;
         AxisRange stops = compact ? ScopeKind.Stops : ScopeKind.HistogramStops;
         int bins = int.CreateChecked(stops.Span * ScopeKind.BinsPerStop);
-        float half = 0.5f / ScopeKind.BinsPerStop;
-        AxisRange centers = AxisRange.Validated(stops.From + half, stops.To - half).ThrowIfFail();
+        const float HalfBin = 0.5f / ScopeKind.BinsPerStop;
+        AxisRange centers = AxisRange.Validated(stops.From + HalfBin, stops.To - HalfBin).ThrowIfFail();
         (Samples picture, Samples reference) = levels.Luma(compact);
         Seq<(Key Key, string Name, Samples Counts, Option<ColorValue> Color)> channels = rgb
             ? s_channels.Choose(signal => levels.PictureHistogram.At(signal.Key).Map(counts => (
@@ -173,7 +175,7 @@ internal static class ToneScope {
             Plane = plane,
             Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal) {
                 Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
-                    .Map(stop => (Value: (float)stop, Major: stop % (compact ? ScopeKind.ContourInterval : 2 * ScopeKind.ContourInterval) == 0)),
+                    .Map(stop => (Value: (float)stop, Major: stop % (compact ? ScopeKind.ContourInterval : 2 * ScopeKind.ContourInterval) is 0)),
                 Format = Some<Func<float, string>>(at => exposure.Format.Write(s_stops, at)),
             })),
             Annotations = [
@@ -199,7 +201,7 @@ internal static class ToneScope {
                 Face = (_, _) => new View.Layers {
                     Spoken = Accessible.Derived with {
                         Role = AccessRole.Slider,
-                        Value = exposure.Value.Map<AccessValue>(value => new AccessValue.Ranged(value, light.Limits.Low, light.Limits.High) {
+                        Value = exposure.Value.Map<AccessValue>(value => new AccessValue.Ranged(value, light.Low.At, light.High.At) {
                             Description = exposure.Format.Write(light.Notation, value),
                         }),
                     }
@@ -215,8 +217,8 @@ internal static class ToneScope {
         ]) { Style = new(StyleRole.Readout), Gap = Gap.Inner };
 
         string BinName(int bin) => (bin, compact) switch {
-            (0, _) => Describe("Levels.BelowStop", stops.Low + 2f * half),
-            (_, false) when bin == bins - 1 => Describe("Levels.AtOrAboveStop", stops.High - 2f * half),
+            (0, _) => Describe("Levels.BelowStop", stops.Low + 2f * HalfBin),
+            (_, false) when bin == bins - 1 => Describe("Levels.AtOrAboveStop", stops.High - 2f * HalfBin),
             _ => Describe("Levels.HistogramReading", centers.Low + (float)bin / ScopeKind.BinsPerStop),
         };
 
@@ -239,7 +241,7 @@ internal static class ToneScope {
             });
     }
 
-    private static View Expanded(DarkroomState room, LevelsReading levels, Bound<float> exposure, SKSize size) {
+    private static View.Flex Expanded(DarkroomState room, LevelsReading levels, Bound<float> exposure, SKSize size) {
         ScopeKind scope = room.View.Scope;
         CultureInfo culture = exposure.Format.Culture;
         bool rgb = room.View.Waveform == WaveformSignal.Rgb;
@@ -250,9 +252,9 @@ internal static class ToneScope {
                 .At(held.Specification is Scope.Waveform ? room.View.Waveform.Key : 0)
                 .Map<View>(plot => FieldChart(room, held.Specification, plot, exposure.Format)))
                 .IfNone(() => Status(room.Picture, culture));
-        Seq<View> info = Clipping(room.Picture, culture).Cons(new View.Text(Title(culture, (scope, room.View.Waveform))) {
+        Seq<View> info = [new View.Text(Title(culture, (scope, room.View.Waveform))) {
             Role = TypeRole.Note, MaxLines = 1,
-        }.Stretched(PhysicalAxis.Horizontal));
+        }.Stretched(PhysicalAxis.Horizontal), .. Clipping(room.Picture, culture)];
         View captions = new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, info) { Align = UnitPoint.Center, Gap = Gap.Inset },
             new View.Flex(PhysicalAxis.Vertical, info) { Gap = Gap.Inner }) { Along = PhysicalAxis.Horizontal };
         return new View.Flex(PhysicalAxis.Vertical,
@@ -271,7 +273,7 @@ internal static class ToneScope {
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
         }) { Align = UnitPoint.Center };
 
-    private static View FieldChart(DarkroomState room, Scope scope, Figure.Field plot, QuantityFormat format) {
+    private static Chart FieldChart(DarkroomState room, Scope scope, Figure.Field plot, QuantityFormat format) {
         Notation signed = new Notation.Number { Signed = true };
         Notation chroma = new Notation.Number();
         WaveformSignal signal = room.View.Waveform;
@@ -291,7 +293,7 @@ internal static class ToneScope {
         Seq<Pinned> reference = scope switch {
             Scope.Vectorscope vector => Targets(vector, axes),
             Scope.Chromaticity xy => Primaries(xy.Signal.Gamut).Map(shape => Pin(axes, shape)),
-            _ => [],
+            Scope.Histogram or Scope.Waveform => [],
         };
         ColorValue ink = scope is Scope.Waveform ? SignalInk(signal) : DarkroomInterface.Inked(Fraction.Create(0.74f));
         return new Chart(new Series(s_field, Words(read.X) + " / " + Words(read.Y), plot) { Role = s_signal, Color = ink }) {
@@ -336,7 +338,7 @@ internal static class ToneScope {
 
     private static Seq<Figure> Primaries(Gamut gamut) {
         RgbConfiguration rgb = gamut.Configuration.Rgb;
-        Vector2 At(Chromaticity xy) => new((float)xy.X, (float)xy.Y);
+        static Vector2 At(Chromaticity xy) => new((float)xy.X, (float)xy.Y);
         return [
             .. s_locus(gamut.Configuration.Xyz.Observer),
             new Figure.Path([At(rgb.ChromaticityR), At(rgb.ChromaticityG), At(rgb.ChromaticityB)]) { Closed = true },
@@ -364,7 +366,7 @@ internal static class ToneScope {
     private static Pinned Pin(PlotPlane plane, View.Mark mark) => new(plane.Center, mark);
 
     private static View.Mark Grid(PhysicalAxis axis, float at, StyleRole role)
-        => new(new Figure.Grid(axis) { Ticks = [(at, true)] }) { Style = new(role), Inspect = false };
+        => new(new Figure.Grid(axis) { Ticks = Some(Seq((Value: at, Major: true))) }) { Style = new(role), Inspect = false };
 
     private static float Peak(Reach reach) => reach.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
 
@@ -384,6 +386,6 @@ internal static class ToneScope {
         red: s_red, green: s_green, blue: s_blue,
         luma: DarkroomInterface.Inked(Fraction.Create(0.74f)), rgb: DarkroomInterface.Inked(Fraction.Create(0.74f)));
 
-    private static ColorValue ChannelInk(string onDark, string onLight)
+    private static ColorValue.Contrasting ChannelInk(string onDark, string onLight)
         => new ColorValue.Contrasting(new ColorValue.Ground(), [new ColorValue.Fixed(new Unicolour(onDark)), new ColorValue.Fixed(new Unicolour(onLight))]);
 }

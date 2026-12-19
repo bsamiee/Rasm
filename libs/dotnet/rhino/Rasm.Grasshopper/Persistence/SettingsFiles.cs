@@ -66,9 +66,9 @@ public sealed class SettingsStore : IDisposable {
         Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => Serialized(IO.lift(() =>
             from valid in Validated(key, version, minimumVersion)
-            let raw = _file.Get(key, string.Empty)
+            let raw = _file.Get(key, "")
             from envelope in string.IsNullOrEmpty(raw)
-                ? Fin.Succ<Rasm.Data.Envelope<T, JsonNode>>(new Rasm.Data.Envelope<T, JsonNode>.Absent())
+                ? new Rasm.Data.Envelope<T, JsonNode>.Absent()
                 : from parsed in ParseEnvelope(key, raw)
                   from payload in Optional(parsed.Object[DataField]).ToFin(Fault.Of(RhinoReason.Unreadable, (key, Field: DataField)))
                   from decoded in Rasm.Data.Document.Decode(
@@ -82,12 +82,13 @@ public sealed class SettingsStore : IDisposable {
             select envelope));
 
     public IO<Unit> Write<T>(string key, T value, int version = 0) where T : notnull
-        => Change(key, version, IO.lift(() =>
-            from node in Try.lift(() => JsonSerializer.SerializeToNode(value, DictionaryCodec.Info<T>())).Run()
-                .MapFail(error => Fault.Of(RhinoReason.Invalid, key, inner: error))
-                .Bind(held => Optional(held).ToFin(Fault.Of(RhinoReason.Invalid, key)))
-            let encoded = new JsonObject { [VersionField] = version, [DataField] = node }.ToJsonString(DictionaryCodec.Options)
-            select fun(() => _file.Set(key, encoded))()));
+        => Change(key, version, IO.lift(() => Try.lift(() => JsonSerializer.SerializeToNode(value, DictionaryCodec.Info<T>())).Run()
+            .MapFail(error => Fault.Of(RhinoReason.Invalid, key, inner: error))
+            .Bind(held => Optional(held).ToFin(Fault.Of(RhinoReason.Invalid, key)))
+            .Map(node => {
+                string encoded = new JsonObject { [VersionField] = version, [DataField] = node }.ToJsonString(DictionaryCodec.Options);
+                return fun(() => _file.Set(key, encoded))();
+            })));
 
     public IO<Unit> Remove(string key, int version = 0)
         => Change(key, version, IO.lift(() => _file.Node.RemoveItem(key)));
@@ -174,7 +175,7 @@ public sealed class SettingsStore : IDisposable {
                 : Fault.Of(RhinoReason.Unreadable, key));
 
     private Fin<Unit> Writable(string key, int version)
-        => _file.Get(key, string.Empty) is not { Length: > 0 } raw
+        => _file.Get(key, "") is not { Length: > 0 } raw
             ? unit
             : ParseEnvelope(key, raw).Bind(parsed => Fault.Unless(
                 parsed.Version <= version,
@@ -200,17 +201,17 @@ public static class PreferenceEntry {
         Seq<Settings.Choice<T>> choices = default,
         Option<Func<Seq<Settings.Choice<T>>>> choiceSource = default,
         Option<Action<Settings.Setting<T>>> configure = default) {
-        Settings.Setting<T> setting = new(name, file, fallback, validate.AsEnumerable().FirstOrDefault()) {
+        Settings.Setting<T> setting = new(name, file, fallback, validate.ValueUnsafe()) {
             Nomen = nomen,
             PathKind = pathKind,
             Choices = choices.IsEmpty ? null : [.. choices],
         };
-        setting.Enabled = enabled.AsEnumerable().FirstOrDefault();
+        setting.Enabled = enabled.ValueUnsafe();
         setting.Minimum = minimum.IfNone(setting.Minimum);
         setting.Maximum = maximum.IfNone(setting.Maximum);
         setting.Decimals = decimals.IfNone(setting.Decimals);
-        setting.Unit = unit.AsEnumerable().FirstOrDefault();
-        setting.ChoiceSource = choiceSource.Map(source => (Func<Settings.Choice<T>[]>)(() => [.. source()])).AsEnumerable().FirstOrDefault();
+        setting.Unit = unit.ValueUnsafe();
+        setting.ChoiceSource = choiceSource.Map(source => (Func<Settings.Choice<T>[]>)(() => [.. source()])).ValueUnsafe();
         configure.Iter(apply => apply(setting));
         return setting;
     }
@@ -225,7 +226,7 @@ public static class PreferenceEntry {
         Option<Func<string>> status = default,
         Option<Func<bool>> enabled = default,
         Option<Action<Settings.Action>> configure = default) {
-        Settings.Action action = new(nomen, invoke, status.AsEnumerable().FirstOrDefault());
+        Settings.Action action = new(nomen, invoke, status.ValueUnsafe());
         enabled.Iter(predicate => action.Enabled = predicate);
         configure.Iter(apply => apply(action));
         return action;
@@ -279,7 +280,7 @@ public static class GrasshopperSettings {
 
     public static HostEvent<Unit> HostDarkModeChanged { get; } = new(
         nameof(Settings.DarkModeChanged),
-        static deliver => IO.lift(static () => ignore(Settings.CanvasDarkMode)).OnMainThread
+        static deliver => IO.lift(static () => ignore(Settings.DarkMode)).OnMainThread
             >> HostEvent.Of<EventHandler, EventArgs>(
                 static handler => Settings.DarkModeChanged += handler,
                 static handler => Settings.DarkModeChanged -= handler,

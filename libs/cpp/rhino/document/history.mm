@@ -3,17 +3,22 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <charconv>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -51,38 +56,149 @@ auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -
 
 // --- [READS]
 
-auto record_of(const CRhinoDoc& doc, const ON_UUID& id) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
+constexpr auto report_label(rhino_history_value_kind kind) noexcept -> std::string_view {
+    switch (kind) {
+        case rhino_history_value_kind_geometries: return "geometry value";
+        case rhino_history_value_kind_transforms: return "xform value";
+        case rhino_history_value_kind_bools: return "bool value";
+        case rhino_history_value_kind_points: return "point value";
+        case rhino_history_value_kind_vectors: return "vector value";
+        case rhino_history_value_kind_colors: return "color value";
+        case rhino_history_value_kind_strings: return "string value";
+        case rhino_history_value_kind_poly_edges: return "polyedge value";
+        case rhino_history_value_kind_subd_edge_chains: return "SubD edge chain value";
+        case rhino_history_value_kind_obj_refs: return "objref value";
+    }
+    std::unreachable();
+}
+
+class Slot_probe final : public ON_TextLog {
+public:
+    enum class State : std::int32_t {
+        absent,
+        expecting_type,
+        matched,
+        mismatched
+    };
+
+    explicit Slot_probe(int target, std::string_view expected) noexcept
+        : expected_{expected}, target_{target} {}
+
+    auto state() const noexcept -> State { return state_; }
+
+private:
+    auto matches_id(std::span<const char> rest) const noexcept -> bool {
+        const auto parse = [this, rest] noexcept {
+            int parsed{};
+            const auto [end, ec] = std::from_chars(rest.data(), std::to_address(rest.end()), parsed);
+            return ec == std::errc{} && parsed == target_ && end != std::to_address(rest.end()) && *end == ':';
+        };
+        return !rest.empty() && parse();
+    }
+
+    auto consume(std::span<const char> text) noexcept -> void {
+        constexpr std::string_view prefix{"Value ID "};
+        const int indent = IndentCount();
+        const auto is_space = [](char unit) static noexcept { return unit == ' ' || unit == '\t' || unit == '\r' || unit == '\n'; };
+        const auto leading = static_cast<std::size_t>(std::ranges::distance(text.begin(), std::ranges::find_if_not(text, is_space)));
+        const auto trimmed = text.subspan(leading);
+        const auto matches_header = [&] noexcept {
+            return trimmed.size() >= prefix.size() && std::ranges::equal(trimmed.first(prefix.size()), prefix) && matches_id(trimmed.subspan(prefix.size()));
+        };
+        const auto matches_label = [&] noexcept { return trimmed.size() >= expected_.size() && std::ranges::equal(trimmed.first(expected_.size()), expected_); };
+        state_ = trimmed.empty()                                             ? state_
+                 : state_ == State::absent && indent == 0 && matches_header() ? State::expecting_type
+                 : state_ == State::expecting_type && indent == 0             ? State::mismatched
+                 : state_ == State::expecting_type && indent == 1             ? (matches_label() ? State::matched : State::mismatched)
+                                                                              : state_;
+    }
+
+    auto AppendText(const char* _Nullable text) -> void override {
+        const std::string_view view = (state_ == State::absent || state_ == State::expecting_type) && text != nullptr ? std::string_view{text} : std::string_view{};
+        consume(view);
+    }
+
+    auto AppendText(const wchar_t* _Nullable text) -> void override {
+        const std::wstring_view view = (state_ == State::absent || state_ == State::expecting_type) && text != nullptr ? std::wstring_view{text} : std::wstring_view{};
+        const auto is_space = [](wchar_t unit) static noexcept { return unit == L' ' || unit == L'\t' || unit == L'\r' || unit == L'\n'; };
+        const auto leading = static_cast<std::size_t>(std::ranges::distance(view.begin(), std::ranges::find_if_not(view, is_space)));
+        const auto trimmed = view.substr(leading);
+        std::array<char, 40> ascii{};
+        const std::size_t length = std::min(trimmed.size(), ascii.size());
+        std::ranges::transform(trimmed.substr(0UZ, length), ascii.begin(), [](wchar_t unit) static noexcept { return static_cast<std::uint32_t>(unit) <= 0x7FU ? static_cast<char>(unit) : '\0'; });
+        consume(std::span{ascii}.first(length));
+    }
+
+    std::string_view expected_;
+    int target_;
+    State state_{State::absent};
+};
+
+auto probe_slot(const ON_HistoryRecord& record, int slot, std::string_view expected) -> Slot_probe::State {
+    const auto inspect = [&record, slot, expected] {
+        Slot_probe probe{slot, expected};
+        const int listed = record.ValueReport(probe);
+        return listed > 0 ? probe.state() : Slot_probe::State::absent;
+    };
+    return record.m_value.Count() > 0 ? inspect() : Slot_probe::State::absent;
+}
+
+auto record_index_of(const CRhinoDoc& doc, const ON_UUID& id) -> std::expected<std::int32_t, values::Rhino_error> {
     const auto& table = doc.m_history_record_table;
-    auto records = std::views::indices(table.HistoryRecordCount()) | std::views::transform([&table](int index) { return values::borrowed(table[index]); }) | std::views::join;
-    const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
-    return found == std::ranges::end(records) ? std::unexpected{values::Rhino_error::missing} : std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error>{*found};
+    const auto indices = std::views::indices(std::max(0, table.HistoryRecordCount()));
+    const auto found = std::ranges::find_if(indices, [&table, &id](int index) {
+        const auto entry = values::borrowed(table[index]);
+        return entry && entry->HistoryRecordId() == id;
+    });
+    return found == std::ranges::end(indices) ? std::unexpected{values::Rhino_error::missing} : std::expected<std::int32_t, values::Rhino_error>{*found};
+}
+
+auto record_at(const CRhinoDoc& doc, std::int32_t index) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
+    const auto& table = doc.m_history_record_table;
+    return values::require(index >= 0 && index < table.HistoryRecordCount(), values::Rhino_error::out_of_range)
+        .and_then([&table, index] { return values::present(table[index], values::Rhino_error::missing); });
+}
+
+auto record_of(const CRhinoDoc& doc, const ON_UUID& id) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
+    return record_index_of(doc, id).and_then([&doc](std::int32_t index) { return record_at(doc, index); });
 }
 
 template <typename Source, typename Found>
-auto values_at(const Source& source, int slot, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
-    return values::filled(Found{}, values::Rhino_error::missing, [&](Found& found) { return std::invoke(get, source, slot, found) > 0; });
+auto values_at(const ON_HistoryRecord& record, const Source& source, int slot, rhino_history_value_kind kind, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
+    Found found{};
+    const int count = std::invoke(get, source, slot, found);
+    const auto resolve_empty = [&] -> std::expected<Found, values::Rhino_error> {
+        switch (probe_slot(record, slot, report_label(kind))) {
+            case Slot_probe::State::matched: return std::move(found);
+            case Slot_probe::State::mismatched:
+            case Slot_probe::State::expecting_type: return std::unexpected{values::Rhino_error::mismatched};
+            case Slot_probe::State::absent: return std::unexpected{values::Rhino_error::missing};
+        }
+        std::unreachable();
+    };
+    return count > 0 ? std::expected<Found, values::Rhino_error>{std::move(found)} : resolve_empty();
 }
 
 auto deliver_nested(const rhino_rows& receiver, const std::ranges::sized_range auto& found, auto own, auto row) -> std::expected<void, values::Rhino_error> {
     return values::traverse(found, own).transform([&](const auto& owned) { values::deliver(receiver, std::views::zip_transform(row, found, owned) | std::ranges::to<std::vector>()); });
 }
 
-template <typename Encoded, typename Native, int (ON_HistoryRecord::*Get)(int, ON_SimpleArray<Native>&) const>
+template <rhino_history_value_kind Kind, typename Encoded, typename Native, int (ON_HistoryRecord::*Get)(int, ON_SimpleArray<Native>&) const>
     requires values::Same_layout<Encoded, Native>
 auto read_values(const CRhinoHistoryRecord& record, int slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values_at(record.m_hr, slot, Get).transform([&receiver](const ON_SimpleArray<Native>& found) { values::deliver(receiver, found); });
+    return values_at(record.m_hr, record.m_hr, slot, Kind, Get).transform([&receiver](const ON_SimpleArray<Native>& found) { values::deliver(receiver, found); });
 }
 
-template <auto Get, auto Encode>
+template <rhino_history_value_kind Kind, auto Get, auto Encode>
 auto read_encoded(const CRhinoHistoryRecord& record, int slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values_at(record.m_hr, slot, Get).transform([&receiver](const auto& found) {
+    return values_at(record.m_hr, record.m_hr, slot, Kind, Get).transform([&receiver](const auto& found) {
         values::Text_rows texts;
         values::deliver(receiver, found | std::views::transform(std::bind_back(Encode, std::ref(texts))) | std::ranges::to<std::vector>());
     });
 }
 
 auto read_geometries(const CRhinoHistoryRecord& record, int slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values_at(record.m_hr, slot, &ON_HistoryRecord::GetGeometryValues).and_then([&receiver](const ON_SimpleArray<const ON_Geometry*>& found) {
+    return values_at(record.m_hr, record.m_hr, slot, rhino_history_value_kind_geometries, &ON_HistoryRecord::GetGeometryValues).and_then([&receiver](const ON_SimpleArray<const ON_Geometry*>& found) {
         return commit_copies(std::span{found}, [&receiver](const ON_SimpleArray<ON_Geometry*>& copies) {
             values::deliver(receiver, copies);
             return std::expected<void, values::Rhino_error>{};
@@ -91,76 +207,89 @@ auto read_geometries(const CRhinoHistoryRecord& record, int slot, const rhino_ro
 }
 
 auto read_poly_edges(const CRhinoHistoryRecord& record, int slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values_at(record.m_hr, slot, &ON_HistoryRecord::GetPolyEdgeValues).and_then([&record, &receiver](const ON_SimpleArray<const ON_PolyEdgeHistory*>& found) {
-        return deliver_nested(
-            receiver,
-            found,
-            [document = record.Document().RuntimeSerialNumber()](const ON_PolyEdgeHistory* edge) {
-                return values::present(edge, values::Rhino_error::invalid).transform([document](const ON_PolyEdgeHistory& held) {
-                    return held.m_segment | std::views::transform([document](const ON_CurveProxyHistory& segment) {
-                        return rhino_curve_proxy{
-                            .curve =
-                                {.object = {.document = document, .id = std::bit_cast<rhino_uuid>(segment.m_curve_ref.m_uuid)},
-                                    .component = std::bit_cast<rhino_component_index>(segment.m_curve_ref.m_component_index)},
-                            .reserved0 = 0U,
-                            .real_curve = std::bit_cast<rhino_interval>(segment.m_full_real_curve_domain),
-                            .sub_curve = std::bit_cast<rhino_interval>(segment.m_sub_real_curve_domain),
-                            .proxy = std::bit_cast<rhino_interval>(segment.m_proxy_curve_domain),
-                            .segment_edge = std::bit_cast<rhino_interval>(segment.m_segment_edge_domain),
-                            .segment_trim = std::bit_cast<rhino_interval>(segment.m_segment_trim_domain),
-                            .reversed = segment.m_bReversed,
-                            .reserved1 = {}
-                        };
-                    }) | std::ranges::to<std::vector>();
+    return values_at(record.m_hr, record.m_hr, slot, rhino_history_value_kind_poly_edges, &ON_HistoryRecord::GetPolyEdgeValues)
+        .and_then([&record, &receiver](const ON_SimpleArray<const ON_PolyEdgeHistory*>& found) {
+            return deliver_nested(
+                receiver,
+                found,
+                [document = record.Document().RuntimeSerialNumber()](const ON_PolyEdgeHistory* edge) {
+                    return values::present(edge, values::Rhino_error::invalid).transform([document](const ON_PolyEdgeHistory& held) {
+                        return held.m_segment | std::views::transform([document](const ON_CurveProxyHistory& segment) {
+                            return rhino_curve_proxy{
+                                .curve =
+                                    {.object = {.document = document, .id = std::bit_cast<rhino_uuid>(segment.m_curve_ref.m_uuid)},
+                                        .component = std::bit_cast<rhino_component_index>(segment.m_curve_ref.m_component_index)},
+                                .reserved0 = 0U,
+                                .real_curve = std::bit_cast<rhino_interval>(segment.m_full_real_curve_domain),
+                                .sub_curve = std::bit_cast<rhino_interval>(segment.m_sub_real_curve_domain),
+                                .proxy = std::bit_cast<rhino_interval>(segment.m_proxy_curve_domain),
+                                .segment_edge = std::bit_cast<rhino_interval>(segment.m_segment_edge_domain),
+                                .segment_trim = std::bit_cast<rhino_interval>(segment.m_segment_trim_domain),
+                                .reversed = segment.m_bReversed,
+                                .reserved1 = {}
+                            };
+                        }) | std::ranges::to<std::vector>();
+                    });
+                },
+                [](const ON_PolyEdgeHistory* edge, const std::vector<rhino_curve_proxy>& segments) static {
+                    return rhino_poly_edge{
+                        .segments = segments.data(),
+                        .parameters = std::ranges::data(edge->m_t),
+                        .segment_count = segments.size(),
+                        .parameter_count = std::ranges::size(edge->m_t),
+                        .evaluation_mode = edge->m_evaluation_mode,
+                        .reserved = 0U
+                    };
                 });
-            },
-            [](const ON_PolyEdgeHistory* edge, const std::vector<rhino_curve_proxy>& segments) static {
-                return rhino_poly_edge{
-                    .segments = segments.data(),
-                    .parameters = std::ranges::data(edge->m_t),
-                    .segment_count = segments.size(),
-                    .parameter_count = std::ranges::size(edge->m_t),
-                    .evaluation_mode = edge->m_evaluation_mode,
-                    .reserved = 0U
-                };
-            });
-    });
+        });
 }
 
 auto read_subd_edge_chains(const CRhinoHistoryRecord& record, int slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    return values_at(record, slot, &CRhinoHistoryRecord::GetSubDEdgeChainValues).and_then([&record, &receiver](const ON_ClassArray<ON_SubDEdgeChain>& found) {
-        return deliver_nested(
-            receiver,
-            found,
-            [](const ON_SubDEdgeChain& chain) static {
-                return values::traverse(chain.EdgeChain(), [](const ON_SubDEdgePtr& edge) static {
-                    const auto id = static_cast<std::int64_t>(edge.EdgeId());
-                    const auto directed = edge.EdgeDirection() == 0U ? id : -id;
-                    return values::require(std::in_range<std::int32_t>(directed), values::Rhino_error::out_of_range).transform([directed] { return static_cast<std::int32_t>(directed); });
+    return values_at(record.m_hr, record, slot, rhino_history_value_kind_subd_edge_chains, &CRhinoHistoryRecord::GetSubDEdgeChainValues)
+        .and_then([&record, &receiver](const ON_ClassArray<ON_SubDEdgeChain>& found) {
+            return deliver_nested(
+                receiver,
+                found,
+                [](const ON_SubDEdgeChain& chain) static {
+                    return values::traverse(chain.EdgeChain(), [](const ON_SubDEdgePtr& edge) static {
+                        const auto id = static_cast<std::int64_t>(edge.EdgeId());
+                        const auto directed = edge.EdgeDirection() == 0U ? id : -id;
+                        return values::require(std::in_range<std::int32_t>(directed), values::Rhino_error::out_of_range).transform([directed] { return static_cast<std::int32_t>(directed); });
+                    });
+                },
+                [document = record.Document().RuntimeSerialNumber()](const ON_SubDEdgeChain& chain, const std::vector<std::int32_t>& edges) {
+                    return rhino_subd_edge_chain{
+                        .subd = {.document = document, .id = std::bit_cast<rhino_uuid>(chain.PersistentSubDId())}, .reserved = 0U, .edges = edges.data(), .count = edges.size()
+                    };
                 });
-            },
-            [document = record.Document().RuntimeSerialNumber()](const ON_SubDEdgeChain& chain, const std::vector<std::int32_t>& edges) {
-                return rhino_subd_edge_chain{.subd = {.document = document, .id = std::bit_cast<rhino_uuid>(chain.PersistentSubDId())}, .reserved = 0U, .edges = edges.data(), .count = edges.size()};
-            });
+        });
+}
+
+auto read_obj_refs(const CRhinoHistoryRecord& record, int slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+    return values_at(record.m_hr, record, slot, rhino_history_value_kind_obj_refs, &CRhinoHistoryRecord::GetRhinoObjRefList).transform([&receiver](const ON_ClassArray<CRhinoObjRef>& found) {
+        values::deliver(receiver, found | std::views::transform(values::component_of) | std::ranges::to<std::vector>());
     });
 }
 
 constexpr values::Correspondence readers{
     values::Row{.encoded = rhino_history_value_kind_geometries, .decoded = &read_geometries},
-    values::Row{.encoded = rhino_history_value_kind_transforms, .decoded = &read_values<rhino_xform, ON_Xform, &ON_HistoryRecord::GetXformValues>},
-    values::Row{.encoded = rhino_history_value_kind_bools, .decoded = &read_values<bool, bool, &ON_HistoryRecord::GetBoolValues>},
-    values::Row{.encoded = rhino_history_value_kind_points, .decoded = &read_values<rhino_point, ON_3dPoint, &ON_HistoryRecord::GetPointValues>},
-    values::Row{.encoded = rhino_history_value_kind_vectors, .decoded = &read_values<rhino_vector, ON_3dVector, &ON_HistoryRecord::GetVectorValues>},
+    values::Row{.encoded = rhino_history_value_kind_transforms, .decoded = &read_values<rhino_history_value_kind_transforms, rhino_xform, ON_Xform, &ON_HistoryRecord::GetXformValues>},
+    values::Row{.encoded = rhino_history_value_kind_bools, .decoded = &read_values<rhino_history_value_kind_bools, bool, bool, &ON_HistoryRecord::GetBoolValues>},
+    values::Row{.encoded = rhino_history_value_kind_points, .decoded = &read_values<rhino_history_value_kind_points, rhino_point, ON_3dPoint, &ON_HistoryRecord::GetPointValues>},
+    values::Row{.encoded = rhino_history_value_kind_vectors, .decoded = &read_values<rhino_history_value_kind_vectors, rhino_vector, ON_3dVector, &ON_HistoryRecord::GetVectorValues>},
     values::Row{
         .encoded = rhino_history_value_kind_colors,
-        .decoded = &read_encoded<&ON_HistoryRecord::GetColorValues, [](const ON_Color& color, values::Text_rows&) static { return rhino_color{.argb = values::argb_of(color)}; }>
+        .decoded = &read_encoded<rhino_history_value_kind_colors, &ON_HistoryRecord::GetColorValues,
+            [](const ON_Color& color, values::Text_rows&) static { return rhino_color{.argb = values::argb_of(color)}; }>
     },
     values::Row{
         .encoded = rhino_history_value_kind_strings,
-        .decoded = &read_encoded<&ON_HistoryRecord::GetStringValues, [](const ON_wString& text, values::Text_rows& texts) static { return texts.view(text); }>
+        .decoded = &read_encoded<rhino_history_value_kind_strings, &ON_HistoryRecord::GetStringValues,
+            [](const ON_wString& text, values::Text_rows& texts) static { return texts.view(text); }>
     },
     values::Row{.encoded = rhino_history_value_kind_poly_edges, .decoded = &read_poly_edges},
-    values::Row{.encoded = rhino_history_value_kind_subd_edge_chains, .decoded = &read_subd_edge_chains}
+    values::Row{.encoded = rhino_history_value_kind_subd_edge_chains, .decoded = &read_subd_edge_chains},
+    values::Row{.encoded = rhino_history_value_kind_obj_refs, .decoded = &read_obj_refs}
 };
 
 // --- [WRITES]
@@ -254,46 +383,81 @@ auto write_subd_edge_chains(CRhinoHistory& history, int slot, std::span<const rh
     });
 }
 
+auto write_obj_refs(CRhinoHistory& history, int slot, std::span<const rhino_object_component> rows) -> std::expected<void, values::Rhino_error> {
+    return values::traverse(rows, [](const rhino_object_component& row) static {
+        return values::reference_of(row).and_then([](std::optional<CRhinoObjRef> found) static { return values::present(std::move(found), values::Rhino_error::invalid); });
+    }).and_then([&](const std::vector<CRhinoObjRef>& references) { return write_values<CRhinoObjRef, &CRhinoHistory::SetObjRefValues>(history, slot, references); });
+}
+
 // --- [RESULTS]
 
 template <typename Object, typename Geometry>
-auto replace_result(CRhinoObjectPair& result, const Geometry& geometry, std::predicate<Object&, const Geometry&> auto set) -> std::expected<void, values::Rhino_error> {
-    auto object = result.m_object[0] == nullptr ? std::make_unique<Object>() : std::make_unique<Object>(result.m_object[0]->Attributes());
+auto replace_result(CRhinoObjectPair& result, const Geometry& geometry, std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>> attributes,
+    std::predicate<Object&, const Geometry&> auto set) -> std::expected<void, values::Rhino_error> {
+    const auto effective = attributes.or_else([&result] {
+        return values::borrowed(result.m_object[0]).transform([](const CRhinoObject& existing) static { return std::reference_wrapper<const ON_3dmObjectAttributes>{existing.Attributes()}; });
+    });
+    auto object = effective ? std::make_unique<Object>(effective->get()) : std::make_unique<Object>();
     return values::require(std::invoke(set, *object, geometry), values::Rhino_error::invalid).transform([&] {
         const std::unique_ptr<CRhinoObject> replaced{std::exchange(result.m_object[1], object.release())};
     });
 }
 
 template <typename Object, typename Geometry>
-auto replace_dimension(CRhinoObjectPair& result, const Geometry& geometry) -> std::expected<void, values::Rhino_error> {
-    return replace_result<Object>(result, geometry, [](Object& object, const Geometry& source) static {
+auto replace_dimension(CRhinoObjectPair& result, const Geometry& geometry, std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>> attributes)
+    -> std::expected<void, values::Rhino_error> {
+    return replace_result<Object>(result, geometry, attributes, [](Object& object, const Geometry& source) static {
         object.SetDimension(&source);
         return object.GetDimension() != nullptr;
     });
 }
 
-auto replace_history_result(CRhinoObjectPair& result, const ON_Geometry& geometry) -> std::expected<void, values::Rhino_error> {
+auto replace_history_result(CRhinoObjectPair& result, const ON_Geometry& geometry, std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>> attributes)
+    -> std::expected<void, values::Rhino_error> {
     const auto preserve_captives = [&](const ON_MorphControl& replacement) {
         const auto original = values::borrowed(CRhinoMorphControl::Cast(result.m_object[0])).and_then([](const CRhinoMorphControl& object) static { return values::borrowed(object.Control()); });
         ON_MorphControl staged{replacement};
         staged.m_captive_id = original ? original->m_captive_id : ON_UuidList{};
-        return replace_result<CRhinoMorphControl>(result, staged, [](CRhinoMorphControl& object, const ON_MorphControl& control) static { return object.SetControl(control); });
+        return replace_result<CRhinoMorphControl>(result, staged, attributes, [](CRhinoMorphControl& object, const ON_MorphControl& control) static { return object.SetControl(control); });
     };
-    return values::borrowed(ON_MorphControl::Cast(&geometry))
-        .transform(preserve_captives)
+    return values::borrowed(ON_ClippingPlaneSurface::Cast(&geometry))
+        .transform([&](const ON_ClippingPlaneSurface& clip) {
+            return replace_result<CRhinoClippingPlaneObject>(
+                result, clip, attributes, [](CRhinoClippingPlaneObject& object, const ON_ClippingPlaneSurface& source) static { return object.SetClippingPlaneSurface(source); });
+        })
         .or_else([&] {
-            return values::borrowed(ON_NurbsCage::Cast(&geometry)).transform([&](const ON_NurbsCage& cage) {
-                return replace_result<CRhinoCageObject>(result, cage, [](CRhinoCageObject& object, const ON_NurbsCage& source) static { return object.SetCage(source); });
+            return values::borrowed(ON_DetailView::Cast(&geometry)).transform([&](const ON_DetailView& detail) {
+                return replace_result<CRhinoDetailViewObject>(
+                    result, detail, attributes, [](CRhinoDetailViewObject& object, const ON_DetailView& source) static { return object.SetDetailView(source); });
             });
         })
-        .or_else([&] { return values::borrowed(ON_Centermark::Cast(&geometry)).transform([&](const ON_Centermark& mark) { return replace_dimension<CRhinoCentermark>(result, mark); }); })
-        .or_else([&] { return values::borrowed(ON_DimOrdinate::Cast(&geometry)).transform([&](const ON_DimOrdinate& dimension) { return replace_dimension<CRhinoDimOrdinate>(result, dimension); }); })
+        .or_else([&] { return values::borrowed(ON_MorphControl::Cast(&geometry)).transform(preserve_captives); })
+        .or_else([&] {
+            return values::borrowed(ON_NurbsCage::Cast(&geometry)).transform([&](const ON_NurbsCage& cage) {
+                return replace_result<CRhinoCageObject>(result, cage, attributes, [](CRhinoCageObject& object, const ON_NurbsCage& source) static { return object.SetCage(source); });
+            });
+        })
+        .or_else([&] { return values::borrowed(ON_Centermark::Cast(&geometry)).transform([&](const ON_Centermark& mark) { return replace_dimension<CRhinoCentermark>(result, mark, attributes); }); })
+        .or_else([&] {
+            return values::borrowed(ON_DimOrdinate::Cast(&geometry)).transform([&](const ON_DimOrdinate& dimension) {
+                return replace_dimension<CRhinoDimOrdinate>(result, dimension, attributes);
+            });
+        })
+        .or_else([&] {
+            return ON_Light::Cast(&geometry) != nullptr ? std::optional<std::expected<void, values::Rhino_error>>{std::unexpected{values::Rhino_error::unsupported}} : std::nullopt;
+        })
         .value_or(std::unexpected{values::Rhino_error::mismatched});
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+extern "C" rhino_status rhino_history_record_find(uint32_t document, rhino_uuid record, int32_t* table_index) noexcept {
+    return values::boundary(values::borrowed(table_index), [document, id = std::bit_cast<ON_UUID>(record)] {
+        return document_at(document).and_then([&id](const CRhinoDoc& found) { return record_index_of(found, id); });
+    });
+}
 
 extern "C" rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t slot, rhino_rows values) noexcept {
     return values::boundary(
@@ -305,13 +469,23 @@ extern "C" rhino_status rhino_history_values_read(uint32_t document, rhino_uuid 
         values::receiver_of(values));
 }
 
+extern "C" rhino_status rhino_history_values_read_at(uint32_t document, int32_t table_index, rhino_history_value_kind kind, int32_t slot, rhino_rows values) noexcept {
+    return values::boundary(
+        [=](const rhino_rows& receiver) {
+            return values::build_from([&](const CRhinoHistoryRecord& source, auto read) { return read(source, slot, receiver); },
+                document_at(document).and_then([table_index](const CRhinoDoc& found) { return record_at(found, table_index); }),
+                readers.decode(kind));
+        },
+        values::receiver_of(values));
+}
+
 extern "C" rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count) noexcept {
     return values::boundary(
         [=](CRhinoHistory& history) {
             const auto write = [&]<typename Element>(std::expected<void, values::Rhino_error> (*apply)(CRhinoHistory&, int, std::span<const Element>)) {
                 return values::elements_of(static_cast<const Element*>(values), count).and_then(std::bind_front(apply, std::ref(history), slot));
             };
-            const auto write_edges = [&](auto apply) { return values::require_main_thread().and_then([&] { return write(apply); }); };
+            const auto write_on_main = [&](auto apply) { return values::require_main_thread().and_then([&] { return write(apply); }); };
             return values::require(std::in_range<int>(count), values::Rhino_error::out_of_range).and_then([&] {
                 return values::visit_enumerator(kind,
                     values::Overloaded{
@@ -322,8 +496,9 @@ extern "C" rhino_status rhino_history_values_write(void* record, rhino_history_v
                         [&](magic_enum::enum_constant<rhino_history_value_kind_vectors>) { return write(write_values<ON_3dVector, &CRhinoHistory::SetVectorValues>); },
                         [&](magic_enum::enum_constant<rhino_history_value_kind_colors>) { return write(write_colors); },
                         [&](magic_enum::enum_constant<rhino_history_value_kind_strings>) { return write(write_strings); },
-                        [&](magic_enum::enum_constant<rhino_history_value_kind_poly_edges>) { return write_edges(write_poly_edges); },
-                        [&](magic_enum::enum_constant<rhino_history_value_kind_subd_edge_chains>) { return write_edges(write_subd_edge_chains); }
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_poly_edges>) { return write_on_main(write_poly_edges); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_subd_edge_chains>) { return write_on_main(write_subd_edge_chains); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_obj_refs>) { return write_on_main(write_obj_refs); }
                     });
             });
         },
@@ -343,6 +518,32 @@ extern "C" rhino_status rhino_history_relation_read(rhino_object object, rhino_u
                 };
             });
         });
+    });
+}
+
+extern "C" rhino_status rhino_history_record_info_read(uint32_t document, rhino_uuid record, rhino_history_record_info* info, rhino_rows antecedents, rhino_rows descendants) noexcept {
+    return values::boundary(
+        values::borrowed(info),
+        [document, id = std::bit_cast<ON_UUID>(record)](const rhino_rows& antecedent_receiver, const rhino_rows& descendant_receiver) {
+            return document_at(document)
+                .and_then([&id](const CRhinoDoc& found) { return record_of(found, id); })
+                .and_then([&antecedent_receiver, &descendant_receiver](const CRhinoHistoryRecord& found) {
+                    ON_SimpleArray<ON_UUID> antecedent_ids;
+                    ON_SimpleArray<ON_UUID> descendant_ids;
+                    return values::require(found.GetAntecedents(antecedent_ids) >= 0 && found.GetDescendants(descendant_ids) >= 0, values::Rhino_error::failed).transform([&] {
+                        values::deliver(antecedent_receiver, antecedent_ids);
+                        values::deliver(descendant_receiver, descendant_ids);
+                        return rhino_history_record_info{.command_id = std::bit_cast<rhino_uuid>(found.m_hr.m_command_id), .version = found.HistoryVersion(), .reserved = 0U};
+                    });
+                });
+        },
+        values::receiver_of(antecedents),
+        values::receiver_of(descendants));
+}
+
+extern "C" rhino_status rhino_history_record_purge(uint32_t document, rhino_uuid record) noexcept {
+    return values::boundary([document, id = std::bit_cast<ON_UUID>(record)] {
+        return document_at(document).and_then([&id](CRhinoDoc& found) { return values::require(found.m_history_record_table.PurgeHistoryRecord(id) > 0, values::Rhino_error::missing); });
     });
 }
 
@@ -392,27 +593,20 @@ extern "C" rhino_status rhino_history_replay(uint32_t document) noexcept {
     });
 }
 
-extern "C" rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry) noexcept {
+extern "C" rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry, const void* _Nullable attributes) noexcept {
     return values::boundary(
-        [index, geometry](ON_SimpleArray<CRhinoObjectPair>& pairs) {
+        [index, geometry, attributes](ON_SimpleArray<CRhinoObjectPair>& pairs) {
             return values::require_main_thread()
                 .and_then([&] { return values::require(index >= 0 && index < pairs.Count(), values::Rhino_error::out_of_range); })
-                .and_then([&] { return values::as<ON_Geometry>(geometry); })
-                .and_then([&](const ON_Geometry& held) { return replace_history_result(pairs[index], held); });
+                .and_then([&] {
+                    return values::build_from(
+                        [&](const ON_Geometry& held, const std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>>& stated) { return replace_history_result(pairs[index], held, stated); },
+                        values::as<ON_Geometry>(geometry),
+                        values::decode_optional(
+                            values::borrowed(static_cast<const ON_Object*>(attributes)), [](const ON_Object& held) static { return values::as<ON_3dmObjectAttributes>(held); }));
+                });
         },
         values::borrowed(static_cast<ON_SimpleArray<CRhinoObjectPair>*>(results)));
-}
-
-extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rhino_undo_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [document, minimum, budget] {
-        return values::require(std::in_range<int>(minimum), values::Rhino_error::out_of_range).and_then([=] {
-            return document_at(document).transform([=](CRhinoDoc& found) {
-                const int held = found.UndoRecordCount();
-                found.CullUndoRecords(static_cast<int>(minimum), budget);
-                return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = held - found.UndoRecordCount(), .reserved = 0U};
-            });
-        });
-    });
 }
 
 }

@@ -61,9 +61,9 @@ internal static class ThrustDrawing {
     internal static Color WireColor(BedPressure pressure, Color background) {
         (Color light, Color dark) = Colors(pressure);
         Color ink = background.GetBrightness() < 0.5f ? dark : light;
-        const double share = 0.49d;
-        return Color.FromArgb((int)double.Lerp(background.R, ink.R, share),
-            (int)double.Lerp(background.G, ink.G, share), (int)double.Lerp(background.B, ink.B, share));
+        const double Share = 0.49d;
+        return Color.FromArgb((int)double.Lerp(background.R, ink.R, Share),
+            (int)double.Lerp(background.G, ink.G, Share), (int)double.Lerp(background.B, ink.B, Share));
     }
 
     private static readonly WidgetStyle s_section = new() {
@@ -81,11 +81,11 @@ internal static class ThrustDrawing {
 
     internal static Option<(int Bay, int Bed)> SelectedBed(Option<Key> hovered, Guid owner) => hovered.Bind(key => key switch {
         Key.Path { Segments: [.., var scope, var target, Key.Ordinal { Index: <= int.MaxValue and var bay }, Key.Ordinal { Index: <= int.MaxValue and var bed }] }
-            when scope == s_joint && target == Owner(owner) => Some(((int)bay, (int)bed)),
-        _ => None,
+            when scope == s_joint && target == Owner(owner) => Some((Bay: (int)bay, Bed: (int)bed)),
+        Key.Named or Key.Ordinal or Key.Position or Key.Slot or Key.Path => None,
     });
 
-    private static Key Owner(Guid owner) => new Key.Named(owner.ToString("N"));
+    private static Key.Named Owner(Guid owner) => new(owner.ToString("N"));
 
     internal static Key BedKey(Guid owner, int bay, int bed) => new Key.Path([s_joint, Owner(owner), new Key.Ordinal((uint)bay), new Key.Ordinal((uint)bed)]);
 
@@ -98,19 +98,12 @@ internal static class ThrustDrawing {
         BedPressure.Eccentric => "Compression outside the middle third",
         BedPressure.Edge => "Resultant near a bed edge",
         BedPressure.Departure when standing.Beds.Exists(static bed => bed.Governing.Normal < 0d) => "Trial needs tension across a bed",
-        BedPressure.Departure when standing.Beds.Exists(static bed => bed.Governing.Normal == 0d) => "Trial has no compression across a bed",
+        BedPressure.Departure when standing.Beds.Exists(static bed => bed.Governing.Normal is 0d) => "Trial has no compression across a bed",
         BedPressure.Departure => "Trial crosses outside a bed",
     };
 
     internal static string Status(Standing standing, Arch arch)
         => Standing.HasOutOfPlaneGravity(arch) && standing.Stands ? "Compression in projection" : Status(standing);
-
-    private static string Basis(Standing standing, bool row) => (standing.Fill.IsSome, row) switch {
-        (true, true) => "ring and fill weight per bay",
-        (true, false) => "ring and fill weight",
-        (false, true) => "ring weight per bay",
-        (false, false) => "ring weight",
-    };
 
     private static string Push(Standing standing, QuantityFormat format) {
         string criterion = standing.LeastWithin.Map(band => band == ThrustBand.MiddleThird ? "middle third"
@@ -137,7 +130,7 @@ internal static class ThrustDrawing {
         string address = row ? string.Create(format.Culture, $"Bay {bay + 1} · {name}") : name;
         Readout magnitude = Readout.Of(Complex.Abs(joint.Force) / standing.Weight, Scale.Percent.Notation);
         Readout contact = ContactReadout(joint.Normal, joint.EdgeClearance * arch.Length, joint.Eccentricity);
-        string friction = double.IsFinite(bed.Result.RequiredFriction) ? $" · μ required {bed.Result.RequiredFriction.ToString("0.00", format.Culture)}" : string.Empty;
+        string friction = double.IsFinite(bed.Result.RequiredFriction) ? $" · μ required {bed.Result.RequiredFriction.ToString("0.00", format.Culture)}" : "";
         return Readout.Of($"{address}  {magnitude} of weight\n{contact}{friction}");
     }
 
@@ -155,13 +148,19 @@ internal static class ThrustDrawing {
             None: static () => "Ring self-weight");
         string status = Status(standing, bay);
         string force = Push(standing, format);
-        string chosen = previous.Filter(old => old.Stands && double.IsFinite(old.Push) && Push(old, format) != force)
+        string chosen = previous.Filter(old => old.Stands && double.IsFinite(old.Push) && !string.Equals(Push(old, format), force, StringComparison.Ordinal))
             .Map(old => $"{force} · Was {Percent(old.Push, format)}").IfNone(force);
         string range = standing.PushRange.Map(bounds => bounds.Greatest.Match(
             Some: high => $"{Percent(bounds.Least, format)}–{Percent(high, format)}",
-            None: () => $"{Percent(bounds.Least, format)} and up")).IfNone(string.Empty);
+            None: () => $"{Percent(bounds.Least, format)} and up")).IfNone("");
+        string basis = (standing.Fill.IsSome, row) switch {
+            (true, true) => "ring and fill weight per bay",
+            (true, false) => "ring and fill weight",
+            (false, true) => "ring weight per bay",
+            (false, false) => "ring weight",
+        };
         return standing.Stands
-            ? $"{status} · Geometric factor {factor}\n{chosen}\nFull-bed range {range} of {Basis(standing, row)}\n{scope} · {loading}\nRequired μ {friction} · {limitations}"
+            ? $"{status} · Geometric factor {factor}\n{chosen}\nFull-bed range {range} of {basis}\n{scope} · {loading}\nRequired μ {friction} · {limitations}"
             : $"No compression line fits the ring\nGeometric factor {factor} · {status}\n{scope} · {loading}";
     }
 
@@ -279,20 +278,18 @@ internal static class ThrustDrawing {
 
     private static Complex Contact(JointThrust joint) => joint.Joint.At(double.IsFinite(joint.Eccentricity) ? double.Clamp(joint.Eccentricity, -1d, 1d) : 0d);
 
-    private static PointStyle Symbol(BedPressure pressure, bool bearing) => (pressure, bearing) switch {
-        (BedPressure.Departure, _) => PointStyle.X,
-        (_, true) => PointStyle.Diamond,
-        (BedPressure.Central, _) => PointStyle.RoundDot,
-        _ => PointStyle.Circle,
-    };
-
     private static WidgetPart Marker(ScalarPoint at, BedPressure pressure, bool bearing, Scalar strength, WidgetStyle style) => new(new Primitive.Path(at)) {
         Role = WidgetRole.Modified,
         Style = MarkerStyle(pressure, bearing, strength, style),
     };
 
     private static WidgetStyle MarkerStyle(BedPressure pressure, bool bearing, Scalar strength, WidgetStyle style) => style with {
-        Point = Symbol(pressure, bearing),
+        Point = (pressure, bearing) switch {
+            (BedPressure.Departure, _) => PointStyle.X,
+            (_, true) => PointStyle.Diamond,
+            (BedPressure.Central, _) => PointStyle.RoundDot,
+            (BedPressure.Eccentric or BedPressure.Edge, false) => PointStyle.Circle,
+        },
         Stroke = Some<WidgetPaint>(Ink(pressure)),
         Fill = WidgetStyleSheet.Tint(Ink(pressure), pressure is BedPressure.Central ? 1d : 0d),
         Extent = Some((bearing ? 5.8d : 3.8d) + 3d * strength),
@@ -379,8 +376,8 @@ internal static class ThrustDrawing {
                 ? Readout.Of($"Along-span reactions · Left {PushAt(forces.Forces[0])}  ·  Right {PushAt(forces.Forces[^1])}")
                 : "Trial resultants";
             Readout hint = "Hover a marker · Control for detail";
-            WidgetStyle text = new() { FontSize = Some<Scalar>(font), Weight = Font.FontWeight.Normal, Fill = WidgetStyleSheet.Tint(s_paper, 0d) };
-            WidgetStyle title = text with { Weight = Font.FontWeight.Semibold };
+            WidgetStyle text = new() { FontSize = Some<Scalar>(font), Weight = Rhino.DocObjects.Font.FontWeight.Normal, Fill = WidgetStyleSheet.Tint(s_paper, 0d) };
+            WidgetStyle title = text with { Weight = Rhino.DocObjects.Font.FontWeight.Semibold };
             ColorBinding datum = s_ink.With(new ColorModifier.Mix(s_paper, 0.32d));
             (Seq<Readout> captions, double captionWidth, int captionLines) = s_captions.GetOrAdd((standing, arch.Length, bay, row, theme), _ => {
                 Seq<Readout> words = standing.Beds.Map(bed => Caption(bed, standing, arch, bay, row, theme.Host.Format)).Strict();
@@ -388,12 +385,11 @@ internal static class ThrustDrawing {
             });
             double summaryHeight = Lines(summary).Length * lead;
             double height = size + summaryHeight + (captionLines + 2d) * lead + 7d * gap;
-            double width = Seq(size + 3d * font, captionWidth, Width(hint, text), Width(summary, text), Width(heading, title), Width(support, text)).Max()
+            double width = Enumerable.Max(Seq(size + 3d * font, captionWidth, Width(hint, text), Width(summary, text), Width(heading, title), Width(support, text)))
                 + 4d * gap;
-            return ArchDetail.InViewport(state,
-                viewport => GraphAnchor(viewport, anchor, width, height, gap, row).Match(
-                    Some: site => Plot(site.Origin).In(viewport) + Details([site.Bounds]),
-                    None: Unplaced), Unplaced) + Bearings(standing, arch, scale, font);
+            return ArchDetail.InViewport<Option<Widget>>(state,
+                viewport => GraphAnchor(viewport, anchor, width, height, gap, row).Map(site => Plot(site.Origin).In(viewport) + Details([site.Bounds])),
+                None).IfNone(Unplaced) + Bearings(standing, arch, scale, font);
 
             string[] Lines(Readout words) => words.Written(theme.Host.Format, ScalarScope.Still).Split('\n');
             double Width(Readout words, WidgetStyle style) => Lines(words).Max(line => state.Width(line, font, style));
@@ -459,12 +455,12 @@ internal static class ThrustDrawing {
                 Seq<WidgetPart> words = [
                     Words(heading, margin, top, title, leading: true),
                     Words(ruler, margin + unitWidth / 2d, ruleY - 0.65d * lead, text with { FontSize = Some<Scalar>(font * 0.86d) }),
-                    Words(support, margin, reactions, text with { Weight = Font.FontWeight.Semibold }, leading: true),
+                    Words(support, margin, reactions, text with { Weight = Rhino.DocObjects.Font.FontWeight.Semibold }, leading: true),
                     Words(summary, margin, facts, text, leading: true),
                 ];
                 ViewportPlot focus = new(frame, points.Map((point, index) => new PlotPoint(point, (marks[index], captions[index]))).Strict()) {
                     Picking = new PlotPicking.Targets(),
-                    Caption = (inspected.Bind(captions.At).IfNone(hint),
+                    Caption = (inspected.Bind(index => captions.At(index)).IfNone(hint),
                         caption => Words(caption, margin, focused, text with { Ink = Some<WidgetPaint>(datum) }, leading: true)),
                 };
                 return new Widget(Seq(plate) + (axes + rule + segments + words).Map(part => part with { Frame = frame }))
@@ -497,6 +493,7 @@ internal static class ThrustDrawing {
             Point2d at = viewport.WorldToClient(point);
             return new((float)at.X, (float)at.Y);
         }
+
         SKPoint crown = Screen(arch.Top);
         SKPoint[] contour = [.. arch.Contour.Map(Screen)];
         return dpi is > 0d and < double.PositiveInfinity && contour.Length > 0
@@ -518,7 +515,7 @@ internal static class ThrustDrawing {
             bool center = view.Contains(Bounds(opening)) && InOpening(Bounds(opening));
             Seq<SKPoint> sites = row ? levels + ends : ends + levels;
             Rhino.Geometry.Plane depth = new(arch.Top, viewport.CameraDirection);
-            return (center ? sites.Cons(opening) : sites)
+            return (center ? [opening, .. sites] : sites)
                 .Filter(at => view.Contains(Bounds(at)))
                 .Choose(at => viewport.GetFrustumLine(at.X, at.Y, out Line sight)
                     && Rhino.Geometry.Intersect.Intersection.LinePlane(sight, depth, out double station) && station is >= 0d and <= 1d

@@ -15,7 +15,9 @@ import numpy
 from numpy.typing import NDArray
 from pvlib import spa
 
-from rasm.records import Bearing, Count, Fault, Frozen, Inclination, Outcome, Reason
+from rasm.imaging.files.buffers import Frozen
+from rasm.imaging.geometry.units import Bearing, Inclination
+from rasm.records import Count, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -29,8 +31,8 @@ class Polar(Enum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_DAY: Final = datetime.timedelta(days=1)
-_DAY_SECONDS: Final = _DAY.total_seconds()
+DAY: Final = datetime.timedelta(days=1)
+DAY_SECONDS: Final = DAY.total_seconds()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -137,7 +139,7 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
         """Solves solar noon and horizon crossings, `FAILED` fault on overflow."""
         zone = site.clock
         middle = datetime.datetime.combine(date, datetime.time(12), tzinfo=zone).timestamp()
-        days = (math.floor(middle / _DAY_SECONDS) + numpy.arange(1, -2, -1, dtype=numpy.float64)) * _DAY_SECONDS
+        days = (math.floor(middle / DAY_SECONDS) + numpy.arange(1, -2, -1, dtype=numpy.float64)) * DAY_SECONDS
         transit, sunrise, sunset = spa.transit_sunrise_sunset(days, math.degrees(site.latitude), math.degrees(site.longitude), delta_t=0.0, numthreads=1)
         index = int(numpy.abs(transit - middle).argmin())
         noon_stamp, sunrise_stamp, sunset_stamp = (float(values[index]) for values in (transit, sunrise, sunset))
@@ -175,8 +177,8 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
         seconds = (
             datetime.datetime(year, 1, 1, tzinfo=datetime.UTC).timestamp()
             + datetime.timedelta(hours=1).total_seconds() * numpy.arange(24, dtype=numpy.float64)[:, None]
-            + _DAY_SECONDS * numpy.arange(365 + calendar.isleap(year), dtype=numpy.float64)
-            - site.longitude * _DAY_SECONDS / math.tau
+            + DAY_SECONDS * numpy.arange(365 + calendar.isleap(year), dtype=numpy.float64)
+            - site.longitude * DAY_SECONDS / math.tau
         )
         declination, hour = SunPosition.equatorial(site.longitude, seconds)
         low = max(float(declination.min()), site.latitude - math.pi / 2.0)
@@ -211,7 +213,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
         @catch(exception=OverflowError)
         def stepped() -> tuple[datetime.datetime, ...]:
-            origin = first.astimezone(datetime.UTC) if self.step % _DAY else first
+            origin = first.astimezone(datetime.UTC) if self.step % DAY else first
             return tuple((origin + frame * self.step).astimezone(zone) for frame in range(self.frames))
 
         return stepped().map_error(functools.partial(Fault.of, Reason.FAILED, f"{first} + {self.frames} x {self.step}"))

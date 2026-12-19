@@ -14,7 +14,7 @@ import msgspec
 
 from rasm.records import accumulated, Fault, Outcome, Reason
 
-from ..data.ids.ids import collection_name, Handle, pack_linked_hierarchy, STORES
+from ..data.ids.ids import collection_name, Handle, STORES
 from ..data.rna.descriptors import converted_value, Descriptor, written
 from ..data.rna.paths import parsed_path
 from ..errors import HostReason
@@ -111,7 +111,7 @@ class OverrideResync(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @catch(exception=ValueError)
-def _opened(data: bpy.types.BlendData, path: Path, load: LoadOptions) -> AbstractContextManager[tuple[object, object]]:
+def opened_library(data: bpy.types.BlendData, path: Path, load: LoadOptions) -> AbstractContextManager[tuple[object, object]]:
     """Opens a Blender 5.4 library load context manager."""
     opened: AbstractContextManager[tuple[object, object]] = data.libraries.load(str(path), **load)  # type: ignore[func-returns-value]  # ty: ignore[invalid-assignment]
     return opened
@@ -134,7 +134,7 @@ def sourced[T](
         def entered(opened: AbstractContextManager[tuple[object, object]]) -> tuple[object, object]:
             return loading.enter_context(opened)
 
-        requests = _opened(data, path, load).map_error(unreadable).bind(lambda opened: entered(opened).map_error(unreadable)).map(requested)
+        requests = opened_library(data, path, load).map_error(unreadable).bind(lambda opened: entered(opened).map_error(unreadable)).map(requested)
     return requests.map(lambda held: (held[1], {name: tuple(getattr(held[0], name)) for name in held[2]}))
 
 
@@ -187,11 +187,6 @@ def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcom
     )
 
 
-def linked_packed(root: bpy.types.ID, /) -> Outcome[bpy.types.ID]:
-    """Packs a linked ID and its linked dependency hierarchy into the open file via `bpy.data.pack_linked_ids_hierarchy`."""
-    return pack_linked_hierarchy(root)
-
-
 @overload
 def template_escaped(path: str, /) -> str: ...
 @overload
@@ -213,7 +208,7 @@ def override_made(block: bpy.types.ID, make: Callable[[bpy.types.ID], bpy.types.
     )
 
 
-def _overridden[R](block: bpy.types.ID, call: Callable[[bpy.types.IDOverrideLibrary], R], /) -> Outcome[R]:
+def overridden[R](block: bpy.types.ID, call: Callable[[bpy.types.IDOverrideLibrary], R], /) -> Outcome[R]:
     """Runs an `IDOverrideLibrary` operation on the ID's override."""
     return (
         option
@@ -228,7 +223,7 @@ def override_resynced(
 ) -> Outcome[None]:
     """Rebuilds an ID's override hierarchy through `IDOverrideLibrary.resync`."""
     return (
-        _overridden(block, lambda held: held.resync(scene=scene, view_layer=view_layer.to_optional(), residual_storage=residual_storage.to_optional(), **flags))
+        overridden(block, lambda held: held.resync(scene=scene, view_layer=view_layer.to_optional(), residual_storage=residual_storage.to_optional(), **flags))
         .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, block, member="override_library reference"))
         .map(lambda _: None)
     )
@@ -236,7 +231,7 @@ def override_resynced(
 
 def edits(block: bpy.types.ID) -> Outcome[tuple[Descriptor[bpy.types.Property], ...]]:
     """Returns descriptor per property the ID's library override edits."""
-    return _overridden(block, lambda held: tuple(held.properties)).bind(
+    return overridden(block, lambda held: tuple(held.properties)).bind(
         lambda items: accumulated(parsed_path(item.rna_path).bind(lambda path: Descriptor.resolve(block, path, bpy.types.Property)) for item in items)
     )
 
@@ -252,7 +247,6 @@ __all__ = [
     "edits",
     "inspected",
     "library_listing",
-    "linked_packed",
     "override_made",
     "override_resynced",
     "reloaded",

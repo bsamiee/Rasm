@@ -7743,6 +7743,11 @@ telemetry = [
     { name = "structlog" },
 ]
 
+[package.dev-dependencies]
+test = [
+    { name = "httpx2" },
+]
+
 [[package]]
 name = "rasm-typography"
 version = "0.1.0"

@@ -21,7 +21,10 @@ public sealed record TextField(Bound<string> Value) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Entry;
     public Option<Icon> Icon { get; init; }
     public bool Clears { get; init; }
+    public Option<Bound<TextSelection>> Selection { get; init; }
     public Option<Func<string, IO<Unit>>> Submitted { get; init; }
+    public Option<Func<string, Option<string>, Fin<string>>> Confirm { get; init; }
+    public bool PreserveOnBlur { get; init; }
     internal Option<Func<Option<Error>>> Refusal { get; init; }
 
     // --- [DRAWING]
@@ -38,25 +41,83 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             : Form;
         bool secret = Masked(Value.Domain, Some(form));
         bool search = form == ControlForm.Search;
-        TextRules rules = stated with { Secret = secret };
+        bool multiLine = form == ControlForm.Paragraph || form == ControlForm.Code;
+        TextRules rules = stated with { Secret = secret, Lines = multiLine ? int.Max(2, stated.Lines) : 1 };
+        string currentText = Value.Value.IfNone("");
+        Seq<string> matchingSuggestions = !secret && Value.Settable && !rules.Suggestions.IsEmpty
+            ? rules.Suggestions.Filter(suggestion => currentText.Length is 0
+                || context.Format.Culture.CompareInfo.IndexOf(suggestion, currentText, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0)
+                .Filter(suggestion => !string.Equals(suggestion, currentText, StringComparison.Ordinal))
+                .Take(8).Strict()
+            : [];
+        Option<Part> part = Value.Settable
+            ? Some<Part>(new Part.Enter(Value, rules) {
+                Selection = Selection,
+                Submitted = Submitted,
+                Confirm = Confirm,
+                PreserveOnBlur = PreserveOnBlur || search,
+            })
+            : !secret
+                ? Some<Part>(new Part.Select(Selection.IfNone(() => new Bound<TextSelection>(
+                    new Key.Named("Selection").Under(Value.Key),
+                    Value.Name,
+                    Some(new TextSelection(currentText, 0, 0)),
+                    static _ => unitIO))) { Secret = false })
+                : None;
+        Key clearKey = new Key.Named("Clear").Under(Value.Key);
+        Key suggestKey = new Key.Named("Suggestions").Under(Value.Key);
+        View textNode = new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
+            Key = Value.Key,
+            Role = form == ControlForm.Code ? TypeRole.Code : TypeRole.Body,
+            MaxLines = multiLine ? Some(rules.Lines) : Some(1),
+            Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Behavior = Behavior.None with { Part = part },
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.TextBox,
+                Label = Value.Name,
+                Help = refusal.Map(static error => error.Message) || Value.Help || rules.Placeholder,
+                Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
+                Text = new AccessText {
+                    Editable = Value.Settable,
+                    ReadOnly = !Value.Settable,
+                    MultiLine = multiLine,
+                    Secret = secret,
+                    Placeholder = rules.Placeholder,
+                    MaxLength = rules.Length,
+                    Invalid = refusal.IsSome,
+                },
+                Validation = refusal.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
+            },
+        };
+        Option<View> suggestionPicker = !matchingSuggestions.IsEmpty
+            ? Some<View>(new Opening(
+                new Layers {
+                    Key = suggestKey,
+                    Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] },
+                    Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = Value.Name },
+                },
+                new Lazy<View>(() => new Flex(PhysicalAxis.Vertical, matchingSuggestions.Map((suggestion, index) => (View)new Flex(PhysicalAxis.Horizontal,
+                    new Text(suggestion) { Role = TypeRole.Body, MaxLines = 1 }) {
+                    Key = new Key.Ordinal((uint)index).Under(suggestKey),
+                    Style = new(StyleRole.ListRow),
+                    Behavior = Behavior.None with {
+                        Part = new Part.Press(_ => Value.Write(EditPhase.Commit, suggestion) >> Submitted.Map(submit => submit(suggestion)).IfNone(unitIO)),
+                    },
+                    Spoken = Accessible.Derived with { Role = AccessRole.MenuItem, Label = suggestion },
+                })) {
+                    Style = new(StyleRole.Menu),
+                    Spoken = Accessible.Derived with { Role = AccessRole.Menu, Label = Value.Name },
+                })) {
+                Trigger = new Trigger.Press(),
+            })
+            : None;
         return new Flex(PhysicalAxis.Horizontal,
             (Icon.Map(static icon => (View)new Glyph(icon)) || (search ? Some<View>(new Layers { Style = new(StyleRole.Magnifier) }) : None)).ToSeq()
-            + Seq<View>(new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
-                Key = search ? Some(Value.Key) : None,
-                Role = form == ControlForm.Code ? TypeRole.Code : TypeRole.Body,
-                MaxLines = form == ControlForm.Paragraph || form == ControlForm.Code ? Some(rules.Lines) : Some(1),
-                Placeholder = rules.Placeholder,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(new Part.Enter(Value, rules) { Submitted = Submitted }) : None },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.TextBox,
-                    Label = Value.Name,
-                    Help = refusal.Map(static error => error.Message) || Value.Help || rules.Placeholder,
-                    Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
-                },
-            })
+            + Seq(textNode)
+            + suggestionPicker.ToSeq()
             + ((Clears || search) && Value.Value.Exists(static held => held.Length > 0) && Value.Settable
-                ? Seq(Controls.Form.Dismiss(Value.Write(EditPhase.Commit, "")))
+                ? Seq(Controls.Form.Dismiss(Value.Write(EditPhase.Commit, "")) with { Key = clearKey })
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) {
@@ -67,7 +128,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Behavior = Behavior.None with {
                 Help = refusal.Map<View>(static error => new Text(error.Message)),
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
-                Drop = Value.Settable ? Some(Drop.Of<Transfer.Text>((dropped, _, _) => Value.Write(EditPhase.Commit, dropped.Value))) : None,
+                Drop = Value.Settable ? Some(Drop.Of<Transfer.Text>((dropped, _, _) => Value.Write(EditPhase.Commit, TextEditorState.Normalize(dropped.Value, rules)))) : None,
             },
         };
     }
@@ -116,7 +177,9 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + Seq<View>(new Text(face.Name) { Role = TypeRole.Body, MaxLines = 1 })
             + (Value.Settable
-                ? Seq(Form.Dismiss(Value.Edited(new Edit<Seq<T>>(EditPhase.Commit, held => held.Take(index) + held.Skip(index + 1)))))
+                ? Seq(Form.Dismiss(Value.Edited(new Edit<Seq<T>>(EditPhase.Commit, held => held.Take(index) + held.Skip(index + 1)))) with {
+                    Key = new Key.Named("Remove").Under(new Key.Ordinal((uint)index).Under(Value.Key)),
+                })
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Chip),
@@ -200,6 +263,7 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         return new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
             + picker.Filter(_ => Value.Settable).Map(part => (View)new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Overflow) }) {
+                Key = new Key.Named("Browse").Under(Value.Key),
                 Style = new(StyleRole.Button),
                 Behavior = Behavior.None with { Part = part },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = Value.Name },

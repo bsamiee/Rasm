@@ -1,7 +1,7 @@
-"""Live local queue ownership and commands."""
+"""Live local queue ownership, structured file leases, and loopback supervisor commands."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from contextlib import AbstractContextManager, contextmanager, ExitStack
 from datetime import timedelta
 from enum import auto, StrEnum
 from io import BytesIO
@@ -9,9 +9,10 @@ from pathlib import Path
 import socket
 import socketserver
 from threading import Event, Lock, Thread
-from typing import Annotated, Final, IO, override
+from typing import Annotated, Final, IO, override, Self
 from uuid import UUID, uuid4
 
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import portalocker
@@ -32,8 +33,8 @@ class Request(StrEnum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_ADDRESS: Final = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4))
-_TIMEOUT: Final = 0.5
+ADDRESS: Final = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4))
+TIMEOUT: Final = 0.5
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -48,7 +49,7 @@ class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
         """Sends a request to the owning attempt and reads its acceptance."""
 
         def accepted() -> bool:
-            with socket.create_connection((_ADDRESS, self.port), timeout=_TIMEOUT) as client:
+            with socket.create_connection((ADDRESS, self.port), timeout=TIMEOUT) as client:
                 client.sendall(msgspec.json.encode((self.attempt, request)) + b"\n")
                 return client.recv(1) == b"1"
 
@@ -62,9 +63,51 @@ class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [CODECS] ---------------------------------------------------------------------------
 
-_REQUEST_DECODER: Final = msgspec.json.Decoder(tuple[UUID, Request])
+REQUEST_DECODER: Final = msgspec.json.Decoder(tuple[UUID, Request])
 
 # --- [SERVICES] -------------------------------------------------------------------------
+
+
+class Lease(AbstractContextManager["Lease"]):
+    """Exclusive file lease backed by `portalocker`, holding its descriptor until exit."""
+
+    __slots__ = ("_handle", "acquired", "path")
+
+    def __init__(self, path: Path, handle: IO[bytes], *, acquired: bool) -> None:
+        """Holds the open descriptor and lock state for `path`."""
+        self.path = path
+        self._handle = handle
+        self.acquired = acquired
+
+    @classmethod
+    def open(cls, path: Path, *, flags: portalocker.LockFlags = LOCK_METHOD) -> Outcome[Self]:
+        """Opens `path` and attempts a single lock acquisition without stacked catches or silent swallowing."""
+        handle: IO[bytes] | None = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle = path.open("ab")
+            portalocker.lock(handle, flags)
+            return Ok(cls(path, handle, acquired=True))
+        except portalocker.AlreadyLocked:
+            return Ok(cls(path, handle, acquired=False)) if handle is not None else Error(Fault.of(Reason.FAILED, path, "lock handle absent"))
+        except (OSError, portalocker.LockException) as error:
+            if handle is not None:
+                handle.close()
+            return Error(Fault.of(Reason.FAILED, path, error))
+
+    @override
+    def __enter__(self) -> Self:
+        """Enters the held lease scope."""
+        return self
+
+    @override
+    def __exit__(self, *_: object) -> None:
+        """Unlocks if acquired and closes the underlying file handle."""
+        try:
+            if self.acquired:
+                portalocker.unlock(self._handle)
+        finally:
+            self._handle.close()
 
 
 class QueueControl:
@@ -121,17 +164,17 @@ def listening(control: QueueControl) -> Generator[ControlAddress]:
     attempt = uuid4()
 
     class Handler(socketserver.StreamRequestHandler):
-        timeout = _TIMEOUT
+        timeout = TIMEOUT
 
         @override
         def handle(self) -> None:
             try:
-                matched, request = _REQUEST_DECODER.decode(self.rfile.readline(128))
+                matched, request = REQUEST_DECODER.decode(self.rfile.readline(128))
                 self.wfile.write(b"%d" % (matched == attempt and control.request(request)))
             except (OSError, msgspec.DecodeError):
                 return
 
-    with socketserver.TCPServer((_ADDRESS, 0), Handler) as server, ExitStack() as scope:
+    with socketserver.TCPServer((ADDRESS, 0), Handler) as server, ExitStack() as scope:
         Thread(target=server.serve_forever).start()
         scope.callback(server.shutdown)
         yield ControlAddress(port=server.server_address[1], attempt=attempt)
@@ -142,15 +185,28 @@ def locked(path: Path, *, flags: portalocker.LockFlags = LOCK_METHOD) -> Generat
     """Grants exclusive ownership of a stable file while its descriptor stays open."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("ab") as handle:
-        yield catch(portalocker.lock, exception=portalocker.AlreadyLocked)(handle, flags).is_ok()
+        try:
+            portalocker.lock(handle, flags)
+            acquired = True
+        except portalocker.AlreadyLocked:
+            acquired = False
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                portalocker.unlock(handle)
 
 
 def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, flags: portalocker.LockFlags = LOCK_METHOD) -> Outcome[T]:
-    """Runs an operation while holding its queue's lease."""
-    with ExitStack() as scope:
-        return (
-            catch(catch(lambda: scope.enter_context(locked(path, flags=flags)), exception=OSError), exception=portalocker.LockException)()
-            .map_error(lambda error: Fault.of(Reason.FAILED, path, error))
-            .filter_with(bool, lambda _: Fault.of(Reason.UNMET, path, member="exclusive queue ownership"))
-            .bind(lambda _: operation())
-        )
+    """Runs an operation while holding its queue's exclusive lease, returning `UNMET` on contention without invoking `operation`."""
+    match Lease.open(path, flags=flags):
+        case Error(faults):
+            return Error(faults)
+        case Ok(lease):
+            with lease:
+                return operation() if lease.acquired else Error(Fault.of(Reason.UNMET, path, member="exclusive queue ownership"))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["ControlAddress", "Lease", "QueueControl", "Request", "leased", "listening", "locked"]

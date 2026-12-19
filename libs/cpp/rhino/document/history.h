@@ -25,7 +25,8 @@ typedef enum rhino_history_value_kind : uint32_t {
     rhino_history_value_kind_colors,
     rhino_history_value_kind_strings,
     rhino_history_value_kind_poly_edges,
-    rhino_history_value_kind_subd_edge_chains
+    rhino_history_value_kind_subd_edge_chains,
+    rhino_history_value_kind_obj_refs
 } rhino_history_value_kind;
 
 typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhino_history_action_drag } rhino_history_action;
@@ -69,19 +70,27 @@ typedef struct rhino_history_relation {
     uint8_t reserved;
 } rhino_history_relation;
 
-typedef struct rhino_undo_result {
-    size_t remaining_bytes;
-    int32_t records_removed;
+typedef struct rhino_history_record_info {
+    rhino_uuid command_id;
+    int32_t version;
     uint32_t reserved;
-} rhino_undo_result;
+} rhino_history_record_info;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] rhino_status rhino_history_record_find(uint32_t document, rhino_uuid record, int32_t* table_index);
+
 [[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
+
+[[gnu::nothrow]] rhino_status rhino_history_values_read_at(uint32_t document, int32_t table_index, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
 
 [[gnu::nothrow]] rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation);
+
+[[gnu::nothrow]] rhino_status rhino_history_record_info_read(uint32_t document, rhino_uuid record, rhino_history_record_info* info, rhino_rows antecedents, rhino_rows descendants);
+
+[[gnu::nothrow]] rhino_status rhino_history_record_purge(uint32_t document, rhino_uuid record);
 
 [[gnu::nothrow]] rhino_status rhino_history_breaks_count(rhino_broken_count disposition, int32_t* count);
 
@@ -89,9 +98,7 @@ typedef struct rhino_undo_result {
 
 [[gnu::nothrow]] rhino_status rhino_history_replay(uint32_t document);
 
-[[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry);
-
-[[gnu::nothrow]] rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rhino_undo_result* result);
+[[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry, const void* _Nullable attributes);
 
 #pragma clang assume_nonnull end
 

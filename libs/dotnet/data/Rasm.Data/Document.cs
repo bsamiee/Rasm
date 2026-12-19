@@ -159,12 +159,13 @@ public static class Document {
                 None: () => new DocumentEntry<T>.Missing(key)))));
 
     public static Operation<Revision> Put<T>(string collection, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<int> schemaVersion = default)
-        => Precondition.Change(when, () => codec.Encode(value), (target, content) => target.PutDocument(collection, key, content, schemaVersion, when));
+        => Precondition.Change(when, () => codec.Encode(value), (target, content) => target.PutDocument(collection, key, content, schemaVersion, when), document: true);
 
     public static Operation<Revision> Put(string collection, string key, EncodedBytes content, Option<Precondition> when = default, Option<int> schemaVersion = default)
-        => Precondition.Change<EncodedBytes, Revision>(when, () => content, (target, bytes) => target.PutDocument(collection, key, bytes, schemaVersion, when));
+        => Precondition.Change<EncodedBytes, Revision>(when, () => content, (target, bytes) => target.PutDocument(collection, key, bytes, schemaVersion, when), document: true);
 
-    public static Operation<bool> Delete(string collection, string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.DeleteDocument(collection, key, when));
+    public static Operation<bool> Delete(string collection, string key, Option<Precondition> when = default)
+        => Precondition.Delete(when, target => target.DeleteDocument(collection, key, when), document: true);
 
     public static Operation<Seq<Stored<Unit>>> List(string collection, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ListDocuments(collection, stated));
 
@@ -219,13 +220,16 @@ public static class Document {
                             DocumentEntry<T>.Corrupt { Error: var corrupt }
                                 => IO.fail<Next<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>>(corrupt),
                             DocumentEntry<T>.Missing
-                                => IO.fail<Next<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>>(Fault.Of(DataReason.NotFound, (Collection: collection, ancestor.Key))),
+                                => IO.fail<Next<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>>(
+                                    Fault.Of(DataReason.NotFound, (Collection: collection, ancestor.Key))),
                             DocumentEntry<T>.Decoded { Stored: var remote }
                                 => IO.lift(Merge(ancestor.Value, local, remote.Value, info, keyRules)).Map(outcome => outcome switch {
                                     MergeOutcome<T>.Merged { Value: var merged }
-                                        => Next.Loop<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>((state.Attempt + 1, merged, remote.Revision, remote.SchemaVersion)),
+                                        => Next.Loop<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(
+                                            (state.Attempt + 1, merged, remote.Revision, remote.SchemaVersion)),
                                     MergeOutcome<T>.Conflicted conflict
-                                        => Next.Done<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(new UpdateOutcome<T>.Conflicted(remote, conflict)),
+                                        => Next.Done<(int Attempt, T Candidate, Revision Expected, Option<int> Version), UpdateOutcome<T>>(
+                                            new UpdateOutcome<T>.Conflicted(remote, conflict)),
                                 }),
                         }))).As());
 

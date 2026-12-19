@@ -529,12 +529,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             .Return(grip.Dot.Map(text => fun(() => pipeline.DrawDot(at, text, stroke, Colored(style.Ink, scope).IfNone(Color.White)))()).IfNone(unit));
 
     private static Unit Pathed(DisplayPipeline pipeline, Primitive.Path path, Seq<Point3d> through, Color stroke, int width) {
-        Seq<Point3d> closed = Closed(through, path.Closed);
-        using Curve? curve = path switch {
-            { Degree: > 1, Interpolated: true } => Curve.CreateInterpolatedCurve(closed, path.Degree),
-            { Degree: > 1 } => Curve.CreateControlPointCurve(closed, path.Degree),
-            _ => new PolylineCurve(closed),
-        };
+        using Curve? curve = path.CurveThrough(Closed(through, path.Closed));
         return Optional(curve).Map(held => fun(() => pipeline.DrawCurve(held, stroke, width))()).IfNone(unit)
             .Return(Arrowed(pipeline, path.Start, through.Tail.Head, through.Head, stroke))
             .Return(Arrowed(pipeline, path.End, through.Init.Last, through.Last, stroke));

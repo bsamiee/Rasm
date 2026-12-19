@@ -60,12 +60,11 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
             let neighbors = index.entriesIntersecting(searchRect).filter { !excluded.contains($0.id) }
             func closest(_ positions: (CGRect) -> [CGFloat]) -> (delta: CGFloat, reference: CGFloat, rect: CGRect)? {
                 let moving = positions(bounds)
-                return neighbors.flatMap { entry in
+                let matches: [(delta: CGFloat, reference: CGFloat, rect: CGRect)] = neighbors.flatMap { entry in
                     let candidates = positions(entry.bounds)
-                    return moving.flatMap { source in
-                        candidates.map { target in (delta: target - source, reference: target, rect: entry.bounds) }
-                    }
-                }.filter { abs($0.delta) <= worldTolerance }.min { lhs, rhs in abs(lhs.delta) < abs(rhs.delta) }
+                    return moving.flatMap { source in candidates.map { target in (target - source, target, entry.bounds) } }
+                }
+                return matches.filter { abs($0.delta) <= worldTolerance }.min { lhs, rhs in abs(lhs.delta) < abs(rhs.delta) }
             }
             let bestX = closest { [$0.minX, $0.midX, $0.maxX] }
             let bestY = closest { [$0.minY, $0.midY, $0.maxY] }
@@ -137,7 +136,9 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
             let distance = hypot(projected.x - point.x, projected.y - point.y)
             return id != movingID && distance.isFinite ? (id, target, distance) : nil
         }
-        let captured = targets.near(finiteSearch ? search : nil).lazy.compactMap { candidate($0.id, $0.point) }.filter { $0.distance <= radius }.min { lhs, rhs in (lhs.distance, lhs.id) < (rhs.distance, rhs.id) }
+        let captured = targets.near(finiteSearch ? search : nil).lazy.compactMap { candidate($0.id, $0.point) }.filter { $0.distance <= radius }.min { lhs, rhs in
+            (lhs.distance, lhs.id) < (rhs.distance, rhs.id)
+        }
         let retained = lockedID.flatMap { id in targets.points[id].flatMap { candidate(id, $0) } }.flatMap { entry in entry.distance <= viewportRadii.upperBound ? entry : nil }
         let solution = retained.flatMap { active in captured.map { candidate in candidate.distance + switchingDistance < active.distance ? candidate : active } ?? active } ?? captured
         return solution.map { entry in (entry.id, entry.target) }

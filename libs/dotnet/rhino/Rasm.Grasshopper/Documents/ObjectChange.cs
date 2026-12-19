@@ -87,42 +87,42 @@ public closed record ObjectChange {
 
         DocumentMethods methods = document.Methods;
         return this switch {
-        Removed =>
-            from primary in Fault.Unless(objects.ForAll(member => ReferenceEquals(member.FoundingObject, member)
-                && document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Invalid, objects)
-            from deleted in Fault.Unless(methods.DeleteObjects([.. objects], wires: null, actions) == objects.Count
-                && objects.ForAll(member => !document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Declined, objects)
-            select unit,
-        Cleared => ignore(methods.DeleteObjectData([.. objects], actions)),
-        Activity { Value: var activity } => Conversions.Known(activity).Map(known => known switch {
-            ObjectActivity.Enabled => ignore(methods.EnableObjects([.. objects], actions)),
-            ObjectActivity.Disabled => ignore(methods.DisableObjects([.. objects], actions)),
-        }),
-        Display { Value: var display } => Conversions.Known(display).Map(known => known switch {
-            ObjectDisplay.Visible => ignore(methods.ShowObjects([.. objects], actions)),
-            ObjectDisplay.Hidden => ignore(methods.HideObjects([.. objects], actions)),
-        }),
-        Toggled => ignore(methods.ToggleDisplayObjects([.. objects], actions)),
-        Isolated { Connections: var links } => Fault.Unless((links & ~AllIsolated) is IsolatedWires.None, RhinoReason.Unsupported, links)
-            .Map(_ => Isolate(objects, links, actions)),
-        Coloured { Value: var colour } => ignore(methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions)),
-        Grouped { Name: var name, Colour: var colour } => colour.Traverse(Conversions.Known).As()
-            .Bind(valid => Conversions.Required(methods.GroupObjects([.. objects], name, valid.ToNullable(), actions), subject: name).Map(static _ => unit)),
-        Clustered => methods.CanCreateCluster(objects, out string whyNot)
-            ? Conversions.Required(methods.ClusterObjects([.. objects], actions), subject: objects).Map(static _ => unit)
-            : Fault.Of(RhinoReason.Declined, whyNot),
-        Chained => methods.CanCreateChain(objects, out string whyNot)
-            ? Conversions.Required(methods.ChainObjects([.. objects], actions), subject: objects).Map(static _ => unit)
-            : Fault.Of(RhinoReason.Declined, whyNot),
-        Named { Name: var name } => Each(member => string.Equals(member.UserName, name, StringComparison.Ordinal)
-            ? unit
-            : Record(() => member.UserName = name, new RenameAction(member))),
-        Iconed { Icon: var icon } => Each(member => Record(() => member.ModifyIcon(icon), new ModifyIconAction(member))),
-        Moved { By: var by } =>
-            from valid in Fault.Unless(float.IsFinite(by.Width) && float.IsFinite(by.Height), RhinoReason.Invalid, by)
-                from moved in by.Width == 0f && by.Height == 0f ? Fin.Succ(unit) :
-                    Each(member => Conversions.Required(member.Attributes, subject: member.InstanceId)
-                        .Bind(attributes => Record(() => attributes.Move(by.Width, by.Height), new PivotAction(member))))
+            Removed =>
+                from primary in Fault.Unless(objects.ForAll(member => ReferenceEquals(member.FoundingObject, member)
+                    && document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Invalid, objects)
+                from deleted in Fault.Unless(methods.DeleteObjects([.. objects], wires: null, actions) == objects.Count
+                    && objects.ForAll(member => !document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Declined, objects)
+                select unit,
+            Cleared => ignore(methods.DeleteObjectData([.. objects], actions)),
+            Activity { Value: var activity } => Conversions.Known(activity).Map(known => known switch {
+                ObjectActivity.Enabled => ignore(methods.EnableObjects([.. objects], actions)),
+                ObjectActivity.Disabled => ignore(methods.DisableObjects([.. objects], actions)),
+            }),
+            Display { Value: var display } => Conversions.Known(display).Map(known => known switch {
+                ObjectDisplay.Visible => ignore(methods.ShowObjects([.. objects], actions)),
+                ObjectDisplay.Hidden => ignore(methods.HideObjects([.. objects], actions)),
+            }),
+            Toggled => ignore(methods.ToggleDisplayObjects([.. objects], actions)),
+            Isolated { Connections: var links } => Fault.Unless((links & ~AllIsolated) is IsolatedWires.None, RhinoReason.Unsupported, links)
+                .Map(_ => Isolate(objects, links, actions)),
+            Coloured { Value: var colour } => ignore(methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions)),
+            Grouped { Name: var name, Colour: var colour } => colour.Traverse(Conversions.Known).As()
+                .Bind(valid => Conversions.Required(methods.GroupObjects([.. objects], name, valid.ToNullable(), actions), subject: name).Map(static _ => unit)),
+            Clustered => methods.CanCreateCluster(objects, out string whyNot)
+                ? Conversions.Required(methods.ClusterObjects([.. objects], actions), subject: objects).Map(static _ => unit)
+                : Fault.Of(RhinoReason.Declined, whyNot),
+            Chained => methods.CanCreateChain(objects, out string whyNot)
+                ? Conversions.Required(methods.ChainObjects([.. objects], actions), subject: objects).Map(static _ => unit)
+                : Fault.Of(RhinoReason.Declined, whyNot),
+            Named { Name: var name } => Each(member => string.Equals(member.UserName, name, StringComparison.Ordinal)
+                ? unit
+                : Record(() => member.UserName = name, new RenameAction(member))),
+            Iconed { Icon: var icon } => Each(member => Record(() => member.ModifyIcon(icon), new ModifyIconAction(member))),
+            Moved { By: var offset } =>
+                from valid in Fault.Unless(float.IsFinite(offset.Width) && float.IsFinite(offset.Height), RhinoReason.Invalid, offset)
+                from moved in offset.Width == 0f && offset.Height == 0f ? Fin.Succ(unit) :
+                Each(member => Conversions.Required(member.Attributes, subject: member.InstanceId)
+                    .Bind(attributes => Record(() => attributes.Move(offset.Width, offset.Height), new PivotAction(member))))
                 select unit,
             Resized { To: var size } =>
                 from valid in Fault.Unless(float.IsFinite(size.Width) && float.IsFinite(size.Height) && size.Width >= 0f && size.Height >= 0f,

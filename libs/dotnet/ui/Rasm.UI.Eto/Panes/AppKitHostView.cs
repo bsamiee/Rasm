@@ -52,7 +52,7 @@ internal sealed class AppKitHostView : NSView {
 
     internal bool CanTick => _link.IsSome && Activity != Activity.Hidden;
 
-    internal void Scheduled(bool running) => _link.Iter(link => link.Paused = !running);
+    internal void Scheduled(bool running) => _link.Iter(link => link.Paused = !running || Activity == Activity.Hidden);
 
     [Export(nameof(Ticked) + ":")]
     public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(this, link.TargetTimestamp));
@@ -60,6 +60,7 @@ internal sealed class AppKitHostView : NSView {
     private void Detached() {
         _watched.Iter(static held => held.Dispose());
         _link.Iter(static held => {
+            held.Paused = true;
             held.Invalidate();
             held.Dispose();
         });
@@ -73,12 +74,21 @@ internal sealed class AppKitHostView : NSView {
         _watched = windowed.Map(window => {
             EnvIO scope = EnvIO.New(token: CancellationToken.None);
             NSNotificationCenter center = NSNotificationCenter.DefaultCenter;
-            ignore(AppKitAppearance.Observing(center, NSWindow.DidChangeScreenNotification, _ => {
-                _host.Iter(static host => host.Appeared());
-                Staged();
-            }, window).Run(scope));
+            ignore(Seq(NSWindow.DidChangeScreenNotification, NSWindow.DidChangeScreenProfileNotification)
+                .Traverse(name => AppKitAppearance.Observing(center, name, _ => {
+                    _ = AppKitAppearance.Invalidate();
+                    _host.Iter(host => {
+                        ignore(host.DisplayChanged(this));
+                        ignore(host.Appeared());
+                        ignore(host.Staged());
+                    });
+                }, window)).As().Run(scope));
+            ignore(AppKitAppearance.Observing(center, NSWindow.DidChangeBackingPropertiesNotification, _ => _host.Iter(host => {
+                ignore(host.DisplayChanged(this));
+                ignore(host.Staged());
+            }), window).Run(scope));
             ignore(Seq(NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification, NSWindow.DidMiniaturizeNotification,
-                NSWindow.DidDeminiaturizeNotification, NSWindow.DidChangeBackingPropertiesNotification, s_occluded)
+                NSWindow.DidDeminiaturizeNotification, NSWindow.DidEndLiveResizeNotification, s_occluded)
                 .Traverse(name => AppKitAppearance.Observing(center, name, _ => Staged(), window)).As().Run(scope));
             return scope;
         });
@@ -88,7 +98,8 @@ internal sealed class AppKitHostView : NSView {
             link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
             return link;
         });
-        Staged();
+        _host.Iter(host => ignore(host.DisplayChanged(this)));
+        ignore(Staged());
     }
 
     // --- [ACTIVITY]
@@ -101,20 +112,22 @@ internal sealed class AppKitHostView : NSView {
 
     public override void ViewDidHide() {
         base.ViewDidHide();
-        Staged();
+        Scheduled(running: false);
+        ignore(Staged());
     }
 
     public override void ViewDidUnhide() {
         base.ViewDidUnhide();
-        Staged();
+        ignore(Staged());
     }
 
     public override void ViewDidChangeEffectiveAppearance() {
         base.ViewDidChangeEffectiveAppearance();
-        _host.Iter(static host => host.Appeared());
+        _ = AppKitAppearance.Invalidate();
+        _host.Iter(static host => ignore(host.Appeared()));
     }
 
-    private Unit Staged() => _host.Iter(static host => host.Staged());
+    private Unit Staged() => _host.Iter(static host => ignore(host.Staged()));
 
     // --- [INPUT]
 
@@ -131,11 +144,9 @@ internal sealed class AppKitHostView : NSView {
         NSView? Tested() {
             CGPoint local = Content.ConvertPointFromView(aPoint, Superview);
             return Content.Bounds.Contains(local)
-                ? Content.Subviews.Reverse().Select(root => root switch {
-                    AppKitPaneView pane => pane.Hit(Content, local, needed),
-                    NSGlassEffectView { ContentView: AppKitPaneView pane } => pane.Hit(Content, local, needed),
-                    _ => null,
-                }).FirstOrDefault(static found => found is not null)
+                ? Content.Subviews.Reverse()
+                    .Select(root => AppKitBackdrop.ContentOf(root).Map(pane => pane.Hit(Content, local, needed)).ValueUnsafe())
+                    .FirstOrDefault(static found => found is not null)
                 : null;
         }
 
@@ -149,7 +160,7 @@ internal sealed class AppKitHostView : NSView {
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        when(disposing, IO.lift(Detached)).As().Run();
+        if (disposing) Detached();
         base.Dispose(disposing);
     }
 }

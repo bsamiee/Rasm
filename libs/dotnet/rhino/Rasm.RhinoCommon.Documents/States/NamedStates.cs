@@ -60,6 +60,8 @@ public sealed record NamedEntry(NamedTable Table, string Name, Option<Guid> Id) 
 
 public abstract record NamedState(NamedTable Table, StateName Name) {
     protected internal abstract IO<NamedWrite> Save(RhinoDoc doc);
+
+    protected internal virtual IO<bool> Matches(RhinoDoc doc, NamedEntry entry) => IO.pure(value: false);
 }
 
 public abstract record NamedRestore(NamedTable Table, StateName Name) {
@@ -129,18 +131,37 @@ public sealed record NamedChange {
     // --- [PLANNING]
 
     public static Fin<Seq<NamedChange>> Plan(Seq<NamedEntry> held, Seq<NamedState> desired, Seq<NamedTable> prune)
+        => Plan(held, desired, prune, static (_, _) => false);
+
+    public static Fin<Seq<NamedChange>> Plan(Seq<NamedEntry> held, Seq<NamedState> desired, Seq<NamedTable> prune, Func<NamedEntry, NamedState, bool> unchanged)
+        => Planned(held, desired, prune).Map(plans => plans.Choose(step => step switch {
+            RowPlan<NamedEntry, NamedState>.Create { Spec: var spec } => Some(Save(spec)),
+            RowPlan<NamedEntry, NamedState>.Change { Row: var row, Spec: var spec } => unchanged(row, spec) ? Option<NamedChange>.None : Some(Save(spec)),
+            RowPlan<NamedEntry, NamedState>.Remove { Row: var row } => Some(Delete(row)),
+            RowPlan<NamedEntry, NamedState>.Order => Option<NamedChange>.None,
+        }).Strict());
+
+    public static IO<Seq<NamedChange>> Plan(RhinoDoc doc, Seq<NamedState> desired, Seq<NamedTable> prune) {
+        Seq<NamedTable> tables = (desired.Map(static state => state.Table) + prune).Distinct().Strict();
+        return (from held in NamedStates.Read(doc, tables)
+                from steps in IO.lift(() => Planned(held, desired, prune))
+                from resolved in steps.MapM(step => step switch {
+                    RowPlan<NamedEntry, NamedState>.Create { Spec: var spec } => IO.pure(Some(Save(spec))),
+                    RowPlan<NamedEntry, NamedState>.Change { Row: var row, Spec: var spec } => spec.Matches(doc, row).Map(same => same ? Option<NamedChange>.None : Some(Save(spec))),
+                    RowPlan<NamedEntry, NamedState>.Remove { Row: var row } => IO.pure(Some(Delete(row))),
+                    RowPlan<NamedEntry, NamedState>.Order => IO.pure(Option<NamedChange>.None),
+                })
+                select resolved.Choose(identity).Strict()).OnMainThread;
+    }
+
+    private static Fin<Seq<RowPlan<NamedEntry, NamedState>>> Planned(Seq<NamedEntry> held, Seq<NamedState> desired, Seq<NamedTable> prune)
         => map((held.ToLookup(static entry => entry.Table), desired.ToLookup(static state => state.Table)), (entries, states) =>
             toSeq(states.Select(static rows => rows.Key).Union(entries.Select(static rows => rows.Key)))
                 .Traverse(table => RowPlan.Of(
                     toSeq(entries[table]), toSeq(states[table]), static entry => entry.Name, static state => (string)state.Name, table.Comparer,
                     Conversions.Present(prune.Exists(pruned => pruned == table), Prune.Delete)))
                 .As()
-                .Map(static plans => plans.Flatten().Choose(static step => step switch {
-                    RowPlan<NamedEntry, NamedState>.Create { Spec: var spec } => Some(Save(spec)),
-                    RowPlan<NamedEntry, NamedState>.Change { Spec: var spec } => Some(Save(spec)),
-                    RowPlan<NamedEntry, NamedState>.Remove { Row: var row } => Some(Delete(row)),
-                    RowPlan<NamedEntry, NamedState>.Order => Option<NamedChange>.None,
-                }).Strict()));
+                .Map(static plans => plans.Flatten().Strict()));
 }
 
 public sealed record NamedEvent(Option<NamedEntry> Before, Option<NamedEntry> After) {
@@ -176,6 +197,9 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
     protected internal virtual IO<Unit> Delete(File3dm file, NamedEntry entry) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Table: this, entry.Name)));
 
     protected internal abstract IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport);
+
+    protected internal virtual IO<DocumentHold> Hold(RhinoDoc doc, HoldScope scope)
+        => Hold(doc, scope.Viewports.Bind(static viewports => viewports.Head)).Map(static write => new DocumentHold(write.Revert, write.Release));
 
     protected internal virtual Fin<Unit> Accepted(StateName entry) => unit;
 
@@ -351,9 +375,19 @@ public static class NamedStates {
     // --- [HOLDS]
 
     public static IO<T> Held<T>(RhinoDoc doc, Seq<NamedTable> tables, IO<T> body, Option<Guid> viewport = default)
-        => IO.env.Bind(scope => NamedWrite.Sequence(tables.Distinct(), table => table.Hold(doc, viewport))
-            .Bind(held => body.Scoped(Some(scope)).Ensuring(held.Undone))
-            .Uninterrupted).Bracket().OnMainThread;
+        => Held(doc, tables, new HoldScope(viewport.Map(static id => Seq(id))), body);
+
+    public static IO<T> Held<T>(RhinoDoc doc, Seq<NamedTable> tables, HoldScope scope, IO<T> body)
+        => DocumentHold.Run(
+                doc,
+                scope,
+                IO.env.Bind(env => tables.Distinct().FoldM(DocumentHold.Empty, (held, table) => table.Hold(doc, scope).Scoped(Some(env))
+                        .Catch(error => Calls.Each(Seq(held.Revert, held.Release)).Map(unit)
+                            .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<DocumentHold>(error))
+                        .As().Map(held.Combine))
+                    .Uninterrupted),
+                body)
+            .OnMainThread;
 
     // --- [EXCHANGE]
 
@@ -361,10 +395,22 @@ public static class NamedStates {
         => IO.lift(() => toSeq(entries.GroupBy(static entry => entry.Table))
                 .Traverse(static held => held.Key.Supported(held.Key.Archive).Map(archive => (Archive: archive, Entries: toSeq(held))))
                 .As())
-            .Bind(rows => (from archive in use(static () => new File3dm())
-                           from units in IO.lift(() => archive.Settings.ModelUnitSystem = doc.ModelUnitSystem)
-                           from archived in rows.MapM(row => row.Archive(doc, row.Entries, archive))
-                           from written in Archives.Write(archive, path)
-                           select unit).Bracket())
-            .OnMainThread;
+            .Bind(rows => use(static () => new File3dm()).Bind(archive =>
+                    (IO.lift(() => {
+                            archive.Settings.ModelUnits = doc.ModelUnits;
+                            archive.Settings.PageUnits = doc.PageUnits;
+                            archive.Settings.ModelAbsoluteTolerance = doc.ModelAbsoluteTolerance;
+                            archive.Settings.ModelRelativeTolerance = doc.ModelRelativeTolerance;
+                            archive.Settings.ModelAngleToleranceRadians = doc.ModelAngleToleranceRadians;
+                            archive.Settings.ModelDistanceDisplayMode = doc.ModelDistanceDisplayMode;
+                            archive.Settings.ModelDistanceDisplayPrecision = doc.ModelDistanceDisplayPrecision;
+                            archive.Settings.PageAbsoluteTolerance = doc.PageAbsoluteTolerance;
+                            archive.Settings.PageRelativeTolerance = doc.PageRelativeTolerance;
+                            archive.Settings.PageAngleToleranceRadians = doc.PageAngleToleranceRadians;
+                            archive.Settings.PageDistanceDisplayMode = doc.PageDistanceDisplayMode;
+                            archive.Settings.PageDistanceDisplayPrecision = doc.PageDistanceDisplayPrecision;
+                        })
+                        >> rows.MapM(row => row.Archive(doc, row.Entries, archive))).OnMainThread
+                    >> IO.liftAsync(env => Task.Run(() => Archives.Write(archive, path).RunAsync(env).AsTask(), env.Token)))
+                .Bracket());
 }

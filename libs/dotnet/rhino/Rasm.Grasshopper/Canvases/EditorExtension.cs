@@ -28,7 +28,7 @@ public closed record EditorExtension {
     private sealed record PanelCommands(Seq<CanvasCommand> Items);
 
     public static IO<Unit> Attach(Editor editor, params Seq<EditorExtension> extensions)
-        => (from commands in IO.lift(() => Registered(editor, toSeq(extensions.OfType<Commands>()).Bind(static group => group.Items).Strict())).Flatten()
+        => (from commands in IO.lift(() => Registered(editor, toSeq(extensions.OfType<Commands>()).Bind(static batch => batch.Items).Strict())).Flatten()
             from attached in toSeq(extensions.OfType<Attached>()).MapM(extension => extension.Body(editor))
             select unit).BracketFail().OnMainThread;
 
@@ -85,9 +85,9 @@ public closed record EditorExtension {
 
     private static IO<Unit> Appended(Canvas canvas, InputPanel panel, CanvasCommand command, SelectionResult pick)
         => command.Action switch {
-        CanvasAction.Group group => (
-            from category in Scopes.Acquired(IO.lift(() => panel.BeginCategory(command.Nomen.Name)))
-            from buttons in group.Commands.MapM(child => Appended(canvas, panel, child.Under(command), pick))
+            CanvasAction.Group categoryAction => (
+                from category in Scopes.Acquired(IO.lift(() => panel.BeginCategory(command.Nomen.Name)))
+                from buttons in categoryAction.Commands.MapM(child => Appended(canvas, panel, child.Under(command), pick))
                 select unit).Bracket(),
             CanvasAction.Choice choice =>
                 from checkedAt in choice.Checked.Read
@@ -118,99 +118,99 @@ public closed record EditorExtension {
                 })).Map(unit),
         };
 
-private static CanvasCommand Selected(CanvasCommand command, CanvasAction.Choice choice, int index, bool active)
-    => command with { Action = new CanvasAction.Run(_ => when(active, choice.Checked.Read.Bind(current => when(!current(index), choice.Items[index].Select).As())).As()) };
+    private static CanvasCommand Selected(CanvasCommand command, CanvasAction.Choice choice, int index, bool active)
+        => command with { Action = new CanvasAction.Run(_ => when(active, choice.Checked.Read.Bind(current => when(!current(index), choice.Items[index].Select).As())).As()) };
 
-private static IconTextStyle Styled(CanvasCommand command) => command.Icon.IsSome ? IconTextStyle.Both : IconTextStyle.Text;
+    private static IconTextStyle Styled(CanvasCommand command) => command.Icon.IsSome ? IconTextStyle.Both : IconTextStyle.Text;
 
-private static bool HasContext(CanvasCommand command)
-    => command.Places.Exists(static place => place is CommandPlace.Context)
-        || command.Action is CanvasAction.Group group && group.Commands.Exists(HasContext);
+    private static bool HasContext(CanvasCommand command)
+        => command.Places.Exists(static place => place is CommandPlace.Context)
+            || command.Action is CanvasAction.Group group && group.Commands.Exists(HasContext);
 
-private static Option<CanvasCommand> Placed(CanvasCommand command, Func<CommandPlace, bool> include, bool inherited = false) {
-    bool present = command.Places.IsEmpty ? inherited : command.Places.Exists(include);
-    return command.Action switch {
-        CanvasAction.Group group => group.Commands.Choose(child => Placed(child, include, present)).Strict() switch {
-            [] => None,
-            var children => Some(command with { Action = new CanvasAction.Group(children) }),
-        },
-        _ => Conversions.Present(present, command),
-    };
-}
-
-private static Seq<CanvasCommand> Shortcuts(CanvasCommand command, Seq<CommandPlace> inherited = default) {
-    Seq<CommandPlace> places = command.Places.IsEmpty ? inherited : command.Places;
-    return command.Action switch {
-        CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(child.Under(command), places)),
-        CanvasAction.Choice => [],
-        CanvasAction.Run or CanvasAction.Edit or CanvasAction.Picked or CanvasAction.Toggle
-            => command.Shortcut is Keys.None || (command.Action is not CanvasAction.Picked && places.Exists(static place => place is CommandPlace.Menu))
-                ? [] : [command with { Places = places }],
-    };
-}
-
-private static IO<Unit> Keyed(Canvas canvas, IEnumerable<CanvasCommand> commands, KeyEventArgs args) {
-    Lazy<Option<SelectionResult>> hovered = new(() => Hovered(canvas));
-    return toSeq(commands).Choose(command => Targeted(command, hovered).Filter(pick => command.Available(canvas, pick)).Map(pick => (Command: command, Pick: pick))).Head
-        .Traverse(chosen => IO.lift(() => args.Handled = true) >> IO.lift(() => chosen.Command.Execute(canvas, chosen.Pick))).As().Map(unit);
-}
-
-private static Option<Option<SelectionResult>> Targeted(CanvasCommand command, Lazy<Option<SelectionResult>> hovered)
-    => (command.Action, command.Places.Exists(static place => place is CommandPlace.Context)) switch {
-        (_, true) => hovered.Value.Filter(hit => command.Places.Exists(place => Matches(place, hit))).Map(static hit => Some(hit)),
-        (CanvasAction.Picked, false) => Some(hovered.Value.Filter(static hit => hit.Kind is not Pick.None)),
-        _ => Some(Option<SelectionResult>.None),
-    };
-
-private static Option<SelectionResult> Hovered(Canvas canvas) {
-    PointF point = canvas.PointFromScreen(Mouse.Position);
-    return Conversions.Present(new RectangleF(canvas.Size).Contains(point), point).Bind(inside => Picked(canvas, inside));
-}
-
-private static IO<Unit> Menued(Editor editor, Canvas canvas, Seq<CanvasCommand> commands)
-    => from host in IO.lift(() => Conversions.Cast<EditorMainMenu>(editor.Menu))
-       from name in IO.lift(static () => Session.PlugIn.Map(static plugIn => new Nomen(plugIn.Name, plugIn.Description))
-           | Session.Assembly.Bind(static assembly => Conversions.Required(assembly.GetName().Name)).Map(static name => new Nomen(name, name)))
-       from changed in IO.lift(static () => Atom(value: false))
-       let refresh = HostEvent.Of(changed).Signal()
-       from menu in Scopes.Acquired(IO.lift(() => new SubMenuItem { Text = name.Name, ToolTip = name.Info }))
-       from items in Scopes.Acquired(commands.MapM(command => command.Items(canvas, None, Some(menu), Some(refresh))).Map(static rows => rows.Flatten().Strict()))
-       from added in IO.lift(() => menu.Items.AddRange(items))
-       from placed in Scopes.Acquired(
-           IO.lift(() => host.Items.Insert(Conversions.Present(host.Items.IndexOf(host.Help)).IfNone(host.Items.Count), menu)),
-           _ => IO.lift(() => host.Items.Remove(menu)).Map(unit))
-       let publish = changed.SwapIO(static before => !before).Map(unit)
-       from switched in CanvasEvents.DocumentChanged(canvas).Within(_ => publish)
-       from watched in CanvasEvents.InDocument(canvas, document => CanvasEvents.ModelChanged(canvas, document).PerTurn().Within(_ => publish))
-       select unit;
-
-private static IO<Unit> Contextual(Canvas canvas, Seq<CanvasCommand> commands, PopulateContextMenuEventArgs args)
-    => from found in IO.lift(() => Picked(canvas, args.MouseEvent.Location).Filter(hit => hit.Kind switch {
-        Pick.ForegroundObject or Pick.BackgroundObject => !canvas.AllowedActions.AllowObjectMenu,
-        _ => !canvas.AllowedActions.AllowObjectMenu || hit.Document.Objects.Find(hit.ObjectUnderPick) is null,
-    }))
-       from items in found.Traverse(pick => commands.Choose(command => Placed(command, place => Matches(place, pick)))
-           .MapM(command => command.Items(canvas, Some(pick), None)).Map(static nested => nested.Flatten().Strict())).As()
-       from added in items.Filter(static held => !held.IsEmpty).Traverse(held =>
-           from separated in when(args.IsMenu, IO.lift(() => args.Menu.AddSeparator()).Map(unit)).As()
-           from listed in IO.lift(() => args.Menu.Items.AddRange(held))
-           from closing in IO.lift(() => Discarded(args.Menu, held))
-           select unit).As()
-       select unit;
-
-private static Unit Discarded(ContextMenu menu, Seq<MenuItem> items) {
-    void Closed(object? sender, EventArgs args) {
-        menu.Closed -= Closed;
-        Application.Instance.AsyncInvoke(() => items.Iter(item => menu.Items.Remove(item)).Return(items.Iter(static item => item.Dispose())));
+    private static Option<CanvasCommand> Placed(CanvasCommand command, Func<CommandPlace, bool> include, bool inherited = false) {
+        bool present = command.Places.IsEmpty ? inherited : command.Places.Exists(include);
+        return command.Action switch {
+            CanvasAction.Group group => group.Commands.Choose(child => Placed(child, include, present)).Strict() switch {
+                [] => None,
+                var children => Some(command with { Action = new CanvasAction.Group(children) }),
+            },
+            _ => Conversions.Present(present, command),
+        };
     }
-    menu.Closed += Closed;
-    return unit;
-}
 
-private static bool Matches(CommandPlace place, SelectionResult pick)
-    => place is CommandPlace.Context context && context.Kind == pick.Kind && context.Shown(pick);
+    private static Seq<CanvasCommand> Shortcuts(CanvasCommand command, Seq<CommandPlace> inherited = default) {
+        Seq<CommandPlace> places = command.Places.IsEmpty ? inherited : command.Places;
+        return command.Action switch {
+            CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(child.Under(command), places)),
+            CanvasAction.Choice => [],
+            CanvasAction.Run or CanvasAction.Edit or CanvasAction.Picked or CanvasAction.Toggle
+                => command.Shortcut is Keys.None || (command.Action is not CanvasAction.Picked && places.Exists(static place => place is CommandPlace.Menu))
+                    ? [] : [command with { Places = places }],
+        };
+    }
 
-private static Option<SelectionResult> Picked(Canvas canvas, PointF control)
-    => Optional(canvas.Document).Map(_ => canvas.ResolvePick(canvas.Map(control, CoordinateSystem.Control, CoordinateSystem.Content),
-        includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true));
+    private static IO<Unit> Keyed(Canvas canvas, IEnumerable<CanvasCommand> commands, KeyEventArgs args) {
+        Lazy<Option<SelectionResult>> hovered = new(() => Hovered(canvas));
+        return toSeq(commands).Choose(command => Targeted(command, hovered).Filter(pick => command.Available(canvas, pick)).Map(pick => (Command: command, Pick: pick))).Head
+            .Traverse(chosen => IO.lift(() => args.Handled = true) >> IO.lift(() => chosen.Command.Execute(canvas, chosen.Pick))).As().Map(unit);
+    }
+
+    private static Option<Option<SelectionResult>> Targeted(CanvasCommand command, Lazy<Option<SelectionResult>> hovered)
+        => (command.Action, command.Places.Exists(static place => place is CommandPlace.Context)) switch {
+            (_, true) => hovered.Value.Filter(hit => command.Places.Exists(place => Matches(place, hit))).Map(static hit => Some(hit)),
+            (CanvasAction.Picked, false) => Some(hovered.Value.Filter(static hit => hit.Kind is not Pick.None)),
+            _ => Some(Option<SelectionResult>.None),
+        };
+
+    private static Option<SelectionResult> Hovered(Canvas canvas) {
+        PointF point = canvas.PointFromScreen(Mouse.Position);
+        return Conversions.Present(new RectangleF(canvas.Size).Contains(point), point).Bind(inside => Picked(canvas, inside));
+    }
+
+    private static IO<Unit> Menued(Editor editor, Canvas canvas, Seq<CanvasCommand> commands)
+        => from host in IO.lift(() => Conversions.Cast<EditorMainMenu>(editor.Menu))
+           from name in IO.lift(static () => Session.PlugIn.Map(static plugIn => new Nomen(plugIn.Name, plugIn.Description))
+               | Session.Assembly.Bind(static assembly => Conversions.Required(assembly.GetName().Name)).Map(static name => new Nomen(name, name)))
+           from changed in IO.lift(static () => Atom(value: false))
+           let refresh = HostEvent.Of(changed).Signal()
+           from menu in Scopes.Acquired(IO.lift(() => new SubMenuItem { Text = name.Name, ToolTip = name.Info }))
+           from items in Scopes.Acquired(commands.MapM(command => command.Items(canvas, None, Some(menu), Some(refresh))).Map(static rows => rows.Flatten().Strict()))
+           from added in IO.lift(() => menu.Items.AddRange(items))
+           from placed in Scopes.Acquired(
+               IO.lift(() => host.Items.Insert(Conversions.Present(host.Items.IndexOf(host.Help)).IfNone(host.Items.Count), menu)),
+               _ => IO.lift(() => host.Items.Remove(menu)).Map(unit))
+           let publish = changed.SwapIO(static before => !before).Map(unit)
+           from switched in CanvasEvents.DocumentChanged(canvas).Within(_ => publish)
+           from watched in CanvasEvents.InDocument(canvas, document => CanvasEvents.ModelChanged(canvas, document).PerTurn().Within(_ => publish))
+           select unit;
+
+    private static IO<Unit> Contextual(Canvas canvas, Seq<CanvasCommand> commands, PopulateContextMenuEventArgs args)
+        => from found in IO.lift(() => Picked(canvas, args.MouseEvent.Location).Filter(hit => hit.Kind switch {
+            Pick.ForegroundObject or Pick.BackgroundObject => !canvas.AllowedActions.AllowObjectMenu,
+            _ => !canvas.AllowedActions.AllowObjectMenu || hit.Document.Objects.Find(hit.ObjectUnderPick) is null,
+        }))
+           from items in found.Traverse(pick => commands.Choose(command => Placed(command, place => Matches(place, pick)))
+               .MapM(command => command.Items(canvas, Some(pick), None)).Map(static nested => nested.Flatten().Strict())).As()
+           from added in items.Filter(static held => !held.IsEmpty).Traverse(held =>
+               from separated in when(args.IsMenu, IO.lift(() => args.Menu.AddSeparator()).Map(unit)).As()
+               from listed in IO.lift(() => args.Menu.Items.AddRange(held))
+               from closing in IO.lift(() => Discarded(args.Menu, held))
+               select unit).As()
+           select unit;
+
+    private static Unit Discarded(ContextMenu menu, Seq<MenuItem> items) {
+        void Closed(object? sender, EventArgs args) {
+            menu.Closed -= Closed;
+            Application.Instance.AsyncInvoke(() => items.Iter(item => menu.Items.Remove(item)).Return(items.Iter(static item => item.Dispose())));
+        }
+        menu.Closed += Closed;
+        return unit;
+    }
+
+    private static bool Matches(CommandPlace place, SelectionResult pick)
+        => place is CommandPlace.Context context && context.Kind == pick.Kind && context.Shown(pick);
+
+    private static Option<SelectionResult> Picked(Canvas canvas, PointF control)
+        => Optional(canvas.Document).Map(_ => canvas.ResolvePick(canvas.Map(control, CoordinateSystem.Control, CoordinateSystem.Content),
+            includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true));
 }

@@ -179,7 +179,9 @@ public sealed class StoreSchema {
                             .Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
                         || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
                     .Map(static closing => StoreCodec.Closed<Func<MappingSchema, MappingSchema>>(closing.Family, closing.Arguments))
-                    .Fold(new MappingSchema(), static (mapping, register) => register(mapping))),
+                    .Fold(
+                        new MappingSchema("schema:" + Guid.NewGuid().ToString("N")),
+                        static (mapping, register) => register(mapping))),
                 static (fluent, entry) => entry.Mapped(fluent))
             .Build()
             .MappingSchema));
@@ -264,7 +266,7 @@ public sealed class StoreSchema {
                 .Traverse(step => Optional(mapping.GetConvertExpression(step.First, step.Second)))
                 .As()
                 .Bind(static steps => steps.Head.Map(first => steps.Tail.Fold(first, static (joined, step) =>
-                    Expression.Lambda(step.Body.Replace(step.Parameters[0], joined.Body), joined.Parameters))));
+                    Expression.Lambda(step.GetBody(joined.Body), joined.Parameters))));
     }
 
     private abstract record Entry {
@@ -302,6 +304,20 @@ public static class StoreMapping {
     private static readonly MethodInfo s_stored = StoreCodec.Family(ColumnSql.Stored<object?, object?>);
     private static readonly MethodInfo s_isNull = StoreCodec.Family(ColumnSql.IsNull<object?>);
     private static readonly MethodInfo s_isNotNull = StoreCodec.Family(ColumnSql.IsNotNull<object?>);
+    private static readonly MethodInfo s_greaterThan = StoreCodec.Family(ColumnSql.GreaterThan<object?, object?>);
+    private static readonly MethodInfo s_lessThan = StoreCodec.Family(ColumnSql.LessThan<object?, object?>);
+
+    public static Expression<Func<TRow, TResult>> Compose<TRow, TValue, TResult>(Expression<Func<TRow, TValue>> selector, Expression<Func<TValue, TResult>> apply) where TRow : class
+        => Expression.Lambda<Func<TRow, TResult>>(apply.GetBody(selector.Body), selector.Parameters);
+
+    public static Expression<Func<TRow, TResult>> Project<TRow, TValue, TResult>(Expression<Func<TRow, TValue>> selector, Expression<Func<TRow, TValue, TResult>> combine) where TRow : class
+        => Expression.Lambda<Func<TRow, TResult>>(combine.GetBody(selector.Parameters[0], selector.Body), selector.Parameters);
+
+    public static Expression<Func<TRow, TResult>> Project<TRow, TFirst, TSecond, TResult>(Expression<Func<TRow, TFirst>> first, Expression<Func<TRow, TSecond>> second,
+        Expression<Func<TFirst, TSecond, TResult>> combine) where TRow : class {
+        ParameterExpression row = first.Parameters[0];
+        return Expression.Lambda<Func<TRow, TResult>>(combine.GetBody(first.Body, second.GetBody(row)), row);
+    }
 
     extension(ColumnDescriptor column) {
         internal bool IsText
@@ -315,9 +331,7 @@ public static class StoreMapping {
 
         public Expression<Func<TRow, bool>> IsNotNull<TRow>() where TRow : class {
             ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
-            return Expression.Lambda<Func<TRow, bool>>(
-                Expression.Call(s_isNotNull.MakeGenericMethod(column.MemberType), Expression.MakeMemberAccess(row, column.MemberInfo)),
-                row);
+            return Expression.Lambda<Func<TRow, bool>>(IsNotNull(Expression.MakeMemberAccess(row, column.MemberInfo)), row);
         }
     }
 
@@ -346,6 +360,12 @@ public static class StoreMapping {
 
     internal static Expression IsNull(MemberExpression access) => Expression.Call(s_isNull.MakeGenericMethod(access.Type), access);
 
+    internal static Expression IsNotNull(MemberExpression access) => Expression.Call(s_isNotNull.MakeGenericMethod(access.Type), access);
+
+    internal static Expression GreaterThan(Expression left, Expression right) => Expression.Call(s_greaterThan.MakeGenericMethod(left.Type, right.Type), left, right);
+
+    internal static Expression LessThan(Expression left, Expression right) => Expression.Call(s_lessThan.MakeGenericMethod(left.Type, right.Type), left, right);
+
     private static Expression Read<TValue>(MemberExpression access, ColumnDescriptor column)
         => column.MemberType == typeof(TValue) && column.ValueConverter is null
             ? access
@@ -358,6 +378,12 @@ file static class ColumnSql {
 
     [Sql.Expression("{0} IS NOT NULL", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
     internal static bool IsNotNull<TValue>(TValue value) => throw new ServerSideOnlyException(nameof(IsNotNull));
+
+    [Sql.Expression("{0} > {1}", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
+    internal static bool GreaterThan<TLeft, TRight>(TLeft left, TRight right) => throw new ServerSideOnlyException(nameof(GreaterThan));
+
+    [Sql.Expression("{0} < {1}", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
+    internal static bool LessThan<TLeft, TRight>(TLeft left, TRight right) => throw new ServerSideOnlyException(nameof(LessThan));
 
     [Sql.Expression("({0})", ServerSideOnly = true, IgnoreGenericParameters = true, IsNullable = Sql.IsNullableType.IfAnyParameterNullable)]
     internal static TOut Stored<TIn, TOut>(TIn value) => throw new ServerSideOnlyException(nameof(Stored));

@@ -120,7 +120,7 @@ public sealed record MeshField {
 
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<Option<double>> samples)
         => (Counted(mesh, space, samples.Count),
-                toSeq(samples.Index().Where(static row => row.Item.Exists(static value => !double.IsFinite(value)))).Strict() switch {
+                toSeq(samples.Index().Where(static row => row.Item.Exists(static value => !RhinoMath.IsValidDouble(value)))).Strict() switch {
                     [] => (Fin<Seq<double>>)samples.Map(static sample => sample.IfNone(double.NaN)).Strict(),
                     var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item.IfNone(double.NaN), row.Index))),
                 })
@@ -132,7 +132,7 @@ public sealed record MeshField {
     }
 
     private static Fin<Unit> Finite(Seq<double> values)
-        => toSeq(values.Index().Where(static row => !double.IsFinite(row.Item))).Strict() switch {
+        => toSeq(values.Index().Where(static row => !RhinoMath.IsValidDouble(row.Item))).Strict() switch {
             [] => unit,
             var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item, row.Index))),
         };

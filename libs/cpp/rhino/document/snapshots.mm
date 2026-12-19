@@ -103,7 +103,7 @@ auto change_snapshot(const std::expected<std::reference_wrapper<CRhinoDocPropert
                 const auto& stated = change.data.client_data;
                 return values::elements_of(stated.data, stated.length).and_then([&](std::span<const std::uint8_t> bytes) {
                     ON_Buffer buffer;
-                    return values::require(buffer.Write(bytes.size(), bytes.data()) == bytes.size(), values::Rhino_error::out_of_memory).and_then([&] {
+                    return values::require(bytes.empty() || buffer.Write(bytes.size(), bytes.data()) == bytes.size(), values::Rhino_error::out_of_memory).and_then([&] {
                         return on_snapshot([&](CRhinoDocProperties& held) { return accepted(held.SnapshotsSetClientData(name, std::bit_cast<ON_UUID>(stated.client), buffer)); });
                     });
                 });
@@ -140,9 +140,17 @@ auto client_bytes(const CRhinoDocProperties& properties, const ON_wString& name,
         .and_then([&] { return values::require(properties.SnapshotsClientData(name, client, buffer), values::Rhino_error::declined); })
         .and_then([&buffer] {
             return values::filled(std::vector<std::uint8_t>(buffer.Size()), values::Rhino_error::declined, [&buffer](std::vector<std::uint8_t>& bytes) {
-                return buffer.SeekFromStart(0) && buffer.Read(bytes.size(), bytes.data()) == bytes.size();
+                return bytes.empty() || (buffer.SeekFromStart(0) && buffer.Read(bytes.size(), bytes.data()) == bytes.size());
             });
         });
+}
+
+auto view_in(std::uint32_t document, const rhino_text& name) -> std::expected<ON_3dmView, values::Rhino_error> {
+    return nonempty_text(name).and_then([document](const ON_wString& title) {
+        return snapshot_at(document, title).and_then([&title](const CRhinoDocProperties& properties) {
+            return values::filled(ON_3dmView{}, values::Rhino_error::missing, [&properties, &title](ON_3dmView& view) { return properties.SnapshotsGetView(title, view); });
+        });
+    });
 }
 
 constexpr auto valid_size(long width, long height) noexcept -> bool { return width > 0 && height > 0 && width <= std::numeric_limits<std::int32_t>::max() / height; }
@@ -201,16 +209,14 @@ extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snaps
 
 extern "C" rhino_status rhino_snapshot_camera_read(uint32_t document, rhino_text name, void* viewport) noexcept {
     return values::boundary(
-        [document, name](ON_Viewport& camera) {
-            return nonempty_text(name).and_then([&](const ON_wString& title) {
-                return snapshot_at(document, title).and_then([&](const CRhinoDocProperties& properties) {
-                    return values::filled(ON_3dmView{}, values::Rhino_error::missing, [&](ON_3dmView& view) {
-                        return properties.SnapshotsGetView(title, view);
-                    }).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; });
-                });
-            });
-        },
+        [document, name](ON_Viewport& camera) { return view_in(document, name).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; }); },
         values::borrowed(static_cast<ON_Viewport*>(viewport)));
+}
+
+extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, void* view) noexcept {
+    return values::boundary(
+        [document, name](ON_3dmView& target) { return view_in(document, name).transform([&target](const ON_3dmView& found) { target = found; }); },
+        values::borrowed(static_cast<ON_3dmView*>(view)));
 }
 
 }

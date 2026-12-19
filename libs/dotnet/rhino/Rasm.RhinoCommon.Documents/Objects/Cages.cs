@@ -34,7 +34,10 @@ public static unsafe class Cages {
 
     public static IO<Guid> Set(RhinoDoc doc, MorphControl control, CagePlace place)
         => IO.lift(() => place switch {
-            CagePlace.Control add => Conversions.Present(doc.Objects.AddMorphControl(control, add.Attributes.ValueUnsafe(), add.History.ValueUnsafe(),
+            CagePlace.Control add => Conversions.Present(doc.Objects.AddMorphControl(
+                control,
+                add.Attributes.ValueUnsafe(),
+                add.History.ValueUnsafe(),
                 add.Origin.Exists(static origin => origin == RowOrigin.Reference))).ToFin(Fault.Of(RhinoReason.Declined, place)),
             CagePlace.Cage => Placed(doc, control, place, Guid.Empty),
             CagePlace.Replacing { Id: var id } => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, place)).Bind(held => Placed(doc, control, place, held)),
@@ -55,7 +58,7 @@ public static unsafe class Cages {
             .Found).OnMainThread;
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change)
-        => IO.lift(() => Conversions.Known(change).Bind(valid => Native.Pinned<Guid, Fin<Seq<Guid>>>(objects.ToArray(), captives => Native.Rows<Guid, Guid>(
+        => IO.lift(() => Conversions.Known(change).Bind(valid => Grips.Pin<Guid, Fin<Seq<Guid>>>(objects, captives => Native.Rows<Guid, Guid>(
             (valid, control, objects), static changed => changed, rows => {
                 rhino_captive_change request = new() {
                     control = new rhino_object { document = doc.RuntimeSerialNumber, id = control },
@@ -65,4 +68,10 @@ public static unsafe class Cages {
                 };
                 return DocumentNative.rhino_captive_change_apply(&request, *rows);
             })))).OnMainThread;
+
+    public static IO<Seq<Guid>> Capture(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.Capture);
+
+    public static IO<Seq<Guid>> Release(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.Release);
+
+    public static IO<Seq<Guid>> ShowCaptiveGrips(RhinoDoc doc, Guid control, Seq<Guid> objects) => Edit(doc, control, objects, CaptiveChange.ShowGrips);
 }

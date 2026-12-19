@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 
@@ -46,6 +47,20 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
         return row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || styled(row);
     }
 
+    public static IO<Unit> Rename(RhinoDoc doc, ComponentRef<HatchPattern> address, string name)
+        => Commits.Commit(doc, nameof(Rename),
+            from valid in IO.lift(() => Fault.Unless(ModelComponent.IsValidComponentName(name), RhinoReason.Unqualified, name))
+            from row in Table.Find(doc, address)
+            from renamed in Calls.Accepted(() => doc.HatchPatterns.Rename(row, name))
+            select renamed,
+            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+
+    public static IO<Unit> Export(string path, Seq<HatchPattern> patterns)
+        => from validPath in IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(path), RhinoReason.Unqualified, path))
+           from validRows in IO.lift(() => Fault.Unless(!patterns.IsEmpty, RhinoReason.Missing, path))
+           from written in Calls.Accepted(() => HatchPattern.WriteToFile(path, patterns))
+           select written;
+
     // --- [STANDARD]
 
     public static string Name(LineGroup lines) => StyleSets.Sized("ISO 128-50", lines.Stroke(LineRole.Hatching).Width);
@@ -70,16 +85,17 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                 .Strict())).OnMainThread;
 
     public static IO<T> Displayed<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body)
-        => (from display in Scopes.Acquired(
+        => (from valid in IO.lift(() => Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale))
+            from display in Scopes.Acquired(
                 IO.lift(() => {
                     hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
                     return (Bounds: bounds, Lines: lines, Solid: solid);
                 }),
                 static made => IO.lift(() => Calls.Disposed(Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq())))
-            from bounds in Calls.Many(() => display.Bounds)
+            from bounds in Calls.Many(() => display.Bounds ?? [], minimum: 0)
             from solid in Calls.Maybe(() => display.Solid)
-            from value in body((bounds, toSeq(display.Lines), solid))
-            select value).Bracket();
+            from value in body((bounds, toSeq(display.Lines ?? []), solid))
+            select value).Bracket().OnMainThread;
 
     // --- [DEFAULTS]
 
@@ -93,4 +109,39 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                      from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
                      select added.Index).Bracket()))
             .OnMainThread;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Hatches {
+    public static IO<Hatch> Create(Plane plane, Curve outerLoop, Seq<Curve> innerLoops, int patternIndex, double rotationRadians, double scale)
+        => IO.lift(() => Fault.Unless(plane.IsValid && scale is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, (plane, scale)))
+            .Bind(_ => Scopes.Acquired(Calls.Of(() => Hatch.Create(plane, outerLoop, innerLoops, patternIndex, rotationRadians, scale))))
+            .OnMainThread;
+
+    public static IO<Seq<Hatch>> Create(Seq<Curve> curves, int patternIndex, double rotationRadians, double scale, double tolerance)
+        => IO.lift(() => Fault.Unless(!curves.IsEmpty && scale is > 0d and < double.PositiveInfinity && tolerance is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (scale, tolerance)))
+            .Bind(_ => Scopes.Acquired(Calls.Many(() => Hatch.Create(curves, patternIndex, rotationRadians, scale, tolerance))))
+            .OnMainThread;
+
+    public static IO<Hatch> CreateFromBrep(Brep brep, int faceIndex, int patternIndex, double rotationRadians, double scale, Point3d basePoint)
+        => IO.lift(() => Fault.Unless(faceIndex >= 0 && faceIndex < brep.Faces.Count && scale is > 0d and < double.PositiveInfinity && basePoint.IsValid,
+                RhinoReason.OutOfRange, (faceIndex, scale, basePoint)))
+            .Bind(_ => Scopes.Acquired(Calls.Of(() => Hatch.CreateFromBrep(brep, faceIndex, patternIndex, rotationRadians, scale, basePoint))))
+            .OnMainThread;
+
+    public static IO<Seq<Curve>> Curves2d(Hatch hatch, bool outer = true)
+        => Scopes.Acquired(Calls.Many(() => hatch.Get2dCurves(outer), minimum: 0)).OnMainThread;
+
+    public static IO<Seq<Curve>> Curves3d(Hatch hatch, bool outer = true)
+        => Scopes.Acquired(Calls.Many(() => hatch.Get3dCurves(outer), minimum: 0)).OnMainThread;
+
+    public static IO<Option<ColorGradient>> GradientFill(Hatch hatch)
+        => IO.lift(() => Optional(hatch.GetGradientFill())).OnMainThread;
+
+    public static IO<Unit> SetGradientFill(Hatch hatch, ColorGradient fill)
+        => IO.lift(() => hatch.SetGradientFill(fill)).OnMainThread;
+
+    public static IO<Brep> ToBrep(Hatch hatch)
+        => Scopes.Acquired(Calls.Of(hatch.ToBrep)).OnMainThread;
 }

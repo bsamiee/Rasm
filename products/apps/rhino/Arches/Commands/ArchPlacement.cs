@@ -6,6 +6,7 @@ using Arches.Widgets;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -15,7 +16,6 @@ using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -41,14 +41,13 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
 
     private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
 
-    internal static bool Surface(FaceHit hit) => (hit.Object.ObjectType & Surfaces) != ObjectType.None;
+    internal static bool Surface(FaceHit hit) => (hit.Object.ObjectType & Surfaces) is not ObjectType.None;
 
     // --- [PLANES]
 
-    private Vector3d Eye => View.Direction;
-    private Vector3d Right => Vector3d.CrossProduct(Eye, Vector3d.ZAxis);
+    private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
 
-    public bool FromAbove => double.Abs(Eye.Z) > Right.Length;
+    public bool FromAbove => double.Abs(View.Direction.Z) > Right.Length;
     public Plane Construction => View.ConstructionPlane;
 
     public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Face.Map(static hit => hit.At).IfNone(Point) : Point;
@@ -59,14 +58,14 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
     public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Upright {
         get {
             Vector3d along = Unit(Right, Unit(new Vector3d(Construction.XAxis.X, Construction.XAxis.Y, 0d), Vector3d.XAxis));
-            return (along, Vector3d.CrossProduct(along, Vector3d.ZAxis), Some(Eye));
+            return (along, Vector3d.CrossProduct(along, Vector3d.ZAxis), Some(View.Direction));
         }
     }
 
     public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) On(Plane plane) {
-        Vector3d normal = Eye * plane.Normal > 0d ? -plane.Normal : plane.Normal;
+        Vector3d normal = View.Direction * plane.Normal > 0d ? -plane.Normal : plane.Normal;
         Vector3d level = Vector3d.CrossProduct(Vector3d.ZAxis, normal);
-        return (Unit(level, Unit(Right - normal * (Right * normal), plane.XAxis)), normal, Some(Eye));
+        return (Unit(level, Unit(Right - normal * (Right * normal), plane.XAxis)), normal, Some(View.Direction));
     }
 
     private static Vector3d Unit(Vector3d along, Vector3d fallback) => along.IsTiny() ? fallback : along / along.Length;
@@ -151,7 +150,7 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
             Wall = None,
             Ring = ring.Map(stones => PickedWall.Filter(_ => Opening).Map(held => stones with { Depth = held.Depth }).IfNone(stones)),
         }, Beside, Metres);
-        return ArchPlacement.DimensionOrder.Choose(key => Edits.Find(key))
+        return ArchPlacement.DimensionOrder.Choose(Edits.Find)
             .Filter(edit => !(Opening && Wall.IsSome) || edit.Key != ArchGuides.Depth.Key)
             .Fold((State: bare, Refusals: Seq<PlacementRefusal>()), static (held, edit) => {
                 (ArchState state, Option<PlacementRefusal> refusal) = edit.Applied(held.State);
@@ -311,7 +310,7 @@ internal static class ArchPlacement {
     internal static Seq<Key> DimensionOrder { get; } = s_dimensions.Map(static option => option.Value.Key).Strict();
 
     private static readonly Seq<(Property<Placing> Value, Func<Placing, bool> Offered)> s_options =
-        s_setup + s_dimensions + Seq<(Property<Placing>, Func<Placing, bool>)>((s_opening, static placing => placing.Site.IsNone || placing.Wall.IsSome));
+        (s_setup + s_dimensions).Add((s_opening, static placing => placing.Site.IsNone || placing.Wall.IsSome));
 
     private static readonly Seq<Property<Placing>> s_remembered = [
         Type, s_crown, s_lobes, s_plane, s_stones,
@@ -345,10 +344,10 @@ internal static class ArchPlacement {
         Arch candidate = state.Arch with { Span = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span) };
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(candidate);
         QuantityFormat format = RhinoQuantities.Of(run.Document);
-        bool review = run.Mode == RunMode.Interactive && (stage.Stones || stage.Opening && stage.Wall.IsSome);
+        bool review = run.Mode is RunMode.Interactive && (stage.Stones || (stage.Opening && stage.Wall.IsSome));
         return (review, refusals.ForAll(static refusal => refusal.Adjusted)) switch {
             (_, false) => IO.pure<StageStep<Placing, PlacedArch>>(new StageStep<Placing, PlacedArch>.Retry(
-                Error.New(string.Join(Environment.NewLine, refusals.Map(refusal => refusal.Written(format)))))),
+                Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format)))))),
             (false, true) => Finished(run.Document, stage, final.Arch, refusals),
             (true, true) => IO.pure<StageStep<Placing, PlacedArch>>(new StageStep<Placing, PlacedArch>.Next(stage with {
                 Site = new PlacementSite.Review(ground, final, StateSource.Held(final), refusals),
@@ -390,7 +389,7 @@ internal static class ArchPlacement {
     private static Prompt<StageStep<Placing, PlacedArch>> Started(CommandRun run, Placing stage)
         => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest {
             Faces = Conversions.Present<Func<FaceHit, bool>>(stage.Plane == ArchPlane.Facing, ArchGround.Surface),
-            Preview = Some<Func<PointMove, Widget>>(move => move.View.Space == Space.Model
+            Preview = Some<Func<PointMove, Widget>>(move => move.View.Space is Space.Model
                 ? GuideDrawing.Aimed(move, ArchGround.Resolved(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
         }, pick => IO.lift(ArchGround.Of(pick))
             .Map(ground => stage with { Site = Some<PlacementSite>(new PlacementSite.Springing(ground)) })
@@ -402,7 +401,7 @@ internal static class ArchPlacement {
         => (from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)
             from baseline in Prompt.Of("Straight curve for the span", new ObjectRequest(ObjectType.Curve) {
                 DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
-                Filter = Some<GetObjectGeometryFilter>((found, geometry, _) => found.Attributes.Space == ActiveSpace.ModelSpace
+                Filter = Some<GetObjectGeometryFilter>((found, geometry, _) => found.Attributes.Space is ActiveSpace.ModelSpace
                     && geometry is Curve curve && curve.IsLinear(tolerance)),
             }, picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Map(curve =>
                 (Line: new Line(curve.PointAtStart, curve.PointAtEnd), View: Optional(picks[0].SelectionView()))))

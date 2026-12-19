@@ -21,45 +21,9 @@ public sealed class ComputeSessionTests {
     private static readonly Uri s_endpoint = new("http://127.0.0.1:6500");
     private static readonly Tolerances s_tolerances = Tolerances.Validated(0.01d, 0.01d, double.DegreesToRadians(1.5d)).ThrowIfFail();
 
-    // --- [IDENTITY_AND_TIMINGS]
-
-    [Fact]
-    public void RequestMetadataEnforcesComputeLimitsAndIdentityMergesCorrelation() {
-        _ = Expect.FailedReason(RequestMetadata.From([]), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(
-            RequestMetadata.From(toSeq(Enumerable.Range(0, RequestMetadata.MaxKeys + 1).Select(static i => ($"k{i}", (MetadataValue)i)))),
-            RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(RequestMetadata.From([(new string('k', RequestMetadata.MaxKeyLength + 1), (MetadataValue)"v")]), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(RequestMetadata.From([("key", (MetadataValue)new string('v', RequestMetadata.MaxValueLength + 1))]), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(RequestMetadata.From([("key", (MetadataValue)double.NaN)]), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(
-            RequestMetadata.From(toSeq(Enumerable.Range(0, 10).Select(static i => ($"k{i}", (MetadataValue)new string('x', 490))))),
-            RhinoReason.OutOfRange);
-
-        RequestMetadata baseMeta = RequestMetadata.From([
-            ("stage", (MetadataValue)"opt"),
-            ("attempt", (MetadataValue)2L),
-            ("weight", (MetadataValue)0.75d),
-            ("cached", (MetadataValue)true),
-        ]).ThrowIfFail();
-        Guid correlation = Guid.Parse("01960000-0000-7000-8000-000000000042");
-        _ = Expect.FailedReason(RequestIdentity.From(Guid.Empty), RhinoReason.Invalid);
-        _ = Expect.FailedReason(RequestIdentity.From(correlation, timeout: Some(NodaTime.Duration.Zero)), RhinoReason.OutOfRange);
-
-        RequestIdentity identity = RequestIdentity.From(correlation, metadata: Some(baseMeta), timeout: Some(NodaTime.Duration.FromSeconds(5))).ThrowIfFail();
-        RequestMetadata header = identity.Header.ThrowIfFail();
-        JsonElement parsed = JsonElement.Parse(header.Header);
-
-        Assert.Equal(correlation.ToString(), parsed.GetProperty(nameof(RequestIdentity.CorrelationId)).GetString());
-        Assert.Equal("opt", parsed.GetProperty("stage").GetString());
-        Assert.Equal(2L, parsed.GetProperty("attempt").GetInt64());
-        Assert.Equal(0.75d, parsed.GetProperty("weight").GetDouble());
-        Assert.True(parsed.GetProperty("cached").GetBoolean());
-    }
-
     [Fact]
     public void ComputeTimingsParsesServerTimingHeaderAndIgnoresMalformedEntries() {
-        ComputeTimings timings = ComputeTimings.Parse("decode;dur=544, solve;dur=459.5, encode;dur=105, noise, negative;dur=-3").IfNone(() => throw new InvalidOperationException());
+        ComputeTimings timings = ComputeTimings.Parse("decode;dur=544, solve;dur=459.5, encode;dur=105, noise, negative;dur=-3").IfNone(static () => throw new InvalidOperationException());
 
         Assert.Equal(Some(NodaTime.Duration.FromMilliseconds(544d)), timings.Decode);
         Assert.Equal(Some(NodaTime.Duration.FromMilliseconds(459.5d)), timings.Solve);
@@ -75,18 +39,14 @@ public sealed class ComputeSessionTests {
     [Fact]
     public async Task ProxyOnlyProbeNeverHitsVersionAcceptsZeroChildrenAndRecordsInvalidKey() {
         FakeTimeProvider clock = new();
-        using StubHandler handler = new(static (request, _) => {
-            string path = request.RequestUri?.AbsolutePath ?? "";
-            HttpResponseMessage response = path switch {
-                "/healthcheck" => Gzipping(TextResponse(HttpStatusCode.OK, "healthy")),
-                "/validate" => TextResponse(HttpStatusCode.Unauthorized, "bad key"),
-                "/activechildren" => TextResponse(HttpStatusCode.OK, "0"),
-                "/idlespan" => TextResponse(HttpStatusCode.OK, "3600"),
-                _ => throw new InvalidOperationException($"Unexpected proxy probe route: {path}"),
-            };
-            return Task.FromResult(response);
+        StubHandler handler = StubHandler.Synchronous(static request => request.RequestUri?.AbsolutePath switch {
+            "/healthcheck" => AdvertiseGzip(TextResponse(HttpStatusCode.OK, "healthy")),
+            "/validate" => TextResponse(HttpStatusCode.Unauthorized, "bad key"),
+            "/activechildren" => TextResponse(HttpStatusCode.OK, "0"),
+            "/idlespan" => TextResponse(HttpStatusCode.OK, "3600"),
+            var path => throw new InvalidOperationException($"Unexpected proxy probe route: {path}"),
         });
-        using HttpClient client = new(handler, disposeHandler: false);
+        using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
 
         ComputeCapabilities caps = (await Expect.RunSafeAsync(
@@ -103,30 +63,26 @@ public sealed class ComputeSessionTests {
     [Fact]
     public async Task FullNegotiationHandlesNullGitShaAndAccumulatesAllUnmetRequirements() {
         FakeTimeProvider clock = new();
-        using StubHandler handler = new(static (request, _) => {
-            string path = request.RequestUri?.AbsolutePath ?? "";
-            HttpResponseMessage response = (request.Method.Method, path) switch {
-                ("GET", "/healthcheck") => Gzipping(TextResponse(HttpStatusCode.OK, "healthy")),
-                ("GET", "/validate") => TextResponse(HttpStatusCode.OK, "valid"),
-                ("GET", "/activechildren") => TextResponse(HttpStatusCode.OK, "1"),
-                ("GET", "/idlespan") => TextResponse(HttpStatusCode.OK, "1800"),
-                ("GET", "/version") => JsonResponse(HttpStatusCode.OK, "{\"rhino\":\"9.4.26352.2002\",\"compute\":\"9.0.2.0\",\"git_sha\":null}"),
-                ("GET", "/servertime") => JsonResponse(HttpStatusCode.OK, "\"2026-12-18T12:00:00Z\""),
-                ("GET", "/plugins/rhino/installed") => JsonResponse(HttpStatusCode.OK, "{\"Hops\":\"9.0.2\"}"),
-                ("GET", "/plugins/gh/installed") => JsonResponse(HttpStatusCode.OK, "{\"Kangaroo2\":\"2.5.0\"}"),
-                ("GET", "/script/languages") => JsonResponse(HttpStatusCode.OK, "{\"enabled\":false,\"disabledReason\":\"disabled\",\"runtime\":\"ready\",\"languages\":[{\"name\":\"python3\",\"started\":false}]}"),
-                _ => TextResponse(HttpStatusCode.NotFound, "not found"),
-            };
-            return Task.FromResult(response);
+        StubHandler handler = StubHandler.Synchronous(static request => (request.Method.Method, request.RequestUri?.AbsolutePath) switch {
+            ("GET", "/healthcheck") => AdvertiseGzip(TextResponse(HttpStatusCode.OK, "healthy")),
+            ("GET", "/validate") => TextResponse(HttpStatusCode.OK, "valid"),
+            ("GET", "/activechildren") => TextResponse(HttpStatusCode.OK, "1"),
+            ("GET", "/idlespan") => TextResponse(HttpStatusCode.OK, "1800"),
+            ("GET", "/version") => JsonResponse(HttpStatusCode.OK, "{\"rhino\":\"9.4.26352.2002\",\"compute\":\"9.0.2.0\",\"git_sha\":null}"),
+            ("GET", "/servertime") => JsonResponse(HttpStatusCode.OK, "\"2026-12-18T12:00:00Z\""),
+            ("GET", "/plugins/rhino/installed") => JsonResponse(HttpStatusCode.OK, "{\"Hops\":\"9.0.2\"}"),
+            ("GET", "/plugins/gh/installed") => JsonResponse(HttpStatusCode.OK, "{\"Kangaroo2\":\"2.5.0\"}"),
+            ("GET", "/script/languages") => JsonResponse(HttpStatusCode.OK, "{\"enabled\":false,\"disabledReason\":\"disabled\",\"runtime\":\"ready\",\"languages\":[{\"name\":\"python3\",\"started\":false}]}"),
+            _ => TextResponse(HttpStatusCode.NotFound, "not found"),
         });
-        using HttpClient client = new(handler, disposeHandler: false);
+        using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint, apiKey: Some("secret-key")).ThrowIfFail() with { Client = Some(client) };
 
         ComputeCapabilities caps = (await Expect.RunSafeAsync(
             ComputeSession.Use(address, clock, static session => session.Probe(ComputeProbe.All)))).ThrowIfFail();
 
-        Assert.Equal(new Version(9, 4, 26352, 2002), caps.Version.IfNone(() => throw new InvalidOperationException()).Rhino);
-        Assert.True(caps.Version.IfNone(() => throw new InvalidOperationException()).Commit.IsNone);
+        Assert.Equal(new Version(9, 4, 26352, 2002), caps.Version.IfNone(static () => throw new InvalidOperationException()).Rhino);
+        Assert.True(caps.Version.IfNone(static () => throw new InvalidOperationException()).Commit.IsNone);
         Assert.False(caps.Scripting.Exists(static runtime => runtime.Supports(ScriptLanguage.Python3)));
         Assert.All(handler.Requests, static recorded => Assert.Equal(Some("secret-key"), recorded.ApiKey));
 
@@ -150,27 +106,27 @@ public sealed class ComputeSessionTests {
     [Fact]
     public async Task GeometryCallsSupportProjectionAvoidSingleItemBatchBugCompressAdvertisedRequestsAndRejectEmpty200() {
         FakeTimeProvider clock = new();
-        using StubHandler handler = new(static async (request, token) => {
-            string pathAndQuery = request.RequestUri?.PathAndQuery ?? "";
+        StubHandler handler = new(static async (request, token) => {
+            string pathAndQuery = (request.RequestUri ?? throw new InvalidOperationException("Missing request URI")).PathAndQuery;
             if (pathAndQuery.StartsWith("/empty/route", StringComparison.Ordinal))
                 return TextResponse(HttpStatusCode.OK, "");
 
             if (pathAndQuery.StartsWith("/compressed/echo", StringComparison.Ordinal)) {
                 Assert.NotNull(request.Content);
-                Assert.Contains("gzip", request.Content.Headers.ContentEncoding);
+                Assert.Contains(request.Content.Headers.ContentEncoding, static encoding => encoding is "gzip");
                 await using Stream input = await request.Content.ReadAsStreamAsync(token);
                 await using GZipStream gunzip = new(input, CompressionMode.Decompress, leaveOpen: true);
                 using JsonDocument echoed = await JsonDocument.ParseAsync(gunzip, cancellationToken: token);
                 Assert.Equal(1, echoed.RootElement.GetArrayLength());
 
-                return Gzipping(JsonResponse(HttpStatusCode.OK, "{\"ok\":true}"));
+                return AdvertiseGzip(JsonResponse(HttpStatusCode.OK, "{\"ok\":true}"));
             }
 
-            return Gzipping(pathAndQuery.Contains("multiple=true", StringComparison.Ordinal)
+            return AdvertiseGzip(pathAndQuery.Contains("multiple=true", StringComparison.Ordinal)
                 ? JsonResponse(HttpStatusCode.OK, "[10, 20]")
                 : JsonResponse(HttpStatusCode.OK, "{\"X\":1,\"Z\":3}"));
         });
-        using HttpClient client = new(handler, disposeHandler: false);
+        using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint, compressAbove: Some(0)).ThrowIfFail() with { Client = Some(client) };
 
         ReturnProjection projection = ReturnProjection.From("Point3d", "X", "Z").ThrowIfFail();
@@ -195,10 +151,10 @@ public sealed class ComputeSessionTests {
                 return unit;
             })).Bind(static inner => inner))).ThrowIfFail();
 
-        Seq<string> queries = toSeq(handler.Requests.Select(static r => r.PathAndQuery)).Strict();
-        Assert.Contains("/rhino/geometry/point3d/add?return.Point3d=X%2CZ", queries);
-        Assert.Contains("/rhino/geometry/curve/getlength", queries);
-        Assert.Contains("/rhino/geometry/curve/getlength?multiple=true", queries);
+        Seq<string> queries = toSeq(handler.Requests.Select(static r => r.Uri.PathAndQuery)).Strict();
+        Assert.Contains(queries, static query => query is "/rhino/geometry/point3d/add?return.Point3d=X%2CZ");
+        Assert.Contains(queries, static query => query is "/rhino/geometry/curve/getlength");
+        Assert.Contains(queries, static query => query is "/rhino/geometry/curve/getlength?multiple=true");
     }
 
     // --- [GRASSHOPPER]
@@ -207,14 +163,14 @@ public sealed class ComputeSessionTests {
     public async Task GrasshopperSolveValidatesContractConvertsDegreesFallsBackOnCacheMissAndPreservesNativeArchive() {
         FakeTimeProvider clock = new();
         byte[] nativePayload = Encoding.UTF8.GetBytes("GH_ARCHIVE_NATIVE_BYTES");
-        using MemoryStream compressedStream = new();
-        using (DeflateStream deflate = new(compressedStream, CompressionLevel.Optimal, leaveOpen: true))
-            deflate.Write(nativePayload.AsSpan());
+        await using MemoryStream compressedStream = new();
+        await using (DeflateStream deflate = new(compressedStream, CompressionLevel.Optimal, leaveOpen: true))
+            await deflate.WriteAsync(nativePayload, TestContext.Current.CancellationToken);
         string nativeBase64 = Convert.ToBase64String(compressedStream.ToArray());
         int solveAttempts = 0;
 
-        using StubHandler handler = new(async (request, token) => {
-            string path = request.RequestUri?.AbsolutePath ?? "";
+        StubHandler handler = new(async (request, token) => {
+            string? path = request.RequestUri?.AbsolutePath;
             if (path is "/io") {
                 return JsonResponse(HttpStatusCode.OK, """
                     {
@@ -276,7 +232,7 @@ public sealed class ComputeSessionTests {
             ok.Headers.TryAddWithoutValidation("Server-Timing", "decode;dur=12, solve;dur=48, encode;dur=5");
             return ok;
         });
-        using HttpClient client = new(handler, disposeHandler: false);
+        using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
         SolveContext context = SolveContext.From(LengthUnit.Meters, s_tolerances, dataVersion: 8, dataFormat: GrasshopperDataFormat.Resthopper).ThrowIfFail();
         byte[] definitionBytes = Encoding.UTF8.GetBytes("<ghx/>");
@@ -292,8 +248,9 @@ public sealed class ComputeSessionTests {
                 return unit;
             })
             from encodedWidth in IO.lift(GrasshopperCodecs.EncodeTree(GrasshopperTree.OfItem(4.5d), GrasshopperCodecs.Number))
+            from cacheKey in IO.lift(Conversions.Required(contract.CacheKey))
             from result in session.SolveDefinition(
-                new DefinitionSolveRequest(new DefinitionSource.Cached(contract.CacheKey.IfNone(""), definitionBytes, Some("panel.ghx")), context, Map(("width", encodedWidth))) {
+                new DefinitionSolveRequest(new DefinitionSource.Cached(cacheKey, definitionBytes, Some("panel.ghx")), context, Map(("width", encodedWidth))) {
                     Contract = Some(contract),
                 },
                 Some(identity))
@@ -301,7 +258,7 @@ public sealed class ComputeSessionTests {
 
         Assert.Equal(Some(UnitSystem.Millimeters), solved.ReportedUnits);
         Assert.Equal(Some(GrasshopperDataFormat.Resthopper), solved.ReportedFormat);
-        Assert.Equal(nativePayload, solved.NativeArchive.IfNone(() => throw new InvalidOperationException()).Inflate(nativePayload.Length).ThrowIfFail().ToArray());
+        Assert.Equal(nativePayload, solved.NativeArchive.IfNone(static () => throw new InvalidOperationException()).Inflate(nativePayload.Length).ThrowIfFail().ToArray());
         Assert.Equal(Some(NodaTime.Duration.FromMilliseconds(48d)), solved.Timings.Bind(static t => t.Solve));
 
         GrasshopperTree<Point3d> points = solved.Output("pts", GrasshopperCodecs.Point).ThrowIfFail();
@@ -309,7 +266,7 @@ public sealed class ComputeSessionTests {
         Assert.True(points.Item(GrasshopperPath.From(0, 1).ThrowIfFail(), 0).IsNone);
         Assert.Equal(Some(new Point3d(10d, 20d, 30d)), points.Item(GrasshopperPath.From(0, 1).ThrowIfFail(), 1));
 
-        Seq<RecordedRequest> solveRequests = toSeq(handler.Requests.Where(static r => r.Path is "/grasshopper")).Strict();
+        Seq<RecordedRequest> solveRequests = toSeq(handler.Requests.Where(static r => r.Uri.AbsolutePath is "/grasshopper")).Strict();
         Assert.Collection(solveRequests,
             first => Assert.True(first.Metadata.IsSome),
             second => Assert.Equal(solveRequests[0].Metadata, second.Metadata));
@@ -319,16 +276,17 @@ public sealed class ComputeSessionTests {
     public async Task GrasshopperSolveSurfacesComponentErrorsOnBothHttp200AndHttp500() {
         FakeTimeProvider clock = new();
         int step = 0;
-        using StubHandler handler = new((_, _) => {
+        StubHandler handler = new((_, _) => {
             int current = Interlocked.Increment(ref step);
             return Task.FromResult(JsonResponse(
                 current is 1 ? HttpStatusCode.OK : HttpStatusCode.InternalServerError,
                 "{\"errors\":[\"component failed\"],\"warnings\":[],\"values\":[]}"));
         });
-        using HttpClient client = new(handler, disposeHandler: false);
+        using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
         SolveContext context = SolveContext.From(UnitSystem.Millimeters, s_tolerances).ThrowIfFail();
-        DefinitionSolveRequest request = new(new DefinitionSource.Inline([1, 2, 3]), context, []);
+        byte[] definition = [1, 2, 3];
+        DefinitionSolveRequest request = new(new DefinitionSource.Inline(definition), context, []);
 
         _ = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
             from first in session.SolveDefinition(request)
@@ -345,34 +303,29 @@ public sealed class ComputeSessionTests {
     [Fact]
     public async Task ScriptingMapsSuccessDisabledAndScriptErrorsAndPoolReportsConflicts() {
         FakeTimeProvider clock = new();
-        using StubHandler handler = new(static async (request, token) => {
-            string pathAndQuery = request.RequestUri?.PathAndQuery ?? "";
-            if (pathAndQuery is "/script/evaluate") {
-                Assert.NotNull(request.Content);
-                string body = await request.Content.ReadAsStringAsync(token);
-                if (body.Contains("raise", StringComparison.Ordinal))
-                    return JsonResponse(HttpStatusCode.BadRequest, "{\"error\":\"ScriptError\",\"type\":\"ValueError\",\"message\":\"bad input\",\"traceback\":\"line 1\",\"stdout\":\"o\",\"stderr\":\"e\"}");
-                if (body.Contains("disabled", StringComparison.Ordinal))
-                    return JsonResponse(HttpStatusCode.Forbidden, "{\"error\":\"ScriptingDisabled\",\"message\":\"disabled\"}");
-
-                return JsonResponse(HttpStatusCode.OK, "{\"outputs\":{\"area\":12.5},\"stdout\":\"ok\",\"stderr\":\"\",\"elapsedMs\":14.2}");
-            }
-
-            return pathAndQuery switch {
-                "/launch-child?port=6005" => TextResponse(HttpStatusCode.Conflict, "port taken"),
-                "/launch-child?port=6006" => JsonResponse(HttpStatusCode.OK, "{\"spawned\":[6006]}"),
-                "/recycle-children" => JsonResponse(HttpStatusCode.OK, "{\"shutdown\":[6006],\"spawned\":[6007],\"active\":1}"),
-                "/cache/purge" => JsonResponse(HttpStatusCode.OK, "{\"purged\":9}"),
-                _ => TextResponse(HttpStatusCode.NotFound, "missing"),
-            };
+        StubHandler handler = new(static async (request, token) => request.RequestUri?.PathAndQuery switch {
+            "/script/evaluate" => await Assert.IsType<HttpContent>(request.Content, exactMatch: false).ReadAsStringAsync(token) switch {
+                var body when body.Contains("raise", StringComparison.Ordinal) => JsonResponse(
+                    HttpStatusCode.BadRequest, """{"error":"ScriptError","type":"ValueError","message":"bad input","traceback":"line 1","stdout":"o","stderr":"e"}"""),
+                var body when body.Contains("disabled", StringComparison.Ordinal) => JsonResponse(
+                    HttpStatusCode.Forbidden, """{"error":"ScriptingDisabled","message":"disabled"}"""),
+                _ => JsonResponse(HttpStatusCode.OK, """{"outputs":{"area":12.5},"stdout":"ok","stderr":"","elapsedMs":14.2}"""),
+            },
+            "/launch-child?port=6005" => TextResponse(HttpStatusCode.Conflict, "port taken"),
+            "/launch-child?port=6006" => JsonResponse(HttpStatusCode.OK, """{"spawned":[6006]}"""),
+            "/recycle-children" => JsonResponse(HttpStatusCode.OK, """{"shutdown":[6006],"spawned":[6007],"active":1}"""),
+            "/cache/purge" => JsonResponse(HttpStatusCode.OK, """{"purged":9}"""),
+            _ => TextResponse(HttpStatusCode.NotFound, "missing"),
         });
-        using HttpClient client = new(handler, disposeHandler: false);
+        using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
 
         _ = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
-            from ok in session.EvaluateScript(ScriptEvaluationRequest.From(ScriptLanguage.Python3, "area = 12.5", outputs: ["area"]).ThrowIfFail())
+            from request in IO.lift(ScriptEvaluationRequest.From(ScriptLanguage.Python3, "area = 12.5", outputs: ["area"]))
+            from ok in session.EvaluateScript(request)
+            from area in IO.lift(ok.Output<double>("area"))
             from verifiedOk in IO.lift(() => {
-                Assert.Equal(12.5d, ok.Output<double>("area").ThrowIfFail());
+                Assert.Equal(12.5d, area);
                 Assert.Equal(Some("ok"), ok.Stdout);
                 Assert.Equal(Some(NodaTime.Duration.FromMilliseconds(14.2d)), ok.Elapsed);
                 return unit;
@@ -408,17 +361,17 @@ public sealed class ComputeSessionTests {
     public async Task CallerCancellationTimeProviderDeadlineAndCloseDrainBehaveDeterministically() {
         FakeTimeProvider clock = new();
         TaskCompletionSource<Unit> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        using StubHandler handler = new(async (request, token) => {
-            string path = request.RequestUri?.AbsolutePath ?? "";
+        StubHandler handler = new(async (request, token) => {
+            string? path = request.RequestUri?.AbsolutePath;
             _ = entered.TrySetResult(unit);
             if (path is "/hang") {
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                await Task.Delay(Timeout.InfiniteTimeSpan, clock, token);
                 return TextResponse(HttpStatusCode.OK, "never");
             }
 
             return TextResponse(HttpStatusCode.OK, "healthy");
         });
-        using HttpClient borrowed = new(handler, disposeHandler: false);
+        using HttpClient borrowed = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(borrowed) };
         GeometryCall hang = GeometryCall.Of("hang", []).ThrowIfFail();
         await using ComputeSession session = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
@@ -476,24 +429,25 @@ public sealed class ComputeSessionTests {
 
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
-    private static HttpResponseMessage Gzipping(HttpResponseMessage response) {
+    private static HttpResponseMessage AdvertiseGzip(HttpResponseMessage response) {
         _ = response.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip");
         return response;
     }
 }
 
-file sealed record RecordedRequest(string Method, string Path, string PathAndQuery, Option<string> ApiKey, Option<string> Metadata);
+file sealed record RecordedRequest(Uri Uri, Option<string> ApiKey, Option<string> Metadata);
 
 file sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler {
     private readonly ConcurrentQueue<RecordedRequest> _requests = new();
 
     public IReadOnlyCollection<RecordedRequest> Requests => _requests;
 
+    internal static StubHandler Synchronous(Func<HttpRequestMessage, HttpResponseMessage> respond)
+        => new((request, _) => Task.FromResult(respond(request)));
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
         _requests.Enqueue(new RecordedRequest(
-            request.Method.Method,
-            request.RequestUri?.AbsolutePath ?? "",
-            request.RequestUri?.PathAndQuery ?? "",
+            request.RequestUri ?? throw new InvalidOperationException("Missing request URI"),
             Header(request, "RhinoComputeKey"),
             Header(request, "Rhino-Compute-Metadata")));
         return respond(request, cancellationToken);

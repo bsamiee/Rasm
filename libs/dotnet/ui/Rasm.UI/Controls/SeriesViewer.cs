@@ -59,6 +59,12 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     public Option<Vector2> Pointer { get; init; }
     public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
+    public Option<PlotChannel> Channel { get; init; }
+    public Option<Bound<Option<PlotProbe>>> LinkedProbe { get; init; }
+    public Option<Bound<Option<LinkedBrush>>> LinkedRange { get; init; }
+    public Option<Seq<Guide>> Guides { get; init; }
+    public Option<Axis> SecondaryX { get; init; }
+    public Option<Axis> SecondaryY { get; init; }
     public Seq<View> Controls { get; init; }
     public bool Minimap { get; init; }
     public bool Ruler { get; init; }
@@ -78,13 +84,24 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private View Viewed(Context context, PlotPlane view, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => new Layers(
-            new Plotted(view, Seq(new Pinned(view.Center, Entities(view, layers))) + Overlay(context, view).ToSeq()) {
-                Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(Mapped) },
-                Behavior = Behavior.None with { Part = Navigation },
+            new Chart([]) {
+                Title = context.Format.Culture.TextInfo.Listed(layers.Map(static layer => layer.Series.Name)),
+                Plane = view,
+                PlotStyle = new(StyleRole.Well),
+                Color = Mapped,
+                ShowLegend = false,
+                Guides = Guides.IfNone([]),
+                SecondaryX = SecondaryX,
+                SecondaryY = SecondaryY,
+                Channel = Channel,
+                LinkedProbe = LinkedProbe,
+                LinkedRange = LinkedRange,
+                Interaction = Navigation,
+                Brush = Tool is ViewerTool.Region region ? new Brush(region.Brush) : None,
+                Annotations = Seq(new Pinned(view.Center, Entities(view, layers))) + Overlay(context, view).ToSeq(),
                 Hovered = Hovered,
                 Pointed = Pointed,
-                Crosshair = Tip.Map(tip => Tipped(view, tip, layers)),
-                Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = context.Format.Culture.TextInfo.Listed(layers.Map(static layer => layer.Series.Name)) },
+                Probe = Tip.Map<Func<PlotPlane, Nearest, View>>(tip => (plane, nearest) => Tipped(plane, tip, layers)(nearest)),
             }.Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Seq(Corners(Cluster(Controls + Views(context).ToSeq() + Series.Choose(static series => series.Entities switch {
@@ -119,14 +136,13 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private Option<Pinned> Overlay(Context context, PlotPlane view)
         => Tool switch {
-            ViewerTool.Select or ViewerTool.Pan => None,
-            ViewerTool.Measure measure => Some(new Pinned(view.Center, new Part.Drag<Seq<Vector2>>(measure.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(view,
+            ViewerTool.Select or ViewerTool.Pan or ViewerTool.Region => None,
+            ViewerTool.Measure measure => new Pinned(view.Center, new Part.Drag<Seq<Vector2>>(measure.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(view,
                 measure.Points.Value.Map(points => (View)new Mark(new Figure.Path(points) { Closed = measure.Closed }) { Style = new(StyleRole.Crosshair) }).ToSeq()
                 + Ruled(view).ToSeq().Bind(axis => measure.Points.Value.ToSeq().Bind(points => Segments(points, measure.Closed).Map(ends =>
                     (View)new Mark(new Figure.Label(new Figure.Path([ends.From, ends.To]),
-                        [axis.Spoken(Distance(ends.From, ends.To), context.Format)])) { Style = new(StyleRole.Label) })))).Grown())),
-            ViewerTool.Region region => Some(new Pinned(view.Center, new Brush(region.Brush).Drawn(view))),
-            ViewerTool.Mark mark => Some(Covered(mark, Navigation.Plane.Default.IfNone(view))),
+                        [axis.Spoken(Distance(ends.From, ends.To), context.Format)])) { Style = new(StyleRole.Label) })))).Grown()),
+            ViewerTool.Mark mark => Covered(mark, Navigation.Plane.Default.IfNone(view)),
         };
 
     private static Pinned Covered(ViewerTool.Mark mark, PlotPlane rest) {
@@ -140,8 +156,13 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private static Func<Nearest, View> Tipped(PlotPlane view, Func<T, View> tip, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers) {
         HashMap<Key, T> entities = toHashMap(layers.Bind(static layer => layer.Members).Map(static member => (member.Key, member.Entity)));
-        return nearest => new Plotted(view, toSeq(nearest.Data.Map((key, datum) => entities.Find(key)
-            .Map(entity => new Pinned(datum.Value, new Flex(PhysicalAxis.Vertical, tip(entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes()).Grown();
+        return nearest => {
+            Seq<(Vector2 At, View Card)> cards = toSeq(nearest.Data.Map((key, datum) => entities.Find(key)
+                .Map(entity => (At: view.Constrained(datum.Value), Card: (View)new Flex(PhysicalAxis.Vertical, tip(entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes().Strict();
+            return view is PlotPlane.Polar or PlotPlane.Track
+                ? cards.Head.Map<View>(first => new Flex(PhysicalAxis.Vertical, cards.Map(static card => card.Card)) { Align = view.ReadoutAlign(first.At) }.Grown()).IfNone(static () => new Layers())
+                : new Plotted(view, cards.Map(static card => new Pinned(card.At, card.Card) { Align = UnitPoint.Center })).Grown();
+        };
     }
 
     // --- [HUD]

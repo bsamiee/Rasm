@@ -12,13 +12,27 @@ namespace Rasm.UI.Input;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+internal closed record TextEditCommand {
+    internal sealed record Move(TextMove Direction, bool Extend) : TextEditCommand;
+
+    internal sealed record Delete(bool Forward, bool ByWord, bool ToLineEnd) : TextEditCommand;
+
+    internal sealed record Undo : TextEditCommand;
+
+    internal sealed record Redo : TextEditCommand;
+
+    internal sealed record Settle(bool Commit) : TextEditCommand;
+
+    internal sealed record Suggest(string Text) : TextEditCommand;
+}
+
 internal closed record Gesture {
     internal KeyModifiers Modifiers { get; init; }
 
     internal Option<Scroll> Scrolling
         => this switch {
             Scroll scroll => scroll,
-            Press or Magnify or Rotate or Perform or Typed or Composing => None,
+            Press or Magnify or Rotate or Perform or Typed or Composing or EditText => None,
         };
 
     internal Option<Gesture> Accumulated(Gesture increment)
@@ -69,12 +83,27 @@ internal closed record Gesture {
 
     internal sealed record Perform(Act Act) : Gesture;
 
-    internal sealed record Typed(string Text, Option<(int Start, int End)> Replaced) : Gesture;
+    internal sealed record Typed(string Text, Option<(int Start, int End)> Replaced) : Gesture {
+        internal Option<Key> Field { get; init; }
+        internal Option<int> Revision { get; init; }
+        internal bool Unmark { get; init; }
+        internal bool Pasted { get; init; }
+        internal bool Assigned { get; init; }
+    }
 
-    internal sealed record Composing(TextSelection Marked, Option<(int Start, int End)> Replaced) : Gesture;
+    internal sealed record Composing(TextSelection Marked, Option<(int Start, int End)> Replaced) : Gesture {
+        internal Option<Key> Field { get; init; }
+        internal Option<int> Revision { get; init; }
+        internal Seq<ImeClause> Clauses { get; init; }
+        internal Option<CaretAffinity> Affinity { get; init; }
+    }
+
+    internal sealed record EditText(TextEditCommand Command) : Gesture;
 }
 
-internal sealed record Reply(Seq<IO<Unit>> Effects, Option<Track> Track);
+internal sealed record Reply(Seq<IO<Unit>> Effects, Option<Track> Track) {
+    internal bool ClearedEntering { get; init; }
+}
 
 internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Unit>>> Released, Func<Seq<IO<Unit>>> Cancelled) {
     internal CursorShape Cursor { get; init; } = CursorShape.Default;
@@ -85,30 +114,37 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
 }
 
 internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
+    private static readonly Track s_cursorFallback = new(static _ => new Reply([], None), static _ => [], static () => []);
+
     internal Option<PlotFrame> Frame => Owner.Layout.Plotted(Owner.Bounds.Location) || (Owner.Part is Part.Drag ? Some(PlotPlane.Cartesian.Unit.In(Owner.Bounds)) : None);
 
     internal bool Hits(SKPoint at)
         => Owner.Layout.View.Traced.IsNone ? Owner.Bounds.Contains(at) : Tree.At(Owner.Path)
             .Exists(placed => placed.Place.Local(at).Exists(local => HitMap.HitAt(Tree, placed.Layout, placed.Place, local).IsSome));
 
+    internal Option<CursorShape> Cursor(SKPoint at, KeyModifiers modifiers)
+        => Owner.Part.Cursor(this, at, modifiers);
+
     internal Option<Reply> Began(Gesture gesture)
-        => (Owner.Part, gesture) switch {
-            (Part.Press press, Gesture.Press) => press.Holding(Owner.Bounds, Hits),
-            (Part.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
-            (Part.Trace trace, Gesture.Press press) => trace.Traced(press, this),
-            (Part.Select select, Gesture.Press press) => select.Spanned(press, this),
-            (Part.Enter enter, Gesture.Press) => enter.Opened(this),
-            (Part.Chord or Part.Browse, Gesture.Press) => new Reply([], None),
-            (Part.Drag drag, _) => drag.Grasped(gesture, this),
-            (Part.Navigate navigate, _) => navigate.Grasped(gesture, this),
-            (Part.Press or Part.Choose or Part.Trace or Part.Select or Part.Enter or Part.Chord or Part.Browse, _) => None,
-        };
+        => gesture is Gesture.Press { Trail.IsEmpty: true } probe
+            ? Cursor(probe.From, probe.Modifiers).Map(static cursor => new Reply([], Some(s_cursorFallback with { Cursor = cursor })))
+            : (Owner.Part, gesture) switch {
+                (Part.Press press, Gesture.Press) => press.Holding(Owner.Bounds, Hits),
+                (Part.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
+                (Part.Trace trace, Gesture.Press press) => trace.Traced(press, this),
+                (Part.Select select, Gesture.Press press) => select.Spanned(press, this),
+                (Part.Enter enter, Gesture.Press press) => enter.Pressed(press, this),
+                (Part.Chord or Part.Browse, Gesture.Press) => new Reply([], None),
+                (Part.Drag drag, _) => drag.Grasped(gesture, this),
+                (Part.Navigate navigate, _) => navigate.Grasped(gesture, this),
+                (Part.Press or Part.Choose or Part.Trace or Part.Select or Part.Enter or Part.Chord or Part.Browse, _) => None,
+            };
 
     internal Option<Reply> Performed(Part part, Gesture gesture)
         => (part, gesture) switch {
             (Part.Press press, Gesture.Perform perform) => press.Acted(perform.Act, Owner.Bounds).Map(static effect => new Reply([effect], None)),
             (Part.Choose choose, Gesture.Perform perform) => choose.Acted(perform, this),
-            (Part.Select select, Gesture.Perform { Act: var act }) when act == Act.SelectAll => select.Whole(this),
+            (Part.Select select, Gesture.Perform or Gesture.EditText) => select.Acted(gesture, this),
             (Part.Chord chord, Gesture.Perform { Act: var act }) when act == Act.Cancel => new Reply(chord.Dropped, None),
             (Part.Browse, Gesture.Perform { Act.Activates: true }) => new Reply([], None),
             (Part.Drag drag, _) => drag.Acted(gesture, this),

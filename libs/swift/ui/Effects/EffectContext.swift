@@ -40,15 +40,6 @@ public struct EffectContext: Equatable, Sendable {
         public let isRTL: Bool
         public let destination: PixelColorSpace
         fileprivate let resolvedColors: [Color: ResolvedColor]
-
-        fileprivate init(theme: ThemeUniforms, appearance: ResolvedAppearance, pixelLength: CGFloat, isRTL: Bool, destination: PixelColorSpace, resolvedColors: [Color: ResolvedColor]) {
-            self.theme = theme
-            self.appearance = appearance
-            self.pixelLength = pixelLength
-            self.isRTL = isRTL
-            self.destination = destination
-            self.resolvedColors = resolvedColors
-        }
     }
 
     public struct FrameTiming: Equatable, Sendable {

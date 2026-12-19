@@ -1,10 +1,11 @@
 """Published chart data, perspective chart sampling, Cheung 2004 3x3 and 14-term color correction fits, and Oklab residual reporting."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import IntEnum
 import functools
 import math
 import sys
+from types import MappingProxyType
 from typing import Annotated, Final, Literal, Self
 
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -89,13 +90,7 @@ class PublishedChart(IntEnum):
     @property
     def checker(self) -> ChartData:
         """Published patch chromaticities, illuminant, and grid."""
-        match self:
-            case PublishedChart.COLORCHECKER_CLASSIC:
-                return ChartData(name="ColorChecker24 - After November 2014", patches=COLORCHECKER_CLASSIC_NAMES, xyy=COLORCHECKER_CLASSIC_XYY.copy(), illuminant=COLORCHECKER_CLASSIC_ILLUMINANT)
-            case PublishedChart.SPYDERCHECKR_24:
-                names = tuple(name for name, _ in SPYDERCHECKR_24_PATCHES)
-                xyz_values = numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64)
-                return ChartData(name="SpyderCheckr 24", patches=names, xyy=xyz_to_xyy(xyz_values), illuminant=D50_ILLUMINANT_XY)
+        return PUBLISHED_CHARTS[self]
 
     @property
     def neutral(self) -> int:
@@ -349,12 +344,8 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...]) -> Outcome[Self]:
         """Returns the Cheung 2004 3x3 linear fit via `scipy.linalg.lstsq`, refusing rank-deficient or ill-conditioned fits with `RANK_DEFICIENT`."""
         return PolynomialCalibration.fit(samples, terms=3).bind(
-            lambda poly: (
-                Error(Fault.of(ImagingReason.RANK_DEFICIENT, cls, f"matrix condition {float(numpy.linalg.cond(poly.coefficients)):.3g} exceeds ceiling {CEILING:.3g}"))
-                if not float(numpy.linalg.cond(poly.coefficients)) < CEILING
-                else catch(lambda: msgspec.convert({"color_matrix": poly.coefficients.tolist()}, cls), exception=msgspec.ValidationError)().map_error(
-                    functools.partial(Fault.of, ImagingReason.RANK_DEFICIENT, cls)
-                )
+            lambda poly: catch(lambda: msgspec.convert({"color_matrix": poly.coefficients.tolist()}, cls), exception=ValueError)().map_error(
+                functools.partial(Fault.of, ImagingReason.RANK_DEFICIENT, cls)
             )
         )
 
@@ -406,31 +397,46 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         return matrix(numpy.array(self.color_matrix, dtype=numpy.float64))
 
 
+PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
+    PublishedChart.COLORCHECKER_CLASSIC: ChartData(
+        name="ColorChecker24 - After November 2014", patches=COLORCHECKER_CLASSIC_NAMES, xyy=COLORCHECKER_CLASSIC_XYY, illuminant=COLORCHECKER_CLASSIC_ILLUMINANT
+    ),
+    PublishedChart.SPYDERCHECKR_24: ChartData(
+        name="SpyderCheckr 24",
+        patches=tuple(name for name, _ in SPYDERCHECKR_24_PATCHES),
+        xyy=xyz_to_xyy(numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64)),
+        illuminant=D50_ILLUMINANT_XY,
+    ),
+})
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def cheung_features(rgb: NDArray[numpy.float64], terms: CheungTerms = 3) -> NDArray[numpy.float64]:
     """Expands `(N, 3)` RGB rows into Cheung 2004 3-term linear or 14-term cubic polynomial feature columns."""
-    if terms == 3:
-        return numpy.asarray(rgb, dtype=numpy.float64)
-    red, green, blue = rgb[:, 0], rgb[:, 1], rgb[:, 2]
-    ones = numpy.ones_like(red)
-    return numpy.column_stack((
-        red,
-        green,
-        blue,
-        red * green,
-        red * blue,
-        green * blue,
-        red * red,
-        green * green,
-        blue * blue,
-        red * green * blue,
-        red * red * red,
-        green * green * green,
-        blue * blue * blue,
-        ones,
-    ))
+    match terms:
+        case 3:
+            return numpy.asarray(rgb, dtype=numpy.float64)
+        case 14:
+            red, green, blue = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+            ones = numpy.ones_like(red)
+            return numpy.column_stack((
+                red,
+                green,
+                blue,
+                red * green,
+                red * blue,
+                green * blue,
+                red * red,
+                green * green,
+                blue * blue,
+                red * green * blue,
+                red * red * red,
+                green * green * green,
+                blue * blue * blue,
+                ones,
+            ))
 
 
 @numpy.errstate(over="raise")

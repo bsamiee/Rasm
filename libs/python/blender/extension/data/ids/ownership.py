@@ -33,7 +33,7 @@ class Saved(Enum):
     ALWAYS = auto()
 
 
-class _Origin(TypedDict, total=False):
+class Origin(TypedDict, total=False):
     """Source, content, and slot telling apart the holders of one row."""
 
     of: Option[bpy.types.ID]
@@ -57,7 +57,9 @@ class Mark(msgspec.Struct, frozen=True, kw_only=True):
         """Returns validated mark, Nothing for a missing mark or invalid key, absent or invalid other fields read as Nothing."""
         match custom_read(holder, identity.manifest.id):
             case Ok(idprop.types.IDPropertyGroup() as held):
-                return _field(held, "key", Key).map(lambda key: cls(key=key, of=_field(held, "of", bpy.types.ID), content=_field(held, "content", ContentHash), slot=_field(held, "slot", int)))
+                return mark_field(held, "key", Key).map(
+                    lambda key: cls(key=key, of=mark_field(held, "of", bpy.types.ID), content=mark_field(held, "content", ContentHash), slot=mark_field(held, "slot", int))
+                )
             case _:
                 return NOTHING
 
@@ -81,18 +83,18 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
     def held(self, identity: Identity) -> tuple[tuple[T, Mark], ...]:
         """Returns local holders and marks in collection order, linked library blocks staying their library's."""
-        return _held(identity, self.kind, frozenset((self.key,)))
+        return local_held(identity, self.kind, frozenset((self.key,)))
 
     def marked(self, identity: Identity, holder: bpy.types.ID | bpy.types.Node) -> Option[Mark]:
         """Returns holder's mark, Nothing for another purpose."""
         return Mark.read(identity, holder).filter(lambda mark: mark.key == self.key)
 
-    def found(self, identity: Identity, **origin: Unpack[_Origin]) -> Option[T]:
+    def found(self, identity: Identity, **origin: Unpack[Origin]) -> Option[T]:
         """Returns earliest holder of origin."""
         wanted = Mark(key=self.key, **origin)
         return option.of_optional(min((block for block, mark in self.held(identity) if mark == wanted), key=lambda block: block.session_uid, default=None))
 
-    def reused(self, identity: Identity, **origin: Unpack[_Origin]) -> Option[T]:
+    def reused(self, identity: Identity, **origin: Unpack[Origin]) -> Option[T]:
         """Returns the holder a single row reuses for origin, Nothing for a row holding many."""
         return self.found(identity, **origin) if self.single else NOTHING
 
@@ -100,7 +102,7 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         """Returns holders marked for source."""
         return tuple(block for block, mark in self.held(identity) if mark.of == Some(source))
 
-    def owned(self, identity: Identity, block: T, *, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, **origin: Unpack[_Origin]) -> Outcome[T]:
+    def owned(self, identity: Identity, block: T, *, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, **origin: Unpack[Origin]) -> Outcome[T]:
         """Marks and fills new block under `kept_block` rollback."""
 
         def configured() -> T:
@@ -110,7 +112,7 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
         return kept_block(Ok(block), lambda block: Mark(key=self.key, **origin).write(identity, block).map(lambda _: configured()).bind(filled), scope)
 
-    def made(self, identity: Identity, build: Callable[[], Outcome[T]], *, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, **origin: Unpack[_Origin]) -> Outcome[T]:
+    def made(self, identity: Identity, build: Callable[[], Outcome[T]], *, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, **origin: Unpack[Origin]) -> Outcome[T]:
         """Reuses equal-mark holder of single row or owns built block, then fills it."""
         return self.reused(identity, **origin).map(filled).default_with(lambda: build().bind(lambda block: self.owned(identity, block, filled=filled, scope=scope, **origin)))
 
@@ -149,13 +151,13 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns the saved single row's place on its extension's import merge."""
-        return (_MERGES, (Tier.APP_HANDLERS, _Merges.holding(identity, (self.kind, self.key)))) if self.single and self.saved is not Saved.NEVER else ()
+        return (MERGES, (Tier.APP_HANDLERS, Merges.holding(identity, (self.kind, self.key)))) if self.single and self.saved is not Saved.NEVER else ()
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class _Merges:
+class Merges:
     """Saved single rows of one extension, remapping imported duplicates to the earliest local holder."""
 
     __slots__ = ("rows",)
@@ -176,7 +178,7 @@ class _Merges:
     @contextmanager
     def holding(identity: Identity, row: tuple[type[bpy.types.ID], Key]) -> Generator[Outcome[None]]:
         """Holds row on the extension's merge until scope exit."""
-        merges = _MERGES[identity]
+        merges = MERGES[identity]
         with ExitStack() as stack:
             merges.rows.append(row)
             stack.callback(merges.rows.remove, row)
@@ -190,7 +192,7 @@ class _Merges:
             (block, keeper)
             for kind, keys in kinds.items()
             if any(isinstance(block, kind) for block in imported)
-            for local in (_held(identity, kind, keys),)
+            for local in (local_held(identity, kind, keys),)
             for keepers in ({mark: block for block, mark in sorted(local, key=lambda pair: pair[0].session_uid, reverse=True)},)
             for block, mark in local
             if block in imported and block != (keeper := keepers[mark])
@@ -199,7 +201,7 @@ class _Merges:
         return released(tuple(block for block, _ in duplicates)).map(lambda _: None)
 
 
-_MERGES: Final = Resource[_Merges](made=_Merges.opened)
+MERGES: Final = Resource[Merges](made=Merges.opened)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -241,13 +243,13 @@ def released(blocks: tuple[bpy.types.ID, ...]) -> Outcome[int]:
     return (catch(bpy.data.batch_remove, exception=RuntimeError)(ids=blocks) if blocks else Ok(None)).map(lambda _: len(blocks)).map_error(partial(Fault.of, HostReason.REFUSED, blocks))
 
 
-def _field[V](held: idprop.types.IDPropertyGroup, name: str, kind: TypeForm[V], /) -> Option[V]:
+def mark_field[V](held: idprop.types.IDPropertyGroup, name: str, kind: TypeForm[V], /) -> Option[V]:
     """Returns a stored mark field as kind, Nothing for an absent or invalid field."""
     value: object = held.get(name)
     return option.of_optional(value).bind(lambda stored: converted_value(stored, kind, name).to_option())
 
 
-def _held[T: bpy.types.ID](identity: Identity, kind: type[T], keys: frozenset[Key]) -> tuple[tuple[T, Mark], ...]:
+def local_held[T: bpy.types.ID](identity: Identity, kind: type[T], keys: frozenset[Key]) -> tuple[tuple[T, Mark], ...]:
     """Returns local blocks of kind with their marks under keys, in collection order."""
     return tuple(
         (block, mark)

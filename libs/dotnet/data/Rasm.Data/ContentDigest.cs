@@ -143,7 +143,9 @@ public sealed class DigestStream(
     public Fin<ContentDigest> Complete() {
         (Fin<ContentDigest> verdict, Phase next) = (_phase, Volatile.Read(ref _disposed)) switch {
             (Phase.Verified verified, _) => (verified.Digest, verified),
-            (Phase.Faulted fault, _) => (Incomplete, fault),
+            (Phase.Faulted fault, _) => (
+                DataReason.IsCancelled(fault.Cause) || DataReason.Any(fault.Cause, static _ => true) ? fault.Cause : Incomplete,
+                fault),
             (Phase.Active { Mode: var mode }, 0) => Verify(mode),
             (Phase.Active active, not 0) => (Incomplete, active),
         };
@@ -181,7 +183,11 @@ public sealed class DigestStream(
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
         Opened();
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested) {
+            _phase = new Phase.Faulted(Errors.Cancelled);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         _phase = _phase is Phase.Active { Mode: Transfer.Idle } ? Phase.Active.Reading : _phase;
         return Passed(Window(buffer.Length) switch {
             <= 0 => 0,

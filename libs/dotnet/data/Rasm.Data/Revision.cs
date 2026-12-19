@@ -85,30 +85,39 @@ public closed record Precondition {
 
     internal static Fin<Unit> Revisioned(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionWrite);
 
-    internal static Operation<TResult> Change<T, TResult>(Option<Precondition> when, Func<Fin<T>> prepare, Func<StoreInterpreter, T, Fin<IO<IO<TResult>>>> apply)
+    internal static Operation<TResult> Change<T, TResult>(Option<Precondition> when, Func<Fin<T>> prepare, Func<StoreInterpreter, T, Fin<IO<IO<TResult>>>> apply,
+        bool document = false)
         => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
             () => {
                 Fin<T> prepared = (Validate(when, PreconditionSubset.RevisionWrite), prepare()).Apply(static (_, value) => value).As();
-                return (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when), prepared)
-                    .Apply(static (_, _, value) => value)
-                    .As()
-                    .Bind(value => apply(target, value));
+                return PreparedPlan.Of(
+                    prepared.Map(static _ => unit),
+                    (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when, document), prepared)
+                        .Apply(static (_, _, value) => value)
+                        .As()
+                        .Bind(value => apply(target, value)));
             });
 
-    internal static Fin<Unit> MatchingAllowed(StoreInterpreter target, Option<Scope> scope, Option<Precondition> when)
+    internal static Fin<Unit> MatchingAllowed(StoreInterpreter target, Option<Scope> scope, Option<Precondition> when, bool document = false)
         => Fault.Unless(
-            !scope.Exists(static held => held is Scope.Batch) || !when.Exists(static held => held is Matching) || target.Capabilities.HasFlag(StoreCapabilities.BatchMatching),
+            !scope.Exists(static held => held is Scope.Batch) || !when.Exists(static held => held is Matching)
+                || (document ? target.AcceptsDocumentBatchMatching : target.Capabilities.HasFlag(StoreCapabilities.BatchMatching)),
             DataReason.Unsupported,
             (Engine: target.GetType(), Scope: scope, When: when));
 
-    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete)
+    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete, bool document = false)
         => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
-            (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when), Deleting(when))
-                .Apply(static (_, _, _) => unit)
-                .As()
-                .Bind(_ => delete(target)));
+            () => {
+                Fin<Unit> valid = Deleting(when);
+                return PreparedPlan.Of(
+                    valid,
+                    (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when, document), valid)
+                        .Apply(static (_, _, _) => unit)
+                        .As()
+                        .Bind(_ => delete(target)));
+            });
 
     internal static Fin<Unit> Deleting(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionDelete);
 }

@@ -77,6 +77,7 @@ struct HistogramBin: Equatable, Identifiable, Sendable {
     let upperBound: Double
     let count: Int
     var id: Double { lowerBound }
+    var isEmpty: Bool { count == 0 }
 
     var midpoint: Double { lowerBound / 2 + upperBound / 2 }
     var range: ClosedRange<Double> { lowerBound...upperBound }
@@ -158,7 +159,7 @@ struct HistogramModel: Equatable, Sendable {
         switch binIndex(containing: value) {
         case let index?:
             let bin = bins[index]
-            return bin.count > 0 ? .hit(position: bin.range, value: bin) : .missing(position: bin.range)
+            return bin.isEmpty ? .missing(position: bin.range) : .hit(position: bin.range, value: bin)
         case nil: return .outOfRange
         }
     }

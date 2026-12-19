@@ -772,7 +772,7 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
 
 extension ImageTransitionView where Source == Image, Content == Image {
     public init(key: Key, image: Image, transition: ImageTransition = .linearCrossfade(), duration: TimeInterval? = nil) {
-        self.init(key: key, source: image, transition: transition, duration: duration, destinationImage: { $0 }) { rendered in rendered.resizable() }
+        self.init(key: key, source: image, transition: transition, duration: duration, destinationImage: { $0 }, content: { $0.resizable() })
     }
 }
 

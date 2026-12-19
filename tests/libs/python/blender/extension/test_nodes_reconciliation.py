@@ -7,8 +7,14 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data import Identity, meshed, Ownership, Saved, Struct, written
-from rasm.blender.nodes import CurvePoints, End, Generated, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, MenuItem, MenuItems, Node, NodeGroup, owned, Ramp, Socket, Stop
+from rasm.blender.data.ids.evaluation import meshed
+from rasm.blender.data.ids.ownership import Ownership, Saved
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.descriptors import written
+from rasm.blender.data.rna.paths import Struct
+from rasm.blender.nodes.graph import CurvePoints, End, Generated, Graph, INPUTS, Link, Node, Ramp, Stop
+from rasm.blender.nodes.interface import Interface, InterfaceKeys, InterfacePanel, MenuItem, MenuItems, owned, Socket
+from rasm.blender.nodes.reconcile import made, NodeGroup
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.records import content_hash
 from rasm.testing import settled

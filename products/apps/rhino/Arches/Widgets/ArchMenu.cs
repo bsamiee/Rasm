@@ -9,12 +9,14 @@ using BitFaster.Caching.Lru;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -208,21 +210,22 @@ internal static class ArchMenu {
         });
 
         Seq<StripTile> Count(Property<ArchState, int> property, string one, string several) {
-            string Caption(int at) => string.Create(CultureInfo.CurrentCulture, $"{at} {(at == 1 ? one : several)}");
+            string Caption(int at) => string.Create(CultureInfo.CurrentCulture, $"{at} {(at is 1 ? one : several)}");
             int Requested(ArchState held, int value, int direction) => property.Domain(held) is Domain<int>.Measured { Scale.Step: > 0d and var step }
                 ? int.CreateSaturating(value + direction * step) : int.CreateSaturating(value + (double)direction);
             return property.Read(current).ToSeq().Bind(count => {
                 StripTile Step(int direction, string glyph) {
                     int next = Requested(current, count, direction);
                     return Edit(new Key.Named(glyph).Under(property.Key), glyph, Caption(next), held =>
-                        from value in property.Read(held).ToFin(Fault.Of(RhinoReason.Missing, property.Key))
-                        from edited in property.Written(held, Requested(held, value, direction))
-                        select edited);
+                        property.Read(held).ToFin(Fault.Of(RhinoReason.Missing, property.Key))
+                            .Bind(value => property.Written(held, Requested(held, value, direction))));
                 }
+
                 string measuring = Caption(count);
                 return Seq(Step(-1, "−"), new StripTile(state.Width(measuring, size, style), measuring) { Style = style with { States = [] } }, Step(1, "+"));
             });
         }
+
         return new StripRow(height, gap, (crowns
             + (current.Type.Lobes.IsSome ? Count(ArchGuides.Lobes, "lobe", "lobes") : [])
             + (current.Arch.Ring.IsSome ? Count(ArchGuides.Count, "stone", "stones") : [])
@@ -273,7 +276,7 @@ internal static class ArchMenu {
 
         StripTile Change<T>(Property<ArchState, T> property, string name, string help, Option<string> reason,
             Func<ArchState, Fin<ArchState>> change, Func<ArchState, Scalar, Widget> preview) where T : notnull {
-            Fin<ArchState> proposed = reason.Match(error => Fin.Fail<ArchState>(Error.New(error)), () => change(current));
+            Fin<ArchState> proposed = reason.Match<Fin<ArchState>>(static error => Error.New(error), () => change(current));
             return Action(property.Key, name, help, proposed.Match<Option<string>>(Succ: static _ => None, Fail: static error => Some(error.Message)),
                 state.Press(name, held => change(held).Bind(Close)),
                 at => proposed.Match(Succ: next => preview(next, at), Fail: static _ => Widget.Empty));
@@ -288,7 +291,7 @@ internal static class ArchMenu {
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
-                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.KeepOriginal, true), new MacroStep.Enter()) with {
+                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.KeepOriginal, value: true), new MacroStep.Enter()) with {
                     FromMenu = true, Scripted = true,
                 }).Run(state.Document) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),

@@ -121,8 +121,8 @@ public static class PluginCatalog {
                     : Fault.Of(RhinoReason.Declined, (id, plugin.Location, report))))
             .OnMainThread;
 
-    public static IO<Unit> Remove(FilePath path)
-        => IO.lift(() => { PluginServer.RemovePlugin(path.To()); }).OnMainThread;
+    public static IO<bool> Remove(FilePath path)
+        => IO.lift(() => PluginServer.RemovePlugin(path.To())).OnMainThread;
 
     public static IO<int> ScopeCustom() => IO.lift(PluginServer.ScopeCustomPlugins).OnMainThread;
 
@@ -156,18 +156,12 @@ public static class FleetingPackages {
 
     // --- [EVENTS]
 
-    public static HostEvent<Unit> Changed { get; } = new(nameof(FleetingPlugins.Changed), static deliver => Scopes.Acquired(IO.lift(() => {
-        Atom<bool> live = Atom(value: true);
-        void Handle(object? _, EventArgs __)
-            => ignore(Try.lift(() => Conversions.Present(live.Value, unit).Iter(deliver))
-                .Run().IfFail(static error => Session.Failed(error, nameof(FleetingPlugins.Changed))));
-        FleetingPlugins.Changed += Handle;
-        Action release = () => FleetingPlugins.Changed -= Handle;
-        return (Live: live, Release: release);
-    }), static held => IO.lift(() => {
-        held.Live.Swap(static _ => false);
-        held.Release();
-    })).Map(unit));
+    public static HostEvent<Unit> Changed { get; } = HostEvent
+        .Of<EventHandler, EventArgs>(
+            static handler => FleetingPlugins.Changed += handler,
+            static handler => FleetingPlugins.Changed -= handler,
+            static deliver => (_, args) => deliver(args))
+        .Signal();
 
     // --- [QUERIES]
 

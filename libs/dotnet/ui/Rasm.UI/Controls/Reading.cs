@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.UI.Accessibility;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
@@ -163,6 +164,85 @@ public closed record Content<T> where T : notnull {
         };
 }
 
+public sealed record TrackSegment(Key Key, string Label, float Weight) {
+    public Option<string> Value { get; init; }
+    public Option<string> Help { get; init; }
+    public Option<ColorValue> Color { get; init; }
+    public Option<StyleRole> Role { get; init; }
+    public HashSet<StyleState> States { get; init; }
+}
+
+public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
+    public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
+    public Option<Seq<float>> Boundaries { get; init; }
+    public Option<string> Label { get; init; }
+    public bool ShowCaptions { get; init; } = true;
+
+    public override View Drawn(Context context) {
+        if (Segments.IsEmpty) return new Layers();
+        TrackPartition partition = Boundaries
+            .Filter(edges => edges.Count == Segments.Count + 1)
+            .Map(TrackPartition.FromEdges)
+            .IfNone(() => TrackPartition.FromWidths(Segments.Map(static segment => float.Max(0f, segment.Weight))));
+        Seq<(float Start, float End)> spans = partition.Spans;
+        int count = Segments.Count;
+        View bar = new Plotted(PlotPlane.Track.Unit(Along), Segments.Zip(spans).Map((held, index) => {
+            (TrackSegment segment, (float start, float end)) = held;
+            Option<AxisRange> range = AxisRange.Validated(start, end).ToOption();
+            float share = float.Clamp(end - start, 0f, 1f);
+            string spokenValue = segment.Value.IfNone(() => share.ToString("P0", context.Format.Culture));
+            return range.Map(span => new Pinned(Vector2.Zero, new Mark(Along.Map(
+                horizontal: new Figure.Region { First = span },
+                vertical: new Figure.Region { Second = span })) {
+                Key = segment.Key,
+                Style = new(segment.Role.IfNone(StyleRole.Span)) {
+                    States = segment.States,
+                    Series = new DataSeries((uint)index) { Color = segment.Color },
+                },
+                Behavior = Behavior.None with {
+                    Help = (segment.Help || Some($"{segment.Label}: {spokenValue}")).Map<View>(static text => new Text(text)),
+                },
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.Status,
+                    Label = segment.Label,
+                    Help = segment.Help,
+                    Value = new AccessValue.Ranged(share, 0d, 1d) { Description = Some(spokenValue) },
+                    Collection = new AccessCollection { PositionInSet = index + 1, SetSize = count },
+                },
+            }));
+        }).Somes()) {
+            Style = new(StyleRole.Track),
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.Group,
+                Label = Label,
+                Orientation = Along,
+            },
+        }.Stretched(Along);
+
+        if (!ShowCaptions || Along != PhysicalAxis.Horizontal) return bar;
+
+        View captions = new Flex(PhysicalAxis.Horizontal, Segments.Zip(spans).Map(held => {
+            (TrackSegment segment, (float start, float end)) = held;
+            float share = float.Clamp(end - start, 0f, 1f);
+            string caption = segment.Value.Map(value => $"{segment.Label} {value}").IfNone(segment.Label);
+            return (View)new Text(caption) {
+                Role = TypeRole.Note,
+                MaxLines = 1,
+                Style = new(StyleRole.Caption) { States = segment.States },
+                BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(Fraction.Clamped(share)) },
+            };
+        })) {
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+        };
+
+        return new Flex(PhysicalAxis.Vertical, bar, captions) {
+            Gap = Gap.Row,
+            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Label },
+        };
+    }
+}
+
 public sealed record ProgressIndicator(Progress Progress) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Meter;
 
@@ -201,6 +281,9 @@ public static class Reading {
     private static readonly AxisRange s_annulus = new((float)Fraction.Half, (float)Fraction.MaxValue);
 
     internal static PlotPlane.Polar Turn { get; } = PlotPlane.Polar.Unit with { Angle = PlotPlane.Cartesian.Unit.X };
+
+    public static View Segments(Seq<TrackSegment> segments, Option<PhysicalAxis> along = default, Option<Seq<float>> boundaries = default, bool showCaptions = true)
+        => new SegmentTrack(segments) { Along = along.IfNone(PhysicalAxis.Horizontal), Boundaries = boundaries, ShowCaptions = showCaptions };
 
     public static View Of(Progress progress, ControlForm form)
         => progress switch {

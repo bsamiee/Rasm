@@ -1,4 +1,4 @@
-"""Stock node settings records as expressions and group sockets, and textures evolving over time by their dimensions."""
+"""Procedural texture node settings (including Blender 5.4 `ShaderNodeTexGabor`), `bl_rna`-derived enum options, and time-evolving textures."""
 
 from collections.abc import Callable
 import math
@@ -15,8 +15,8 @@ from rasm.records import Fault, Outcome, Reason
 
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import RnaPath
-from ._graphs import Expr, Scalar, Term, xyz
-from ._interfaces import Socket, StockInput
+from .graph import Expr, Scalar, Term, xyz
+from .interface import Socket, StockInput
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -31,6 +31,11 @@ class NodeSettings(msgspec.Struct, frozen=True, kw_only=True):
     kind: ClassVar[type[bpy.types.Node]]
     coordinates: ClassVar[tuple[str, ...]] = ("Vector", "W")
 
+    @classmethod
+    def options(cls, member: str, /) -> tuple[str, ...]:
+        """Derives the valid enum identifiers of RNA property `member` directly from `kind.bl_rna`."""
+        return enum_options(cls.kind, member)
+
     @property
     def sockets(self) -> tuple[Socket, ...]:
         """Group sockets of every input field at its value by field name, each declared as the stock node declares its input."""
@@ -42,17 +47,7 @@ class NodeSettings(msgspec.Struct, frozen=True, kw_only=True):
     def node(
         self, *operands: Term, socket: str | int = 0, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, linked: Callable[[MemberDescriptorType, Value], Term] | None = None
     ) -> Expr:
-        """Builds the node over its coordinate sockets and every field, the reconciler leaving sockets the members disable unlinked.
-
-        Args:
-            *operands: Coordinate operands in `coordinates` order (`Vector`, `W`), later coordinates keeping the node's own values.
-            socket: Output identifier read, else position among the enabled outputs, the first enabled output by default.
-            socket_type: Socket class of the output read.
-            linked: Reads each field's operand by descriptor and record value.
-
-        Returns:
-            Output expression.
-        """
+        """Builds the node over its coordinate sockets and every field, the reconciler leaving sockets the members disable unlinked."""
         rna = self.kind.bl_rna.properties
         fields: dict[str, Value] = msgspec.structs.asdict(self)
         members = dict[str | RnaPath, Value]((field, value) for field, value in fields.items() if field in rna)
@@ -93,7 +88,7 @@ class Voronoi(NodeSettings, frozen=True, kw_only=True):
     randomness: float = 1.0
 
     def color_bounds(self) -> Outcome[tuple[float, float]]:
-        """Returns [0, 1] for finite CPU Geometry Nodes colors in 1D with zero detail or roughness in F1, F2, or Smooth F1 with nonpositive smoothing; other settings return a fault."""
+        """Returns [0, 1] for finite CPU Geometry Nodes colors in 1D with zero detail or roughness in F1, F2, or Smooth F1 with nonpositive smoothing."""
         bounded = self.voronoi_dimensions == "1D" and (self.detail == 0.0 or self.roughness == 0.0) and (self.feature in {"F1", "F2"} or (self.feature == "SMOOTH_F1" and self.smoothness <= 0.0))
         return Ok((0.0, 1.0)) if bounded else Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite output bounds"))
 
@@ -126,7 +121,7 @@ class Magic(NodeSettings, frozen=True, kw_only=True):
 
 
 class Gabor(NodeSettings, frozen=True, kw_only=True):
-    """Gabor Texture node: sparse windowed oscillations of one frequency and orientation."""
+    """Blender 5.4 Gabor Texture node: sparse windowed oscillations of one frequency and orientation."""
 
     kind = bpy.types.ShaderNodeTexGabor
     coordinates = ("Vector",)
@@ -160,12 +155,12 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
 
     @numpy.errstate(over="raise", invalid="raise", under="ignore")
     def bounds(self) -> Outcome[tuple[float, float]]:
-        """Encloses finite CPU Geometry Nodes outputs of record settings under separate round-to-nearest binary32 arithmetic, including flushed subnormals; unproved settings return a fault."""
+        """Encloses finite CPU Geometry Nodes outputs of record settings under separate round-to-nearest binary32 arithmetic."""
         limits = numpy.finfo(numpy.float32)
 
         def rounded(values: ArrayLike) -> NDArray[numpy.float32]:
-            native = numpy.asarray(values, dtype=numpy.float32)
-            ends = numpy.asarray((native.min(), native.max()), dtype=numpy.float32)
+            native_vals = numpy.asarray(values, dtype=numpy.float32)
+            ends = numpy.asarray((native_vals.min(), native_vals.max()), dtype=numpy.float32)
             return numpy.where(numpy.abs(ends) <= limits.tiny, numpy.asarray((-limits.tiny, limits.tiny), dtype=numpy.float32), ends)
 
         def bounded(targets: NDArray[numpy.float32]) -> Outcome[tuple[float, float]]:
@@ -194,6 +189,12 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def enum_options(kind: type[bpy.types.Node], member: str, /) -> tuple[str, ...]:
+    """Derives valid enum identifiers for RNA property `member` directly from `kind.bl_rna`."""
+    prop = kind.bl_rna.properties.get(member)
+    return tuple(item.identifier for item in prop.enum_items) if isinstance(prop, bpy.types.EnumProperty) else ()
+
+
 def dimensions(texture: Texture, /) -> int:
     """Coordinate axes a texture reads by its dimensions member, Wave and Magic reading three."""
     match texture:
@@ -213,19 +214,7 @@ def evolving(
     socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat,
     linked: Callable[[MemberDescriptorType, Value], Term] | None = None,
 ) -> Expr:
-    """Builds a texture node at a point evolving over time by its dimensions: one reading the point's X as W, three taking time as Z, four as W, and two staying still.
-
-    Args:
-        texture: Texture settings.
-        point: Coordinate the texture reads.
-        time: Evolution coordinate.
-        socket: Output identifier read, else position among the enabled outputs.
-        socket_type: Socket class of the output read.
-        linked: Reads each field's operand by descriptor and record value.
-
-    Returns:
-        Output expression.
-    """
+    """Builds a texture node at a point evolving over time by its dimensions."""
     match dimensions(texture):
         case 1:
             coordinates: tuple[Term, ...] = (point, point["X"])
@@ -238,4 +227,4 @@ def evolving(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gabor", "Magic", "MapRange", "NodeSettings", "Noise", "Texture", "Voronoi", "Wave", "WhiteNoise", "dimensions", "evolving"]
+__all__ = ["Gabor", "Magic", "MapRange", "NodeSettings", "Noise", "Texture", "Voronoi", "Wave", "WhiteNoise", "dimensions", "enum_options", "evolving"]

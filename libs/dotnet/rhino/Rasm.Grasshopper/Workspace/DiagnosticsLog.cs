@@ -84,7 +84,7 @@ public static class DiagnosticsLog {
         Option<Activity> activity = default)
         => IO.lift(() => {
             string summary = context.IfNone(exception.Message);
-            Logger.Add(exception, context.IfNone(string.Empty));
+            Logger.Add(exception, context.IfNone(""));
             _ = logger.Filter(static target => target is not GrasshopperLogger).Iter(target => Forward(target, LogLevel.Error, summary, exception));
             _ = (activity || Optional(Activity.Current)).Iter(span => Record(span, Level.Exception, summary, new ActivityTagsCollection {
                 ["exception.type"] = exception.GetType().FullName ?? exception.GetType().Name,
@@ -93,10 +93,10 @@ public static class DiagnosticsLog {
         });
 
     public static IO<Unit> ForwardTo(ILogger logger, Seq<Entry> entries)
-        => IO.lift(() => entries.Iter(entry => Forward(logger, ToLogLevel(entry.Kind), entry.Message ?? string.Empty)));
+        => IO.lift(() => entries.Iter(entry => Forward(logger, ToLogLevel(entry.Kind), entry.Message ?? "")));
 
     public static void RecordOnActivity(Activity activity, Entry entry)
-        => Record(activity, entry.Kind, entry.Message ?? string.Empty, new ActivityTagsCollection {
+        => Record(activity, entry.Kind, entry.Message ?? "", new ActivityTagsCollection {
             ["gh2.log.level"] = entry.Kind.ToString(),
             ["gh2.log.timestamp"] = entry.TimeStamp.ToString("O", CultureInfo.InvariantCulture),
         });

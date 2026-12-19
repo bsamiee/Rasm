@@ -51,8 +51,7 @@ public struct GraphConnectionPolicy<PortKind: Hashable & Sendable>: Sendable {
     public let areKindsCompatible: @Sendable (PortKind, PortKind) -> Bool
 
     public init(
-        allowsSelfLinks: Bool = false, allowsCycles: Bool = false, allowsParallelEdges: Bool = false,
-        areKindsCompatible: @escaping @Sendable (PortKind, PortKind) -> Bool = { lhs, rhs in lhs == rhs }
+        allowsSelfLinks: Bool = false, allowsCycles: Bool = false, allowsParallelEdges: Bool = false, areKindsCompatible: @escaping @Sendable (PortKind, PortKind) -> Bool = { lhs, rhs in lhs == rhs }
     ) {
         self.allowsSelfLinks = allowsSelfLinks
         self.allowsCycles = allowsCycles

@@ -8,7 +8,7 @@ from functools import partial, reduce
 import graphlib
 import inspect
 from types import MappingProxyType, prepare_class
-from typing import Final, get_args, get_type_hints, Literal, Never, overload, ReadOnly, TypeAliasType, TypedDict
+from typing import Final, get_args, get_type_hints, Literal, Never, overload, Protocol, ReadOnly, runtime_checkable, TypeAliasType, TypedDict
 from uuid import NAMESPACE_URL, uuid5
 import zlib
 
@@ -32,7 +32,15 @@ type EnumItem = tuple[str, str, str, str, int]
 type IconedItem = tuple[str, str, str, int, int]
 type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | IconedItem | None
 type Changed = Callable[[Struct, bpy.types.Context], None]
-type _Arity = Literal[1, 2, 3, 4]
+type Arity = Literal[1, 2, 3, 4]
+
+
+@runtime_checkable
+class BytesProperty(Protocol):
+    """Blender 5.4 `bpy_prop` exposing raw `BYTE_STRING` bytes via `as_bytes()`."""
+
+    def as_bytes(self) -> bytes:
+        """Returns raw bytes without UTF-8 decoding."""
 
 
 class Callbacks[T: Struct = Struct](TypedDict, total=False):
@@ -50,7 +58,7 @@ class Callbacks[T: Struct = Struct](TypedDict, total=False):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_ARRAYED: Final = frozenset({
+ARRAYED: Final = frozenset({
     "COLOR",
     "TRANSLATION",
     "DIRECTION",
@@ -67,7 +75,7 @@ _ARRAYED: Final = frozenset({
     "LAYER",
     "LAYER_MEMBER",
 })
-_NUMBERS: Final[Mapping[tuple[type[bpy.types.Property], bool], bpy.props._PropertyDeferred]] = MappingProxyType({
+NUMBERS: Final[Mapping[tuple[type[bpy.types.Property], bool], bpy.props._PropertyDeferred]] = MappingProxyType({
     (bpy.types.FloatProperty, False): bpy.props.FloatProperty(),
     (bpy.types.FloatProperty, True): bpy.props.FloatVectorProperty(),
     (bpy.types.IntProperty, False): bpy.props.IntProperty(),
@@ -75,8 +83,8 @@ _NUMBERS: Final[Mapping[tuple[type[bpy.types.Property], bool], bpy.props._Proper
     (bpy.types.BoolProperty, False): bpy.props.BoolProperty(),
     (bpy.types.BoolProperty, True): bpy.props.BoolVectorProperty(),
 })
-_CALLBACK_ARITIES: Final[Mapping[str, _Arity]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4})
-_MAX_STRUCT_NAME_BYTES: Final = 63
+CALLBACK_ARITIES: Final[Mapping[str, Arity]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4})
+MAX_STRUCT_NAME_BYTES: Final = 63
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -184,9 +192,9 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
     """Returns the `bpy.props` definition matching a host property's text, subtype, unit, bounds, step, precision, default, array shape, and items."""
     match prop:
         case bpy.types.FloatProperty() | bpy.types.IntProperty() | bpy.types.BoolProperty():
-            shape, arrayed = Descriptor.dimensions(prop), prop.subtype in _ARRAYED
+            shape, arrayed = Descriptor.dimensions(prop), prop.subtype in ARRAYED
             return replaced_keywords(
-                _NUMBERS[type(prop), bool(shape)],
+                NUMBERS[type(prop), bool(shape)],
                 {
                     "name": prop.name,
                     "description": prop.description,
@@ -201,7 +209,7 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
                 },
             )
         case bpy.types.StringProperty():
-            default: str | bytes = prop.default.encode("utf-8") if prop.subtype == "BYTE_STRING" else prop.default
+            default: str | bytes = byte_default(prop) if prop.subtype == "BYTE_STRING" else prop.default
             text = partial(bpy.props.StringProperty, name=prop.name, description=prop.description, translation_context=prop.translation_context, default=default, maxlen=prop.length_max)
             match prop.subtype:
                 case "FILE_PATH" | "DIR_PATH" | "FILE_NAME" | "BYTE_STRING" | "PASSWORD" as subtype:
@@ -241,55 +249,66 @@ def replaced_keywords(definition: bpy.props._PropertyDeferred, keywords: Mapping
             raise TypeError(other)
 
 
-def _arity_1[A0, R](fn: Callable[[A0], R], /) -> Callable[[A0], R]:
-    def wrapped(a0: A0, /) -> R:
+def byte_default(prop: bpy.types.StringProperty, /) -> bytes:
+    """Reads a `BYTE_STRING` default without UTF-8 loss via Blender 5.4 `as_bytes()`."""
+    match prop.path_resolve("default", False):  # ruff: ignore[boolean-positional-value-in-call]
+        case BytesProperty() as raw:
+            return raw.as_bytes()
+        case bytes() as raw_bytes:
+            return raw_bytes
+        case _:
+            return prop.default.encode("utf-8")
+
+
+def arity_1(fn: Callable[..., object], /) -> Callable[[object], object]:
+    def wrapped(a0: object, /) -> object:
         return fn(a0)
 
     return wrapped
 
 
-def _arity_2[A0, A1, R](fn: Callable[[A0, A1], R], /) -> Callable[[A0, A1], R]:
-    def wrapped(a0: A0, a1: A1, /) -> R:
+def arity_2(fn: Callable[..., object], /) -> Callable[[object, object], object]:
+    def wrapped(a0: object, a1: object, /) -> object:
         return fn(a0, a1)
 
     return wrapped
 
 
-def _arity_3[A0, A1, A2, R](fn: Callable[[A0, A1, A2], R], /) -> Callable[[A0, A1, A2], R]:
-    def wrapped(a0: A0, a1: A1, a2: A2, /) -> R:
+def arity_3(fn: Callable[..., object], /) -> Callable[[object, object, object], object]:
+    def wrapped(a0: object, a1: object, a2: object, /) -> object:
         return fn(a0, a1, a2)
 
     return wrapped
 
 
-def _arity_4[A0, A1, A2, A3, R](fn: Callable[[A0, A1, A2, A3], R], /) -> Callable[[A0, A1, A2, A3], R]:
-    def wrapped(a0: A0, a1: A1, a2: A2, a3: A3, /) -> R:
+def arity_4(fn: Callable[..., object], /) -> Callable[[object, object, object, object], object]:
+    def wrapped(a0: object, a1: object, a2: object, a3: object, /) -> object:
         return fn(a0, a1, a2, a3)
 
     return wrapped
 
 
-def _hosted(definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDeferred:
+def hosted(definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDeferred:
     """Wraps property callbacks in static positional-only closures and interns dynamic enum strings for the property's registration lifetime."""
     strings: dict[str, str] = {}
 
     def items(owner: Struct, context: bpy.types.Context | None) -> tuple[tuple[object, ...] | None, ...]:
         return tuple(None if row is None else tuple(strings.setdefault(value, value) if isinstance(value, str) else value for value in row) for row in definition.keywords["items"](owner, context))
 
-    def adapted(name: str, callback: object, /) -> object:
+    def adapted(name: str, callback: Callable[..., object], /) -> object:
         if name == "items":
             return items
-        match _CALLBACK_ARITIES[name]:
+        match CALLBACK_ARITIES[name]:
             case 1:
-                return _arity_1(callback)  # ty: ignore[invalid-argument-type]
+                return arity_1(callback)
             case 2:
-                return _arity_2(callback)  # ty: ignore[invalid-argument-type]
+                return arity_2(callback)
             case 3:
-                return _arity_3(callback)  # ty: ignore[invalid-argument-type]
+                return arity_3(callback)
             case 4:
-                return _arity_4(callback)  # ty: ignore[invalid-argument-type]
+                return arity_4(callback)
 
-    wrapped = {name: adapted(name, callback) for name, callback in definition.keywords.items() if (name == "items" or name in _CALLBACK_ARITIES) and callable(callback)}
+    wrapped = {name: adapted(name, callback) for name, callback in definition.keywords.items() if (name == "items" or name in CALLBACK_ARITIES) and callable(callback)}
     return replaced_keywords(definition, wrapped) if wrapped else definition
 
 
@@ -301,14 +320,14 @@ def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyG
             target = definition.keywords.get("type")
             if isinstance(target, type) and issubclass(target, bpy.types.PropertyGroup) and target in remap:
                 definition = replaced_keywords(definition, {"type": remap[target]})
-        return _hosted(definition)
+        return hosted(definition)
 
     return {name: rewritten(definition) for name, definition in annotated(form).items()}
 
 
 def needs_hosting(form: type, /) -> bool:
     """Whether any property on `form` declares a callable host callback needing static positional-only adaptation."""
-    return any((name == "items" or name in _CALLBACK_ARITIES) and callable(callback) for definition in annotated(form).values() for name, callback in definition.keywords.items())
+    return any((name == "items" or name in CALLBACK_ARITIES) and callable(callback) for definition in annotated(form).values() for name, callback in definition.keywords.items())
 
 
 def subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
@@ -350,7 +369,7 @@ def nested(form: type[bpy.types.PropertyGroup]) -> tuple[type[bpy.types.Property
     return tuple(group for group in reached(targets(form), targets) if issubclass(group, bpy.types.PropertyGroup) and group is not form)
 
 
-def _updated(definition: bpy.props._PropertyDeferred, change: Changed) -> bpy.props._PropertyDeferred:
+def updated_definition(definition: bpy.props._PropertyDeferred, change: Changed) -> bpy.props._PropertyDeferred:
     """Returns a fresh definition of a value property running the change callback after its declared update."""
     valued = definition.function is not bpy.props.CollectionProperty and not issubclass(definition.keywords.get("type", bpy.types.ID), bpy.types.PropertyGroup)
     prior = definition.keywords.get("update")
@@ -366,10 +385,10 @@ def scoped_group_name(identity: Identity, cls: type[bpy.types.PropertyGroup], /,
     """Returns a collision-free Blender RNA class name for a property group under `identity`, staying within 63 bytes."""
     stem = f"{scope}_{cls.__name__}" if scope else cls.__name__
     candidate = identity.name(bpy.types.PropertyGroup, stem)
-    if len(candidate.encode("utf-8")) <= _MAX_STRUCT_NAME_BYTES:
+    if len(candidate.encode("utf-8")) <= MAX_STRUCT_NAME_BYTES:
         return candidate
     digest = b32encode(uuid5(NAMESPACE_URL, f"{identity.manifest.id}/{stem}").bytes).decode("ascii").rstrip("=")
-    return f"{identity.manifest.id.upper()}_{digest}"[:_MAX_STRUCT_NAME_BYTES]
+    return f"{identity.manifest.id.upper()}_{digest}"[:MAX_STRUCT_NAME_BYTES]
 
 
 def declaring[G: bpy.types.PropertyGroup](
@@ -382,7 +401,7 @@ def declaring[G: bpy.types.PropertyGroup](
         form: Root property group class.
         callbacks: Callbacks per property name on `form`.
         change: Optional change callback chained after every value property's update.
-        scope: Optional scope key differentiating customized subclasses of shared forms.
+        scope: Optional scope key differentiating subclasses of shared forms and nested groups.
 
     Returns:
         Ordered tuple of all derived group subclasses (dependencies first) paired with the derived subclass of `form`.
@@ -403,22 +422,22 @@ def declaring[G: bpy.types.PropertyGroup](
         for group in all_groups
     }
     ordered = tuple(graphlib.TopologicalSorter(deps).static_order())
-    customized = bool(callbacks) or change.is_some()
-    rebuilt: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
 
-    for group in ordered:
-        fresh_annotations: dict[str, bpy.props._PropertyDeferred] = {}
-        for name, definition in annotated(group).items():
-            bound = replaced_keywords(definition, callbacks[name]) if group is form and name in callbacks else definition
-            if bound.function in {bpy.props.PointerProperty, bpy.props.CollectionProperty}:
-                target = bound.keywords.get("type")
-                if isinstance(target, type) and target in rebuilt:
-                    bound = replaced_keywords(bound, {"type": rebuilt[target]})
-            bound = change.map(partial(_updated, bound)).default_value(bound)
-            fresh_annotations[name] = _hosted(bound)
-        derived_name = scoped_group_name(identity, group, scope=scope if customized else "")
-        rebuilt[group] = subclass(group, derived_name, fresh_annotations)
+    def derived_definition(
+        group: type[bpy.types.PropertyGroup], built: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], name: str, definition: bpy.props._PropertyDeferred
+    ) -> bpy.props._PropertyDeferred:
+        bound = replaced_keywords(definition, callbacks[name]) if group is form and name in callbacks else definition
+        target = bound.keywords.get("type") if bound.function in {bpy.props.PointerProperty, bpy.props.CollectionProperty} else None
+        remapped = replaced_keywords(bound, {"type": built[target]}) if isinstance(target, type) and target in built else bound
+        return hosted(change.map(partial(updated_definition, remapped)).default_value(remapped))
 
+    def step(
+        built: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], group: type[bpy.types.PropertyGroup]
+    ) -> Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]]:
+        fresh = {name: derived_definition(group, built, name, definition) for name, definition in annotated(group).items()}
+        return {**built, group: subclass(group, scoped_group_name(identity, group, scope=scope), fresh)}
+
+    rebuilt = reduce(step, ordered, MappingProxyType[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]]({}))
     derived_form = rebuilt[form]
     if not issubclass(derived_form, form):
         raise TypeError(derived_form)
@@ -434,7 +453,7 @@ def pointed(owner: type[Struct], name: str, definition: bpy.props._PropertyDefer
         yield (
             Ok(None)
             .filter_with(lambda _: not (name in rna.properties or name in rna.functions or hasattr(owner, name)), lambda _: Fault.of(HostReason.TAKEN, request, member=owner))
-            .bind(lambda _: catch(setattr, exception=ValueError)(owner, name, _hosted(definition)).map_error(partial(Fault.of, HostReason.REFUSED, request)))
+            .bind(lambda _: catch(setattr, exception=ValueError)(owner, name, hosted(definition)).map_error(partial(Fault.of, HostReason.REFUSED, request)))
             .map(lambda _: stack.callback(delattr, owner, name))
             .map(lambda _: None)
         )

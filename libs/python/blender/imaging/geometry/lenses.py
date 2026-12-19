@@ -4,17 +4,18 @@ import itertools
 import math
 from typing import Annotated
 
-from expression import Option, Some
+from expression import NOTHING, Option, Some
 import msgspec
 import numpy
 from numpy.polynomial import Polynomial
 from numpy.typing import NDArray
 from scipy.integrate import quad_vec
 
-from rasm.records import Bearing, Positive, Unit
+from rasm.records import Positive, Unit
 
 from .arithmetic import Elementwise, Namespace, smoothstep
 from .panoramas import ImagePoint, shares
+from .units import Bearing
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -175,6 +176,31 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
             .map(lambda iris: iris.coverage(edges, -edges) if radius > 0.0 else numpy.ones((1, 1), dtype=numpy.float64))
             .map(lambda covered: covered / covered.sum())
         )
+
+    def psf_kernel(self, radius: float, /, *, chromatic_shift: float = 0.0) -> Option[NDArray[numpy.float32]]:
+        """Returns an odd-sided `(H, W, 3)` float32 RGB PSF kernel with unit per-channel energy ready for Blender 5.4 `CompositorNodeConvolve`, absent for a closed iris."""
+        if self.obstruction >= 1.0:
+            return NOTHING
+        factors = fringed(numpy.array(chromatic_shift, dtype=numpy.float64), numpy)
+        radii = tuple(max(0.0, radius * float(factor)) for factor in factors)
+        half = max((math.ceil(channel_radius) for channel_radius in radii), default=0)
+        side = 2 * half + 1
+        pixel_edges = numpy.arange(side + 1, dtype=numpy.float64) - half - 0.5
+
+        def channel_plane(channel_radius: float) -> NDArray[numpy.float64]:
+            if channel_radius <= 0.0:
+                delta = numpy.zeros((side, side), dtype=numpy.float64)
+                delta[half, half] = 1.0
+                return delta
+            scaled = pixel_edges / channel_radius
+            covered = self.coverage(scaled, -scaled)
+            total = float(covered.sum())
+            return covered / total if total > 0.0 else covered
+
+        if chromatic_shift == 0.0:
+            plane = channel_plane(radii[0])
+            return Some(numpy.ascontiguousarray(numpy.repeat(plane[..., None], 3, axis=-1), dtype=numpy.float32))
+        return Some(numpy.ascontiguousarray(numpy.stack(tuple(map(channel_plane, radii)), axis=-1), dtype=numpy.float32))
 
 
 class Radial[V: Elementwise](msgspec.Struct, frozen=True, kw_only=True):

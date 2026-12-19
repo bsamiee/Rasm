@@ -1,20 +1,23 @@
-"""Compositor color math and grading oracles (`ycc`, `preserved`, `nonnegative`, `cdl`, `primary`, `gamut_compression`, `st2084`, `eetf`, `logarithmic`, `hsy`, `tone`, `tabled`, `curved`) verified against PyOpenColorIO and colour-science."""
+"""Compositor color math and grading oracles (`ycc`, `preserved`, `nonnegative`, `cdl`, `primary`, `gamut_compression`, `st2084`, `eetf`, `logarithmic`, `hsy`, `tone`, `tabled`, `curved`) verified against PyOpenColorIO and `rasm.imaging.color.colorimetry`."""
 
 from collections.abc import Callable
 from typing import override
 
 import bpy
-from colour.models.rgb.transfer_functions.st_2084 import eotf_inverse_ST2084, eotf_ST2084
 from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.data import Identity
-from rasm.blender.nodes import column, Expr, rgba, sampled, xyz
-from rasm.blender.render import CompositorRecord, curved, from_ycc, grades, GraphInputs, hsy, logarithmic, matrixed, Mix, nonnegative, preserved, ycc
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.nodes.expressions import column, sampled
+from rasm.blender.nodes.graph import Expr, rgba, xyz
+from rasm.blender.render.compositor import color_ops
+from rasm.blender.render.compositor.color_ops import curved, from_ycc, hsy, logarithmic, matrixed, nonnegative, preserved, ycc
+from rasm.blender.render.compositor.effects import CompositorRecord, GraphInputs, Mix
 from rasm.blender_host.pixels import assert_pixels_close
+from rasm.imaging.color.colorimetry import st2084_eotf, st2084_oetf
 from rasm.imaging.color.luts import Lattice
 from rasm.imaging.color.processors import converted, lin_to_log
 from rasm.records import Outcome
@@ -48,14 +51,14 @@ class _HsyRoundtrip(CompositorRecord, frozen=True, kw_only=True):
 
 
 class _ToneGrade(CompositorRecord, frozen=True, kw_only=True):
-    """Non-trivial 5-zone `grades.tone` matching OCIO `GradingToneTransform`."""
+    """Non-trivial 5-zone `color_ops.tone` matching OCIO `GradingToneTransform`."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        def zone(rgb: tuple[float, float, float], master: float, start: float, width: float) -> grades.Zone:
-            return grades.Zone(rgb=(xyz(rgb[0])["X"], xyz(rgb[1])["X"], xyz(rgb[2])["X"]), master=xyz(master, 0.0, 0.0)["X"], start=xyz(start, 0.0, 0.0)["X"], width=xyz(width, 0.0, 0.0)["X"])
+        def zone(rgb: tuple[float, float, float], master: float, start: float, width: float) -> color_ops.Zone:
+            return color_ops.Zone(rgb=(xyz(rgb[0])["X"], xyz(rgb[1])["X"], xyz(rgb[2])["X"]), master=xyz(master, 0.0, 0.0)["X"], start=xyz(start, 0.0, 0.0)["X"], width=xyz(width, 0.0, 0.0)["X"])
 
-        return grades.tone(
+        return color_ops.tone(
             shell.color,
             blacks=zone((1.05, 0.98, 1.0), 1.04, 0.0, 4.0),
             shadows=zone((0.95, 1.0, 1.08), 1.05, 2.0, 7.0),
@@ -67,12 +70,12 @@ class _ToneGrade(CompositorRecord, frozen=True, kw_only=True):
 
 
 class _LutGrade(CompositorRecord, frozen=True, kw_only=True):
-    """Tetrahedral 3D LUT via `grades.latticed`."""
+    """Tetrahedral 3D LUT via `color_ops.latticed`."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.15, 0.95, 1.05], offset=[0.02, -0.01, 0.01], power=[1.05, 0.98, 1.02], sat=1.1)
-        return grades.latticed("lut_probe", "LutProbe", shell.config, cdl_tx, Lattice(size=17), shell.color)
+        return color_ops.latticed("lut_probe", "LutProbe", shell.config, cdl_tx, Lattice(size=17), shell.color)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -96,7 +99,7 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
     pres = preserved(c, sh, hue)
 
     mat_tx = PyOpenColorIO.MatrixTransform([1.1, 0.1, -0.05, 0.0, -0.05, 0.95, 0.1, 0.0, 0.02, -0.08, 1.08, 0.0, 0.0, 0.0, 0.0, 1.0], [0.02, -0.01, 0.03, 0.0])
-    m_vals = settled(grades.matrix_values(PyOpenColorIO.Config.CreateRaw(), mat_tx))
+    m_vals = settled(color_ops.matrix_values(PyOpenColorIO.Config.CreateRaw(), mat_tx))
     red, green, blue, offset = (xyz(*msgspec.convert(m_vals[channel], tuple[float, float, float])) for channel in ("red", "green", "blue", "offset"))
     mat_out = matrixed(c, (red, green, blue), offset)
 
@@ -119,7 +122,7 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
 
 
 def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(identity: Identity) -> None:
-    """`grades.cdl`, `grades.primary`, `grades.gamut_compression`, `grades.st2084`, and `grades.eetf` match PyOpenColorIO and colour-science reference implementations."""
+    """`color_ops.cdl`, `primary`, `gamut_compression`, `st2084`, and `eetf` match PyOpenColorIO and `rasm.imaging.color.colorimetry` reference implementations."""
     config = PyOpenColorIO.Config.CreateRaw()
     rgb = numpy.array([[0.05, 0.18, 0.6], [0.8, 0.2, 0.05], [1.4, -0.15, 0.3], [0.18, 0.18, 0.18]], dtype=numpy.float32)
     pos_rgb = numpy.array([[0.01, 0.1, 0.5], [0.001, 0.18, 1.0], [0.25, 0.75, 0.95], [0.0, 0.0, 0.0]], dtype=numpy.float32)
@@ -128,12 +131,12 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     col_c = rgba(c["X"], c["Y"], c["Z"])
     p = column("p", bpy.types.NodeSocketVector)
 
-    cdl_expr = grades.cdl(c, xyz(1.2, 0.9, 1.05), xyz(0.03, -0.02, 0.01), xyz(1.1, 0.95, 1.02), 1.15)
-    prim_expr = grades.primary(c, offset=(0.02, -0.01, 0.01), exposure=(0.4, -0.2, 0.1), contrast=(1.2, 1.0, 0.85), pivot=Some(0.25), saturation=1.1)
-    rgc_expr = grades.gamut_compression(col_c, limits=(xyz(1.147)["X"], xyz(1.264)["X"], xyz(1.312)["X"]), thresholds=(xyz(0.815)["X"], xyz(0.803)["X"], xyz(0.880)["X"]), power=xyz(1.2)["X"])
-    pq_fwd = grades.st2084(p, PyOpenColorIO.TRANSFORM_DIR_FORWARD)
-    pq_rt = grades.st2084(pq_fwd, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
-    eetf_out = grades.eetf(pq_fwd, source=4000.0, target=1000.0)
+    cdl_expr = color_ops.cdl(c, xyz(1.2, 0.9, 1.05), xyz(0.03, -0.02, 0.01), xyz(1.1, 0.95, 1.02), 1.15)
+    prim_expr = color_ops.primary(c, offset=(0.02, -0.01, 0.01), exposure=(0.4, -0.2, 0.1), contrast=(1.2, 1.0, 0.85), pivot=Some(0.25), saturation=1.1)
+    rgc_expr = color_ops.gamut_compression(col_c, limits=(xyz(1.147)["X"], xyz(1.264)["X"], xyz(1.312)["X"]), thresholds=(xyz(0.815)["X"], xyz(0.803)["X"], xyz(0.880)["X"]), power=xyz(1.2)["X"])
+    pq_fwd = color_ops.st2084(p, PyOpenColorIO.TRANSFORM_DIR_FORWARD)
+    pq_rt = color_ops.st2084(pq_fwd, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
+    eetf_out = color_ops.eetf(pq_fwd, source=4000.0, target=1000.0)
 
     out_cdl, out_prim, out_rgc, out_pq_fwd, out_pq_rt, out_eetf = settled(sampled(identity, {"c": rgb, "p": pos_rgb}, cdl_expr, prim_expr, rgc_expr, pq_fwd, pq_rt, eetf_out))
 
@@ -153,12 +156,12 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     rgc_tx = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13, [1.147, 1.264, 1.312, 0.815, 0.803, 0.880, 1.2])
     numpy.testing.assert_allclose(out_rgc[:, :3], settled(converted(config, rgc_tx, rgb)), atol=2e-4)
 
-    numpy.testing.assert_allclose(out_pq_fwd, eotf_inverse_ST2084(pos_rgb * 10000.0).astype(numpy.float32), atol=1e-4)
+    numpy.testing.assert_allclose(out_pq_fwd, st2084_oetf(pos_rgb * 10000.0).astype(numpy.float32), atol=1e-4)
     numpy.testing.assert_allclose(out_pq_rt, pos_rgb, atol=2e-4)
     assert numpy.all(numpy.isfinite(out_eetf))
-    target_peak_code = float(eotf_inverse_ST2084(1000.0))
+    target_peak_code = float(st2084_oetf(1000.0))
     assert float(out_eetf.max()) <= target_peak_code + 1e-4
-    assert float(eotf_ST2084(out_eetf[2, 2])) <= 1000.5
+    assert float(st2084_eotf(float(out_eetf[2, 2]))) <= 1000.5
 
 
 def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(

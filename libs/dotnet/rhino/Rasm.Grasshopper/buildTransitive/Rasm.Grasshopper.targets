@@ -36,6 +36,11 @@
         <ItemGroup>
             <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.Filename)' == 'Grasshopper2' or '%(RuntimeCopyLocalItems.Filename)' == 'GrasshopperIO'" />
             <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.Filename)' == 'Grasshopper2' or '%(RuntimeTargetsCopyLocalItems.Filename)' == 'GrasshopperIO'" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ExcludeGrasshopperHostReferenceCopies" AfterTargets="ResolveAssemblyReferences" Condition="'$(_IsRhinoShellOutput)' == 'true'">
+        <ItemGroup>
             <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'Grasshopper2' or '%(ReferenceCopyLocalPaths.Filename)' == 'GrasshopperIO'" />
         </ItemGroup>
     </Target>
@@ -110,7 +115,7 @@
         </Task>
     </UsingTask>
 
-    <Target Name="WriteGrasshopperKeywords" AfterTargets="CoreCompile" BeforeTargets="WriteYakManifest" DependsOnTargets="ResolveAssemblyReferences"
+    <Target Name="WriteGrasshopperKeywords" AfterTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
             Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true' and ('@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != '' or '@(ReferencePath->WithMetadataValue('Filename', 'GrasshopperIO'))' != '' or '@(GrasshopperIoId)' != '')"
             Inputs="$(MSBuildAllProjects);@(IntermediateAssembly)"
             Outputs="$(_GrasshopperKeywordsFile)">
@@ -119,7 +124,11 @@
         </ExtractGrasshopperKeywords>
         <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_GrasshopperKeywordsFile)'))" />
         <WriteLinesToFile File="$(_GrasshopperKeywordsFile)" Lines="@(_GrasshopperKeyword)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
+    </Target>
+
+    <Target Name="CollectGrasshopperKeywords" AfterTargets="WriteGrasshopperKeywords" BeforeTargets="WriteYakManifest" DependsOnTargets="WriteGrasshopperKeywords"
+            Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup Condition="Exists('$(_GrasshopperKeywordsFile)')">
             <FileWrites Include="$(_GrasshopperKeywordsFile)" />
             <YakKeywordFile Include="$(_GrasshopperKeywordsFile)" />
         </ItemGroup>

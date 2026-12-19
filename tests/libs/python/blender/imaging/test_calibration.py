@@ -7,8 +7,8 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color.calibration import Calibration, ChartPlacement, Clipped, converted_colors, PublishedChart, Reversed, Skewed, Wide
-from rasm.imaging.color.processors import converted, REC709_SCENE
+from rasm.imaging.color.calibration import Calibration, ChartPlacement, Clipped, converted_colors, PolynomialCalibration, PublishedChart, Reversed, Skewed, Wide
+from rasm.imaging.color.processors import converted, REC709_SCENE, WorkingSpace
 from rasm.imaging.errors import ImagingReason
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import Equirectangular, PanoramaView, Rectilinear
@@ -95,6 +95,12 @@ def test_calibration_fit_recovers_exact_matrix_inverts_normalizes_and_refuses_si
 
     fit = settled(Calibration.fit(pairs))
     numpy.testing.assert_allclose(fit.color_matrix, truth, atol=1e-9)
+    report = settled(fit.evaluate(pairs, ocio_config, WorkingSpace(name="Linear Rec.709 (sRGB)", interop_id="lin_rec709_scene")))
+    assert report.max_delta_e == pytest.approx(0.0, abs=1e-7)
+    poly14 = settled(PolynomialCalibration.fit(pairs, terms=14))
+    poly_report = settled(poly14.evaluate(pairs, ocio_config, WorkingSpace(name="Linear Rec.709 (sRGB)", interop_id="lin_rec709_scene")))
+    assert poly_report.terms == 14
+    assert poly_report.max_delta_e == pytest.approx(0.0, abs=1e-6)
     numpy.testing.assert_allclose(numpy.array(fit.inverted.color_matrix) @ numpy.array(fit.color_matrix), numpy.eye(3), atol=1e-11)
     assert fit.inverted.exposure == -fit.exposure
 

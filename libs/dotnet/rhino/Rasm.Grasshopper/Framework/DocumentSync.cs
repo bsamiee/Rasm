@@ -185,25 +185,14 @@ public static class DocumentBags {
     public static HostEvent<DocumentBagEventArgs> Changed(DocumentBag bag)
         => HostEvent.Of<DocumentBagEventArgs>(handler => bag.Changed += handler, handler => bag.Changed -= handler);
 
-    public static HostEvent<Unit> DocumentModified(DocumentBag bag)
-        => new(nameof(DocumentBag.DocumentModified), deliver => Scopes.Acquired(IO.lift(() => {
-            Atom<bool> live = Atom(value: true);
-            void Handle(object? _, EventArgs __)
-                => ignore(Try.lift(() => Conversions.Present(live.Value, unit).Iter(deliver))
-                    .Run().IfFail(static error => Session.Failed(error, nameof(DocumentBag.DocumentModified))));
-            bag.DocumentModified += Handle;
-            Action release = () => bag.DocumentModified -= Handle;
-            return (Live: live, Release: release);
-        }), static held => IO.lift(() => {
-            held.Live.Swap(static _ => false);
-            held.Release();
-        })).Map(unit));
+    public static HostEvent<DocumentModifiedEventArgs> DocumentModified(DocumentBag bag)
+        => HostEvent.Of<DocumentModifiedEventArgs>(handler => bag.DocumentModified += handler, handler => bag.DocumentModified -= handler);
 
     // --- [QUERIES]
 
     public static IO<Seq<DocumentStack>> InOpeningOrder(DocumentBag bag) => IO.lift(() => toSeq(bag.InOpeningOrder).Strict()).OnMainThread;
 
-    public static IO<Seq<Document>> Unsaved(DocumentBag bag) => IO.lift(() => toSeq(bag.Unsaved).Strict()).OnMainThread;
+    public static IO<Seq<DocumentStack>> Unsaved(DocumentBag bag) => IO.lift(() => toSeq(bag.Unsaved).Strict()).OnMainThread;
 
     // --- [MUTATIONS]
 
@@ -222,11 +211,11 @@ public static class DocumentBags {
             return opened.ToFin(Fault.Of(RhinoReason.Declined, path));
         }).OnMainThread;
 
-    public static IO<Unit> RegisterAcceptHandler(DocumentBag bag, Document document, Action<Document> handler)
-        => IO.lift(() => { bag.RegisterAcceptHandler(document, handler); }).OnMainThread;
+    public static IO<bool> RegisterAcceptHandler(DocumentBag bag, Document document, Action<Document> handler)
+        => IO.lift(() => bag.RegisterAcceptHandler(document, handler)).OnMainThread;
 
-    public static IO<Unit> RegisterRejectHandler(DocumentBag bag, Document document, Action<Document> handler)
-        => IO.lift(() => { bag.RegisterRejectHandler(document, handler); }).OnMainThread;
+    public static IO<bool> RegisterRejectHandler(DocumentBag bag, Document document, Action<Document> handler)
+        => IO.lift(() => bag.RegisterRejectHandler(document, handler)).OnMainThread;
 
     public static IO<Unit> FlushModifiedAutoSavesForShutdown(DocumentBag bag)
         => IO.lift(() => { bag.FlushModifiedAutoSavesForShutdown(); }).OnMainThread;

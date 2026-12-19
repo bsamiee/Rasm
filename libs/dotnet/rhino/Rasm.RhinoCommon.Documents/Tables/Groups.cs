@@ -1,9 +1,9 @@
+using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 
@@ -28,105 +28,80 @@ public sealed record GroupSpec(string Name, ObjectTarget Members) {
     internal IO<Seq<Guid>> Resolve(RhinoDoc doc) => Members.In(doc).Map(static rows => rows.Map(static row => row.Id).Distinct().Strict());
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public sealed class PageViewGroups : Table<PageViewGroup> {
-
-    // --- [ROWS]
-
-    private PageViewGroups() { }
-
-    public static PageViewGroups Table { get; } = new();
-
-    protected override RhinoDocCommonTable<PageViewGroup> Host(RhinoDoc doc) => doc.PageViewGroups;
-
-    protected override PageViewGroup Fresh() => new();
-
-    protected override PageViewGroup Copy(PageViewGroup live) {
-        PageViewGroup staged = new();
-        staged.CopyAttributesFrom(live);
-        return staged;
-    }
-
-    protected override string FreeName(RhinoDoc doc) => doc.PageViewGroups.GetUnusedName();
-
-    protected override int Insert(RhinoDoc doc, PageViewGroup row) => doc.PageViewGroups.Add(row);
-
-    protected override bool Write(RhinoDoc doc, PageViewGroup row, int index) => doc.PageViewGroups.Modify(row, index, quiet: true);
-
-    // --- [MEMBERS]
-
-    public static IO<Seq<RhinoPageView>> Members(RhinoDoc doc, ComponentRef<PageViewGroup> address) => Table.Find(doc, address).Map(static group => Conversions.Rows(group.GetMembers())).OnMainThread;
-
-    public static IO<Unit> Assign(RhinoDoc doc, ComponentRef<PageViewGroup> address, Seq<RhinoPageView> pages)
-        => (from owner in Table.Find(doc, address)
-            from unique in IO.lift(() => Conversions.Unique(pages, static page => page.RuntimeSerialNumber))
-            from local in IO.lift(Calls.Each(unique, (page, index) =>
-                Fault.Unless(page.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Mismatched, page.RuntimeSerialNumber, index)))
-            let wanted = toHashSet(unique.Map(static page => page.RuntimeSerialNumber))
-            let index = owner.Index
-            from removed in IO.lift(() => Calls.Each(Conversions.Rows(owner.GetMembers()).Filter(page => !wanted.Contains(page.RuntimeSerialNumber)), (page, at) => {
-                page.RemoveFromPageViewGroup(index);
-                return Fault.Unless(!page.IsInPageViewGroup(index), RhinoReason.Declined, page.RuntimeSerialNumber, at);
-            }))
-            from ordered in unique.Map(static (page, position) => (Page: page, Position: position)).MapM(item =>
-                unless(item.Page.IsInPageViewGroup(index), IO.lift(() => item.Page.AddToPageViewGroup(index))).As()
-                    >> IO.lift(() => {
-                        item.Page.SetPageViewGroupSortIndex(index, item.Position);
-                        return Fault.Unless(item.Page.IsInPageViewGroup(index) && item.Page.PageViewGroupSortIndex(index) == item.Position,
-                            RhinoReason.Declined, item.Page.RuntimeSerialNumber, item.Position);
-                    }))
-            select unit).OnMainThread;
-}
-
-public sealed class Markups : Table<Markup> {
-    private Markups() { }
-
-    public static Markups Table { get; } = new();
-
-    protected override RhinoDocCommonTable<Markup> Host(RhinoDoc doc) => doc.Markups;
-
-    protected override Markup Fresh() => new();
-
-    protected override Markup Copy(Markup live) => new(live);
-
-    protected override string FreeName(RhinoDoc doc) => doc.Markups.GetUnusedMarkupName();
-
-    protected override int Insert(RhinoDoc doc, Markup row) => doc.Markups.Add(row);
-
-    protected override Option<Func<RhinoDoc, Markup, int>> Reference => Some<Func<RhinoDoc, Markup, int>>(static (doc, row) => doc.Markups.AddReferenceMarkup(row));
-
-    protected override bool Write(RhinoDoc doc, Markup row, int index) => doc.Markups.Modify(row, index, quiet: true);
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Groups {
 
     // --- [ROWS]
 
-    public static IO<Group> Find(RhinoDoc doc, ComponentRef<Group> address) => IO.lift(() => doc.Groups).Bind(table => address.Find(table)).OnMainThread;
+    public static IO<Option<Group>> TryFind(RhinoDoc doc, ComponentRef<Group> address)
+        => IO.lift(() => doc.Groups).Bind(table => address.TryFind(table)).OnMainThread;
 
-    public static IO<Seq<Guid>> Members(RhinoDoc doc, ComponentRef<Group> address) => Find(doc, address).Map(group => Members(doc.Groups, group)).OnMainThread;
+    public static IO<Group> Find(RhinoDoc doc, ComponentRef<Group> address)
+        => IO.lift(() => doc.Groups).Bind(table => address.Find(table)).OnMainThread;
 
-    private static Seq<Guid> Members(GroupTable table, Group group) => Conversions.Rows(table.GroupMembers(group.Index)).Map(static row => row.Id).Strict();
+    public static IO<Seq<Guid>> Members(RhinoDoc doc, ComponentRef<Group> address)
+        => Find(doc, address).Map(group => Members(doc.Groups, group)).OnMainThread;
 
-    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act) => Find(doc, address).Map(group => act.Run(doc.Groups, group.Index)).OnMainThread;
+    private static Seq<Guid> Members(GroupTable table, Group group)
+        => Conversions.Rows(table.GroupMembers(group.Index)).Map(static row => row.Id).Strict();
+
+    public static IO<int> ObjectCount(RhinoDoc doc, ComponentRef<Group> address)
+        => Find(doc, address).Map(group => doc.Groups.GroupObjectCount(group.Index)).OnMainThread;
+
+    public static IO<bool> IsDeleted(RhinoDoc doc, int index)
+        => IO.lift(() => doc.Groups.IsDeleted(index)).OnMainThread;
+
+    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
+        => Find(doc, address).Map(group => act.Run(doc.Groups, group.Index)).OnMainThread;
 
     public static IO<int> PurgeUnused(RhinoDoc doc) => IO.lift(doc.Groups.PurgeUnused).OnMainThread;
+
+    // --- [TEXT]
+
+    public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> ReadText(RhinoDoc doc, ComponentRef<Group> address)
+        => Find(doc, address).Map(static group => {
+            System.Collections.Specialized.NameValueCollection entries = group.GetUserStrings();
+            return toHashMap<EqStringOrdinalIgnoreCase, string, string>(
+                Conversions.Rows(entries.AllKeys).Choose(key => Optional(entries[key]).Map(value => (key, value))));
+        }).OnMainThread;
+
+    public static IO<Unit> WriteText(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => Commits.Commit(doc, nameof(WriteText),
+            Find(doc, address).Bind(group => IO.lift(() => Calls.Each(toSeq(edits), (entry, index) => entry.Value.Match(
+                Some: value => Fault.Unless(group.SetUserString(entry.Key, value), RhinoReason.Unwritable, entry.Key, index),
+                None: () => Fault.Unless(group.GetUserString(entry.Key) is null || group.DeleteUserString(entry.Key), RhinoReason.Unwritable, entry.Key, index))))).Map(unit),
+            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
 
     // --- [WRITES]
 
     public static IO<Group> Put(RhinoDoc doc, Option<ComponentRef<Group>> address, GroupSpec spec)
-        => spec.Resolve(doc).Bind(members => address.Match(
-            Some: held => held.Put(Find(doc, held), group => Change(doc, group, spec.Name, members).IfNone(() => IO.pure(group)), _ => Added(doc, spec.Name, members)),
-            None: () => Added(doc, spec.Name, members))).OnMainThread;
+        => Commits.Commit(doc, nameof(Put),
+            spec.Resolve(doc).Bind(members => address.Match(
+                Some: held => held.Put(Find(doc, held), TryFind(doc, held), group => Change(doc, group, spec.Name, members).IfNone(() => IO.pure(group)), _ => Added(doc, spec.Name, members)),
+                None: () => Added(doc, spec.Name, members))),
+            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     public static IO<ComponentIdentity> Remove(RhinoDoc doc, ComponentRef<Group> address)
-        => Find(doc, address).Bind(group => IO.lift(() => {
-            ComponentIdentity identity = ComponentIdentity.Of(group);
-            return Fault.Unless(doc.Groups.Delete(group.Index), RhinoReason.Declined, identity).Map(_ => identity);
-        })).OnMainThread;
+        => Commits.Commit(doc, nameof(Remove),
+            Find(doc, address).Bind(group => IO.lift(() => {
+                ComponentIdentity identity = ComponentIdentity.Of(group);
+                return Fault.Unless(doc.Groups.Delete(group.Index), RhinoReason.Declined, identity).Map(_ => identity);
+            })), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+
+    public static IO<Unit> Undelete(RhinoDoc doc, ComponentRef<Group> address)
+        => Commits.Commit(doc, nameof(Undelete),
+            IO.lift(() => doc.Groups).Bind(table => address.Find(table, deleted: true))
+                .Bind(group => Calls.Accepted(() => doc.Groups.Undelete(group.Index))),
+            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+
+    public static IO<HashMap<int, int>> RemapObjects(RhinoDoc doc, ObjectTarget targets)
+        => Commits.Commit(doc, nameof(RemapObjects),
+            targets.In(doc).Bind(found => IO.lift(Fin<HashMap<int, int>> () =>
+                doc.Groups.RemapObjects(found, out System.Collections.Generic.Dictionary<int, int> map) >= 0
+                    ? toHashMap(map)
+                    : Fault.Of(RhinoReason.Declined, targets))),
+            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     private static IO<Group> Added(RhinoDoc doc, string name, Seq<Guid> members)
         => from index in IO.lift(() => Conversions.Present(doc.Groups.Add(name, members)).ToFin(Fault.Of(RhinoReason.Taken, name)))
@@ -137,7 +112,7 @@ public static class Groups {
 
     private static Option<IO<Group>> Change(RhinoDoc doc, Group group, string name, Seq<Guid> members) {
         ComponentRef<Group> address = new ComponentRef<Group>.ById(group.Id);
-        bool rename = !string.Equals(group.Name, name, StringComparison.Ordinal);
+        bool rename = !ComponentRef.Names<Group>().Equals(group.Name, name);
         HashSet<Guid> wanted = toHashSet(members);
         HashSet<Guid> current = toHashSet(Members(doc.Groups, group));
         Seq<Guid> missing = members.Filter(id => !current.Contains(id)).Strict();
@@ -145,10 +120,11 @@ public static class Groups {
         return Conversions.Present(rename || !missing.IsEmpty || !extras.IsEmpty,
             from live in Find(doc, address)
             from renamed in when(rename, Calls.Accepted(() => doc.Groups.ChangeGroupName(live.Index, name))).As()
-            from added in IO.lift(() => Calls.Each(missing, (id, index) => Fault.Unless(doc.Groups.AddToGroup(live.Index, id), RhinoReason.Declined, id, index)))
+            from added in when(!missing.IsEmpty, Calls.Accepted(() => doc.Groups.AddToGroup(live.Index, missing))).As()
             from dropped in when(!extras.IsEmpty, ObjectEdits.Attributes(doc, new ObjectTarget.Ids(extras),
                 _ => [Step.Write<ObjectAttributes>(attributes => IO.lift(() => attributes.RemoveFromGroup(live.Index)))], Some(ObjectModes.Ignored)).Map(unit)).As()
-            select live);
+            from updated in Find(doc, address)
+            select updated);
     }
 
     // --- [PLANS]
@@ -157,7 +133,10 @@ public static class Groups {
         => Planned(doc, groups, prune).Map(static edits => edits.Map(static edit => edit.Step).Strict());
 
     public static IO<RowChanges> Reconcile(RhinoDoc doc, Seq<GroupSpec> groups, Option<Prune> prune = default)
-        => Planned(doc, groups, prune).Bind(static edits => edits.MapM(static edit => edit.Write)).Map(RowChanges.All).OnMainThread;
+        => Planned(doc, groups, prune).Bind(edits => edits.IsEmpty
+            ? IO.pure(new RowChanges())
+            : Commits.Commit(doc, nameof(Reconcile), edits.MapM(static edit => edit.Write).Map(RowChanges.All), new Redraw.Silent())
+                .Map(static committed => committed.Value)).OnMainThread;
 
     private static IO<Seq<(RowPlan<Group, GroupSpec> Step, IO<RowChanges> Write)>> Planned(RhinoDoc doc, Seq<GroupSpec> groups, Option<Prune> prune)
         => (from plan in IO.lift(() => Fault.Unless(prune != Some(Prune.Purge), RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(Group))).Bind(_ =>

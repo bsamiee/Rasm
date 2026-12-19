@@ -36,6 +36,8 @@ public closed partial record Part {
         internal abstract HashSet<Seq<Key>> Offered(LayoutNode owner);
 
         internal abstract Option<Seq<Key>> Led(LayoutNode layout);
+
+        internal abstract Option<CursorShape> HoverCursor(HitTarget aim, SKPoint at, KeyModifiers modifiers);
     }
 
     public sealed record Drag<T>(Bound<T> Value, Grips<T> Grips) : Drag where T : notnull {
@@ -93,7 +95,7 @@ public closed partial record Part {
                from reply in gesture switch {
                    Gesture.Press press => Pressing(current, press, aim, frame),
                    Gesture.Scroll or Gesture.Rotate => Moving(current, aim, frame).Bind(tracking => tracking.Began(gesture)),
-                   Gesture.Magnify or Gesture.Perform or Gesture.Typed or Gesture.Composing => None,
+                   Gesture.Magnify or Gesture.Perform or Gesture.Typed or Gesture.Composing or Gesture.EditText => None,
                }
                select reply;
 
@@ -104,9 +106,18 @@ public closed partial record Part {
                    Gesture.Scroll scroll => Moving(current, aim, frame).Bind(tracking => tracking.Stepped(scroll)),
                    Gesture.Perform perform when CanPerform(perform.Act, aim) => Commanded(current, perform, aim, frame),
                    Gesture.Perform => None,
-                   Gesture.Press or Gesture.Magnify or Gesture.Rotate or Gesture.Typed or Gesture.Composing => None,
+                   Gesture.Press or Gesture.Magnify or Gesture.Rotate or Gesture.Typed or Gesture.Composing or Gesture.EditText => None,
                }
                select reply;
+
+        internal override Option<CursorShape> HoverCursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
+            => !Value.Settable || Value.Value.IsNone
+                ? None
+                : aim.Frame.Bind(frame => HitKey(aim).IsSome
+                    ? Some(DragCursor(frame))
+                    : Marquee.IsSome && Chosen.Exists(static bound => bound.Settable)
+                        ? Some(CursorShape.Crosshair)
+                        : Ground | (Grips.Placeable && frame.At(at).IsSome ? Some(DragCursor(frame)) : Option<CursorShape>.None));
 
         internal override bool CanPerform(Act act, HitTarget aim)
             => Value.Settable && Value.Value.IsSome && aim.Frame.IsSome && act.SwitchPartially(
@@ -285,7 +296,7 @@ public closed partial record Part {
                    Step = (start, gesture) => gesture switch {
                        Gesture.Scroll scroll => Some(Scrolled(start, grip, scroll, frame, Extent(aim, grip.Key))),
                        Gesture.Rotate rotate => frame.Plane.Rotated(grip.At, rotate.Rotation).Map(to => Moved(start, [grip with { At = to }], rotate.Modifiers)),
-                       Gesture.Press or Gesture.Magnify or Gesture.Perform or Gesture.Typed or Gesture.Composing => None,
+                       Gesture.Press or Gesture.Magnify or Gesture.Perform or Gesture.Typed or Gesture.Composing or Gesture.EditText => None,
                    },
                };
 

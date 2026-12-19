@@ -63,7 +63,7 @@ internal static class QueueChecks {
                     : [])),
             new RenderCheck(plan => IO.lift(() => Conversions.Present(job.Entries.IsEmpty,
                 new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.NoActiveEntries, plan.Document.Name))).ToSeq()).OnMainThread),
-            .. Conversions.Present(!without.Contains(StandardCheck.ViewExists), RenderCheck.ViewExists).ToSeq(),
+            .. Conversions.Present(!without.Exists(static check => check == StandardCheck.ViewExists), RenderCheck.ViewExists).ToSeq(),
             .. target switch {
                 QueueTarget.Here => Seq(Linked(None)),
                 QueueTarget.JobFile { Folder: var folder } => [Linked(Some(folder)), Roomy(folder)],
@@ -85,11 +85,12 @@ internal static class QueueChecks {
                    Some(Standard(s_perView, settings, target is QueueTarget.JobFile ? without.Add(StandardCheck.Memory) : without))).OnMainThread
                              from motion in when(!findings.Found.Exists(static finding => finding.Grade is CheckGrade.Refusal), Motion(doc, row.Entry, row.Take.Job.Camera)).As()
                              select findings.Found.Map(finding => finding with { Job = Some(row.Index), Remedy = finding.Remedy || Some(TurnOff(doc, row.Entry)) }))
-            .Map(result => result.Match(Succ: identity,
-                Fail: error => Seq(Refusal(doc, row.Entry, row.Index, error))));
+            .Map(result => result.Match(Right: identity,
+                Left: refusal => Seq(Refusal(doc, row.Entry, row.Index, refusal.Cause))));
 
     private static Seq<RenderCheck> Standard(Seq<StandardCheck> included, QueueSettings settings, Seq<StandardCheck> excluded)
-        => RenderCheck.Standard(settings.DiskReserve, without: toSeq(StandardCheck.Items).Filter(check => excluded.Contains(check) || !included.Contains(check)));
+        => RenderCheck.Standard(settings.DiskReserve,
+            without: toSeq(StandardCheck.Items).Filter(check => excluded.Exists(item => item == check) || !included.Exists(item => item == check)));
 
     private static Remedy TurnOff(RhinoDoc doc, QueuedRender entry)
         => new(DarkroomWords.Write(LocalText.Culture, "Check.TurnOff"),
@@ -114,12 +115,12 @@ internal static class QueueChecks {
                                               let names = plan.Formats.Bind(format => positions.Map(position => new OutputName(row.Output.Scope, row.Output.Version, format.Parts, position, format.Extension)))
                                               from files in OutputName.Plan(place.Folder, place.Stem, names, row.Output.Convention, row.Output.Mode)
                                               select files.Map(static file => file.Path)).Map(result => (row.Row, Result: result)))
-           let refused = placed.Choose(row => row.Result.Match(Succ: static _ => Option<RenderFinding>.None,
-               Fail: error => Some(Refusal(plan.Checked.Document, row.Row.Entry, row.Row.Index, error))))
+           let refused = placed.Choose(row => row.Result.Match(Right: static _ => Option<RenderFinding>.None,
+               Left: refusal => Some(Refusal(plan.Checked.Document, row.Row.Entry, row.Row.Index, refusal.Cause))))
            let files = placed.Bind(row => row.Result.ToOption().IfNone([]).Map(path => (row.Row, Path: path.To())))
            select refused + toSeq(files.GroupBy(static row => row.Path, static row => row.Row, StringComparer.OrdinalIgnoreCase)
-               .Where(static group => group.Skip(1).Any())
-               .SelectMany(group => group.Select(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(RhinoReason.Taken, group.Key)))));
+               .Where(static collision => collision.Skip(1).Any())
+               .SelectMany(collision => collision.Select(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(RhinoReason.Taken, collision.Key)))));
 
     // --- [ASSETS]
 
