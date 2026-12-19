@@ -13,7 +13,13 @@ export const benchConfig = (folder: string, { benchmark, provider = fileURLToPat
     vitestConfig(folder, {
         packages: benchmark,
         benchmarks: ({ root, name, cacheDir }) => {
-            const browser = { root, cacheDir, optimizeDeps: { entries: [BROWSER_PROVIDER] }, test: { name: `${name} browser`, include: [], benchmark: { include: ['**/*.browser.bench.ts'], provider: BROWSER_PROVIDER }, browser: { enabled: true } } } satisfies TestProjectInlineConfiguration;
+            const browser = {
+                root,
+                cacheDir,
+                server: { headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' } },
+                optimizeDeps: { entries: [BROWSER_PROVIDER] },
+                test: { name: `${name} browser`, include: [], benchmark: { include: ['**/*.browser.bench.ts'], provider: BROWSER_PROVIDER }, browser: { enabled: true } },
+            } satisfies TestProjectInlineConfiguration;
             const { include } = browser.test.benchmark;
             return [
                 {

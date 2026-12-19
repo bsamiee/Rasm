@@ -1,4 +1,4 @@
-import { Formatter, Record, Schema, Struct } from 'effect';
+import { Effect, Formatter, Record, Schema, Struct } from 'effect';
 import type { BenchmarkProvider } from 'vitest';
 import { cdp } from 'vitest/browser';
 import { sample } from '#/sampler';
@@ -30,7 +30,7 @@ const provider: BenchmarkProvider = {
                         await session.send('Performance.disable');
                     });
                     const before = await seconds();
-                    await work();
+                    await Effect.promise(work).pipe(Effect.delay(1), Effect.runPromise);
                     const after = await seconds();
                     return Record.map(after, (value, name) => (value - before[name]) * 1e9);
                 }, SPAN);
