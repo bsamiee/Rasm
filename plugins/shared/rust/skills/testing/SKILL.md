@@ -259,11 +259,11 @@ fn insertion_point_takes_one_comparison_per_halving(#[case] len: u64) {
 ```
 
 `insertion` is a binary search taking its predicate, and `worst` covers every probe, as one probe can end a search early:
-- Counts repeat on every machine, where a wall-clock bound turns red under load
+- Bound work the algorithm promises (comparisons, requests). Compiler optimizations can change allocation counts across builds
 - Passed closures count in a captured `Cell`, or an `AtomicUsize` across threads, and code bounded by `Ord` takes an element whose `cmp` counts
 - Exact promises take `assert_eq!` on the count: one load per distinct key, and zero calls after a refusal that runs first
 - Allocations count in a `#[global_allocator]` wrapping `System` in a test target of its own, read before and after the one call under test
-- Allocator counts sit in a const-initialized `thread_local!` `Cell`, as harness and runtime threads allocate through the same allocator
+- Thread-local counters cover work on one thread. For work spread across threads, isolate the process and count through worker completion
 
 ## [05]-[SMELLS]
 

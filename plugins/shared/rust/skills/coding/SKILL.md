@@ -26,7 +26,7 @@ Parameter types state every value a function accepts, and its return type every 
 - Parameters run from behavior (capability traits, closures) through configuration to the runtime value, and a closure captures the leading ones
 - Parameters take their target type, and callers convert through `.into()` in place of an `impl Into<T>` parameter
 - Callbacks a caller awaits take `impl AsyncFn(A) -> B`, and callbacks spawned as `'static + Send` take `impl Fn(A) -> F`
-- Choices a caller names are an enum parameter or field, a literal `true` or `false` argument or initializer marking one
+- Predicates and independent yes-or-no properties use `bool`. Mutually exclusive modes take the type that names them
 - Computed flags are the value they read (`a.cmp(&b)`, `Some(_)`, `0..18`, `'a'..='z'`), and a flag beside optional data is that data's `Option`
 - Defaults needing no context are the field's own (`field: T = value` under `default_field_values`), and `Option` holds absence a later owner fills
 - Values following a rule compute from parameters or a variant's rank (`plan >= Plan::Team`), and a table holds values no rule derives
@@ -138,7 +138,7 @@ impl From<&[Reading]> for Profile {
 - Types inference cannot reach sit once on a seed or constructor (`IndexMap::<_, NEVec<_>>::new()`), and bindings a callee's bound fixes take none
 - Iterator pipelines hold every traversal through a named adapter (`minmax`, `counts_by`, `dedup`), and `fold` a reduction no member names
 - Set operations yielding a set take their operator (`&held & &stated`, `|`, `-`, `^`)
-- Values depending on more than one input come from one `match` over their tuple, and an input one arm alone reads goes in its guard
+- Match a tuple when its values decide one outcome together. Independent optional steps compose in order as `[a, b, c].into_iter().flatten()`
 - Tuple scrutinees evaluate every member before any arm, and a removal runs in its arm's guard (`Ready if let Some(item) = queue.pop_last()`)
 - Conditions making one value optional or fallible lift into it: `then` defers the value, and `bool::ok_or` names the failure
 - Comparisons choosing a value are `cmp`, `max`, `clamp`, `abs_diff`, or `saturating_sub`, and a sign taken from another value is `copysign`
@@ -236,7 +236,7 @@ Types make every constructible value valid, and counting their values (struct co
 
 ### [03.1]-[ALGEBRAIC_TYPES]
 
-Each state a consumer inspects is one variant holding exactly the data valid in that state:
+Mutually exclusive states with different data take one variant each. Independent properties stay separate so each can change on its own.
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq, strum::EnumDiscriminants)]
@@ -256,7 +256,7 @@ pub enum Delivery {
 - Results of more than one kind about one value are one `Vec` of their enum
 - `Result` holds failure alone, and each refused input (a row no rule reads, a key no table holds) is one
 - Variants standing for absence (`Closed`, `Unset`) are an `Option` around the enum, and foreign sentinels (id 0) become `None` where they enter
-- Options whose `None` names a kind (a default target, not absence) and an `Option<bool>` read through `unwrap_or_default` are an owned enum
+- Resolve an omitted flag to its default once. A distinct third mode (`Inherit`, `Enable`, `Disable`) calls for an enum
 
 ### [03.2]-[CONSTRAINED_VALUES]
 
@@ -291,7 +291,8 @@ Literals of refined types build in a const context (`NonZero::<T>::MIN` for a lo
 
 Ownership states who decides a value's lifetime:
 - Functions storing an argument take it by value, the caller deciding whether to clone, readers take `&T`, and writers alone `&mut T`
-- Results kept past their input's scope (a cached case, a task) hold ids or owned values, as a returned borrow makes each such caller leak its input
+- Results that outlive their input own the parts they retain. Borrow a view when its caller already keeps the input alive
+- Small shared slices can keep a whole allocation alive. Copy a long-lived fragment when that releases a large buffer sooner
 - Single-pass readers take `IntoIterator<Item: Borrow<T>>`, serving a borrowed `Vec`, an owned one, and `iter::once(value)` alike
 - Buffers kept across calls hold at most the depth or batch their reader takes
 - Values tasks share for reading are `Arc<str>`, `Arc<[T]>`, or the handle a dependency states for them
@@ -369,13 +370,14 @@ Each step is a function, and its operator follows its signature and whether step
 - `NEVec` implements no `FromIterator`, and a `NonEmptyIterator` collects into it through `FromNonEmptyIterator`
 - Failures across elements are one variant over an `NEVec` of element and typed source pairs
 - Refusal arms moving a value the success path reads thread it through the success side (`derived.map(|kind| (kind, target)).ok_or_else(..)?`)
-- Value-carrying tails map the value: `x.await.map(Wrap)` for `Ok(Wrap(x.await?))`, `a.and(b.map_err(E::from))` for `a?; Ok(b?)`
+- Map a successful tail with `x.await.map(Wrap)`. Use `a.and(b)` for an existing result and `a.and_then(|_| run())` to defer a call
+- Build owned diagnostics in `map_err` or `ok_or_else` so successful calls skip formatting and copying the input
 - Success effects between a `?` and the tail are `inspect` on the result (`bound.inspect(|(address, _)| tracing::info!(..)).map_err(..)`)
 - Infallible callbacks a foreign API types as fallible return `Ok::<_, !>(..)`, and the chain reads the value through `into_ok()`
 
 ### [04.2]-[ERRORS]
 
-Panics mark a broken invariant. Refusals are one crate error enum, a variant per relation a caller branches on, and its derived `Display` is the one place their text is written:
+Panics mark a broken invariant. Group failures by what callers can recover from. Use a typed source directly when it explains the whole failure, and derive `Display` once for errors that add context.
 
 ```rust
 #[derive(Debug, thiserror::Error)]
@@ -388,9 +390,10 @@ pub enum LedgerError {
 ```
 
 `Refusal` is a fieldless enum deriving `derive_more::Display` under `#[display(rename_all = "kebab-case")]`, its variant names as its text:
-- Variants or flags differing in one word of a message are one variant holding a subject enum its `Display` prints, and a relation splits the variant
+- Failures differing only in subject share a variant carrying the subject's existing type. Split variants when callers handle them differently
 - Refusals of a part (a column, a member) are variants of the one crate enum, nesting `Box<Self>` or `NEVec<(Key, Self)>`
-- Variants hold a shared handle (`FieldRef`, `Arc<T>`) in place of a cloned record, and an error `result_large_err` flags boxes its payload
+- Borrow context or reuse a shared handle when errors would otherwise clone a record
+- Box a rare error payload when a smaller `Result` or future justifies allocating on failure. `result_large_err` describes the error alone
 - Messages render fields their source omits and branch through `fmt::from_fn`, `Report` printing each source after them
 - Fields named `source` hold the typed foreign error in place of `Box<dyn Error>`, and `FromStr` returns the crate error as its `Err`
 - Refusals the crate decides are its own variant of typed facts, in place of a foreign or text error built from a string (`io::Error::other(..)`)

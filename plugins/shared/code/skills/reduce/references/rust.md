@@ -152,7 +152,7 @@ Rust resolves types, values, and macros in separate namespaces and attaches memb
 - Newtypes: `typed_floats` classes, `NonZero`, jiff spans and timestamps, and `Decimal` state numeric rules, and `nutype` a rule none states
 - Enums: variants hold their state's data, and one `match` over every variant replaces flags tested beside an `Option`
 - Iterators: `Iterator` and `itertools` adapters, `try_collect`, `partition_result`, set operators, and `gen` blocks hold each walk over a sequence
-- Errors: one `thiserror` enum per crate, `#[from]` fields and `?` converting a source, `#[error(transparent)]` passing a whole foreign error through
+- Errors: return a source that explains the whole failure. For new failure cases, use one `thiserror` enum with `#[from]` or typed context
 - Flat chains: let chains, `?` inside `try` blocks, and tuple `match` with match guards replace nested `match`, `if let`, and closures
 - Platforms: `cfg_select!` chooses differing expressions inside one item, and `#[cfg]` gates items one platform holds alone
 - Traits: extension traits take public blanket implementations (`impl<T: Iterator> IterExt for T`), and repeated bounds sit once on their `impl` block

@@ -1,8 +1,8 @@
-# Functional programming in Rust
+# [FUNCTIONAL_RUST]
 
 Write a function as the expression for its answer. A caller should be able to substitute that answer for the call without changing anything else. Pass in observations such as time, file contents and previous state. Keep the reads and writes where the program meets the outside world.
 
-## Let the dependency decide the expression
+## [01]-[DEPENDENCIES]
 
 Suppose each line contains an optional decimal limit. A missing limit is fine. A malformed limit must keep its error.
 
@@ -16,18 +16,18 @@ fn limit(text: Option<&str>) -> Result<Option<NonZeroU32>, ParseIntError> {
 
 Read the expression from left to right. Trim a present value. Parse it, including the nonzero constraint. Move the possibility of failure outside the possibility of absence. Calling `ok()` in the middle would silently turn malformed input into a missing value.
 
-| Dependency | Expression | What it means |
-| --- | --- | --- |
-| A successful value determines the next value | `value.map(f)` | Preserve the other branch. |
-| A successful value determines another fallible operation | `value.and_then(f)` or `let x = value?;` | A failure makes that operation unnecessary. |
-| An optional input needs a fallible transformation | `input.map(f).transpose()` | Separate absence from failure. |
-| Two optional values are needed together | `left.zip(right).map(f)` | Produce a result only when both exist. |
-| An alternative costs work | `value.or_else(f)` or `value.unwrap_or_else(f)` | Compute it only on the missing or failed branch. |
-| Independent inputs can fail | Partition a traversal or combine a product of results | Keep every relevant error with its origin. |
+| [INDEX] | [DEPENDENCY]                 | [EXPRESSION]                                    | [OUTCOME]                             |
+| :-----: | :--------------------------- | :---------------------------------------------- | :------------------------------------ |
+|  [01]   | Transform a success          | `value.map(f)`                                  | Preserve the other branch             |
+|  [02]   | Continue after success       | `value.and_then(f)` or `let x = value?;`        | Skip dependent work on failure        |
+|  [03]   | Parse an optional input      | `input.map(f).transpose()`                      | Separate absence from failure         |
+|  [04]   | Require both values          | `left.zip(right).map(f)`                        | Produce a result only when both exist |
+|  [05]   | Compute a fallback           | `value.or_else(f)` or `value.unwrap_or_else(f)` | Run only on absence or failure        |
+|  [06]   | Collect independent failures | `partition_result()`                            | Keep each error with its origin       |
 
-A binding names an intermediate answer. Use one when it clarifies a lifetime, unit or dependency. Destructure related values together. Prefer a function item to a closure that only forwards its arguments. Capture parameters in a closure when that lets one operation work over several inputs.
+Use a binding to name an intermediate result when it clarifies a lifetime, unit or dependency. A function item can replace a closure that only forwards arguments. Use a closure to capture a parameter or defer a call. `first.and(next())` calls `next` even on failure. `first.and_then(|_| next())` calls it only on success.
 
-## Express selection directly
+## [02]-[SELECTION]
 
 ```rust
 fn best_fit(required: u64, available: &[(u32, u64)]) -> Option<u32> {
@@ -38,14 +38,15 @@ fn best_fit(required: u64, available: &[(u32, u64)]) -> Option<u32> {
 }
 ```
 
-The predicate decides feasibility. The key ranks feasible choices and breaks ties. The result says whether a choice exists. Changing the ranking changes one expression. Sorting, building an intermediate list or naming a case for each outcome adds no information.
+`filter` keeps candidates with enough space. `min_by_key` picks the tightest fit, breaking ties by ID. Changing the ranking changes one expression. The iterator needs no sorted list.
 
-- Use a predicate directly for a yes or no answer. Use `then_some` for an already available value and `then` for deferred work.
-- Match when destructuring changes the calculation. Match related inputs as a tuple when the answer depends on their combination. Return each arm's result directly.
-- Values that differ in data can use the same function with different inputs. Behavior passed to another operation can be a function or closure. Introduce a sum only when the alternatives carry different facts the caller must handle.
-- Keep one meaning per transformation. A chain of `map` calls that assigns to captured variables is a loop with its control flow hidden.
+- Use a predicate directly for a yes or no answer. Use `then_some` for an already available value and `then` for deferred work
+- Match a tuple when its inputs decide one outcome together. Each element evaluates before the match, even when an arm ignores it
+- Independent optional steps compose in order as `[read, transform, write].into_iter().flatten()` when each holds the same type
+- Pass data to vary a calculation and a function to vary behavior. Use an enum for alternatives the caller must distinguish
+- Keep one meaning per transformation. A chain of `map` calls that assigns to captured variables is a loop with its control flow hidden
 
-## Choose how much of the input to consume
+## [03]-[ITERATION]
 
 To parse a whole file and report every bad line, attach the position before partitioning.
 
@@ -68,15 +69,17 @@ fn total(weights: impl IntoIterator<Item = u64>) -> Option<u64> {
 }
 ```
 
-- `find_map`, `any` and `all` stop as soon as the answer is known. An iterator adaptor is lazy. Its consumer determines which calls actually happen.
-- `filter_map` intentionally omits inputs. `flat_map` expands each input into zero or more outputs. Flattening an iterator of results also loses its errors.
-- Use `sum`, `min_by_key`, `partition`, `collect` or a library grouping operation when they express the reduction. Reserve `fold` for a genuine recurrence. Return the next accumulator from the previous one.
-- `successors` generates a sequence from a seed and a stopping rule. `scan` can emit an answer different from its internal state. A returned `None` ends ordinary consumption. Skipping an output while continuing needs a separate representation.
-- Repeated membership tests call for a set. Repeated joins call for an index. Decide how duplicate keys combine before collecting into a map. Borrow keys that live as long as the index.
+- `find_map`, `any` and `all` stop as soon as the answer is known. An iterator adaptor is lazy. Its consumer determines which calls actually happen
+- `filter_map` skips inputs and `flat_map` expands them. Flattening an iterator of results discards its errors
+- Use `sum`, `min_by_key`, `partition`, `collect` or a grouping operation for a reduction they express
+- Reserve `fold` for a recurrence where each step computes the next accumulator from its previous value
+- `successors` generates values from a seed. `scan` can emit an answer different from its internal state
+- Returning `None` from a `scan` step ends ordinary consumption. Return `Some(None)` and flatten to skip one item
+- Index repeated joins by key. Decide how duplicate keys combine and borrow keys that outlive the index. Use a set for repeated membership tests
 
-## Compose effects at the boundary
+## [04]-[EFFECTS]
 
-A loader reads bytes. A parser turns bytes into values. A decision computes changes from two values. A writer applies those changes. Put the effectful calls where their order, failure and cancellation can be seen together.
+Compute changes from current and desired values. Keep reads and writes together so their order, failure and cancellation stay visible.
 
 ```rust
 use std::{io, path::Path};
@@ -86,6 +89,6 @@ fn changed(path: &Path, desired: &[u8]) -> io::Result<bool> {
 }
 ```
 
-An unreadable path here is an error. A caller that treats a missing file as a creation request can match `ErrorKind::NotFound` at the read boundary and leave every other failure intact.
+`changed` propagates read errors. Callers that create missing files can match `ErrorKind::NotFound` at the read boundary and leave every other failure intact.
 
 Group independent futures with `join!`. Apply the same distinction as for synchronous results once they finish. For a stream of independent operations, choose a concurrency bound from the resource being used and retain each input's identity through completion. Ordered consumption, concurrent execution and short-circuiting are separate choices. Dropping a pending future ends this caller's wait. The external operation may already have taken effect.

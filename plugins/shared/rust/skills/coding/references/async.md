@@ -10,7 +10,8 @@
 - Queued waits (`Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, `Sender::reserve`) lose their queue position on drop
 - Futures raced or replaced in one scope pin on the stack through `pin!` and swap through `Pin::set`
 - Arms returning differing future types meet as one `Either` through `left_future` and `right_future`
-- `Box::pin` serves recursion, a future `clippy::large_futures` flags, and a registry erasing future types
+- End the scope of temporary buffers before an unrelated `.await` so a suspended future releases their storage
+- `Box::pin` supplies indirection for recursion and type erasure. Boxing can shrink a parent future by moving a child to the heap
 
 ## [02]-[TASKS]
 
@@ -49,7 +50,8 @@ Accepting ends when `stop` fires or an accept fails, and `close` on that end wit
 - `axum::serve(..).with_graceful_shutdown(stop.cancelled_owned())` stops accepting on the token and waits for open connections
 - `drop_guard` (`drop_guard_ref` while a scope reads the token) cancels a scope's token and each child on every exit path
 - `child_token` hands a consumer a token that cancels with its parent and never cancels the parent
-- `JoinQueue` joins in spawn order and `JoinSet` in completion order, each spawns the futures it collects, and a drop aborts every task
+- `JoinQueue` joins in spawn order and `JoinSet` in completion order. Dropping either requests cancellation of its remaining tasks
+- Once a `spawn_blocking` closure starts, it runs past an abort. Give the closure a way to finish and keep its resources alive until it returns
 - `JoinSet::join_all` resumes a task's panic, and an awaited `JoinHandle` resumes its own through `panic::resume_unwind(error.into_panic())`
 - `From<JoinError> for io::Error` erases the panic payload, so no join result converts through `io::Error::from`
 - Tasks many holders share go in an `Arc<AbortOnDropHandle<T>>`, and the last holder's drop aborts the task

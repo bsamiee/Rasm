@@ -75,7 +75,8 @@ Traversals take the adapter their per-item work names:
 
 Iterators built by hand take the std constructor over the state they carry:
 - Structs implementing `Iterator` built at one site are `iter::from_fn` or `iter::successors` over the state the struct held
-- Adapters over a sized source keep `size_hint`, `TrustedLen`, `DoubleEndedIterator`, and exact `collect` reservation, which `iter::from_fn` drops
+- `map` preserves its source's length bounds. `filter` lowers the minimum to zero. `from_fn` promises neither a length nor reverse traversal
+- `size_hint` describes remaining items. The collecting type decides how much storage to reserve
 
 ## [03]-[ACCUMULATION]
 

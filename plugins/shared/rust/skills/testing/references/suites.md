@@ -73,37 +73,13 @@ fn chain_lays_out_one_node_per_layer(#[with(8)] chain: StableDiGraph<Node, ()>) 
 
 ## [06]-[FOLDERS]
 
-`scoped` gives each test a folder of its own, deleting it on a pass and keeping it on a failure or panic, its path in the returned error:
+Give each case a `tempfile::TempDir`. Keep the guard alive until its last user exits.
 
-```rust
-#[derive(Debug, thiserror::Error)]
-pub enum Scope {
-    #[error(transparent)]
-    Folder(#[from] std::io::Error),
-    #[error("test failed, its folder kept at {}", kept.display())]
-    Kept { kept: PathBuf },
-}
-
-pub async fn scoped<T: Termination>(within: &Path, test: impl AsyncFnOnce(&Path) -> T) -> Result<(), Scope> {
-    let folder = tempfile::TempDir::new_in(within)?;
-    match AssertUnwindSafe(async { test(folder.path()).await }).catch_unwind().await.map(Termination::report) {
-        Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
-        _ => Err(Scope::Kept { kept: folder.keep() }),
-    }
-}
-```
-
-`catch_unwind` comes from `futures::FutureExt`, and a test calls `scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| { .. }).await?`:
-- Sync tests take a `scoped_sync` over `impl FnOnce(&Path) -> T`, its `match` reading `panic::catch_unwind(AssertUnwindSafe(|| test(folder.path())))`
-- `CARGO_TARGET_TMPDIR` points to Cargo's temporary directory for integration tests
-- Unix socket paths fit `sun_path` (104 bytes on macOS, 108 on Linux, its NUL included), so a test binding one passes `scoped` a `within` of `/tmp`
-
-Folder cleanup blind to the verdict rebuilds to `scoped`:
-
-| [INDEX] | [FOUND]                                                                | [REBUILD]                                            |
-| :-----: | :--------------------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | `TempDir` dropped at body end, whose `Drop` runs during a panic unwind | `scoped`, deleting the folder on a pass alone        |
-|  [02]   | `assert_fs` `into_persistent_if` on a flag, `test-context` teardown    | `scoped`, deciding from the test's own `Termination` |
+- Integration tests create scratch space under `env!("CARGO_TARGET_TMPDIR")`. Cargo leaves cleanup to the caller
+- Unix socket paths need room for a trailing NUL in `sun_path` (104 bytes on macOS, 108 on Linux). Use a short private directory under `/tmp`
+- Close listeners and files, stop containers and reap child processes before calling `TempDir::close` so cleanup errors reach the test
+- Early returns and unwinding drop the guard and preserve the original failure. Forced process termination skips destructors
+- For diagnostics, retain the relevant output in the runner's report and release the working directory
 
 ## [07]-[FIXTURE_FILES]
 

@@ -9,18 +9,17 @@ Assertions name their snapshot and bind settings rewriting text the test cannot 
 ```rust
 const SIZE: &str = env!("CARGO_BIN_FILE_SIZE_size");
 
-#[tokio::test]
-async fn unreadable_size_file_exits_66_naming_its_path() -> Result<(), Scope> {
-    scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| {
-        insta::with_settings!({ filters => vec![(r"(cannot read \S+): .+", "$1: [os error]")] }, {
-            assert_cmd_snapshot!("unreadable-size-file", Command::new(SIZE).env_clear().current_dir(folder).args(["--file", "absent.size"]));
-        });
-    })
-    .await
+#[test]
+fn unreadable_size_file_exits_66_naming_its_path() -> std::io::Result<()> {
+    let folder = tempfile::TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    insta::with_settings!({ filters => vec![(r"(cannot read \S+): .+", "$1: [os error]")] }, {
+        assert_cmd_snapshot!("unreadable-size-file", Command::new(SIZE).env_clear().current_dir(folder.path()).args(["--file", "absent.size"]));
+    });
+    folder.close()
 }
 ```
 
-`SIZE` is the binary an artifact dependency builds, `scoped` the support crate's test folder, and the body of the accepted `snapshots/<target>__<module>__unreadable-size-file.snap` reads:
+`SIZE` is the binary an artifact dependency builds. The accepted `snapshots/<target>__<module>__unreadable-size-file.snap` contains the command's outcome.
 
 ```text
 success: false

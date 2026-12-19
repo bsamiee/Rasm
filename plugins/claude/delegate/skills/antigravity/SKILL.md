@@ -5,7 +5,7 @@ description: "Use when work needs what Google's agent does natively and this one
 
 # [DELEGATE_ANTIGRAVITY]
 
-`agy -p` runs Google's Antigravity agent headless in the current folder. It reads `~/.gemini/AGENTS.md` on every run, so a brief states the job and never the tools or rules that file holds. Work spanning a package or product goes through a planning swarm and a building swarm on one conversation.
+`agy -p` runs Google's Antigravity agent headless in the current folder. It reads `~/.gemini/AGENTS.md` on every run, so a brief states the job and leaves shared instructions there. Work spanning a package or product starts with a plan that a fresh conversation builds from.
 
 ## [01]-[JOBS]
 
@@ -26,7 +26,7 @@ Every job runs on `gemini-4-neon`:
 |  [11]   | Plan                | Package or product mapped by a swarm, written as a plan and its sub-plans     | Setting  |
 |  [12]   | Rebuild             | Approved plan built by a swarm on the conversation that planned it            | Setting  |
 
-Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Build, Grind, Make images, Draft, and Rebuild write, Plan writes its plan files alone, every other job reads, and findings go to a fresh write run.
+`read` covers research, review and proposals. `write` covers an agreed change in this checkout. Build, Grind, Make images, Draft and Rebuild write. Plan writes its plan files alone.
 
 Build and Grind take parallel work and problems this session stalled on. Quick questions, edits to files this session is editing, and anything waited on stay here: a run takes minutes.
 
@@ -120,12 +120,10 @@ moves first. After each wave, a worker who wrote none of it improves the files i
 
 Read before writing: <instruction file, language standards, coding skills>.
 
-What the code must be: <6 to 10 lines of quality, the plan as its floor: where a package or the code allows a stronger form, that form is built and the
-plan's line corrected>.
+Keep <caller behavior, input range, error detail, ordering and cleanup>. Use <owning API> for <operation>.
+Make the smallest change that delivers <capability>. Leave code that already delivers it intact.
 
-Others write in this tree: leave <paths> alone. Run no build, test, or check, and use no git.
-
-End with what stands, what differs from the plan and why it is stronger, and what is not built.
+Your scope is <paths and callers>. Others own <paths>. Leave edits uncommitted.
 ```
 
 - Approval: a plan run exits `0` with no source changed, and its files hold all a rebuild starts from
@@ -142,15 +140,18 @@ End with what stands, what differs from the plan and why it is stronger, and wha
 - Answers this session reads as data take a `--json-schema` in place of a described form
 - For a visual judge, the artifact and the reference alone, never the plan or the code that produced it
 - For video holding small text (terminal, code, hashes), a copy cropped to that region and upscaled 2x: characters read wrong at 720p
-- For a write, the task and no commit
+- For a write, name the capability, its callers, the owning API and the files to edit together. Leave changes uncommitted
+- For performance work, give the caller, workload and cost. Any target belongs to that operation across its files
+- For a suspected cost, request a read-only proposal naming the wasted work and the smallest change that removes it. No change is a valid answer
+- Keep estimates apart from measurements. Each measured gain names the baseline, workload, metric and work included
 - For a review, the diff range and its intent alone, never findings this session already holds, as `agy` has no review command of its own
 - For a draft, the facts and the reader, never an earlier draft
-- For a grind, the done condition, a minimum number of passes, and a state file it rewrites each pass with the open problems
+- For a grind, state the outcome and give a file for unresolved work
 - Headless runs ask nothing: `agy` decides each open choice itself, so the brief states every choice that matters
 
 ## [05]-[RESULT]
 
-Reports and the files they name decide a run's result, and `agy` exits with these codes:
+Exit codes describe how `agy` ended a run.
 
 | [INDEX] | [EXIT] | [MEANS]                                                                            |
 | :-----: | :----- | :--------------------------------------------------------------------------------- |
@@ -159,8 +160,8 @@ Reports and the files they name decide a run's result, and `agy` exits with thes
 |  [03]   | `2`    | Conflicting flags, or a slash command on stream-json input                         |
 |  [04]   | `3`    | Model failure or `--print-timeout` expiry, with an `AGY_ERROR` JSON line on stderr |
 
-- Good results have exit `0`, field `status` `SUCCESS`, no `finished_reason`, `denied_actions` at 0 items, and a `response` of some length
+- Completed runs have exit `0`, `.status` `SUCCESS`, no `.finished_reason`, an empty `.denied_actions` and a non-empty `.response`
 - Timed-out runs return a partial `response` with `finished_reason` `print_timeout`
-- Answers this session uses are read from the result file, and the report alone judges whether a run worked
+- Read structured answers from the result file
 - Generated images sit in the run's artifacts until a shell or file write copies them, which a look-only run refuses
-- Neon checks code it changes and guesses about code it only describes, and a build is judged by its diff
+- Judge a build from the changed files and their callers. A completed run can leave code untouched or change behavior beyond its scope
