@@ -1,4 +1,4 @@
-import { context, logs, metrics, propagation, type TracerProvider, trace } from '@opentelemetry/api';
+import { context, logs, propagation, type TracerProvider, trace } from '@opentelemetry/api';
 import { Cause, type Duration, Effect, Function, Option, Predicate, Record, Result } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -26,7 +26,6 @@ const slots = {
             ),
         disable: () => trace.disable(),
     },
-    metrics: { read: () => metrics.getMeterProvider(), disable: () => metrics.disable() },
     logs: { read: () => logs.getLoggerProvider(), disable: () => logs.disable() },
     propagation: { read: () => readGlobal('propagation'), disable: () => propagation.disable() },
     context: { read: () => readGlobal('context'), disable: () => context.disable() },

@@ -3,7 +3,8 @@ import { assertNone } from '@effect/vitest/utils';
 import type { Instrumentation } from '@opentelemetry/browser-api';
 import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { BrowserTelemetry } from '@rasm/telemetry/sdk/browser';
-import { Context, Effect, Exit, Function, Logger, MutableRef, Queue, References, Scope } from 'effect';
+import { ConfigProvider, Context, Effect, Exit, Function, Logger, Metric, MutableRef, Queue, References, Scope } from 'effect';
+import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { vi } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -130,4 +131,29 @@ it.effect(
         yield* Effect.all([telemetry.enable, telemetry.flush], { discard: true });
         assert.deepStrictEqual(yield* Queue.clear(calls), []);
     }),
+);
+
+it.effect(
+    'flushes OTLP protobuf metrics when the page becomes hidden',
+    Effect.fnUntraced(
+        function* () {
+            const page = yield* opened(Function.constant('hidden'));
+            const requests = yield* Queue.unbounded<Request>();
+            const collector = HttpClient.make((request) =>
+                HttpClientRequest.toWeb(request).pipe(
+                    Effect.orDie,
+                    Effect.flatMap((sent) => Queue.offer(requests, sent)),
+                    Effect.as(HttpClientResponse.fromWeb(request, new Response())),
+                ),
+            );
+            yield* installed({ logs: false, metrics: { url: 'https://collector.test/v1/metrics', fiberMetrics: false } }).pipe(Effect.provideService(HttpClient.HttpClient, collector), Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))));
+            yield* Metric.update(Metric.counter('browser.clicks'), 1);
+            page.dispatchEvent(new Event('visibilitychange'));
+            const sent = yield* Queue.take(requests);
+            const payload = new TextDecoder('latin1').decode(yield* Effect.promise(() => sent.bytes()));
+            assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', 'https://collector.test/v1/metrics', 'application/x-protobuf']);
+            assert.isTrue(payload.includes('browser.clicks'));
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
 );

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/telemetry",
     "version": "0.1.0",
-    "description": "Logs, traces, and metrics of Effect programs over OTLP, with log rotation and crash reports on Node",
+    "description": "Logs, traces, and SDK bootstrap of Effect programs over OTLP, with log rotation and crash reports on Node",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -13,15 +13,14 @@
     },
     "exports": {
         "./logs/system": "./logs/system.ts",
-        "./metrics/operation": "./metrics/operation.ts",
-        "./metrics/os-counters": "./metrics/os-counters.ts",
         "./otlp": "./otlp.ts",
         "./sdk/browser": "./sdk/browser.ts",
         "./sdk/node": "./sdk/node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@opentelemetry/semantic-conventions": "catalog:"
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/metrics": "workspace:*"
     },
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",
@@ -32,16 +31,10 @@
         "@opentelemetry/browser-instrumentation": "catalog:",
         "@opentelemetry/browser-sdk": "catalog:",
         "@opentelemetry/core": "catalog:",
-        "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:",
-        "@opentelemetry/exporter-metrics-otlp-http": "catalog:",
-        "@opentelemetry/exporter-metrics-otlp-proto": "catalog:",
-        "@opentelemetry/exporter-prometheus": "catalog:",
         "@opentelemetry/instrumentation": "catalog:",
-        "@opentelemetry/instrumentation-runtime-node": "catalog:",
         "@opentelemetry/propagator-env-carrier": "catalog:",
         "@opentelemetry/sdk-config": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
-        "@opentelemetry/sdk-metrics": "catalog:",
         "@opentelemetry/sdk-node": "catalog:",
         "@opentelemetry/sdk-trace": "catalog:",
         "@types/node": "catalog:",
@@ -56,16 +49,10 @@
         "@opentelemetry/browser-instrumentation": "catalog:peers",
         "@opentelemetry/browser-sdk": "catalog:peers",
         "@opentelemetry/core": "catalog:peers",
-        "@opentelemetry/exporter-metrics-otlp-grpc": "catalog:peers",
-        "@opentelemetry/exporter-metrics-otlp-http": "catalog:peers",
-        "@opentelemetry/exporter-metrics-otlp-proto": "catalog:peers",
-        "@opentelemetry/exporter-prometheus": "catalog:peers",
         "@opentelemetry/instrumentation": "catalog:peers",
-        "@opentelemetry/instrumentation-runtime-node": "catalog:peers",
         "@opentelemetry/propagator-env-carrier": "catalog:peers",
         "@opentelemetry/sdk-config": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
-        "@opentelemetry/sdk-metrics": "catalog:peers",
         "@opentelemetry/sdk-node": "catalog:peers",
         "@opentelemetry/sdk-trace": "catalog:peers",
         "effect": "catalog:peers"
@@ -95,22 +82,7 @@
         "@opentelemetry/core": {
             "optional": true
         },
-        "@opentelemetry/exporter-metrics-otlp-grpc": {
-            "optional": true
-        },
-        "@opentelemetry/exporter-metrics-otlp-http": {
-            "optional": true
-        },
-        "@opentelemetry/exporter-metrics-otlp-proto": {
-            "optional": true
-        },
-        "@opentelemetry/exporter-prometheus": {
-            "optional": true
-        },
         "@opentelemetry/instrumentation": {
-            "optional": true
-        },
-        "@opentelemetry/instrumentation-runtime-node": {
             "optional": true
         },
         "@opentelemetry/propagator-env-carrier": {
@@ -120,9 +92,6 @@
             "optional": true
         },
         "@opentelemetry/sdk-logs": {
-            "optional": true
-        },
-        "@opentelemetry/sdk-metrics": {
             "optional": true
         },
         "@opentelemetry/sdk-node": {

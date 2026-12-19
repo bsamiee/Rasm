@@ -4,7 +4,9 @@ import { HttpSecurityError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Problem } from '@rasm/http/message/problem';
 import { Egress } from '@rasm/http/policy/egress';
-import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
+import { Boundaries } from '@rasm/metrics/measurement/boundaries';
+import { Operation } from '@rasm/metrics/measurement/operation';
+import { Unit } from '@rasm/metrics/measurement/unit';
 import { Array, type Duration, Effect, Filter, Function, type Layer, Number, Option, Order, Predicate, Result, Schema, type Scope, String, type Types, UndefinedOr } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse, type HttpStatus, Url } from 'effect/http';
@@ -63,7 +65,11 @@ const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
 class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
     // --- [METRICS]
 
-    static readonly metrics = OperationMetrics.make({ duration: { name: METRIC_MESSAGING_PROCESS_DURATION }, count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES }, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'receive' } });
+    static readonly metrics = Operation.make({
+        duration: { name: METRIC_MESSAGING_PROCESS_DURATION, boundaries: Boundaries.logarithmic({ min: 0.005, max: 10, precision: 0.35 }) },
+        count: { name: METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, unit: Unit.count('message') },
+        fixedAttributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'receive' },
+    });
 
     // --- [CONSTRUCTORS]
 

@@ -23,9 +23,9 @@ it.effect(
             assert.sameDeepMembers(
                 (yield* Metric.snapshot).flatMap((entry) => (entry.type === 'Histogram' ? [{ id: entry.id, attributes: entry.attributes, count: entry.state.count, seconds: entry.state.sum }] : [])),
                 ['rpc.server.call.duration', 'rpc.client.call.duration'].flatMap((id) => [
-                    { id, attributes: { 'rpc.system.name': 'effect_rpc', 'rpc.method': 'run' }, count: 1, seconds: 0.25 },
-                    { id, attributes: { 'rpc.system.name': 'effect_rpc', 'rpc.method': 'find', 'error.type': 'NotFound', 'rpc.status_code': '-32004' }, count: 1, seconds: 0.5 },
-                    { id, attributes: { 'rpc.system.name': 'effect_rpc', 'rpc.method': 'watch' }, count: 1, seconds: 2 },
+                    { id, attributes: { unit: 's', 'rpc.system.name': 'effect_rpc', 'rpc.method': 'run' }, count: 1, seconds: 0.25 },
+                    { id, attributes: { unit: 's', 'rpc.system.name': 'effect_rpc', 'rpc.method': 'find', 'error.type': 'NotFound', 'rpc.status_code': '-32004' }, count: 1, seconds: 0.5 },
+                    { id, attributes: { unit: 's', 'rpc.system.name': 'effect_rpc', 'rpc.method': 'watch' }, count: 1, seconds: 2 },
                 ]),
             );
         },

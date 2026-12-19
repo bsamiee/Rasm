@@ -2,6 +2,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Plugin } from '@rasm/nx/plugin';
 import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
+import { TaskTelemetry } from '#/task-telemetry';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -92,7 +93,8 @@ const plugin = Plugin({
                   })
                 : unregistered('.'),
     hooks: {
-        postTasksExecution: Effect.fnUntraced(function* (_, { taskResults, workspaceRoot, targetName }) {
+        postTasksExecution: Effect.fnUntraced(function* (_, context) {
+            const { taskResults, workspaceRoot, targetName } = context;
             const clean = Record.values(taskResults).find(({ status, task: { projectRoot, target } }) => status === 'success' && projectRoot === '.' && target.target === targetName('clean') && target.configuration === 'cache');
             const { cache, dryRun = clean?.task.overrides['dry-run'] } = clean?.task.overrides ?? {};
             const live = Effect.map(Predicate.isNullish(dryRun) ? Config.withDefault(Config.Boolean('NX_DRY_RUN'), false) : Effect.succeed(dryRun), (dry) => dry !== true && dry !== 'true');
@@ -102,6 +104,7 @@ const plugin = Plugin({
                       Effect.flatMap(({ run }) => run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset', '--only-cache', '--only-workspace-data', '--only-daemon'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' })),
                       Effect.when(live),
                   );
+            yield* TaskTelemetry.record(context);
         }),
     },
 });

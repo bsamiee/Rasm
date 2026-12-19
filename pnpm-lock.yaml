@@ -438,24 +438,9 @@ catalogs:
     '@opentelemetry/core':
       specifier: 3.2.0
       version: 3.2.0
-    '@opentelemetry/exporter-metrics-otlp-grpc':
-      specifier: 0.303.0
-      version: 0.303.0
-    '@opentelemetry/exporter-metrics-otlp-http':
-      specifier: 0.303.0
-      version: 0.303.0
-    '@opentelemetry/exporter-metrics-otlp-proto':
-      specifier: 0.303.0
-      version: 0.303.0
-    '@opentelemetry/exporter-prometheus':
-      specifier: 0.303.0
-      version: 0.303.0
     '@opentelemetry/instrumentation':
       specifier: 0.303.0
       version: 0.303.0
-    '@opentelemetry/instrumentation-runtime-node':
-      specifier: 0.40.0
-      version: 0.40.0
     '@opentelemetry/propagator-env-carrier':
       specifier: 0.303.0
       version: 0.303.0
@@ -463,9 +448,6 @@ catalogs:
       specifier: 0.303.0
       version: 0.303.0
     '@opentelemetry/sdk-logs':
-      specifier: 3.2.0
-      version: 3.2.0
-    '@opentelemetry/sdk-metrics':
       specifier: 3.2.0
       version: 3.2.0
     '@opentelemetry/sdk-node':
@@ -1025,7 +1007,6 @@ overrides:
   '@axe-core/playwright>playwright-core': 1.67.0-alpha-2026-12-19
   '@effect/opentelemetry>@opentelemetry/resources': 3.2.0
   '@effect/opentelemetry>@opentelemetry/sdk-logs': 3.2.0
-  '@effect/opentelemetry>@opentelemetry/sdk-metrics': 3.2.0
   '@effect/sql-pglite>@electric-sql/pglite': 0.6.3
   '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1'
   '@google/model-viewer@4.4.0>three:peer': ^0.183.0 || ^0.187.0
@@ -1795,6 +1776,9 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../../observability/metrics
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../network/rpc
@@ -2334,6 +2318,9 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../../observability/metrics
       '@rasm/pdf':
         specifier: workspace:*
         version: link:../../documents/pdf
@@ -2358,9 +2345,9 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
-      '@rasm/telemetry':
+      '@rasm/metrics':
         specifier: workspace:*
-        version: link:../../observability/telemetry
+        version: link:../../observability/metrics
       '@rasm/webhooks':
         specifier: workspace:*
         version: link:../webhooks
@@ -2451,9 +2438,9 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
-      '@rasm/telemetry':
+      '@rasm/metrics':
         specifier: workspace:*
-        version: link:../../observability/telemetry
+        version: link:../../observability/metrics
       whatwg-mimetype:
         specifier: 'catalog:'
         version: 5.0.0
@@ -2510,9 +2497,9 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../http
-      '@rasm/telemetry':
+      '@rasm/metrics':
         specifier: workspace:*
-        version: link:../../observability/telemetry
+        version: link:../../observability/metrics
     devDependencies:
       effect:
         specifier: 'catalog:'
@@ -2546,11 +2533,30 @@ importers:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
 
+  libs/typescript/observability/metrics:
+    dependencies:
+      '@opentelemetry/semantic-conventions':
+        specifier: 'catalog:'
+        version: 1.45.0
+      '@rasm/errors':
+        specifier: workspace:*
+        version: link:../../data/errors
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
+
   libs/typescript/observability/telemetry:
     dependencies:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../metrics
     devDependencies:
       '@effect/opentelemetry':
         specifier: 'catalog:'
@@ -2576,24 +2582,9 @@ importers:
       '@opentelemetry/core':
         specifier: 'catalog:'
         version: 3.2.0(@opentelemetry/api@1.10.0)
-      '@opentelemetry/exporter-metrics-otlp-grpc':
-        specifier: 'catalog:'
-        version: 0.303.0(@opentelemetry/api@1.10.0)
-      '@opentelemetry/exporter-metrics-otlp-http':
-        specifier: 'catalog:'
-        version: 0.303.0(@opentelemetry/api@1.10.0)
-      '@opentelemetry/exporter-metrics-otlp-proto':
-        specifier: 'catalog:'
-        version: 0.303.0(@opentelemetry/api@1.10.0)
-      '@opentelemetry/exporter-prometheus':
-        specifier: 'catalog:'
-        version: 0.303.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/instrumentation':
         specifier: 'catalog:'
         version: 0.303.0(@opentelemetry/api@1.10.0)(supports-color@10.2.2)
-      '@opentelemetry/instrumentation-runtime-node':
-        specifier: 'catalog:'
-        version: 0.40.0(@opentelemetry/api@1.10.0)(supports-color@10.2.2)
       '@opentelemetry/propagator-env-carrier':
         specifier: 'catalog:'
         version: 0.303.0(@opentelemetry/api@1.10.0)
@@ -2601,9 +2592,6 @@ importers:
         specifier: 'catalog:'
         version: 0.303.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-logs':
-        specifier: 'catalog:'
-        version: 3.2.0(@opentelemetry/api@1.10.0)
-      '@opentelemetry/sdk-metrics':
         specifier: 'catalog:'
         version: 3.2.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-node':
@@ -3783,6 +3771,12 @@ importers:
 
   products/developer/nx/workspace:
     dependencies:
+      '@opentelemetry/semantic-conventions':
+        specifier: 'catalog:'
+        version: 1.45.0
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/observability/metrics
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -4302,6 +4296,9 @@ importers:
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/macos/automation
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/observability/metrics
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/observability/telemetry
@@ -5562,6 +5559,9 @@ importers:
       '@rasm/darwin':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/macos/darwin
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/observability/metrics
       '@rasm/pdf':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/documents/pdf
@@ -5782,6 +5782,30 @@ importers:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
 
+  tests/libs/typescript/observability/metrics:
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(vitest@5.2.0-beta.2)
+      '@opentelemetry/semantic-conventions':
+        specifier: 'catalog:'
+        version: 1.45.0
+      '@rasm/metrics':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/observability/metrics
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
+
   tests/libs/typescript/observability/telemetry:
     devDependencies:
       '@effect/platform-node':
@@ -5797,9 +5821,6 @@ importers:
         specifier: 'catalog:'
         version: 0.4.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-logs':
-        specifier: 'catalog:'
-        version: 3.2.0(@opentelemetry/api@1.10.0)
-      '@opentelemetry/sdk-metrics':
         specifier: 'catalog:'
         version: 3.2.0(@opentelemetry/api@1.10.0)
       '@rasm/telemetry':
@@ -9800,12 +9821,6 @@ packages:
   '@opentelemetry/instrumentation-grpc@0.220.0':
     resolution: {integrity: sha512-U1EF8KKu52XwH2ybUkjVDmaVQZGf3mXirRSw1KJQrOV5aymgJgkPJV7+kRPqawZe0rpVc/BK+pPSyMWuQoyJJQ==}
     engines: {node: ^18.19.0 || >=20.6.0}
-    peerDependencies:
-      '@opentelemetry/api': 1.10.0
-
-  '@opentelemetry/instrumentation-runtime-node@0.40.0':
-    resolution: {integrity: sha512-n2NaVJ4pdxCkKNY+KQK+a36ScDaG4ff8rxLL6wz0M0IAbD/0M2BaUogMxL3BHQOdel5+n6cMVUtd2EKozIynLw==}
-    engines: {node: '>=22.15.0'}
     peerDependencies:
       '@opentelemetry/api': 1.10.0
 
@@ -18909,14 +18924,6 @@ snapshots:
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/instrumentation': 0.220.0(@opentelemetry/api@1.10.0)(supports-color@10.2.2)
       '@opentelemetry/semantic-conventions': 1.45.0
-    transitivePeerDependencies:
-      - supports-color
-
-  '@opentelemetry/instrumentation-runtime-node@0.40.0(@opentelemetry/api@1.10.0)(supports-color@10.2.2)':
-    dependencies:
-      '@opentelemetry/api': 1.10.0
-      '@opentelemetry/core': 3.2.0(@opentelemetry/api@1.10.0)
-      '@opentelemetry/instrumentation': 0.303.0(@opentelemetry/api@1.10.0)(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
 

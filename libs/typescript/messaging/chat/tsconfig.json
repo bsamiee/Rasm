@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "references": [{ "path": "../../data/errors" }, { "path": "../webhooks" }, { "path": "../../observability/telemetry" }, { "path": "../../network/http" }] }
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "references": [{ "path": "../../data/errors" }, { "path": "../webhooks" }, { "path": "../../observability/metrics" }, { "path": "../../network/http" }] }

@@ -1,28 +1,28 @@
 import { assert, it } from '@effect/vitest';
-import { metrics } from '@opentelemetry/api';
-import { AggregationTemporality, InMemoryMetricExporter, MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
+import { logs } from '@opentelemetry/api';
+import { LoggerProvider } from '@opentelemetry/sdk-logs';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Deferred, Effect, Exit, Fiber, Function, Layer, Logger, Queue, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const telemetry = Layer.suspend(() => NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], sdk: { metricReaders: [new PeriodicExportingMetricReader({ exporter: new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE) })], spanProcessors: [], logRecordProcessors: [] } }));
+const telemetry = Layer.suspend(() => NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown: () => Promise.resolve() }] } }));
 
 const registered = Effect.acquireRelease(
     Effect.sync(() => {
-        const provider = new MeterProvider();
-        metrics.setGlobalMeterProvider(provider);
+        const provider = new LoggerProvider();
+        logs.setGlobalLoggerProvider(provider);
         return provider;
     }),
-    (provider) => Effect.sync(() => metrics.disable()).pipe(Effect.andThen(Effect.promise(() => provider.shutdown()))),
+    (provider) => Effect.sync(() => logs.disable()).pipe(Effect.andThen(Effect.promise(() => provider.shutdown()))),
 );
 
 const stopping = Effect.fnUntraced(function* (shutdown: () => Promise<void>) {
     const levels = yield* Queue.unbounded<string>();
     yield* Effect.void.pipe(
         Effect.provide(
-            NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], sdk: { metricReaders: [], spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' }).pipe(
+            NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' }).pipe(
                 Layer.provide(Logger.layer([Logger.make(({ logLevel }) => Queue.offerUnsafe(levels, logLevel))])),
             ),
         ),
@@ -33,33 +33,33 @@ const stopping = Effect.fnUntraced(function* (shutdown: () => Promise<void>) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'registers its meter provider for the time of its scope',
+    'registers its logger provider for the time of its scope',
     Effect.fnUntraced(function* () {
-        const before = metrics.getMeterProvider();
-        const during = yield* Effect.sync(() => metrics.getMeterProvider()).pipe(Effect.provide(telemetry));
-        assert.instanceOf(during, MeterProvider);
-        assert.strictEqual(metrics.getMeterProvider(), before);
+        const before = logs.getLoggerProvider();
+        const during = yield* Effect.sync(() => logs.getLoggerProvider()).pipe(Effect.provide(telemetry));
+        assert.instanceOf(during, LoggerProvider);
+        assert.strictEqual(logs.getLoggerProvider(), before);
     }),
 );
 
 it.effect(
-    'leaves a meter provider registered before it in place',
+    'leaves a logger provider registered before it in place',
     Effect.fnUntraced(function* () {
         const earlier = yield* registered;
         yield* Effect.void.pipe(Effect.provide(telemetry));
-        assert.strictEqual(metrics.getMeterProvider(), earlier);
+        assert.strictEqual(logs.getLoggerProvider(), earlier);
     }),
 );
 
 it.effect(
-    'leaves a meter provider that replaced its own in place',
+    'leaves a logger provider that replaced its own in place',
     Effect.fnUntraced(function* () {
         const scope = yield* Scope.make();
         yield* Layer.buildWithScope(telemetry, scope);
-        metrics.disable();
+        logs.disable();
         const later = yield* registered;
         yield* Scope.close(scope, Exit.void);
-        assert.strictEqual(metrics.getMeterProvider(), later);
+        assert.strictEqual(logs.getLoggerProvider(), later);
     }),
 );
 

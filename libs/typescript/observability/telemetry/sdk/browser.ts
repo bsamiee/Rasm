@@ -1,10 +1,13 @@
-import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelemetry';
+import { OtelLogger, OtelTracer, Resource } from '@effect/opentelemetry';
 import type { Instrumentation, InstrumentationDeps } from '@opentelemetry/browser-api';
 import type { LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
 import type { SessionIdGenerator, SessionStore } from '@opentelemetry/browser-sdk/session';
-import { Array, Cause, Context, Data, Duration, Effect, Function, Layer, Logger, Match, Metric, MutableRef, Option, Predicate, Record, Result, Semaphore, Stream, String, Struct } from 'effect';
-import { Url } from 'effect/http';
+import { Meter } from '@rasm/metrics/meter';
+import { OtlpExport } from '@rasm/metrics/otlp';
+import { Array, Cause, Context, Data, Duration, Effect, Function, Layer, Logger, Match, MutableRef, Option, Predicate, Record, Result, Semaphore, Stream, String, Struct } from 'effect';
+import { FetchHttpClient, HttpClient, Url } from 'effect/http';
+import type { OtlpMetrics } from 'effect/observability';
 import { LogRecord } from '#/logs/record';
 import { OtelRuntime } from '#/sdk/otel-runtime';
 
@@ -106,7 +109,7 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
                 readonly enabled?: boolean | undefined;
                 readonly logs?: false | (SignalExport & Pick<LogsConfig, 'batchProcessorConfig' | 'logRecordLimits' | 'processors'>) | undefined;
                 readonly traces?: false | (SignalExport & Pick<TracesConfig, 'batchProcessorConfig' | 'spanLimits' | 'processors' | 'sampler' | 'propagators' | 'contextManager'>) | undefined;
-                readonly metrics?: false | (SignalExport & { readonly interval?: Duration.Input | undefined; readonly timeout?: Duration.Input | undefined; readonly temporality?: OtelMetrics.TemporalityPreference | undefined; readonly runtime?: boolean | undefined }) | undefined;
+                readonly metrics?: false | (SignalExport & { readonly interval?: Duration.Input | undefined; readonly timeout?: Duration.Input | undefined; readonly temporality?: OtlpMetrics.AggregationTemporality | undefined; readonly fiberMetrics?: boolean | undefined }) | undefined;
                 readonly session?: false | { readonly maxDuration?: Duration.Input | undefined; readonly inactivityTimeout?: Duration.Input | undefined; readonly store?: SessionStore | undefined; readonly idGenerator?: SessionIdGenerator | undefined } | undefined;
                 readonly document?: false | LocationDocumentProviderConfig | undefined;
                 readonly instrumentations?: false | InstrumentationConfigs | undefined;
@@ -284,25 +287,39 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
                 ],
                 { concurrency: 'unbounded' },
             );
-            const reader = yield* Option.all({ url: endpoints.metrics, config: metrics }).pipe(
-                Option.map(({ url, config }) =>
-                    loadOptional(() => Promise.all([import('@opentelemetry/sdk-metrics'), import('@opentelemetry/exporter-metrics-otlp-http')]), '@opentelemetry/exporter-metrics-otlp-http').pipe(
-                        Effect.map(
-                            Option.map(([{ PeriodicExportingMetricReader }, { OTLPMetricExporter }]) => {
-                                const interval = durationIn(config.interval);
-                                const timeout = durationIn(config.timeout).pipe(Option.map(Duration.min(Option.getOrElse(interval, Function.constant(Duration.infinity)))));
-                                return { config, reader: new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url, headers: { ...options.headers, ...config.headers } }), ...Record.map(Record.getSomes({ exportIntervalMillis: interval, exportTimeoutMillis: timeout }), Duration.toMillis) }) };
-                            }),
-                        ),
-                    ),
-                ),
+            const http = Option.match(yield* Effect.serviceOption(HttpClient.HttpClient), { onNone: () => FetchHttpClient.layer, onSome: (client) => Layer.succeed(HttpClient.HttpClient, client) });
+            const metricsContext = yield* Option.all({ url: endpoints.metrics, config: metrics }).pipe(
+                Option.map(({ url, config }) => {
+                    const interval = durationIn(config.interval);
+                    const timeout = durationIn(config.timeout).pipe(Option.map(Duration.min(Option.getOrElse(interval, Function.constant(Duration.infinity)))));
+                    return Layer.build(
+                        OtlpExport.layer({
+                            url,
+                            headers: { ...options.headers, ...config.headers },
+                            resource,
+                            protocol: 'http/protobuf',
+                            ...(config.temporality !== undefined && { temporality: config.temporality }),
+                            ...(Option.isSome(interval) && { exportInterval: interval.value }),
+                            ...(Option.isSome(timeout) && { requestTimeout: timeout.value }),
+                            shutdownTimeout,
+                            fiberMetrics: config.fiberMetrics ?? true,
+                        }).pipe(Layer.provide(http)),
+                    );
+                }),
                 Effect.transposeOption,
-                Effect.map(Option.flatten),
             );
             const started = { logs: Option.isSome(loggerProvider), traces: Option.isSome(tracing) };
             const enabled = [...instrumentations.filter(({ signal }) => started[signal]).map(Struct.get('instance')), ...(started.logs || started.traces ? (options.extraInstrumentations ?? []) : [])];
             const deps: InstrumentationDeps = { ...Option.getOrUndefined(tracing), ...loggerProvider.pipe(Option.bindTo('loggerProvider'), Option.getOrUndefined) };
-            const flushTargets = [...Option.toArray(loggerProvider), ...tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray), ...reader.pipe(Option.map(Struct.get('reader')), Option.toArray)];
+            const flushTargets: readonly Effect.Effect<void>[] = [
+                ...[...Option.toArray(loggerProvider), ...tracing.pipe(Option.map(Struct.get('tracerProvider')), Option.toArray)].map((target) =>
+                    Effect.tryPromise({ try: () => target.forceFlush(), catch: (cause) => new Cause.UnknownError(cause, 'browser telemetry flush failed') }).pipe(Effect.ignore),
+                ),
+                ...metricsContext.pipe(
+                    Option.map((built) => Context.get(built, Meter).flush),
+                    Option.toArray,
+                ),
+            ];
             const gate = yield* Semaphore.make(1);
             const toggle = (run: (target: Instrumentation) => void, message: string) =>
                 Effect.forEach(
@@ -338,7 +355,7 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
                     yield* toggle((target) => target.enable(deps), 'browser instrumentation enable failed');
                 }).pipe(Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Lifecycle.$is('Disabled')))), Effect.uninterruptible, gate.withPermit, Effect.asVoid),
                 disable: stop(Lifecycle.Disabled()),
-                flush: Effect.forEach(flushTargets, (target) => Effect.tryPromise({ try: () => target.forceFlush(), catch: (cause) => new Cause.UnknownError(cause, 'browser telemetry flush failed') }).pipe(Effect.ignore), { concurrency: 'unbounded', discard: true }).pipe(
+                flush: Effect.forEach(flushTargets, Function.identity, { concurrency: 'unbounded', discard: true }).pipe(
                     Effect.timeoutOption(flushTimeout),
                     Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Predicate.not(Lifecycle.$is('Closed'))))),
                     Effect.asVoid,
@@ -361,15 +378,7 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
                     Option.map((provider) => Layer.provide(OtelLogger.layer({}), Layer.succeed(OtelLogger.OtelLoggerProvider, provider))),
                     Option.toArray,
                 ),
-                ...reader.pipe(
-                    Option.map((current) => Layer.provide(OtelMetrics.layer(Function.constant(current.reader), { temporality: current.config.temporality, shutdownTimeout }), Resource.layer(resource))),
-                    Option.toArray,
-                ),
-                ...reader.pipe(
-                    Option.filter(({ config }) => config.runtime !== false),
-                    Option.as(Metric.enableRuntimeMetricsLayer),
-                    Option.toArray,
-                ),
+                ...metricsContext.pipe(Option.map(Layer.succeedContext), Option.toArray),
             );
         }).pipe(Effect.catchNoSuchElement, Effect.map(Option.getOrElse(() => Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone }))));
         return yield* Layer.build(LogRecord.layer(Layer.unwrap(exporters), { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }));

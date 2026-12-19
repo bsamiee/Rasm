@@ -2,7 +2,9 @@ import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, METRIC_MESSA
 import { HttpBinding } from '@rasm/cloudevents/bindings/http';
 import type { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
+import { Boundaries } from '@rasm/metrics/measurement/boundaries';
+import { Operation } from '@rasm/metrics/measurement/operation';
+import { Unit } from '@rasm/metrics/measurement/unit';
 import { type Array, Cause, Context, Duration, Effect, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
@@ -90,7 +92,11 @@ const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
     // --- [METRICS]
 
-    static readonly metrics = OperationMetrics.make({ duration: { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION }, count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES }, attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'send' } });
+    static readonly metrics = Operation.make({
+        duration: { name: METRIC_MESSAGING_CLIENT_OPERATION_DURATION, boundaries: Boundaries.logarithmic({ min: 0.005, max: 10, precision: 0.35 }) },
+        count: { name: METRIC_MESSAGING_CLIENT_SENT_MESSAGES, unit: Unit.count('message') },
+        fixedAttributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: 'send' },
+    });
 
     // --- [CONSTRUCTORS]
 

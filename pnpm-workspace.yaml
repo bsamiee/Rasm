@@ -124,18 +124,12 @@ catalog:
     '@opentelemetry/browser-instrumentation': 0.15.0
     '@opentelemetry/browser-sdk': 0.11.0
     '@opentelemetry/core': 3.2.0
-    '@opentelemetry/exporter-metrics-otlp-grpc': 0.303.0
-    '@opentelemetry/exporter-metrics-otlp-http': 0.303.0
-    '@opentelemetry/exporter-metrics-otlp-proto': 0.303.0
-    '@opentelemetry/exporter-prometheus': 0.303.0
     '@opentelemetry/instrumentation': 0.303.0
-    '@opentelemetry/instrumentation-runtime-node': 0.40.0
     '@opentelemetry/otlp-exporter-base': 0.303.0
     '@opentelemetry/propagator-env-carrier': 0.303.0 # Getter and setter carrying trace context and baggage through process environment variables
     '@opentelemetry/resources': 3.2.0
     '@opentelemetry/sdk-config': 0.303.0
     '@opentelemetry/sdk-logs': 3.2.0
-    '@opentelemetry/sdk-metrics': 3.2.0
     '@opentelemetry/sdk-node': 0.303.0 # Providers, exporters, propagators, and resource detectors built from `OTEL_*` variables
     '@opentelemetry/sdk-trace': 3.2.0
     '@opentelemetry/semantic-conventions': 1.45.0
@@ -463,17 +457,11 @@ catalogs:
         '@opentelemetry/browser-instrumentation': ^0.15.0
         '@opentelemetry/browser-sdk': ^0.11.0
         '@opentelemetry/core': ^3.2.0
-        '@opentelemetry/exporter-metrics-otlp-grpc': ^0.303.0
-        '@opentelemetry/exporter-metrics-otlp-http': ^0.303.0
-        '@opentelemetry/exporter-metrics-otlp-proto': ^0.303.0
-        '@opentelemetry/exporter-prometheus': ^0.303.0
         '@opentelemetry/instrumentation': ^0.303.0
-        '@opentelemetry/instrumentation-runtime-node': ^0.40.0
         '@opentelemetry/propagator-env-carrier': ^0.303.0
         '@opentelemetry/resources': ^3.2.0
         '@opentelemetry/sdk-config': ^0.303.0
         '@opentelemetry/sdk-logs': ^3.0.0
-        '@opentelemetry/sdk-metrics': ^3.2.0
         '@opentelemetry/sdk-node': ^0.303.0
         '@opentelemetry/sdk-trace': ^3.0.0
         '@opentui/core': ^0.9.17
@@ -523,7 +511,6 @@ overrides:
     '@axe-core/playwright>playwright-core': 'catalog:' # Match the Playwright alpha used by @playwright/test so AxeBuilder and Page share one type identity
     '@effect/opentelemetry>@opentelemetry/resources': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
-    '@effect/opentelemetry>@opentelemetry/sdk-metrics': 'catalog:'
     '@effect/sql-pglite>@electric-sql/pglite': 'catalog:' # An older nested PGlite server fails to load PL/pgSQL beside contrib extensions `@rasm/database` takes from the catalog build
     '@effect/sql-sqlite-wasm@4.2.1>@effect/wa-sqlite:peer': '>=0.1.2 <0.2.0 || ^0.2.1' # The package builds and tests on wa-sqlite 0.2.1
     '@google/model-viewer@4.4.0>three:peer': '^0.183.0 || ^0.187.0' # Loads, renders, and captures glTF models on three 0.187

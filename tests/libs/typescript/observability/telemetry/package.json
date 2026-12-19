@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-telemetry",
     "private": true,
-    "description": "@rasm/telemetry suites covering log records, rotation, operation metrics, OS counters, and telemetry SDK lifecycle",
+    "description": "@rasm/telemetry suites covering log records, rotation, OTLP composition, and telemetry SDK lifecycle",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
@@ -9,7 +9,6 @@
         "@opentelemetry/api": "catalog:",
         "@opentelemetry/browser-api": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
-        "@opentelemetry/sdk-metrics": "catalog:",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

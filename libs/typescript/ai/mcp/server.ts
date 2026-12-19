@@ -1,10 +1,24 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
-import { GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL } from '@opentelemetry/semantic-conventions/incubating';
+import {
+    ATTR_GEN_AI_OPERATION_NAME,
+    ATTR_GEN_AI_PROMPT_NAME,
+    ATTR_GEN_AI_TOOL_NAME,
+    ATTR_MCP_METHOD_NAME,
+    ATTR_MCP_RESOURCE_URI,
+    GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL,
+    MCP_METHOD_NAME_VALUE_COMPLETION_COMPLETE,
+    MCP_METHOD_NAME_VALUE_PROMPTS_GET,
+    MCP_METHOD_NAME_VALUE_RESOURCES_READ,
+    MCP_METHOD_NAME_VALUE_TOOLS_CALL,
+    METRIC_MCP_SERVER_OPERATION_DURATION,
+} from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
 import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
+import { Boundaries } from '@rasm/metrics/measurement/boundaries';
+import { Instrument } from '@rasm/metrics/measurement/instrument';
+import { Operation } from '@rasm/metrics/measurement/operation';
 import { Query } from '@rasm/search/query';
-import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
@@ -54,6 +68,8 @@ const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'ru
 const Instructions = Context.Reference<readonly string[]>('@rasm/mcp/server/Instructions', { defaultValue: () => [] });
 const Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
 const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
+const DEFAULT_MAX_METRIC_TARGETS = 256;
+const DEFAULT_DURATION_BOUNDARIES = Boundaries.logarithmic({ min: 0.01, max: 300, precision: 0.35 });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -132,22 +148,36 @@ class HandleStore extends Context.Service<
 
 // --- [MIDDLEWARE]
 
-const operationMetrics = OperationMetrics.make({
-    duration: { name: 'mcp.server.operation.duration', description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.' },
-    exitAttributes: Exit.match({
-        onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-        onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => OperationMetrics.errorType(cause), onSome: ({ code }) => `${code}` })) }),
-    }),
-});
-const targets = { tools: (name: string) => ({ 'gen_ai.tool.name': name }), resources: (uri: string) => ({ 'mcp.resource.uri': uri }), prompts: (name: string) => ({ 'gen_ai.prompt.name': name }) };
-const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
-    'tools/call': (target) => ({ ...targets.tools(target), 'gen_ai.operation.name': GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
-    'resources/read': targets.resources,
-    'prompts/get': targets.prompts,
-    'completion/complete': () => ({}),
+const targets = {
+    tools: (name: string) => ({ [ATTR_GEN_AI_TOOL_NAME]: name }),
+    resources: (uri: string) => ({ [ATTR_MCP_RESOURCE_URI]: uri }),
+    prompts: (name: string) => ({ [ATTR_GEN_AI_PROMPT_NAME]: name }),
 };
+const operations = {
+    [MCP_METHOD_NAME_VALUE_TOOLS_CALL]: (target: string) => ({ [ATTR_MCP_METHOD_NAME]: MCP_METHOD_NAME_VALUE_TOOLS_CALL, ...targets.tools(target), [ATTR_GEN_AI_OPERATION_NAME]: GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
+    [MCP_METHOD_NAME_VALUE_RESOURCES_READ]: (target: string) => ({ [ATTR_MCP_METHOD_NAME]: MCP_METHOD_NAME_VALUE_RESOURCES_READ, ...targets.resources(target) }),
+    [MCP_METHOD_NAME_VALUE_PROMPTS_GET]: (target: string) => ({ [ATTR_MCP_METHOD_NAME]: MCP_METHOD_NAME_VALUE_PROMPTS_GET, ...targets.prompts(target) }),
+    [MCP_METHOD_NAME_VALUE_COMPLETION_COMPLETE]: (_target: string) => ({ [ATTR_MCP_METHOD_NAME]: MCP_METHOD_NAME_VALUE_COMPLETION_COMPLETE }),
+} as const;
+const McpMethod = Schema.Literals(Struct.keys(operations));
+const isTrackedMethod = Schema.is(McpMethod);
+const makeOperationMetrics = ({ maxTargets = DEFAULT_MAX_METRIC_TARGETS, boundaries = DEFAULT_DURATION_BOUNDARIES }: { readonly maxTargets?: number | undefined; readonly boundaries?: Boundaries | undefined } = {}) =>
+    Operation.make({
+        duration: { name: METRIC_MCP_SERVER_OPERATION_DURATION, description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.', boundaries },
+        attributes: Schema.Struct({
+            [ATTR_MCP_METHOD_NAME]: McpMethod,
+            [ATTR_GEN_AI_OPERATION_NAME]: Schema.optionalKey(Schema.Literal(GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL)),
+            [ATTR_GEN_AI_TOOL_NAME]: Schema.optionalKey(Instrument.capped(Schema.NonEmptyString, { max: maxTargets })),
+            [ATTR_MCP_RESOURCE_URI]: Schema.optionalKey(Instrument.capped(Schema.NonEmptyString, { max: maxTargets })),
+            [ATTR_GEN_AI_PROMPT_NAME]: Schema.optionalKey(Instrument.capped(Schema.NonEmptyString, { max: maxTargets })),
+        }),
+        exitAttributes: Exit.match({
+            onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
+            onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => Operation.errorType(cause), onSome: ({ code }) => `${code}` })) }),
+        }),
+    });
+const defaultOperationMetrics = makeOperationMetrics();
 const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
-const metricsMiddleware = McpServer.middleware((effect, { method, target }) => UndefinedOr.match(operations[method], { onUndefined: () => effect, onDefined: (attributing) => operationMetrics.measure(effect, { 'mcp.method.name': method, ...attributing(target) }) }), { global: true });
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
@@ -225,6 +255,8 @@ const openServerState = Effect.fnUntraced(function* ({
     within,
     state,
     draining,
+    maxMetricTargets,
+    durationBoundaries,
 }: {
     readonly implementation: McpSchema.Implementation & { readonly name: typeof Scheme.Type };
     readonly retention: Duration.Duration;
@@ -232,6 +264,8 @@ const openServerState = Effect.fnUntraced(function* ({
     readonly within: Duration.Duration;
     readonly state?: string;
     readonly draining?: Deferred.Deferred<void>;
+    readonly maxMetricTargets?: number | undefined;
+    readonly durationBoundaries?: Boundaries | undefined;
 }) {
     const [server, scope, live, random, crypto, signal, persisted, visibilitySnapshot] = yield* Effect.all([
         McpServer.McpServer,
@@ -287,7 +321,8 @@ const openServerState = Effect.fnUntraced(function* ({
         { discard: true },
     );
     const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
-    yield* Layer.build(metricsMiddleware);
+    const operationMetrics = maxMetricTargets !== undefined || durationBoundaries !== undefined ? makeOperationMetrics({ maxTargets: maxMetricTargets, boundaries: durationBoundaries }) : defaultOperationMetrics;
+    yield* Layer.build(McpServer.middleware((effect, { method, target }) => (isTrackedMethod(method) ? operationMetrics.measure(effect, operations[method](target)) : effect), { global: true }));
     const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(retention)} idle)` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
     return { implementation, limit, within, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, visibilitySnapshot, handleArgument, handleProperties };

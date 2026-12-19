@@ -153,6 +153,7 @@
         { "path": "./tests/benchmarks/typescript/atelier" },
         { "path": "./tests/benchmarks/typescript/nx" },
         { "path": "./tests/libs/typescript/messaging/schema-registry" },
+        { "path": "./tests/libs/typescript/observability/metrics" },
         { "path": "./tests/libs/typescript/observability/telemetry" },
         { "path": "./tests/libs/typescript/messaging/cloudevents" },
         { "path": "./tests/libs/typescript/ai/automation-tools" },

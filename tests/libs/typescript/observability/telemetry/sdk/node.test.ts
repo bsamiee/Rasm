@@ -1,11 +1,11 @@
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { diag, logs } from '@opentelemetry/api';
+import { diag, logs, metrics } from '@opentelemetry/api';
 import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Array, Config, ConfigProvider, Effect, Exit, FileSystem, Function, Layer, Logger, Queue, Record, Schema, Struct, Tracer } from 'effect';
-import { HttpTraceContext } from 'effect/http';
+import { Array, Config, ConfigProvider, Effect, Exit, FileSystem, Function, Layer, Logger, Metric, Queue, Record, Schema, Struct, Tracer } from 'effect';
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpTraceContext } from 'effect/http';
 import { TestConsole } from 'effect/testing';
 import { vi } from 'vitest';
 
@@ -15,14 +15,37 @@ const Line = Schema.fromJsonString(Schema.Struct({ severity_text: Schema.String,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const environment = (variables: Readonly<Record<string, string>>) =>
+const environment = (variables: Readonly<Record<string, string | undefined>>) =>
     Effect.sync(() => {
-        Record.toEntries({ OTEL_CONFIG_FILE: undefined, OTEL_SDK_DISABLED: undefined, OTEL_LOGS_EXPORTER: 'none', OTEL_TRACES_EXPORTER: 'none', OTEL_METRICS_EXPORTER: 'none', ...variables }).forEach(([name, value]) => {
+        Record.toEntries({
+            OTEL_CONFIG_FILE: undefined,
+            OTEL_SDK_DISABLED: undefined,
+            OTEL_LOGS_EXPORTER: 'none',
+            OTEL_TRACES_EXPORTER: 'none',
+            OTEL_METRICS_EXPORTER: 'none',
+            OTEL_EXPORTER_OTLP_ENDPOINT: undefined,
+            OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: undefined,
+            OTEL_EXPORTER_OTLP_PROTOCOL: undefined,
+            OTEL_EXPORTER_OTLP_METRICS_PROTOCOL: undefined,
+            ...variables,
+        }).forEach(([name, value]) => {
             vi.stubEnv(name, value);
         });
     });
 
 const processor = (onEmit: LogRecordProcessor['onEmit']): LogRecordProcessor => ({ onEmit, forceFlush: () => Promise.resolve(), shutdown: () => Promise.resolve() });
+
+const captureRequests = Effect.gen(function* () {
+    const requests = yield* Queue.unbounded<Request>();
+    const client = HttpClient.make((request) =>
+        HttpClientRequest.toWeb(request).pipe(
+            Effect.orDie,
+            Effect.flatMap((sent) => Queue.offer(requests, sent)),
+            Effect.as(HttpClientResponse.fromWeb(request, new Response())),
+        ),
+    );
+    return { requests, client };
+});
 
 const printed = Effect.flatMap(
     TestConsole.errorLines,
@@ -51,9 +74,9 @@ it.effect(
                 NodeTelemetry.layer({
                     resource: { serviceName: 'ingest' },
                     sinks: [],
+                    metrics: false,
                     sdk: {
                         spanProcessors: [],
-                        metricReaders: [],
                         logRecordProcessors: [
                             processor(({ body }) => {
                                 Queue.offerUnsafe(bodies, body);
@@ -78,7 +101,7 @@ it.effect(
             diag.error('export failed');
             Array.makeBy(256, (index) => diag.warn(`export ${index} failed`));
             diag.warn('export failed');
-        }).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [Logger.make(({ logLevel, message }) => Queue.offerUnsafe(diagnostics, [logLevel, message]))], sdk: { logLevel: 'WARN', spanProcessors: [], metricReaders: [], logRecordProcessors: [processor(Function.constVoid)] } })));
+        }).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [Logger.make(({ logLevel, message }) => Queue.offerUnsafe(diagnostics, [logLevel, message]))], metrics: false, sdk: { logLevel: 'WARN', spanProcessors: [], logRecordProcessors: [processor(Function.constVoid)] } })));
         const repeated = (yield* Queue.clear(diagnostics)).filter(([, message]) => Array.ensure(message)[0] === 'export failed');
         assert.deepStrictEqual(
             repeated.map(([level]) => level),
@@ -99,6 +122,77 @@ it.effect(
         assert.strictEqual(during, before);
         assert.deepStrictEqual((yield* printed).map(Struct.get('body')), ['printed']);
     }, Effect.provide(layer)),
+);
+
+it.effect(
+    'populates process.cpu.time without registering an OpenTelemetry meter provider when export is disabled',
+    Effect.fnUntraced(function* () {
+        yield* environment({});
+        const before = metrics.getMeterProvider();
+        const [snapshot, during] = yield* Effect.all([Metric.snapshot, Effect.sync(() => metrics.getMeterProvider())]).pipe(
+            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: { collect: ['process'], export: false } })),
+            Effect.provideService(Metric.MetricRegistry, new Map()),
+        );
+        assert.isTrue(snapshot.some(({ id }) => id === 'process.cpu.time'));
+        assert.strictEqual(during, before);
+    }),
+);
+
+it.effect(
+    'clears meter_provider from OTEL_CONFIG_FILE without registering an OpenTelemetry meter provider',
+    Effect.fnUntraced(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const file = yield* fs.makeTempFileScoped({ suffix: '.yaml' });
+        yield* fs.writeFileString(file, 'file_format: "1.0"\nmeter_provider:\n  readers:\n    - periodic:\n        exporter:\n          console: {}\n');
+        yield* environment({ OTEL_CONFIG_FILE: file });
+        const before = metrics.getMeterProvider();
+        const during = yield* Effect.sync(() => metrics.getMeterProvider()).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false })));
+        assert.strictEqual(during, before);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'wires HostCollector onto an isolated ephemeral registry and exports process.cpu.time on scope close',
+    Effect.fnUntraced(function* () {
+        yield* environment({ OTEL_METRICS_EXPORTER: undefined, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
+        const { requests, client } = yield* captureRequests;
+        const ambient: Metric.MetricRegistry = new Map();
+        yield* Effect.void.pipe(
+            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: { collect: ['process'], lifetime: 'ephemeral' } })),
+            Effect.provideService(HttpClient.HttpClient, client),
+            Effect.provideService(Metric.MetricRegistry, ambient),
+        );
+        const sent = yield* Queue.take(requests);
+        const payload = new TextDecoder('latin1').decode(yield* Effect.promise(() => sent.bytes()));
+        assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', 'https://collector.test/v1/metrics', 'application/x-protobuf']);
+        assert.isTrue(payload.includes('process.cpu.time'));
+        assert.strictEqual(ambient.size, 0);
+        assert.deepStrictEqual(yield* Queue.clear(requests), []);
+    }),
+);
+
+it.effect(
+    'exports OTLP protobuf when OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is set and skips collectors when OTEL_METRICS_EXPORTER is none',
+    Effect.fnUntraced(function* () {
+        const { requests, client } = yield* captureRequests;
+        yield* environment({ OTEL_METRICS_EXPORTER: undefined, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
+        yield* Metric.update(Metric.counter('jobs.completed'), 1).pipe(
+            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [] })),
+            Effect.provideService(HttpClient.HttpClient, client),
+            Effect.provideService(Metric.MetricRegistry, new Map()),
+        );
+        const sent = yield* Queue.take(requests);
+        assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', 'https://collector.test/v1/metrics', 'application/x-protobuf']);
+        yield* Queue.clear(requests);
+        yield* environment({ OTEL_METRICS_EXPORTER: 'none', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
+        const inactiveSnapshot = yield* Metric.snapshot.pipe(
+            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [] })),
+            Effect.provideService(HttpClient.HttpClient, client),
+            Effect.provideService(Metric.MetricRegistry, new Map()),
+        );
+        assert.deepStrictEqual(inactiveSnapshot, []);
+        assert.deepStrictEqual(yield* Queue.clear(requests), []);
+    }),
 );
 
 it.effect(
