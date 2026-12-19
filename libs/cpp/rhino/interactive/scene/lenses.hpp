@@ -32,7 +32,7 @@ struct Lens {
             };
             return outside ? std::optional{located()} : std::nullopt;
         };
-        return clip ? on_curve(*clip) : away.Length() > radius ? std::optional{at + radius * away.UnitVector()} : std::nullopt;
+        return clip.transform(on_curve).value_or(away.Length() > radius ? std::optional{at + radius * away.UnitVector()} : std::nullopt);
     }
 
     auto holds(const ON_BoundingBox& box, double margin) const -> bool {

@@ -88,10 +88,7 @@ struct Drawing : std::variant<Bitmap, Path> {
     using variant::variant;
 
     auto bitmap() const& [[clang::lifetimebound]] -> std::optional<const Bitmap&> {
-        return visit<std::optional<const Bitmap&>>(values::Overloaded{
-            [](const Bitmap& image) static -> const Bitmap& { return image; },
-            [](const Path&) static { return std::nullopt; }
-        });
+        return visit<std::optional<const Bitmap&>>(values::Overloaded{[](const Bitmap& image) static { return std::optional<const Bitmap&>{image}; }, [](const Path&) static { return std::nullopt; }});
     }
 };
 

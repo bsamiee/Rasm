@@ -401,8 +401,7 @@ public:
 protected:
     // --- [NOTIFICATIONS]
 
-    auto added() -> void {
-        const auto now = scene::Clock::now();
+    auto added(scene::Clock::time_point now) -> void {
         values::contain([this] {
             const auto claimed = binding_->hosted() && binding_->owns(*this) ? std::optional{this->RuntimeSerialNumber()} : std::nullopt;
             std::ranges::for_each(claimed, [&](unsigned int serial) {
@@ -571,7 +570,7 @@ public:
     auto UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void override {}
 
 protected:
-    auto AddToDocNotification() -> void override { added(); }
+    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
 
     auto DeleteFromDocNotification() -> void override { removed(); }
 
@@ -587,7 +586,7 @@ public:
 
     // --- [DOCUMENT]
 
-    auto AddToDocNotification() -> void override { added(); }
+    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
 
     auto DeleteFromDocNotification() -> void override { removed(); }
 

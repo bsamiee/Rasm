@@ -88,7 +88,7 @@ private:
             const auto outcome = values::outcome_of(callback(callback_.context, &value));
             return status_ && outcome.error_or(values::Rhino_error::declined) != values::Rhino_error::declined ? outcome : status_;
         };
-        status_ = status_ && callback != nullptr && picked_handle(conduit) ? invoke() : status_;
+        status_ = status_.and_then([&] { return callback != nullptr && picked_handle(conduit) ? invoke() : values::all(); });
     }
 
     rhino_gumball_preview callback_;
@@ -209,14 +209,15 @@ public:
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override {
         return values::contain(true, [&] {
             const auto* const viewport = channel == CSupportChannels::SC_DRAWOVERLAY && GumballDrawIsEnabled() ? pipeline.GetRhinoVP() : nullptr;
-            const auto* const hovered = std::get_if<Hovered>(&state_);
+            const auto mode = state_.visit(values::Overloaded{
+                [&](const Hovered& hovered) { return viewport != nullptr && viewport->RuntimeSerialNumber() == hovered.viewport ? hovered.mode : gb_mode_nothing; },
+                [](const Pressed&) static { return gb_mode_nothing; }
+            });
             const auto highlighted = [&] {
-                BaseGumball().DrawStaticGumball(pipeline, hovered->mode);
+                BaseGumball().DrawStaticGumball(pipeline, mode);
                 return true;
             };
-            return viewport != nullptr && hovered != nullptr && hovered->mode != gb_mode_nothing && viewport->RuntimeSerialNumber() == hovered->viewport
-                       ? highlighted()
-                       : CRhinoGumballDisplayConduit::ExecConduit(pipeline, channel, terminate);
+            return mode == gb_mode_nothing ? CRhinoGumballDisplayConduit::ExecConduit(pipeline, channel, terminate) : highlighted();
         });
     }
 
@@ -224,21 +225,7 @@ public:
 
     auto prompt() const -> ON_wString override { return prompt_; }
 
-    auto pane() const -> std::optional<gestures::Pane> override {
-        return selected().and_then([&](const Action& action) -> std::optional<gestures::Pane> {
-            const auto& base = BaseGumball().m_frame;
-            const auto& frame = Gumball().m_frame;
-            const auto status = [&] { return CRhinoGumballFrame::StatusValue(base, frame, m_drag_settings.m_scale_mode, m_pick_result.m_gumball_mode); };
-            const auto scale = [&](Scale active) {
-                const ON_3dVector& axis = base.Axis(active.axis);
-                return (GumballTransform() * axis) * axis;
-            };
-            const auto distance = [&](const Slide& slide) { return slide.count == 1U ? (frame.Center() - base.Center()) * slide.directions.front() : status(); };
-            const double value = action.visit(values::Overloaded{[&](Turn) { return status(); }, scale, distance});
-            const double shown = std::holds_alternative<Turn>(action) ? ON_DegreesFromRadians(value) : value;
-            return ON_IsValid(value) ? std::optional{gestures::Pane{.value = shown, .distance = std::holds_alternative<Slide>(action), .drawn = false}} : std::nullopt;
-        });
-    }
+    auto pane() const -> std::optional<gestures::Pane> override { return selected() ? pane_of(BaseGumball().m_frame, Gumball().m_frame, m_drag_settings.m_scale_mode, m_pick_result) : std::nullopt; }
 
     // --- [DRAGGING]
 
@@ -390,8 +377,8 @@ private:
     }
 
     auto selected() const [[clang::lifetimebound]] -> std::optional<const Action&> {
-        const auto* const pressed = std::get_if<Pressed>(&state_);
-        return pressed != nullptr ? std::optional<const Action&>{pressed->action} : std::nullopt;
+        return state_.visit<std::optional<const Action&>>(
+            values::Overloaded{[](const Hovered&) static { return std::nullopt; }, [](const Pressed& pressed) static { return std::optional<const Action&>{pressed.action}; }});
     }
 
     auto resize(Scale scale, double factor, CRhinoGumballFrame& frame) -> bool {
@@ -575,6 +562,22 @@ auto Dragger::finish(const gestures::Drag_result& answer, const CRhinoDoc& docum
                                                                  : requested();
 }
 
+}
+
+auto pane_of(const CRhinoGumballFrame& base, const CRhinoGumballFrame& frame, int scale_mode, const CRhinoGumballPickResult& pick) -> std::optional<gestures::Pane> {
+    const auto status = [&] { return CRhinoGumballFrame::StatusValue(base, frame, scale_mode, pick.m_gumball_mode); };
+    const auto measured = [](double value, bool distance) static { return ON_IsValid(value) ? std::optional{gestures::Pane{.value = value, .distance = distance, .drawn = false}} : std::nullopt; };
+    const auto scale = [&](Scale active) {
+        const ON_3dVector& axis = base.Axis(active.axis);
+        ON_Xform transform;
+        return CRhinoGumballFrame::GetXform(base, frame, scale_mode, transform) ? measured((transform * axis) * axis, false) : std::nullopt;
+    };
+    const auto turn = [&](Turn) {
+        const double angle = status();
+        return ON_IsValid(angle) ? measured(ON_DegreesFromRadians(angle), false) : std::nullopt;
+    };
+    const auto slide = [&](const Slide& motion) { return measured(motion.count == 1U ? (frame.Center() - base.Center()) * motion.directions.front() : status(), true); };
+    return action_of(base, pick).and_then([&](const Action& action) { return action.visit(values::Overloaded{turn, scale, slide}); });
 }
 
 auto Drag_options::run(CRhinoDoc& document, const CRhinoGumball& base, std::vector<CRhinoObjRef> objects, rhino_rows command_text) const -> std::expected<rhino_gumball_drag, values::Rhino_error> {

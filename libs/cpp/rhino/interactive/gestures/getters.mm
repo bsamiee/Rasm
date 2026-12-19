@@ -143,8 +143,8 @@ Subject::~Subject() = default;
 
 auto Pane::show() const -> void {
     distance ? RhinoApp().SetStatusBarDistancePane(value) : RhinoApp().SetStatusBarNumberPane(value);
-    const bool tooltip = !drawn && RhinoApp().AppSettings().CursorToolTipSettings().m_bEnableCursorToolTips;
-    std::ranges::for_each(tooltip ? std::optional{value} : std::nullopt, [this](double tip) { RhinoApp().SetCursorToolTipNumberPane(tip, distance); });
+    const auto tooltip = !drawn && RhinoApp().AppSettings().CursorToolTipSettings().m_bEnableCursorToolTips ? std::optional{value} : std::nullopt;
+    std::ranges::for_each(tooltip, [this](double tip) { RhinoApp().SetCursorToolTipNumberPane(tip, distance); });
 }
 
 auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed) -> std::expected<Drag_result, values::Rhino_error> {

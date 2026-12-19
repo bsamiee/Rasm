@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "rhino/headless_document.hpp"
+#include "rhino/interactive/gestures/handles.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/gumball.h"
 #include "rhino/library_session.hpp"
@@ -76,7 +77,9 @@ TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved i
     base.m_scale_grip_distance = ON_3dVector{3.0, 4.0, 5.0};
     auto scaled = base;
     scaled.m_scale_grip_distance *= 2.0;
-    const auto pane = Pane::from_gumball(base, scaled, 4, mode);
+    CRhinoGumballPickResult pick;
+    pick.m_gumball_mode = mode;
+    const auto pane = gumball::pane_of(base, scaled, 4, pick);
     REQUIRE(pane.has_value());
     CHECK_FALSE(pane->distance);
     CHECK_THAT(pane->value, Catch::Matchers::WithinAbs(2.0, ON_ZERO_TOLERANCE));
@@ -96,7 +99,9 @@ TEST_CASE("A gumball pane reads turns in degrees, axis drags in signed distance,
     REQUIRE(base.SetUvnDirections(ON_3dVector::XAxis, -ON_3dVector::XAxis, ON_3dVector::YAxis, -ON_3dVector::YAxis, ON_3dVector::ZAxis));
     auto moved = base;
     REQUIRE(moved.Transform(motion));
-    const auto pane = Pane::from_gumball(base, moved, 0, mode);
+    CRhinoGumballPickResult pick;
+    pick.m_gumball_mode = mode;
+    const auto pane = gumball::pane_of(base, moved, 0, pick);
     REQUIRE(pane.has_value() == value.has_value());
     CHECK(pane.transform(&Pane::distance).value_or(false) == distance);
     CHECK_THAT(pane.transform(&Pane::value).value_or(0.0), Catch::Matchers::WithinAbs(value.value_or(0.0), ON_ZERO_TOLERANCE));

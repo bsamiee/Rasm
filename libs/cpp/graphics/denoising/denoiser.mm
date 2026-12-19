@@ -386,9 +386,11 @@ auto open_device(id<MTLCommandQueue> queue) -> std::expected<std::unique_ptr<met
         .transform([&] { return std::make_unique<metal_denoiser>(std::move(device)); });
 }
 
-auto serialized(metal_denoiser& denoiser, std::invocable<metal_denoiser&> auto operation) -> std::expected<void, metal_error> {
+template <auto Operation, typename... Args>
+    requires std::invocable<decltype(Operation), metal_denoiser&, Args...>
+auto serialized(metal_denoiser& denoiser, Args&&... args) -> std::expected<void, metal_error> {
     const std::scoped_lock lock{denoiser.mutex};
-    return std::invoke(std::move(operation), denoiser);
+    return std::invoke(Operation, denoiser, std::forward<Args>(args)...);
 }
 
 }
@@ -417,7 +419,7 @@ extern "C" metal_status metal_denoiser_create(
 extern "C" void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser) noexcept {
     const auto drained = graphics::denoising::contain([denoiser] {
         const std::unique_ptr<metal_denoiser> owned{denoiser};
-        return owned ? serialized(*owned, &metal_denoiser::drain) : std::expected<void, metal_error>{};
+        return owned ? serialized<&metal_denoiser::drain>(*owned) : std::expected<void, metal_error>{};
     });
     const auto refusal = drained ? std::nullopt : std::optional<const metal_error&>{drained.error()};
     std::ranges::for_each(refusal, [](const metal_error& cause) static noexcept {
@@ -429,10 +431,10 @@ extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoise
     return graphics::denoising::boundary(error, [&] -> std::expected<void, metal_error> {
         return denoiser == nullptr  ? invalid("missing denoiser")
                : request == nullptr ? invalid("missing denoise request")
-                                    : request_of(*request).and_then([denoiser](Request&& job) { return serialized(*denoiser, std::bind_back<&metal_denoiser::execute>(std::move(job))); });
+                                    : request_of(*request).and_then([denoiser](Request&& job) { return serialized<&metal_denoiser::execute>(*denoiser, std::move(job)); });
     }).error_or(metal_status_done);
 }
 
 extern "C" metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::boundary(error, [denoiser] { return denoiser != nullptr ? serialized(*denoiser, &metal_denoiser::drain) : invalid("missing denoiser"); }).error_or(metal_status_done);
+    return graphics::denoising::boundary(error, [denoiser] { return denoiser != nullptr ? serialized<&metal_denoiser::drain>(*denoiser) : invalid("missing denoiser"); }).error_or(metal_status_done);
 }
