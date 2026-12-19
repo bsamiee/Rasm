@@ -135,7 +135,6 @@
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
                   NX_ISOLATE_PLUGINS = "false";
-                  NX_PARALLEL = "75%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                 }
