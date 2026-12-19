@@ -16,20 +16,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.blender.data.ids.ownership import kept_block, retained
+from rasm.blender.data.rna.descriptors import differing, Value, written
+from rasm.blender.data.rna.paths import RnaPath
+from rasm.blender.data.rna.snapshots import assigned
+from rasm.blender.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
-
-from ...errors import HostReason
-from ..rna.descriptors import differing, Value
-from ..rna.paths import RnaPath
-from ..rna.snapshots import assigned
-from .ownership import kept_block, retained
-
-# --- [TYPES] ----------------------------------------------------------------------------
 
 type AlphaMode = Literal["STRAIGHT", "PREMUL", "CHANNEL_PACKED", "NONE"]
 type Region = tuple[tuple[int, int], tuple[int, int]]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class ImageTag(msgspec.Struct, frozen=True, kw_only=True):
@@ -84,14 +79,11 @@ class Tag(msgspec.Struct, frozen=True, kw_only=True):
 
     def matches(self, image: bpy.types.Image, path: str, /) -> bool:
         """Whether a file image holds the requested source and specified interpretation."""
-        return (
-            image.source in file_sources(path, sequence=self.sequence) and bool(image.filepath) and _path_key(path) == _path_key(image.filepath, image.library) and not differing(image, self.members())
-        )
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [LOADS]
+        match _tiled_path(path), self.sequence, image.source:
+            case (True, False, "TILED") | (False, True, "SEQUENCE") | (False, False, "FILE" | "MOVIE"):
+                return bool(image.filepath) and _path_key(path) == _path_key(image.filepath, image.library) and not differing(image, self.members())
+            case _:
+                return False
 
 
 @overload
@@ -110,7 +102,6 @@ def loaded[T](path: str, tag: Tag, *, use: Callable[[bpy.types.Image], Outcome[T
                 held
                 for held in bpy.data.images
                 if held != image
-                and held.source == image.source
                 and held.library is None
                 and held.override_library is None
                 and held.asset_data is None
@@ -140,28 +131,53 @@ def acquired[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]
 
 
 def _created[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]], /, *, scope: Option[ExitStack]) -> Outcome[T]:
-    sources = file_sources(path, sequence=tag.sequence)
-    if not sources:
+    tiled = _tiled_path(path)
+    if tiled and tag.sequence:
         return Error(Fault.of(Reason.OUTSIDE, path, member="image sequence or tiled source"))
 
-    source: dict[RnaPath, Value] = {("source",): "TILED"} if "TILED" in sources else {}
-
-    def first_tile() -> Outcome[str]:
-        with bpy.data.temp_data() as data:
-            return load_file(data, path).bind(lambda template: assigned(template, source).map(lambda _: template.filepath_from_user()))
-
     def configured(image: bpy.types.Image) -> Outcome[T]:
-        return assigned(image, source | tag.members()).bind(lambda _: use(image))
+        reading = {("filepath_raw",): path, ("source",): "TILED", **tag.members()} if tiled else tag.members()
+        return assigned(image, reading).bind(lambda _: use(image))
 
-    file = first_tile() if source else Ok(path)
-    return kept_block(file.bind(partial(load_file, bpy.data)), configured, scope)
+    if not tiled:
+        return kept_block(load_file(bpy.data, path), configured, scope)
+
+    with bpy.data.temp_data() as data:
+        first = _tiled(data, path).map(lambda image: image.filepath_from_user())
+    return kept_block(first.bind(partial(load_file, bpy.data)), configured, scope)
 
 
-def file_sources(path: str, /, *, sequence: bool) -> tuple[str, ...]:
-    tiled = any(token in bpy.path.basename(path) for token in ("<UDIM>", "<UVTILE>"))
-    if tiled:
-        return () if sequence else ("TILED",)
-    return ("SEQUENCE",) if sequence else ("FILE", "MOVIE")
+def _tiled_path(path: str, /) -> bool:
+    return any(token in bpy.path.basename(path) for token in ("<UDIM>", "<UVTILE>"))
+
+
+def _tiled(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
+    return load_file(data, bpy.path.abspath(path)).bind(lambda image: written(image, ("source",), "TILED").map(lambda _: image))
+
+
+def tiled_path(first: Path, *others: Path) -> Outcome[str]:
+    """Returns one native UDIM template covering the selected files, or the single selected path."""
+    if not others:
+        return Ok(str(first))
+
+    with bpy.data.temp_data() as data:
+
+        def inventory(image: bpy.types.Image, /) -> Outcome[str]:
+            tree = data.node_groups.new("Tiles", bpy.types.ShaderNodeTree.__name__)
+            node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
+            if not isinstance(node, bpy.types.ShaderNodeTexImage):
+                return Error(Fault.of(HostReason.REFUSED, node))
+            user = node.image_user
+
+            def tile_path(tile: bpy.types.UDIMTile, /) -> str:
+                user.tile = tile.number
+                return _path_key(image.filepath_from_user(image_user=user))
+
+            files = frozenset(map(tile_path, image.tiles))
+            unmatched = tuple(path for path in (first, *others) if _path_key(str(path)) not in files)
+            return Error(Fault.of(HostReason.TAKEN, unmatched, member=first)) if unmatched else Ok(image.filepath)
+
+        return _tiled(data, str(first)).bind(inventory)
 
 
 def load_file(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
@@ -178,9 +194,9 @@ def _reading(image: bpy.types.Image, /) -> tuple[str, str, AlphaMode, bool, bool
 
 def disk_path(image: bpy.types.Image, /) -> Option[Path]:
     """Returns a resolved absolute disk path only for clean, unpacked, single-layer file images."""
-    if image.type == "MULTILAYER" or image.source != "FILE" or image.is_dirty or image.packed_file is not None or image.is_multiview or not (raw := image.filepath_raw or image.filepath):
+    if image.type == "MULTILAYER" or image.source != "FILE" or image.is_dirty or image.packed_files or image.is_multiview or not image.filepath:
         return NOTHING
-    resolved = Path(os.path.abspath(bpy.path.abspath(raw, library=image.library)))
+    resolved = Path(os.path.abspath(image.filepath_from_user()))
     return Some(resolved) if resolved.is_file() else NOTHING
 
 
@@ -302,6 +318,4 @@ def straight_alpha(image: bpy.types.Image) -> bool:
             return False
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["AlphaMode", "ImageTag", "Region", "Tag", "acquired", "aspect", "disk_path", "filled", "load_imbuf", "loaded", "pixels", "read_pixels_into", "straight_alpha"]
+__all__ = ["AlphaMode", "ImageTag", "Region", "Tag", "acquired", "aspect", "disk_path", "filled", "load_imbuf", "loaded", "pixels", "read_pixels_into", "straight_alpha", "tiled_path"]

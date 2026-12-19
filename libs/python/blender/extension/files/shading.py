@@ -1,8 +1,12 @@
 """Read composed USD shader connections and MaterialX definitions."""
 
+from collections.abc import Callable
+from functools import cache
 from importlib import import_module
 
 import bpy
+from expression import option, Some
+from MaterialX.PyMaterialXCore import Document, Input, InterfaceElement, Node, NodeDef, NodeGraph, Output, PortElement
 import PyOpenColorIO
 
 bpy.utils.expose_bundled_modules()
@@ -18,6 +22,60 @@ COLORS = {TYPES.Color3f, TYPES.Color4f}
 
 class GraphError(ValueError):
     """An unsupported MaterialX operation, operand, or USD connection."""
+
+
+def selected_output(definition: InterfaceElement, name: str, /) -> Output:
+    """Resolve the named output or the sole active output of a MaterialX interface."""
+    if name and (output := definition.getActiveOutput(name)) is not None:
+        return output
+    match name, tuple(definition.getActiveOutputs()):
+        case "", (output,):
+            return output
+        case _:
+            raise GraphError(definition.getNamePath(), "missing or ambiguous MaterialX output", name)
+
+
+def graph_values[T](
+    scope: Document | NodeGraph, operation: Callable[[NodeDef, Output, Callable[[Input], T]], T], literal: Callable[[PortElement], T], /, *, interface: Callable[[str], T] | None = None
+) -> Callable[[PortElement], T]:
+    """Reads connected MaterialX values within a document or an instance's implementation."""
+    document = scope.getDocument()
+
+    @cache
+    def ordered(path: str, /) -> frozenset[str]:
+        graph = document.getDescendant(path) if path else document
+        return frozenset(element.getName() for element in graph.topologicalSort())
+
+    @cache
+    def evaluated(path: str, name: str, /) -> T:
+        node = document.getDescendant(path)
+        declaration = node.getNodeDef()
+        if declaration is None or node.getName() not in ordered(node.getParent().getNamePath()):
+            raise GraphError(path, "missing definition or cyclic MaterialX connection")
+        return operation(declaration, selected_output(declaration, name), lambda port: resolve(node.getInput(port.getName()) or port))
+
+    def resolve(port: PortElement, /) -> T:
+        if isinstance(port, Input) and (name := port.getInterfaceName()):
+            owner = port.getParent()
+            parent = owner.getParent() if isinstance(owner, Node) else owner
+            if interface is not None and parent == scope:
+                return interface(name)
+            match option.of_optional(port.getInterfaceInput()):
+                case Some(binding):
+                    return resolve(binding)
+                case _:
+                    raise GraphError(port.getNamePath(), "unbound MaterialX interface", name)
+        if port.getNodeName():
+            if node := port.getConnectedNode():
+                return evaluated(node.getNamePath(), port.getOutputString())
+        elif port.hasNodeGraphString() or port.hasOutputString():
+            if (connected := port.getConnectedOutput()) and connected != port:
+                return resolve(selected_output(connected.getParent(), "") if port.hasNodeGraphString() and not port.hasOutputString() else connected)
+        else:
+            return literal(port)
+        raise GraphError(port.getNamePath(), "unresolved MaterialX connection")
+
+    return resolve
 
 
 def source(port: object, /) -> object | None:
@@ -37,20 +95,26 @@ def source(port: object, /) -> object | None:
             raise GraphError(attr.GetPath(), "missing, multiple, or incompatible shader producers")
 
 
+def shader_definition(registry: object, shader: object, /) -> object:
+    """Resolve a composed shader by source type or registered identifier."""
+    definition = shader.GetShaderNodeForSourceType(CONTEXT)
+    identifier = shader.GetIdAttr().Get() if shader.GetImplementationSourceAttr().Get() == shade.Tokens.id else None
+    return definition or (sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT) if identifier else None)
+
+
 def operation(registry: object, attr: object, /) -> tuple[object, object, str]:
     """Read a MaterialX shader and its registered output from a composed USD property."""
     shader = shade.Shader(usd.Attribute.GetPrim(attr))
-    identifier = shader.GetIdAttr().Get() if shader else None
-    definition = sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT) if identifier else None
+    definition = shader_definition(registry, shader) if shader else None
     if not definition:
-        raise GraphError(usd.Attribute.GetPath(attr), "unregistered MaterialX operation", identifier)
+        raise GraphError(usd.Attribute.GetPath(attr), "unregistered MaterialX shader")
     output = shade.Output(attr).GetBaseName()
     outputs = tuple(definition.GetShaderOutputNames())
-    if output in {shade.Tokens.surface, shade.Tokens.displacement} and output not in outputs and len(outputs) == 1:
+    if output in {shade.Tokens.surface, shade.Tokens.displacement, shade.Tokens.volume} and output not in outputs and len(outputs) == 1:
         (output,) = outputs
     port = definition.GetShaderOutput(output)
     if not port or port.GetTypeAsSdfType().GetSdfType() != usd.Attribute.GetTypeName(attr):
-        raise GraphError(usd.Attribute.GetPath(attr), "incompatible MaterialX output", identifier, output)
+        raise GraphError(usd.Attribute.GetPath(attr), "incompatible MaterialX output", definition.GetIdentifier(), output)
     return shader, definition, output
 
 

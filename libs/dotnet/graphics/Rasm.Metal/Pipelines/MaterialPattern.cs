@@ -19,6 +19,7 @@ namespace Rasm.Metal.Pipelines;
 
 public sealed record MaterialPlanes<T>(T BaseColor, T Properties, T Direction, T Features) {
     public Option<T> Coating { get; init; }
+    public Option<T> CoatTransmission { get; init; }
 
     internal Seq<T> Ordered => [BaseColor, Properties, Direction, Features];
 }
@@ -27,9 +28,10 @@ public sealed class MaterialPattern {
     private readonly KernelDispatch _dispatch;
     private readonly (float Planar, float Projected) _scale;
     private readonly bool _requiresSource;
+    private readonly bool _glazed;
 
-    private MaterialPattern(KernelDispatch dispatch, shader_surface_finish finish, bool source)
-        => (_dispatch, _scale, _requiresSource) = (dispatch, (finish.scale, finish.projected_scale), source);
+    private MaterialPattern(KernelDispatch dispatch, shader_surface_finish finish, bool source, bool glazed)
+        => (_dispatch, _scale, _requiresSource, _glazed) = (dispatch, (finish.scale, finish.projected_scale), source, glazed);
 
     // --- [PATTERNS]
 
@@ -86,7 +88,7 @@ public sealed class MaterialPattern {
         => Packed(pattern, pattern.finish, Positive(pattern.pitch) && pattern.density is >= 0 and <= 1 && pattern.flake_radius is >= 0 and <= float.MaxValue);
 
     public static Fin<MaterialPattern> Ceramic(shader_ceramic pattern)
-        => Packed(pattern, pattern.finish, Positive(pattern.tile) && Positive(pattern.depth) && Positive(pattern.crackle_scale));
+        => Packed(pattern, pattern.finish, Positive(pattern.tile) && Positive(pattern.depth) && Positive(pattern.crackle_scale), glazed: true);
 
     public static Fin<MaterialPattern> Terrazzo(shader_terrazzo pattern, params ReadOnlySpan<Vector4> chips)
         => Packed(pattern with { chips = (uint)chips.Length }, pattern.finish,
@@ -117,11 +119,11 @@ public sealed class MaterialPattern {
     private static bool Positive(float value) => value is > 0 and <= float.MaxValue;
 
     private static Fin<MaterialPattern> Packed<T>(
-        T record, shader_surface_finish finish, bool valid, ReadOnlySpan<byte> payload = default, long work = 1, bool source = false, [CallerMemberName] string name = "")
+        T record, shader_surface_finish finish, bool valid, ReadOnlySpan<byte> payload = default, long work = 1, bool source = false, bool glazed = false, [CallerMemberName] string name = "")
         where T : unmanaged
         => valid && finish is { opacity: >= 0 and <= 1, roughness: >= 0 and <= 1, metalness: >= 0 and <= 1, anisotropy: >= -1 and <= 1, sheen: >= 0 and <= 1 }
             && float.IsFinite(finish.origin.X) && float.IsFinite(finish.origin.Y) && float.IsFinite(finish.origin.Z)
-            ? new MaterialPattern(Parameters.Of(record).Appending(payload).Called($"bake_{JsonNamingPolicy.SnakeCaseLower.ConvertName(name)}") with { WorkUnits = work }, finish, source)
+            ? new MaterialPattern(Parameters.Of(record).Appending(payload).Called($"bake_{JsonNamingPolicy.SnakeCaseLower.ConvertName(name)}") with { WorkUnits = work }, finish, source, glazed)
             : Fault.Of(ImagingReason.Range, record);
 
     // --- [BAKING]
@@ -131,14 +133,15 @@ public sealed class MaterialPattern {
         Option<IMTLTexture> straightLinearSrgb = default)
         => from inputs in IO.lift(() => Inputs(encoder.Device, Extent(destinations.BaseColor), positionsInMeters, charts, straightLinearSrgb))
            let primary = destinations.Ordered
-           let outputs = primary + destinations.Coating.ToSeq()
+           let layers = Seq(destinations.Coating, destinations.CoatTransmission)
+           let outputs = primary + layers.Choose(identity)
            let reads = inputs.Choose(identity)
-           from writable in IO.lift(Fault.Unless(primary.ForAll(FloatRgba) && destinations.Coating.ForAll(static texture => texture.PixelFormat is MTLPixelFormat.RGBA32Float)
+           from writable in IO.lift(Fault.Unless(primary.ForAll(FloatRgba) && layers.Choose(identity).ForAll(static texture => texture.PixelFormat is MTLPixelFormat.RGBA32Float)
                && outputs.ForAll(texture => texture.Supports(encoder.Device, MTLTextureUsage.ShaderWrite)), ImagingReason.Unsupported, destinations))
            from matched in IO.lift(Fault.Unless(outputs.ForAll(texture => Extent(texture) == Extent(destinations.BaseColor)), MetalReason.Mismatch, destinations))
            from separate in IO.lift(Fault.Unless(outputs.Map((output, index) =>
                (reads + outputs.Take(index)).ForAll(input => !output.SharesStorage(input))).ForAll(identity), ImagingReason.Unsupported, destinations))
-           from baked in encoder.Dispatch(_dispatch, primary, inputs.Add(destinations.Coating))
+           from baked in encoder.Dispatch(_dispatch, primary, inputs + layers)
            select baked;
 
     public IO<MaterialPlanes<PixelFrame>> ReadBack(
@@ -162,7 +165,8 @@ public sealed class MaterialPattern {
         new(nameof(planes.Properties), planes.Properties, ExrChannels.Xyzw),
         new(nameof(planes.Direction), planes.Direction, ExrChannels.Xyzw),
         new(nameof(planes.Features), planes.Features, ExrChannels.Xyzw))
-        + planes.Coating.Map(static coat => new ExrLayer<PixelFrame>(nameof(planes.Coating), coat, ExrChannels.Xyzw)).ToSeq(),
+        + planes.Coating.Map(static coat => new ExrLayer<PixelFrame>(nameof(planes.Coating), coat, ExrChannels.Xyzw)).ToSeq()
+        + planes.CoatTransmission.Map(static tint => new ExrLayer<PixelFrame>(nameof(planes.CoatTransmission), tint, ExrChannels.Xyzw)).ToSeq(),
         OutputDepth.Float32, ExrCompression.Zip, Multipart: false);
 
     private IO<MaterialPlanes<PixelFrame>> ReadBack(
@@ -177,8 +181,10 @@ public sealed class MaterialPattern {
             let color = new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding)
             from planes in new MaterialPlanes<PixelContent>(color, data, data, data).Ordered
                 .MapM(content => allocate.Map(texture => (Texture: texture, Content: content)))
-            from coat in includeCoating ? allocate.Map(Some) : IO.pure(Option<IMTLTexture>.None)
-            from completed in encoder.Dispatch(_dispatch, planes.Map(static plane => plane.Texture), inputs.Add(coat))
+            let optional = includeCoating ? allocate.Map(Some) : IO.pure(Option<IMTLTexture>.None)
+            from coat in optional
+            from tint in _glazed ? optional : IO.pure(Option<IMTLTexture>.None)
+            from completed in encoder.Dispatch(_dispatch, planes.Map(static plane => plane.Texture), inputs.Add(coat).Add(tint))
             let properties = planes[1]
             from nearest in positions.IsSome && gutterPixels >= 1f ? encoder.AtlasDonors(properties.Texture, bounded, gutterPixels).Map(Some) : IO.pure(Option<IMTLBuffer>.None)
             let donors = nearest.Fold(nint.Zero, static (_, buffer) => buffer.Contents)
@@ -188,6 +194,7 @@ public sealed class MaterialPattern {
                 Read(planes[2], bounded, donors),
                 Read(planes[3], bounded, donors)) {
                 Coating = coat.Map(texture => Read((texture, data), bounded, donors)),
+                CoatTransmission = tint.Map(texture => Read((texture, data), bounded, donors)),
             }).Bracket();
 
     private Fin<Seq<Option<IMTLTexture>>> Inputs(

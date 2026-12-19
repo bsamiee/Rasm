@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from functools import reduce
 from itertools import product, starmap
 from math import hypot, sqrt, tau
-from typing import Annotated, Literal
+from typing import Annotated
 
 import bpy
 from expression import option
@@ -12,7 +12,7 @@ import msgspec
 
 from rasm.blender.materials.closures import shading_vector, unit_factor
 from rasm.blender.materials.surfaces import Coat, Orientation, SurfaceFields
-from rasm.blender.materials.transport import TransportField
+from rasm.blender.materials.transport import positive
 from rasm.blender.nodes.groups import grouped
 from rasm.blender.nodes.stock import StockInput
 from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Scalar, Term, vector, xyz
@@ -56,6 +56,7 @@ class MarkedSite(msgspec.Struct, frozen=True, kw_only=True):
     offset_m: Expr
     support: Expr
     support_m: Expr
+    address: Expr
     marks: Expr
 
 
@@ -118,27 +119,19 @@ def metric_noise(position_m: Expr | PeriodicChart, pitch_m: Scalar, /, *, seed: 
 
 
 def marked_sites(position_m: Expr | PeriodicChart, pitch_m: tuple[float, float, float] | Expr, /, *, seed: Scalar = 0.0, jitter: Scalar = 0.54, distortion: Term | None = None) -> MarkedSite:
-    """Samples stable solid or planar periodic sites at positive anisotropic pitches.
+    """Samples a site, its stable cell address and an isolated support.
 
-    Distance and support are in cell units. On a chart, the X and Z pitches
-    determine the integer repeat counts and the achieved spacing in each axis.
-    Distortion is a metric coordinate offset evaluated before the site lookup.
+    The solid support is the insphere in the pitch-normalized domain. On a
+    repeating chart, X and Z pitches determine the integer repeat counts and
+    support is a conservative bound. Distortion is applied in stock meters.
 
     Returns:
-        The winning site in the input domain, its distance and stable marks.
+        The nearest seed, cell marks and inscribed radius in normalized and metric coordinates.
     """
     shift = vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
     randomness = math("MULTIPLY", jitter, 1.0, clamp=True)
     displacement = distortion or (0.0, 0.0, 0.0)
-    match pitch_m:
-        case Expr():
-            pitch = pitch_m
-        case _:
-            pitch = xyz(*pitch_m)
-
-    def isolated(center: Expr, midpoint: Scalar, /, *axes: Literal["X", "Y", "Z"]) -> Expr:
-        outermost = strongest(abs(math("FRACT", center[axis]) - midpoint) for axis in axes)
-        return (1.0 - 0.5 * randomness - outermost) * 0.5
+    pitch = pitch_m if isinstance(pitch_m, Expr) else xyz(*pitch_m)
 
     site_m: Expr | PeriodicChart
     match position_m:
@@ -169,18 +162,20 @@ def marked_sites(position_m: Expr | PeriodicChart, pitch_m: tuple[float, float, 
             site_m = msgspec.structs.replace(position_m, uv=(cell + center) / counts)
             offset = (local - center) * scale
             distance = math("SQRT", squared)
-            support = isolated(center, 0.5, "X", "Y")
+            border = math("MAXIMUM", abs(math("FRACT", center["X"]) - 0.5), abs(math("FRACT", center["Y"]) - 0.5))
+            support = (1.0 - 0.5 * randomness - border) * 0.5
             minimum_pitch = math("MINIMUM", scale["X"], scale["Y"])
-            marking = address(cell + vector("FLOOR", center)), 1.0
+            cell_id, stream = address(cell + vector("FLOOR", center)), 1.0
         case Expr():
             sample = (position_m + displacement) / pitch + shift
-            distance = Voronoi(scale=1.0).node(sample, socket="Distance", linked={Voronoi.randomness: randomness}.get)
+            settings = {Voronoi.randomness: randomness}.get
+            distance = Voronoi(scale=1.0).node(sample, socket="Distance", linked=settings)
             center = distance.at("Position", bpy.types.NodeSocketVector)
             site_m = (center - shift) * pitch
             offset = (sample - center) * pitch
             minimum_pitch = math("MINIMUM", pitch["X"], math("MINIMUM", pitch["Y"], pitch["Z"]))
-            support = isolated(center, 0.5 * randomness, "X", "Y", "Z")
-            marking = vector("FLOOR", center), math("ADD", seed, 1.0)
+            support = Voronoi(scale=1.0, feature="N_SPHERE_RADIUS").node(sample, socket="Radius", linked=settings)
+            cell_id, stream = vector("FLOOR", center), math("ADD", seed, 1.0)
     return MarkedSite(
         position=site_m,
         distance=distance,
@@ -188,7 +183,8 @@ def marked_sites(position_m: Expr | PeriodicChart, pitch_m: tuple[float, float, 
         offset_m=offset,
         support=support,
         support_m=support * minimum_pitch,
-        marks=WhiteNoise(noise_dimensions="4D").node(*marking, socket="Color", socket_type=bpy.types.NodeSocketColor),
+        address=cell_id,
+        marks=WhiteNoise(noise_dimensions="4D").node(cell_id, stream, socket="Color", socket_type=bpy.types.NodeSocketColor),
     )
 
 
@@ -196,6 +192,11 @@ def profile(value: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
     """Remaps a range to zero to one with zero slope at either end."""
     lower, upper = transition
     return MapRange(interpolation_type="SMOOTHERSTEP").node(value, socket="Result", linked={MapRange.from_min: lower, MapRange.from_max: upper}.get)
+
+
+def resolved(footprint_m: Scalar, pitch_m: Scalar, /) -> Expr:
+    """Returns the remaining contrast of a feature at a sampling interval in the same units."""
+    return 1.0 - profile(footprint_m, (math("MULTIPLY", pitch_m, 0.35), pitch_m))
 
 
 def transition_above(value: Scalar, width: Scalar, /) -> Expr:
@@ -208,17 +209,19 @@ def geometry_mask(name: str, /) -> Expr:
 
 
 def transport_inputs(prefix: str, /) -> dict[str, Expr]:
-    """Binds the fields of a mesh transport exposure to the porous material inputs."""
-    return {
-        port: geometry_mask(f"{prefix}_{field}")
-        for port, field in (
-            ("film_m", TransportField.FILM),
-            ("pore_saturation", TransportField.ABSORBED),
-            ("pore_solute_kg_m2", TransportField.PORE_SOLUTE),
-            ("residue_kg_m2", TransportField.RESIDUE),
-            ("flow_speed_m_s", TransportField.VELOCITY),
-        )
-    } | {"flow_direction": geometry_mask(f"{prefix}_{TransportField.DIRECTION}").at("Vector", bpy.types.NodeSocketVector)}
+    """Reads the face fields published by a transport exposure as porous material arguments."""
+    fields = {
+        "film_m": "film",
+        "pore_saturation": "absorbed",
+        "pore_solute_kg_m2": "pore_solute",
+        "dissolved_kg_m2": "dissolved",
+        "residue_kg_m2": "residue",
+        "flow_speed_m_s": "velocity",
+        "wet_contact_s": "contact",
+        "received_water_m": "received_water",
+        "received_solute_kg_m2": "received_solute",
+    }
+    return {port: geometry_mask(f"{prefix}_{field}") for port, field in fields.items()} | {"flow_direction": geometry_mask(f"{prefix}_direction").at("Vector", bpy.types.NodeSocketVector)}
 
 
 def bedding(distance: Scalar, period: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
@@ -352,8 +355,7 @@ type Ior = Annotated[Scalar, msgspec.Meta(ge=1.0, le=3.0)]
 type Color = Annotated[Term, bpy.types.NodeSocketColor]
 
 
-def _transmittance(loading_kg_m2: Scalar, extinction_m2_kg: Term, /) -> Expr:
-    """Computes absorption from the mass of material traversed per unit area."""
+def transmittance(loading_kg_m2: Scalar, extinction_m2_kg: Term, /) -> Expr:
     depth = vector("SCALE", vector("MAXIMUM", extinction_m2_kg, 0.0), math("MAXIMUM", loading_kg_m2, 0.0))
     red, green, blue = (math("EXPONENT", -depth[axis]) for axis in ("X", "Y", "Z"))
     return rgba(red, green, blue)
@@ -365,34 +367,39 @@ def _transmittance(loading_kg_m2: Scalar, extinction_m2_kg: Term, /) -> Expr:
         "substrate": ("matrix_color", "grain_color", "grain_pattern", "bed_mask", "pore_mask", "roughness", "pore_roughness", "pore_darkening", "diffuse_roughness", "substrate_ior"),
         "water": (
             "film_m",
-            "pore_saturation",
             "film_relief_m",
-            "wet_darkening",
-            "damp_roughness_shift",
             "coat_roughness",
             "coat_ior",
+            "coat_darkening",
             "flow_direction",
             "flow_anisotropy",
             "flow_speed_m_s",
             "flow_reference_m_s",
+            "dissolved_kg_m2",
+            "dissolved_extinction_m2_kg",
             "suspended_kg_m3",
             "suspended_extinction_m2_kg",
+            "suspended_scattering_m2_kg",
+            "suspended_color",
         ),
+        "pores": ("pore_saturation", "wet_darkening", "damp_roughness_shift", "pore_solute_kg_m2", "pore_extinction_m2_kg"),
         "residue": (
-            "pore_solute_kg_m2",
-            "pore_extinction_m2_kg",
             "residue_kg_m2",
             "residue_cover_kg_m2",
             "residue_density_kg_m3",
             "residue_color",
             "residue_roughness",
+            "residue_ior",
             "deposit",
             "crystal_pitch_m",
             "crystal_cluster_m",
             "crystal_aspect",
+            "crystal_chart_m",
+            "crystal_chart_weight",
             "seed",
         ),
         "relief": ("erosion_m", "microrelief_m", "coarse_bump", "meters_per_unit", "filter_width"),
+        "exposure": ("wet_contact_s", "received_water_m", "received_solute_kg_m2"),
     },
 )
 def porous(
@@ -410,17 +417,22 @@ def porous(
     substrate_ior: Ior = 1.52,
     film_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.0,
     pore_saturation: Factor = 0.0,
-    film_relief_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(ge=0.0)] = 0.000025,
+    film_relief_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(ge=0.0, description="Unresolved stock height span from valley to crest in meters.")] = 0.000025,
     wet_darkening: Factor = 0.32,
     damp_roughness_shift: Scalar = 0.0,
     coat_roughness: Factor = 0.11,
     coat_ior: Ior = 1.333,
+    coat_darkening: Factor = 1.0,
     flow_direction: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
     flow_anisotropy: Factor = 0.24,
     flow_speed_m_s: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
     flow_reference_m_s: Annotated[Scalar, msgspec.Meta(gt=0.0)] = 0.10,
+    dissolved_kg_m2: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
+    dissolved_extinction_m2_kg: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
     suspended_kg_m3: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
     suspended_extinction_m2_kg: Annotated[Term, bpy.types.NodeSocketVector] = (130.0, 260.0, 520.0),
+    suspended_scattering_m2_kg: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
+    suspended_color: Color = (0.66, 0.57, 0.40, 1.0),
     pore_solute_kg_m2: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
     pore_extinction_m2_kg: Annotated[Term, bpy.types.NodeSocketVector] = (100.0, 100.0, 100.0),
     residue_kg_m2: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
@@ -428,88 +440,135 @@ def porous(
     residue_density_kg_m3: Annotated[Scalar, msgspec.Meta(gt=0.0)] = 1200.0,
     residue_color: Color = (0.93, 0.89, 0.79, 1.0),
     residue_roughness: Factor = 0.82,
+    residue_ior: Ior = 1.49,
     deposit: Factor = 0.0,
     crystal_pitch_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(gt=0.0)] = 0.00028,
     crystal_cluster_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(gt=0.0)] = 0.005,
     crystal_aspect: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.12,
+    crystal_chart_m: Annotated[Term, bpy.types.NodeSocketVector, msgspec.Meta(description="Optional metric XY chart for crystal layout on a curved receiver.")] = (0.0, 0.0, 0.0),
+    crystal_chart_weight: Factor = 0.0,
     seed: Scalar = 0.0,
     erosion_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.0,
     microrelief_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.0,
     coarse_bump: Factor = 0.0,
     meters_per_unit: Scalar = 1.0,
     filter_width: Annotated[Scalar, StockInput(node=bpy.types.ShaderNodeBump, input="Filter Width")] = 0.1,
+    wet_contact_s: Annotated[Scalar, bpy.types.NodeSocketFloatTime] = 0.0,
+    received_water_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.0,
+    received_solute_kg_m2: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
 ) -> dict[str, Term]:
-    """Shades porous stock from independently measurable water and residue.
+    """Shades a porous stock, a faceted residue phase and a water interface.
 
-    Film depth is relative to the local mean substrate. Its leveling scale
-    controls whether water follows relief or floods the valleys around it.
-    Pore saturation darkens the stock. Retained pore solute stains it according
-    to RGB mass extinction. Exposed residue grows separately as faceted relief
-    using the supplied bulk density, aspect and clustering scale. Residue cover
-    gives the areal loading for half opacity in a uniform coating. Painted
-    deposit adds coverage without relief. The suspended tint accounts for
-    both traversals of the water coat at normal incidence. Flow speed sets
-    directionality relative to its half-response speed in meters per second.
+    Film and residue loadings are averaged over the receiving area. The fill
+    law integrates the area under an unresolved stock height distribution and
+    the faceted crystal profile. On a metric chart with uniform feed within a
+    crystal cell, the crystal volume per area is its bulk equivalent depth.
+    The default chart projects along the dominant object-space normal axis.
+    Supply a metric XY chart for curved stock or authored crystal layout.
+
+    Residue cover is the loading at half opacity within a crystal patch.
+    Painted deposit supplies extra coverage. Dissolved and suspended species
+    independently attenuate both normal traversals of the coat. Particulate
+    scattering approximates diffuse backscatter through the absorbing coat.
 
     Returns:
-        The surface, unlit fields, signed substrate and residue relief, and
-        independently bakeable wet and residue coverage.
+        The porous surface and resolved liquid, solute, and sediment layers.
     """
-    recess = math("MAXIMUM", bed_mask, pore_mask)
-    bulk_m = math("DIVIDE", math("MAXIMUM", residue_kg_m2, 0.0), residue_density_kg_m3)
-    clusters = metric_noise(position_m, crystal_cluster_m, seed=seed)
-    cells = (position_m + vector("SCALE", clusters.at("Color", bpy.types.NodeSocketColor), crystal_cluster_m)) / crystal_pitch_m
-    distance = Voronoi(scale=1.0, distance="CHEBYCHEV", randomness=0.0).node(cells, socket="Distance")
-    rank = 1.0 - (2.0 * distance) ** 3.0
-    facet_m = math("MULTIPLY", crystal_pitch_m, crystal_aspect) * (1.0 + clusters * (1.0 - recess))
-    occupied = unit_factor(math("SQRT", 2.0 * bulk_m / facet_m))
-    crystal_m = math("MAXIMUM", bulk_m - 0.5 * facet_m, 0.0) + facet_m * math("MAXIMUM", rank + occupied - 1.0, 0.0)
-    visible_mass = crystal_m * residue_density_kg_m3
-    residue = mixed(deposit, visible_mass / (visible_mass + math("MAXIMUM", residue_cover_kg_m2, 0.0)), 1.0)
+    normal = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
+    axis = abs(shading_vector(normal, vector_type="NORMAL", to="OBJECT"))
+    x, y, z = (position_m[component] for component in ("X", "Y", "Z"))
+    yz = (axis["X"] > axis["Y"]) * (axis["X"] > axis["Z"])
+    xz = (axis["Y"] > axis["Z"]) * (1.0 - yz)
+    projected = xyz(mixed(yz, x, y), mixed(xz + yz, y, z))
+    chart = mixed(crystal_chart_weight, projected, crystal_chart_m) / crystal_pitch_m
+    cells = chart + vector("SCALE", (sqrt(2.0), sqrt(3.0), 0.0), seed)
+    distance = Voronoi(voronoi_dimensions="2D", scale=1.0, distance="CHEBYCHEV", randomness=0.0).node(cells, socket="Distance")
+    rank = 1.0 - (2.0 * distance) ** 2.0
+    cluster = metric_noise(distance.at("Position", bpy.types.NodeSocketVector) * crystal_pitch_m, crystal_cluster_m, seed=seed)
+    facet = positive(crystal_pitch_m) * positive(crystal_aspect) * (0.5 + cluster)
+    bulk = positive(residue_kg_m2) / residue_density_kg_m3
+    occupied = mixed(facet > 0.0, bulk > 0.0, unit_factor(math("SQRT", 2.0 * bulk / facet)))
+    bare = 1.0 - occupied
+    floor = positive(bulk - 0.5 * facet)
+    crystal = floor + facet * positive(rank - bare)
+    crystal_here = crystal > 0.0
+    mass = crystal * residue_density_kg_m3
+    residue = mixed(deposit, mass / (mass + positive(residue_cover_kg_m2)), 1.0)
 
-    residual = math("ADD", microrelief_m, crystal_m)
-    film = math("MAXIMUM", film_m, 0.0)
-    relief_m = math("MAXIMUM", film_relief_m, 0.0)
-    leveling = film / (film + relief_m)
-    water_m = math("MAXIMUM", film - leveling * residual, 0.0)
-    wet_coverage = water_m / (water_m + relief_m)
-    suspension = _transmittance(2.0 * water_m * math("MAXIMUM", suspended_kg_m3, 0.0), suspended_extinction_m2_kg)
+    film, span = positive(film_m), positive(film_relief_m)
+    knee = 0.5 * span * bare**2.0
+    capacity = positive(span * 0.5 + facet * occupied - (bulk - floor))
+    lower = math("SQRT", 2.0 * film / span)
+    upper = math("SQRT", bare**2.0 + 2.0 * positive(film - knee) / (span + facet))
+    coverage = mixed(film < capacity, 1.0, mixed(film > knee, lower, upper)) * (film > 0.0)
+    wet_stock = math("MINIMUM", coverage, bare)
+    wet_solid = positive(coverage - bare)
+    fill = span * coverage + facet * wet_solid + positive(film - capacity)
+    level = floor - 0.5 * span + fill + erosion_m
+    following = 1.0 - coverage
+    interface = level + following * microrelief_m
+    wet = mixed(crystal_here, wet_stock / bare, wet_solid / occupied)
+    depth = mixed(crystal_here, (fill - 0.5 * span * wet_stock) * (wet_stock > 0.0), (fill - span * bare - 0.5 * (span + facet) * wet_solid) * (wet_solid > 0.0))
+
+    concentration = positive(dissolved_kg_m2) / film
+    dissolved = transmittance(2.0 * depth * concentration, dissolved_extinction_m2_kg)
+    particulate_load = 2.0 * depth * positive(suspended_kg_m3)
+    suspension = transmittance(particulate_load, suspended_extinction_m2_kg)
+    scattered = 1.0 - math("EXPONENT", -particulate_load * positive(suspended_scattering_m2_kg))
     saturation = unit_factor(pore_saturation)
-    absorbed_darkening = saturation * wet_darkening
-    substrate = mixed(grain_pattern, matrix_color, grain_color) * (1.0 - math("MULTIPLY", pore_mask, pore_darkening)) * (1.0 - absorbed_darkening)
-    stain = _transmittance(pore_solute_kg_m2, pore_extinction_m2_kg)
-    dry_roughness = mixed(recess, roughness, pore_roughness)
-    damp_roughness = math("MULTIPLY_ADD", saturation, damp_roughness_shift, dry_roughness, clamp=True)
-    base_roughness = mixed(residue, damp_roughness**4.0, math("POWER", residue_roughness, 4.0)) ** 0.25
+    darkening = saturation * wet_darkening
+    stain = transmittance(pore_solute_kg_m2, pore_extinction_m2_kg)
+    stock = mixed(grain_pattern, matrix_color, grain_color) * stain * (1.0 - math("MULTIPLY", pore_mask, pore_darkening)) * (1.0 - darkening)
+    dry_roughness = mixed(math("MAXIMUM", bed_mask, pore_mask), roughness, pore_roughness)
+    damp = math("MULTIPLY_ADD", saturation, damp_roughness_shift, dry_roughness, clamp=True)
     tangent = shading_vector(flow_direction, vector_type="VECTOR", to="WORLD")
-    speed = math("MAXIMUM", flow_speed_m_s, 0.0)
-    directionality = speed / (speed + flow_reference_m_s) * flow_anisotropy * (vector("LENGTH", tangent) > 0.0)
-    return SurfaceFields(
-        base_color=mixed(residue, substrate * stain, residue_color),
-        roughness=base_roughness,
-        diffuse_roughness=diffuse_roughness,
-        substrate_ior=substrate_ior,
-        height_m=erosion_m,
-        residual_m=residual,
-        coat=Coat(
-            weight=wet_coverage,
-            roughness=mixed(leveling, base_roughness, coat_roughness),
+    speed = positive(flow_speed_m_s)
+    stretch = speed / (speed + flow_reference_m_s) * flow_anisotropy * (vector("LENGTH", tangent) > 0.0)
+    orientation = Orientation.from_tangent(tangent, stretch)
+    water_color = dissolved * suspension
+
+    def phase(color: Term, width: Scalar, ior: Scalar, height: Scalar, /) -> SurfaceFields:
+        coat = Coat(
+            weight=wet,
+            height_m=interface,
+            roughness=coat_roughness,
+            slope_variance=following**2.0 * math("POWER", width, 4.0),
             ior=coat_ior,
-            height_m=math("ADD", erosion_m, residual + water_m),
-            color=suspension,
-            orientation=Orientation.from_tangent(tangent, directionality),
-        ),
-    ).outputs(meters_per_unit, coarse_bump=coarse_bump, filter_width=filter_width) | {
+            darkening=coat_darkening,
+            color=water_color,
+            orientation=orientation,
+        )
+        return SurfaceFields(
+            base_color=mixed(wet * scattered, color, suspended_color), roughness=width, diffuse_roughness=diffuse_roughness, substrate_ior=ior, height_m=erosion_m, residual_m=height, coat=coat
+        )
+
+    return phase(stock, damp, substrate_ior, microrelief_m).outputs(
+        meters_per_unit,
+        coarse_bump=coarse_bump,
+        filter_width=filter_width,
+        layers=((residue, phase(residue_color, residue_roughness, residue_ior, crystal + microrelief_m)),),
+        phase_fields=("base_color", "normal", "roughness", "height_m", "coat_weight", "coat_roughness"),
+    ) | {
         "bedding": bed_mask,
         "pores": pore_mask,
-        "absorbed_darkening": absorbed_darkening,
-        "wet_coverage": wet_coverage,
-        "water_depth_m": water_m,
+        "absorbed_darkening": darkening,
+        "wet_coverage": coverage,
+        "local_wet_coverage": wet,
+        "water_depth_m": depth,
+        "mean_water_depth_m": film,
+        "water_level_m": level,
+        "water_interface_m": interface,
         "pore_transmittance": stain,
         "residue_coverage": residue,
-        "residue_bulk_m": bulk_m,
-        "residue_height_m": crystal_m,
+        "crystal_coverage": occupied,
+        "residue_bulk_m": bulk,
+        "residue_height_m": crystal,
+        "dissolved_transmittance": dissolved,
         "suspension_transmittance": suspension,
+        "suspension_scattering": scattered,
+        "wet_contact_s": wet_contact_s,
+        "received_water_m": received_water_m,
+        "received_solute_kg_m2": received_solute_kg_m2,
     }
 
 
@@ -530,5 +589,6 @@ __all__ = [
     "periodic_coordinates",
     "porous",
     "profile",
+    "resolved",
     "transport_inputs",
 ]

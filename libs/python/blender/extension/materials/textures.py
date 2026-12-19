@@ -4,33 +4,31 @@ from collections.abc import Callable, Iterable, Mapping
 from enum import IntEnum, StrEnum
 from functools import cache, partial, reduce
 from itertools import batched, groupby
+from math import copysign
 from pathlib import Path
 import re
 from types import MappingProxyType
 from typing import ClassVar, Final, Literal, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-import OpenImageIO
 import PyOpenColorIO
 
+from rasm.blender.data.ids.images import Tag, tiled_path
+from rasm.blender.data.ids.ownership import Ownership, Saved
+from rasm.blender.data.ids.references import IdName
+from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.materials.closures import bsdf, bsdf_inputs, bump, displacement, shading_vector, tangent_normal, uv_frame
+from rasm.blender.nodes.content import Content
+from rasm.blender.nodes.images import Generated, Loaded
+from rasm.blender.nodes.terms import Expr, math, mixed, Term, vector, xyz
 from rasm.imaging.files.multilayer import Layer, Multilayer
-from rasm.records.faults import accumulated, Fault, Outcome
+from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Case, Finite, Unit, words
 from rasm.records.stores import content_hash
-
-from ..data.ids.images import disk_path, load_file, Tag
-from ..data.ids.ownership import Ownership, Saved
-from ..data.ids.references import IdName
-from ..data.rna.descriptors import Value, written
-from ..errors import HostReason
-from ..nodes.content import Content
-from ..nodes.images import Generated, Loaded
-from ..nodes.terms import Expr, math, mixed, Term, vector, xyz
-from .closures import bsdf, bsdf_inputs, bump, displacement, shading_vector, tangent_normal, uv_frame
 
 type ImageSource = Path | bpy.types.Image | Content
 
@@ -46,8 +44,8 @@ class MapKind(IntEnum):
     SPECULAR = 3, ("specular", "spec"), "Specular Weight"
     GLOSS = 4, ("glossiness", "gloss", "smoothness")
     ROUGHNESS = 5, ("roughness", "rough"), "Specular Roughness"
-    NORMAL_DX = 6, ("normal_dx", "normaldx", "nor_dx", "nrm_dx")
-    NORMAL = 7, ("normal_gl", "normal", "nor", "nrm", "norm")
+    NORMAL_DX = 6, ("normal_dx", "normaldx", "nor_dx", "nrm_dx"), None, "DIRECTX"
+    NORMAL = 7, ("normal_gl", "normal", "nor", "nrm", "norm"), None, "OPENGL"
     BUMP = 8, ("bump",)
     DISPLACEMENT = 9, ("displacement", "disp", "height")
     TRANSMISSION = 10, ("transmission", "transmissive"), "Transmission Weight"
@@ -56,11 +54,12 @@ class MapKind(IntEnum):
 
     aliases: tuple[str, ...]
     socket: str | None
+    convention: Literal["OPENGL", "DIRECTX"] | None
 
-    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None) -> Self:
-        """Associate a texture with its file aliases and OpenPBR input role."""
+    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None, convention: Literal["OPENGL", "DIRECTX"] | None = None) -> Self:
+        """Associates a persistent map role with its aliases, shader input and axis convention."""
         member = int.__new__(cls, value)
-        member._value_, member.aliases, member.socket = value, aliases, socket
+        member._value_, member.aliases, member.socket, member.convention = value, aliases, socket, convention
         return member
 
     @property
@@ -95,6 +94,7 @@ class Textured(Case, frozen=True, kw_only=True):
     repeat: tuple[Finite, Finite] = (1.0, 1.0)
     opacity_channel: Literal["Color", "Alpha"] = "Color"
     displacement: DisplacementMap | None = None
+    normal_base: Literal["ORIGINAL", "DISPLACED"] | None = None
 
     @classmethod
     def from_paths(cls, paths: Iterable[Path], /, *, aliases: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
@@ -102,15 +102,17 @@ class Textured(Case, frozen=True, kw_only=True):
         classified = {path: map_kind(path, aliases=aliases) for path in paths}
         unmatched = tuple(path for path, role in classified.items() if role.is_none())
         ordered = sorted((kind, path) for path, role in classified.items() for kind in role.to_list())
-        groups = groupby(ordered, key=lambda pair: pair[0])
-        bindings = (_source(tuple(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groups)
+        bindings = (tiled_path(*(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groupby(ordered, key=lambda pair: pair[0]))
         return accumulated(bindings).map(lambda pairs: (cls(maps=dict(pairs)), unmatched))
 
-    def shader(self) -> tuple[Expr, Expr | None]:
-        """Builds the surface and optional displacement in one texture frame."""
-        placed = _placed(self)
-        maps = {member: placed(member, path) for member, path in self.maps.items()}
-        normal = maps.get(MapKind.NORMAL, maps.get(MapKind.NORMAL_DX))
+    def shader(self, *, sources: Mapping[MapKind, ImageSource] = MappingProxyType({})) -> tuple[Expr, Expr | None]:
+        """Places the saved texture set with optional live sources. Select DISPLACED for a normal that adds detail to the mapped relief."""
+        bindings: dict[MapKind, ImageSource] = {**{member: Path(path) for member, path in self.maps.items()}, **sources}
+        relief = self.displacement
+        deforms = relief is not None and MapKind.DISPLACEMENT in bindings
+        placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
+        maps = {member: placed(member, source) for member, source in bindings.items()}
+        normal = maps.get(MapKind.NORMAL) or maps.get(MapKind.NORMAL_DX)
         height, gloss, displaced = (maps.get(member) for member in (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
         kind = bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled
         defaults = (
@@ -120,25 +122,7 @@ class Textured(Case, frozen=True, kw_only=True):
         )
         mapped = ((member.socket, value) for member, value in maps.items())
         inputs = bsdf_inputs(kind, (*defaults, *mapped))
-        relief = self.displacement
         return bsdf(inputs, kind=kind), displacement(displaced, scale=relief.scale, midlevel=relief.midlevel) if displaced is not None and relief is not None else None
-
-
-def _source(paths: tuple[Path, ...], /) -> Outcome[str]:
-    """Ask Blender to resolve competing files for a role to a single tiled image."""
-    first, *others = paths
-    if not others:
-        return Ok(str(first))
-
-    def inventory(image: bpy.types.Image, /) -> Outcome[str]:
-        template = image.filepath
-        _, _, files = OpenImageIO.TextureSystem().inventory_udim(bpy.path.abspath(template))
-        tiled = frozenset(files)
-        unmatched = tuple(path for path in paths if bpy.path.abspath(str(path)) not in tiled)
-        return Error(Fault.of(HostReason.TAKEN, unmatched, member=first)) if unmatched else Ok(template)
-
-    with bpy.data.temp_data() as data:
-        return load_file(data, str(first)).bind(lambda image: written(image, ("source",), "TILED").bind(lambda _: inventory(image)))
 
 
 @cache
@@ -159,22 +143,14 @@ def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = Mapp
 
 
 def image_texture(source: ImageSource, coordinates: Term | None = None, /, *, tag: Tag | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> Expr:
-    """Read files and generated planes in the requested space. Live edits and packed images retain their authored interpretation."""
-    image: bpy.types.Image | Content
-    match source:
-        case Path():
-            image = Loaded(path=source, tag=tag or Tag())
-        case Loaded() | Generated() if tag is not None:
-            image = msgspec.structs.replace(source, tag=tag)
-        case bpy.types.Image() if tag is not None and (file := disk_path(source).to_optional()) is not None:
-            image = Loaded(path=file, tag=tag)
-        case _:
-            image = source
+    """Samples the caller's Image ID as authored. A tag applies when creating an image from a file or plane."""
+    image = Loaded(path=source) if isinstance(source, Path) else source
+    content = msgspec.structs.replace(image, tag=tag) if tag is not None and isinstance(image, Loaded | Generated) else image
     return Expr(
         kind=bpy.types.ShaderNodeTexImage,
         inputs=(("Vector", coordinates),) if coordinates is not None else (),
         members={**members, "image": IdName.of(image)} if isinstance(image, bpy.types.Image) else members,
-        content=Some(image) if isinstance(image, Content) else NOTHING,
+        content=Some(content) if isinstance(content, Content) else NOTHING,
         socket="Color",
         socket_type=bpy.types.NodeSocketColor,
     )
@@ -183,8 +159,7 @@ def image_texture(source: ImageSource, coordinates: Term | None = None, /, *, ta
 def image_fields(source: ImageSource, /, *, coordinates: Term | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> tuple[Expr, Expr, Expr, Expr]:
     """Samples independent RGBA components, loading file paths and tile templates as raw data."""
     image = image_texture(source, coordinates, tag=DATA_TAG, members=members)
-    split = Expr.of(bpy.types.ShaderNodeSeparateColor, image, members={"mode": "RGB"})
-    return split.at("Red"), split.at("Green"), split.at("Blue"), image.at("Alpha")
+    return image["Red"], image["Green"], image["Blue"], image["Alpha"]
 
 
 def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *, coordinates: Term | None = None) -> Outcome[dict[str, Expr]]:
@@ -196,8 +171,7 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
         fields = {
             channel: term
             for pack, plane in zip(packs, planes, strict=True)
-            for source in (plane_source(f"{file.path.stem} {' / '.join(name for _, name in pack)}", plane),)
-            for channel, term in zip(pack, image_fields(source, coordinates=coordinates))
+            for channel, term in zip(pack, image_fields(plane_source(f"{file.path.stem} {' / '.join(name for _, name in pack)}", plane), coordinates=coordinates))
         }
         return {key: fields[channel] for key, channel in keys.items()}
 
@@ -209,28 +183,29 @@ def plane_source(name: str, plane: NDArray[numpy.float32], /, *, tag: Tag = DATA
     return Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(plane,)), name=name, plane=partial(Ok, Some(plane)), tag=tag)
 
 
-def _placed(setup: Textured, /) -> Callable[[MapKind, str], Expr]:
-    mirror_u, mirror_v = (-1.0 if scale < 0.0 else 1.0 for scale in setup.repeat)
+def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Callable[[MapKind, ImageSource], Expr]:
+    mirror_u, mirror_v = (copysign(1.0, scale) for scale in setup.repeat)
 
-    def sampled(member: MapKind, path: str, coordinates: Expr, /) -> Expr:
-        image = image_texture(Path(path), coordinates, tag=member.tag)
-        return image.at("Alpha", bpy.types.NodeSocketFloat) if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else image
+    def sampled(member: MapKind, source: ImageSource, coordinates: Expr, /) -> Expr:
+        image = image_texture(source, coordinates, tag=member.tag if isinstance(source, Path) else None)
+        return image["Alpha"] if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else image
 
     if setup.projection is TextureProjection.FLAT:
-        coordinates = Expr(kind=bpy.types.ShaderNodeMapping, inputs=(("Vector", uv_frame(setup.uv_map)[0]), ("Scale", (*setup.repeat, 1.0))), socket="Vector", socket_type=bpy.types.NodeSocketVector)
+        uv, _ = uv_frame(setup.uv_map)
+        coordinates = uv if setup.repeat == (1.0, 1.0) else vector("MULTIPLY", uv, (*setup.repeat, 1.0))
 
-        def flat(member: MapKind, path: str, /) -> Expr:
-            color = sampled(member, path, coordinates)
-            if member not in {MapKind.NORMAL, MapKind.NORMAL_DX}:
+        def flat(member: MapKind, source: ImageSource, /) -> Expr:
+            color = sampled(member, source, coordinates)
+            if (convention := member.convention) is None:
                 return color
             encoded = color if mirror_u == mirror_v == 1.0 else vector("MULTIPLY_ADD", color, (mirror_u, mirror_v, 1.0), ((1.0 - mirror_u) * 0.5, (1.0 - mirror_v) * 0.5, 0.0))
-            return tangent_normal(encoded, uv_map=setup.uv_map, convention="DIRECTX" if member is MapKind.NORMAL_DX else "OPENGL")
+            return tangent_normal(encoded, uv_map=setup.uv_map, convention=convention, base=base)
 
         return flat
 
     position = Expr.of(bpy.types.ShaderNodeTexCoord, socket=setup.projection.value, socket_type=bpy.types.NodeSocketVector)
     geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
-    normal = vector("NORMALIZE", shading_vector(geometry, vector_type="NORMAL", to="OBJECT"))
+    normal = shading_vector(geometry, vector_type="NORMAL", to="OBJECT")
     x, y, z = map(abs, (normal["X"], normal["Y"], normal["Z"]))
     peak = math("MAXIMUM", math("MAXIMUM", x, y), z)
     if setup.projection_blend == 0.0:
@@ -251,18 +226,19 @@ def _placed(setup: Textured, /) -> Callable[[MapKind, str], Expr]:
     px, py, pz = position["X"], position["Y"], position["Z"]
     frames = (frame(normal["X"], py, pz, axis_y, axis_z), frame(-normal["Y"], px, pz, axis_x, axis_z), frame(-normal["Z"], py, px, axis_y, axis_x))
 
-    def box(member: MapKind, path: str, /) -> Expr:
-        colors = tuple(sampled(member, path, coordinates) for coordinates, _, _ in frames)
-        if member not in {MapKind.NORMAL, MapKind.NORMAL_DX}:
+    def box(member: MapKind, source: ImageSource, /) -> Expr:
+        colors = tuple(sampled(member, source, coordinates) for coordinates, _, _ in frames)
+        if (convention := member.convention) is None:
             return mixed(c / (a + b + c), mixed(b / (a + b), colors[0], colors[1]), colors[2])
 
-        sign = -1.0 if member is MapKind.NORMAL_DX else 1.0
+        reference = normal if base == "DISPLACED" else shading_vector(tangent_normal((0.5, 0.5, 1.0, 1.0), uv_map=setup.uv_map, base=base), vector_type="NORMAL", to="OBJECT")
+        sign = -1.0 if convention == "DIRECTX" else 1.0
 
         def tilted(color: Expr, u: Expr, v: Expr, weight: Expr, /) -> Expr:
             slope = vector("MULTIPLY_ADD", color, (2.0, 2.0 * sign, 2.0), (-1.0, -sign, -1.0))
             axis = vector("SCALE", u, slope["X"]) + vector("SCALE", v, slope["Y"])
-            tangent = vector("CROSS_PRODUCT", normal, vector("CROSS_PRODUCT", axis, normal))
-            return vector("SCALE", tangent + vector("SCALE", normal, slope["Z"]), weight)
+            tangent = axis - vector("SCALE", reference, vector("DOT_PRODUCT", axis, reference))
+            return vector("SCALE", tangent + vector("SCALE", reference, slope["Z"]), weight)
 
         value = reduce(Expr.__add__, (tilted(color, u, v, weight) for color, (_, u, v), weight in zip(colors, frames, (a, b, c), strict=True)))
         return vector("NORMALIZE", shading_vector(value, vector_type="NORMAL", to="WORLD"))

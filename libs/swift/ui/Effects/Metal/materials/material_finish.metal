@@ -42,9 +42,13 @@ template <typename Pattern, Placement Mode>
         };
         return {place.at, place.geometry, sourced && place.coverage > 0.0F ? read() : place.source, place.coverage, place.neighbor};
     };
-    const auto surfaced = [&](const Traced_location place) { return place.coverage > 0.0F ? pattern(material_field, place.at, place.source) : Surface_material{}; };
+    const auto surfaced = [&](const Traced_location place) {
+        const auto sample = [&] { return sampled_material(pattern, material_field, place.at, place.source); };
+        return place.coverage > 0.0F ? sample() : decltype(sample()){};
+    };
     const Traced_location place = located(pixel);
-    const Surface_material here = surfaced(place);
+    const auto sample = surfaced(place);
+    const auto here = surface_of(sample);
     const bool shaded = material_channels == shader_material_channels_lit;
     const bool normal = material_channels == shader_material_channels_normal;
     const bool bumps = (shaded || normal) && !metal::is_same_v<Pattern, Thin_film> && field.finish.relief_strength > 0.0F;
@@ -61,7 +65,7 @@ template <typename Pattern, Placement Mode>
                 const uint cell = uint(int(local[axis]) + direction);
                 const uint2 adjacent = uint2(int2(pixel) + direction * int2(axis == 0U, axis == 1U));
                 const int stride = axis == 0U ? 1 : int(extent.x);
-                const float2 height = cell < extent[axis] ? heights[uint(int(slot) + direction * stride)] : heights_of(surfaced(located(adjacent)));
+                const float2 height = cell < extent[axis] ? heights[uint(int(slot) + direction * stride)] : heights_of(surface_of(surfaced(located(adjacent))));
                 return float(direction) * (height - center);
             };
             return direction != 0 ? joined() : float2(0.0F);
@@ -75,7 +79,7 @@ template <typename Pattern, Placement Mode>
         const float opacity = here.color.a * field.finish.opacity * place.coverage * material_source_coverage(pattern, place.source);
         switch (shader_material_channels(material_channels)) {
         case shader_material_channels_lit: {
-            const float3 lit = pattern_color(pattern, here, relief, field, projected ? surface_axes(place.at) : axes);
+            const float3 lit = pattern_color(pattern, sample, relief, field, place.at, place.geometry);
             return Mode == Placement::layered ? display_encoded_premultiplied(layered_material(place.source, lit, here.color.a, field.finish.opacity), encoding)
                                               : premultiply(float4(display_encoded(lit, encoding), opacity));
         }
@@ -110,13 +114,14 @@ struct Material_view {
             const Surface_location place{
                 float3((at.position - at.bounds.xy) * scale, 0.0F) + field.finish.origin.xyz, float3(metal::dfdx(at.position) * scale, 0.0F), float3(metal::dfdy(at.position) * scale, 0.0F)
             };
-            const Surface_material surface = pattern(field.material(), place, straight);
+            const auto sample = sampled_material(pattern, field.material(), place, straight);
+            const auto surface = surface_of(sample);
             const auto derivative = [](const float height) { return float2(metal::dfdx(height), metal::dfdy(height)); };
             const auto sampled = [&] { return metal::float2x2(derivative(surface.height), derivative(surface.coat_height)); };
             const auto axes = surface_axes(place);
             const auto frame = surface_frame(axes, field.studio().view.xyz);
             const auto relief = surface_relief(place, frame, field.finish.relief_strength * material_differentials(pattern, place, surface, sampled));
-            const float3 lit = pattern_color(pattern, surface, relief, field, axes);
+            const float3 lit = pattern_color(pattern, sample, relief, field, place, place);
             return straight.a > 0.0F ? at.shown(layered_material(straight, lit, surface.color.a, field.finish.opacity)) : at.color;
         };
         return metal::quad_any(straight.a > 0.0F) ? finished() : at.color;

@@ -5,44 +5,79 @@ from contextlib import ExitStack
 from contextvars import ContextVar
 from functools import cache, partial
 from graphlib import CycleError, TopologicalSorter
-from importlib import import_module
-from itertools import chain
+from itertools import chain, starmap
 from math import e, pi
 from pathlib import Path
-from typing import Final, override, Protocol, TYPE_CHECKING
+from typing import Final, Literal, override, Protocol, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import Color3, Color4, createDocument, getShaderNodes, LinearUnitConverter, Node, NodeGraph, ValueElement, Vector2, Vector3, Vector4
-from MaterialX.PyMaterialXFormat import FilePath, FileSearchPath, loadLibraries, readFromXmlFileBase
+from MaterialX.PyMaterialXCore import (
+    BSDF_TYPE_STRING,
+    Color3,
+    Color4,
+    DISPLACEMENT_SHADER_TYPE_STRING,
+    EDF_TYPE_STRING,
+    Input,
+    LinearUnitConverter,
+    Node,
+    NodeGraph,
+    SURFACE_SHADER_TYPE_STRING,
+    ValueElement,
+    VDF_TYPE_STRING,
+    Vector2,
+    Vector3,
+    Vector4,
+    VOLUME_SHADER_TYPE_STRING,
+)
 from msgspec import Struct
 from msgspec.structs import replace
 import PyOpenColorIO
 
+from rasm.blender.data.ids.images import Tag
+from rasm.blender.data.ids.ownership import kept_block, retained
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.paths import rna_definition
+from rasm.blender.data.rna.properties import length_scale
+from rasm.blender.errors import attempt
+from rasm.blender.files.shading import (
+    ar,
+    authored_layer,
+    blender_layer,
+    color_space,
+    component,
+    CONTEXT,
+    geom,
+    gf,
+    graph_values,
+    GraphError,
+    sdf,
+    sdr,
+    selected_output,
+    shade,
+    shader_definition,
+    source,
+    SURFACE,
+    TYPES,
+    usd,
+)
+from rasm.blender.materials.closures import bsdf, bump, conductor_bsdf, displacement, mix_shader, product, surface, tangent_normal, unit_factor, uv_frame
+from rasm.blender.materials.textures import image_texture
+from rasm.blender.nodes.images import Loaded
+from rasm.blender.nodes.layout import arrange_tree
+from rasm.blender.nodes.terms import broadcast_term, Expr, math, rgba, Scalar, Term, typed_mix, vector, xyz
+from rasm.blender.nodes.trees import emptied, tree_of
+from rasm.blender.render.color.spaces import working_space
 from rasm.imaging.color.identifiers import named_space
 from rasm.imaging.color.processors import space_processor
+from rasm.imaging.files.materialx_source import materialx_document, materialx_filename, materialx_library, materialx_search
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.records.trees import reached
 
-from ..data.ids.images import Tag
-from ..data.ids.ownership import kept_block, retained
-from ..data.lifecycle.identity import Identity
-from ..data.rna.paths import rna_definition
-from ..data.rna.properties import length_scale
-from ..errors import attempt
-from ..materials.closures import bsdf, bump, displacement, mix_shader, product, surface, tangent_normal, uv_frame
-from ..materials.textures import image_texture
-from ..nodes.images import Loaded
-from ..nodes.layout import arrange_tree
-from ..nodes.terms import Expr, math, rgba, Scalar, Term, typed_mix, vector, xyz
-from ..nodes.trees import emptied, tree_of
-from ..render.color.spaces import working_space
-from .shading import ar, authored_layer, blender_layer, color_space, component, CONTEXT, geom, gf, GraphError, sdf, shade, source, SURFACE, TYPES, usd
-
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-    from MaterialX.PyMaterialXCore import Document, Input, NodeDef, PortElement
+    from MaterialX.PyMaterialXCore import NodeDef, Output, PortElement
 
 
 # --- [MODELS] --------------------------------------------------------------------------------
@@ -58,8 +93,11 @@ class _SceneImportContext(Protocol):
 
 
 class _Material(Struct, frozen=True):
-    surface: Expr
+    surface: Expr | None = None
     displacement: Expr | None = None
+    volume: Expr | None = None
+    method: Literal["BUMP", "DISPLACEMENT", "BOTH"] | None = None
+    faults: Faults | None = None
 
 
 class _Height(Struct, frozen=True):
@@ -74,6 +112,7 @@ class _Value(Struct, frozen=True):
     samples: frozenset[str | None] = frozenset()
     origin: object | None = None
     encoding: str = ""
+    unit: str = ""
 
     @property
     def term(self) -> Term:
@@ -91,7 +130,7 @@ class _Value(Struct, frozen=True):
                 return term[("Red", "Green", "Blue")[position]]
             case Expr(socket_type=bpy.types.NodeSocketVector) as term, position if position < 3:
                 return term[("X", "Y", "Z")[position]]
-            case tuple(components), position if isinstance(value := components[position], float):
+            case tuple(components), position if position < len(components) and isinstance(value := components[position], float):
                 return value
             case term, 0:
                 return _scalar(term)
@@ -155,7 +194,7 @@ def _packed(components: tuple[Scalar, ...], /, *, color: bool) -> _Value:
         case (x, y):
             return _Value(xyz(x, y), components)
         case (x, y, z) | (x, y, z, _):
-            return _Value(rgba(x, y, z) if color else xyz(x, y, z), components)
+            return _Value(rgba(x, y, z, *components[3:]) if color else xyz(x, y, z), components)
         case _:
             raise GraphError("unsupported MaterialX width", len(components))
 
@@ -170,20 +209,19 @@ def _frame(axis: str, chart: str = "", /) -> Expr:
             return tangent_normal((0.5, 1.0, 0.5, 1.0), uv_map=chart)
 
 
-def _normal(inputs: Mapping[str, _Value], gain_width: int, chart: str, /, *, invert: object = None, filter_width: object = None) -> _Value:
+def _normal(inputs: Mapping[str, _Value], gain_width: int, chart: str, /, *, base: Literal["ORIGINAL", "DISPLACED"] | None = None, invert: object = None, filter_width: object = None) -> _Value:
     sample, scale = (inputs[key] for key in ("in", "scale"))
     normal, tangent, bitangent = (inputs[key].term for key in ("normal", "tangent", "bitangent"))
     match sample.value, scale.term:
-        case _Height(height, strength), distance if gain_width == 1 and tangent is None and bitangent is None:
-            reverse = invert if isinstance(invert, bool) else isinstance(distance, int | float) and distance < 0.0
+        case _Height(height, strength), distance if gain_width == 1 and tangent is None and bitangent is None and isinstance(invert, bool):
             return _Value(
                 bump(
                     height,
-                    distance=product(distance, -1.0) if reverse else distance,
+                    distance=product(distance, -1.0) if invert else distance,
                     strength=strength,
                     normal=normal,
                     filter_width=float(filter_width) if isinstance(filter_width, int | float) else None,
-                    invert=reverse,
+                    invert=invert,
                 ),
                 coordinates=frozenset((None,)),
             )
@@ -194,7 +232,7 @@ def _normal(inputs: Mapping[str, _Value], gain_width: int, chart: str, /, *, inv
     authored = tangent, bitangent, normal
     match authored:
         case (None, None, None):
-            return _Value(tangent_normal(encoded, uv_map=chart), coordinates=frozenset((None,)))
+            return _Value(tangent_normal(encoded, uv_map=chart, base=base), coordinates=frozenset((None,)))
         case _:
             signed = _Value(vector("MULTIPLY_ADD", encoded, (2.0, 2.0, 2.0), (-1.0, -1.0, -1.0)))
             x, y, z = (vector("SCALE", term if term is not None else _frame(axis, chart), signed.channel(index)) for index, (axis, term) in enumerate(zip(_AXES, authored, strict=True)))
@@ -205,13 +243,27 @@ def _mix(factor: Term, back: Term, front: Term, /) -> Term:
     match back, front:
         case Expr(socket_type=bpy.types.NodeSocketShader), Expr(socket_type=bpy.types.NodeSocketShader):
             return mix_shader(factor, back, front)
+        case (Expr(socket_type=bpy.types.NodeSocketShader), None) | (None, Expr(socket_type=bpy.types.NodeSocketShader)):
+            return Expr.of(bpy.types.ShaderNodeMixShader, factor, back, front, socket_type=bpy.types.NodeSocketShader)
+        case None, None:
+            return None
         case _:
             native = typed_mix(bpy.types.NodeSocketFloat, factor, back, front, blend="MIX")
             return replace(native, members={**native.members, "clamp_factor": False})
 
 
-def _choose(name: str, operands: tuple[Term, ...], /) -> Term:
-    left, right, yes, no = operands
+def _add_shader(*terms: Term) -> Term:
+    match tuple(term for term in terms if term is not None):
+        case ():
+            return None
+        case (term,):
+            return term
+        case present:
+            return Expr.of(bpy.types.ShaderNodeAddShader, *present, socket_type=bpy.types.NodeSocketShader)
+
+
+def _choose(name: str, values: tuple[Term, ...], /) -> Term:
+    left, right, yes, no = values
     weight = {
         "ifequal": lambda: math("COMPARE", left, right, 0.0),
         "ifgreater": lambda: math("GREATER_THAN", left, right),
@@ -275,10 +327,12 @@ def _native(name: str, output: str, kind: str, inputs: Mapping[str, _Value], wid
                     return _Value(bool(value))
                 case "boolean", _:
                     return carried(_Value(math("SUBTRACT", 1.0, math("COMPARE", value, 0.0, 0.0))))
+                case "integer", bool() | int() | float():
+                    return _Value(int(value))
+                case "integer", _:
+                    return carried(_Value(math("TRUNC", value)))
                 case _, _:
                     return carried(_Value(_scalar(value)))
-        case "normalmap", _:
-            return _normal(inputs, widths["scale"], "")
         case "texcoord", {"index": 0}:
             return _Value(uv_frame("")[0], coordinates=frozenset(("",)))
         case "geompropvalue", {"geomprop": str(attribute), "default": 0 | (0.0, 0.0, 0.0) | (0.0, 0.0, 0.0, 0.0) | (0.0, 0.0, 0.0, 1.0)} if attribute and (0 < size < 4 or color):
@@ -319,76 +373,29 @@ def _width(kind: str, /) -> int:
     return int(kind[-1]) if kind[:-1] in {"color", "vector"} else int(kind in {"float", "integer", "boolean"})
 
 
-def _terminal(port: object, /) -> tuple[object, ...]:
-    producers = tuple(shade.Output.GetValueProducingAttributes(port, shaderOutputsOnly=True)) if port else ()
+def _terminal(port: object, /) -> object | None:
+    producers: tuple[object, ...] = tuple(shade.Output.GetValueProducingAttributes(port, shaderOutputsOnly=True)) if port else ()
     match producers:
         case () if not port or not shade.Output.GetAttr(port).GetConnections():
-            return ()
-        case (_,):
-            return producers
+            return None
+        case (producer,):
+            return producer
         case _:
             raise GraphError(shade.Output.GetAttr(port).GetPath(), "expected one composed MaterialX terminal", producers)
 
 
-def _planner(*, copy_textures: bool) -> Callable[[object], Outcome[_Material]]:
-    defaults = import_module("MaterialX.main")
+def _planner(*, copy_textures: bool) -> tuple[Callable[[object], Outcome[_Material]], Callable[[Node], Outcome[_Material]]]:
     config = PyOpenColorIO.GetCurrentConfig()
-    library, search = createDocument(), defaults.getDefaultDataSearchPath()
-    loadLibraries(tuple(map(FilePath, defaults.getDefaultDataLibraryFolders())), search, library)
-    distance_type = library.getUnitTypeDef("distance")
-    if distance_type is None:
-        raise GraphError("MaterialX library has no distance unit type")
-    units = LinearUnitConverter.create(distance_type).getUnitScale()
+    library, search, registry = materialx_library(), materialx_search(), sdr.Registry()
+    units = LinearUnitConverter.create(library.getUnitTypeDef("distance")).getUnitScale()
+    scene = bpy.context.scene
+    scene_scale = length_scale(scene.unit_settings) if scene is not None else units["meter"]
     shader_kind = bpy.types.ShaderNodeBsdfOpenPBR
     with bpy.data.temp_data() as data:
         node = data.node_groups.new(shader_kind.__name__, rna_definition(bpy.types.ShaderNodeTree).identifier).nodes.new(rna_definition(shader_kind).identifier)
         sockets = {socket.identifier.lower().replace(" ", "_"): socket.identifier for socket in node.inputs}
 
-    @cache
-    def document(path: str, /) -> "Document":
-        source = createDocument()
-        readFromXmlFileBase(source, FilePath(path), search)
-        source.setDataLibrary(library)
-        return source
-
-    @cache
-    def authored_element(attr: object, /) -> tuple[ValueElement, ...]:
-        layer = authored_layer(attr)
-        path = str(sdf.Layer.realPath.__get__(layer))
-        if not path or sdf.Layer.GetFileFormat(layer) != sdf.FileFormat.FindByExtension("mtlx"):
-            return ()
-        source = document(path)
-        spec = next((spec for spec in usd.Attribute.GetPropertyStack(attr) if spec.layer == layer), None)
-        if spec is None:
-            return ()
-        names = spec.path.GetPrimPath().pathString.strip("/").split("/")
-        original = next((node for index in range(len(names)) if isinstance(node := source.getDescendant("/".join(names[index:])), Node)), None)
-        if original is None:
-            return ()
-        fields: tuple[ValueElement | None, ...]
-        match original.getCategory(), shade.Input(attr):
-            case "surfacematerial", port if port:
-                fields = tuple(node.getInput(port.GetBaseName()) for node in getShaderNodes(original))
-            case _, port if port:
-                fields = (original.getInput(port.GetBaseName()),)
-            case "constant", _:
-                fields = (original.getInput("value"),)
-            case _:
-                fields = (original.getOutput(shade.Output(attr).GetBaseName()),)
-        return tuple(value for value in fields if value is not None)
-
-    @cache
-    def declared_unit(attr: object, /) -> str:
-        declared = usd.Attribute.GetCustomDataByKey(attr, "unit")
-        if isinstance(declared, str):
-            return declared
-        match tuple(dict.fromkeys(unit for value in authored_element(attr) if (unit := value.getActiveUnit()))):
-            case (unit,):
-                return unit
-            case ():
-                return ""
-            case names:
-                raise GraphError(usd.Attribute.GetPath(attr), "ambiguous MaterialX distance units", names)
+    document = cache(materialx_document)
 
     @cache
     def charts(stage: object, /) -> frozenset[str]:
@@ -408,31 +415,20 @@ def _planner(*, copy_textures: bool) -> Callable[[object], Outcome[_Material]]:
             case Error(faults):
                 raise GraphError(faults)
 
-    def materialx_file(item: ValueElement, /) -> str:
-        filename = item.getResolvedValueString()
-        if not filename:
-            return ""
-        folder = Path(item.getActiveSourceUri()).parent
-        paths = FileSearchPath(search.asString())
-        paths.prepend(FilePath(str(folder)))
-        located = paths.find(FilePath(filename))
-        return located.asString() if located.exists() else str(folder / filename)
-
     def literal(value: object, kind: str, origin: object | None = None, /, *, item: ValueElement | None = None, geomprop: str = "") -> _Value:
         encoding = item.getActiveColorSpace() if item is not None else ""
+        unit = (item.getUnit() or item.getActiveUnit()) if item is not None else ""
         match value:
             case None if geomprop == "UV0":
                 return _Value(uv_frame("")[0], coordinates=frozenset(("",)))
+            case "" if kind in {BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING}:
+                return _Value(None, origin=origin)
             case str() if item is not None and item.getType() == "filename":
-                return _Value(materialx_file(item), origin=origin, encoding=encoding)
+                return _Value(materialx_filename(item, search), origin=origin, encoding=encoding)
             case None | bool() | int() | float() | str():
-                return _Value(value, origin=origin)
+                return _Value(value, origin=origin, unit=unit)
             case sdf.AssetPath():
-                path = (
-                    materialx_file(item)
-                    if item is not None and item.getType() == "filename"
-                    else value.resolvedPath or (shade.UdimUtils.ResolveUdimPath(value.path, authored_layer(origin)) if origin is not None and shade.UdimUtils.IsUdimIdentifier(value.path) else "")
-                )
+                path = value.resolvedPath or (shade.UdimUtils.ResolveUdimPath(value.path, authored_layer(origin)) if origin is not None and shade.UdimUtils.IsUdimIdentifier(value.path) else "")
                 if value.path and not path:
                     raise GraphError("unresolved MaterialX image asset", value.path)
                 return _Value(path, origin=origin, encoding=encoding)
@@ -441,9 +437,12 @@ def _planner(*, copy_textures: bool) -> Callable[[object], Outcome[_Material]]:
                 space = ((color_space(origin) if origin is not None else "") or encoding) if kind.startswith("color") else ""
                 converted = (*processor(space).applyRGB(list(channels[:3])), *channels[3:]) if space and space != PyOpenColorIO.ROLE_DATA else channels
                 padded = (*converted, 0.0) if len(converted) == 2 else converted
-                return _Value((*padded, 1.0) if kind == "color3" else padded, origin=origin)
+                return _Value((*padded, 1.0) if kind == "color3" else padded, origin=origin, unit=unit)
             case _:
                 raise GraphError("unsupported MaterialX literal", value)
+
+    def authored_value(port: "PortElement", /) -> _Value:
+        return literal(port.getValue(), port.getType(), item=port, geomprop=port.getDefaultGeomPropString() if isinstance(port, Input) else "")
 
     def image(kind: str, inputs: Mapping[str, _Value], encoding: str, /) -> _Value:
         filename, coordinates = (inputs[key] for key in ("file", "texcoord"))
@@ -480,189 +479,259 @@ def _planner(*, copy_textures: bool) -> Callable[[object], Outcome[_Material]]:
         origins = frozenset(("",)) if coordinates.term is None else coordinates.coordinates or frozenset((None,))
         return replace(projected, coordinates=frozenset((None,)), samples=origins)
 
-    def closure(values: Mapping[str, Term], distance: Callable[[str, Term, str], Term], /) -> _Value:
-        return _Value(bsdf({sockets[key]: distance(key, term, _DISTANCES[key]) if key in _DISTANCES else term for key, term in values.items() if term is not None}, kind=shader_kind))
+    def translated(declaration: "NodeDef", output: "Output", operand: Callable[[Input], _Value], /, *, attr: object = None, shader: object = None) -> _Value:
+        name, kind = declaration.getNodeString(), output.getType()
+        ports = {port.getName(): port for port in declaration.getActiveInputs()}
+        implementation = declaration.getImplementation()
 
-    def translated(declaration: "NodeDef", output: str, kind: str, inputs: Mapping[str, _Value], /) -> _Value:
-        name = declaration.getNodeString()
+        def expanded(graph: NodeGraph, /) -> _Value:
+            resolve = graph_values(graph, translated, authored_value, interface=lambda key: operand(ports[key]))
+            return resolve(selected_output(graph, output.getName()))
+
+        if declaration.getDocument() != library and isinstance(implementation, NodeGraph):
+            return expanded(implementation)
+        inputs = {key: operand(port) for key, port in ports.items()}
+        kinds = {key: port.getType() for key, port in ports.items()}
+        prim = shader.GetPrim() if shader else None
+        native = prim is not None and blender_layer(authored_layer(attr))
+
+        def metadata(key: str, /) -> object:
+            return prim.GetCustomDataByKey(f"blender:{key}") if prim is not None else None
+
+        if name == "normalmap":
+            explicit = metadata("normalChart")
+            infer = native and any(inputs[axis].term is None for axis in _AXES[:2])
+            frames = (explicit,) if isinstance(explicit, str) else tuple(inputs["in"].samples) if infer else ()
+            match frames:
+                case () | (str(),):
+                    base = metadata("normalBase")
+                    return _normal(
+                        inputs,
+                        _width(kinds["scale"]),
+                        next(iter(frames), ""),
+                        base=base if base in {"ORIGINAL", "DISPLACED"} else None,
+                        invert=metadata("bumpInvert"),
+                        filter_width=metadata("bumpFilterWidth"),
+                    )
+                case _:
+                    raise GraphError("normal texture requires one identifiable UV chart", frames)
+        values = {key: value.term for key, value in inputs.items()}
+        stage = prim.GetStage() if prim is not None else None
+
+        def length(key: str, target: float, default: str = "", /) -> Term:
+            held = inputs[key]
+            port = shader.GetInput(key) if shader else None
+            consumer = port.GetAttr().GetCustomDataByKey("unit") if port else None
+            producer = usd.Attribute.GetCustomDataByKey(held.origin, "unit") if held.origin is not None else None
+            unit = consumer or producer or held.unit
+            inherited = native and default == "centimeter" and not unit
+            scale = geom.GetStageMetersPerUnit(stage) if inherited else units[unit or default] if unit or default else target
+            match kinds[key], scale / target:
+                case _, 1.0:
+                    return held.term
+                case "vector3", factor:
+                    return vector("SCALE", held.term, factor)
+                case _, factor:
+                    return product(held.term, factor)
+
         match name:
             case "image":
-                return image(kind, inputs, "")
+                authored = source(shader.GetInput("sourceColorSpace")) if shader else None
+                encoding = usd.Attribute.Get(authored) if authored is not None else ""
+                if not isinstance(encoding, str):
+                    raise GraphError("invalid MaterialX image color space", encoding)
+                return image(kind, inputs, encoding)
             case _ if name == SURFACE:
-                scene = bpy.context.scene
-                scene_scale = length_scale(scene.unit_settings) if scene is not None else units["meter"]
-                return closure({key: value.term for key, value in inputs.items()}, lambda _, term, unit: product(term, units[unit] / (units["micron"] if unit == "micron" else scene_scale)))
+                return _Value(
+                    bsdf(
+                        {
+                            sockets[key]: length(key, units["micron"] if unit == "micron" else scene_scale, unit) if (unit := _DISTANCES.get(key)) else term
+                            for key, term in values.items()
+                            if term is not None
+                        },
+                        kind=shader_kind,
+                    )
+                )
+            case "displacement":
+                target = geom.GetStageMetersPerUnit(stage) if stage is not None else scene_scale
+                height = length("displacement", target)
+                scale = length("scale", target)
+                if _width(kinds["displacement"]) == 1:
+                    return _Value(displacement(height, scale=scale))
+                return _Value(Expr.of(bpy.types.ShaderNodeVectorDisplacement, height, 0.0, scale, socket_type=bpy.types.NodeSocketVector, members={"space": "TANGENT"}))
+            case "geompropvalue" if kind == "vector2" and isinstance(key := values["geomprop"], str) and stage is not None and key in charts(stage) and values["default"] == (0.0, 0.0, 0.0):
+                return _Value(uv_frame(key)[0], coordinates=frozenset((key,)))
+            case "heighttonormal" if inputs["texcoord"].coordinates == frozenset(("",)):
+                return _Value(_Height(values["in"], values["scale"]))
+            case "conductor_bsdf" if values["distribution"] == "ggx" and not values["retroreflective"]:
+                x, y = (inputs["roughness"].channel(index) for index in range(2))
+                narrow, wide = (min(x, y), max(x, y)) if isinstance(x, float) and isinstance(y, float) else (math("MINIMUM", x, y), math("MAXIMUM", x, y))
+                ratio = 1.0 if wide == 0.0 else narrow / wide if isinstance(wide, float) else math("DIVIDE", narrow, wide)
+                roughness = (wide * narrow) ** 0.25
+                anisotropy = unit_factor((1.0 - ratio) / 0.9)
+                normal, tangent = values["normal"], values["tangent"]
+                basis = tangent if tangent is not None else _frame("tangent")
+                turned = vector("CROSS_PRODUCT", normal if normal is not None else _frame("normal"), basis)
+                oriented = (
+                    (turned if y > x else basis) if isinstance(x, float) and isinstance(y, float) else typed_mix(bpy.types.NodeSocketVector, math("GREATER_THAN", y, x), basis, turned, blend="MIX")
+                )
+                conductor = conductor_bsdf(
+                    broadcast_term(values["ior"], bpy.types.NodeSocketVector),
+                    broadcast_term(values["extinction"], bpy.types.NodeSocketVector),
+                    roughness=roughness,
+                    anisotropy=anisotropy,
+                    normal=normal,
+                    tangent=oriented,
+                    film_nm=(length("thinfilm_thickness", units["nanometer"], "nanometer"), values["thinfilm_ior"], None),
+                )
+                distribution = metadata("conductorDistribution")
+                held = replace(conductor, members=conductor.members | {"distribution": distribution}) if distribution in {"GGX", "MULTI_GGX", "BECKMANN"} else conductor
+                weight = values["weight"]
+                return _Value(held if weight == 1.0 else _mix(weight, None, held))
+            case "surface":
+                emission = Expr.of(bpy.types.ShaderNodeEmission, values["edf"], 1.0, socket_type=bpy.types.NodeSocketShader) if values["edf"] is not None else None
+                shading = _add_shader(values["bsdf"], emission)
+                opacity = values["opacity"]
+                transparent = Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader)
+                return _Value(shading if opacity == 1.0 else _mix(opacity, transparent, shading))
+            case "uniform_edf":
+                return inputs["color"]
+            case "absorption_vdf" | "anisotropic_vdf":
+                zero = (0.0, 0.0, 0.0)
+                return _Value(
+                    Expr(
+                        kind=bpy.types.ShaderNodeVolumeCoefficients,
+                        socket="Volume",
+                        socket_type=bpy.types.NodeSocketShader,
+                        inputs=(("Absorption Coefficients", values["absorption"]), ("Scatter Coefficients", values.get("scattering", zero)), ("Anisotropy", values.get("anisotropy", 0.0))),
+                    )
+                )
+            case "volume":
+                volume, emission = values["vdf"], values["edf"]
+                if emission is None:
+                    return _Value(volume)
+                black = (0.0, 0.0, 0.0)
+                glowing = Expr(
+                    kind=bpy.types.ShaderNodeVolumeCoefficients,
+                    socket="Volume",
+                    socket_type=bpy.types.NodeSocketShader,
+                    inputs=(("Absorption Coefficients", black), ("Scatter Coefficients", black), ("Emission Coefficients", emission)),
+                )
+                return _Value(_add_shader(volume, glowing))
+            case "mix" if kind in {"BSDF", "VDF", "surfaceshader", "volumeshader"}:
+                return _Value(_mix(values["mix"], values["bg"], values["fg"]))
+            case "add" if kind in {"BSDF", "VDF"}:
+                return _Value(_add_shader(*values.values()))
+            case _:
+                pass
+
         try:
-            return _native(name, output, kind, inputs, {port.getName(): _width(port.getType()) for port in declaration.getActiveInputs()})
+            return _native(name, output.getName(), kind, inputs, {key: _width(port_kind) for key, port_kind in kinds.items()})
         except GraphError:
-            implementation = declaration.getImplementation()
-            if not isinstance(implementation, NodeGraph) or (result := implementation.getActiveOutput(output)) is None:
+            if not isinstance(implementation, NodeGraph):
                 raise
+        return expanded(implementation)
 
-        expanded = createDocument()
-        expanded.setDataLibrary(declaration.getDocument())
-        instance = expanded.addNodeInstance(declaration)
-        for port in declaration.getActiveInputs():
-            instance.addInput(port.getName(), port.getType()).setInterfaceName(port.getName())
-        terminal = expanded.addOutput(result.getName(), result.getType())
-        terminal.setConnectedNode(instance)
-        terminal.setOutputString(output)
-        instance_name = instance.getName()
-        expanded.flattenSubgraphs(filter=lambda node: node.getName() == instance_name)
-        terminal.setOutputString(result.getOutputString())
-        originals = {node.getName(): original for node, original in zip(expanded.getNodes(), implementation.getNodes(), strict=True)}
-
-        def connected(port: "PortElement", /) -> _Value:
-            return evaluate(port.getNodeName(), port.getOutputString())
-
+    def usd_graph() -> Callable[[object], _Value]:
         @cache
-        def evaluate(name: str, selected: str, /) -> _Value:
-            node, original = expanded.getNode(name), originals[name]
-            definition = original.getNodeDef()
-            if node is None or definition is None:
-                raise GraphError(original.getNamePath(), "missing MaterialX implementation node")
-            chosen = definition.getActiveOutput(selected) if selected else next(iter(definition.getActiveOutputs()))
-            if chosen is None:
-                raise GraphError(node.getNamePath(), "missing MaterialX implementation output", selected)
-
-            def bound(port: "Input", /) -> _Value:
-                key = port.getName()
-                authored = original.getInput(key)
-                connection = node.getInput(key)
-                if connection is not None:
-                    if interface := connection.getInterfaceName():
-                        return inputs[interface]
-                    if connection.getConnectedNode() is not None:
-                        return connected(connection)
-                item = authored if authored is not None and authored.hasValueString() else port
-                return literal(item.getValue(), port.getType(), item=item, geomprop=port.getDefaultGeomPropString())
-
-            return translated(definition, chosen.getName(), chosen.getType(), {port.getName(): bound(port) for port in definition.getActiveInputs()})
-
-        return connected(terminal)
-
-    def graph(roots: tuple[object, ...], stage: object, /) -> tuple[Term, ...]:
-        scene = bpy.context.scene
-        scene_scale = length_scale(scene.unit_settings) if scene is not None else units["meter"]
-
-        @cache
-        def bound(attr: object, /) -> tuple[object, "NodeDef", "PortElement", tuple[tuple["Input", object | None], ...]]:
+        def bound(attr: object, /) -> tuple[object, "NodeDef", "Output", tuple[tuple[Input, object | None], ...]]:
             shader = shade.Shader(usd.Attribute.GetPrim(attr))
             asset = shader.GetSourceAsset(CONTEXT)
-            defining = document(asset.resolvedPath) if asset and asset.resolvedPath else library
-            definition = shader.GetShaderNodeForSourceType(CONTEXT)
+            definition = shader_definition(registry, shader)
             identifier = shader.GetSourceAssetSubIdentifier(CONTEXT) if asset else definition.GetIdentifier() if definition else shader.GetIdAttr().Get()
-            schema = defining.getNodeDef(identifier) if identifier else None
-            if schema is None:
-                raise GraphError(usd.Attribute.GetPath(attr), "missing MaterialX definition", identifier)
-            output = shade.Output(attr).GetBaseName()
-            selected = schema.getActiveOutput(output)
-            if selected is None and output in {shade.Tokens.surface, shade.Tokens.displacement}:
-                selected = next(iter(schema.getActiveOutputs()), None)
+            library_scope = document(asset.resolvedPath) if asset and asset.resolvedPath else library
+            schema = library_scope.getNodeDef(identifier) if identifier else None
+            if schema is None or (asset and not asset.resolvedPath):
+                raise GraphError(usd.Attribute.GetPath(attr), "unresolved MaterialX definition", identifier, asset)
+            name = shade.Output(attr).GetBaseName()
+            selected = schema.getActiveOutput(name)
             if selected is None:
-                raise GraphError(usd.Attribute.GetPath(attr), "missing MaterialX output", output)
-            chart = shader.GetPrim().GetCustomDataByKey("blender:normalChart")
-            hidden = set(_AXES[:2]) if schema.getNodeString() == "normalmap" and isinstance(chart, str) else set()
-            return shader, schema, selected, tuple((port, None if port.getName() in hidden else source(shader.GetInput(port.getName()))) for port in schema.getActiveInputs())
+                terminal_kind = {shade.Tokens.surface: SURFACE_SHADER_TYPE_STRING, shade.Tokens.displacement: DISPLACEMENT_SHADER_TYPE_STRING, shade.Tokens.volume: VOLUME_SHADER_TYPE_STRING}.get(name)
+                match tuple(output for output in schema.getActiveOutputs() if output.getType() == terminal_kind):
+                    case (output,):
+                        selected = output
+                    case _:
+                        raise GraphError(usd.Attribute.GetPath(attr), "missing MaterialX output", name)
+            independent = schema.getNodeString() == "normalmap" and isinstance(shader.GetPrim().GetCustomDataByKey("blender:normalChart"), str)
+            return shader, schema, selected, tuple((port, None if independent and port.getName() in _AXES[:2] else source(shader.GetInput(port.getName()))) for port in schema.getActiveInputs())
 
         def dependencies(attr: object, /) -> tuple[object, ...]:
             return tuple(origin for _, origin in bound(attr)[3] if origin is not None and shade.Output(origin))
 
-        def build(attr: object, resolved: Callable[[object], _Value], /) -> _Value:
-            shader, schema, output, ports = bound(attr)
-            name = schema.getNodeString()
-            kind = output.getType()
-            kinds = {port.getName(): port.getType() for port, _ in ports}
-
-            def operand(port: "Input", origin: object | None, /) -> _Value:
-                if origin is not None and shade.Output(origin):
-                    value = resolved(origin)
-                    return replace(value, origin=value.origin or origin)
-                item = port if origin is None else next(iter(authored_element(origin)), None)
-                value = port.getValue() if origin is None else usd.Attribute.Get(origin)
-                return literal(value, kinds[port.getName()], origin, item=item, geomprop=port.getDefaultGeomPropString())
-
-            inputs = {port.getName(): operand(port, origin) for port, origin in ports}
-            if name == "normalmap":
-                prim = shade.Shader.GetPrim(shader)
-                explicit = usd.Prim.GetCustomDataByKey(prim, "blender:normalChart")
-                infer = blender_layer(authored_layer(attr)) and any(inputs[axis].term is None for axis in _AXES[:2])
-                chart = (explicit,) if isinstance(explicit, str) else tuple(inputs["in"].samples) if infer else ()
-                match chart:
-                    case () | (str(),):
-                        return _normal(
-                            inputs, _width(kinds["scale"]), next(iter(chart), ""), invert=prim.GetCustomDataByKey("blender:bumpInvert"), filter_width=prim.GetCustomDataByKey("blender:bumpFilterWidth")
-                        )
-                    case _:
-                        raise GraphError("normal texture requires one identifiable UV chart", chart)
-            values = {key: value.term for key, value in inputs.items()}
-
-            def distance(key: str, term: Term, unit: str, target: float, /) -> Term:
-                origin = inputs[key].origin or attr
-                consumer = shade.Shader.GetInput(shader, key)
-                authored = (declared_unit(consumer.GetAttr()) if consumer else "") or declared_unit(origin)
-                native = blender_layer(authored_layer(origin))
-                scale = geom.GetStageMetersPerUnit(stage) if unit and unit != "micron" and native and not authored else units[authored or unit] if authored or unit else target
-                return term if scale == target else product(term, scale / target)
-
-            match name:
-                case _ if name == SURFACE:
-                    return closure(values, lambda key, term, unit: distance(key, term, unit, units["micron"] if unit == "micron" else scene_scale))
-                case "displacement":
-                    target = scene_scale if usd.Stage.GetRootLayer(stage).GetFileFormat() == sdf.FileFormat.FindByExtension("mtlx") else geom.GetStageMetersPerUnit(stage)
-                    height, scale = values["displacement"], distance("displacement", values["scale"], "", target)
-                    return _Value(
-                        displacement(height, scale=scale)
-                        if _width(kinds["displacement"]) == 1
-                        else Expr.of(bpy.types.ShaderNodeVectorDisplacement, height, 0.0, scale, socket_type=bpy.types.NodeSocketVector, members={"space": "TANGENT"})
-                    )
-                case "geompropvalue" if kind == "vector2" and isinstance(key := values["geomprop"], str) and key in charts(stage) and values["default"] == (0.0, 0.0, 0.0):
-                    return _Value(uv_frame(key)[0], coordinates=frozenset((key,)))
-                case "heighttonormal" if blender_layer(authored_layer(attr)) and inputs["texcoord"].coordinates == frozenset(("",)):
-                    return _Value(_Height(values["in"], values["scale"]))
-                case "image":
-                    authored = source(shade.Shader.GetInput(shader, "sourceColorSpace"))
-                    encoding = usd.Attribute.Get(authored) if authored is not None else ""
-                    if not isinstance(encoding, str):
-                        raise GraphError("invalid MaterialX image color space", encoding)
-                    return image(kind, inputs, encoding)
-                case _:
-                    return translated(schema, output.getName(), kind, inputs)
-
         @cache
         def resolved(attr: object, /) -> _Value:
+            shader, schema, output, ports = bound(attr)
+            origins = {port.getName(): origin for port, origin in ports}
+
+            def operand(port: Input, /) -> _Value:
+                origin = origins[port.getName()]
+                if origin is None:
+                    return literal(port.getValue(), port.getType(), item=port, geomprop=port.getDefaultGeomPropString())
+                if shade.Output(origin):
+                    held = resolved(origin)
+                    return replace(held, origin=held.origin or origin)
+                return literal(usd.Attribute.Get(origin), port.getType(), origin)
+
             try:
-                return build(attr, resolved)
+                return translated(schema, output, operand, attr=attr, shader=shader)
             except (GraphError, KeyError) as cause:
                 raise GraphError(usd.Attribute.GetPath(attr), *cause.args) from cause
 
-        try:
-            values = {attr: resolved(attr) for attr in TopologicalSorter({attr: dependencies(attr) for attr in reached(roots, dependencies)}).static_order()}
-        except CycleError as cause:
-            raise GraphError("cyclic MaterialX graph", tuple(map(usd.Attribute.GetPath, cause.args[1]))) from cause
-        return tuple(values[root].term for root in roots)
+        def resolve(root: object, /) -> _Value:
+            try:
+                seq.iter(resolved)(TopologicalSorter({attr: dependencies(attr) for attr in reached((root,), dependencies)}).static_order())
+            except CycleError as cause:
+                raise GraphError("cyclic MaterialX graph", tuple(map(usd.Attribute.GetPath, cause.args[1]))) from cause
+            return resolved(root)
+
+        return resolve
+
+    def plan(path: str, read: Callable[[str], _Value | None], /, *, method: object = None) -> Outcome[_Material]:
+        def terminal(name: str, socket: type[bpy.types.NodeSocket], /) -> Outcome[Expr | None]:
+            try:
+                value = read(name)
+                match value.term if value is not None else None:
+                    case None:
+                        return Ok(None)
+                    case Expr(socket_type=shape) as term if shape is socket:
+                        return Ok(term)
+                    case _:
+                        raise GraphError("incompatible Blender terminal", name)
+            except (ValueError, KeyError, RuntimeError, TypeError) as cause:
+                return Error(Fault.of(Reason.OUTSIDE, path, cause, member=name))
+
+        results = tuple(starmap(terminal, (("surface", bpy.types.NodeSocketShader), ("displacement", bpy.types.NodeSocketVector), ("volume", bpy.types.NodeSocketShader))))
+        shading, offset, volume = (result.ok if isinstance(result, Ok) else None for result in results)
+        faults = tuple(fault for result in results if isinstance(result, Error) for fault in result.error)
+        report = (faults[0], *faults[1:]) if faults else None
+        mode: Literal["BUMP", "DISPLACEMENT", "BOTH"] | None
+        match method, offset:
+            case _, None:
+                mode = None
+            case "BUMP" | "BOTH" | "DISPLACEMENT", _:
+                mode = method
+            case _:
+                mode = "DISPLACEMENT"
+        return Error(report or Fault.of(Reason.ABSENT, path, member="MaterialX terminal")) if shading is offset is volume is None else Ok(_Material(shading, offset, volume, mode, report))
+
+    resolve = usd_graph()
 
     @cache
     def planned(material: object, /) -> Outcome[_Material]:
-        path = str(shade.Material.GetPath(material))
-        try:
-            roots = _terminal(shade.Material.GetSurfaceOutput(material, CONTEXT))
-            if not roots:
-                return Error(Fault.of(Reason.ABSENT, path, member="MaterialX surface output"))
-            offset = _terminal(shade.Material.GetDisplacementOutput(material, CONTEXT))
-            if volume := _terminal(shade.Material.GetVolumeOutput(material, CONTEXT)):
-                return Error(Fault.of(Reason.OUTSIDE, str(usd.Attribute.GetPath(volume[0])), member="editable MaterialX volume"))
-            match graph((*roots, *offset), shade.Material.GetPrim(material).GetStage()):
-                case (Expr(socket_type=bpy.types.NodeSocketShader) as shader,):
-                    return Ok(_Material(shader))
-                case (Expr(socket_type=bpy.types.NodeSocketShader) as shader, Expr(socket_type=bpy.types.NodeSocketVector) as relief):
-                    return Ok(_Material(shader, relief))
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, path, member="editable Blender material terminals"))
-        except (ValueError, KeyError, RuntimeError, TypeError) as cause:
-            return Error(Fault.of(Reason.OUTSIDE, path, cause, member="editable MaterialX graph"))
+        reference = shade.Material.GetPrim(material)
+        getter = {"surface": material.GetSurfaceOutput, "volume": material.GetVolumeOutput, "displacement": material.GetDisplacementOutput}
 
-    return planned
+        def read(name: str, /) -> _Value | None:
+            root = _terminal(getter[name](CONTEXT))
+            return resolve(root) if root is not None else None
+
+        return plan(str(reference.GetPath()), read, method=reference.GetCustomDataByKey("blender:displacementMethod"))
+
+    def standalone(material: Node, /) -> Outcome[_Material]:
+        resolve_mx = graph_values(material.getDocument(), translated, authored_value)
+        return plan(material.getNamePath(), lambda name: resolve_mx(port) if (port := material.getActiveInput(f"{name}shader")) is not None else None)
+
+    return planned, standalone
 
 
 def _installed(material: bpy.types.Material, plan: _Material, identity: Identity, /) -> Outcome[bpy.types.Material]:
@@ -672,7 +741,7 @@ def _installed(material: bpy.types.Material, plan: _Material, identity: Identity
             return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
         with ExitStack() as changes:
             changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
-            result = surface(material, plan.surface, identity, displacement=plan.displacement, method="DISPLACEMENT" if plan.displacement is not None else None, scope=Some(changes))
+            result = surface(material, plan.surface, identity, displacement=plan.displacement, volume=plan.volume, method=plan.method, scope=Some(changes))
             return retained(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, identity).map(lambda _: held)), changes)
 
     return tree_of(material).bind(install)
@@ -681,37 +750,44 @@ def _installed(material: bpy.types.Material, plan: _Material, identity: Identity
 def imported(path: Path, identity: Identity, /, *, material_path: str | None = None) -> Outcome[bpy.types.Material]:
     """Installs a standalone MaterialX material in an editable Blender node tree."""
 
-    def selected() -> tuple[object, ...]:
-        stage = usd.Stage.Open(str(path))
-        prims = (stage.GetPrimAtPath(material_path),) if material_path is not None else stage.Traverse()
-        return tuple(material for prim in prims if (material := shade.Material(prim)))
+    def selected() -> tuple[Node, ...]:
+        document = materialx_document(str(path.resolve()))
+        return tuple(
+            material for material in document.getMaterialNodes() if material_path is None or material_path.lstrip("/") in {material.getNamePath(), f"MaterialX/Materials/{material.getName()}"}
+        )
 
-    def install(materials: tuple[object, ...], /) -> Outcome[bpy.types.Material]:
+    def bind(plan: _Material, material: Node, /) -> Outcome[bpy.types.Material]:
+        if plan.faults:
+            return Error(plan.faults)
+        return kept_block(attempt(path, bpy.data.materials.new, material.getName()), lambda held: emptied(held).bind(lambda _: _installed(held, plan, identity)))
+
+    def install(materials: tuple[Node, ...], /) -> Outcome[bpy.types.Material]:
         match materials:
             case (material,):
-                return _planner(copy_textures=False)(material).bind(
-                    lambda plan: kept_block(
-                        attempt(path, bpy.data.materials.new, shade.Material.GetPrim(material).GetName()), lambda held: emptied(held).bind(lambda _: _installed(held, plan, identity))
-                    )
-                )
+                _, standalone = _planner(copy_textures=False)
+                return standalone(material).bind(lambda plan: bind(plan, material))
             case _:
-                return Error(Fault.of(Reason.OUTSIDE, path, tuple(map(str, map(shade.Material.GetPath, materials))), member=material_path or "one MaterialX material"))
+                return Error(Fault.of(Reason.OUTSIDE, path, tuple(material.getNamePath() for material in materials), member=material_path or "one MaterialX material"))
 
     return attempt(path, selected).bind(install)
 
 
 def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[[str, Faults | None], None]) -> type[bpy.types.USDHook]:
     """Builds a USD hook that installs editable MaterialX shaders."""
-    planned = _planner(copy_textures=copy_textures)
-    installed: dict[object, Outcome[bpy.types.Material]] = {}
+    planned, _ = _planner(copy_textures=copy_textures)
+    installed: dict[object, Outcome[_Material]] = {}
 
     def poll(_context: _MaterialImportContext, material: object, /) -> bool:
-        return planned(material).is_ok()
+        match planned(material):
+            case Ok(plan):
+                return plan.surface is not None or not shade.Material.ComputeSurfaceSource(material)[0]
+            case _:
+                return False
 
     def install(context: _MaterialImportContext, material: bpy.types.Material, source: object, /) -> bool:
         token = _LOCALIZE.set(cache(context.import_texture))
         try:
-            result = planned(source).bind(lambda plan: _installed(material, plan, identity))
+            result = planned(source).bind(lambda plan: _installed(material, plan, identity).map(lambda _: plan))
             installed[shade.Material.GetPath(source)] = result
             return result.is_ok()
         finally:
@@ -723,14 +799,16 @@ def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[
 
         def result(path: object, /) -> Faults | None:
             match installed.get(path):
-                case Ok():
-                    return None
+                case Ok(plan):
+                    return plan.faults
                 case Error(faults):
                     return faults
                 case _:
                     match planned(shade.Material(usd.Stage.GetPrimAtPath(stage, path))):
                         case Error(faults):
                             return faults
+                        case Ok(plan) if plan.faults:
+                            return plan.faults
                         case _:
                             return Fault.of(Reason.FAILED, str(path), "Blender skipped editable material installation")
 

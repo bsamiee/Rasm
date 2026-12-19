@@ -209,10 +209,12 @@ internal struct MaterialShader {
 }
 
 extension MaterialEffect.Pattern {
-    internal var film: MaterialLighting.Film? {
+    internal var layers: (film: MaterialLighting.Film?, coat: Float, metalness: Float) {
         switch self {
-        case .thinFilm(let film, _, _, _): film
-        case .paper, .timber, .stone, .concrete, .masonry, .fabric, .liquidMetal, .metalFlake, .ceramic, .terrazzo, .machined, .lit: nil
+        case .thinFilm(let film, _, _, _): (film, 0, 0)
+        case .ceramic: (nil, 1, 0)
+        case .liquidMetal, .machined: (nil, 0, 1)
+        case .paper, .timber, .stone, .concrete, .masonry, .fabric, .metalFlake, .terrazzo, .lit: (nil, 0, 0)
         }
     }
 

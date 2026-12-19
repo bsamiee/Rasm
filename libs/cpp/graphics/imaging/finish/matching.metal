@@ -3,6 +3,7 @@
 #include "graphics/imaging/finish/matching.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/hash.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/sampling.h"
 
@@ -10,7 +11,6 @@
 
 namespace {
 
-constexpr constant float2 match_r2_step = float2(0.754877666F, 0.569840291F);
 constexpr constant uint match_bins = 64U;
 constexpr constant float match_zone_centers[] = {0.14F, 0.32F, 0.50F, 0.68F, 0.86F};
 constexpr constant uint match_zones = uint(sizeof(match_zone_centers) / sizeof(match_zone_centers[0]));
@@ -149,7 +149,7 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
             });
         };
         each(0U, samples_per_thread, 1U, [&](const uint s) {
-            const float2 uv = metal::fract(0.5F + float(index * samples_per_thread + s) * match_r2_step);
+            const float2 uv = r2_sample(index * samples_per_thread + s);
             const float4 texel = image.read(metal::min(uint2(uv * float2(extent)), extent - 1U));
             const float4 straight = unpremultiply_translucent(texel);
             const uint mass = present(straight) ? uint(metal::saturate(straight.a) * match_fixed_scale + 0.5F) : 0U;

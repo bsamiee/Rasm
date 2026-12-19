@@ -4,24 +4,23 @@ from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache
 from types import MappingProxyType
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 
+from rasm.blender.data.ids.ownership import retained
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.rna.descriptors import Descriptor, Value
+from rasm.blender.nodes.expressions import lowered
+from rasm.blender.nodes.graph import OUTPUTS
+from rasm.blender.nodes.groups import grouped
+from rasm.blender.nodes.reconcile import reconciled
+from rasm.blender.nodes.stock import resolve_stocks, StockInput
+from rasm.blender.nodes.terms import Expr, math, Term, typed_mix, vector, xyz
+from rasm.blender.nodes.trees import tree_of
 from rasm.records.faults import joined, Outcome
-
-from ..data.ids.ownership import retained
-from ..data.lifecycle.identity import Identity
-from ..data.rna.descriptors import Descriptor, Value
-from ..nodes.expressions import lowered
-from ..nodes.graph import OUTPUTS
-from ..nodes.groups import grouped
-from ..nodes.reconcile import reconciled
-from ..nodes.stock import resolve_stocks, StockInput
-from ..nodes.terms import Expr, math, Scalar, Term, typed_mix, vector, xyz
-from ..nodes.trees import tree_of
 
 type ColorExpr = Annotated[Expr, bpy.types.NodeSocketColor]
 type VectorExpr = Annotated[Expr, bpy.types.NodeSocketVector]
@@ -66,13 +65,25 @@ PRINCIPLED_INPUTS: Final[Mapping[str, str | None]] = MappingProxyType({
 class ThinFilm(msgspec.Struct, frozen=True):
     """An optical film in micrometers with its own index of refraction and area weight."""
 
-    thickness_um: Scalar
-    ior: Scalar | None = None
-    weight: Scalar | None = None
+    thickness_um: Term
+    ior: Term = None
+    weight: Term = None
 
     def inputs(self, kind: Bsdf, /) -> dict[str, Term]:
         """Projects micrometers to the native closure's film thickness units."""
         return bsdf_inputs(kind, ((FILM_THICKNESS, self.thickness_um), ("Thin Film IOR", self.ior), (FILM_WEIGHT, 1.0 if self.weight is None else self.weight)))
+
+    @classmethod
+    def from_inputs(cls, kind: Bsdf, native: Mapping[str, Term], /) -> Self | None:
+        """Resolves authored film inputs from a native closure in micrometers."""
+        thickness, weight = native.get(FILM_THICKNESS), native.get(FILM_WEIGHT)
+        if thickness is None and weight is None:
+            return None
+        width = option.of_optional(thickness).default_with(lambda: stock_default(kind, FILM_THICKNESS))
+        ior = option.of_optional(native.get("Thin Film IOR")).default_with(lambda: stock_default(kind, "Thin Film IOR"))
+        if kind is bpy.types.ShaderNodeBsdfOpenPBR:
+            return cls(width, ior, unit_factor(weight) if weight is not None else stock_default(kind, FILM_WEIGHT))
+        return cls(product(width, 0.001), ior, unit_factor(weight) if weight is not None else 1.0)
 
 
 def ports(terms: Iterable[tuple[str | None, Term]], /) -> dict[str, Term]:
@@ -88,17 +99,13 @@ def bsdf_socket(kind: Bsdf, openpbr_name: str, /) -> str | None:
 def bsdf_inputs(kind: Bsdf, roles: Iterable[tuple[str | None, Term]], /) -> dict[str, Term]:
     """Projects shared roles and units using the destination closure's native inputs."""
     supplied = ports(roles)
-    native = {socket: term for role, term in supplied.items() if (socket := bsdf_socket(kind, role)) is not None}
     if kind is bpy.types.ShaderNodeBsdfOpenPBR:
-        return native
-
-    base_color = option.of_optional(supplied.get("Base Color"))
-    mapped_weight = option.of_optional(supplied.get("Specular Weight")).map(lambda weight: product(weight, 0.5))
-    thickness = option.of_optional(supplied.get(FILM_THICKNESS)).map(lambda value: product(value, 1000.0))
-    weighted_color = option.of_optional(supplied.get("Base Weight")).map(
-        lambda weight: typed_mix(bpy.types.NodeSocketColor, 1.0, base_color.default_with(lambda: stock_default(kind, "Base Color")), weight, blend="MULTIPLY")
-    )
-    return native | ports((("Base Color", weighted_color.to_optional()), ("Specular IOR Level", mapped_weight.to_optional()), (FILM_THICKNESS, thickness.to_optional())))
+        return supplied
+    if (weight := supplied.get("Base Weight")) is not None:
+        color = option.of_optional(supplied.get("Base Color")).default_with(lambda: stock_default(kind, "Base Color"))
+        supplied = supplied | {"Base Color": typed_mix(bpy.types.NodeSocketColor, 1.0, color, weight, blend="MULTIPLY")}
+    scale = {FILM_THICKNESS: 1000.0, "Specular Weight": 0.5}
+    return ports((bsdf_socket(kind, role), product(term, scale.get(role, 1.0))) for role, term in supplied.items())
 
 
 @cache
@@ -114,20 +121,28 @@ def stock_default(kind: Bsdf, name: str, /) -> Value:
 
 def mix_shader(factor: Term, uncovered: Expr, covered: Expr, /) -> Expr:
     """Mixes two complete surface closures by lateral area fraction."""
-    return (
-        (uncovered, covered)[int(factor >= 1.0)]
-        if isinstance(factor, int | float) and (factor <= 0.0 or factor >= 1.0)
-        else Expr.of(bpy.types.ShaderNodeMixShader, factor, uncovered, covered, socket_type=bpy.types.NodeSocketShader)
-    )
+    match factor:
+        case int() | float() if factor <= 0.0:
+            return uncovered
+        case int() | float() if factor >= 1.0:
+            return covered
+        case _:
+            return Expr.of(bpy.types.ShaderNodeMixShader, factor, uncovered, covered, socket_type=bpy.types.NodeSocketShader)
 
 
 def product(first: Term, second: Term, /) -> Term:
     """Multiplies scalar terms and folds literal identities."""
-    if first == 0.0 or second == 0.0:
-        return 0.0
-    if first == 1.0 or second == 1.0:
-        return first if second == 1.0 else second
-    return first * second if isinstance(first, int | float) and isinstance(second, int | float) else math("MULTIPLY", first, second)
+    match first, second:
+        case (0.0, _) | (_, 0.0 | None):
+            return 0.0
+        case 1.0, _:
+            return second
+        case _, 1.0:
+            return first
+        case ((int() | float()), (int() | float())):
+            return first * second
+        case _:
+            return math("MULTIPLY", first, second)
 
 
 def unit_factor(value: Term, /) -> Expr | float:
@@ -140,11 +155,16 @@ def _shader(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], native: Mapping
 
 
 def _film_area(kind: Bsdf | type[bpy.types.ShaderNodeBsdfMetallic], supplied: dict[str, Term], /, **members: Value) -> Expr:
-    weight = supplied.pop(FILM_WEIGHT, 1.0)
-    if weight == 0.0 or supplied.get(FILM_THICKNESS, 0.0) == 0.0:
-        return _shader(kind, supplied | {FILM_THICKNESS: 0.0}, **members)
-    film = _shader(kind, supplied, **members)
-    return film if weight == 1.0 else mix_shader(unit_factor(weight), _shader(kind, supplied | {FILM_THICKNESS: 0.0}, **members), film)
+    native = {name: term for name, term in supplied.items() if name != FILM_WEIGHT}
+    bare = native | {FILM_THICKNESS: 0.0}
+    weight = unit_factor(supplied.get(FILM_WEIGHT, 1.0))
+    match weight, native.get(FILM_THICKNESS):
+        case (0.0, _) | (_, 0.0):
+            return _shader(kind, bare, **members)
+        case 1.0, _:
+            return _shader(kind, native, **members)
+        case _:
+            return mix_shader(weight, _shader(kind, bare, **members), _shader(kind, native, **members))
 
 
 def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdfPrincipled, coverage: Term | None = None, film: ThinFilm | None = None) -> Expr:
@@ -172,7 +192,7 @@ def conductor_bsdf(
         (FILM_WEIGHT, film_weight),
     ))
     kind = bpy.types.ShaderNodeBsdfMetallic
-    shader = _film_area(kind, native, fresnel_type="PHYSICAL_CONDUCTOR") if thickness is not None or film_weight is not None else _shader(kind, native, fresnel_type="PHYSICAL_CONDUCTOR")
+    shader = _film_area(kind, native, fresnel_type="PHYSICAL_CONDUCTOR")
     return shader if opacity == 1.0 else mix_shader(opacity, Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader), shader)
 
 

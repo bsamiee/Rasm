@@ -114,5 +114,10 @@ static inline auto unit_draws(const metal::vec<uint, Lanes> words) -> metal::vec
 
 static inline auto unit_draws(const int4 cell, const uint field) -> float4 { return unit_draws(hashed(cell, field)); }
 
+static inline auto r2_sample(const uint index, const uint2 rotation = uint2(1U << 31U)) -> float2 {
+    constexpr uint2 step(3242174889U, 2447445414U);
+    return unit_draws(rotation + index * step);
+}
+
 [[gnu::always_inline]] static inline auto normal_draws(const int4 cell, const uint field) -> float4 { return normal_quantile(unit_draws(cell, field)); }
 #endif

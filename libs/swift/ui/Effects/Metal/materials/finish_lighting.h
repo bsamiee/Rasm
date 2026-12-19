@@ -8,24 +8,11 @@
 #include "graphics/shading/color.h"
 #include "materials/scattering.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Illuminated_field {
-    shader_surface_finish finish;
-    const device uchar* payload;
-
-    auto studio() const -> const device shader_finish_studio& { return *reinterpret_cast<const device shader_finish_studio*>(payload); }
-
-    auto lights() const -> const device shader_finish_light* { return reinterpret_cast<const device shader_finish_light*>(step_after<shader_finish_studio>(payload)); }
-
-    auto material(const bool lit = true) const -> Material_field { return {finish, lit ? reinterpret_cast<const device uchar*>(lights() + studio().lights) : payload}; }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pattern>
 static inline auto analytic_height(const Pattern) -> bool {
-    return false;
+    return metal::is_same_v<Pattern, Fabric> || metal::is_same_v<Pattern, Paper>;
 }
 
 template <typename Pattern, typename Sample>
@@ -46,45 +33,21 @@ static inline auto layered_material(const float4 source, const float3 color, con
     return source.a * metal::mix(float4(source.rgb, 1.0F), premultiply(float4(color, coverage)), opacity);
 }
 
-static inline auto finish_color(const Surface_material sample, const Surface_relief relief, const Illuminated_field field, const float2 orientation) -> float3 {
-    const shader_surface_finish finish = field.finish;
-    const float2 moment = orientation * (finish.anisotropy * sample.anisotropy_weight);
-    const auto size = metal::length(moment);
-    const float2 axis = metal::select(float2(moment.y, size - moment.x), float2(size + moment.x, moment.y), moment.x >= 0.0F);
-    const float3 tangent = relief.frame * float3(safe_normalize(axis), 0.0F);
-    const auto frame = [&](const float3 normal) {
-        return metal::length_squared(metal::cross(normal, tangent)) > FLT_EPSILON ? openpbr::openpbr_make_basis(normal, tangent, 1.0F) : openpbr::openpbr_make_basis(normal);
-    };
-    const float aspect = 1.0F - 0.9F * metal::saturate(size);
-    const float alpha = sample.roughness * sample.roughness;
-    const float2 width = metal::min(alpha * alpha * float2(1.0F / aspect, aspect), 1.0F);
-    const float root = metal::sqrt(metal::saturate(finish.dielectric_f0));
-    const float index = safe_div(1.0F + root, 1.0F - root, FLT_MAX);
-    const device auto& studio = field.studio();
-    auto inputs = openpbr::openpbr_make_default_resolved_inputs();
-    inputs.base_color = sample.color.rgb;
-    inputs.base_metalness = sample.metalness;
-    inputs.base_diffuse_roughness = finish.diffuse_roughness;
-    inputs.specular_ior = finish.film.strength > 0.0F ? finish.film.substrate_index : index;
-    inputs.specular_roughness = metal::sqrt(metal::sqrt(0.5F * (width.x + width.y)));
-    inputs.specular_roughness_anisotropy = 1.0F - metal::sqrt(safe_div(width.y, width.x, 1.0F));
-    inputs.coat_weight = sample.coat_weight;
-    inputs.coat_roughness = sample.coat_roughness;
-    inputs.coat_ior = finish.coat_ior;
-    inputs.coat_darkening = finish.coat_darkening;
-    inputs.fuzz_weight = sample.sheen;
-    inputs.thin_film_weight = finish.film.strength;
-    inputs.thin_film_ior = finish.film.refractive_index;
-    inputs.thin_film_thickness = finish.film.thickness;
-    inputs.geometry_basis = frame(relief.substrate);
-    inputs.geometry_coat_basis = frame(relief.coat);
-    const auto lobes = openpbr::openpbr_prepare(inputs, float3(1.0F), openpbr::OpenPBR_BaseRgbWavelengths_nm, 1.0F, studio.view.xyz);
-    return studio_radiance(studio, lobes, field.lights());
+template <typename Pattern>
+static inline auto sampled_material(const Pattern pattern, const Material_field field, const Surface_location at, const float4 source) -> Surface_material {
+    return pattern(field, at, source);
 }
 
+static inline auto sampled_material(const Fabric pattern, const Material_field field, const Surface_location at, const float4) -> Fabric::Yarns { return pattern.evaluate(field, at); }
+
+static inline auto surface_of(const Surface_material sample) -> Surface_material { return sample; }
+
+static inline auto surface_of(const Fabric::Yarns yarns) -> Surface_material { return yarns.surface; }
+
 template <typename Pattern>
-static inline auto pattern_color(const Pattern pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const metal::float3x3 axes) -> float3 {
-    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, axes));
+static inline auto pattern_color(const Pattern pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location)
+    -> float3 {
+    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, surface_axes(at)));
 }
 
 template <typename Illuminate>
@@ -93,13 +56,16 @@ static inline auto mixture_color(const float2 coverage, const Illuminate illumin
     return safe_div(term(0U) + term(1U), float3(coverage.x + coverage.y));
 }
 
-static inline auto pattern_color(const Metal_flake pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const metal::float3x3 axes) -> float3 {
+static inline auto pattern_color(
+    const Metal_flake pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location) -> float3 {
     const float coverage = surface.features.x;
-    const float4 particle = metal::mix(pattern.record.dark, pattern.record.light, surface.features.z);
+    const float4 particle = unpremultiply(metal::mix(premultiply(pattern.record.dark), premultiply(pattern.record.light), surface.features.z));
+    const auto axes = surface_axes(at);
     const float4 binder_color = pattern.record.binder;
     return mixture_color(float2((1.0F - coverage) * binder_color.a, coverage * particle.a), [&](const uint i) {
         const auto binder = [&] {
-            const auto sample = field.material().built(binder_color, 0.0F, field.finish.roughness);
+            auto sample = field.material().built(binder_color, 0.0F, field.finish.roughness);
+            sample.metalness = 0.0F;
             return finish_color(sample, {relief.frame, relief.frame[2], relief.coat}, field, chart_moment(sample.orientation, axes));
         };
         const auto flake = [&] {
@@ -112,23 +78,21 @@ static inline auto pattern_color(const Metal_flake pattern, const Surface_materi
     });
 }
 
-static inline auto pattern_color(const Fabric pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const metal::float3x3 axes) -> float3 {
-    const float2 areas = surface.features.yz;
-    const float2 visible = areas * float2(pattern.record.warp.a, pattern.record.weft.a);
-    const float3 undyed = metal::mix(pattern.record.weft.rgb, pattern.record.warp.rgb, safe_div(visible.x, visible.x + visible.y));
-    const float3 dye = safe_div(surface.color.rgb, undyed, float3(1.0F));
-    const float2 twist = surface.orientation - float2(safe_div(areas.y - areas.x, areas.x + areas.y), 0.0F);
-    const auto yarn = [&](const uint i) {
-        const bool vertical = i == 0U;
-        const float4 color = vertical ? pattern.record.warp : pattern.record.weft;
-        const float2 tangent = safe_normalize(float2(vertical ? -1.0F : 1.0F, 0.0F) + twist);
-        const auto sample = field.material().built(float4(color.rgb * dye, color.a), surface.height, surface.roughness, surface.features, tangent, surface.anisotropy_weight);
-        return finish_color(sample, relief, field, chart_moment(tangent, axes));
-    };
-    return mixture_color(visible, yarn);
+static inline auto pattern_color(
+    const Fabric pattern, const Fabric::Yarns yarns, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location geometry) -> float3 {
+    const metal::array<float4, 2> fibers{pattern.record.warp, pattern.record.weft};
+    const auto axes = surface_axes(at);
+    return mixture_color(yarns.areas * float2(fibers[0].a, fibers[1].a), [&](const uint i) {
+        const float4 color = fibers[i] * float4(float3(yarns.dye[i]), 1.0F);
+        const float2 rise = field.finish.relief_strength * at.differential(float3(yarns.slope[int(i)], 0.0F));
+        const auto shape = surface_relief(geometry, relief.frame, metal::float2x2(rise, rise));
+        const auto fiber = field.material().built(color, yarns.surface.height, yarns.roughness[i]);
+        return finish_color(fiber, shape, field, chart_moment(yarns.orientation[int(i)], axes));
+    });
 }
 
-static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const Surface_relief, const Illuminated_field field, const metal::float3x3) -> float3 {
+static inline auto pattern_color(const Thin_film pattern, const Surface_material surface, const Surface_relief, const Illuminated_field field, const Surface_location, const Surface_location)
+    -> float3 {
     const shader_finish_film film = field.finish.film;
     return film_color(surface.color.rgb, pattern.record.cosine, {surface.features.x, film.refractive_index, film.substrate_index, film.strength});
 }

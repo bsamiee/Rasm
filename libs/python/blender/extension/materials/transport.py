@@ -1,58 +1,125 @@
 """Conservative film and solute transport on a mesh."""
 
-from collections.abc import Mapping
-from enum import auto, StrEnum
+from collections.abc import Callable, Mapping
 from functools import reduce
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TYPE_CHECKING
 
 import bpy
 from msgspec import Meta
 
-from ..nodes.groups import grouped
-from ..nodes.matrices import composed, inverted, transform, transformed
-from ..nodes.sampling import at_index, column, POSITION, stored, STORED_ATTRIBUTES
-from ..nodes.terms import boolean_math, capture, compare, Expr, float_to_int, integer_math, math, repeat_zone, Scalar, switched, Term, vector, xyz
+from rasm.blender.nodes.groups import grouped
+from rasm.blender.nodes.matrices import composed, inverted, transform, transformed
+from rasm.blender.nodes.sampling import at_index, column, POSITION, stored, STORED_ATTRIBUTES
+from rasm.blender.nodes.terms import boolean_math, capture, compare, Expr, float_to_int, integer_math, math, repeat_zone, Scalar, simulation_zone, switched, Term, vector, xyz
+from rasm.blender.nodes.zones import SocketItem
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 
 def positive(value: Scalar) -> Expr:
     return math("MAXIMUM", value, 0.0)
 
 
-class TransportField(StrEnum):
-    """Suffixes of the face and edge attributes published by transport."""
-
-    FILM = auto()
-    PINNED = auto()
-    ABSORBED = auto()
-    PORE_WATER = auto()
-    DISSOLVED = auto()
-    RESIDUE = auto()
-    PORE_SOLUTE = auto()
-    CONTACT = auto()
-    DIRECTION = auto()
-    VELOCITY = auto()
-    RELEASE = auto()
-    RELEASE_SOLUTE = auto()
-    RELEASE_VELOCITY = auto()
-    RELEASE_VOLUME = auto()
-    RELEASED_SOLUTE = auto()
-
-
-def prefixed(prefix: Term, suffix: TransportField, /) -> Expr:
+def prefixed(prefix: Term, suffix: str, /) -> Expr:
     string = bpy.types.NodeSocketString
-    word = Expr(kind=bpy.types.FunctionNodeInputString, members={"string": suffix.value}, socket="String", socket_type=string)
+    word = Expr(kind=bpy.types.FunctionNodeInputString, members={"string": suffix}, socket="String", socket_type=string)
     return Expr(kind=bpy.types.GeometryNodeStringJoin, inputs=(("Delimiter", "_"), ("Strings", prefix), ("Strings", word)), socket="String", socket_type=string)
 
 
-def published(geometry: Expr, prefix: Term, fields: Mapping[TransportField, Expr], /, *, domain: Literal["FACE", "EDGE"]) -> Expr:
+def published(geometry: Expr, prefix: Term, fields: Mapping[str, Expr], /, *, domain: "rna_enums.AttributeDomainItems") -> Expr:
     return reduce(lambda mesh, field: stored(mesh, prefixed(prefix, field[0]), field[1], domain=domain), fields.items(), geometry)
+
+
+def selected(geometry: Expr, selection: Term, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
+    return Expr.of(bpy.types.GeometryNodeSeparateGeometry, geometry, selection, members={"domain": domain}, socket_type=bpy.types.NodeSocketGeometry)
+
+
+def points(mesh: Expr, *, selection: Term = True, mode: Literal["VERTICES", "EDGES", "FACES"] = "VERTICES") -> Expr:
+    return Expr.of(bpy.types.GeometryNodeMeshToPoints, mesh, selection, POSITION, 0.0, members={"mode": mode}, socket_type=bpy.types.NodeSocketGeometry)
+
+
+def mesh_count(mesh: Term, domain: Literal["FACE", "EDGE"], /) -> Expr:
+    return Expr.of(bpy.types.GeometryNodeAttributeDomainSize, mesh, members={"component": "MESH"}, socket=f"{domain.title()} Count", socket_type=bpy.types.NodeSocketInt)
+
+
+def together(*geometries: Expr) -> Expr:
+    return Expr(kind=bpy.types.GeometryNodeJoinGeometry, inputs=tuple(("Geometry", geometry) for geometry in geometries), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
+
+
+def sampled_index(geometry: Expr, field: Expr, index: Expr, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
+    return Expr.of(bpy.types.GeometryNodeSampleIndex, geometry, field, index, members={"data_type": STORED_ATTRIBUTES[field.socket_type][0], "domain": domain}, socket_type=field.socket_type)
+
+
+def grouped_sum(value: Expr, group: Expr, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
+    return Expr.of(bpy.types.GeometryNodeAccumulateField, value, group, members={"data_type": STORED_ATTRIBUTES[value.socket_type][0], "domain": domain}, socket="Total", socket_type=value.socket_type)
+
+
+def face_of(corner: Expr) -> Expr:
+    return Expr.of(bpy.types.GeometryNodeFaceOfCorner, corner, socket="Face Index", socket_type=bpy.types.NodeSocketInt)
+
+
+def edge_faces(chart: Term) -> tuple[Expr, Expr, Expr, Expr, Expr, Expr]:
+    first, second = (Expr(kind=bpy.types.GeometryNodeCornersOfEdge, inputs=(("Sort Index", order),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt) for order in (0, 1))
+    left, right = face_of(first), face_of(second)
+    count = first.at("Total", bpy.types.NodeSocketInt)
+    same_chart = compare("EQUAL", at_index(chart, "FACE", left), at_index(chart, "FACE", right))
+    shared = boolean_math("AND", compare("EQUAL", count, 2), boolean_math("AND", compare("NOT_EQUAL", left, right), same_chart))
+    return first, second, left, right, shared, compare("EQUAL", count, 1)
+
+
+def on_corner(value: Expr) -> Expr:
+    edge = Expr.of(bpy.types.GeometryNodeEdgesOfCorner, socket="Next Edge Index", socket_type=bpy.types.NodeSocketInt)
+    return at_index(value, "EDGE", edge)
+
+
+def face_sum(value: Expr) -> Expr:
+    face = face_of(Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt))
+    corner = Expr(kind=bpy.types.GeometryNodeCornersOfFace, inputs=(("Sort Index", 0),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt)
+    return at_index(grouped_sum(value, face, "CORNER"), "CORNER", corner)
+
+
+def face_delivery(mesh: Expr, records: Expr, destination: Expr, value: Expr) -> Expr:
+    index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt)
+    faces = Expr.of(bpy.types.GeometryNodePoints, mesh_count(mesh, "FACE"), socket_type=bpy.types.NodeSocketGeometry)
+    sites, owner = capture(faces, "POINT", {"Face": index, "Owner": compare("GREATER_EQUAL", index, 0)})
+    arrivals, arrival = capture(records, "POINT", {"Face": destination, "Value": value})
+    group = integer_math("ADD", owner["Face"], arrival["Face"])
+    merged, sums = capture(together(sites, arrivals), "POINT", {"Total": grouped_sum(arrival["Value"], group, "POINT")})
+    return sampled_index(selected(merged, owner["Owner"]), sums["Total"], index)
+
+
+def packet_cloud(geometry: Expr, prefix: Term, selection: Expr) -> Expr:
+    cloud = Expr.of(bpy.types.GeometryNodeSeparateComponents, geometry, socket="Point Cloud", socket_type=bpy.types.NodeSocketGeometry)
+    present = boolean_math("AND", compare("NOT_EQUAL", prefix, ""), packet(prefix, "mass")["X"] > 0.0)
+    return selected(cloud, boolean_math("AND", present, selection))
+
+
+def packet(prefix: Term, field: str, socket: type[bpy.types.NodeSocket] = bpy.types.NodeSocketVector) -> Expr:
+    return column(prefixed(prefix, field), socket)
+
+
+def simulate(geometry: Expr, advance: Callable[[Expr, Expr, Expr], Expr], /, *, start_time: Scalar = 0.0) -> Expr:
+    """Cache a transport advance over Blender's frame intervals.
+
+    The callback takes the previously evaluated mesh, the start time in
+    seconds and Blender's Delta Time. Pass those into transport as
+    initial_geometry, start_time and the wet or dry interval. Evaluate supply
+    and first-contact events on the current pose in the callback. The mesh
+    must retain face order, or the callback must remap the carried fields.
+
+    Returns:
+        Geometry at the current simulation time with the updated transport state.
+    """
+    state = ((SocketItem.of("Geometry", bpy.types.NodeSocketGeometry), geometry), (SocketItem.of("Time", bpy.types.NodeSocketFloat), start_time))
+    return simulation_zone(state, lambda elapsed, held: {"Geometry": advance(held["Geometry"], held["Time"], elapsed), "Time": held["Time"] + elapsed})["Geometry"]
 
 
 @grouped(
     kind=bpy.types.GeometryNodeTree,
     members={"is_modifier": True},
     panels={
-        "exposure": ("initial_attribute", "wet_time", "dry_time", "time_step", "evaporation"),
+        "exposure": ("initial_attribute", "initial_geometry", "events_attribute", "release_events", "start_time", "wet_time", "dry_time", "time_step", "evaporation"),
         "flow": ("gravity", "meters_per_unit", "viscosity", "permeability", "edge_conductivity", "chart", "outlet"),
         "wetting": ("surface_tension", "wetting_depth", "wetting_affinity", "contact_hysteresis", "pinning_depth"),
         "pores": ("pore_capacity", "sorptivity", "uptake_rate", "pore_drying"),
@@ -65,6 +132,10 @@ def transport(
     *,
     attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix for the film, pore, deposit and discharge attributes.")] = "water",
     initial_attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix of an earlier exposure to continue. Empty starts with dry stock.")] = "",
+    initial_geometry: Annotated[Expr | None, bpy.types.NodeSocketGeometry, Meta(description="Previous exposure mesh with the same face order. Empty reads the input mesh.")] = None,
+    events_attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix of first-contact packets from Runoff on this face topology.")] = "",
+    release_events: Annotated[bool | Expr, bpy.types.NodeSocketBool, Meta(description="Publish dated outlet packets for first-contact relay.")] = False,
+    start_time: Annotated[Scalar, Meta(description="Exposure interval start in seconds on the packet timeline.")] = 0.0,
     wet_time: Annotated[Scalar, Meta(description="Seconds of continuous supply.")] = 1.0,
     dry_time: Annotated[Scalar, Meta(description="Seconds after supply ends.")] = 0.0,
     time_step: Annotated[Scalar, Meta(description="Maximum step length in seconds. Zero suspends transport.")] = 1.0 / 24.0,
@@ -104,7 +175,10 @@ def transport(
         and local flow direction. Edge release and release_solute are cubic
         meters and kilograms per second, release_velocity is in world meters
         per second, and the interval's release_volume and released_solute are
-        cubic meters and kilograms.
+        cubic meters and kilograms. Received water, solute and evaporation
+        record the interval's exchanges per square meter. When enabled,
+        outlet packets carry launch velocity, interval start and duration,
+        water volume and solute mass on the geometry's point cloud.
     """
     integer, direction, matrix = bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketMatrix
     owner = Expr.of(bpy.types.GeometryNodeSelfObject, socket_type=bpy.types.NodeSocketObject)
@@ -121,21 +195,12 @@ def transport(
     center = transformed(POSITION, frame, kind=bpy.types.FunctionNodeTransformDirection)
     mesh, face = capture(geometry, "FACE", {"Area": area, "Normal": normal, "Pressure": pressure, "Center": center})
 
-    def face_of(corner: Expr) -> Expr:
-        return Expr.of(bpy.types.GeometryNodeFaceOfCorner, corner, socket="Face Index", socket_type=integer)
-
-    first, second = (Expr(kind=bpy.types.GeometryNodeCornersOfEdge, inputs=(("Sort Index", order),), socket="Corner Index", socket_type=integer) for order in (0, 1))
-    count = first.at("Total", integer)
-    left, right = face_of(first), face_of(second)
+    first, second, left, right, shared, release = edge_faces(chart)
 
     def sides(value: Term) -> tuple[Expr, Expr]:
         return at_index(value, "FACE", left), at_index(value, "FACE", right)
 
     left_area, right_area = sides(face["Area"])
-    left_chart, right_chart = sides(chart)
-    pair = boolean_math("AND", compare("EQUAL", count, 2), compare("NOT_EQUAL", left, right))
-    shared = boolean_math("AND", pair, compare("EQUAL", left_chart, right_chart))
-    release = compare("EQUAL", count, 1)
     joined = shared * positive(edge_conductivity)
     opening = joined + release * positive(outlet)
 
@@ -183,38 +248,27 @@ def transport(
     left, right, shared, release = (edge[name] for name in ("Left", "Right", "Shared", "Outlet"))
 
     index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=integer)
-    corner_face = face_of(index)
-    corner_edge = Expr.of(bpy.types.GeometryNodeEdgesOfCorner, socket="Next Edge Index", socket_type=integer)
-    face_corner = Expr(kind=bpy.types.GeometryNodeCornersOfFace, inputs=(("Sort Index", 0),), socket="Corner Index", socket_type=integer)
-
-    def incident(value: Expr) -> Expr:
-        return at_index(value, "EDGE", corner_edge)
-
-    orientation = switched(compare("EQUAL", corner_face, incident(left)), -1.0, 1.0)
-    lever = incident(edge["Midpoint"]) - face["Center"]
+    orientation = switched(compare("EQUAL", face_of(index), on_corner(left)), -1.0, 1.0)
+    lever = on_corner(edge["Midpoint"]) - face["Center"]
     tangent_lever = lever - vector("PROJECT", lever, face["Normal"])
-
-    def total(value: Expr) -> Expr:
-        corners = Expr(
-            kind=bpy.types.GeometryNodeAccumulateField,
-            inputs=(("Value", value), ("Group Index", corner_face)),
-            members={"domain": "CORNER", "data_type": STORED_ATTRIBUTES[value.socket_type][0]},
-            socket="Total",
-            socket_type=value.socket_type,
-        )
-        return at_index(corners, "CORNER", face_corner)
 
     cell_area = face["Area"]
     storage = cell_area * positive(pore_capacity)
     pinned = cell_area * positive(pinning_depth)
     tension, texture = positive(surface_tension), positive(wetting_depth)
     affinity = math("MAXIMUM", -1.0, math("MINIMUM", wetting_affinity, 1.0))
-    mesh, capillary = capture(mesh, "FACE", {"Damping": total(incident(edge["Coupling"])) / cell_area, "Curvature": total(incident(edge["Curvature"])) / cell_area})
+    mesh, capillary = capture(mesh, "FACE", {"Damping": face_sum(on_corner(edge["Coupling"])) / cell_area, "Curvature": face_sum(on_corner(edge["Curvature"])) / cell_area})
     soluble = positive(solubility)
     supply_rate = positive(supply) * cell_area
     drying, uptake, dissolution = (positive(rate) for rate in (pore_drying, uptake_rate, dissolution_rate))
     exposure, rest, step_size = (positive(interval) for interval in (wet_time, dry_time, time_step))
     wet_steps, dry_steps = (float_to_int(interval / step_size, rounding_mode="CEILING") for interval in (exposure, rest))
+    has_events = compare("NOT_EQUAL", events_attribute, "")
+    interval, mass = (packet(events_attribute, field) for field in ("interval", "mass"))
+    destination = packet(events_attribute, "face", integer)
+    landed = compare("GREATER_EQUAL", destination, 0)
+    arrivals = packet_cloud(geometry, events_attribute, landed)
+    empty = points(mesh, selection=False)
 
     def fraction(rate: Expr, elapsed: Expr) -> Expr:
         return 1.0 - math("EXPONENT", -elapsed * rate)
@@ -225,8 +279,12 @@ def transport(
     def step(iteration: Expr, held: Mapping[str, Expr]) -> Mapping[str, Expr]:
         wet = compare("LESS_THAN", iteration, wet_steps)
         elapsed = switched(wet, rest / dry_steps, exposure / wet_steps)
-        incoming = 0.5 * supply_rate * elapsed * wet
-        incoming_salt = incoming * positive(concentration)
+        begin = start_time + switched(wet, exposure + (iteration - wet_steps) * elapsed, iteration * elapsed)
+        overlap = positive(math("MINIMUM", begin + elapsed, interval["X"] + interval["Y"]) - math("MAXIMUM", begin, interval["X"]))
+        delivered = switched(has_events, xyz(), face_delivery(mesh, arrivals, destination, vector("SCALE", mass, overlap / interval["Y"])))
+        continuous = supply_rate * elapsed * wet
+        incoming = 0.5 * (continuous + delivered["X"])
+        incoming_salt = 0.5 * (continuous * positive(concentration) + delivered["Y"])
         state, salts = held["State"], held["Solutes"]
         volume = state["X"] + incoming
         depth = volume / cell_area
@@ -237,7 +295,7 @@ def transport(
         mobile_salt = dissolved + redissolved
 
         left_depth, right_depth = sides(depth)
-        laplacian = total(orientation * incident(edge["Coupling"] * (right_depth - left_depth))) / cell_area
+        laplacian = face_sum(orientation * on_corner(edge["Coupling"] * (right_depth - left_depth))) / cell_area
         adhesion = affinity * texture / (depth + texture) ** 2.0
         potential = depth * face["Pressure"] + tension * (capillary["Curvature"] - laplacian - adhesion)
         head_left, head_right = sides(potential)
@@ -260,20 +318,20 @@ def transport(
         left_slope, right_slope = sides((face["Pressure"] + capillary_bound) / cell_area)
         stiffness = mobility * (left_slope + shared * right_slope) + 3.0 * abs(demand) / (depth_at_crest * donor_area)
         work, requested = capture(held["Geometry"], "EDGE", {"Demand": demand, "Stiffness": stiffness, "Depth": depth_at_crest})
-        left_damping, right_damping = sides(total(incident(requested["Stiffness"])))
-        rate = requested["Demand"] / (1.0 + elapsed * math("MAXIMUM", left_damping, right_damping))
+        left_damping, right_damping = sides(face_sum(on_corner(requested["Stiffness"])))
+        rate = requested["Demand"] / (1.0 + elapsed * math("MAXIMUM", left_damping, shared * right_damping))
         work, limited = capture(work, "EDGE", {"Rate": rate})
         rate = limited["Rate"]
-        outgoing = total(positive(orientation * incident(rate)))
+        outgoing = face_sum(positive(orientation * on_corner(rate)))
         budget = math("MINIMUM", 1.0, at_index(mobile_volume, "FACE", donor) / at_index(elapsed * outgoing, "FACE", donor))
         flux = rate * budget
         discharge = xyz(flux, flux * at_index(mobile_salt / volume, "FACE", donor))
         work, transferred = capture(work, "EDGE", {"Discharge": discharge})
         discharge = transferred["Discharge"]
-        advected = vector("SCALE", incident(discharge), orientation)
-        net = total(advected)
+        advected = vector("SCALE", on_corner(discharge), orientation)
+        net = face_sum(advected)
         remaining = positive(volume - elapsed * net["X"] + incoming)
-        velocity = total(vector("SCALE", tangent_lever, advected["X"])) / math("MAXIMUM", volume, remaining)
+        velocity = face_sum(vector("SCALE", tangent_lever, advected["X"])) / math("MAXIMUM", volume, remaining)
         contact_time = elapsed * 0.5 * (wetted(depth) + wetted(remaining / cell_area))
         pore_loss = fraction(drying, elapsed - contact_time)
         absorbed = state["Y"] * (1.0 - pore_loss)
@@ -291,67 +349,89 @@ def transport(
         crystals = salts["X"] - redissolved + (offered - dissolved) + (solute - to_pores - in_solution) + drained_salt
 
         surface, updated = capture(
-            work, "FACE", {"State": xyz(film, absorbed + pore_fill, in_solution), "Solutes": xyz(crystals, salts["Y"] - drained_salt + to_pores, salts["Z"] + contact_time), "Velocity": velocity}
+            work,
+            "FACE",
+            {
+                "State": xyz(film, absorbed + pore_fill, in_solution),
+                "Solutes": xyz(crystals, salts["Y"] - drained_salt + to_pores, salts["Z"] + contact_time),
+                "Velocity": velocity,
+                "Exchange": held["Exchange"] + xyz(2.0 * incoming, 2.0 * incoming_salt, remaining - pore_fill - film + state["Y"] - absorbed),
+            },
         )
         released = vector("SCALE", discharge, release)
         normal_speed = released["X"] / (edge["Length"] * requested["Depth"])
         along_edge = vector("PROJECT", at_index(updated["Velocity"], "FACE", left), edge["Axis"])
         launch = vector("SCALE", edge["Launch"], normal_speed) + vector("SCALE", along_edge, normal_speed > 0.0)
         surface, outputs = capture(surface, "EDGE", {"Release": released, "Released": held["Released"] + released * elapsed, "Launch": launch})
-        return {"Geometry": surface, **updated, **outputs}
+        positions = sampled_index(surface, POSITION, index, domain="EDGE")
+        parcels = Expr.of(bpy.types.GeometryNodePoints, mesh_count(surface, "EDGE"), positions, 0.0, socket_type=bpy.types.NodeSocketGeometry)
+        mass = sampled_index(surface, outputs["Release"], index, domain="EDGE") * elapsed
+        launch = sampled_index(surface, outputs["Launch"], index, domain="EDGE")
+        parcels, parcel = capture(parcels, "POINT", {"Mass": mass, "Launch": launch})
+        history = published(
+            selected(parcels, parcel["Mass"]["X"] > 0.0),
+            attribute,
+            {"face": integer_math("SUBTRACT", 0, 3), "mass": parcel["Mass"], "launch": parcel["Launch"], "interval": xyz(begin, elapsed)},
+            domain="POINT",
+        )
+        return {"Geometry": surface, **updated, **outputs, "Events": switched(release_events, empty, together(held["Events"], history))}
 
     continuing = compare("NOT_EQUAL", initial_attribute, "")
+    supplied = mesh_count(initial_geometry, "FACE")
+    previous = switched(supplied > 0.0, geometry, initial_geometry)
 
-    def read(field: TransportField) -> Expr:
-        return switched(continuing, 0.0, positive(column(prefixed(initial_attribute, field))))
+    def previous_field(field: Expr) -> Expr:
+        return sampled_index(previous, field, index, domain="FACE")
 
-    saved_pores = read(TransportField.PORE_WATER) * cell_area
-    saved_salt = read(TransportField.PORE_SOLUTE) * cell_area
+    def read(field: str) -> Expr:
+        return switched(continuing, 0.0, positive(previous_field(packet(initial_attribute, field, bpy.types.NodeSocketFloat))))
+
+    prior_area = packet(initial_attribute, "area", bpy.types.NodeSocketFloat)
+    original_area = switched(previous_field(prior_area.at("Exists", bpy.types.NodeSocketBool)), cell_area, previous_field(prior_area))
+    saved_pores = read("pore_water") * original_area
+    saved_salt = read("pore_solute") * original_area
     initial_pores = math("MINIMUM", saved_pores, storage)
     initial_salt = saved_salt * (initial_pores / saved_pores)
     mesh, starting = capture(
         mesh,
         "FACE",
         {
-            "State": xyz(read(TransportField.FILM) * cell_area + saved_pores - initial_pores, initial_pores, read(TransportField.DISSOLVED) * cell_area + saved_salt - initial_salt),
-            "Solutes": xyz(read(TransportField.RESIDUE) * cell_area, initial_salt, read(TransportField.CONTACT)),
+            "State": xyz(read("film") * original_area + saved_pores - initial_pores, initial_pores, read("dissolved") * original_area + saved_salt - initial_salt),
+            "Solutes": xyz(read("residue") * original_area, initial_salt, read("contact")),
         },
     )
-    initial = {"Geometry": mesh, **starting, **dict.fromkeys(("Velocity", "Release", "Released", "Launch"), xyz())}
+    initial = {"Geometry": mesh, **starting, **dict.fromkeys(("Velocity", "Exchange", "Release", "Released", "Launch"), xyz()), "Events": empty}
     iterations = integer_math("ADD", wet_steps, dry_steps)
     result = repeat_zone(iterations, tuple((name, term.socket_type, term) for name, term in initial.items()), step)
     state, salts, velocity = (result[name] for name in ("State", "Solutes", "Velocity"))
+    exchanges = result["Exchange"] / cell_area
     local = transformed(velocity, inverse, kind=bpy.types.FunctionNodeTransformDirection)
     fields = published(
         result["Geometry"],
         attribute,
         {
-            TransportField.FILM: state["X"] / cell_area,
-            TransportField.PINNED: math("MINIMUM", state["X"], pinned) / cell_area,
-            TransportField.ABSORBED: state["Y"] / storage,
-            TransportField.PORE_WATER: state["Y"] / cell_area,
-            TransportField.DISSOLVED: state["Z"] / cell_area,
-            TransportField.RESIDUE: salts["X"] / cell_area,
-            TransportField.PORE_SOLUTE: salts["Y"] / cell_area,
-            TransportField.CONTACT: salts["Z"],
-            TransportField.DIRECTION: vector("NORMALIZE", local),
-            TransportField.VELOCITY: vector("LENGTH", velocity),
+            "area": cell_area,
+            "film": state["X"] / cell_area,
+            "pinned": math("MINIMUM", state["X"], pinned) / cell_area,
+            "absorbed": state["Y"] / storage,
+            "pore_water": state["Y"] / cell_area,
+            "dissolved": state["Z"] / cell_area,
+            "residue": salts["X"] / cell_area,
+            "pore_solute": salts["Y"] / cell_area,
+            "contact": salts["Z"],
+            "direction": vector("NORMALIZE", local),
+            "velocity": vector("LENGTH", velocity),
+            "received_water": exchanges["X"],
+            "received_solute": exchanges["Y"],
+            "evaporated_water": exchanges["Z"],
         },
         domain="FACE",
     )
     rates, totals = result["Release"], result["Released"]
-    return published(
-        fields,
-        attribute,
-        {
-            TransportField.RELEASE: rates["X"],
-            TransportField.RELEASE_SOLUTE: rates["Y"],
-            TransportField.RELEASE_VELOCITY: result["Launch"],
-            TransportField.RELEASE_VOLUME: totals["X"],
-            TransportField.RELEASED_SOLUTE: totals["Y"],
-        },
-        domain="EDGE",
+    discharged = published(
+        fields, attribute, {"release": rates["X"], "release_solute": rates["Y"], "release_velocity": result["Launch"], "release_volume": totals["X"], "released_solute": totals["Y"]}, domain="EDGE"
     )
+    return together(discharged, result["Events"])
 
 
-__all__ = ["TransportField", "transport"]
+__all__ = ["simulate", "transport"]

@@ -4,6 +4,7 @@
 #include "graphics/imaging/analysis/statistics.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/hash.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
@@ -12,7 +13,6 @@
 
 namespace {
 
-constexpr constant float2 r2_step = float2(0.754877666F, 0.569840291F);
 constexpr constant uint profile_threads = 256U;
 constexpr constant int coarse_step = 4;
 
@@ -148,7 +148,7 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
         static_cast<void>(metal::isfinite(luma) ? tally() : 0U);
     };
     const auto top = [&](const uint s) __attribute__((always_inline)) {
-        const float2 uv = metal::fract(0.5F + float(index * 4U + s) * r2_step);
+        const float2 uv = r2_sample(index * 4U + s);
         const uint2 at = metal::min(uint2(float2(uv.x, uv.y * band) * size), limit);
         const float3 rgb = sky_color(frame.read(at));
         const float3 lab = present(rgb) ? rgb_to_oklab(rgb) : rgb;
@@ -160,9 +160,9 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
         metal::atomic_store_explicit(&bot_hist[bin], 0U, metal::memory_order_relaxed);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(0U, 4U, 1U, [&](const uint s) { counted(frame_hist, metal::fract(0.5F + float(index * 4U + s) * r2_step)); });
+    each(0U, 4U, 1U, [&](const uint s) { counted(frame_hist, r2_sample(index * 4U + s)); });
     each(0U, 2U, 1U, [&](const uint s) {
-        const float2 uv = metal::fract(0.5F + float(index * 2U + s + threads * 4U) * r2_step);
+        const float2 uv = r2_sample(index * 2U + s + threads * 4U);
         counted(bot_hist, float2(uv.x, 0.55F + 0.45F * uv.y));
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

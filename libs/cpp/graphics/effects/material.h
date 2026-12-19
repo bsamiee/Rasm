@@ -54,6 +54,12 @@ typedef struct shader_finish_studio {
     MATERIAL_FLOAT4 horizon;
     MATERIAL_FLOAT4 strip;
     MATERIAL_FLOAT4 view;
+    MATERIAL_FLOAT4 specular;
+    MATERIAL_FLOAT4 coat;
+    MATERIAL_FLOAT4 fuzz;
+    MATERIAL_FLOAT2 coat_rotation;
+    uint32_t sample_offset;
+    uint32_t sample_seed;
     float environment;
     float roughness_from_slope;
     uint32_t lights;
@@ -363,7 +369,7 @@ typedef struct shader_world_texture {
 static_assert(sizeof(shader_material_channels) == 4U && alignof(shader_material_channels) == 4U);
 static_assert(sizeof(shader_finish_light) == 32U && alignof(shader_finish_light) == 16U);
 static_assert(sizeof(shader_finish_film) == 16U && alignof(shader_finish_film) == 4U);
-static_assert(sizeof(shader_finish_studio) == 80U && alignof(shader_finish_studio) == 16U);
+static_assert(sizeof(shader_finish_studio) == 144U && alignof(shader_finish_studio) == 16U);
 static_assert(sizeof(shader_surface_finish) == 112U && alignof(shader_surface_finish) == 16U);
 static_assert(sizeof(shader_paper_fold) == 16U && alignof(shader_paper_fold) == 8U);
 static_assert(sizeof(shader_paper) == 160U && alignof(shader_paper) == 16U);

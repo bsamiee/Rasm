@@ -22,6 +22,7 @@ struct Surface_material {
     float coat_roughness;
     float coat_height;
     float4 height_gradient = float4(0.0F);
+    float4 coat_transmission = float4(1.0F, 1.0F, 1.0F, 0.0F);
 };
 
 struct Material_field {

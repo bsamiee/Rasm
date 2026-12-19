@@ -216,6 +216,9 @@ Tags:
 - Name: shader_finish_studio
   SwiftName: FinishStudioRecord
   Fields:
+  - {Name: coat_rotation, SwiftName: coatRotation}
+  - {Name: sample_offset, SwiftName: sampleOffset}
+  - {Name: sample_seed, SwiftName: sampleSeed}
   - {Name: roughness_from_slope, SwiftName: roughnessFromSlope}
 - Name: shader_surface_finish
   SwiftName: SurfaceFinishRecord

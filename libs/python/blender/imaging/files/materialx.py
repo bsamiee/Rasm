@@ -1,23 +1,26 @@
 """Render MaterialX node graph outputs in texture space with Metal."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from ctypes import c_float
 from functools import cache, partial
 from importlib import import_module
+from itertools import starmap
 from math import prod
 from pathlib import Path
 import sys
 from typing import override
 
-from expression import Error, Ok, Some
+from expression import Error, Ok, option, Some
 from expression.collections import seq
 from MaterialX import PyMaterialXCore
 from MaterialX.PyMaterialXCore import (
-    createDocument,
+    Color3,
+    Color4,
     createValidName,
     Document,
     ExceptionFoundCycle,
     FILENAME_TYPE_STRING,
+    GraphElement,
     Input,
     LinearUnitConverter,
     Matrix44,
@@ -25,10 +28,13 @@ from MaterialX.PyMaterialXCore import (
     NodeDef,
     NodeGraph,
     Output,
+    TypedValue_float,
+    UDIM_TOKEN,
     UnitConverterRegistry,
+    UV_TILE_TOKEN,
     Vector2,
 )
-from MaterialX.PyMaterialXFormat import ExceptionFileMissing, ExceptionParseError, FilePath, FileSearchPath, loadLibraries, readFromXmlFileBase, XmlReadOptions
+from MaterialX.PyMaterialXFormat import ExceptionFileMissing, ExceptionParseError, FilePath, FileSearchPath
 from MaterialX.PyMaterialXGenMsl import MslShaderGenerator
 from MaterialX.PyMaterialXGenShader import DefaultColorManagementSystem, GenContext, HW_PUBLIC_UNIFORMS, PIXEL_STAGE, UnitSystem
 from MaterialX.PyMaterialXRender import BaseType, ExceptionRenderError, Image, ImageLoader
@@ -42,7 +48,8 @@ from rasm.imaging.color.processors import REC709_SCENE, space_processor
 from rasm.imaging.files.buffers import applied, unassociated
 from rasm.imaging.files.formats import Storage
 from rasm.imaging.files.images import display_pixels, headers, opened, read_pixels
-from rasm.imaging.files.multilayer import Layer, Multilayer, Pass, PassRole
+from rasm.imaging.files.materialx_source import materialx_document, materialx_filename, materialx_library, materialx_search
+from rasm.imaging.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 
 if sys.platform == "darwin":
@@ -85,134 +92,228 @@ def _texture(path: Path, layer: str, width: int, encoding: str | None, target: s
     options.attribute("oiio:UnassociatedAlpha", 1)
 
     def decoded(reader: OpenImageIO.ImageInput) -> Outcome[NDArray[numpy.float32]]:
-        file = Multilayer(path=path, parts=dict(headers(reader)))
-        layers = file.layers
-
-        def names(item: Layer) -> tuple[str, str]:
-            spec = file.parts[item.part]
-            return item.name, spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
-
-        groups = tuple(map(names, layers))
+        parts = dict(headers(reader))
+        layers = Multilayer(path=path, parts=parts).layers
+        names = tuple((item.name, parts[item.part].get_string_attribute("oiio:subimagename") or parts[item.part].get_string_attribute("name")) for item in layers)
         wanted = (layer,) if layer else ("default", "rgba")
-        matches = next((found for label in wanted if (found := tuple(item for group, item in zip(groups, layers, strict=True) if label in group))), layers if not layer and len(layers) == 1 else ())
+        matches = next((found for name in wanted if (found := tuple(item for group, item in zip(names, layers, strict=True) if name in group))), layers if not layer else ())
         match matches:
             case (selected,):
-                spec = file.parts[selected.part]
+                spec = parts[selected.part]
             case _:
-                return Error(Fault.of(Reason.OUTSIDE, path, groups, member=layer or "one default or rgba layer"))
-
+                return Error(Fault.of(Reason.OUTSIDE, path, names, member=layer or "one default or rgba layer"))
         if (layer or len(layers) > 1) and len(selected.channels) != width:
-            return Error(Fault.of(Reason.OUTSIDE, path, selected.channels, member=f"{width} components in {layer}"))
+            return Error(Fault.of(Reason.OUTSIDE, path, selected.channels, member=f"{width} components in {layer or selected.name}"))
         if spec.deep or spec.depth != 1:
             return Error(Fault.of(Reason.OUTSIDE, path, spec.depth, member="flat two-dimensional texture"))
 
-        count = width if encoding is None else max(width, 3)
+        encoded = encoding
+        if encoding is not None and not encoding:
+            header = spec.get_string_attribute("colorInteropID") or spec.get_string_attribute("oiio:ColorSpace")
+            encoded = header or (target if config.filepathOnlyMatchesDefaultRule(str(path)) else config.getColorSpaceFromFilepath(str(path))[0])
+        numeric = encoded is None or named_space(config, encoded).filter(PyOpenColorIO.ColorSpace.isData).is_some()
         indices = tuple(spec.channelindex(selected.qualified(channel)) for channel in selected.channels)
-        alpha = spec.alpha_channel
-        channels = (*indices[:count], *(index for index in (alpha,) if encoding is not None and index in indices[count:]))
+        count, alpha = min(width, len(indices)), spec.alpha_channel
+        channels = (*indices[:count], *((alpha,) if not numeric and alpha in indices[count:] else ()))
+        plane = read_pixels(path, reader, spec, subimage=selected.part, channels=Some(channels))
+        if encoded is None or numeric:
+            return plane.bind(partial(display_pixels, spec))
 
-        def converted(data: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-            plane = data[..., :count]
-            stored = plane.shape[-1]
-            padding = tuple(float(index == 3) for index in range(stored, count))
-            values = numpy.concatenate((plane, numpy.broadcast_to(numpy.asarray(padding, dtype=numpy.float32), (*plane.shape[:2], len(padding)))), axis=-1) if padding else plane
-            if encoding is None:
-                return Ok(values)
-            tag = spec.get_string_attribute("colorInteropID") or spec.get_string_attribute("oiio:ColorSpace")
-            fallback = target if config.filepathOnlyMatchesDefaultRule(str(path)) else config.getColorSpaceFromFilepath(str(path))[0]
-            return space_processor(config, encoding or tag or fallback, target).map(lambda cpu: applied(cpu, values, straight=True, alpha_channel=-1)[..., :width])
+        def converted(cpu: PyOpenColorIO.CPUProcessor, data: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+            straight = unassociated(data, alpha_channel=channels.index(alpha)) if alpha in channels and not spec.get_int_attribute("oiio:UnassociatedAlpha") else data
+            colors = numpy.pad(straight[..., :count], ((0, 0), (0, 0), (0, max(0, 3 - count))))
+            return applied(cpu, colors, straight=True, alpha_channel=-1)
 
-        def placed(data: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-            straight = unassociated(data, alpha_channel=channels.index(alpha)) if encoding is not None and alpha in channels and not spec.get_int_attribute("oiio:UnassociatedAlpha") else data
-            return converted(straight).bind(partial(display_pixels, spec))
-
-        return read_pixels(path, reader, spec, subimage=selected.part, channels=Some(channels)).bind(placed)
+        return space_processor(config, encoded, target).bind(lambda cpu: plane.map(partial(converted, cpu))).bind(partial(display_pixels, spec))
 
     return opened(path, decoded, options=Some(options))
 
 
-def _located(paths: FileSearchPath, folder: str, value: str, /) -> FilePath:
-    local = FileSearchPath()
-    local.append(FilePath(str(Path(folder).parent)))
-    local.append(paths)
-    name = FilePath(value)
-    found = local.find(name)
-    return found if found.isAbsolute() else FilePath(str((Path(folder).parent / found.asString()).resolve()))
+def _nodes(outputs: Iterable[Output], /) -> tuple[Node, ...]:
+    return tuple({node.getNamePath(): node for output in outputs for edge in output.traverseGraph() if isinstance(node := edge.getUpstreamElement(), Node)}.values())
 
 
-def _read(source: Document, path: FilePath, paths: FileSearchPath, /) -> None:
-    def included(held: Document, name: FilePath, search: FileSearchPath, options: XmlReadOptions) -> None:
-        found = search.find(name)
-        options.parentXIncludes = (found.asString(), *options.parentXIncludes)
-        readFromXmlFileBase(held, found, search, options)
-
-    options = XmlReadOptions()
-    options.readXIncludeFunction = included
-    readFromXmlFileBase(source, path, paths, options)
+def _texture_definition(node: Node, target: str, /) -> NodeDef | None:
+    definition = node.getDeclaration(target)
+    return definition if isinstance(definition, NodeDef) and definition.getNodeGroup() in {"texture2d", "texture3d"} else None
 
 
-def _prepare_file(paths: FileSearchPath, tile: int | None, port: Input, /) -> None:
-    resolver = port.createStringResolver()
-    if tile is not None:
-        row, column = divmod(tile - 1001, 10)
-        resolver.setUdimString(str(tile))
-        resolver.setUvTileString(f"u{column + 1}_v{row + 1}")
-    path = _located(paths, port.getActiveSourceUri(), port.getResolvedValueString(resolver))
-    port.setSourceUri(port.getActiveSourceUri())
-    port.setColorSpace(port.getActiveColorSpace())
-    port.setFilePrefix("")
-    port.setValueString(path.asString())
+def _expanded(source: Document, library: Document, context: GenContext, paths: FileSearchPath, tile: int | None, outputs: tuple[Output, ...], /) -> None:
+    target = context.getShaderGenerator().getTarget()
+
+    def anchored(port: Input) -> None:
+        if port.getType() == FILENAME_TYPE_STRING and port.getValueString():
+            port.setSourceUri(port.getActiveSourceUri())
+            port.setColorSpace(port.getActiveColorSpace())
+            port.setValueString(materialx_filename(port, paths, tile=tile))
+            port.setFilePrefix("")
+        if port.isColorType() and port.hasValueString():
+            port.setColorSpace(port.getActiveColorSpace())
+
+    seq.iter(anchored)(port for document in (source, library) for port in document.traverseTree() if isinstance(port, Input))
+
+    def bridge(graph: GraphElement, output: Output) -> None:
+        node = graph.addNode("dot", graph.createValidChildName(output.getName()), output.getType())
+        node.addInput("in", output.getType()).copyContentFrom(output)
+        output.setConnectedNode(node)
+        output.setOutputString("")
+
+    def prepared(graph: NodeGraph) -> bool:
+        selected = graph.getActiveOutputs()
+        nodes = _nodes(selected)
+        contained = {node.getNamePath() for node in nodes if compound(node)}
+        if not (graph.getDocument() is source or contained or any(_texture_definition(node, target) is not None for node in nodes)):
+            return False
+        graph.flattenSubgraphs(target, lambda node: node.getNamePath() in contained)
+        seq.iter(partial(bridge, graph))(output for output in selected if output.getConnectedNode() is not None or output.getConnectedOutput() is not None)
+        return True
+
+    implementations: dict[str, bool] = {}
+
+    def compound(node: Node) -> bool:
+        implementation = node.getImplementation(target)
+        if not isinstance(implementation, NodeGraph) or (definition := node.getNodeDef(target)) is None:
+            return False
+        name = implementation.getNamePath()
+        if name not in implementations:
+            implementations[name] = prepared(implementation)
+        if not implementations[name]:
+            return False
+        for port in definition.getActiveInputs():
+            if port.hasValueString() and not port.hasDefaultGeomPropString() and node.getActiveInput(port.getName()) is None:
+                node.addInput(port.getName(), port.getType()).copyContentFrom(port)
+        return True
+
+    graphs = (source, *source.getNodeGraphs())
+    for graph in graphs:
+        seq.iter(partial(bridge, graph))(output for output in graph.getOutputs() if output.hasNodeGraphString())
+    reachable = {node.getNamePath() for node in _nodes(outputs)}
+    seq.iter(lambda graph: graph.flattenSubgraphs(target, lambda node: node.getNamePath() in reachable and compound(node)))(graphs)
 
 
-def _bind(node: Node, context: GenContext, register: Callable[[Path, str, int, str | None], Outcome[str]], working_space: str, /) -> Outcome[None]:
-    definition = node.getDeclaration(context.getShaderGenerator().getTarget())
-    if not isinstance(definition, NodeDef) or definition.getNodeGroup() not in {"texture2d", "texture3d"}:
+def _bind(node: Node, context: GenContext, register: Callable[[Path, str, int, str | None], Outcome[str]], /) -> Outcome[None]:
+    definition = _texture_definition(node, context.getShaderGenerator().getTarget())
+    if definition is None:
         return Ok(None)
 
     def authored(name: str) -> Input | None:
-        return node.getActiveInput(name) or definition.getActiveInput(name)
+        port = node.getActiveInput(name) or definition.getActiveInput(name)
+        if port is None or not port.hasInterfaceName():
+            return port
+        graph = node.getParent()
+        declaration = graph.getDeclaration(context.getShaderGenerator().getTarget()) if isinstance(graph, NodeGraph) else None
+        return (
+            option
+            .of_optional(port.getInterfaceInput())
+            .or_else_with(lambda: option.of_optional(declaration.getActiveInput(port.getInterfaceName()) if declaration is not None else None))
+            .default_value(port)
+        )
 
     def value(name: str) -> str:
-        port = authored(name)
-        return port.getValueString() if port is not None else ""
+        return option.of_optional(authored(name)).map(Input.getValueString).default_value("")
 
-    fields = tuple(port for port in definition.getActiveInputs() if port.getType() == FILENAME_TYPE_STRING)
+    files = tuple((element.getName(), authored(element.getName()) or element) for element in definition.getActiveInputs() if element.getType() == FILENAME_TYPE_STRING)
     default = authored("default")
-    if not fields or default is None:
+    if not files or default is None:
         return Ok(None)
-    files = tuple(node.getActiveInput(port.getName()) or port for port in fields)
-    if any(file.getConnectedOutput() or file.getConnectedNode() for file in files):
+    if any(file.getConnectedOutput() or file.getConnectedNode() for _, file in files):
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture filenames"))
-    if not any(file.getValueString() for file in files):
-        node.addInput("in", node.getType()).copyContentFrom(default)
+    if not any(file.getValueString() for _, file in files):
+        node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
         seq.iter(node.removeInput)(port.getName() for port in node.getInputs() if port.getName() != "in")
         node.removeAttribute(node.NODE_DEF_ATTRIBUTE)
         node.setCategory("dot")
         return Ok(None)
+    samplers = tuple((name, port) for name in ("uaddressmode", "vaddressmode", "filtertype") if (port := authored(name)) is not None)
+    if any(port.getConnectedNode() is not None for _, port in samplers):
+        return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture address and filter modes"))
     if value("filtertype") == "cubic":
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), "cubic", member="Metal texture filters"))
     width = context.getTypeDesc(node.getType()).getSize()
     if "constant" in {value("uaddressmode"), value("vaddressmode")}:
-        colors = tuple(float(value) for value in default.getValueString().split(",") if value)
-        black_or_white = any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0))
-        if default.getConnectedNode() or default.hasInterfaceName() or not black_or_white:
+        colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
+        if default.getConnectedNode() or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
             return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), default.getValueString(), member="opaque black or white Metal border"))
+        samplers = (*samplers, ("default", default))
+    for name, port in samplers:
+        if (authored_port := node.getInput(name)) is not None and authored_port.hasInterfaceName():
+            authored_port.copyContentFrom(port)
 
-    def bound(file: Input) -> Outcome[None]:
-        if not file.getValueString():
-            return Error(Fault.of(Reason.ABSENT, node.getNamePath(), member=file.getName()))
+    def bound(name: str, file: Input) -> Outcome[None]:
+        filename = file.getValueString()
+        if not filename or UDIM_TOKEN in filename or UV_TILE_TOKEN in filename:
+            return Error(Fault.of(Reason.ABSENT, node.getNamePath(), filename, member=f"resolved {name}"))
         encoding = file.getActiveColorSpace() if node.isColorType() else None
         space = None if encoding in {"data", "none", "raw"} else encoding
 
-        def registered_image(name: str) -> None:
-            port = node.getInput(file.getName()) or node.addInput(file.getName(), file.getType())
+        def install(resource: str) -> None:
+            port = node.getInput(name) or node.addInput(name, file.getType())
+            port.setConnectedInterfaceName("")
             port.setFilePrefix("")
-            port.setValueString(name)
-            port.setColorSpace("data" if space is None else working_space)
+            port.setValueString(resource)
+            port.setColorSpace("data")
 
-        return register(Path(file.getValueString()), value("layer"), width, space).map(registered_image)
+        return register(Path(filename), value("layer"), width, space).map(install)
 
-    return completed(map(bound, files)).map(lambda _: None)
+    return completed(starmap(bound, files)).map(lambda _: None)
+
+
+def _capture(
+    destination: Path,
+    selected: Mapping[Pass, Output],
+    context: GenContext,
+    loader: _Textures,
+    config: PyOpenColorIO.Config,
+    working: str,
+    delivery: str,
+    storage: Storage,
+    /,
+    *,
+    size: tuple[int, int],
+    origin: tuple[float, float],
+    extent: tuple[float, float],
+) -> Outcome[Path]:
+    renderer = MslRenderer.create(*size, BaseType.FLOAT)
+    renderer.initialize()
+    camera = renderer.getCamera()
+    seq.iter(lambda apply: apply(Matrix44.IDENTITY))((camera.setWorldMatrix, camera.setViewMatrix, camera.setProjectionMatrix))
+    textures = renderer.createImageHandler(loader)
+    renderer.setImageHandler(textures)
+    image = Image.create(*size, 4, BaseType.FLOAT)
+    image.createResourceBuffer()
+    start = Vector2(*origin)
+    end = start + Vector2(*extent)
+    generator = context.getShaderGenerator()
+    pool = import_module("objc").autorelease_pool
+    color = {item for item, output in selected.items() if output.isColorType() and item.role is PassRole.COLOR}
+    identifier = named_space(config, delivery).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
+    fields = identifier.map(lambda name: {"colorInteropID": name}).default_value({"oiio:ColorSpace": delivery})
+
+    @cache
+    def processor() -> Outcome[PyOpenColorIO.CPUProcessor]:
+        return space_processor(config, working, delivery)
+
+    def sampled(item: Pass) -> Outcome[NDArray[numpy.float32]]:
+        output, channels = selected[item], len(item.channels)
+        path = output.getNamePath()
+        try:
+            with pool():
+                program = generator.generate(createValidName(path), output, context)
+                block = program.getStage(PIXEL_STAGE).getUniformBlock(HW_PUBLIC_UNIFORMS)
+                missing = next((port for port in block if port.getType().getName() == FILENAME_TYPE_STRING and port.getValueString() not in loader.images), None)
+                if missing is not None:
+                    return Error(Fault.of(Reason.UNMET, path, missing.getValueString(), member=missing.getPath() or "bound texture resource"))
+                renderer.createProgram(program)
+                renderer.renderTextureSpace(start, end)
+                values = _pixels(renderer.captureImage(image))[..., :channels]
+                return processor().map(lambda cpu: applied(cpu, values, straight=True)) if item in color else Ok(values.copy(order="C"))
+        except (ExceptionRenderError, MemoryError, PyMaterialXCore.Exception, RuntimeError, TypeError, ValueError) as error:
+            return Error(Fault.of(Reason.FAILED, path, error.with_traceback(None)))
+
+    try:
+        return Multilayer.written(destination, tuple((item,) for item in selected), storage, size, {}, sampled, part_fields={(item,): fields for item in color})
+    finally:
+        textures.clearImageCache()
 
 
 def baked(
@@ -231,127 +332,99 @@ def baked(
     storage: Storage | None = None,
     config: PyOpenColorIO.Config | None = None,
 ) -> Outcome[Path]:
-    """Renders independently named MaterialX outputs to float planes in one OpenEXR.
+    """Samples named MaterialX outputs on a planar UV chart and writes their OpenEXR parts.
 
-    UV origin and extent define the planar sample domain. Tile substitution selects
-    a single source image and uses the supplied chart coordinates. Color texels
-    enter scene-linear space before filtering. Color passes convert to the requested
-    encoding after graph evaluation. Scalar and vector textures retain
-    their ordered numeric components, including signed values and independent alpha.
-    Blank image filenames evaluate the authored default. Named image layers select
-    matching OIIO part or channel groups. Use the standalone Metal extra.
+    A tile selects filenames through UDIM or UVTILE substitution. The chart sets the
+    coordinates used by the shader. Color texels enter scene-linear space before
+    filtering, and color parts convert to the requested encoding after evaluation.
+    Numeric components, signed values, and alpha retain their authored interpretation.
 
     Returns:
-        The published EXR path or the fault from graph, texture, or output processing.
+        Published EXR path or a fault from graph, texture, or output processing.
     """
     if sys.platform != "darwin":
         return Error(Fault.of(Reason.OUTSIDE, sys.platform, member="Metal"))
     try:
-        defaults = import_module("MaterialX.main")
-        pool = import_module("objc").autorelease_pool
-        color_config = config or PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-        paths = defaults.getDefaultDataSearchPath()
-        seq.iter(lambda folder: paths.prepend(FilePath(str(folder.resolve()))))(reversed((document.parent, *search)))
-        library, source = createDocument(), createDocument()
-        loadLibraries(tuple(map(FilePath, defaults.getDefaultDataLibraryFolders())), paths, library)
-        _read(source, FilePath(str(document.resolve())), paths)
-        source.setDataLibrary(library)
-        target_space = color_space or source.getActiveColorSpace() or REC709_SCENE
-        destination_space = named_space(color_config, target_space)
-        linear = destination_space.filter(lambda space: space.getEncoding() == "scene-linear" or space.isData()).or_else_with(lambda: named_space(color_config, PyOpenColorIO.ROLE_SCENE_LINEAR))
-        target = linear.map(PyOpenColorIO.ColorSpace.getName).default_value(target_space)
-        working_space = linear.map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool).default_value(target)
+        with import_module("objc").autorelease_pool():
+            paths, library = materialx_search((document.parent, *search)), materialx_library().copy()
+            source = materialx_document(document, search=search, library=library)
+            color_config = config or PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
+            authored = source.getActiveColorSpace()
+            working = (
+                named_space(color_config, authored or REC709_SCENE)
+                .filter(lambda space: space.getEncoding() == "scene-linear")
+                .or_else_with(lambda: named_space(color_config, PyOpenColorIO.ROLE_SCENE_LINEAR))
+            )
+            working_name = working.map(PyOpenColorIO.ColorSpace.getName).default_value(REC709_SCENE)
 
-        generator = MslShaderGenerator.create()
-        context = GenContext(generator)
-        context.registerSourceCodeSearchPath(paths)
-        generator.registerTypeDefs(source)
-        conversion = DefaultColorManagementSystem.create(generator.getTarget())
-        conversion.loadLibrary(source)
-        generator.setColorManagementSystem(conversion)
-        registry, units = UnitConverterRegistry.create(), UnitSystem.create(generator.getTarget())
-        seq.iter(lambda definition: registry.addUnitConverter(definition, LinearUnitConverter.create(definition)))(library.getUnitTypeDefs())
-        units.loadLibrary(library)
-        units.setUnitConverterRegistry(registry)
-        generator.setUnitSystem(units)
-        options = context.getOptions()
-        options.fileTextureVerticalFlip = True
-        options.targetDistanceUnit = distance_unit
-        options.targetColorSpaceOverride = working_space
+            generator = MslShaderGenerator.create()
+            context = GenContext(generator)
+            context.registerSourceCodeSearchPath(paths)
+            generator.registerTypeDefs(source)
+            conversion = DefaultColorManagementSystem.create(generator.getTarget())
+            conversion.loadLibrary(source)
+            generator.setColorManagementSystem(conversion)
+            registry, units = UnitConverterRegistry.create(), UnitSystem.create(generator.getTarget())
+            seq.iter(lambda definition: registry.addUnitConverter(definition, LinearUnitConverter.create(definition)))(library.getUnitTypeDefs())
+            units.loadLibrary(library)
+            units.setUnitConverterRegistry(registry)
+            generator.setUnitSystem(units)
+            options = context.getOptions()
+            options.fileTextureVerticalFlip = True
+            options.targetDistanceUnit = distance_unit
+            options.targetColorSpaceOverride = working.map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool).default_value(working_name)
 
-        def declared(path: str) -> Outcome[Output]:
-            output = source.getDescendant(path)
-            return Ok(output) if isinstance(output, Output) else Error(Fault.of(Reason.ABSENT, document, member=path))
+            def declared(item: Pass, path: str) -> Outcome[Output]:
+                output = source.getDescendant(path)
+                if not isinstance(output, Output):
+                    return Error(Fault.of(Reason.ABSENT, document, member=path))
+                kind = context.getTypeDesc(output.getType())
+                if len(item.channels) != kind.getSize() or not (output.getType() == TypedValue_float.TYPE or kind.isFloat2() or kind.isFloat3() or kind.isFloat4()):
+                    return Error(Fault.of(Reason.OUTSIDE, path, output.getType(), member=f"{len(item.channels)} float components"))
+                return Ok(output)
 
-        def render(registered: tuple[Output, ...]) -> Outcome[Path]:
-            resolved = dict(zip(outputs, registered, strict=True))
-            seq.iter(partial(_prepare_file, paths, tile))(port for port in source.traverseTree() if isinstance(port, Input) and port.getType() == FILENAME_TYPE_STRING and port.getValueString())
-
-            def compound(node: Node) -> bool:
-                implementation = node.getImplementation(generator.getTarget())
-                return isinstance(implementation, NodeGraph) and implementation.getDocument() == source and len(implementation.getActiveOutputs()) == 1
-
-            def inherited_files(node: Node) -> None:
-                declaration = node.getDeclaration(generator.getTarget())
-                if declaration is not None:
-                    for port in declaration.getActiveInputs():
-                        if port.getType() == FILENAME_TYPE_STRING and port.getValueString() and node.getActiveInput(port.getName()) is None:
-                            node.addInput(port.getName(), port.getType()).copyContentFrom(port)
-
-            seq.iter(inherited_files)(node for node in source.traverseTree() if isinstance(node, Node) and compound(node))
-            seq.iter(lambda graph: graph.flattenSubgraphs(generator.getTarget(), compound))((source, *(graph for graph in source.getNodeGraphs() if graph.getNodeDef() is None)))
+            match accumulated(starmap(declared, outputs.items())):
+                case Error(faults):
+                    return Error(faults)
+                case Ok(registered):
+                    _expanded(source, library, context, paths, tile, registered)
             loader = _Textures()
+            nodes = _nodes(registered)
+            selected = dict(zip(outputs, registered, strict=True))
 
             @cache
-            def texture(path: Path, layer: str, width: int, encoding: str | None, /) -> Outcome[str]:
-                return _texture(path, layer, width, encoding, target, color_config).map(loader.register)
+            def texture(path: Path, layer: str, width: int, encoding: str | None) -> Outcome[str]:
+                return _texture(path, layer, width, encoding, working_name, color_config).map(loader.register)
 
-            nodes = {node.getNamePath(): node for output in resolved.values() for edge in output.traverseGraph() if isinstance(node := edge.getUpstreamElement(), Node)}
+            @cache
+            def literal_processor(encoding: str) -> Outcome[PyOpenColorIO.CPUProcessor]:
+                return space_processor(color_config, encoding, working_name)
 
-            def capture(_: tuple[None, ...]) -> Outcome[Path]:
-                renderer = MslRenderer.create(*size, BaseType.FLOAT)
-                renderer.initialize()
-                camera = renderer.getCamera()
-                seq.iter(lambda apply: apply(Matrix44.IDENTITY))((camera.setWorldMatrix, camera.setViewMatrix, camera.setProjectionMatrix))
-                textures = renderer.createImageHandler(loader)
-                renderer.setImageHandler(textures)
-                target_image = Image.create(*size, 4, BaseType.FLOAT)
-                target_image.createResourceBuffer()
-                start = Vector2(*origin)
-                end = start + Vector2(*extent)
+            def linearized(port: Input) -> Outcome[None]:
+                value = port.getValue()
+                if not isinstance(value, Color3 | Color4):
+                    return Error(Fault.of(Reason.INVALID, port.getNamePath(), port.getValueString()))
 
-                def sampled(item: Pass) -> Outcome[NDArray[numpy.float32]]:
-                    output = resolved[item]
-                    channels = len(item.channels)
-                    kind = context.getTypeDesc(output.getType())
-                    if not (1 <= channels <= 4 and kind.getSize() == channels and kind.getBaseType() == context.getTypeDesc("float").getBaseType()):
-                        return Error(Fault.of(Reason.OUTSIDE, item, output.getType(), member=output.getNamePath()))
-                    try:
-                        with pool():
-                            program = generator.generate(createValidName(output.getNamePath()), output, context)
-                            block = program.getStage(PIXEL_STAGE).getUniformBlock(HW_PUBLIC_UNIFORMS)
-                            missing = next((port for port in block if port.getType().getName() == FILENAME_TYPE_STRING and port.getValueString() not in loader.images), None)
-                            if missing is not None:
-                                return Error(Fault.of(Reason.UNREADABLE, missing.getValueString(), member=missing.getPath()))
-                            renderer.createProgram(program)
-                            renderer.renderTextureSpace(start, end)
-                            image = renderer.captureImage(target_image)
-                            values = _pixels(image)[..., :channels]
-                            if item.role is PassRole.COLOR and output.isColorType():
-                                return space_processor(color_config, target, target_space).map(lambda cpu: applied(cpu, values, straight=True))
-                            return Ok(values.copy(order="C"))
-                    except (ExceptionRenderError, MemoryError, PyMaterialXCore.Exception, RuntimeError, TypeError, ValueError) as error:
-                        return Error(Fault.of(Reason.FAILED, output.getNamePath(), error.with_traceback(None)))
+                def apply(processor: PyOpenColorIO.CPUProcessor) -> None:
+                    if not processor.isNoOp():
+                        values = [value[index] for index in range(len(value))]
+                        values[:3] = processor.applyRGB(values[:3])
+                        port.setValueString(", ".join(map(str, values)))
+                    port.setColorSpace("data")
 
-                try:
-                    return Multilayer.written(destination, tuple((item,) for item in outputs), storage or Storage(), size, {}, sampled)
-                finally:
-                    textures.clearImageCache()
+                return literal_processor(port.getActiveColorSpace()).map(apply)
 
-            return completed(_bind(node, context, texture, working_space) for node in nodes.values()).bind(capture)
-
-        with pool():
-            return accumulated(map(declared, outputs.values())).bind(render)
+            inputs = (option.of_optional(port.getInterfaceInput()).default_value(port) for node in nodes for port in node.getInputs())
+            literals = {port.getNamePath(): port for port in inputs if port.isColorType() and port.hasValueString() and port.getActiveColorSpace() not in {"", "none", "data", "raw"}}
+            return (
+                completed(map(linearized, literals.values()))
+                .bind(lambda _: completed(_bind(node, context, texture) for node in nodes))
+                .bind(
+                    lambda _: _capture(
+                        destination, selected, context, loader, color_config, working_name, color_space or authored or working_name, storage or Storage(), size=size, origin=origin, extent=extent
+                    )
+                )
+            )
     except (
         ExceptionFileMissing,
         ExceptionFoundCycle,

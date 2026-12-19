@@ -286,9 +286,18 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def written(
-        path: pathlib.Path, parts: tuple[tuple[Pass, ...], ...], storage: Storage, size: tuple[int, int], fields: Mapping[str, str], plane: Callable[[Pass], Outcome[NDArray[numpy.float32]]]
+        path: pathlib.Path,
+        parts: tuple[tuple[Pass, ...], ...],
+        storage: Storage,
+        size: tuple[int, int],
+        fields: Mapping[str, str],
+        plane: Callable[[Pass], Outcome[NDArray[numpy.float32]]],
+        *,
+        part_fields: Mapping[tuple[Pass, ...], Mapping[str, str]] | None = None,
     ) -> Outcome[pathlib.Path]:
         """Writes each group of passes as one file part, a lone pass naming its part, `storage` setting color pass type and compression, each plane read once as its part writes.
+
+        `part_fields` overlays the text fields for each authored group of passes.
 
         Returns:
             Path, `OUTSIDE` for an unsupported encoding, or an output fault.
@@ -297,6 +306,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
         def subimage(writer: Format, part: tuple[Pass, ...]) -> Outcome[Subimage]:
             roles = {item.role for item in part}
+            attributes = {**fields, **(part_fields or {}).get(part, {})}
             stored = replace(
                 storage, depth=storage.depth if PassRole.COLOR in roles else data.depth, compression=storage.compression.map(lambda held: Deflate() if PassRole.DATA in roles and held.lossy else held)
             )
@@ -308,7 +318,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                 spec=spec,
                 attributes=(
                     *(("name", OpenImageIO.TypeString, item.layer) for item in part if len(part) == 1),
-                    *((name, OpenImageIO.TypeString, text) for name, text in fields.items()),
+                    *((name, OpenImageIO.TypeString, text) for name, text in attributes.items()),
                     *stored.attributes,
                 ),
                 pixels=lambda: accumulated(plane(item).bind(kept[item.role].stored) for item in part).map(

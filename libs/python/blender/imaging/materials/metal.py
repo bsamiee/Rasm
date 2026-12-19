@@ -64,8 +64,8 @@ class _Kernel:
             self.pattern = arguments["pattern"]
             self.origin = arguments.get("dispatch_origin")
             self.textures = {key: binding for key, binding in arguments.items() if binding.type() == api.MTLBindingTypeTexture}
-            self.outputs = tuple(key for key, binding in self.textures.items() if binding.access() == api.MTLBindingAccessWriteOnly)
             self.record = self._layout((), self.pattern.bufferDataSize())["record"]
+            self.outputs = tuple(field for field in msgspec.structs.fields(MaterialMaps) if field.name != "coat_transmission" or "glaze" in (self.record.names or ()))
             lanes = self.pipeline.threadExecutionWidth()
             self.group = api.MTLSizeMake(lanes, self.pipeline.maxTotalThreadsPerThreadgroup() // lanes, 1)
 
@@ -126,9 +126,9 @@ class _Kernel:
             stride = -(-columns * channels.itemsize // gpu.row_alignment) * gpu.row_alignment
             length = -(-rows * stride // PAGESIZE) * PAGESIZE
             planes = {
-                key: numpy.ndarray((*shape, *channels.shape), channels.base, buffer=mmap(-1, length), strides=(stride, channels.itemsize, channels.base.itemsize))
-                for key in self.outputs
-                if coating or key != "coating"
+                field.name: numpy.ndarray((*shape, *channels.shape), channels.base, buffer=mmap(-1, length), strides=(stride, channels.itemsize, channels.base.itemsize))
+                for field in self.outputs
+                if field.required or coating
             }
 
             def writable(key: str, plane: Plane) -> object:
@@ -247,6 +247,7 @@ def _payload(name: str, layout: numpy.dtype[numpy.void], finish: Mapping[str, ob
         "dielectric_f0": 0.04,
         "projection": (0.0, 0.0, 0.0, 1.0),
         "roughness": 0.5,
+        "metalness": float("groove_spacing" in names),
         "clear_coat": float("glaze" in names),
         "coat_roughness": 0.18,
         **finish,

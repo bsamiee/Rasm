@@ -2,7 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/effects/materials/grains.h"
+#include "graphics/effects/materials/profiles.h"
 
 struct Masonry_patch {
     float2 local;
@@ -17,18 +17,17 @@ struct Masonry_patch {
     auto share(const float2 extent) const -> float2 { return safe_div(clipped(extent).span, span, float2(metal::abs(local) <= extent)); }
 };
 
-template <typename Sample>
-static inline auto masonry_split(const float center, const float span, const float boundary, const float period, const Sample sample) {
-    const float lower = center - 0.5F * span;
-    const float first = metal::clamp(boundary - lower, 0.0F, span);
-    const float whole = period * metal::floor(safe_div(span - first, period));
-    const float last = metal::max(span - first - whole, 0.0F);
-    const auto empty = decltype(sample(center, span))(0.0F);
-    const float head = safe_div(first, span, 1.0F);
-    const auto left = head > 0.0F ? sample(lower + 0.5F * first, first) * head : empty;
-    const auto middle = whole > 0.0F ? sample(boundary + 0.5F * period, period) * (whole / span) : empty;
-    const auto right = last > 0.0F ? sample(center + 0.5F * (first + whole), last) * (last / span) : empty;
-    return left + middle + right;
+static inline auto cut_moments(const float center, const float2 steps) -> float2 {
+    const float2 span = metal::abs(steps);
+    const float wide = metal::max(span.x, span.y);
+    const float narrow = metal::min(span.x, span.y);
+    const float edge = metal::abs(center);
+    const float reach = metal::max(0.5F * (wide + narrow) - edge, 0.0F);
+    const float inner = 0.5F * wide - edge;
+    const float core = 0.5F * safe_div(inner * inner + narrow * narrow / 12.0F, wide);
+    const float tail = safe_div(reach * reach * reach, 6.0F * wide * narrow);
+    const float loss = edge >= 0.5F * (wide + narrow) ? 0.0F : edge <= 0.5F * (wide - narrow) ? core : tail;
+    return float2(footprint_half_plane(-center, span), metal::max(center, 0.0F) + loss);
 }
 
 struct Arris {
@@ -41,10 +40,30 @@ struct Arris {
         const float2 fill = patch.share(extent);
         const float2 strips = fill - patch.share(extent - radius);
         const float rectangle = fill.x * fill.y;
-        const float corners = strips.x * strips.y;
-        const float width = metal::max(patch.span.x, patch.span.y);
-        const float cut = metal::clamp(rectangle - field_coverage(border(patch.local), width), 0.0F, corners);
-        return float(metal::all(extent > 0.0F)) * (rectangle - metal::mix((1.0F - M_PI_F / 4.0F) * corners, cut, detail_weight(safe_div(width, radius))));
+        const auto curved = [&] {
+            const float2 window = patch.span / radius;
+            const auto ordinate = [](const float x) { return metal::sqrt(metal::max(1.0F - x * x, 0.0F)); };
+            const auto corner = [&](const float2 side) {
+                const float2 center = (side * patch.local - (extent - radius)) / radius;
+                const float2 lower = metal::saturate(center - 0.5F * window);
+                const float2 upper = metal::saturate(center + 0.5F * window);
+                const float2 strip = safe_div(upper - lower, window, float2((center >= 0.0F) & (center <= 1.0F)));
+                const auto missing = [&](const float y) {
+                    const float a = metal::clamp(ordinate(y), lower.x, upper.x);
+                    const auto curve = [&](const float x) { return 0.5F * (x * ordinate(x) + metal::asin(x)); };
+                    return y * (upper.x - a) - (curve(upper.x) - curve(a));
+                };
+                const float area = safe_div(missing(upper.y) - missing(lower.y), window.x * window.y);
+                const float along_x = strip.y * safe_div(metal::max(upper.x - metal::max(lower.x, ordinate(center.y)), 0.0F), window.x);
+                const float along_y = strip.x * safe_div(metal::max(upper.y - metal::max(lower.y, ordinate(center.x)), 0.0F), window.y);
+                const float point = strip.x * strip.y * float(metal::length_squared(center) > 1.0F);
+                const bool2 wide = window > 0.005F;
+                return wide.x && wide.y ? area : wide.x ? along_x : wide.y ? along_y : point;
+            };
+            const float removed = corner(float2(1.0F)) + corner(float2(-1.0F)) + corner(float2(1.0F, -1.0F)) + corner(float2(-1.0F, 1.0F));
+            return rectangle - metal::clamp(removed, 0.0F, strips.x * strips.y);
+        };
+        return metal::all(extent > 0.0F) ? radius > 0.0F && metal::all(strips > 0.0F) ? curved() : rectangle : 0.0F;
     }
 
     auto lip(const Masonry_patch inside, const float reach) const -> float {
@@ -58,76 +77,72 @@ struct Arris {
         return metal::mix(flat.x + flat.y * (1.0F - flat.x), rounded, detail_weight(safe_div(metal::max(inside.span.x, inside.span.y), radius)) * float(radius > 0.0F));
     }
 
-    auto chips(const Masonry_patch inside, const float reach, const float skin, const uint seed, const float slope = 0.0F) const -> float4 {
-        const float size = metal::min(reach, 0.5F * metal::min(extent.x, extent.y));
-        const float2 nearest = extent - metal::abs(inside.local) - 0.5F * inside.span;
-        const auto eroded = [&] {
-            constexpr float incidence = 0.25F;
-            constexpr float pitch = 4.0F;
-            const float2 window = inside.span / size;
-            const float2 point = inside.local / size;
-            const float2 edge = extent / size;
-            const float coat = skin / size;
-            const float detail = detail_weight(metal::max(window.x, window.y) / pitch);
-            const auto sharp = [&] {
-                const auto cut = [&](const float2 local, const float2 span, const float lip, const uint axis) {
-                    const float lane = local.y / pitch;
-                    const float4 mark = white(lane, branch(seed, 2U * axis + uint(local.x < 0.0F)));
-                    const float inset = metal::max(lip - metal::abs(local.x), 0.0F);
-                    const float skew = mark.w - 0.5F;
-                    const float tangent = (metal::fract(lane) - 0.5F) * pitch - (mark.y - 0.5F) + skew * inset;
-                    const float apex = 0.5F + 0.5F * mark.z - inset - metal::abs(tangent);
-                    const float band = (1.0F + metal::abs(skew)) * span.x + span.y;
-                    const auto loss = [](const float depth, const float width) {
-                        const float cap = metal::clamp(depth + 0.5F * width, 0.0F, width);
-                        return metal::max(depth - 0.5F * width, 0.0F) + 0.5F * cap * safe_div(cap, width);
-                    };
-                    const float exposed = apex - coat - slope * inset;
-                    const float exposed_band = band + slope * span.x;
-                    return float4(field_coverage(-apex, band), loss(apex, band), loss(exposed, exposed_band), field_coverage(-exposed, exposed_band)) * float(mark.x < incidence);
-                };
-                return metal::max(cut(point, window, edge.x, 0U), cut(point.yx, window.yx, edge.y, 1U));
-            };
-            const auto softened = [&] {
-                const float4 distance = float4(edge - point, edge + point);
-                const auto moment = [&](const float threshold, const float rate, const bool volume) {
-                    const float4 width = rate * float4(window, window);
-                    const auto power = [&](const float4 x) { return volume ? x * x * x : x * x; };
-                    const auto primitive = [&](const float4 x) {
-                        const float4 high = metal::max(x, 0.0F);
-                        const float4 low = metal::max(x - 0.5F, 0.0F);
-                        return (high * power(high) - low * power(low)) / (volume ? 4.0F : 3.0F);
-                    };
-                    const float4 center = (1.0F - threshold) - rate * distance;
-                    const float4 value = power(metal::max(center, 0.0F)) - power(metal::max(center - 0.5F, 0.0F));
-                    const float4 filtered = safe_div(primitive(center + 0.5F * width) - primitive(center - 0.5F * width), width, value);
-                    return metal::dot(metal::select(filtered, value, width < 0.002F), float4(volume ? 2.0F / 3.0F : 2.0F));
-                };
-                return incidence / pitch * float4(moment(0.0F, 1.0F, false), moment(0.0F, 1.0F, true), moment(coat, 1.0F + slope, true), moment(coat, 1.0F + slope, false));
-            };
-            const float4 near = detail > 0.0F ? sharp() : float4(0.0F);
-            const float4 far = detail < 1.0F ? softened() : float4(0.0F);
-            return metal::mix(far, near, detail) * float4(1.0F, size, size, 1.0F);
+    auto chips(const Masonry_patch patch, const float depth, const float skin, const uint seed, const bool mean = false) const -> float4 {
+        const float short_side = metal::min(extent.x, extent.y);
+        const float pitch = 1.6F * short_side;
+        const float size = metal::min(depth, 0.45F * short_side);
+        const float2 inset = extent - metal::abs(patch.local);
+        const float resolved = detail_weight(safe_div(metal::max(patch.span.x, patch.span.y), size));
+        const auto moments = [&](const float center, const float2 steps) {
+            const float2 cut = cut_moments(center, steps);
+            const float2 body = cut_moments(center - skin, steps);
+            return float4(cut, body.yx);
         };
-        return size > 0.0F && metal::min(nearest.x, nearest.y) < size ? eroded() : float4(0.0F);
+        const auto fracture = [&] {
+            const auto edge = [&](const float along, const float distance, const float2 span, const uint key) {
+                const float lane = along / pitch;
+                const float4 site = white(lane, branch(seed, key));
+                const float skew = site.w - 0.5F;
+                const float offset = (metal::fract(lane) - 0.5F - 0.18F * (site.y - 0.5F)) * pitch + skew * distance;
+                const float taper = 0.9F + 0.65F * site.y;
+                const float cut = size * (0.30F + 0.55F * site.z) - distance - taper * metal::abs(offset);
+                return moments(cut, span * float2(1.0F + taper * skew * metal::sign(offset), taper)) * float(site.x < 0.19F);
+            };
+            const uint quadrant = uint(patch.local.x < 0.0F) + 2U * uint(patch.local.y < 0.0F);
+            const float4 mark = white(0.0F, branch(seed, 4U + quadrant));
+            const float2 plane = 0.65F + 0.8F * mark.yz;
+            const float corner = size * (0.50F + 0.50F * mark.w) - metal::dot(inset, plane);
+            const float4 breakage = moments(corner, plane * patch.span) * float(mark.x < 0.16F);
+            return metal::max(breakage, metal::max(edge(patch.local.y, inset.x, patch.span, quadrant & 1U), edge(patch.local.x, inset.y, patch.span.yx, 2U + (quadrant >> 1U))));
+        };
+        const auto average = [&] {
+            const float4 distance = float4(extent - patch.local, extent + patch.local);
+            const float4 width = float4(patch.span, patch.span);
+            const auto edge = [&](const float threshold) {
+                const float4 center = 0.575F * size - distance - threshold;
+                const float4 low = metal::max(center - 0.5F * width, 0.0F);
+                const float4 high = metal::max(center + 0.5F * width, 0.0F);
+                const float4 coverage = safe_div(high - low, width, float4(center > 0.0F));
+                const float4 length = 0.5F * coverage * (high + low);
+                const float4 volume = coverage * (high * high + high * low + low * low) / 3.0F;
+                const float4 ones(1.0F);
+                return float2(metal::dot(length, ones), metal::dot(volume, ones)) * (0.19F / (1.225F * pitch));
+            };
+            const float2 all = edge(0.0F);
+            const float2 below = edge(skin);
+            const auto corner = [&](const float2 side) { return moments(0.75F * size - extent.x - extent.y + metal::dot(side, patch.local), patch.span); };
+            const float4 corners = 0.16F * (corner(float2(1.0F)) + corner(float2(-1.0F)) + corner(float2(1.0F, -1.0F)) + corner(float2(-1.0F, 1.0F)));
+            return float4(2.0F * all.x, all.y, below.y, 2.0F * below.x) + corners;
+        };
+        const float weight = mean ? 0.0F : resolved;
+        const auto eroded = [&] {
+            const float4 near = weight > 0.0F ? fracture() : float4(0.0F);
+            const float4 far = weight < 1.0F ? average() : float4(0.0F);
+            const float4 mixed = metal::mix(far, near, weight);
+            return metal::clamp(mixed, 0.0F, float4(1.0F, size, size, 1.0F));
+        };
+        return size > 0.0F && metal::any(inset - 0.5F * patch.span < size / 0.65F) ? eroded() : float4(0.0F);
     }
 };
 
 static inline auto mortar_tool(const Masonry_patch patch, const float2 half_size, const float gap, const float crown) -> float {
-    const float draw = metal::min(metal::abs(crown), gap);
-    const float bend = safe_div(draw * draw, gap * gap + draw * draw);
-    const auto distance = [&](const float2 x) { return metal::saturate(safe_div(half_size - metal::abs(x), float2(gap), float2(1.0F))); };
-    const auto primitive = [&](const float2 t) { return t * (1.0F - t * t * ((1.0F - bend) / 3.0F + bend / 5.0F * t * t)); };
-    const auto integral = [&](const float2 x) { return x - gap * metal::sign(x) * (primitive(distance(float2(0.0F))) - primitive(distance(x))); };
-    const float2 q = distance(patch.local);
-    const float2 profile = q * q * (1.0F - bend * (1.0F - q * q));
-    const float2 filtered = safe_div(integral(patch.local + 0.5F * patch.span) - integral(patch.local - 0.5F * patch.span), patch.span, profile);
-    const float2 sides = metal::saturate(metal::select(filtered, profile, patch.span <= 0x1p-10F * half_size));
-    return crown * (1.0F - sides.x * sides.y);
-}
-
-static inline auto mix_joint_roughness(const float face, const float mortar, const float exposed) -> float {
-    return metal::fast::sqrt(metal::mix(face * face, mortar * mortar, metal::saturate(exposed)));
+    const float2 module = 2.0F * half_size;
+    const float2 phase = patch.local / module + 0.5F;
+    const float2 span = patch.span / module;
+    const float2 radius = metal::min(gap / module, 0.5F);
+    const float bed = Band_profile{radius.y}(phase.y, float2(span.y, 0.0F)).y;
+    const float head = Band_profile{radius.x}(phase.x, float2(span.x, 0.0F)).y;
+    return crown * (bed + (1.0F - bed) * head);
 }
 
 enum class Bond : uint { running, flemish, herringbone, patterned };
@@ -147,24 +162,26 @@ static inline auto masonry_grit(const float2 point, const float aperture, const 
     return disc_population(point, aperture, float4(0.0F, 0.0F, area, 0.5F * area), grain);
 }
 
-template <typename Sample, typename Average>
-static inline auto masonry_filter(const float center, const float span, const float edge, const float step, const Sample sample, const Average average) -> metal::float3x4 {
+template <typename Moment = metal::float3x4, typename Sample, typename Average>
+static inline auto masonry_filter(const float center, const float span, const float edge, const float step, const Sample sample, const Average average) {
+    const Moment zero(0.0F);
     const float resolved = detail_weight(0.25F * span / step);
     const auto integral = [&] {
         const float lower = center - 0.5F * span;
         const float upper = center + 0.5F * span;
         const float2 cells = metal::floor((float2(lower, upper) - edge) / step);
-        const auto segment = [&](const uint i, const metal::float3x4 sum) {
+        const auto segment = [&](const uint i, const Moment sum) {
             const float start = edge + (cells.x + float(i)) * step;
             const float left = metal::clamp(start, lower, upper);
             const float right = metal::clamp(start + step, left, upper);
             const float weight = safe_div(right - left, span, 1.0F);
             return weight > 0.0F ? sum + weight * sample(0.5F * (left + right), right - left) : sum;
         };
-        return fold(0U, 1U + uint(cells.y - cells.x), 1U, metal::float3x4(0.0F), segment);
+        return fold(0U, 1U + uint(cells.y - cells.x), 1U, zero, segment);
     };
-    const auto near = resolved > 0.0F ? resolved * integral() : metal::float3x4(0.0F);
-    return resolved < 1.0F ? near + (1.0F - resolved) * average() : near;
+    const auto near = resolved > 0.0F ? integral() : zero;
+    const auto far = resolved < 1.0F ? average() : zero;
+    return resolved * near + (1.0F - resolved) * far;
 }
 
 struct Brick {
@@ -216,11 +233,10 @@ struct Masonry {
 
     auto faced(const Brick unit, const float2 span, const Surface_location at, const uint seed, const float2 direction, const bool mean) const -> metal::float3x4 {
         const float gap = 0.5F * record.mortar_width;
-        const float4 fired = mean ? float4(0.5F) : white(0.0F, seed);
         const float4 laid = mean ? float4(0.5F) : white(0.0F, branch(seed, 1U));
         const float2 inset = gap + 0.5F * metal::min(gap, record.arris) * (laid.xy - 0.5F);
         const float2 extent = metal::max(unit.half_size - inset, 0.0F);
-        const float radius = metal::min(record.arris * (0.5F + laid.w), metal::min(extent.x, extent.y));
+        const float radius = metal::min(record.arris * (0.75F + 0.5F * laid.w), metal::min(extent.x, extent.y));
         const Arris shape{extent, radius};
         const Masonry_patch patch{unit.local, span};
         const float coverage = shape.coverage(patch);
@@ -232,43 +248,43 @@ struct Masonry {
             const float2 place = inside.local / unit.half_size;
             const float2 window = inside.span / unit.half_size;
             const float2 square = place * place + window * window / 12.0F;
-            const float2 stretch = float2(metal::max(record.face_stretch, 1.0F), 1.0F);
-            const float2 pitch = record.face_pitch * stretch;
-            const float2 reach = safe_div(metal::abs(frame * at.dx.xy) + metal::abs(frame * at.dy.xy), pitch);
+            const float stretch = metal::max(record.face_stretch, 1.0F);
+            const float thrown = 1.0F - 1.0F / stretch;
+            const float2 scale = float2(stretch, 1.0F) * record.face_pitch;
+            const float2 share = safe_div(inside.span, planar_span(at), float2(1.0F));
+            const float2 reach = safe_div(metal::abs(frame * (share * at.dx.xy)) + metal::abs(frame * (share * at.dy.xy)), scale);
             const float visible = mean || record.face_pitch <= 0.0F ? 0.0F : detail_weight(metal::max(reach.x, reach.y));
-            const float drag = visible > 0.0F ? visible * gradient_noise((frame * inside.local) / pitch, branch(seed, 2U)) : 0.0F;
-            const float stock = 2.0F * metal::min(unit.half_size.x, unit.half_size.y);
-            const float flash = mean ? 0.0F : filtered_gradient(inside.local / stock, planar_width(at) / stock, branch(seed, 3U));
-            const float bias = metal::dot(fired.yz - 0.5F, place);
-            const float firing = metal::saturate(fired.x + fired.x * (1.0F - fired.x) * (bias + 2.0F * flash));
+            const float2 tool_point = safe_div(frame * inside.local, scale);
+            const float drag = visible > 0.0F ? visible * gradient_noise(tool_point, branch(seed, 2U)) : 0.0F;
+            const float length = 3.0F * metal::max(record.module.x, record.module.y);
+            const float batch = mean ? 0.5F : white(0.0F, seed).x;
+            const float kiln = filtered_gradient((at.point.xy - record.origin) / length, planar_width(at) / length, branch(record.finish.seed, 3U));
+            const float firing = metal::saturate(0.5F + 0.62F * (batch - 0.5F) + 0.34F * kiln);
             const float relief = record.face_relief;
             const float bow = laid.z - 0.5F + metal::dot(laid.xy - 0.5F, square - 1.0F / 3.0F) + (laid.w - 0.5F) * place.y;
             const float grain_pitch = 0.25F * record.face_pitch;
-            const float aperture = metal::sqrt((metal::length_squared(at.dx.xy) + metal::length_squared(at.dy.xy)) / 6.0F);
+            const float aperture = metal::length(inside.span) * metal::rsqrt(6.0F);
             const float4 grit = grain_pitch > 0.0F ? masonry_grit(inside.local / grain_pitch, mean ? 1.0F : aperture / grain_pitch, branch(seed, 4U)) : float4(0.0F);
             const float lip = radius > 0.0F ? shape.lip(inside, radius) : 0.0F;
-            const float bevel = metal::min(record.depth, radius);
-            const float face = record.depth - bevel * lip + relief * (bow + 0.5F * drag + grit.y);
-            const float shoulder = metal::max(face - bevel * (1.0F - lip), 0.0F);
-            const float margin = metal::min(shape.border(inside.local), 0.0F);
-            const float bed = joint(inside) + margin;
-            const float above_bed = metal::max(face - bed, 0.0F);
-            const float4 chip = shape.chips(inside, record.spall, shoulder, branch(seed, 5U), 1.0F + safe_div(bevel, radius));
-            const float exposed = coverage * float(face >= bed);
-            const float intact = exposed * (1.0F - metal::saturate(chip.x));
-            const float fracture = exposed * metal::saturate(chip.x - chip.w);
-            const float fill = intact + fracture;
-            const float tint = intact * firing + fracture * 0.5F * firing;
-            const float height = coverage * (margin + metal::max(above_bed - metal::max(chip.y - chip.z, 0.0F), 0.0F));
-            const float4 pigment = ((fill - tint) * record.light + tint * record.dark) * float4(float3(1.0F + 0.24F * grit.x), 1.0F);
+            const float contact = (1.0F - thrown) * lip;
+            const float tooling = relief * (0.20F + 0.55F * thrown) * (1.0F - 0.65F * contact);
+            const float grit_relief = relief * (0.58F - 0.22F * thrown - 0.28F * contact);
+            const float4 chip = shape.chips(inside, record.spall, 0.14F * grain_pitch, branch(seed, 5U), mean);
+            const float fracture = coverage * chip.w;
+            const float intact = coverage - fracture;
+            const float tint = intact * firing + fracture * metal::mix(0.14F, 0.47F, batch);
+            const float face = record.depth - radius * lip + relief * bow + grit_relief * grit.y + tooling * drag;
+            const float height = coverage * (face - chip.y - joint(inside));
+            const float marking = 1.0F + 0.20F * grit.x - 0.095F * contact + 0.12F * thrown * drag;
+            const float4 pigment = ((coverage - tint) * record.light + tint * record.dark) * float4(float3(marking), 1.0F);
             const float rough = record.finish.roughness + 0.1F * (0.5F - firing) + 0.12F * grit.w;
-            const float2 phases = metal::saturate(float2(rough, rough + 0.16F));
-            const float2 drag_slope = safe_div(float2(0.5F * relief), pitch);
-            const float pore_slope = safe_div(relief, grain_pitch);
-            const float variance = (1.0F - visible * visible) * metal::length_squared(drag_slope) + 2.0F * grit.z * pore_slope * pore_slope;
+            const float2 phases = metal::saturate(float2(rough - 0.09F * contact, rough + 0.16F));
+            const float2 drag_slope = safe_div(float2(tooling), scale);
+            const float pore_slope = safe_div(grit_relief, grain_pitch);
+            const float variance = (1.0F - visible * visible) * metal::length_squared(drag_slope) + 2.0F * grit.z * pore_slope * pore_slope + chip.x * (1.0F - chip.x);
             const float2 alpha = phases * phases;
-            const float spread = metal::dot(float2(intact, fracture), alpha * alpha) + fill * variance;
-            return metal::float3x4(float4(fill, tint, fracture, height), pigment, float4(spread, fill * axial_moment(axes), 0.0F));
+            const float spread = metal::dot(float2(intact, fracture), alpha * alpha) + coverage * variance;
+            return metal::float3x4(float4(coverage, tint, fracture, height), pigment, float4(spread, intact * axial_moment(axes), 0.0F));
         };
         return (coverage > 0.0F ? clay() : metal::float3x4(0.0F)) + metal::float3x4(float4(0.0F, 0.0F, 0.0F, joint(patch)), float4(0.0F), float4(0.0F));
     }
@@ -343,14 +359,15 @@ struct Masonry {
         const auto laid = on_unit ? sample(center, span) : masonry_filter(point.y, span.y, 0.0F, record.module.y, course, averaged);
         const float4 face = laid[0];
         const float mortar = metal::saturate(1.0F - face.x);
-        const float sand = 0.125F * record.mortar_width;
+        const float sand = metal::min(0.002F, 0.28F * record.mortar_width);
         const float aperture = metal::sqrt((metal::length_squared(at.dx.xy) + metal::length_squared(at.dy.xy)) / 6.0F);
         const float4 grit = sand > 0.0F && mortar > 0.0F ? masonry_grit(point / sand, aperture / sand, branch(field.finish.seed, 6U)) : float4(0.0F);
         const float mortar_rough = metal::saturate(record.mortar_roughness + 0.08F * grit.w);
         const float mortar_alpha = mortar_rough * mortar_rough;
-        const float alpha = laid[2].x + mortar * (mortar_alpha * mortar_alpha + 2.0F * grit.z * record.mortar_roughness * record.mortar_roughness);
+        constexpr float grain_slope = 0.25F;
+        const float alpha = laid[2].x + mortar * (mortar_alpha * mortar_alpha + 2.0F * grit.z * grain_slope * grain_slope);
         const float4 color = laid[1] + mortar * record.mortar * float4(float3(1.0F + 0.3F * grit.x), 1.0F);
-        const float height = face.w + mortar * grit.y * sand * record.mortar_roughness;
+        const float height = face.w + mortar * grit.y * sand * grain_slope;
         return field.built(color,
             height,
             metal::sqrt(metal::sqrt(alpha)),
@@ -369,12 +386,6 @@ struct Ceramic {
         float2 normal;
         float gap;
         float incidence;
-    };
-
-    struct Network {
-        Fissure wall;
-        Fissure chord;
-        Fissure tip;
     };
 
     struct Fracture {
@@ -400,11 +411,10 @@ struct Ceramic {
 
     auto cracks(const uint seed, const Masonry_patch patch, const Surface_location at, const float thickness, const float kiln) const -> Fracture {
         const float drive = metal::saturate(record.crackle * metal::mix(0.76F, 1.24F, kiln));
-        const float pitch = record.crackle_scale * metal::exp2(1.4F * (1.0F - drive));
-        const float footprint = planar_width(at);
-        const float3 resolved = 1.0F - metal::smoothstep(float3(0.25F), float3(1.0F), float3(1.0F, 1.6F, 2.4F) * footprint / pitch);
+        const float pitch = record.crackle_scale;
         const float2 share = safe_div(patch.span, planar_span(at), float2(1.0F));
-        const auto band = [&](const float2 n) { return metal::abs(metal::dot(n, share * at.dx.xy)) + metal::abs(metal::dot(n, share * at.dy.xy)); };
+        const float3 resolved = 1.0F - metal::smoothstep(float3(0.25F), float3(1.0F), float3(1.0F, 1.6F, 2.4F) * planar_width(at, share) / pitch);
+        const auto band = [&](const float2 n) { return at.differential(float3(n * share, 0.0F)); };
         const auto network = [&] {
             constexpr float jitter = 0.65F;
             constexpr float2 shift((1.0F - jitter) * 0.5F);
@@ -448,53 +458,43 @@ struct Ceramic {
             const float side = metal::copysign(1.0F, mark.w - 0.5F);
             const float2 junction = origin + tangent * metal::mix(cell.range.x, cell.range.y, 0.2F + 0.6F * metal::fract(2.0F * mark.w));
             const float2 cross = safe_normalize(tangent + (mark.z - 0.5F) * 0.65F * normal);
-            const float bounded = field_coverage(-side * chord.gap, band(chord.normal));
+            const float bounded = footprint_half_plane(-side * chord.gap, band(chord.normal));
             const float late = growth * metal::smoothstep(0.62F, 0.92F, strain) * bounded;
-            return Network{wall, chord, plane(cross, metal::dot(local - junction, cross), late)};
+            return metal::array<Fissure, 3>{wall, chord, plane(cross, metal::dot(local - junction, cross), late)};
         };
-        const auto geometry = resolved.x > 0.0F ? network() : Network{};
+        const auto geometry = resolved.x > 0.0F ? network() : metal::array<Fissure, 3>{};
         const auto stroke = [&](const Fissure trace, const float width, const float depth, const float density, const float visible, const float uptake) {
-            const float window = band(trace.normal);
+            const float2 steps = band(trace.normal);
             const float half_width = 0.5F * width;
             const float distance = metal::abs(trace.gap);
-            const float optical = width * (1.0F + uptake);
             const float clearing = metal::saturate(1.0F - safe_div(thickness, depth, 1.0F));
-            const auto coverage = [&](const float aperture) { return metal::mix(metal::saturate(density * aperture / pitch), trace.incidence * field_stroke(distance, aperture, window), visible); };
-            const auto recess = [&](const float radius, const float bottom) {
-                const auto falloff = [&](const float x) { return metal::saturate(1.0F - metal::abs(safe_div(x, radius, 1.0F))); };
-                const auto integral = [&](const float x) {
-                    const float u = metal::clamp(safe_div(x, radius), -1.0F, 1.0F);
-                    return radius * u * (1.0F - 0.5F * metal::abs(u));
-                };
-                const float a = distance - 0.5F * window;
-                const float b = distance + 0.5F * window;
-                const bool filtered = window > 0x1p-10F * radius;
-                const float integrated = filtered ? safe_div(integral(b) - integral(a), window) : falloff(distance);
-                const float gradient = filtered ? safe_div(falloff(b) - falloff(a), window) : safe_div(-float(distance < radius), radius);
-                return bottom * float2(metal::mix(metal::saturate(density * radius / pitch), trace.incidence * integrated, visible), visible * trace.incidence * gradient);
-            };
-            const float mouth = coverage(width);
             const float slope = safe_div(depth, half_width);
-            const float2 top = recess(half_width, depth);
-            return Fracture{
-                mouth, uptake * coverage(optical), top.x, coverage(width * clearing), recess(half_width * clearing, depth * clearing).x, metal::max(mouth * slope * slope - top.y * top.y, 0.0F)
+            const auto profile = [&](const float radius) {
+                const float2 right = cut_moments(radius - distance, steps);
+                const float2 left = cut_moments(-radius - distance, steps);
+                const float2 change = right + left - 2.0F * cut_moments(-distance, steps);
+                const float mean = metal::saturate(density * radius / pitch);
+                const float3 local = float3(right.x - left.x, metal::clamp(change.y, 0.0F, radius), change.x);
+                return metal::mix(float3(metal::min(2.0F * mean, 1.0F), mean * radius, 0.0F), trace.incidence * local, visible);
             };
+            const float3 top = profile(half_width);
+            const float3 bare = profile(half_width * clearing);
+            return Fracture{top.x, uptake * profile(half_width * (1.0F + uptake)).x, slope * top.y, bare.x, slope * bare.y, slope * slope * metal::max(top.x - top.z * top.z, 0.0F)};
         };
         const float width = record.crackle_width;
         const float depth = record.crackle_depth;
         const float first = metal::smoothstep(0.0F, 0.24F, drive);
         const float second = metal::smoothstep(0.35F, 0.78F, drive);
         const float third = metal::smoothstep(0.62F, 0.96F, drive);
-        const auto older = stroke(geometry.wall, width, depth, 2.0F, resolved.x, metal::mix(0.22F, 0.58F, kiln));
-        const auto younger = stroke(geometry.chord, 0.61F * width, 0.55F * depth, second, resolved.y, 0.24F);
-        const auto latest = stroke(geometry.tip, 0.38F * width, 0.28F * depth, 0.55F * third, resolved.z, 0.12F);
+        const auto older = stroke(geometry[0], width, depth, 2.0F, resolved.x, metal::mix(0.22F, 0.58F, kiln));
+        const auto younger = stroke(geometry[1], 0.61F * width, 0.55F * depth, second, resolved.y, 0.24F);
+        const auto latest = stroke(geometry[2], 0.38F * width, 0.28F * depth, 0.55F * third, resolved.z, 0.12F);
         const auto formed = older.joined(younger).joined(latest);
         return {first * formed.mouth, first * formed.stain, first * formed.recession, first * formed.bare, first * formed.clay, first * formed.variance};
     }
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
         const float2 span = planar_span(at);
-        const float2 period = span / record.tile;
         const float2 phase = at.point.xy / record.tile;
         const float2 extent = metal::max(0.5F * record.tile - record.joint, 0.0F);
         const float short_side = metal::min(record.tile.x, record.tile.y);
@@ -511,20 +511,17 @@ struct Ceramic {
         const Masonry_patch whole{float2(0.0F), 2.0F * extent};
         const float mean_edge = shoulder(whole);
         const float mean_pool = meniscus(whole, mean_edge);
-        const float footprint = planar_width(at);
-        const float resolved = detail_weight(footprint / short_side);
-        const float grain_pitch = metal::max(3.0F * record.glaze_thickness, 0.35F * record.spall);
-        const float grain_weight = detail_weight(safe_div(footprint, grain_pitch));
-        const bool glazed = record.glaze_thickness > 0.0F;
-        const auto optical = [&](const float depth) { return metal::fast::exp(-metal::max(record.absorption.rgb, 0.0F) * safe_div(depth, record.glaze_thickness)); };
-        const auto sample = [&](const float2 point, const float2 window) {
+        const float grain_pitch = 0.006F * short_side;
+        const float3 extinction = 2000.0F * metal::max(record.absorption.rgb, 0.0F);
+        const auto sample = [&](const float2 point, const float2 window, const bool mean) {
             const float2 tile = point / record.tile;
             const Masonry_patch patch{(metal::fract(tile) - 0.5F) * record.tile, window};
             const float fill = shape.coverage(patch);
             const auto enamel = [&] {
                 const auto inside = patch.clipped(extent);
-                const uint seed = hashed(lattice_split(tile).cell, field.finish.seed).x;
-                const float4 kiln = metal::mix(float4(0.5F), unit_draws(lattice_split(tile).cell, branch(field.finish.seed, 1U)), resolved);
+                const auto cell = lattice_split(tile).cell;
+                const uint seed = hashed(cell, field.finish.seed).x;
+                const float4 kiln = mean ? float4(0.5F) : unit_draws(cell, branch(field.finish.seed, 1U));
                 const float2 local = safe_div(inside.local, extent);
                 const float2 reach = safe_div(inside.span, extent);
                 const float edge = shoulder(inside);
@@ -533,55 +530,71 @@ struct Ceramic {
                 const float pool = receive * (1.0F + (1.0F - receive) * flow);
                 const float deposit = 1.0F + (kiln.x - 0.5F) * 0.34F + 0.44F * (mean_edge - edge);
                 const float thickness = record.glaze_thickness * metal::max(deposit + record.pooling * (pool - mean_pool), 0.0F);
-                const float4 chip = shape.chips(inside, record.spall, thickness, branch(seed, 4U));
-                const float chipped = metal::saturate(chip.x);
+                const float4 chip = shape.chips(inside, record.spall, thickness, branch(seed, 4U), mean);
+                const float chipped = chip.x;
                 const float unchipped = 1.0F - chipped;
-                const auto crack = glazed && record.crackle > 0.0F && record.crackle_width > 0.0F ? cracks(seed, inside, at, thickness, kiln.w) : Fracture{};
                 const float retained = float(thickness > 0.0F);
+                const Surface_location support = mean ? Surface_location{at.point, float3(inside.span.x, 0.0F, 0.0F), float3(0.0F, inside.span.y, 0.0F)} : at;
+                const auto crack = retained > 0.0F && record.crackle > 0.0F && record.crackle_width > 0.0F ? cracks(seed, inside, support, thickness, kiln.w) : Fracture{};
                 const float exposed_chip = metal::clamp(chip.w, 0.0F, chipped);
                 const float film_in_chip = metal::max(chipped * thickness - (chip.y - chip.z), 0.0F);
                 const float film_in_crack = metal::max(crack.mouth * thickness - (crack.recession - crack.clay), 0.0F);
                 const float flat = retained * unchipped * (1.0F - crack.mouth);
                 const float worn = retained * (chipped - exposed_chip);
-                const float fractured = retained * metal::max(crack.mouth - crack.bare, 0.0F);
-                const float covered = flat + worn + unchipped * fractured;
+                const float fractured = retained * unchipped * metal::max(crack.mouth - crack.bare, 0.0F);
+                const float covered = flat + worn + fractured;
                 const float exposed = 1.0F - covered;
-                const float3 transmission = flat * optical(thickness) + worn * optical(safe_div(film_in_chip, worn)) + unchipped * fractured * optical(safe_div(film_in_crack, fractured));
-                const float grain = grain_pitch > 0.0F && grain_weight > 0.0F ? grain_weight * gradient_noise(inside.local / grain_pitch, branch(seed, 5U)) : 0.0F;
+                const auto transmission = [&](const float volume, const float area) {
+                    const float depth = safe_div(volume, area);
+                    const float deviation = mean ? metal::min(depth, 0.17F * metal::rsqrt(3.0F) * record.glaze_thickness) : 0.0F;
+                    return 0.5F * area * (metal::fast::exp(-extinction * (depth - deviation)) + metal::fast::exp(-extinction * (depth + deviation)));
+                };
+                const float film = flat * thickness + film_in_chip + unchipped * film_in_crack;
+                const float3 tint = transmission(flat * thickness, flat) + transmission(film_in_chip, worn) + transmission(unchipped * film_in_crack, fractured);
+                const float grain_weight = mean ? 0.0F : detail_weight(metal::max(inside.span.x, inside.span.y) / grain_pitch);
+                const float grain = grain_weight > 0.0F ? grain_weight * gradient_noise(inside.local / grain_pitch, branch(seed, 5U)) : 0.0F;
                 const float temper = (kiln.z - 0.5F) * 0.24F + 0.21F * grain;
-                const float3 paste = record.body.rgb * (1.0F + temper);
-                const float3 glass = record.glaze.rgb * transmission * (1.0F + 0.5F * temper);
                 const float stain = unchipped * crack.stain;
-                const float stained_body = metal::min(retained * unchipped * crack.bare, stain);
-                const float3 pigment = metal::mix(glass, metal::min(glass * 0.43F, covered * paste), stain) + (exposed - 0.57F * stained_body) * paste;
+                const float4 pigment = (covered * record.glaze + exposed * record.body) * float4(float3(1.0F + temper - 0.57F * stain), 1.0F);
                 const float bow = metal::dot(local, local) + metal::dot(reach, reach) / 12.0F - 2.0F / 3.0F;
                 const float crown = (kiln.y - 0.5F) * bow * metal::min(0.08F * record.depth, 0.006F * short_side);
-                const float base = record.depth + crown - metal::min(record.depth, shape.radius) * edge - chip.z - unchipped * crack.clay;
-                const float slope = safe_div(metal::min(0.06F * grain_pitch, 0.12F * record.depth), grain_pitch);
+                const float base = record.depth + crown - shape.radius * edge - chip.z - unchipped * crack.clay;
+                const float slope = 0.09F * record.body_roughness;
                 const float clay_relief = slope * grain_pitch * grain;
-                const float film = flat * thickness + film_in_chip + unchipped * film_in_crack;
                 const float body = base + clay_relief;
-                const float surface = base + film + clay_relief * (exposed + covered * safe_div(grain_pitch, grain_pitch + 6.0F * thickness));
-                const float coat_share = metal::max(covered - 0.24F * unchipped * fractured, 0.0F);
+                const float smoothing = safe_div(grain_pitch, grain_pitch + 6.0F * safe_div(film, covered));
+                const float surface = base + film + clay_relief * (exposed + covered * smoothing);
                 const float wear = metal::saturate(worn + edge * safe_div(record.spall, record.spall + shape.radius)) * 0.2F;
                 const float sheen = metal::saturate(record.glaze_roughness * (1.0F - 0.32F * metal::saturate(record.pooling * pool)) + wear);
                 const float alpha = sheen * sheen;
-                const float spread = coat_share * alpha * alpha + unchipped * crack.variance;
-                const float clay_spread = (1.0F - grain_weight * grain_weight) * slope * slope;
-                return metal::float3x4(
-                    float4(1.0F, pool, unchipped * crack.mouth, coat_share), float4(body, surface, spread, clay_spread), float4(pigment, covered * record.glaze.a + exposed * record.body.a));
+                const float residual = (1.0F - grain_weight * grain_weight) * slope * slope;
+                const float crack_spread = safe_div(crack.variance, crack.mouth);
+                const float spread = covered * (alpha * alpha + residual * smoothing * smoothing) + fractured * crack_spread;
+                const float clay_spread = residual + exposed_chip * (1.0F - exposed_chip) + unchipped * crack.bare * crack_spread;
+                return metal::float4x4(float4(1.0F, pool, unchipped * crack.mouth, covered), float4(body, surface, spread, clay_spread), pigment, float4(tint, film));
             };
-            return fill > 0.0F ? enamel() * fill : metal::float3x4(0.0F);
+            return fill > 0.0F ? enamel() * fill : metal::float4x4(0.0F);
         };
-        const float2 boundary = (metal::floor(phase - 0.5F * period) + 1.0F) * record.tile;
-        const auto face = masonry_split(at.point.y, span.y, boundary.y, record.tile.y, [&](const float y, const float sy) {
-            return masonry_split(at.point.x, span.x, boundary.x, record.tile.x, [&](const float x, const float sx) { return sample(float2(x, y), float2(sx, sy)); });
-        });
+        const auto row = [&](const float y, const float sy, const bool mean) {
+            return masonry_filter<metal::float4x4>(
+                at.point.x,
+                span.x,
+                0.0F,
+                record.tile.x,
+                [&](const float x, const float sx) { return sample(float2(x, y), float2(sx, sy), mean); },
+                [&] { return sample(float2(0.5F * record.tile.x, y), float2(record.tile.x, sy), true); });
+        };
+        const bool on_tile = metal::all(metal::abs(metal::fract(phase) - 0.5F) * record.tile + 0.5F * span <= 0.5F * record.tile);
+        const auto face =
+            on_tile ? sample(at.point.xy, span, false)
+                    : masonry_filter<metal::float4x4>(
+                          at.point.y, span.y, 0.0F, record.tile.y, [&](const float y, const float sy) { return row(y, sy, false); }, [&] { return row(0.5F * record.tile.y, record.tile.y, true); });
         const float4 color = face[2] + (1.0F - face[0].x) * record.mortar;
-        const float rough = mix_joint_roughness(variance_roughness(record.body_roughness, safe_div(face[1].w, face[0].x)), record.mortar_roughness, 1.0F - face[0].x);
+        const float rough = phase_roughness(record.body_roughness, record.mortar_roughness, metal::saturate(1.0F - face[0].x), face[1].w);
         const float border = shape.border((metal::fract(phase) - 0.5F) * record.tile);
         auto material = field.built(color, face[1].x, rough, float4(face[0].xyz, border), float2(1.0F, 0.0F), 1.0F, 0.0F, face[0].w);
         material.coat_height = face[1].y;
+        material.coat_transmission = safe_div(face[3], float4(face[0].w), float4(1.0F, 1.0F, 1.0F, 0.0F));
         const float nominal = record.glaze_roughness * record.glaze_roughness;
         material.coat_roughness = metal::saturate(variance_roughness(0.0F, safe_div(face[1].z, face[0].w, nominal * nominal)));
         return material;
