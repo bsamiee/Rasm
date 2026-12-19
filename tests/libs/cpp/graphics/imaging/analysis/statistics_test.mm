@@ -68,11 +68,9 @@ TEST_CASE("Chroma measures channel spread in straight light and excludes uncover
             .grid = image.extent,
             .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
             .textures = {{.index = 1, .texture = image.plane(input, input.size())}}});
-    std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t pixel) {
-        CAPTURE(pixel);
-        const std::array expected{pixel == 1 ? 0.75F : 0.0F, 0.0F, 0.0F, pixel == 1 || pixel == 2 ? 1.0F : 0.0F};
-        CHECK(actual[pixel] == expected);
-    });
+    constexpr std::array<float, 4> excluded{};
+    constexpr std::array expected{excluded, std::array{0.75F, 0.0F, 0.0F, 1.0F}, std::array{0.0F, 0.0F, 0.0F, 1.0F}, excluded, excluded};
+    CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
 }
 
 TEST_CASE("Chromatic bands accumulate straight RGB and its weight in the same units", "[gpu][analysis]") {
@@ -81,8 +79,8 @@ TEST_CASE("Chromatic bands accumulate straight RGB and its weight in the same un
             {chromatic_weight_code_powered, 2, 1, 0.125F, 0.25F, 0.125F},
             {chromatic_weight_code_powered, 1, 0, 0, 0.5F, 0.125F},
             {chromatic_weight_code_linear_luma, -0.5F, 2, 0, 0.5F, 0}}));
-    CAPTURE(kind, first, second, third);
     const auto alpha = GENERATE(0.25F, 1.0F);
+    CAPTURE(kind, first, second, third, alpha);
     const std::array color{0.75F, 0.5F, 0.25F, alpha};
     const std::array input{color, std::array{0.125F, 0.125F, 0.125F, alpha}, std::array{1.0F, 1.0F, 1.0F, 0.0F}, color};
     const Image image{.extent = MTLSizeMake(input.size(), 1, 1)};
@@ -104,29 +102,30 @@ TEST_CASE("Chromatic bands accumulate straight RGB and its weight in the same un
 }
 
 TEST_CASE("Histogram accumulation and readback preserve odd integer counts above float precision", "[gpu][analysis]") {
-    constexpr std::uint32_t boundary = 1U << std::numeric_limits<float>::digits;
-    constexpr std::array source{std::array{1.0F, 2.0F, 4.0F, 0.5F}, std::array{4.0F, 1.0F, 2.0F, 0.75F}, std::array{1.0F, 4.0F, 1.0F, 0.0F}};
+    constexpr std::uint32_t boundary = 1U << static_cast<unsigned>(std::numeric_limits<float>::digits);
+    constexpr std::array source{std::array{1.0F, 2.0F, 4.0F, 0.5F}, std::array{4.0F, 1.0F, 2.0F, 0.75F}, std::array{1.0F, 4.0F, 1.0F, 0.0F}, std::array{2.0F, 1.0F, 2.0F, 1.0F}};
     constexpr std::array initial{boundary, 2U, 6U, 11U, boundary, 17U, 23U, 25U, boundary, 31U, boundary + 1U, 37U};
-    const Image image{.extent = MTLSizeMake(3, 1, 1)};
+    constexpr std::array expected{std::array{boundary + 1U, 13U, 23U, 32U}, std::array{3U, boundary + 1U, 27U, boundary + 3U}, std::array{7U, 17U, boundary + 1U, 37U}};
+    const Image image{.extent = MTLSizeMake(expected.size(), 1, 1)};
     const Histogram_accumulate settings{
-        .luminance = {.x = 0.5F, .y = 0.25F, .z = 0.25F}, .bins_per_stop = 1, .bins = 3, .floor = 0.5F, .reference = 1, .origin = 0, .linear_span = 0, .alpha = metal_pixel_alpha_straight
+        .luminance = {.x = 0.5F, .y = 0.25F, .z = 0.25F}, .bins_per_stop = 1, .bins = expected.size(), .floor = 0.5F, .reference = 1, .origin = 0, .linear_span = 0, .alpha = metal_pixel_alpha_straight
     };
     const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Uint, MTLTextureUsageShaderWrite));
     const auto counters = checked(image.gpu.upload(initial));
     const auto origin = checked(image.gpu.upload(std::array{metal_grid_origin{}}));
-    checked(image.gpu.run(std::array{
+    const std::array steps{
         Step{test::metal::Dispatch{
             .entry = "histogram_accumulate",
-            .grid = image.extent,
+            .grid = MTLSizeMake(source.size(), 1, 1),
             .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = counters}},
             .textures = {{.index = 0, .texture = image.plane(source, source.size())}}
         }},
         Step{test::metal::Dispatch{
             .entry = "histogram_integer_counts", .grid = image.extent, .buffers = {{.index = 1, .buffer = origin}, {.index = 2, .buffer = counters}}, .textures = {{.index = 0, .texture = output}}
         }}
-    }));
-    constexpr std::array expected{std::array{boundary + 1U, 12U, 23U, 31U}, std::array{2U, boundary + 1U, 26U, boundary + 3U}, std::array{7U, 17U, boundary + 1U, 37U}};
-    CHECK_THAT((checked(image.gpu.read_texture<std::array<std::uint32_t, 4>>(output))), Catch::Matchers::RangeEquals(expected));
+    };
+    const auto actual = checked(image.gpu.run(steps).and_then([&](const test::metal::Commit_timing&) { return image.gpu.read_texture<std::array<std::uint32_t, 4>>(output); }));
+    CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
 }
 
 TEST_CASE("Unequal tiles retain exact extremes or the nearest ranked display levels across a threadgroup stride", "[gpu][analysis]") {

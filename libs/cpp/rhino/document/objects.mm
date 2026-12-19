@@ -115,9 +115,8 @@ constexpr auto has_flag(rhino_iterator_flags flags, rhino_iterator_flags bit) no
 
 auto erase_display_modes(ON_3dmObjectAttributes& attributes, std::optional<ON_UUID> viewport) -> void {
     auto& refs = attributes.m_dmref;
-    const auto removed = std::ranges::remove_if(refs, [&viewport](const ON_DisplayMaterialRef& ref) {
-        return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id && (!viewport || ref.m_viewport_id == *viewport);
-    });
+    const auto removed = std::ranges::remove_if(
+        refs, [&viewport](const ON_DisplayMaterialRef& ref) { return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id && (!viewport || ref.m_viewport_id == *viewport); });
     refs.SetCount(refs.Count() - static_cast<int>(removed.size()));
 }
 
@@ -128,17 +127,15 @@ auto set_display_mode(ON_3dmObjectAttributes& attributes, const ON_UUID& viewpor
             entry.m_viewport_id = viewport;
             entry.m_display_material_id = mode;
             const bool added = attributes.AddDisplayMaterialRef(entry);
-            const bool stored = added || std::ranges::any_of(attributes.m_dmref, [&](const ON_DisplayMaterialRef& ref) {
-                return ref.m_viewport_id == viewport && ref.m_display_material_id == mode;
-            });
+            const bool stored = added || std::ranges::any_of(attributes.m_dmref, [&](const ON_DisplayMaterialRef& ref) { return ref.m_viewport_id == viewport && ref.m_display_material_id == mode; });
             return values::require(stored, values::Rhino_error::declined);
         });
     };
-    const auto apply_remove = [&]() -> std::expected<void, values::Rhino_error> {
+    const auto apply_remove = [&] -> std::expected<void, values::Rhino_error> {
         erase_display_modes(attributes, ON_UuidIsNil(viewport) ? std::nullopt : std::optional{viewport});
         return {};
     };
-    const auto apply_remove_default = [&]() -> std::expected<void, values::Rhino_error> {
+    const auto apply_remove_default = [&] -> std::expected<void, values::Rhino_error> {
         erase_display_modes(attributes, ON_nil_uuid);
         return {};
     };
@@ -381,8 +378,7 @@ auto select_objects(std::span<const Selected_object> selection, unsigned int doc
 
 auto require_release_context(unsigned int document) -> std::expected<void, values::Rhino_error> {
     return document_at(document).and_then([document](const CRhinoDoc& doc) {
-        return values::require(
-            !doc.IsHeadless() && RhinoApp().InCommand() == 0 && document == CRhinoDoc::ModelessUserInterfaceDocSerialNumber() && document == CRhinoDoc::TargetDocSerialNumber(),
+        return values::require(!doc.IsHeadless() && RhinoApp().InCommand() == 0 && document == CRhinoDoc::ModelessUserInterfaceDocSerialNumber() && document == CRhinoDoc::TargetDocSerialNumber(),
             values::Rhino_error::unsupported);
     });
 }
@@ -464,15 +460,15 @@ auto grips_of(const rhino_object& object) -> std::expected<std::reference_wrappe
 
 auto grip_at(const CRhinoObjectGrips& grips, std::int32_t index) -> std::expected<std::reference_wrapper<CRhinoGripObject>, values::Rhino_error> {
     const std::span held{grips.m_grip_list};
-    return values::require(index >= 0 && std::cmp_less(index, held.size()), values::Rhino_error::out_of_range)
-        .and_then([held, index] { return values::present(held[static_cast<std::size_t>(index)], values::Rhino_error::missing); });
+    return values::require(index >= 0 && std::cmp_less(index, held.size()), values::Rhino_error::out_of_range).and_then([held, index] {
+        return values::present(held[static_cast<std::size_t>(index)], values::Rhino_error::missing);
+    });
 }
 
 auto morph_grips(const CRhinoObjectGrips& held, std::span<const std::int32_t> indices, const CRhinoSpaceMorph& morph) -> std::expected<void, values::Rhino_error> {
-    return values::traverse(indices, [&held](std::int32_t index) { return grip_at(held, index); })
-        .transform([&morph](const std::vector<std::reference_wrapper<CRhinoGripObject>>& targets) {
-            std::ranges::for_each(targets, [&morph](CRhinoGripObject& grip) { grip.MoveGrip(morph); });
-        });
+    return values::traverse(indices, [&held](std::int32_t index) { return grip_at(held, index); }).transform([&morph](const std::vector<std::reference_wrapper<CRhinoGripObject>>& targets) {
+        std::ranges::for_each(targets, [&morph](CRhinoGripObject& grip) { grip.MoveGrip(morph); });
+    });
 }
 
 auto iterate_serials(std::uint32_t document, rhino_iterator_flags flags, std::span<const std::int32_t> layers, std::optional<std::reference_wrapper<const CRhinoViewport>> viewport)
@@ -546,9 +542,8 @@ extern "C" rhino_status rhino_decal_edit_apply(rhino_archive staged, const rhino
 extern "C" rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc) noexcept {
     return values::boundary(
         values::borrowed(crc),
-        [attributes](const rhino_decal_edit& change) {
-            return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([&change](ON_3dmObjectAttributes& target) { return edit_decals(target, change); });
-        },
+        [attributes](
+            const rhino_decal_edit& change) { return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([&change](ON_3dmObjectAttributes& target) { return edit_decals(target, change); }); },
         values::borrowed(edit));
 }
 
@@ -556,12 +551,11 @@ extern "C" rhino_status rhino_attributes_display_modes_read(const void* attribut
     return values::boundary(
         [attributes](const rhino_rows& receiver) {
             return values::as<ON_3dmObjectAttributes>(attributes).transform([&receiver](const ON_3dmObjectAttributes& held) {
-                const auto rows = held.m_dmref
-                                  | std::views::filter([](const ON_DisplayMaterialRef& ref) static { return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id; })
-                                  | std::views::transform([](const ON_DisplayMaterialRef& ref) static {
-                                        return rhino_display_mode_entry{.viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)};
-                                    })
-                                  | std::ranges::to<std::vector>();
+                const auto rows = held.m_dmref | std::views::filter([](const ON_DisplayMaterialRef& ref) static {
+                    return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id;
+                }) | std::views::transform([](const ON_DisplayMaterialRef& ref) static {
+                    return rhino_display_mode_entry{.viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)};
+                }) | std::ranges::to<std::vector>();
                 values::deliver(receiver, rows);
             });
         },
@@ -579,9 +573,7 @@ extern "C" rhino_status rhino_attributes_display_mode_set(void* attributes, rhin
 extern "C" rhino_status rhino_attributes_apply_parental_control(void* attributes, const void* parent_attributes, const void* parent_layer, uint32_t control_limits) noexcept {
     return values::boundary([=] {
         return values::build_from(
-            [control_limits](ON_3dmObjectAttributes& target, const ON_3dmObjectAttributes& parent, const ON_Layer& layer) {
-                target.ApplyParentalControl(parent, layer, control_limits);
-            },
+            [control_limits](ON_3dmObjectAttributes& target, const ON_3dmObjectAttributes& parent, const ON_Layer& layer) { target.ApplyParentalControl(parent, layer, control_limits); },
             as_mutable<ON_3dmObjectAttributes>(attributes),
             values::as<ON_3dmObjectAttributes>(parent_attributes),
             values::as<ON_Layer>(parent_layer));
@@ -618,8 +610,7 @@ extern "C" rhino_status rhino_page_view_groups_sort(uint32_t document, const int
                                     return found != map.end() ? std::optional{found->second} : std::nullopt;
                                 });
                                 const std::size_t primary = position.value_or(ranks != nullptr ? ranks->size() : 0UZ);
-                                const std::int64_t secondary =
-                                    group != nullptr && group->m_sort_index >= 0 ? static_cast<std::int64_t>(group->m_sort_index) : std::numeric_limits<std::int64_t>::max();
+                                const std::int64_t secondary = group != nullptr && group->m_sort_index >= 0 ? static_cast<std::int64_t>(group->m_sort_index) : std::numeric_limits<std::int64_t>::max();
                                 return std::array<std::int64_t, 3>{static_cast<std::int64_t>(primary), secondary, static_cast<std::int64_t>(index)};
                             };
                             const auto lhs = key_of(left);
@@ -670,19 +661,20 @@ extern "C" rhino_status rhino_object_iterator_read(
     return values::boundary(
         [=](const rhino_rows& receiver) {
             const auto viewport_id = std::bit_cast<ON_UUID>(viewport);
-            const auto resolve_viewport = [&]() -> std::expected<std::optional<std::reference_wrapper<const CRhinoViewport>>, values::Rhino_error> {
-                return ON_UuidIsNil(viewport_id)
-                           ? std::expected<std::optional<std::reference_wrapper<const CRhinoViewport>>, values::Rhino_error>{std::nullopt}
-                           : values::present(CRhinoViewport::FromViewportId(viewport_id), values::Rhino_error::missing).and_then([document](const CRhinoViewport& view) {
-                                 return values::require(view.DocumentRuntimeSerialNumber() == document, values::Rhino_error::mismatched)
-                                     .transform([&view] { return std::optional<std::reference_wrapper<const CRhinoViewport>>{view}; });
-                             });
+            const auto resolve_viewport = [&] -> std::expected<std::optional<std::reference_wrapper<const CRhinoViewport>>, values::Rhino_error> {
+                return ON_UuidIsNil(viewport_id) ? std::expected<std::optional<std::reference_wrapper<const CRhinoViewport>>, values::Rhino_error>{std::nullopt}
+                                                 : values::present(CRhinoViewport::FromViewportId(viewport_id), values::Rhino_error::missing).and_then([document](const CRhinoViewport& view) {
+                                                       return values::require(view.DocumentRuntimeSerialNumber() == document, values::Rhino_error::mismatched).transform([&view] {
+                                                           return std::optional<std::reference_wrapper<const CRhinoViewport>>{view};
+                                                       });
+                                                   });
             };
             return values::require_main_thread()
                 .and_then([flags] { return values::flag_set_of(flags); })
                 .and_then([](rhino_iterator_flags valid) static {
-                    return values::require(!has_flag(valid, rhino_iterator_flags_fast_selection) || has_flag(valid, rhino_iterator_flags_selected), values::Rhino_error::invalid)
-                        .transform([valid] { return valid; });
+                    return values::require(!has_flag(valid, rhino_iterator_flags_fast_selection) || has_flag(valid, rhino_iterator_flags_selected), values::Rhino_error::invalid).transform([valid] {
+                        return valid;
+                    });
                 })
                 .and_then([&](rhino_iterator_flags valid) {
                     return values::build_from(
@@ -692,8 +684,9 @@ extern "C" rhino_status rhino_object_iterator_read(
                         },
                         document_at(document),
                         values::elements_of(layers, layer_count).and_then([](std::span<const std::int32_t> span) static {
-                            return values::require(std::ranges::all_of(span, [](std::int32_t layer) static { return layer >= 0; }), values::Rhino_error::out_of_range)
-                                .transform([span] { return span; });
+                            return values::require(std::ranges::all_of(span, [](std::int32_t layer) static { return layer >= 0; }), values::Rhino_error::out_of_range).transform([span] {
+                                return span;
+                            });
                         }),
                         resolve_viewport());
                 });
@@ -703,9 +696,9 @@ extern "C" rhino_status rhino_object_iterator_read(
 
 extern "C" rhino_status rhino_clipping_dynamic_display_read(rhino_object object, bool* enabled) noexcept {
     return values::boundary(values::borrowed(enabled), [object] {
-        return object_at(object)
-            .and_then([](const CRhinoObject& found) static { return values::as<CRhinoClippingPlaneObject>(found); })
-            .transform([](const CRhinoClippingPlaneObject& plane) static { return plane.IsDynamicDisplayEnabled(); });
+        return object_at(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoClippingPlaneObject>(found); }).transform([](const CRhinoClippingPlaneObject& plane) static {
+            return plane.IsDynamicDisplayEnabled();
+        });
     });
 }
 
@@ -713,9 +706,8 @@ extern "C" rhino_status rhino_clipping_dynamic_display_set(rhino_object object, 
     return values::boundary([object, enabled] {
         return object_at(object)
             .and_then([](const CRhinoObject& found) static { return values::as<CRhinoClippingPlaneObject>(found); })
-            .and_then([](const CRhinoClippingPlaneObject& plane) static {
-                return values::require(!plane.IsReference(), values::Rhino_error::declined).transform([&plane] { return std::cref(plane); });
-            })
+            .and_then(
+                [](const CRhinoClippingPlaneObject& plane) static { return values::require(!plane.IsReference(), values::Rhino_error::declined).transform([&plane] { return std::cref(plane); }); })
             .transform([enabled](const CRhinoClippingPlaneObject& plane) { const_cast<CRhinoClippingPlaneObject&>(plane).EnableDynamicDisplay(enabled); });
     });
 }
@@ -737,9 +729,8 @@ extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* con
                         const auto document = owner.DocumentRuntimeSerialNumber();
                         return values::elements_of(shape.m_captive_id.Array(), static_cast<std::size_t>(std::max(0, shape.m_captive_id.Count())))
                             .transform([&receiver, id, document](std::span<const ON_UUID> listed) {
-                                const auto ids = listed
-                                                 | std::views::filter([document](const ON_UUID& captive) { return CRhinoObject::FromId(document, captive) != nullptr; })
-                                                 | std::ranges::to<std::vector>();
+                                const auto ids =
+                                    listed | std::views::filter([document](const ON_UUID& captive) { return CRhinoObject::FromId(document, captive) != nullptr; }) | std::ranges::to<std::vector>();
                                 values::deliver(receiver, ids);
                                 return id;
                             });
@@ -803,10 +794,11 @@ extern "C" rhino_status rhino_grips_drag(const rhino_grip_drag* drag) noexcept {
             return values::require_main_thread().and_then([&stated] {
                 return values::build_from(
                     [](const CRhinoObjectGrips& grips, CRhinoViewport& viewport, const ON_Line& pointer, const ON_3dVector& delta, std::span<const std::int32_t> indices) static {
-                        return values::traverse(indices, [&grips](std::int32_t index) { return grip_at(grips, index); })
-                            .transform([&](const std::vector<std::reference_wrapper<CRhinoGripObject>>& dragged) {
-                                std::ranges::for_each(dragged, [&](CRhinoGripObject& grip) { grip.DragGrip(viewport, pointer, delta); });
-                            });
+                        return values::traverse(indices, [&grips](std::int32_t index) {
+                            return grip_at(grips, index);
+                        }).transform([&](const std::vector<std::reference_wrapper<CRhinoGripObject>>& dragged) {
+                            std::ranges::for_each(dragged, [&](CRhinoGripObject& grip) { grip.DragGrip(viewport, pointer, delta); });
+                        });
                     },
                     grips_of(stated.owner),
                     values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(stated.viewport)), values::Rhino_error::missing).and_then([&](CRhinoViewport& view) {
@@ -864,20 +856,18 @@ extern "C" rhino_status rhino_grips_delete(rhino_object owner, const int32_t* _N
                         .and_then([&](CRhinoObjectGrips& held) -> std::expected<void, values::Rhino_error> {
                             const auto enabler = values::borrowed(found.GripsEnabler());
                             const auto unique = indices | std::ranges::to<ankerl::unordered_dense::set<std::int32_t>>();
-                            return unique.empty()
-                                       ? std::expected<void, values::Rhino_error>{}
-                                       : values::each(unique, [&held](std::int32_t index) { return grip_at(held, index).transform([](CRhinoGripObject&) static {}); })
-                                             .and_then([&unique] { return values::simple_array_of(unique); })
-                                             .and_then([&](ON_SimpleArray<int> deleting) {
-                                                 std::unique_ptr<CRhinoObject> replacement{held.DeleteGrips(deleting)};
-                                                 return values::present(replacement.get(), values::Rhino_error::declined).and_then([&](CRhinoObject& staged) {
-                                                     staged.Attributes().m_uuid = found.ModelObjectId();
-                                                     return values::require(doc.ReplaceObject(CRhinoObjRef{&found}, &staged), values::Rhino_error::declined).transform([&] {
-                                                         auto& installed = *replacement.release();
-                                                         enabler ? enabler->TurnOnGrips(&installed) : installed.EnableGrips(true);
-                                                     });
-                                                 });
-                                             });
+                            return unique.empty() ? std::expected<void, values::Rhino_error>{} : values::each(unique, [&held](std::int32_t index) {
+                                return grip_at(held, index).transform([](CRhinoGripObject&) static {});
+                            }).and_then([&unique] { return values::simple_array_of(unique); }).and_then([&](ON_SimpleArray<int> deleting) {
+                                std::unique_ptr<CRhinoObject> replacement{held.DeleteGrips(deleting)};
+                                return values::present(replacement.get(), values::Rhino_error::declined).and_then([&](CRhinoObject& staged) {
+                                    staged.Attributes().m_uuid = found.ModelObjectId();
+                                    return values::require(doc.ReplaceObject(CRhinoObjRef{&found}, &staged), values::Rhino_error::declined).transform([&] {
+                                        auto& installed = *replacement.release();
+                                        enabler ? enabler->TurnOnGrips(&installed) : installed.EnableGrips(true);
+                                    });
+                                });
+                            });
                         });
                 },
                 document_at(owner.document),
@@ -905,9 +895,8 @@ extern "C" rhino_status rhino_grip_cage_cv_indices_read(rhino_object owner, int3
                 .transform([&receiver](const CRhinoGripObject& target) {
                     ON_SimpleArray<ON_3dex> found;
                     target.GetCageCVIndices(found);
-                    const auto rows = found
-                                      | std::views::transform([](const ON_3dex& index) static { return rhino_cage_cv_index{.i = index.i, .j = index.j, .k = index.k}; })
-                                      | std::ranges::to<std::vector>();
+                    const auto rows =
+                        found | std::views::transform([](const ON_3dex& index) static { return rhino_cage_cv_index{.i = index.i, .j = index.j, .k = index.k}; }) | std::ranges::to<std::vector>();
                     values::deliver(receiver, rows);
                 });
         },

@@ -64,24 +64,23 @@ public:
     auto releases() const noexcept -> unsigned { return receipt_->releases.load(std::memory_order_relaxed); }
 
     auto await_release(CFTimeInterval timeout = 5.0) const noexcept -> unsigned {
-        const auto await_main = [&] {
-            auto* const loop = CFRunLoopGetMain();
-            auto* const listener = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
-                releases() != 0U ? CFRunLoopStop(loop) : void();
-            });
-            const auto pump = [&] {
-                CFRunLoopAddObserver(loop, listener, kCFRunLoopDefaultMode);
-                const auto remove = boost::scope::scope_exit{[&] noexcept {
-                    CFRunLoopRemoveObserver(loop, listener, kCFRunLoopDefaultMode);
-                    CFRelease(listener);
-                }};
-                const auto result = CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout, false);
-                return result >= kCFRunLoopRunFinished && result <= kCFRunLoopRunHandledSource ? releases() : 0U;
-            };
-            return listener != nullptr ? pump() : releases();
+        auto* const loop = CFRunLoopGetMain();
+        const auto stop_when_released = ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+            const auto complete = releases() == 0U ? +[](CFRunLoopRef) static noexcept {} : CFRunLoopStop;
+            complete(loop);
         };
-        const auto observed = releases();
-        return observed == 0U && CFRunLoopGetCurrent() == CFRunLoopGetMain() ? await_main() : observed;
+        const bool pending = releases() == 0U && CFRunLoopGetCurrent() == loop;
+        auto* const listener = pending ? CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, Boolean{1U}, 0, stop_when_released) : nullptr;
+        const auto pump = [&] {
+            CFRunLoopAddObserver(loop, listener, kCFRunLoopDefaultMode);
+            const auto remove = boost::scope::scope_exit{[loop, listener] noexcept {
+                CFRunLoopRemoveObserver(loop, listener, kCFRunLoopDefaultMode);
+                CFRelease(listener);
+            }};
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout, Boolean{0U});
+            return releases();
+        };
+        return listener == nullptr ? releases() : pump();
     }
 
 private:

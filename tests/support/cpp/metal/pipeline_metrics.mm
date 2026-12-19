@@ -68,8 +68,7 @@ private:
     NSURL* _Nonnull directory_;
 };
 
-template <typename Descriptor>
-auto serialized_bytes(id<MTLDevice> _Nonnull device, Descriptor* _Nonnull descriptor) -> std::expected<std::uint64_t, Compute_error> {
+auto serialized_bytes(id<MTLDevice> _Nonnull device, std::variant<MTL4ComputePipelineDescriptor*, MTL4RenderPipelineDescriptor*> descriptor) -> std::expected<std::uint64_t, Compute_error> {
     MTL4PipelineDataSetSerializerDescriptor* const capture = [MTL4PipelineDataSetSerializerDescriptor new];
     capture.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
     return present([device newPipelineDataSetSerializerWithDescriptor:capture], Compute_failure::pipeline, "Cannot create MTL4PipelineDataSetSerializer")
@@ -86,13 +85,15 @@ auto serialized_bytes(id<MTLDevice> _Nonnull device, Descriptor* _Nonnull descri
                     return [owner newRenderPipelineStateWithDescriptor:render compilerTaskOptions:nil error:error_out];
                 }
             };
-            return present(compiler, Compute_failure::pipeline, "Cannot create capturing MTL4Compiler", error)
-                .and_then([&](id<MTL4Compiler> _Nonnull owner) {
+            return present(compiler, Compute_failure::pipeline, "Cannot create capturing MTL4Compiler", error).and_then([&](id<MTL4Compiler> _Nonnull owner) {
+                return descriptor.visit([&](auto selected) {
                     NSError* compile_error = nil;
-                    const auto pipeline = compile(owner, descriptor, &compile_error);
-                    return present(pipeline, Compute_failure::pipeline, "Cannot capture compiled Metal pipeline", compile_error);
-                })
-                .and_then([serializer](const auto&) { return Temporary_archive::measure(serializer); });
+                    const auto pipeline = compile(owner, selected, &compile_error);
+                    return present(pipeline, Compute_failure::pipeline, "Cannot capture compiled Metal pipeline", compile_error).and_then([serializer](const auto&) {
+                        return Temporary_archive::measure(serializer);
+                    });
+                });
+            });
         });
 }
 
@@ -117,64 +118,51 @@ private:
         std::optional<std::expected<std::uint64_t, Compute_error>> result;
     };
 
+    const Compute_harness harness_;
     mutable std::mutex mutex_;
     mutable std::map<std::string, std::shared_ptr<Entry>, std::less<>> entries_ __attribute__((guarded_by(mutex_)));
 
-    [[clang::requires_capability(!&mutex_)]] auto entry_for(const std::string& key) const -> std::shared_ptr<Entry> {
+    [[clang::requires_capability(!static_cast<bool>(&mutex_))]] auto entry_for(const std::string& key) const -> std::shared_ptr<Entry> {
         const std::scoped_lock lock{mutex_};
         const auto next = entries_.lower_bound(key);
         return next != entries_.end() && next->first == key ? next->second : entries_.emplace_hint(next, key, std::make_shared<Entry>())->second;
     }
 
-public:
-    explicit State(const Compute_harness& owner) noexcept
-        : harness{owner} {}
-
-    const Compute_harness harness;
-
-    [[clang::requires_capability(!&mutex_)]] auto bytes_of(const std::string& key, std::invocable auto measure) const -> std::expected<std::uint64_t, Compute_error> {
+    [[clang::requires_capability(!static_cast<bool>(&mutex_))]] auto bytes_of(const std::string& key, std::invocable auto measure) const -> std::expected<std::uint64_t, Compute_error> {
         const auto entry = entry_for(key);
-        std::call_once(entry->capture, [&] {
-            entry->result.emplace(std::invoke(measure));
-            if (!entry->result->has_value()) {
-                const std::scoped_lock lock{mutex_};
-                entries_.erase(key);
-            }
-        });
+        const auto evict = [this, &key](Compute_error error) {
+            const std::scoped_lock lock{mutex_};
+            entries_.erase(key);
+            return error;
+        };
+        std::call_once(entry->capture, [&] { entry->result.emplace(std::invoke(std::move(measure)).transform_error(evict)); });
         return *entry->result;
     }
+
+public:
+    explicit State(Compute_harness harness) noexcept
+        : harness_{std::move(harness)} {}
+
+    auto inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Pipeline_metrics, Compute_error>;
 };
 
-auto Pipeline_inspector::open(const Compute_harness& harness) -> Pipeline_inspector { return Pipeline_inspector{harness}; }
-
-Pipeline_inspector::Pipeline_inspector(const Compute_harness& harness)
-    : state_{std::make_shared<const State>(harness)} {}
-
-auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Pipeline_metrics, Compute_error> {
-    if (!state_) {
-        return failure(Compute_failure::pipeline, "Cannot inspect pipelines after moving the inspector");
-    }
-    const auto& state = *state_;
-    const auto& harness = state.harness;
+auto Pipeline_inspector::State::inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Pipeline_metrics, Compute_error> {
     std::unordered_set<const void*> allocations;
-    std::map<std::string, std::variant<const Kernel*, const Compiled_draw*>, std::less<>> definitions;
-    const auto device = harness.device();
-    const auto observe = [&](const auto& use, std::string key, auto measure) -> std::expected<Pipeline_metrics, Compute_error> {
-        const auto [definition, inserted] = definitions.try_emplace(std::move(key), &use);
-        const auto* const first = std::get_if<decltype(&use)>(&definition->second);
-        const bool matches = inserted ? harness.owns_pipeline(use, definition->first) : first != nullptr && (*first)->pipeline == use.pipeline;
-        if (!matches) {
-            return failure(Compute_failure::pipeline, std::format("Expected the harness pipeline state for {}", definition->first));
-        }
-        const auto bytes = allocations.emplace((__bridge const void*)use.pipeline).second ? use.pipeline.allocatedSize : 0U;
-        return measure(bytes);
+    std::map<std::string, std::variant<std::reference_wrapper<const Kernel>, std::reference_wrapper<const Compiled_draw>>, std::less<>> definitions;
+    const auto device = harness_.device();
+    const auto allocation_of = [&]<typename Use>(const Use& use, std::string key) -> std::expected<NSUInteger, Compute_error> {
+        const auto [definition, inserted] = definitions.try_emplace(std::move(key), std::cref(use));
+        const Overloaded same_pipeline{[&use](std::reference_wrapper<const Use> first) { return first.get().pipeline == use.pipeline; }, [](auto) static { return false; }};
+        const bool matches = inserted ? harness_.owns_pipeline(use, definition->first) : definition->second.visit(same_pipeline);
+        return matches ? std::expected<NSUInteger, Compute_error>{allocations.emplace((__bridge const void*)use.pipeline).second ? use.pipeline.allocatedSize : 0U}
+                       : failure(Compute_failure::pipeline, std::format("Expected the harness pipeline state for {}", definition->first));
     };
     const auto accumulate = [](std::expected<Pipeline_metrics, Compute_error> total, auto measure) {
         return std::move(total).and_then([&](const Pipeline_metrics& held) { return measure().transform([&](const Pipeline_metrics& next) { return joined(held, next); }); });
     };
     const Overloaded live_metrics{
         [&](const Kernel& kernel) {
-            return observe(kernel, pipeline_key(kernel.dispatch), [&](NSUInteger allocated_bytes) {
+            return allocation_of(kernel, pipeline_key(kernel.dispatch)).transform([&](NSUInteger allocated_bytes) {
                 const auto pipeline = kernel.pipeline;
                 const auto threadgroup_bytes = std::ranges::fold_left(kernel.dispatch.threadgroup_memory,
                     pipeline.staticThreadgroupMemoryLength,
@@ -190,7 +178,7 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
         [&](const Compiled_render& render) {
             return std::ranges::fold_left(render.draws, std::expected<Pipeline_metrics, Compute_error>{}, [&](auto total, const Compiled_draw& draw) {
                 return accumulate(std::move(total), [&] {
-                    return observe(draw, pipeline_key(draw.draw, draw.color_formats), [&](NSUInteger allocated_bytes) {
+                    return allocation_of(draw, pipeline_key(draw.draw, draw.color_formats)).transform([&](NSUInteger allocated_bytes) {
                         return Pipeline_metrics{.render_imageblock_sample_bytes = draw.pipeline.imageblockSampleLength, .allocated_bytes = allocated_bytes};
                     });
                 });
@@ -202,17 +190,17 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
     const auto runtime = std::ranges::fold_left(
         commands, std::expected<Pipeline_metrics, Compute_error>{}, [&](auto total, const auto& command) { return accumulate(std::move(total), [&] { return command.visit(live_metrics); }); });
     return runtime.and_then([&](Pipeline_metrics usage) {
-        const auto library = harness.library();
+        const auto library = harness_.library();
         const auto archive_size = [&](const auto&... descriptor_inputs) {
             @autoreleasepool {
-                return pipeline_descriptor(library, descriptor_inputs...).and_then([&](auto* descriptor) { return serialized_bytes(device, descriptor); });
+                return pipeline_descriptor(library, descriptor_inputs...).and_then([device](auto descriptor) { return serialized_bytes(device, descriptor); });
             }
         };
-        const Overloaded capture{[&](const Kernel* kernel) { return archive_size(kernel->dispatch); }, [&](const Compiled_draw* draw) { return archive_size(draw->draw, draw->color_formats); }};
+        const Overloaded capture{[&](const Kernel& kernel) { return archive_size(kernel.dispatch); }, [&](const Compiled_draw& draw) { return archive_size(draw.draw, draw.color_formats); }};
         const auto archives = std::ranges::fold_left(definitions, std::expected<std::uint64_t, Compute_error>{0U}, [&](auto measured, const auto& item) {
             const auto& [key, definition] = item;
             return std::move(measured).and_then([&](std::uint64_t total) {
-                return state.bytes_of(key, [&] { return definition.visit(capture); })
+                return bytes_of(key, [&] { return definition.visit(capture); })
                     .transform_error([&](Compute_error error) {
                         error.detail = std::format("Pipeline archive for {}. {}", key, error.detail);
                         return error;
@@ -227,6 +215,15 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
             return usage;
         });
     });
+}
+
+auto Pipeline_inspector::open(const Compute_harness& harness) -> Pipeline_inspector { return Pipeline_inspector{harness}; }
+
+Pipeline_inspector::Pipeline_inspector(const Compute_harness& harness)
+    : state_{std::make_shared<const State>(harness)} {}
+
+auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Pipeline_metrics, Compute_error> {
+    return state_ ? state_->inspect_graph(commands) : failure(Compute_failure::pipeline, "Cannot inspect pipelines after moving the inspector");
 }
 
 }

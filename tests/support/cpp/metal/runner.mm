@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -71,13 +72,6 @@ constexpr std::array gpu_metrics{
     Metric{.name = "simd_width", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "threadgroup_limit_ratio", .sampling = Sampling::context},
     Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .sampling = Sampling::context, .unit = Unit::megapixels_per_second}
-};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Context_entry {
-    std::string key;
-    std::string value;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -140,23 +134,24 @@ private:
         return submission.commit.wait()
             .transform_error([&](const auto& error) { return std::format("GPU batch starting at frame {} did not complete. {}", submission.first, described(error)); })
             .and_then([&](const Commit_timing& timing) -> std::expected<double, std::string> {
-                if (timing.gpu.start < previous_end_) {
-                    return std::unexpected{std::format("GPU batch starting at frame {} overlapped the previous submission", submission.first)};
-                }
-                if (!std::isfinite(timing.encode_ns) || timing.encode_ns < 0.0 || !std::isfinite(timing.cpu_wait_ns) || timing.cpu_wait_ns < 0.0) {
-                    return std::unexpected{std::format("GPU batch starting at frame {} returned invalid host timing", submission.first)};
-                }
-                const double stall_ns = previous_end_ > 0.0 ? (timing.gpu.start - previous_end_) * 1.0e9 : 0.0;
-                previous_end_ = timing.gpu.end;
-                std::ranges::for_each(recorded_, [&](Totals& totals) {
-                    totals.encode_ns += timing.encode_ns;
-                    totals.cpu_wait_ns += timing.cpu_wait_ns;
-                    totals.gpu_stall_ns += stall_ns;
-                    totals.frames += submission.frames;
-                    totals.submissions += 1U;
-                    std::ranges::for_each(timing.spans, [&totals](const Pass_timing& item) { totals.spans[item.label] += item.ns; });
+                const auto valid = [](double ns) { return std::isfinite(ns) && ns >= 0.0; };
+                const auto issue = timing.gpu.start < previous_end_                         ? std::optional<std::string_view>{"overlapped the previous submission"}
+                                   : !valid(timing.encode_ns) || !valid(timing.cpu_wait_ns) ? std::optional<std::string_view>{"returned invalid host timing"}
+                                                                                            : std::nullopt;
+                const auto accepted =
+                    issue ? std::expected<void, std::string>{std::unexpect, std::format("GPU batch starting at frame {} {}", submission.first, *issue)} : std::expected<void, std::string>{};
+                return accepted.transform([&] {
+                    const auto previous = std::exchange(previous_end_, timing.gpu.end);
+                    std::ranges::for_each(recorded_, [&](Totals& totals) {
+                        totals.encode_ns += timing.encode_ns;
+                        totals.cpu_wait_ns += timing.cpu_wait_ns;
+                        totals.gpu_stall_ns += previous > 0.0 ? (timing.gpu.start - previous) * 1.0e9 : 0.0;
+                        totals.frames += submission.frames;
+                        totals.submissions += 1U;
+                        std::ranges::for_each(timing.spans, [&totals](const Pass_timing& item) { totals.spans[item.label] += item.ns; });
+                    });
+                    return timing.gpu.seconds();
                 });
-                return timing.gpu.seconds();
             });
     }
 
@@ -222,26 +217,22 @@ private:
 auto Gpu_session::measure(benchmark::State& state, test::metal::Pipeline_inspector& inspector) -> std::expected<void, std::string> {
     const auto sample = [this] { return step(); };
     const NSUInteger frequency_hz = [harness_.device() queryTimestampFrequency];
-    if (frequency_hz == 0U) {
-        return std::unexpected{std::string{"Metal did not report a GPU timestamp frequency"}};
-    }
-    schedule(1U);
-    const auto warmed = settle(sample).and_then([&, frequency = static_cast<double>(frequency_hz)](double seconds) -> std::expected<double, std::string> {
-        const auto ticks = frequency * seconds;
-        if (!std::isfinite(ticks) || ticks < 0.5) {
-            return std::unexpected{std::string{"GPU timestamp interval is too short to size timed submissions"}};
-        }
-        const auto minimum = static_cast<std::size_t>(std::ceil(timed_ticks / ticks));
-        if (minimum == 1U) {
-            return seconds;
-        }
-        const auto candidates = std::views::iota(minimum, minimum + frames_.size());
-        const auto coprime = std::ranges::find_if(candidates, [size = frames_.size()](std::size_t count) { return std::gcd(count, size) == 1U; });
-        return drain().and_then([&](std::size_t) {
-            schedule(*coprime);
-            return settle(sample);
+    const auto warm = [&](double frequency) {
+        schedule(1U);
+        return settle(sample).and_then([&](double seconds) -> std::expected<double, std::string> {
+            const auto ticks = frequency * seconds;
+            const auto minimum = std::isfinite(ticks) && ticks >= 0.5 ? std::optional{static_cast<std::size_t>(std::ceil(timed_ticks / ticks))} : std::nullopt;
+            return !minimum         ? std::expected<double, std::string>{std::unexpect, "GPU timestamp interval is too short to size timed submissions"}
+                   : *minimum == 1U ? std::expected<double, std::string>{seconds}
+                                    : drain().and_then([&](std::size_t) {
+                                          const auto candidates = std::views::iota(*minimum, *minimum + frames_.size());
+                                          const auto coprime = std::ranges::find_if(candidates, [size = frames_.size()](std::size_t count) { return std::gcd(count, size) == 1U; });
+                                          schedule(*coprime);
+                                          return settle(sample);
+                                      });
         });
-    });
+    };
+    const auto warmed = frequency_hz != 0U ? warm(static_cast<double>(frequency_hz)) : std::unexpected{std::string{"Metal did not report a GPU timestamp frequency"}};
     return warmed
         .transform_error([this](const std::string& failure) {
             const auto drained = pending_ ? drain() : std::expected<std::size_t, std::string>{0UZ};
@@ -321,20 +312,23 @@ auto Gpu_session::check_output(std::size_t frame) const -> std::expected<void, s
         });
 }
 
-auto registry_number(io_registry_entry_t entry, CFStringRef key) -> std::optional<long long> {
-    const std::unique_ptr<const void, decltype([](CFTypeRef held) noexcept { CFRelease(held); })> value{IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0)};
-    long long number{};
-    return value && CFGetTypeID(value.get()) == CFNumberGetTypeID() && CFNumberGetValue(static_cast<CFNumberRef>(value.get()), kCFNumberLongLongType, &number) != 0 ? std::optional{number}
-                                                                                                                                                                    : std::nullopt;
+auto registry_number(std::uint64_t registry_id, CFStringRef key) -> std::optional<long long> {
+    const auto service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(registry_id));
+    const auto entry = service != IO_OBJECT_NULL ? std::optional{service} : std::nullopt;
+    return entry.and_then([key](io_service_t matched) -> std::optional<long long> {
+        const std::unique_ptr<const void, std::constant_wrapper<CFRelease>> value{IORegistryEntryCreateCFProperty(matched, key, kCFAllocatorDefault, 0)};
+        IOObjectRelease(matched);
+        long long number{};
+        const bool read = value && CFGetTypeID(value.get()) == CFNumberGetTypeID() && CFNumberGetValue(static_cast<CFNumberRef>(value.get()), kCFNumberLongLongType, &number) != 0;
+        return read ? std::optional{number} : std::nullopt;
+    });
 }
 
 }
 
 auto open_context(const std::filesystem::path& metallib, std::function<std::chrono::steady_clock::time_point()> now_fn) -> std::expected<std::shared_ptr<Bench_context>, std::string> {
-    if (!now_fn) {
-        return std::unexpected{std::string{"GPU benchmark requires a host clock"}};
-    }
-    return test::metal::Compute_harness::open(metallib).transform_error(described).transform([&now_fn](test::metal::Compute_harness harness) {
+    const auto clock = now_fn ? std::expected<void, std::string>{} : std::unexpected{std::string{"GPU benchmark requires a host clock"}};
+    return clock.and_then([&] { return test::metal::Compute_harness::open(metallib).transform_error(described); }).transform([&now_fn](test::metal::Compute_harness harness) {
         auto inspector = test::metal::Pipeline_inspector::open(harness);
         return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = std::move(inspector), .clock = std::move(now_fn)});
     });
@@ -343,24 +337,22 @@ auto open_context(const std::filesystem::path& metallib, std::function<std::chro
 auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
 
 auto record_throughput(benchmark::State& state, std::size_t pixels, std::size_t bytes, std::size_t complexity) -> void {
-    if (state.skipped()) {
-        return;
-    }
-    std::int64_t processed_bytes{};
-    if (!std::in_range<benchmark::ComplexityN>(complexity) || ckd_mul(&processed_bytes, state.iterations(), bytes)) {
-        state.SkipWithError("GPU throughput counts are out of range");
-        return;
-    }
-    if (pixels > 0U) {
-        state.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(pixels) / 1.0e6, benchmark::Counter::kIsIterationInvariantRate};
-    }
-    if (bytes > 0U) {
-        state.counters["gpu_bytes"] = benchmark::Counter{static_cast<double>(bytes)};
-        state.SetBytesProcessed(processed_bytes);
-    }
-    if (complexity > 0U) {
-        state.SetComplexityN(static_cast<benchmark::ComplexityN>(complexity));
-    }
+    const auto completed = state.skipped() ? std::nullopt : std::optional{state.iterations()};
+    std::ranges::for_each(completed, [&](benchmark::IterationCount iterations) {
+        std::int64_t total{};
+        const bool fits = std::cmp_less_equal(complexity, std::numeric_limits<benchmark::ComplexityN>::max() / state.threads()) && !ckd_mul(&total, iterations, bytes);
+        const auto publish = [&] {
+            const auto metric = [](std::size_t amount) static { return amount == 0U ? std::nullopt : std::optional{amount}; };
+            std::ranges::for_each(metric(pixels),
+                [&state](std::size_t count) { state.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(count) / 1.0e6, benchmark::Counter::kIsIterationInvariantRate}; });
+            std::ranges::for_each(metric(bytes), [&](std::size_t count) {
+                state.counters["gpu_bytes"] = benchmark::Counter{static_cast<double>(count)};
+                state.SetBytesProcessed(total);
+            });
+            std::ranges::for_each(metric(complexity), [&state](std::size_t count) { state.SetComplexityN(static_cast<benchmark::ComplexityN>(count)); });
+        };
+        fits ? publish() : state.SkipWithError("GPU throughput counts are out of range");
+    });
 }
 
 auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string> {
@@ -404,28 +396,28 @@ auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_w
 auto record_gpu_context() -> void {
     describe("gpu", gpu_metrics);
     const auto described_by = [](id<MTLDevice> _Nonnull gpu) {
-        const io_service_t accelerator = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(gpu.registryID));
-        const auto cores = accelerator == IO_OBJECT_NULL ? std::nullopt : registry_number(accelerator, CFSTR("gpu-core-count"));
-        if (accelerator != IO_OBJECT_NULL) {
-            IOObjectRelease(accelerator);
-        }
+        const auto cores = registry_number(gpu.registryID, CFSTR("gpu-core-count"));
         const auto counter = [sets = gpu.counterSets](MTLCommonCounterSet target) {
             return std::ranges::any_of(std::views::indices(sets.count), [=](NSUInteger index) { return [sets[index].name isEqualToString:target]; });
         };
         const auto sampling = [gpu](MTLCounterSamplingPoint point) { return static_cast<bool>([gpu supportsCounterSampling:point]); };
-        return std::vector<Context_entry>{
-            {.key = "gpu", .value = cores ? std::format("{} {}-core", gpu.name.UTF8String, *cores) : std::format("{}", gpu.name.UTF8String)},
-            {.key = "gpu_arch", .value = std::format("{}", gpu.architecture.name.UTF8String)},
-            {.key = "gpu_max_working_set_bytes", .value = std::to_string(gpu.recommendedMaxWorkingSetSize)},
-            {.key = "gpu_max_threadgroup_bytes", .value = std::to_string(gpu.maxThreadgroupMemoryLength)},
-            {.key = "gpu_timestamp_hz", .value = std::to_string([gpu queryTimestampFrequency])},
-            {.key = "gpu_counter_sets",
-                .value = std::format("timestamp={:d},stage_utilization={:d},statistic={:d}",
+        const auto name = [](NSString* value) {
+            const char* const utf8 = value.UTF8String;
+            return utf8 == nullptr ? std::string{} : std::string{utf8};
+        };
+        return std::vector<std::pair<std::string, std::string>>{
+            {"gpu", cores ? std::format("{} {}-core", name(gpu.name), *cores) : name(gpu.name)},
+            {"gpu_arch", name(gpu.architecture.name)},
+            {"gpu_max_working_set_bytes", std::to_string(gpu.recommendedMaxWorkingSetSize)},
+            {"gpu_max_threadgroup_bytes", std::to_string(gpu.maxThreadgroupMemoryLength)},
+            {"gpu_timestamp_hz", std::to_string([gpu queryTimestampFrequency])},
+            {"gpu_counter_sets",
+                std::format("timestamp={:d},stage_utilization={:d},statistic={:d}",
                     counter(MTLCommonCounterSetTimestamp),
                     counter(MTLCommonCounterSetStageUtilization),
                     counter(MTLCommonCounterSetStatistic))},
-            {.key = "gpu_counter_sampling",
-                .value = std::format("stage={:d},draw={:d},dispatch={:d},tile={:d},blit={:d}",
+            {"gpu_counter_sampling",
+                std::format("stage={:d},draw={:d},dispatch={:d},tile={:d},blit={:d}",
                     sampling(MTLCounterSamplingPointAtStageBoundary),
                     sampling(MTLCounterSamplingPointAtDrawBoundary),
                     sampling(MTLCounterSamplingPointAtDispatchBoundary),
@@ -433,7 +425,7 @@ auto record_gpu_context() -> void {
                     sampling(MTLCounterSamplingPointAtBlitBoundary))}
         };
     };
-    std::ranges::for_each(test::metal::select_device().transform(described_by).value_or({}), [](const Context_entry& row) { benchmark::AddCustomContext(row.key, row.value); });
+    std::ranges::for_each(test::metal::select_device().transform(described_by).value_or({}), [](const auto& row) { benchmark::AddCustomContext(row.first, row.second); });
 }
 
 }

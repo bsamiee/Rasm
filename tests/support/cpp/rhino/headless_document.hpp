@@ -7,6 +7,7 @@
 #include <rhinoSdkApp.h>
 #include <rhinoSdkDoc.h>
 
+#include <algorithm>
 #include <optional>
 
 namespace test {
@@ -24,14 +25,12 @@ class Headless_document {
 
     struct Close {
         static auto close(unsigned int serial) noexcept -> void {
-            const auto* const doc = on_main_thread() ? CRhinoDoc::FromRuntimeSerialNumber(serial) : nullptr;
-            const auto retire = [serial] {
-                const bool closed = CRhinoDoc::CloseDocument(serial);
-                const auto* const remaining = closed ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(serial);
-                return remaining == nullptr || remaining->IsClosing();
+            const auto open_document = [serial] {
+                const auto* const found = CRhinoDoc::FromRuntimeSerialNumber(serial);
+                return found != nullptr && !found->IsClosing() ? std::optional<const CRhinoDoc&>{*found} : std::nullopt;
             };
-            const bool retired = doc == nullptr || doc->IsClosing() || retire();
-            retired ? static_cast<void>(0) : __builtin_verbose_trap("Rhino headless document", "CloseDocument refused the owned document");
+            const auto unclosed = on_main_thread() && open_document() && !CRhinoDoc::CloseDocument(serial) ? open_document() : std::nullopt;
+            std::ranges::for_each(unclosed, [](const CRhinoDoc&) static noexcept { __builtin_verbose_trap("Rhino headless document", "CloseDocument refused the owned document"); });
         }
 
         static auto operator()(unsigned int serial) noexcept -> void {

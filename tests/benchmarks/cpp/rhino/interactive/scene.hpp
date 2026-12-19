@@ -195,14 +195,13 @@ inline auto with_registered_list(
     with_geometry_kernel(state, [&] {
         with_session(state, [&](const auto& session) {
             const auto registered = test::Display_list_registration::add(session, fixture.spec());
-            verify_oracle(state, rhino_status_done, registered ? rhino_status_done : registered.error());
-            const auto exercise = [&] {
-                const auto handle = registered->handle();
-                work(session, handle);
-                const auto released = rhino_release(session.get(), handle);
-                verify_oracle(state, released == rhino_status_done && registered->await_release() == 1U, "display-list registration was not released exactly once");
-            };
-            registered ? exercise() : void();
+            verify_oracle(state, rhino_status_done, registered.error_or(rhino_status_done));
+            const auto released = registered.transform([&](const test::Display_list_registration& registration) {
+                const auto handle = registration.handle();
+                std::invoke(std::move(work), session, handle);
+                return rhino_release(session.get(), handle) == rhino_status_done && registration.await_release() == 1U;
+            });
+            verify_oracle(state, released.value_or(true), "display-list registration was not released exactly once");
         });
     });
 }
@@ -213,9 +212,10 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
         constexpr unsigned first_pool = 1U;
         constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
         const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
-        const auto list = add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{}).and_then([&](rhino_handle handle) { return scene->lists.find(handle); });
-        verify_oracle(state, list.has_value(), "Rhino refused the native display list");
-        list ? work(*list->get()) : void();
+        const auto result = rhino::interactive::scene::add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{})
+                                .and_then([&scene](rhino_handle handle) { return scene->lists.find(handle); })
+                                .transform([&work](const std::shared_ptr<rhino::interactive::scene::List>& list) { std::invoke(std::move(work), *list); });
+        verify_oracle(state, result.has_value(), "Rhino refused the native display list");
     });
 }
 

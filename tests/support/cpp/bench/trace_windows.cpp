@@ -1,3 +1,4 @@
+#define NOMINMAX 1
 #include <malloc.h>
 #include <windows.h>
 
@@ -33,9 +34,11 @@ auto size_of(void* block, std::align_val_t alignment) noexcept -> std::size_t {
 }
 
 auto traced(void* taken, void* released, std::align_val_t alignment, std::uintptr_t caller) noexcept -> void {
-    if (const bench::Allocation_event event; event) {
-        event.moved(size_of(taken, alignment), size_of(released, alignment), taken == nullptr ? std::array<const void*, bench_stack_depth>{} : asking(caller));
-    }
+    const bench::Allocation_event event;
+    const auto admitted = std::span{&event, event ? 1UZ : 0UZ};
+    std::ranges::for_each(admitted, [=](const bench::Allocation_event& recording) noexcept {
+        recording.moved(size_of(taken, alignment), size_of(released, alignment), taken == nullptr ? std::array<const void*, bench_stack_depth>{} : asking(caller));
+    });
 }
 
 auto new_block(std::size_t size, std::uintptr_t caller, std::align_val_t alignment = {}) -> void* {

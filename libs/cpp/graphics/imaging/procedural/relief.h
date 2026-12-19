@@ -2,6 +2,7 @@
 
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
+#include "../../shading/primitives.h"
 #include "../../shading/sampling.h"
 #include "../../shading/scatter.h"
 

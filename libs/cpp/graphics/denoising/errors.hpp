@@ -12,7 +12,6 @@
 #include <new>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -37,12 +36,6 @@ struct Failure {
     std::string message{};
 };
 
-struct Build_failure {
-    std::string_view text;
-
-    auto operator()() const -> std::expected<Failure, Failure> { return Failure{.status = metal_status_failed, .message = std::string{text}}; }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Value>
@@ -56,11 +49,8 @@ constexpr auto refusal(const std::expected<Value, Error>& outcome [[clang::lifet
 }
 
 template <std::invocable Operation>
-auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation> {
-    const auto fail = [](std::string_view text) static noexcept -> std::unexpected<Failure> {
-        auto built = contain(Build_failure{.text = text});
-        return std::unexpected{built ? std::move(*built) : std::move(built.error())};
-    };
+auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation> try {
+    const auto fail = [](std::string message) static noexcept { return std::unexpected{Failure{.status = metal_status_failed, .message = std::move(message)}}; };
     @autoreleasepool {
         try {
             return std::invoke(std::forward<Operation>(operation));
@@ -77,6 +67,8 @@ auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation> 
             return fail("unknown native exception");
         }
     }
+} catch (...) {
+    return std::unexpected{Failure{.status = metal_status_out_of_memory}};
 }
 
 template <std::invocable Operation>

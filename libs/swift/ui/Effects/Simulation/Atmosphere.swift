@@ -310,9 +310,9 @@ public struct CloudLayer: Equatable, Sendable {
         let record = CloudsRecord(
             camera: camera.record, base: SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01)), travel: travel, coverage: simd_clamp(coverage, 0, 1),
             density: max(density, 0), turbulence: max(turbulenceScale, 0.001), reach: max(reach, 0.01), history: simd_clamp(historyWeight, 0, 1), steps: UInt32(min(max(steps, 4), 128)), seed: seed,
-            erosion: simd_clamp(edgeErosion, 0, 1), jitter: jitter, profile: genus.profile, history_offset: historyOffset, history_rejection: historyRejection.isFinite ? max(historyRejection, 0) : 1,
-            scattering_albedo: simd_clamp(scatteringAlbedo, 0, 1), phase: SIMD3(simd_clamp(forwardAsymmetry, -0.99, 0.99), simd_clamp(backwardAsymmetry, -0.99, 0.99), simd_clamp(forwardShare, 0, 1)),
-            shadow_steps: UInt32(min(max(shadowSteps, 2), 64)))
+            erosion: simd_clamp(edgeErosion, 0, 1), jitter: jitter, shadow_steps: UInt32(min(max(shadowSteps, 2), 64)), profile: genus.profile, history_offset: historyOffset,
+            history_rejection: historyRejection.isFinite ? max(historyRejection, 0) : 1, scattering_albedo: simd_clamp(scatteringAlbedo, 0, 1),
+            phase: SIMD3(simd_clamp(forwardAsymmetry, -0.99, 0.99), simd_clamp(backwardAsymmetry, -0.99, 0.99), simd_clamp(forwardShare, 0, 1)))
         let quality = shadingScale.isFinite ? min(max(shadingScale, 0.25), 2) : 1
         let side = min(128, Int((Float(max(48, (max(output.width, output.height) + 7) / 8)) * quality).rounded(.up)))
         let slices = Int((Float(max(8, Int(record.steps) / 2)) * quality).rounded(.up))

@@ -96,21 +96,19 @@ auto as_mutable(void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<
 
 // --- [FONTS]
 
-auto resolve_font(
-    std::uint32_t serial, const ON_wString& postscript, const ON_wString& family, std::uint32_t weight, std::uint32_t style, std::uint32_t stretch, bool underlined, bool strikeout)
+auto resolve_font(std::uint32_t serial, const ON_wString& postscript, const ON_wString& family, std::uint32_t weight, std::uint32_t style, std::uint32_t stretch, bool underlined, bool strikeout)
     -> std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error> {
     const auto* const from_serial = serial != 0U ? ON_Font::GetManagedFontFromSerialNumber(serial) : nullptr;
     const auto* const from_postscript = from_serial == nullptr && !postscript.IsEmpty() ? ON_Font::GetManagedFontFromPostScriptName(postscript.Array()) : nullptr;
-    const auto* const from_family = from_serial == nullptr && from_postscript == nullptr && !family.IsEmpty()
-                                        ? ON_Font::GetManagedFont(family.Array(),
-                                              ON_Font::FontWeightFromUnsigned(weight),
-                                              ON_Font::FontStyleFromUnsigned(style),
-                                              ON_Font::FontStretchFromUnsigned(stretch),
-                                              underlined,
-                                              strikeout,
-                                              ON_FontMetrics::DefaultLineFeedRatio,
-                                              ON_Font::Default.LogfontCharSet())
-                                        : nullptr;
+    const auto* const from_family = from_serial == nullptr && from_postscript == nullptr && !family.IsEmpty() ? ON_Font::GetManagedFont(family.Array(),
+                                                                                                                    ON_Font::FontWeightFromUnsigned(weight),
+                                                                                                                    ON_Font::FontStyleFromUnsigned(style),
+                                                                                                                    ON_Font::FontStretchFromUnsigned(stretch),
+                                                                                                                    underlined,
+                                                                                                                    strikeout,
+                                                                                                                    ON_FontMetrics::DefaultLineFeedRatio,
+                                                                                                                    ON_Font::Default.LogfontCharSet())
+                                                                                                              : nullptr;
     const auto* const found = from_serial != nullptr ? from_serial : from_postscript != nullptr ? from_postscript : from_family;
     return values::present(found, serial == 0U && postscript.IsEmpty() && family.IsEmpty() ? values::Rhino_error::invalid : values::Rhino_error::missing);
 }
@@ -145,7 +143,7 @@ auto font_metrics_of(const ON_Font& face, values::Text_rows& texts) -> rhino_fon
 
 auto normalize_newlines(std::wstring_view source) -> ON_wString {
     const auto normalized = std::views::indices(source.size())
-                            | std::views::filter([source](std::size_t index) { return !(source[index] == L'\n' && index > 0UZ && source[index - 1UZ] == L'\r'); })
+                            | std::views::filter([source](std::size_t index) { return source[index] != L'\n' || index == 0UZ || source[index - 1UZ] != L'\r'; })
                             | std::views::transform([source](std::size_t index) { return source[index] == L'\r' ? L'\n' : source[index]; })
                             | std::ranges::to<std::wstring>();
     return ON_wString{normalized.c_str()};
@@ -379,9 +377,7 @@ auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std:
 
 auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
 
-auto arc_record(const ON_Arc& arc) -> rhino_arc {
-    return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle = std::bit_cast<rhino_interval>(arc.DomainRadians())};
-}
+auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
 
 auto angular_display(const ON_DimAngular& dimension, const ON_DimStyle& style, double scale) -> std::expected<rhino_angular_display, values::Rhino_error> {
     std::array<ON_3dPoint, 4> rect{};
@@ -406,12 +402,7 @@ auto text_corners(const ON_Annotation& annotation) -> std::expected<rhino_text_c
     std::array<ON_3dPoint, 4> corners{};
     return values::require(annotation.GetText3dCorners(corners.data()), values::Rhino_error::declined).transform([&corners] {
         return rhino_text_corners{
-            .corners = {
-                std::bit_cast<rhino_point>(corners[0]),
-                std::bit_cast<rhino_point>(corners[1]),
-                std::bit_cast<rhino_point>(corners[2]),
-                std::bit_cast<rhino_point>(corners[3])
-            }
+            .corners = {std::bit_cast<rhino_point>(corners[0]), std::bit_cast<rhino_point>(corners[1]), std::bit_cast<rhino_point>(corners[2]), std::bit_cast<rhino_point>(corners[3])}
         };
     });
 }
@@ -419,14 +410,16 @@ auto text_corners(const ON_Annotation& annotation) -> std::expected<rhino_text_c
 // --- [LINETYPES]
 
 auto set_linetype_taper(ON_Linetype& target, std::span<const rhino_point2d> points) -> std::expected<void, values::Rhino_error> {
-    const auto remove = [&target]() -> std::expected<void, values::Rhino_error> {
+    const auto remove = [&target] -> std::expected<void, values::Rhino_error> {
         target.RemoveTaper();
         return {};
     };
     const auto apply = [&target, points] {
-        return values::each(points, [](const rhino_point2d& point) static { return values::all(values::valid(point.x), values::valid(point.y)); })
-            .and_then([points] { return values::simple_array_of(points, [](const rhino_point2d& point) static { return ON_2dPoint{point.x, point.y}; }); })
-            .and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) { return values::require(target.SetTaper(taper), values::Rhino_error::declined); });
+        return values::each(points, [](const rhino_point2d& point) static {
+            return values::all(values::valid(point.x), values::valid(point.y));
+        }).and_then([points] {
+              return values::simple_array_of(points, [](const rhino_point2d& point) static { return ON_2dPoint{point.x, point.y}; });
+          }).and_then([&target](const ON_SimpleArray<ON_2dPoint>& taper) { return values::require(target.SetTaper(taper), values::Rhino_error::declined); });
     };
     return points.empty() ? remove() : apply();
 }
@@ -435,16 +428,15 @@ auto read_linetype_shapes(const ON_Linetype& target, const rhino_rows& receiver)
     ON_SimpleArray<const ON_LinetypeShape*> found;
     static_cast<void>(target.GetLinetypeShapes(found));
     return values::traverse(std::span{found}, [](const ON_LinetypeShape* shape) static {
-        return values::present(shape, values::Rhino_error::failed)
-            .and_then([](const ON_LinetypeShape& held) static {
-                return values::present(held.Geometry(), values::Rhino_error::failed)
-                    .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
-                    .transform([offset = held.LocalOffset()](std::unique_ptr<ON_Geometry> copy) { return Shape_entry{.geometry = std::move(copy), .local_offset = offset}; });
-            });
+        return values::present(shape, values::Rhino_error::failed).and_then([](const ON_LinetypeShape& held) static {
+            return values::present(held.Geometry(), values::Rhino_error::failed)
+                .and_then([](const ON_Geometry& geometry) static { return values::adopt(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, values::Rhino_error::out_of_memory); })
+                .transform([offset = held.LocalOffset()](std::unique_ptr<ON_Geometry> copy) { return Shape_entry{.geometry = std::move(copy), .local_offset = offset}; });
+        });
     }).transform([&receiver](std::vector<Shape_entry> entries) {
-        const auto rows = entries | std::views::transform([](const Shape_entry& entry) static {
-            return rhino_linetype_shape{.geometry = entry.geometry.get(), .local_offset = entry.local_offset};
-        }) | std::ranges::to<std::vector>();
+        const auto rows = entries
+                          | std::views::transform([](const Shape_entry& entry) static { return rhino_linetype_shape{.geometry = entry.geometry.get(), .local_offset = entry.local_offset}; })
+                          | std::ranges::to<std::vector>();
         values::deliver(receiver, rows);
         std::ranges::for_each(entries, [](Shape_entry& entry) static { static_cast<void>(entry.geometry.release()); });
     });
@@ -461,9 +453,8 @@ auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> rhino_t
     const auto* const stack = run.m_stacked_text;
     const auto color = run.Color();
     const bool has_color = color != ON_Color::UnsetColor;
-    const auto stacked_text = [&texts](std::optional<const ON_TextRun&> part) {
-        return text_view(part.and_then([](const ON_TextRun& held) static { return values::borrowed(held.TextString()); }), texts);
-    };
+    const auto stacked_text = [&texts](
+                                  std::optional<const ON_TextRun&> part) { return text_view(part.and_then([](const ON_TextRun& held) static { return values::borrowed(held.TextString()); }), texts); };
     return {
         .text = text_view(values::borrowed(run.TextString()), texts),
         .display = text_view(values::borrowed(run.DisplayString()), texts),
@@ -502,9 +493,7 @@ auto set_unicode_string(ON_TextRun& run, const ON_wString& text) -> void {
     run.SetUnicodeString(points.size(), points.data());
 }
 
-auto optional_positive(double value) -> std::expected<double, values::Rhino_error> {
-    return value == 0.0 ? std::expected<double, values::Rhino_error>{0.0} : values::positive(value);
-}
+auto optional_positive(double value) -> std::expected<double, values::Rhino_error> { return value == 0.0 ? std::expected<double, values::Rhino_error>{0.0} : values::positive(value); }
 
 auto allocate_managed_run() -> std::expected<std::unique_ptr<ON_TextRun, Managed_run_deleter>, values::Rhino_error> {
     return values::present(ON_TextRun::GetManagedTextRun(), values::Rhino_error::out_of_memory).transform([](ON_TextRun& run) static {
@@ -531,61 +520,57 @@ auto build_stacked_part(const ON_TextRun& parent, const ON_wString& text, ON_Tex
 auto build_text_run(const rhino_text_run& row) -> std::expected<std::unique_ptr<ON_TextRun, Managed_run_deleter>, values::Rhino_error> {
     const auto run_type = ON_TextRun::RunTypeFromUnsigned(row.run_type);
     const auto stacked = ON_TextRun::StackedFromUnsigned(row.stacked);
-    return values::all(
-               values::require(std::cmp_equal(std::to_underlying(run_type), row.run_type), values::Rhino_error::invalid),
-               values::require(std::cmp_equal(std::to_underlying(stacked), row.stacked), values::Rhino_error::invalid),
-               values::require(!(row.superscript && row.subscript), values::Rhino_error::invalid),
-               values::require(row.stacked_separator == 0U || ON_IsValidUnicodeCodePoint(row.stacked_separator) != 0, values::Rhino_error::invalid),
-               optional_positive(row.text_height),
-               optional_positive(row.line_space_scale),
-               optional_positive(row.height_scale_factor),
-               optional_positive(row.stack_height_fraction))
+    return values::all(values::require(std::cmp_equal(std::to_underlying(run_type), row.run_type), values::Rhino_error::invalid),
+        values::require(std::cmp_equal(std::to_underlying(stacked), row.stacked), values::Rhino_error::invalid),
+        values::require(!(row.superscript && row.subscript), values::Rhino_error::invalid),
+        values::require(row.stacked_separator == 0U || ON_IsValidUnicodeCodePoint(row.stacked_separator) != 0, values::Rhino_error::invalid),
+        optional_positive(row.text_height),
+        optional_positive(row.line_space_scale),
+        optional_positive(row.height_scale_factor),
+        optional_positive(row.stack_height_fraction))
         .and_then([&] {
             return values::build_from(
                 [&](const ON_wString& text, const ON_wString& family, const ON_wString& postscript, const ON_wString& top_text, const ON_wString& bottom_text)
                     -> std::expected<std::unique_ptr<ON_TextRun, Managed_run_deleter>, values::Rhino_error> {
-                    const auto face = row.has_font
-                                          ? resolve_font(row.managed_font_serial, postscript, family, row.font_weight, row.font_style, row.font_stretch, row.underlined, row.strikeout)
-                                                .transform([](const ON_Font& held) static -> const ON_Font* { return &held; })
-                                          : std::expected<const ON_Font*, values::Rhino_error>{nullptr};
+                    const auto face = row.has_font ? resolve_font(row.managed_font_serial, postscript, family, row.font_weight, row.font_style, row.font_stretch, row.underlined, row.strikeout)
+                                                         .transform([](const ON_Font& held) static -> const ON_Font* { return &held; })
+                                                   : std::expected<const ON_Font*, values::Rhino_error>{nullptr};
                     return face.and_then([&](const ON_Font* resolved_font) {
-                        return allocate_managed_run().and_then([&](std::unique_ptr<ON_TextRun, Managed_run_deleter> run)
-                                                                   -> std::expected<std::unique_ptr<ON_TextRun, Managed_run_deleter>, values::Rhino_error> {
-                            run->SetType(run_type);
-                            run->SetFont(resolved_font);
-                            run->SetTextHeight(row.text_height > 0.0 ? row.text_height : run->TextHeight());
-                            run->SetColor(row.has_color ? values::color_of(row.color) : ON_Color::UnsetColor);
-                            run->SetApplyKerning(row.apply_kerning);
-                            run->SetLineSpaceScale(row.line_space_scale > 0.0 ? row.line_space_scale : run->LineSpaceScale());
-                            run->SetHeightScaleFactor(row.height_scale_factor > 0.0 ? row.height_scale_factor : run->HeightScaleFactor());
-                            run->SetStackFractionHeight(row.stack_height_fraction > 0.0 ? row.stack_height_fraction : run->StackHeightFraction());
-                            run->SetListDepth(row.list_depth);
-                            run->SetIsListOrdered(row.list_ordered);
-                            run->SetListItemNumber(row.list_item_number);
-                            const auto apply_script = row.superscript ? +[](ON_TextRun& target) static { target.SetSuperscript(); }
-                                                      : row.subscript ? +[](ON_TextRun& target) static { target.SetSubscript(); }
-                                                                      : +[](ON_TextRun&) static {};
-                            apply_script(*run);
-                            run->SetStacked(stacked);
-                            set_unicode_string(*run, text);
-                            const auto attach_stack = [&] {
-                                return values::build_from(
-                                    [&](std::unique_ptr<ON_TextRun, Managed_run_deleter> top, std::unique_ptr<ON_TextRun, Managed_run_deleter> bottom) {
-                                        auto stack = std::make_unique<ON_StackedText>();
-                                        stack->m_top_run = top.release();
-                                        stack->m_bottom_run = bottom.release();
-                                        stack->m_parent_run = run.get();
-                                        stack->m_separator = row.stacked_separator != 0U ? static_cast<wchar_t>(row.stacked_separator) : static_cast<wchar_t>(ON_UnicodeCodePoint::ON_Slash);
-                                        run->m_stacked_text = stack.release();
-                                        return std::move(run);
-                                    },
-                                    build_stacked_part(*run, top_text, ON_TextRun::Stacked::kTop),
-                                    build_stacked_part(*run, bottom_text, ON_TextRun::Stacked::kBottom));
-                            };
-                            return stacked == ON_TextRun::Stacked::kStacked
-                                       ? attach_stack()
-                                       : std::expected<std::unique_ptr<ON_TextRun, Managed_run_deleter>, values::Rhino_error>{std::move(run)};
-                        });
+                        return allocate_managed_run().and_then(
+                            [&](std::unique_ptr<ON_TextRun, Managed_run_deleter> run) -> std::expected<std::unique_ptr<ON_TextRun, Managed_run_deleter>, values::Rhino_error> {
+                                run->SetType(run_type);
+                                run->SetFont(resolved_font);
+                                run->SetTextHeight(row.text_height > 0.0 ? row.text_height : run->TextHeight());
+                                run->SetColor(row.has_color ? values::color_of(row.color) : ON_Color::UnsetColor);
+                                run->SetApplyKerning(row.apply_kerning);
+                                run->SetLineSpaceScale(row.line_space_scale > 0.0 ? row.line_space_scale : run->LineSpaceScale());
+                                run->SetHeightScaleFactor(row.height_scale_factor > 0.0 ? row.height_scale_factor : run->HeightScaleFactor());
+                                run->SetStackFractionHeight(row.stack_height_fraction > 0.0 ? row.stack_height_fraction : run->StackHeightFraction());
+                                run->SetListDepth(row.list_depth);
+                                run->SetIsListOrdered(row.list_ordered);
+                                run->SetListItemNumber(row.list_item_number);
+                                const auto apply_script = row.superscript ? +[](ON_TextRun& target) static { target.SetSuperscript(); }
+                                                          : row.subscript ? +[](ON_TextRun& target) static { target.SetSubscript(); }
+                                                                          : +[](ON_TextRun&) static {};
+                                apply_script(*run);
+                                run->SetStacked(stacked);
+                                set_unicode_string(*run, text);
+                                const auto attach_stack = [&] {
+                                    return values::build_from(
+                                        [&](std::unique_ptr<ON_TextRun, Managed_run_deleter> top, std::unique_ptr<ON_TextRun, Managed_run_deleter> bottom) {
+                                            auto stack = std::make_unique<ON_StackedText>();
+                                            stack->m_top_run = top.release();
+                                            stack->m_bottom_run = bottom.release();
+                                            stack->m_parent_run = run.get();
+                                            stack->m_separator = row.stacked_separator != 0U ? static_cast<wchar_t>(row.stacked_separator) : static_cast<wchar_t>(ON_UnicodeCodePoint::ON_Slash);
+                                            run->m_stacked_text = stack.release();
+                                            return std::move(run);
+                                        },
+                                        build_stacked_part(*run, top_text, ON_TextRun::Stacked::kTop),
+                                        build_stacked_part(*run, bottom_text, ON_TextRun::Stacked::kBottom));
+                                };
+                                return stacked == ON_TextRun::Stacked::kStacked ? attach_stack() : std::expected<std::unique_ptr<ON_TextRun, Managed_run_deleter>, values::Rhino_error>{std::move(run)};
+                            });
                     });
                 },
                 values::terminated_text(row.text),
@@ -596,7 +581,7 @@ auto build_text_run(const rhino_text_run& row) -> std::expected<std::unique_ptr<
         });
 }
 
-auto clear_annotation_runs(ON_Annotation& target) -> std::expected<void, values::Rhino_error> {
+auto clear_annotation_runs(const ON_Annotation& target) -> std::expected<void, values::Rhino_error> {
     ON_TextContent* empty = nullptr;
     target.SetText(empty);
     return {};
@@ -632,8 +617,7 @@ extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* font, rhino
                 .and_then([&] {
                     return values::build_from(
                         [&stated](const ON_wString& family, const ON_wString& postscript) {
-                            return resolve_font(
-                                stated.managed_font_serial, postscript, family, stated.weight, stated.style, stated.stretch, stated.underlined, stated.strikeout);
+                            return resolve_font(stated.managed_font_serial, postscript, family, stated.weight, stated.style, stated.stretch, stated.underlined, stated.strikeout);
                         },
                         values::terminated_text(stated.family),
                         values::terminated_text(stated.postscript_name));
@@ -695,16 +679,12 @@ extern "C" rhino_status rhino_font_metrics_read(const void* font, rhino_rows met
 }
 
 extern "C" rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count) noexcept {
-    return values::boundary([linetype, points, count] {
-        return values::build_from(set_linetype_taper, as_mutable<ON_Linetype>(linetype), values::elements_of(points, count));
-    });
+    return values::boundary([linetype, points, count] { return values::build_from(set_linetype_taper, as_mutable<ON_Linetype>(linetype), values::elements_of(points, count)); });
 }
 
 extern "C" rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes) noexcept {
     return values::boundary(
-        [linetype](const rhino_rows& receiver) {
-            return values::as<ON_Linetype>(linetype).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); });
-        },
+        [linetype](const rhino_rows& receiver) { return values::as<ON_Linetype>(linetype).and_then([&receiver](const ON_Linetype& target) { return read_linetype_shapes(target, receiver); }); },
         values::receiver_of(shapes));
 }
 
@@ -728,17 +708,15 @@ extern "C" rhino_status rhino_annotation_runs_read(const void* annotation, rhino
 
 extern "C" rhino_status rhino_annotation_runs_write(void* annotation, const rhino_text_run* _Nullable runs, size_t count) noexcept {
     return values::boundary([annotation, runs, count] {
-        return values::build_from(
-            [](ON_Annotation& target, std::span<const rhino_text_run> rows) static { return rows.empty() ? clear_annotation_runs(target) : write_nonempty_runs(target, rows); },
+        return values::build_from([](ON_Annotation& target, std::span<const rhino_text_run> rows) static { return rows.empty() ? clear_annotation_runs(target) : write_nonempty_runs(target, rows); },
             as_mutable<ON_Annotation>(annotation),
             values::elements_of(runs, count));
     });
 }
 
 extern "C" rhino_status rhino_dim_angular_display_lines_read(const void* dimension, const void* style, double scale, rhino_angular_display* display) noexcept {
-    return values::boundary(values::borrowed(display), [dimension, style, scale] {
-        return values::build_from(angular_display, values::as<ON_DimAngular>(dimension), values::as<ON_DimStyle>(style), values::positive(scale));
-    });
+    return values::boundary(values::borrowed(display),
+        [dimension, style, scale] { return values::build_from(angular_display, values::as<ON_DimAngular>(dimension), values::as<ON_DimStyle>(style), values::positive(scale)); });
 }
 
 extern "C" rhino_status rhino_annotation_text_corners_read(const void* annotation, rhino_text_corners* corners) noexcept {

@@ -219,12 +219,12 @@ typedef struct shader_clouds {
     uint32_t seed;
     float erosion;
     float jitter;
+    uint32_t shadow_steps;
     simd_float4 profile;
     simd_float2 history_offset;
     float history_rejection;
     float scattering_albedo;
     simd_float3 phase;
-    uint32_t shadow_steps;
 } shader_clouds;
 
 enum { shader_ground_cover_capacity = 32 };
@@ -367,7 +367,7 @@ static_assert(sizeof(shader_sky_camera) == 32U && alignof(shader_sky_camera) == 
 static_assert(sizeof(shader_sky_medium) == 96U && alignof(shader_sky_medium) == 16U);
 static_assert(sizeof(shader_sky_air) == 144U && alignof(shader_sky_air) == 16U);
 static_assert(sizeof(shader_clear_sky) == 96U && alignof(shader_clear_sky) == 16U);
-static_assert(sizeof(shader_clouds) == 160U && alignof(shader_clouds) == 16U);
+static_assert(sizeof(shader_clouds) == 144U && alignof(shader_clouds) == 16U);
 static_assert(sizeof(shader_ground_species) == 80U && alignof(shader_ground_species) == 16U);
 static_assert(sizeof(shader_ground_cover) == 240U && alignof(shader_ground_cover) == 16U);
 static_assert(sizeof(shader_weather) == 384U && alignof(shader_weather) == 16U);

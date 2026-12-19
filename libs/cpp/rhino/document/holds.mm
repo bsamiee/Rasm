@@ -44,14 +44,17 @@ public:
         }).and_then([&found, document](const ON_UUID& id) {
             auto state = std::make_shared<std::optional<ON_UUID>>(id);
             auto unowned = boost::scope::make_scope_exit([&found, state] noexcept { values::contain([&] { discard(found, *state); }); });
-            return events::on_close_document([weak = std::weak_ptr<std::optional<ON_UUID>>{state}](CRhinoDoc& closing) {
-                const auto active = weak.lock();
-                std::ranges::for_each(values::borrowed(active.get()), [&closing](std::optional<ON_UUID>& held) { discard(closing, held); });
-            }, document).transform([&](events::Close_listener listener) {
-                auto held = std::make_shared<Snapshot_hold>(document, std::move(state), std::move(listener));
-                unowned.set_active(false);
-                return held;
-            });
+            return events::on_close_document(
+                [weak = std::weak_ptr<std::optional<ON_UUID>>{state}](CRhinoDoc& closing) {
+                    const auto active = weak.lock();
+                    std::ranges::for_each(values::borrowed(active.get()), [&closing](std::optional<ON_UUID>& held) { discard(closing, held); });
+                },
+                document)
+                .transform([&](events::Close_listener listener) {
+                    auto held = std::make_shared<Snapshot_hold>(document, std::move(state), std::move(listener));
+                    unowned.set_active(false);
+                    return held;
+                });
         });
     }
 
@@ -88,16 +91,14 @@ public:
 
     ~History_pause() noexcept {
         listener_.reset();
-        values::contain([this] {
-            finish(*state_, state_->document.and_then([](std::uint32_t document) static { return values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document)); }));
-        });
+        values::contain([this] { finish(*state_, state_->document.and_then([](std::uint32_t document) static { return values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document)); })); });
     }
 
     static auto acquire(CRhinoHistoryManager& history, std::uint32_t document) -> std::expected<std::shared_ptr<History_pause>, values::Rhino_error> {
         auto& entries = registry();
         const auto found = entries.find(document);
         auto live = found != entries.end() ? found->second.lock() : std::shared_ptr<History_pause>{};
-        const auto start = [&]() -> std::expected<std::shared_ptr<History_pause>, values::Rhino_error> {
+        const auto start = [&] -> std::expected<std::shared_ptr<History_pause>, values::Rhino_error> {
             const bool next_command = history.RecordNextCommand();
             const auto depth = history.RecordSettingStackCount();
             history.PushRecordSetting();
@@ -109,17 +110,20 @@ public:
                     });
                 });
                 auto state = std::make_shared<State>(State{.document = document, .next_command = next_command});
-                return events::on_close_document([weak = std::weak_ptr<State>{state}](CRhinoDoc& closing) {
-                    const auto held = weak.lock();
-                    std::ranges::for_each(values::borrowed(held.get()), [&closing](State& current) { finish(current, closing); });
-                }, document).transform([&](events::Close_listener listener) {
-                    history.EnableHistoryRecording(false);
-                    history.SetRecordNextCommand(false);
-                    auto pause = std::make_shared<History_pause>(std::move(state), std::move(listener));
-                    rollback.set_active(false);
-                    entries.insert_or_assign(document, pause);
-                    return pause;
-                });
+                return events::on_close_document(
+                    [weak = std::weak_ptr<State>{state}](CRhinoDoc& closing) {
+                        const auto held = weak.lock();
+                        std::ranges::for_each(values::borrowed(held.get()), [&closing](State& current) { finish(current, closing); });
+                    },
+                    document)
+                    .transform([&](events::Close_listener listener) {
+                        history.EnableHistoryRecording(false);
+                        history.SetRecordNextCommand(false);
+                        auto pause = std::make_shared<History_pause>(std::move(state), std::move(listener));
+                        rollback.set_active(false);
+                        entries.insert_or_assign(document, pause);
+                        return pause;
+                    });
             });
         };
         return live != nullptr ? std::expected<std::shared_ptr<History_pause>, values::Rhino_error>{std::move(live)} : start();
